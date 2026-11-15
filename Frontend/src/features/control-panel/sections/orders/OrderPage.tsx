@@ -43,12 +43,16 @@ import {
     pieces,
 } from './words';
 
-/** The items with a count per stage — the spoiled columns only when one is not zero. */
+/**
+ * The items with a count per stage — the spoiled columns only when one is not
+ * zero, and «Упаковано» («ЗВ-3») once any pack is packed, ticked or not.
+ */
 function ItemsTable({ order }: { order: OrderDetail }) {
     const spoiled = SPOILED_STAGES.filter((stage) =>
         order.items.some((item) => (item.counts[stage] ?? 0) > 0),
     );
-    const stages = [...FLOW_STAGES, ...spoiled];
+    const packed = order.items.some((item) => (item.counts.packed ?? 0) > 0) ? ['packed'] : [];
+    const stages = [...FLOW_STAGES, ...packed, ...spoiled];
     // «ЗВ-2a»: the thin bar on every article line, when the server sends one
     // and the order is not cancelled (a cancelled order draws no bar).
     const staged = order.status !== 'cancelled' && order.items.some((item) => item.bar);

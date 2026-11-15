@@ -39,8 +39,20 @@ export const OrderBarSchema = z.object({
     /** «ЗВ-1»: the sent packs — the far-left part of `done`, never more than it.
         Absent from an older server. */
     shipped: z.number().int().optional(),
+    /** «ЗВ-3»: the packed packs inside `done`, ticked or not — the packing part.
+        Absent from an older server. */
+    packed: z.number().int().optional(),
 });
 export type OrderBar = z.infer<typeof OrderBarSchema>;
+
+/**
+ * A stage the date is walked over: the four work stages, then packing
+ * («ЗВ-3») while it is ticked. A stage-keyed field of the per-article minutes
+ * names packing only then, so it is an object with `packed` optional — a
+ * record over five would refuse every answer from before.
+ */
+export const EtaStageCodeSchema = z.enum(['assembled', 'welded', 'soldered', 'testing', 'packed']);
+export type EtaStageCode = z.infer<typeof EtaStageCodeSchema>;
 
 export const OrderItemSchema = z.object({
     /** «ЗВ-1»: the row's own id — what a shipment line names. Absent from an older server. */
@@ -56,6 +68,8 @@ export const OrderItemSchema = z.object({
     made: z.number().int(),
     /** Through «ВТК». */
     ready: z.number().int(),
+    /** «ЗВ-3»: packs at «Упаковано», ticked or not; absent from an older server. */
+    packed: z.number().int().optional(),
     /** Packs past each stage, cumulative — a ready pack was welded too («У-3»). */
     passed: z.record(WorkStageSchema, z.number().int()).optional(),
     /** The row's percent: the mean of the ticked stages' capped shares. */
@@ -79,12 +93,18 @@ const StandardTimeSchema = z.object({ minutes: z.number(), measured: z.boolean()
 /** Each row's standard minutes per stage — the week's medians («У-3a»). */
 export const ArticleTimesSchema = z.object({
     battery_id: z.number().int(),
-    stages: z.record(WorkStageSchema, StandardTimeSchema),
+    stages: z.object({
+        assembled: StandardTimeSchema,
+        welded: StandardTimeSchema,
+        soldered: StandardTimeSchema,
+        testing: StandardTimeSchema,
+        packed: StandardTimeSchema.optional(),
+    }),
 });
 export type ArticleTimes = z.infer<typeof ArticleTimesSchema>;
 
 export const EtaStageSchema = z.object({
-    stage: WorkStageSchema,
+    stage: EtaStageCodeSchema,
     packs_left: z.number().int(),
     work_seconds: z.number(),
     ahead_seconds: z.number(),
@@ -104,11 +124,11 @@ export const OrderEtaSchema = z.discriminatedUnion('state', [
         state: z.literal('done'),
         articles: z.array(ArticleTimesSchema),
         /** «ЗВ-0a»: the last ticked stage when it is not «ВТК»; absent on the full route. */
-        last: WorkStageSchema.optional(),
+        last: EtaStageCodeSchema.optional(),
     }),
     z.object({
         state: z.literal('unknown'),
-        unknown_stage: WorkStageSchema,
+        unknown_stage: EtaStageCodeSchema,
         articles: z.array(ArticleTimesSchema),
         /** The ids of the orders before it in the queue — «№ 11, № 9». */
         ahead: z.array(z.number().int()),
@@ -118,7 +138,7 @@ export const OrderEtaSchema = z.discriminatedUnion('state', [
         days: z.number(),
         hours: z.number(),
         at: z.string(),
-        bottleneck: WorkStageSchema,
+        bottleneck: EtaStageCodeSchema,
         stages: z.array(EtaStageSchema),
         articles: z.array(ArticleTimesSchema),
         /** The ids of the orders before it in the queue — «№ 11, № 9». */
@@ -191,6 +211,8 @@ export const OrderSchema = z.object({
     total: z.number().int(),
     made: z.number().int(),
     ready: z.number().int(),
+    /** «ЗВ-3»: Σ the articles' packed packs; absent from an older server. */
+    packed: z.number().int().optional(),
     /** The list's line under a corrected order; absent on the order page. */
     last_revision: OrderRevisionSchema.nullable().optional(),
     /** The bar («У-3»): Σ each pack's stage weight over Σ ordered. */

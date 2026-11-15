@@ -67,7 +67,10 @@ def test_passed_is_cumulative_a_ready_pack_was_welded_too():
         "welded": 5,
         "soldered": 2,
         "testing": 2,
+        "packed": 0,
     }
+    # «ЗВ-3»: a packed pack is past every stage, «ВТК» included.
+    assert eta.passed({"packed": 3})["testing"] == 3
 
 
 # ── The date ─────────────────────────────────────────────────────────────────
@@ -261,7 +264,8 @@ async def test_the_page_says_unknown_until_the_stages_are_scanned_then_a_date(
     page = (await client.get(f"{ORDERS}/{order.id}", headers=auth_cookie(director))).json()["data"]
     assert page["eta"]["state"] == "estimate"
     assert page["eta"]["at"] >= today_kyiv().isoformat()
-    assert {s["stage"] for s in page["eta"]["stages"]} == set(eta.STAGES)
+    # Packing unticked («ЗВ-3»): the date walks the four work stages.
+    assert {s["stage"] for s in page["eta"]["stages"]} == set(eta.WORK_STAGES)
 
 
 @pytest.mark.asyncio

@@ -46,6 +46,7 @@ describe('the words are the contract’s', () => {
             welded: 'Зварено',
             soldered: 'Спаяно',
             ready: 'Готово',
+            packed: 'Упаковано',
             defect: 'Брак',
             scrapped: 'Списано',
             discarded: 'Викинуто',
@@ -60,6 +61,7 @@ describe('the words are the contract’s', () => {
             tested_ok: 'ВТК: готово',
             tested_defect: 'ВТК: брак',
             reprint: 'Передрук',
+            packed: 'Упаковано',
         });
     });
 
@@ -69,15 +71,17 @@ describe('the words are the contract’s', () => {
             welding: 'Зварювання',
             soldering: 'Паяння',
             testing: 'ВТК',
+            packing: 'Пакування',
         });
     });
 });
 
 describe('codes this build has not heard of', () => {
     it('come back as themselves rather than as an empty cell', () => {
-        expect(unitStageLabel('packed')).toBe('packed');
-        expect(eventStageLabel('packed')).toBe('packed');
-        expect(stationKindLabel('packing')).toBe('packing');
+        // Not `packed` / `packing` any more: «ЗВ-3» gave them words.
+        expect(unitStageLabel('shipped')).toBe('shipped');
+        expect(eventStageLabel('shipped')).toBe('shipped');
+        expect(stationKindLabel('painting')).toBe('painting');
     });
 
     it('are not confused with properties every object has', () => {

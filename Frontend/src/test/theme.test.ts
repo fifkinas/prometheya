@@ -199,3 +199,60 @@ describe('the stage colours («ЗВ-2a»)', () => {
         expect(out).toMatch(/\.text-stage-assembled\s*\{\s*color:\s*var\(--p-stage-assembled\);/);
     });
 });
+
+/** OKLab lightness, 0…1 — the axis «відправлено» and «упаковано» are told apart on. */
+function oklabL(hex: string): number {
+    const [r, g, b] = rgbOf(hex).map((channel) => {
+        const c = channel / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }) as Rgb;
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+}
+
+describe('the packing part of the bar («ЗВ-3»)', () => {
+    // The dataviz validator's lightness band and chroma floor are for hues; a
+    // neutral fails both by design (P-127 §1: no fifth hue), as «відправлено»
+    // already does. What a neutral must hold is measured here instead.
+    const paperValue = (token: string): string => {
+        const start = css.indexOf('@media print');
+        const paper = css.slice(start, css.indexOf('}', css.indexOf('{', start) + 1));
+        return new RegExp(`${token}\\s*:\\s*([^;]+);`).exec(paper)?.[1]?.trim() ?? '';
+    };
+    const GROUNDS = {
+        dark: (token: string) => valueOf('dark', token),
+        light: (token: string) => valueOf('light', token),
+        paper: paperValue,
+    } as const;
+
+    it.each(['dark', 'light', 'paper'] as const)(
+        'stands off the surface, the track and «відправлено», %s',
+        (name) => {
+            const read = GROUNDS[name];
+            const packed = read('--p-stage-packed');
+            const shipped = read('--p-ink-subtle');
+            expect(packed, name).toMatch(/^#[0-9a-f]{6}$/);
+            for (const ground of ['--p-surface', '--p-surface-hover']) {
+                const measured = contrast(rgbOf(packed), rgbOf(read(ground)));
+                expect(measured, `${name} ${ground}`).toBeGreaterThanOrEqual(3);
+            }
+            // At the ink end: lighter than «відправлено» on the dark ground, darker on the light ones.
+            const towardInk = name === 'dark' ? 1 : -1;
+            const step = (oklabL(packed) - oklabL(shipped)) * towardInk;
+            expect(step, `${name}: OKLab L step from «відправлено»`).toBeGreaterThanOrEqual(0.15);
+            expect(contrast(rgbOf(packed), rgbOf(shipped)), name).toBeGreaterThanOrEqual(2);
+        },
+    );
+
+    it('Tailwind paints it', async () => {
+        const start = css.indexOf('@theme inline');
+        const themeBlock = css.slice(start, css.indexOf('}', start) + 1);
+        const compiler = await compile(`${themeBlock}\n@tailwind utilities;`);
+        const out = compiler.build(['bg-stage-packed']);
+        expect(out).toMatch(
+            /\.bg-stage-packed\s*\{\s*background-color:\s*var\(--p-stage-packed\);/,
+        );
+    });
+});

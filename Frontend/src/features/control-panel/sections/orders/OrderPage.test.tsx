@@ -307,6 +307,20 @@ describe('OrderPage', () => {
         expect(screen.getByRole('columnheader', { name: 'Зібрано' })).toBeInTheDocument();
     });
 
+    it('adds the «Упаковано» column only once a pack is packed («ЗВ-3»)', async () => {
+        renderPage(orderDetail());
+        expect(await screen.findByRole('columnheader', { name: 'Зібрано' })).toBeInTheDocument();
+        expect(screen.queryByRole('columnheader', { name: 'Упаковано' })).not.toBeInTheDocument();
+        cleanup();
+
+        renderPage(
+            orderDetail({
+                items: [orderItem({ counts: { printed: 0, ready: 6, packed: 4 } })],
+            }),
+        );
+        expect(await screen.findByRole('columnheader', { name: 'Упаковано' })).toBeInTheDocument();
+    });
+
     it('names the files a placement left behind', async () => {
         renderPage(orderDetail(), ['накладна.pdf: Файл до 5 МБ']);
         expect(await screen.findByText('накладна.pdf: Файл до 5 МБ')).toBeInTheDocument();

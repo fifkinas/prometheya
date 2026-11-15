@@ -192,6 +192,8 @@ def test_the_views_carry_the_bar_the_shares_and_the_route_words():
         "idle": 1050,
         "passed": {"assembled": 3450, "welded": 3300, "soldered": 3200, "ready": 3000},
         "shipped": 0,
+        # «ЗВ-3»: nothing packed, so no packing part.
+        "packed": 0,
     }
     assert view["stage_percent"]["ready"] == 66.7
     assert view["percent"] == 71.9

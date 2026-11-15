@@ -35,10 +35,15 @@ export function overNormPieces(day: StationDay): number | null {
     return pieces >= 1 ? pieces : null;
 }
 
+/** «ЗВ-3»: the free packing table's one figure — the packs packed at it today. */
+export const PACKED_TODAY = 'Упаковано на цьому столі сьогодні';
+
 /** The table's own count for today, in the words of its stage. */
 export function tableDayText(view: StationView): string {
     const t = view.today;
     switch (view.effective_kind) {
+        case 'packing':
+            return `${t.packed ?? 0} упаковано`;
         case 'assembly':
             return `${t.assembled} зібрано · ${t.printed} ${plural(t.printed, 'етикетка', 'етикетки', 'етикеток')}`;
         case 'welding':

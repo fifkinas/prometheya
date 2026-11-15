@@ -144,9 +144,15 @@ async def test_a_table_code_is_unique_and_a_kind_is_known(db, workplace):
         await refusal(
             db,
             "INSERT INTO workplaces (code, station_kind, label_uk) "
-            "VALUES ('zz_pack_1', 'packing', 'Пакування')",
+            "VALUES ('zz_paint_1', 'painting', 'Фарбування')",
         )
         == "ck_workplaces_station_kind"
+    )
+    # «ЗВ-3»: packing is a kind since e3c9a5d1f742.
+    await accepted(
+        db,
+        "INSERT INTO workplaces (code, station_kind, label_uk) "
+        "VALUES ('zz_pack_1', 'packing', 'Пакування')",
     )
     # A table nobody scans at is a kind of its own: NULL.
     await accepted(db, "INSERT INTO workplaces (code, label_uk) VALUES ('zz_bench', 'Верстак')")

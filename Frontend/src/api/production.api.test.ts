@@ -428,7 +428,7 @@ describe('the schemas refuse a code the contract does not have', () => {
     // Every schema that carries a stage, a station kind or a task, reached
     // where it sits — a nested enum that went unchecked would pass a drifted
     // code through the parent schema just as silently as a missing one.
-    const BAD_WORKPLACE = { ...WORKPLACE, station_kind: 'packing' };
+    const BAD_WORKPLACE = { ...WORKPLACE, station_kind: 'painting' };
 
     it.each([
         [
@@ -455,9 +455,9 @@ describe('the schemas refuse a code the contract does not have', () => {
             { ...EVENT, stage: 'Зварено' },
         ],
         ['ScanEvent: a source outside the three', ScanEventSchema, { ...EVENT, source: 'phone' }],
-        ['Workplace: a station kind outside the four', WorkplaceSchema, BAD_WORKPLACE],
+        ['Workplace: a station kind outside the five', WorkplaceSchema, BAD_WORKPLACE],
         [
-            'WorkplaceWithBinding: a station kind outside the four',
+            'WorkplaceWithBinding: a station kind outside the five',
             WorkplaceWithBindingSchema,
             { ...BAD_WORKPLACE, binding: null },
         ],

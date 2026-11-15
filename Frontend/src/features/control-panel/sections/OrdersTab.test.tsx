@@ -134,6 +134,18 @@ describe('OrdersTab', () => {
         expect(screen.getAllByText(/^Відправлено /)).toHaveLength(1);
     });
 
+    it('«ЗВ-3»: a row says how many are packed once one is, ticked or not', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([
+            order({ id: 12, packed: 40 }),
+            order({ id: 13, order_number: 'ORD-00013' }),
+        ]);
+        renderTab();
+
+        expect(await screen.findByText(/^Упаковано 40 з /)).toBeInTheDocument();
+        // Nothing packed yet, or an older server: no line at all.
+        expect(screen.getAllByText(/^Упаковано /)).toHaveLength(1);
+    });
+
     it('says what the order is short of in danger, with «довеземо до» beside it', async () => {
         vi.mocked(ordersApi.list).mockResolvedValue([
             order({

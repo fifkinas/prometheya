@@ -50,6 +50,8 @@ export const UnitStageSchema = z.enum([
     'welded',
     'soldered',
     'ready',
+    // «ЗВ-3»: through the packing table, after «ВТК».
+    'packed',
     'defect',
     'scrapped',
     'discarded',
@@ -69,11 +71,16 @@ export const EventStageSchema = z.enum([
     'tested_ok',
     'tested_defect',
     'reprint',
+    // «ЗВ-3»: the packing table's scan — listed with a person's day, never paid.
+    'packed',
 ]);
 export type EventStage = z.infer<typeof EventStageSchema>;
 
-/** What a table is for. Null on the wire means a table that scans no stage. */
-export const StationKindSchema = z.enum(['assembly', 'welding', 'soldering', 'testing']);
+/**
+ * What a table is for. Null on the wire means a table that scans no stage.
+ * `packing` («ЗВ-3») scans and counts, and has no norm, no clock and no label.
+ */
+export const StationKindSchema = z.enum(['assembly', 'welding', 'soldering', 'testing', 'packing']);
 export type StationKind = z.infer<typeof StationKindSchema>;
 
 /** `found` («КЯ-1»): a defect put aside at a work table — nobody's testing work. */
@@ -480,7 +487,11 @@ export const StationViewSchema = z.object({
             at: z.string(),
         })
         .nullish(),
-    today: EventCountsSchema.extend({ printed: z.number().int() }),
+    today: EventCountsSchema.extend({
+        printed: z.number().int(),
+        /** «ЗВ-3»: packs packed at this table today; absent from an older server. */
+        packed: z.number().int().optional(),
+    }),
     last_scan: ScanEventSchema.nullable(),
     printer: TablePrinterSchema.nullable(),
     /** «Т-2b»: «Пристрої» sent a command to a tablet at this table; beat now. */
@@ -934,6 +945,8 @@ export const ScanRouteSchema = z.object({
     welding: z.boolean(),
     soldering: z.boolean(),
     testing: z.boolean(),
+    /** «ЗВ-3»: the fifth tick, after «ВТК». Absent from an older server: unticked. */
+    packing: z.boolean().default(false),
 });
 export type ScanRoute = z.infer<typeof ScanRouteSchema>;
 export const FULL_SCAN_ROUTE: ScanRoute = {
@@ -941,6 +954,7 @@ export const FULL_SCAN_ROUTE: ScanRoute = {
     welding: true,
     soldering: true,
     testing: true,
+    packing: false,
 };
 
 export const ProductionSettingsSchema = z.object({

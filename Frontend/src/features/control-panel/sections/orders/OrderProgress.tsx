@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 
 import type { ArticleTimes, OrderBar, OrderEta, OrderItem } from '@/api/orders.api';
 import { StageKey } from '@/features/production/StageKey';
-import { FAMILY_STAGE, STAGE_LOOK } from '@/features/production/stageColors';
+import { ETA_STAGE, STAGE_LOOK } from '@/features/production/stageColors';
 
 import {
     PASSED_WORDS,
@@ -13,6 +13,7 @@ import {
     etaSentence,
     hoursOf,
     percentWords,
+    timedStages,
 } from './etaWords';
 import {
     SEGMENT_GAP_PX,
@@ -238,6 +239,7 @@ function StagedProgress({
 
     const rows = empty ? [] : stageRows(bar, stagePercent ?? {}, routeStages);
     const shipped = segments.find((s) => s.key === 'shipped')?.packs ?? 0;
+    const packedAside = rows.some((row) => row.stage === 'packed') ? 0 : (bar.packed ?? 0);
     return (
         <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -267,6 +269,18 @@ function StagedProgress({
                             <span className="text-ink-muted">{row.tail ?? ''}</span>
                         </li>
                     ))}
+                    {/* «ЗВ-3»: packing unticked is only a number — no share, no stage row. */}
+                    {packedAside > 0 && (
+                        <li className="col-span-5 grid grid-cols-subgrid items-center border-b border-line py-2">
+                            <StageKey stage="packed" />
+                            <span className="font-semibold text-ink">{STAGE_LOOK.packed.word}</span>
+                            <span className="text-right font-semibold text-ink">
+                                {pieces(packedAside)}
+                            </span>
+                            <span />
+                            <span className="text-ink-muted">з готових {pieces(bar.done)}</span>
+                        </li>
+                    )}
                     {shipped > 0 && (
                         <li className="col-span-5 grid grid-cols-subgrid items-center border-b border-line py-2">
                             <StageKey tone="shipped" />
@@ -376,8 +390,9 @@ function SingleProgress({
 /** The standard minutes per pack of each article — the week's medians. */
 function ArticleTimesTable({ articles, items }: { articles: ArticleTimes[]; items: OrderItem[] }) {
     const name = new Map(items.map((item) => [item.battery_id, item.article]));
+    const timed = timedStages(articles);
     const borrowed = articles.some((a) =>
-        WORK_STAGES.some((stage) => a.stages[stage] !== null && !a.stages[stage]?.measured),
+        timed.some((stage) => a.stages[stage] != null && !a.stages[stage]?.measured),
     );
     return (
         <div className="flex flex-col gap-1">
@@ -391,7 +406,7 @@ function ArticleTimesTable({ articles, items }: { articles: ArticleTimes[]; item
                             <th scope="col" className="py-2 pr-4 font-semibold">
                                 Виріб
                             </th>
-                            {WORK_STAGES.map((stage) => (
+                            {timed.map((stage) => (
                                 <th
                                     key={stage}
                                     scope="col"
@@ -408,11 +423,11 @@ function ArticleTimesTable({ articles, items }: { articles: ArticleTimes[]; item
                                 <th scope="row" className="py-2 pr-4 text-left font-semibold">
                                     {name.get(article.battery_id) ?? `#${article.battery_id}`}
                                 </th>
-                                {WORK_STAGES.map((stage) => {
+                                {timed.map((stage) => {
                                     const t = article.stages[stage];
                                     return (
                                         <td key={stage} className="px-2 py-2 text-right text-ink">
-                                            {t === null
+                                            {t == null
                                                 ? '—'
                                                 : `${t.minutes.toLocaleString('uk-UA')} хв${t.measured ? '' : '*'}`}
                                         </td>
@@ -514,7 +529,7 @@ export function EtaBlock({ eta, items }: { eta: OrderEta; items: OrderItem[] }) 
                                                     className="py-2 pr-4 text-left font-[inherit]"
                                                 >
                                                     <StageKey
-                                                        stage={FAMILY_STAGE[row.stage]}
+                                                        stage={ETA_STAGE[row.stage]}
                                                         className="mr-2"
                                                     />
                                                     {WORK_STAGE_WORDS[row.stage]}

@@ -112,6 +112,12 @@ function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpe
                         />
                     </span>
                 )}
+                {/* «ЗВ-3»: once a pack is packed, ticked or not; an older server sends none. */}
+                {order.status !== 'cancelled' && (order.packed ?? 0) > 0 && (
+                    <span className="text-sm text-ink tnum">
+                        Упаковано {pieces(order.packed ?? 0)} з {pieces(order.total)}
+                    </span>
+                )}
                 {/* «ЗВ-1»: once a truck has left; an older server sends neither number. */}
                 {order.status !== 'cancelled' && (order.shipped ?? 0) > 0 && (
                     <span className="text-sm text-ink tnum">

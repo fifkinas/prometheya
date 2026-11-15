@@ -37,6 +37,15 @@ const ASSEMBLY_AND_VTK: ScanRoute = {
     welding: false,
     soldering: false,
     testing: true,
+    packing: false,
+};
+
+const NOTHING: ScanRoute = {
+    assembly: false,
+    welding: false,
+    soldering: false,
+    testing: false,
+    packing: false,
 };
 
 const settings = (route: ScanRoute, ordersInWork = 3): ProductionSettings => ({
@@ -68,9 +77,14 @@ describe('scan route words', () => {
         expect(routeWords(FULL_SCAN_ROUTE)).toBe('Збірка · Зварювання · Паяння · ВТК');
         expect(routeWords(ASSEMBLY_AND_VTK)).toBe('Збірка · ВТК');
         expect(lastStageWord({ ...ASSEMBLY_AND_VTK, testing: false })).toBe('Збірка');
-        expect(
-            lastStageWord({ assembly: false, welding: false, soldering: false, testing: false }),
-        ).toBeNull();
+        expect(lastStageWord(NOTHING)).toBeNull();
+    });
+
+    it('puts packing after «ВТК» and names it last once ticked («ЗВ-3»)', () => {
+        const five = { ...FULL_SCAN_ROUTE, packing: true };
+        expect(routeWords(five)).toBe('Збірка · Зварювання · Паяння · ВТК · Пакування');
+        expect(lastStageWord(five)).toBe('Пакування');
+        expect(lastStageWord({ ...NOTHING, packing: true })).toBe('Пакування');
     });
 
     it('reads an older server without the fields as the full route', () => {
@@ -78,6 +92,14 @@ describe('scan route words', () => {
         expect(parsed.route).toBeUndefined();
         expect(parsed.route ?? FULL_SCAN_ROUTE).toEqual(FULL_SCAN_ROUTE);
         expect(parsed.orders_in_work ?? 0).toBe(0);
+    });
+
+    it('reads a four-tick route from an older server with packing unticked', () => {
+        const parsed = ProductionSettingsSchema.parse({
+            current_battery: null,
+            route: { assembly: true, welding: true, soldering: true, testing: true },
+        });
+        expect(parsed.route).toEqual(FULL_SCAN_ROUTE);
     });
 });
 
@@ -104,9 +126,7 @@ describe('ScanRouteCard', () => {
     });
 
     it('disables the save with its reason when nothing is ticked', async () => {
-        getSettings.mockResolvedValue(
-            settings({ assembly: true, welding: false, soldering: false, testing: false }),
-        );
+        getSettings.mockResolvedValue(settings({ ...NOTHING, assembly: true }));
         renderCard();
 
         await userEvent.click(await screen.findByRole('checkbox', { name: 'Збірка' }));
@@ -139,6 +159,45 @@ describe('ScanRouteCard', () => {
         expect(setRoute).toHaveBeenCalledWith(ASSEMBLY_AND_VTK);
         expect(
             await screen.findByText('Етапи зі сканером збережено: Збірка · ВТК'),
+        ).toBeInTheDocument();
+    });
+
+    it('offers «Пакування» as the fifth tick and names it last only while it is ticked', async () => {
+        renderCard();
+
+        const packing = await screen.findByRole('checkbox', { name: 'Пакування' });
+        const boxes = screen.getAllByRole('checkbox');
+        expect(boxes).toHaveLength(5);
+        expect(boxes[4]).toBe(packing);
+        expect(packing).not.toBeChecked();
+        const line =
+            'Упаковані — останній етап: готовність, відсоток і відправка рахуються по ньому.';
+        expect(screen.queryByText(line)).not.toBeInTheDocument();
+
+        await userEvent.click(packing);
+        expect(screen.getByText(line)).toBeInTheDocument();
+        expect(
+            screen.getByText(/Замовлення готове, коли всі вироби пройшли етап «Пакування»\./),
+        ).toBeInTheDocument();
+    });
+
+    it('saves packing alone, the one tick the plant may keep', async () => {
+        getSettings.mockResolvedValue(settings({ ...NOTHING, assembly: true }));
+        setRoute.mockResolvedValue(settings({ ...NOTHING, packing: true }));
+        renderCard();
+
+        await userEvent.click(await screen.findByRole('checkbox', { name: 'Пакування' }));
+        await userEvent.click(screen.getByRole('checkbox', { name: 'Збірка' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти етапи' }));
+        await userEvent.click(
+            within(await screen.findByRole('dialog')).getByRole('button', {
+                name: 'Зберегти етапи',
+            }),
+        );
+
+        expect(setRoute).toHaveBeenCalledWith({ ...NOTHING, packing: true });
+        expect(
+            await screen.findByText('Етапи зі сканером збережено: Пакування'),
         ).toBeInTheDocument();
     });
 

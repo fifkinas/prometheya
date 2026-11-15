@@ -3,8 +3,18 @@ import { STATION_KIND_LABELS } from '@/features/production/stageLabels';
 
 /* «ЗВ-0a»: the words of «Етапи зі сканером», apart from the card so its tests read them too. */
 
-/** The four kinds of table in the line's order. */
-export const KINDS: readonly StationKind[] = ['assembly', 'welding', 'soldering', 'testing'];
+/** The five kinds of table in the line's order — packing («ЗВ-3») after «ВТК». */
+export const KINDS: readonly StationKind[] = [
+    'assembly',
+    'welding',
+    'soldering',
+    'testing',
+    'packing',
+];
+
+/** «ЗВ-3»: the line under the fifth tick, shown only while it is ticked. */
+export const PACKING_LAST_WORDS =
+    'Упаковані — останній етап: готовність, відсоток і відправка рахуються по ньому.';
 
 /** "Збірка · ВТК" — the ticked stages in the line's order, as the backend journal joins them. */
 export function routeWords(route: ScanRoute): string {

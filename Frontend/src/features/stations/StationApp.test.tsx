@@ -400,6 +400,21 @@ describe('StationApp', () => {
         expect(screen.getByRole('button', { name: 'Увійти паролем' })).toBeInTheDocument();
     });
 
+    it('gives a packing table the packing screen: the login code and no «Брак» («ЗВ-3»)', async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(
+            makeStationView({ code: 'pack_1', station_kind: 'packing', label_uk: 'Пакування 1' }),
+        );
+        renderAt('/station/pack_1');
+        await screen.findByRole('heading', { name: 'Пакування 1' });
+        serverDrawsCode('code-tile');
+
+        expect(screen.getByRole('region', LOGIN_CARD)).toHaveTextContent(
+            'Стіл «Пакування 1» вільний',
+        );
+        // The free table's work area is the login code; the count is behind it.
+        expect(screen.queryByRole('button', { name: 'Брак' })).not.toBeInTheDocument();
+    });
+
     it('collapses the code to «QR входу» on the first scan at a free table', async () => {
         vi.spyOn(productionApi, 'getStation').mockResolvedValue(makeStationView());
         vi.spyOn(productionApi, 'scan').mockRejectedValue(

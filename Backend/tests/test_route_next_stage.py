@@ -159,9 +159,81 @@ def test_a_pack_past_the_table_is_the_same_pass_path_on_any_route():
     )
 
 
-def test_the_chain_refusals_are_still_the_three_sentences():
+def test_the_chain_refusals_are_the_three_sentences_and_the_packing_one():
+    # «ЗВ-3»: a packing scan queued before its «ВТК» verdict waits like the rest.
     assert (
-        frozenset({production.NOT_ASSEMBLED, production.NOT_WELDED, production.NOT_SOLDERED})
+        frozenset(
+            {
+                production.NOT_ASSEMBLED,
+                production.NOT_WELDED,
+                production.NOT_SOLDERED,
+                production.NOT_TESTED,
+            }
+        )
         == production.CHAIN_REFUSALS
     )
     assert production.PASSED_ON not in production.CHAIN_REFUSALS
+
+
+# --- «ЗВ-3»: the packing table, the frozen 96 untouched ---
+
+ALL_FIVE = Route(packing=True)
+PACKING_ALONE = Route(assembly=False, welding=False, soldering=False, testing=False, packing=True)
+
+
+@pytest.mark.parametrize("route", [FULL_ROUTE, ALL_FIVE], ids=["unticked", "ticked"])
+def test_packing_takes_a_checked_pack_and_refuses_an_unchecked_one(route):
+    assert production._next_stage("ready", "packing", None, route) == "packed"
+    assert _outcome(production._next_stage, "soldered", "packing", None, route) == (
+        "refused",
+        production.NOT_TESTED,
+    )
+    assert _outcome(production._next_stage, "printed", "packing", None, route) == (
+        "refused",
+        production.NOT_ASSEMBLED,
+    )
+    assert _outcome(production._next_stage, "packed", "packing", None, route) == (
+        "same_pass",
+        "packed",
+    )
+    assert _outcome(production._next_stage, "defect", "packing", None, route) == (
+        "refused",
+        production.IN_DEFECT,
+    )
+    assert _outcome(production._next_stage, "scrapped", "packing", None, route) == (
+        "refused",
+        production.SCRAPPED,
+    )
+
+
+def test_packing_alone_takes_a_pack_wherever_it_stands():
+    for current in ("printed", "assembled", "welded", "soldered", "ready"):
+        assert production._next_stage(current, "packing", None, PACKING_ALONE) == "packed"
+    assert _outcome(production._next_stage, "defect", "packing", None, PACKING_ALONE) == (
+        "refused",
+        production.IN_DEFECT,
+    )
+
+
+def test_a_packed_pack_elsewhere_is_rechecked_at_vtk_and_past_every_other_table():
+    for route in (FULL_ROUTE, ALL_FIVE):
+        assert production._next_stage("packed", "testing", "ok", route) == "ready"
+        assert production._next_stage("packed", "testing", "defect", route) == "defect"
+        assert _outcome(production._next_stage, "packed", "welding", None, route) == (
+            "same_pass",
+            "welded",
+        )
+        assert _outcome(production._next_stage, "packed", "assembly", None, route) == (
+            "refused",
+            production.PAST_ASSEMBLY,
+        )
+
+
+def test_the_frozen_96_do_not_change_when_packing_is_ticked():
+    """Packing ticked moves nothing at the four work tables -- it only adds a fifth."""
+    differences = [
+        case
+        for case in CASES
+        if _outcome(_frozen_next_stage, *case) != _outcome(production._next_stage, *case, ALL_FIVE)
+    ]
+    assert differences == []

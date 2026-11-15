@@ -9,6 +9,7 @@ import { Button } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import { TableTab } from '@/MobileAuth/components/TableTab';
 
+import { PACKED_TODAY } from './stationDayText';
 import { stationErrorText } from './stationErrors';
 
 /**
@@ -36,6 +37,8 @@ function todayLine(view: StationView): string | null {
             return `${eventStageLabel('soldered')} на цьому столі сьогодні: ${today.soldered}`;
         case 'testing':
             return `Перевірено на цьому столі сьогодні: ${today.tested_ok + today.tested_defect}`;
+        case 'packing':
+            return `${PACKED_TODAY}: ${today.packed ?? 0}`;
         case null:
             return null;
     }

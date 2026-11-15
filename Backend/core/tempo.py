@@ -187,12 +187,35 @@ def worked_seconds(since: datetime, until: datetime, breaks: Sequence[Span] = ()
     return gap if taken >= gap else gap - taken
 
 
-def intervals(day_runs: list[list[TempoEvent]], breaks: Sequence[Span] = ()) -> list[Interval]:
-    """Each run's batches after its first, every unit of a batch at the per-unit seconds."""
+def table_runs(events: list[TempoEvent]) -> list[list[TempoEvent]]:
+    """Consecutive events at one table, in time order, whatever their stage.
+
+    For a caller that times one stage the tempo itself never reads -- the
+    order date's packing («ЗВ-3», `order_reads`) -- and hands over that
+    stage's events alone. `FAMILY_OF_STAGE` stays the four work families, so
+    packing never reaches a board, a chart, productivity or the norm clock.
+    """
+    out: list[list[TempoEvent]] = []
+    for event in sorted(events, key=lambda e: (e.scanned_at, e.key)):
+        if out and out[-1][-1].workplace_id == event.workplace_id:
+            out[-1].append(event)
+        else:
+            out.append([event])
+    return out
+
+
+def intervals(
+    day_runs: list[list[TempoEvent]], breaks: Sequence[Span] = (), family: str | None = None
+) -> list[Interval]:
+    """Each run's batches after its first, every unit of a batch at the per-unit seconds.
+
+    `family` names the runs of `table_runs`; without it each run's own family
+    is read (`runs` keeps only events that have one).
+    """
     out: list[Interval] = []
     for run in day_runs:
-        family = family_of(run[0])
-        assert family is not None  # noqa: S101 — runs() keeps only events with a family
+        named = family or family_of(run[0])
+        assert named is not None  # noqa: S101 — runs() keeps only events with a family
         for previous, batch in pairwise(batches(run)):
             worked = worked_seconds(previous[-1].scanned_at, batch[0].scanned_at, breaks)
             per_unit = worked / len(batch)
@@ -200,7 +223,7 @@ def intervals(day_runs: list[list[TempoEvent]], breaks: Sequence[Span] = ()) -> 
                 out.append(
                     Interval(
                         event=event,
-                        family=family,
+                        family=named,
                         seconds=per_unit,
                         batch_size=len(batch),
                         opens_batch=index == 0,

@@ -393,12 +393,17 @@ class PickModeBody(BaseModel):
 
 
 class RouteBody(BaseModel):
-    """«Етапи зі сканером»: the four ticks; all false is the service's sentence."""
+    """«Етапи зі сканером»: the five ticks; all false is the service's sentence.
+
+    `packing` («ЗВ-3») is optional: a tab opened before the fifth tick sends
+    four, and the service keeps the stored packing tick for it.
+    """
 
     assembly: bool
     welding: bool
     soldering: bool
     testing: bool
+    packing: bool | None = None
 
 
 class ReprintBody(BaseModel):

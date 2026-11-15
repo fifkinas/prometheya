@@ -128,6 +128,8 @@
   --color-stage-soldered: var(--p-stage-soldered);
   --color-stage-welded: var(--p-stage-welded);
   --color-stage-assembled: var(--p-stage-assembled);
+  /* «ЗВ-3»: packing is a neutral at the ink end, never a fifth hue (P-127 §1). */
+  --color-stage-packed: var(--p-stage-packed);
 
   /* «Р-27»: the assembly table's batch panel and the station's status chips,
      concept B's set carried over as values; nowhere else on the screen. */
@@ -293,6 +295,10 @@
   --p-stage-soldered: #c8830b;
   --p-stage-welded: #288ded;
   --p-stage-assembled: #834bb9;
+  /* «ЗВ-3», packing: a neutral lighter than «відправлено» (ink-subtle) — told
+     apart by lightness (OKLCH L 0.85 against 0.65) and the bar's 2 px gap;
+     11.2:1 on the surface, 9.3:1 on the track. */
+  --p-stage-packed: #d4cec4;
 
   --p-shadow-1: 0 1px 2px rgb(0 0 0 / 0.45);
   --p-shadow-2: 0 6px 18px rgb(0 0 0 / 0.38);
@@ -390,6 +396,8 @@
   --p-stage-soldered: #d39a25;
   --p-stage-welded: #1d5fb5;
   --p-stage-assembled: #a975e0;
+  /* «ЗВ-3», packing: darker than «відправлено» — L 0.34 against 0.52. */
+  --p-stage-packed: #3a3631;
 
   --p-shadow-1: 0 1px 2px rgb(27 25 22 / 0.06);
   --p-shadow-2: 0 6px 18px rgb(27 25 22 / 0.08);
@@ -456,6 +464,8 @@
     --p-stage-soldered: #d39a25;
     --p-stage-welded: #1d5fb5;
     --p-stage-assembled: #a975e0;
+    /* «ЗВ-3»: paper's «відправлено» is #555555, so packing takes its own step. */
+    --p-stage-packed: #222222;
   }
 }
 

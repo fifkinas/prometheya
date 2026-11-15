@@ -246,7 +246,14 @@ async def test_the_settings_say_the_route_the_ready_stage_and_the_orders_in_work
 
     data = (await client.get(f"{API}/settings", headers=auth_cookie(lead))).json()["data"]
 
-    assert data["route"] == {"assembly": True, "welding": True, "soldering": True, "testing": True}
+    # «ЗВ-3»: the fifth tick is off after the deploy.
+    assert data["route"] == {
+        "assembly": True,
+        "welding": True,
+        "soldering": True,
+        "testing": True,
+        "packing": False,
+    }
     assert data["ready_stage"] == "ready"
     assert data["orders_in_work"] == before + 1
 
@@ -264,7 +271,8 @@ async def test_only_the_current_articles_holders_change_the_route(
     saved = await client.put(f"{API}/route", json=body, headers=auth_cookie(lead))
     assert saved.status_code == 200, saved.text
     data = saved.json()["data"]
-    assert data["route"] == body
+    # A body without `packing` keeps the stored tick («ЗВ-3»): off.
+    assert data["route"] == {**body, "packing": False}
     assert data["ready_stage"] == "ready"
     line = (
         await db.execute(

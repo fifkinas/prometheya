@@ -14,14 +14,21 @@ import type { TempoFamily } from './tempo';
  * keeps `--p-chart-*`.
  *
  * Keyed by the route's stage names (`core/route.STAGE_RANK`; `ready` is
- * «ВТК»), so packing («ЗВ-3», plan P-127 §1: a fifth route stage on a neutral
- * token, no fifth hue) is one more line in the union and one in the map.
+ * «ВТК»). Packing («ЗВ-3», P-127 §1) is the fifth route stage on a neutral
+ * token, `--p-stage-packed`, never a fifth hue; the packing table has no tempo,
+ * so it has no family and no line in `FAMILY_STAGE`.
  */
 
 /** The route stages the bar draws, in the line's order. */
-export type BarStage = 'assembled' | 'welded' | 'soldered' | 'ready';
+export type BarStage = 'assembled' | 'welded' | 'soldered' | 'ready' | 'packed';
 
-export const BAR_STAGES: readonly BarStage[] = ['assembled', 'welded', 'soldered', 'ready'];
+export const BAR_STAGES: readonly BarStage[] = [
+    'assembled',
+    'welded',
+    'soldered',
+    'ready',
+    'packed',
+];
 
 export interface StageLook {
     /** The colour as a CSS value — for SVG and recharts, which take no class. */
@@ -71,6 +78,25 @@ export const STAGE_LOOK: Record<BarStage, StageLook> = {
         waitWord: 'ВТК',
         segmentWord: 'готово',
     },
+    // «ЗВ-3»: a neutral at the ink end, no fifth hue (P-127 §1). «Відправлено»
+    // is the muted neutral left of it; the two differ by lightness and the gap.
+    packed: {
+        color: 'var(--color-stage-packed)',
+        bg: 'bg-stage-packed',
+        text: 'text-stage-packed',
+        word: 'Упаковано',
+        waitWord: 'пакування',
+        segmentWord: 'упаковано',
+    },
+};
+
+/** A route stage of the ETA (`core/eta`: `testing` is «ВТК») as the bar's stage. */
+export const ETA_STAGE: Record<TempoFamily | 'packed', BarStage> = {
+    assembled: 'assembled',
+    welded: 'welded',
+    soldered: 'soldered',
+    testing: 'ready',
+    packed: 'packed',
 };
 
 /** A code the server sent is a stage the bar knows — anything else draws nothing. */

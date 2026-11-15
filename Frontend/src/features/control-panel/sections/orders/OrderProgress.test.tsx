@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     OrderDetailSchema,
+    OrderEtaSchema,
     OrderSchema,
     readiness,
     type OrderBar,
@@ -492,5 +493,176 @@ describe('the order answer («ЗВ-1»)', () => {
         expect(parsed.bar?.shipped).toBe(300);
         expect(parsed.shipments?.[0]?.quantity).toBe(300);
         expect(parsed.acts.may_send).toBe(true);
+    });
+});
+
+/** «ЗВ-3»: a small order with packing in it, numbers under a thousand so no group separator. */
+const SMALL_BAR: OrderBar = {
+    quantity: 100,
+    done: 60,
+    waiting: [
+        { stage: 'soldered', next: 'ready', packs: 10 },
+        { stage: 'welded', next: 'soldered', packs: 10 },
+        { stage: 'assembled', next: 'welded', packs: 10 },
+    ],
+    idle: 10,
+    passed: { assembled: 90, welded: 80, soldered: 70, ready: 60 },
+};
+const SMALL_SHARES = { assembled: 90, welded: 80, soldered: 70, ready: 60 };
+
+describe('the packed packs on the bar («ЗВ-3», P-127 §1)', () => {
+    it('draws packed packs as their own neutral part inside done, packing unticked', () => {
+        const parts = barSegments({ ...SMALL_BAR, packed: 25 });
+        expect(parts.map((part) => part.key)).toEqual([
+            'packed',
+            'done',
+            'past-soldered',
+            'past-welded',
+            'past-assembled',
+            'idle',
+        ]);
+        expect(parts[0]).toMatchObject({ stage: 'packed', packs: 25, words: 'упаковано' });
+        expect(parts[1]).toMatchObject({ packs: 35, words: 'готово' });
+        expect(parts.reduce((sum, part) => sum + part.packs, 0)).toBe(100);
+    });
+
+    it('takes the sent packs out of the packed part first', () => {
+        const parts = barSegments({ ...SMALL_BAR, packed: 25, shipped: 15 });
+        expect(parts.slice(0, 3)).toMatchObject([
+            { key: 'shipped', packs: 15 },
+            { key: 'packed', packs: 10, words: 'упаковано, на полиці' },
+            { key: 'done', packs: 35, words: 'готово, на полиці' },
+        ]);
+    });
+
+    it('never draws more than seven parts: sent, packed, four boundaries, idle', () => {
+        const ticked: OrderBar = {
+            quantity: 100,
+            done: 30,
+            packed: 30,
+            shipped: 10,
+            waiting: [
+                { stage: 'ready', next: 'packed', packs: 20 },
+                { stage: 'soldered', next: 'ready', packs: 10 },
+                { stage: 'welded', next: 'soldered', packs: 10 },
+                { stage: 'assembled', next: 'welded', packs: 10 },
+            ],
+            idle: 20,
+            passed: { assembled: 80, welded: 70, soldered: 60, ready: 50, packed: 30 },
+        };
+        const parts = barSegments(ticked).filter((part) => part.packs > 0);
+        expect(parts.map((part) => part.key)).toEqual([
+            'shipped',
+            'packed',
+            'past-ready',
+            'past-soldered',
+            'past-welded',
+            'past-assembled',
+            'idle',
+        ]);
+        expect(barSegments(ticked).reduce((sum, part) => sum + part.packs, 0)).toBe(100);
+    });
+
+    it('paints the packed part and its key with the packing token, never a stage hue', () => {
+        render(
+            <OrderProgress
+                variant="page"
+                percent={75}
+                ready={60}
+                total={100}
+                bar={{ ...SMALL_BAR, packed: 25 }}
+                stagePercent={SMALL_SHARES}
+                routeStages={['assembled', 'welded', 'soldered', 'ready']}
+                unscanned=""
+            />,
+        );
+        expect(document.querySelector('[data-segment="packed"]')).toHaveClass('bg-stage-packed');
+        const key = document.querySelector('[data-stage-key="packed"]');
+        expect(key).toHaveClass('bg-stage-packed', 'h-2', 'w-3.5', 'rounded-full');
+        // Unticked, packing is only a number: its own row, no share.
+        const row = screen.getByText('Упаковано').closest('li');
+        expect(row?.textContent).toContain('25');
+        expect(row?.textContent).toContain('з готових 60');
+        expect(row?.textContent).not.toContain('%');
+    });
+
+    it('draws no packed part and no row when nothing is packed or the server is older', () => {
+        expect(barSegments(SMALL_BAR).map((part) => part.key)).not.toContain('packed');
+        render(
+            <OrderProgress
+                variant="page"
+                percent={75}
+                ready={60}
+                total={100}
+                bar={SMALL_BAR}
+                stagePercent={SMALL_SHARES}
+                routeStages={['assembled', 'welded', 'soldered', 'ready']}
+                unscanned=""
+            />,
+        );
+        expect(screen.queryByText('Упаковано')).not.toBeInTheDocument();
+    });
+
+    it('makes packing the last stage row, keyed by its own neutral, when it is ticked', () => {
+        render(
+            <OrderProgress
+                variant="page"
+                percent={68}
+                ready={30}
+                total={100}
+                bar={{
+                    ...SMALL_BAR,
+                    done: 30,
+                    packed: 30,
+                    waiting: [{ stage: 'ready', next: 'packed', packs: 30 }, ...SMALL_BAR.waiting],
+                    passed: { ...SMALL_BAR.passed, packed: 30 },
+                }}
+                stagePercent={{ ...SMALL_SHARES, packed: 30 }}
+                routeStages={['assembled', 'welded', 'soldered', 'ready', 'packed']}
+                unscanned=""
+            />,
+        );
+        const rows = screen.getAllByText('Упаковано');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.closest('li')?.querySelector('[data-stage-key="packed"]')).not.toBeNull();
+    });
+});
+
+describe('the order answer with packing («ЗВ-3»)', () => {
+    it('reads an older answer with no packed count and four-stage minutes', () => {
+        const parsed = OrderSchema.parse(order());
+        expect(parsed.packed).toBeUndefined();
+        expect(parsed.bar?.packed).toBeUndefined();
+        expect(OrderEtaSchema.safeParse(estimate()).success).toBe(true);
+    });
+
+    it('reads the packed counts and the minutes of a ticked packing stage', () => {
+        const parsed = OrderSchema.parse(
+            order({
+                packed: 4,
+                items: [orderItem({ packed: 4 })],
+                bar: { ...SMALL_BAR, packed: 4 },
+            }),
+        );
+        expect(parsed.packed).toBe(4);
+        expect(parsed.items[0]?.packed).toBe(4);
+        const eta = OrderEtaSchema.parse({
+            state: 'unknown',
+            unknown_stage: 'packed',
+            ahead: [],
+            articles: [
+                {
+                    battery_id: 3,
+                    stages: {
+                        assembled: null,
+                        welded: null,
+                        soldered: null,
+                        testing: null,
+                        packed: null,
+                    },
+                },
+            ],
+        });
+        expect(eta.state === 'unknown' && eta.unknown_stage).toBe('packed');
     });
 });
