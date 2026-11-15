@@ -36,10 +36,15 @@ export const OrderBarSchema = z.object({
     idle: z.number().int(),
     /** Packs past each ticked stage, capped, in the line's order. */
     passed: z.record(z.string(), z.number().int()),
+    /** «ЗВ-1»: the sent packs — the far-left part of `done`, never more than it.
+        Absent from an older server. */
+    shipped: z.number().int().optional(),
 });
 export type OrderBar = z.infer<typeof OrderBarSchema>;
 
 export const OrderItemSchema = z.object({
+    /** «ЗВ-1»: the row's own id — what a shipment line names. Absent from an older server. */
+    item_id: z.number().int().optional(),
     battery_id: z.number().int(),
     /** The article as the label prints it — what both sides call the battery. */
     article: z.string(),
@@ -58,6 +63,14 @@ export const OrderItemSchema = z.object({
     /** «ЗВ-2a»: absent from an older server — then the single bar of «У-3». */
     bar: OrderBarSchema.optional(),
     stage_percent: z.record(z.string(), z.number()).optional(),
+    /** «ЗВ-1», derived and never stored: Σ the live shipments of this article. */
+    shipped: z.number().int().optional(),
+    /** Ready but not sent, never below 0 (a route that grew after a shipment). */
+    on_shelf: z.number().int().optional(),
+    /** Ordered but not sent. */
+    remaining: z.number().int().optional(),
+    /** What one truck may take now: the smaller of the shelf and what is owed. */
+    sendable: z.number().int().optional(),
 });
 export type OrderItem = z.infer<typeof OrderItemSchema>;
 
@@ -204,6 +217,10 @@ export const OrderSchema = z.object({
     /** The order's bar by stage and each ticked stage's share; absent from an older server. */
     bar: OrderBarSchema.optional(),
     stage_percent: z.record(z.string(), z.number()).optional(),
+    /** «ЗВ-1»: the sums over the articles; absent from an older server. */
+    shipped: z.number().int().optional(),
+    on_shelf: z.number().int().optional(),
+    remaining: z.number().int().optional(),
 });
 export type Order = z.infer<typeof OrderSchema>;
 
@@ -241,6 +258,12 @@ export const OrderActsSchema = z.object({
     may_ship: z.boolean(),
     /** The sentence beside a greyed «Відвантажено»; null when it is not greyed. */
     ship_refusal: z.string().nullable(),
+    /** «ЗВ-1»: a truck may leave now. Absent from an older server — then «Відвантажено». */
+    may_send: z.boolean().optional(),
+    /** Why nothing can leave now, in the server's words; null otherwise. */
+    send_refusal: z.string().nullable().optional(),
+    /** «Скасувати» on a shipment row. */
+    may_void: z.boolean().optional(),
 });
 export type OrderActs = z.infer<typeof OrderActsSchema>;
 
@@ -255,6 +278,21 @@ export const OrderArrivalSchema = z.object({
 });
 export type OrderArrival = z.infer<typeof OrderArrivalSchema>;
 
+/** One article of one truck («ЗВ-1»); a voided row stays and says who voided it and why. */
+export const OrderShipmentSchema = z.object({
+    id: z.number().int(),
+    item_id: z.number().int(),
+    article: z.string(),
+    quantity: z.number().int(),
+    shipped_at: z.string().nullable(),
+    shipped_by_name: z.string(),
+    note: z.string().nullable(),
+    voided_at: z.string().nullable(),
+    voided_by_name: z.string().nullable(),
+    void_reason: z.string().nullable(),
+});
+export type OrderShipment = z.infer<typeof OrderShipmentSchema>;
+
 export const OrderDetailSchema = OrderSchema.extend({
     revisions: z.array(OrderRevisionSchema),
     files: z.array(OrderFileSchema),
@@ -262,6 +300,8 @@ export const OrderDetailSchema = OrderSchema.extend({
     acts: OrderActsSchema,
     /** «Хто робив» — the plant's to read; null for the partner. */
     people: z.array(ProductivityPersonSchema).nullable().optional(),
+    /** «ЗВ-1»: every shipment row, newest first; absent from an older server. */
+    shipments: z.array(OrderShipmentSchema).optional(),
 });
 export type OrderDetail = z.infer<typeof OrderDetailSchema>;
 
@@ -356,6 +396,23 @@ export const ordersApi = {
     ship: async (id: number): Promise<OrderDetail> => {
         const res = await api.post<Envelope>(`${BASE}/${id}/ship`);
         return validate(OrderDetailSchema, res.data, 'orders/ship');
+    },
+
+    /** «Відправити»: one truck — a count per article, capped by the shelf («ЗВ-1»). */
+    sendShipment: async (
+        id: number,
+        body: { lines: { item_id: number; quantity: number }[]; note: string | null },
+    ): Promise<OrderDetail> => {
+        const res = await api.post<Envelope>(`${BASE}/${id}/shipments`, body);
+        return validate(OrderDetailSchema, res.data, 'orders/shipments');
+    },
+
+    /** «Скасувати» a shipment row with its reason; a closed order owed something reopens. */
+    voidShipment: async (id: number, shipmentId: number, reason: string): Promise<OrderDetail> => {
+        const res = await api.post<Envelope>(`${BASE}/${id}/shipments/${shipmentId}/void`, {
+            reason,
+        });
+        return validate(OrderDetailSchema, res.data, 'orders/shipments/void');
     },
 
     attach: async (id: number, file: File, kind: OrderFileKind): Promise<OrderFile> => {

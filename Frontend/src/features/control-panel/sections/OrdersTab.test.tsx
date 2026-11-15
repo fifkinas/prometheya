@@ -122,6 +122,18 @@ describe('OrdersTab', () => {
         expect(screen.getByText(/готово 312 з 1/)).toBeInTheDocument();
     });
 
+    it('«ЗВ-1»: a row says what went out and what is left once a truck has left', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([
+            order({ id: 12, ready: 500, shipped: 300, on_shelf: 200, remaining: 1200 }),
+            order({ id: 13, order_number: 'ORD-00013', shipped: 0, remaining: 1500 }),
+        ]);
+        renderTab();
+
+        expect(await screen.findByText('Відправлено 300 · Залишилось 1 200')).toBeInTheDocument();
+        // Nothing sent yet, or an older server: no line at all.
+        expect(screen.getAllByText(/^Відправлено /)).toHaveLength(1);
+    });
+
     it('says what the order is short of in danger, with «довеземо до» beside it', async () => {
         vi.mocked(ordersApi.list).mockResolvedValue([
             order({

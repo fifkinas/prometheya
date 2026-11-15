@@ -2,12 +2,18 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { OrderSchema, readiness, type OrderBar, type OrderEta } from '@/api/orders.api';
-import { order, orderItem } from '@/test/orders';
+import {
+    OrderDetailSchema,
+    OrderSchema,
+    readiness,
+    type OrderBar,
+    type OrderEta,
+} from '@/api/orders.api';
+import { order, orderDetail, orderItem } from '@/test/orders';
 
 import { durationWords, etaSentence } from './etaWords';
 import { EtaBlock, OrderProgress } from './OrderProgress';
-import { SEGMENT_FLOOR_PX, segmentWidths } from './stageBar';
+import { SEGMENT_FLOOR_PX, barSegments, segmentWidths } from './stageBar';
 
 /**
  * The bar and the date of an order («У-3», «У-3a»).
@@ -381,5 +387,110 @@ describe('readiness («ЗВ-0a»)', () => {
                 }),
             ),
         ).toEqual({ stage: 'assembled', word: 'Збірка', full: false, shippedStage: 'assembled' });
+    });
+});
+
+describe('the sent packs on the bar («ЗВ-1», P-99 §6)', () => {
+    it('draws them neutral at the far left of done, with their number in a row', () => {
+        render(
+            <OrderProgress
+                variant="page"
+                percent={71.9}
+                ready={3000}
+                total={4500}
+                bar={{ ...SAMPLE_BAR, shipped: 1000 }}
+                stagePercent={SAMPLE_SHARES}
+                routeStages={['assembled', 'welded', 'soldered', 'ready']}
+                unscanned=""
+            />,
+        );
+        expect(segments()).toEqual([
+            'shipped',
+            'done',
+            'past-soldered',
+            'past-welded',
+            'past-assembled',
+            'idle',
+        ]);
+        const sent = document.querySelector('[data-segment="shipped"]');
+        expect(sent).toHaveClass('bg-ink-subtle');
+        expect(sent?.className).not.toMatch(/bg-stage-/);
+        expect(screen.getByText('Відправлено').closest('li')?.textContent).toMatch(
+            /^Відправлено1\s000на полиці 2\s000$/,
+        );
+        expect(screen.getByRole('progressbar').getAttribute('aria-valuetext')).toMatch(
+            /: відправлено 1\s000; готово, на полиці 2\s000; спаяно/,
+        );
+    });
+
+    it('never draws more than six parts nor more sent than done', () => {
+        const parts = barSegments({ ...SAMPLE_BAR, shipped: 9999 });
+        expect(parts.length).toBeLessThanOrEqual(6);
+        expect(parts[0]).toMatchObject({ key: 'shipped', packs: 3000 });
+        expect(parts[1]).toMatchObject({ key: 'done', packs: 0 });
+        expect(parts.reduce((sum, part) => sum + part.packs, 0)).toBe(4500);
+    });
+
+    it('draws no sent part when nothing went out or the server is older', () => {
+        expect(barSegments({ ...SAMPLE_BAR, shipped: 0 }).map((s) => s.key)).not.toContain(
+            'shipped',
+        );
+        expect(barSegments(SAMPLE_BAR)[0]).toMatchObject({ key: 'done', words: 'готово' });
+    });
+});
+
+describe('the order answer («ЗВ-1»)', () => {
+    it('reads an older answer without the shipment numbers', () => {
+        expect(OrderSchema.safeParse(order()).success).toBe(true);
+        const old = OrderDetailSchema.parse(orderDetail());
+        expect(old.shipments).toBeUndefined();
+        expect(old.acts.may_send).toBeUndefined();
+    });
+
+    it('reads the new numbers, the shipments and the new acts', () => {
+        const parsed = OrderDetailSchema.parse({
+            ...orderDetail({
+                items: [
+                    orderItem({
+                        item_id: 41,
+                        shipped: 300,
+                        on_shelf: 12,
+                        remaining: 1200,
+                        sendable: 12,
+                    }),
+                ],
+                acts: {
+                    may_edit: true,
+                    may_cancel: true,
+                    may_ship: false,
+                    ship_refusal: null,
+                    may_send: true,
+                    send_refusal: null,
+                    may_void: true,
+                },
+                shipments: [
+                    {
+                        id: 5,
+                        item_id: 41,
+                        article: 'PRO-3S4P-21700-EVE50E',
+                        quantity: 300,
+                        shipped_at: '2026-11-14T10:00:00+02:00',
+                        shipped_by_name: 'Директор Заводу',
+                        note: null,
+                        voided_at: null,
+                        voided_by_name: null,
+                        void_reason: null,
+                    },
+                ],
+            }),
+            shipped: 300,
+            on_shelf: 12,
+            remaining: 1200,
+            bar: { ...SAMPLE_BAR, shipped: 300 },
+        });
+        expect(parsed.items[0]?.sendable).toBe(12);
+        expect(parsed.bar?.shipped).toBe(300);
+        expect(parsed.shipments?.[0]?.quantity).toBe(300);
+        expect(parsed.acts.may_send).toBe(true);
     });
 });
