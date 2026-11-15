@@ -165,17 +165,22 @@ def order_route(order: ProductionOrder, current: Route) -> Route:
 def _item_view(
     item: ProductionOrderItem, stages: dict[str, int], route: Route = FULL_ROUTE
 ) -> dict[str, Any]:
+    passed = eta.passed(stages)
+    bar = eta.stage_bar(passed, item.quantity, route)
     return {
         "battery_id": item.battery_id,
         "article": article(item),
         "display_name": item.battery.display_name if item.battery is not None else None,
         "quantity": item.quantity,
         "counts": dict(stages),
-        "passed": eta.passed(stages),
+        "passed": passed,
         "made": live(stages),
         # Done for the order: past the last ticked stage (`core.route`).
         "ready": route.done(stages),
         "percent": eta.weighted_percent([(item.quantity, stages)], route),
+        # «ЗВ-2a»: the segments and each ticked stage's share, drawn as sent.
+        "bar": bar.view(),
+        "stage_percent": bar.stage_percent,
     }
 
 
@@ -184,6 +189,9 @@ def _order_view(
 ) -> dict[str, Any]:
     route = order_route(order, current)
     items = [_item_view(item, counts.get(item.battery_id, {}), route) for item in order.items]
+    bar = eta.StageBar.empty(route)
+    for item in items:
+        bar = bar + eta.stage_bar(item["passed"], item["quantity"], route)
     return {
         "id": order.id,
         "order_number": order.order_number,
@@ -212,6 +220,13 @@ def _order_view(
         "ready_stage": route.last,
         "ready_stage_word": stage_word(route.last),
         "route_full": route.is_full,
+        # «ЗВ-2a»: the ticked stages in code and in words, and the stages nobody
+        # scans -- the lines under the bar read these, never a list of their own.
+        "route_stages": list(route.stages),
+        "route_words": route.words(),
+        "unscanned_words": route.unscanned_words(),
+        "bar": bar.view(),
+        "stage_percent": bar.stage_percent,
         "shipped_stage": order.shipped_stage,
         "passed": {stage: sum(i["passed"][stage] for i in items) for stage in eta.STAGES},
         "spoiled": {

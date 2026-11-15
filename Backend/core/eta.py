@@ -8,7 +8,9 @@ an order and the date beside it.
 medians say what each stage costs: a 1 500-pack order with 400 packs welded
 would read 0 % for two days on a ready-only bar. The words beside it are the
 ready count, so both truths show. Spoiled packs (`defect`, `scrapped`,
-`discarded`) sit outside the bar and are named beside it.
+`discarded`) sit outside the bar and are named beside it. Since «ЗВ-2a» the
+bar is one segment per stage (`stage_bar`), and the percent is the mean of the
+ticked stages' capped shares -- the same number read off the same geometry.
 
 **The date** («У-3a» — the owner:
 «сколько варится, паяется конкретная батарея, и всё время обновляться»).
@@ -109,20 +111,113 @@ def route_stages(route: Route) -> tuple[str, ...]:
 
 
 def weighted_percent(rows: list[tuple[int, dict[str, int]]], route: Route = FULL_ROUTE) -> float:
-    """The bar: Σ share of each pack's stage over Σ ordered, each row capped at its quantity.
+    """The order's «Виконано N %»: the mean of the ticked stages' capped shares («ЗВ-2a»).
 
-    Capped per row, because spares printed over an order are packs too, and a
-    row cannot be more than done. The share is the ticked stages a pack has
-    passed over the ticked stages («ЗВ-0a»); all four ticked is `STAGE_WEIGHTS`.
+    One rule, one place: it is `StageBar.percent` over the rows' bars. Each
+    stage is capped per row at the ordered quantity (spares printed over an
+    order are packs too, and a row cannot be more than done at any stage).
+    Under the full route and without over-printing it is the old quarter rule
+    (`STAGE_WEIGHTS`) number for number; an over-printed row reads lower by
+    design -- 100 ordered, 50 ready + 60 soldered: 87,5 %, not 95 %.
     """
-    total = sum(quantity for quantity, _ in rows)
-    if total <= 0:
-        return 0.0
-    done = 0.0
+    total = StageBar.empty(route)
     for quantity, counts in rows:
-        weighted = sum(route.pack_share(stage) * n for stage, n in counts.items())
-        done += min(float(quantity), weighted)
-    return round(100.0 * done / total, 1)
+        total = total + stage_bar(passed(counts), quantity, route)
+    return total.percent
+
+
+@dataclass(frozen=True)
+class StageBar:
+    """The bar of one row, or of several summed: packs per ticked stage, capped.
+
+    `capped[s]` is `min(passed_s, quantity)` per row (summed over the rows of
+    an order), keyed by the route's stage names (`ready` is «ВТК»), in the
+    line's order. Everything the page draws is read off it -- the segments sum
+    exactly to the quantity, so the screen does no arithmetic of its own.
+    """
+
+    quantity: int
+    stages: tuple[str, ...]
+    capped: dict[str, int]
+
+    @classmethod
+    def empty(cls, route: Route) -> StageBar:
+        return cls(0, route.stages, dict.fromkeys(route.stages, 0))
+
+    def __add__(self, other: StageBar) -> StageBar:
+        if self.stages != other.stages:
+            raise ValueError("bars over two routes cannot be summed")
+        return StageBar(
+            self.quantity + other.quantity,
+            self.stages,
+            {s: self.capped[s] + other.capped[s] for s in self.stages},
+        )
+
+    @property
+    def done(self) -> int:
+        """Packs at or past the last ticked stage."""
+        return self.capped[self.stages[-1]]
+
+    @property
+    def idle(self) -> int:
+        """Packs before the first ticked stage -- «Не розпочато»."""
+        return self.quantity - self.capped[self.stages[0]]
+
+    def waiting(self) -> list[dict[str, Any]]:
+        """One segment per ticked boundary, most finished first: the packs past
+        `stage` and not past `next` -- «чекають {next} N»."""
+        out = []
+        for i in range(len(self.stages) - 2, -1, -1):
+            here, nxt = self.stages[i], self.stages[i + 1]
+            out.append({"stage": here, "next": nxt, "packs": self.capped[here] - self.capped[nxt]})
+        return out
+
+    @property
+    def stage_percent(self) -> dict[str, float]:
+        """Each ticked stage's capped share of the quantity, in percent."""
+        if self.quantity <= 0:
+            return dict.fromkeys(self.stages, 0.0)
+        return {s: round(100.0 * self.capped[s] / self.quantity, 1) for s in self.stages}
+
+    @property
+    def percent(self) -> float:
+        """The mean of the ticked stages' capped shares -- «Виконано N %»."""
+        if self.quantity <= 0:
+            return 0.0
+        share = sum(self.capped.values()) / (len(self.stages) * self.quantity)
+        return round(100.0 * share, 1)
+
+    def view(self) -> dict[str, Any]:
+        """The geometry as the screens read it: done, the waiting segments, idle, the counts."""
+        return {
+            "quantity": self.quantity,
+            "done": self.done,
+            "waiting": self.waiting(),
+            "idle": self.idle,
+            "passed": dict(self.capped),
+        }
+
+
+def stage_bar(
+    passed_by_stage: dict[str, int], quantity: int, route: Route = FULL_ROUTE
+) -> StageBar:
+    """The bar of one row from its cumulative `passed` (this module's stage names).
+
+    Each ticked stage is capped at the ordered quantity, `c_s = min(passed_s,
+    quantity)`. The segments are `done` (at or past `route.last`), one per
+    ticked boundary (past one ticked stage, not past the next), and `idle`
+    (before the first) -- they sum exactly to the quantity. `passed` is
+    cumulative by construction; a later stage is still held under an earlier
+    one, so no segment is ever negative whatever the input.
+    """
+    quantity = max(0, int(quantity))
+    capped: dict[str, int] = {}
+    ceiling = quantity
+    for stage in route.stages:
+        n = max(0, min(int(passed_by_stage.get(ROUTE_STAGE[stage], 0)), ceiling))
+        capped[stage] = n
+        ceiling = n
+    return StageBar(quantity, route.stages, capped)
 
 
 @dataclass
