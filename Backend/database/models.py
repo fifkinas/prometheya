@@ -915,8 +915,10 @@ class ProductionOrder(Base):
             "(status = 'cancelled') = (cancelled_at IS NOT NULL)",
             name="ck_production_orders_cancelled_fields",
         ),
+        # «ЗВ-3»: `packed` once packing is the last ticked stage.
         CheckConstraint(
-            "shipped_stage IS NULL OR shipped_stage IN ('assembled', 'welded', 'soldered', 'ready')",
+            "shipped_stage IS NULL OR shipped_stage IN "
+            "('assembled', 'welded', 'soldered', 'ready', 'packed')",
             name="ck_production_orders_shipped_stage",
         ),
     )
@@ -4178,6 +4180,11 @@ class ProductionSettings(Base):
     scan_testing: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=sa_text("true")
     )
+    # «ЗВ-3»: the fifth tick, after «ВТК». False by default, so the deploy
+    # changes nothing; ticked, packing is the last stage of the route.
+    scan_packing: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("false")
+    )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -4215,7 +4222,7 @@ class ProductionSettings(Base):
             "assembly_pick_mode IN ('both', 'order')", name="ck_production_settings_pick_mode"
         ),
         CheckConstraint(
-            "scan_assembly OR scan_welding OR scan_soldering OR scan_testing",
+            "scan_assembly OR scan_welding OR scan_soldering OR scan_testing OR scan_packing",
             name="ck_production_settings_route_not_empty",
         ),
     )
@@ -4286,7 +4293,7 @@ class Workplace(Base):
         CheckConstraint("code ~ '^[0-9a-z_]{1,16}$'", name="ck_workplaces_code"),
         CheckConstraint(
             "station_kind IS NULL OR station_kind IN "
-            "('assembly', 'welding', 'soldering', 'testing')",
+            "('assembly', 'welding', 'soldering', 'testing', 'packing')",
             name="ck_workplaces_station_kind",
         ),
     )
@@ -4477,7 +4484,7 @@ class BatteryUnit(Base):
         CheckConstraint("serial ~ '^[0-9]{10}$'", name="ck_battery_units_serial"),
         CheckConstraint(
             "current_stage IN ('printed', 'assembled', 'welded', 'soldered', 'ready', "
-            "'defect', 'scrapped', 'discarded')",
+            "'packed', 'defect', 'scrapped', 'discarded')",
             name="ck_battery_units_stage",
         ),
         CheckConstraint("rework_pass BETWEEN 1 AND 9", name="ck_battery_units_rework_pass"),
@@ -4570,7 +4577,8 @@ class StageEvent(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "stage IN ('assembled', 'welded', 'soldered', 'tested_ok', 'tested_defect', 'reprint')",
+            "stage IN ('assembled', 'welded', 'soldered', 'tested_ok', 'tested_defect', "
+            "'reprint', 'packed')",
             name="ck_stage_events_stage",
         ),
         CheckConstraint(
