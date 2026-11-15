@@ -30,6 +30,7 @@ from core.security import (
     COOKIE_PARAMS,
     Permission,
     RequirePermission,
+    cookie_session_subject,
     create_session_token,
     get_current_user,
     payroll_number,
@@ -230,13 +231,29 @@ async def check_auth_status(
     return {"status": status}
 
 
+# The session check reads the database on every call and answers name, role
+# and permissions, so an unthrottled loop is both an oracle and a load
+# generator; the panel polls it legitimately, so the ceiling is high.
+#
+# «СК-46» (the night smoke of 14.11.2026): it used to count per client address,
+# and the plant reaches the server as ONE address — every phone, tablet and
+# office screen shared 240 checks per ten minutes, and the 429 landed on
+# whoever asked next. So the working limit is per device (`sid:<jti>`, then
+# `worker:<code>`), and a request with no valid cookie — none at all or a
+# forged one — still counts against the address, where the route refuses it
+# before any database read. Module-level so a test can override either one.
+check_session_rate = RateLimit(
+    "check_session", limit=240, window=600, key_by=cookie_session_subject
+)
+# The address ceiling underneath, sized for the whole plant behind one address:
+# it bounds the key space above (a fresh session per request), it is not the
+# working limit.
+check_session_ip_rate = RateLimit("check_session_ip", limit=3000, window=600)
+
+
 @router.get(
     "/check-session",
-    # The one auth route without a limiter. It reads the database on every
-    # call and answers name, role and permissions — generous enough that an
-    # unthrottled loop is both an oracle and a load generator. The ceiling is
-    # high because the panel polls it legitimately.
-    dependencies=[Depends(RateLimit("check_session", limit=240, window=600))],
+    dependencies=[Depends(check_session_rate), Depends(check_session_ip_rate)],
 )
 async def check_session(
     worker_code: str | None = Cookie(None),
