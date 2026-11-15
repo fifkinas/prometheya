@@ -48,6 +48,9 @@ function ItemsTable({ order }: { order: OrderDetail }) {
         order.items.some((item) => (item.counts[stage] ?? 0) > 0),
     );
     const stages = [...FLOW_STAGES, ...spoiled];
+    // «ЗВ-2a»: the thin bar on every article line, when the server sends one
+    // and the order is not cancelled (a cancelled order draws no bar).
+    const staged = order.status !== 'cancelled' && order.items.some((item) => item.bar);
     const total = (stage: string) =>
         order.items.reduce((sum, item) => sum + (item.counts[stage] ?? 0), 0);
     return (
@@ -61,6 +64,11 @@ function ItemsTable({ order }: { order: OrderDetail }) {
                         <th scope="col" className="px-2 py-2 text-right font-semibold">
                             Замовлено
                         </th>
+                        {staged && (
+                            <th scope="col" className="px-2 py-2 font-semibold">
+                                Виконано
+                            </th>
+                        )}
                         {stages.map((stage) => (
                             <th
                                 key={stage}
@@ -88,6 +96,17 @@ function ItemsTable({ order }: { order: OrderDetail }) {
                             <td className="px-2 py-2 text-right font-semibold text-ink">
                                 {pieces(item.quantity)}
                             </td>
+                            {staged && (
+                                <td className="px-2 py-2">
+                                    <OrderProgress
+                                        variant="thin"
+                                        percent={item.percent}
+                                        ready={item.ready}
+                                        total={item.quantity}
+                                        bar={item.bar}
+                                    />
+                                </td>
+                            )}
                             {stages.map((stage) => (
                                 <td key={stage} className="px-2 py-2 text-right text-ink">
                                     {pieces(item.counts[stage] ?? 0)}
@@ -105,6 +124,17 @@ function ItemsTable({ order }: { order: OrderDetail }) {
                             <td className="px-2 py-2 text-right font-semibold">
                                 {pieces(order.total)}
                             </td>
+                            {staged && (
+                                <td className="px-2 py-2">
+                                    <OrderProgress
+                                        variant="thin"
+                                        percent={order.percent}
+                                        ready={order.ready}
+                                        total={order.total}
+                                        bar={order.bar}
+                                    />
+                                </td>
+                            )}
                             {stages.map((stage) => (
                                 <td key={stage} className="px-2 py-2 text-right font-semibold">
                                     {pieces(total(stage))}
@@ -703,17 +733,26 @@ export default function OrderPage({
                 />
                 <div className="mb-4 flex flex-col gap-4">
                     <OrderProgress
+                        variant="page"
+                        cancelled={order.status === 'cancelled'}
                         percent={order.percent}
                         ready={order.ready}
                         total={order.total}
                         passed={order.passed}
                         spoiled={order.spoiled}
+                        bar={order.bar}
+                        stagePercent={order.stage_percent}
+                        routeStages={order.route_stages}
+                        unscanned={order.unscanned_words}
                         // The quarter-a-stage sentence is true of the full route only.
                         explain={counted.full}
                     />
-                    {/* «ЗВ-0a»: a shipped order names its stage in the shipped line above. */}
+                    {/* «ЗВ-0a», «ЗВ-2a» (card «В-117»): a short route names every stage it
+                        scans, in the server's words; a shipped order names its stage
+                        in the shipped line above. */}
                     {!counted.full && order.status !== 'shipped' && (
                         <p className="m-0 text-sm text-ink-muted">
+                            {order.route_words ? `Скануємо: ${order.route_words}. ` : ''}
                             Готовність рахується за етапом «{counted.word}».
                         </p>
                     )}

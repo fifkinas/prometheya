@@ -1,17 +1,16 @@
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 
-import { chartColor } from '@/features/control-panel/sections/production/chartSeries';
 import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
 import { stepText } from '@/features/control-panel/sections/production/rackAge';
 import {
     attendanceText,
     buildDay,
     deltaText,
-    FAMILY_ORDER,
     type DayInput,
     type DayModel,
     type Tick,
 } from '@/features/production/dayStrip';
+import { familyColor } from '@/features/production/stageColors';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import {
     perPack,
@@ -29,9 +28,9 @@ import { serialForPeople } from '@/lib/serial';
  *
  * - one lane per table the person worked, labelled by the table's name (its
  *   code under 560 px, where the label sits above the lane);
- * - each scan a tick in its stage family's colour — the slots «Графіки» give
- *   assembly, welding, soldering and testing (`chartColor`, the same order as
- *   the output chart), a defect verdict in the danger token; on a day of
+ * - each scan a tick in its stage's colour — the `--p-stage-*` token the
+ *   order's bar and «Графіки» give the same stage (`stageColors`, «ЗВ-2a»),
+ *   a defect verdict in the danger token; on a day of
  *   several articles a thin «Ж-8» colour line under each tick;
  * - a «КЯ-11» pile one bracket with its size, the time it took and the
  *   per-pack time; a break the tempo marked a hatched gap with its length;
@@ -42,10 +41,10 @@ import { serialForPeople } from '@/lib/serial';
  * Motion: a 200 ms fade when the day changes, none under reduced motion.
  */
 
-/** The family's colour: the slot «Графіки» gives the same stage. */
-function familyColor(family: TempoFamily | null): string {
+/** The family's colour: its stage's token («ЗВ-2a»), the colour «Графіки» gives it too. */
+function familyTickColor(family: TempoFamily | null): string {
     if (family === null) return 'var(--color-ink-subtle)';
-    return chartColor(FAMILY_ORDER.indexOf(family));
+    return familyColor(family);
 }
 
 function prefersReducedMotion(): boolean {
@@ -205,7 +204,7 @@ function Strip({ model, width, selected, onSelect }: StripProps) {
 
             {/* The count so far per family, against the article's norm. */}
             {model.steps.map((step) => {
-                const color = familyColor(step.family);
+                const color = familyTickColor(step.family);
                 let d = `M ${x(model.from)} ${y(0)}`;
                 for (const point of step.points) {
                     d += ` H ${x(point.minute)} V ${y(point.count)}`;
@@ -353,7 +352,7 @@ function Strip({ model, width, selected, onSelect }: StripProps) {
                 const top = laneTop(tick.lane);
                 const tx = x(tick.minute);
                 const active = index === selected;
-                const color = tick.defect ? 'var(--color-danger)' : familyColor(tick.family);
+                const color = tick.defect ? 'var(--color-danger)' : familyTickColor(tick.family);
                 return (
                     <g
                         key={tick.event.id ?? `${tick.event.serial}-${tick.event.scanned_at}`}
@@ -498,7 +497,7 @@ function Legend({ model }: { model: DayModel }) {
                     <span
                         aria-hidden="true"
                         className="inline-block h-3 w-0.5"
-                        style={{ backgroundColor: familyColor(family) }}
+                        style={{ backgroundColor: familyTickColor(family) }}
                     />
                     {TEMPO_FAMILY_LABELS[family]}
                 </li>

@@ -166,6 +166,10 @@ class Route:
         """The ticked stages in the product's words: «Збірка · ВТК»."""
         return WORD_JOIN.join(KIND_WORDS[kind] for kind in self.kinds)
 
+    def unscanned_words(self) -> str:
+        """The stages nobody scans, in the same words; empty on the full route («ЗВ-2a»)."""
+        return WORD_JOIN.join(KIND_WORDS[kind] for kind in KINDS if kind not in self.kinds)
+
     def view(self) -> dict[str, bool]:
         """The four flags as the panel reads them."""
         return self.flags()

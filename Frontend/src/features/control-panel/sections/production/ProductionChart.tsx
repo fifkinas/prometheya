@@ -66,7 +66,7 @@ function legendText(value: string) {
  * Marks follow one set of rules: bars at most 24 px with a 4 px rounded end
  * on the value side, lines 2 px with a ringed 4 px dot, a solid hairline grid,
  * one axis, a legend once there are two series, colours from the
- * `--p-chart-*` tokens only.
+ * `--p-chart-*` tokens, and a stage series from its `--p-stage-*` token («ЗВ-2a»).
  */
 export default function ProductionChart({ spec }: { spec: ChartSpec }) {
     const format = (value: unknown) =>

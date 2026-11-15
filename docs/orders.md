@@ -149,7 +149,9 @@ cumulative per stage (a ready pack was welded too); `defect`, `scrapped` and
 `discarded` sit outside the bar and are named beside it. A `defect` pack has
 passed nothing: it is back on somebody's bench before it ships.
 
-**On a short route («ЗВ-0a»).** A pack is worth the ticked stages it has passed over the ticked stages (`Route.pack_share`): with assembly and ВТК ticked, an assembled, welded or soldered pack is half. All four ticked is the quarter rule above, number for number. The date walks the ticked stages only, and `done` then carries `last`, the last ticked stage, so the line says «усе пройшло збирання» rather than ВТК. The order page says «Готовність рахується за етапом «{stage}».» under the bar and drops the quarter sentence; a shipped order says «Відвантажено за етапом «{stage}».» when it went out before ВТК.
+**The percent and the bar by stage («ЗВ-2a», 15.11.2026; owner 11.11.2026, marks of 12.11.2026 on P-91 q3 «а»).** `core/eta.stage_bar(passed, quantity, route)` turns a row's cumulative `passed` into a `StageBar`: each ticked stage capped per article at the ordered quantity, `c_s = min(passed_s, quantity)`. «Виконано N %» is the **mean of the ticked stages' capped shares**, `Σ_s c_s / (n_ticked × quantity)`, summed over the articles of an order before the division; `weighted_percent` is re-expressed through it — one rule, one place. Under the full route and without over-printing it is the quarter rule number for number; an over-printed row reads lower by design (100 ordered, 50 ready + 60 soldered: 95 % → 87,5 %). `STAGE_WEIGHTS` and the date are untouched. Every item and the order carry `bar` — `done` (at or past the last ticked stage), `waiting` (one segment per ticked boundary, most finished first: past `stage`, not past `next`), `idle` (before the first ticked stage) and `passed` (the capped counts), summing exactly to the quantity — and `stage_percent` per ticked stage; the order also carries `route_stages`, `route_words` (`Route.words()`, «Збірка · ВТК») and `unscanned_words` (`Route.unscanned_words()`). The page draws them and adds nothing up (the 3 px floor is pixels, `docs/frontend.md` «Кольори етапів»). The bar: 8 px, rounded ends, a 2 px gap in the surface colour between segments, no text inside a segment, a stage with no packs draws nothing; done is green, a waiting segment takes the colour of the stage its packs are past. Nothing past the first ticked stage is the empty track and «Ще не розпочато» — no row of zeros, no «0 %»; a cancelled order draws no bar; an older server without `bar` gets the single bar of «У-3».
+
+**On a short route («ЗВ-0a»).** A pack is worth the ticked stages it has passed over the ticked stages (`Route.pack_share`): with assembly and ВТК ticked, an assembled, welded or soldered pack is half. All four ticked is the quarter rule above, number for number. The date walks the ticked stages only, and `done` then carries `last`, the last ticked stage, so the line says «усе пройшло збирання» rather than ВТК. The order page says «Скануємо: {route_words}. Готовність рахується за етапом «{stage}».» under the bar (since «ЗВ-2a», card В-117 ★ a: the whole route, not only its last stage; an older server without `route_words` gets the second sentence alone) and drops the quarter sentence; the bar and its rows show the ticked stages only, and the rest is one muted line «не скануємо: {unscanned_words}»; a shipped order says «Відвантажено за етапом «{stage}».» when it went out before ВТК.
 
 **The date.** For a stage `s` and an article `a`:
 
@@ -472,17 +474,21 @@ dashboard socket (`notify_dashboard("orders")`) and the station pickers on the
 (`PANEL_SECTIONS` and `nav.ts`). A list by status — «У роботі» (due date first,
 undated last), «Відвантажено», «Скасовано» (newest first) — each row the whole
 order in one read: number, customer, the items in one line, placed, due (in red
-when gone by on an order in work), the bar with «готово N з M» and the stage
-line, the date in one sentence, and the last correction in words; «Завантажити
+when gone by on an order in work), the bar by stage with «Виконано N %» and
+«готово N з M» («ЗВ-2a»; the single bar and the stage line for an older
+server), the date in one sentence, and the last correction in words; «Завантажити
 xlsx» writes the chosen status as a workbook. «Нове замовлення» is a page, not a modal: the customer (prefilled from
 the newest order), the customer's number, the due date, the articles from
 `GET /orders/articles` grouped by cell maker with a search, the quantities, a
 note, and the files, which are attached right after the order is placed — a file
 that fails then is named on the order page; «Склад» under the items checks the
-shelf before anything is placed. The order page: the bar with what a quarter
-means, the date with «На чому базується» (per stage: packs left, the order's
+shelf before anything is placed. The order page: the percent large, the bar
+by stage and a row per ticked stage — key · stage · packs past it · its share ·
+«чекають {наступного етапу} N» (the last: «готово») — then «Не розпочато N»,
+«брак / списано» with the danger key when not zero, and what a quarter means
+(«ЗВ-2a»), the date with «На чому базується» (per stage: packs left, the order's
 work, the queue before it, the stage's day; the minutes per article), the items
-with a count per stage (the spoiled columns only when one is not zero), «Хто
+with the thin bar and percent on every article line and a count per stage (the spoiled columns only when one is not zero), «Хто
 робив» for the plant, the acts, «Склад» (the
 live lines, «Довеземо до», the arrivals), the files, and the history. Each list
 row carries the stock in one line — «не вистачає: …» in red until it is

@@ -95,11 +95,13 @@ function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpe
                 {order.status !== 'cancelled' && (
                     <span className="block max-w-xl">
                         <OrderProgress
+                            variant="compact"
                             percent={order.percent}
                             ready={order.ready}
                             total={order.total}
                             passed={order.passed}
                             spoiled={order.spoiled}
+                            bar={order.bar}
                         />
                     </span>
                 )}

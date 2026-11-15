@@ -4,6 +4,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import type { Order } from '@/api/orders.api';
 import type { ProductionToday } from '@/api/overview.api';
 import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
+import type { BarStage } from '@/features/production/stageColors';
 
 import { listOf } from './listOf';
 
@@ -23,7 +24,7 @@ export const percent = (n: number): string =>
 export const dayMonth = (iso: string): string => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
 
 export interface Stage {
-    key: keyof ProductionToday;
+    key: keyof ProductionToday & BarStage;
     word: string;
     icon: LucideIcon;
     /** The station kind whose seated tables are «за столами» for this stage. */

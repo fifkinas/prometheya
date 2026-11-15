@@ -1,5 +1,6 @@
 import type { PersonNormBalance, ProductionCharts } from '@/api/productionCharts.api';
 import { REFUSAL_REASONS, REFUSAL_WORDS } from '@/features/production/refusals';
+import { stageColor, type BarStage } from '@/features/production/stageColors';
 import { EVENT_STAGE_LABELS } from '@/features/production/stageLabels';
 import { TEMPO_FAMILY_LABELS, tempoText } from '@/features/production/tempo';
 import { daysBeforeISO, formatStartDate } from '@/lib/date';
@@ -10,9 +11,10 @@ import { daysBeforeISO, formatStartDate } from '@/lib/date';
  * value is a number the read sent; this file only decides which row it sits
  * in, which colour stands for which entity, and what an empty answer is.
  *
- * Colours are the eight `--p-chart-*` tokens in their fixed order. A stage, a
- * refusal class, a person keeps its slot for as long as the answer lists it,
- * so a colour names the entity and never its rank.
+ * Colours are the eight `--p-chart-*` tokens in their fixed order. A refusal
+ * class, a person keeps its slot for as long as the answer lists it, so a
+ * colour names the entity and never its rank. A series that is a stage takes
+ * the stage's own token instead («ЗВ-2a», `features/production/stageColors`).
  */
 
 /** Past the eighth a series folds into a table; a ninth hue is never invented. */
@@ -75,6 +77,17 @@ export const REFERENCE_OVERFLOW = 'extendDomain' as const;
 
 const OUTPUT_KEYS = ['assembled', 'welded', 'soldered', 'tested_ok'] as const;
 
+/**
+ * «ЗВ-2a»: a series that IS a stage takes the stage's colour, not a slot —
+ * the order's bar, «Огляд» and a person's day strip say the same colour.
+ */
+export const OUTPUT_STAGE: Record<(typeof OUTPUT_KEYS)[number], BarStage> = {
+    assembled: 'assembled',
+    welded: 'welded',
+    soldered: 'soldered',
+    tested_ok: 'ready',
+};
+
 /** (1) Output per day, stacked by stage — every day of the period, a quiet day a zero. */
 export function outputSpec(charts: ProductionCharts): ChartSpec | null {
     const total = charts.output_by_day.reduce(
@@ -87,10 +100,10 @@ export function outputSpec(charts: ProductionCharts): ChartSpec | null {
         stacked: true,
         unit: 'count',
         label: 'Виготовлено по днях за етапами',
-        series: OUTPUT_KEYS.map((key, i) => ({
+        series: OUTPUT_KEYS.map((key) => ({
             key,
             label: EVENT_STAGE_LABELS[key],
-            color: chartColor(i),
+            color: stageColor(OUTPUT_STAGE[key]),
         })),
         rows: charts.output_by_day.map((day) => ({
             x: formatStartDate(day.date),

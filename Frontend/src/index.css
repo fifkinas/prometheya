@@ -121,6 +121,14 @@
   --color-hall-glass: var(--p-hall-glass);
   --color-on-zone: var(--p-on-zone);
 
+  /* «ЗВ-2a»: one colour per production stage — the order's bar, «Огляд»'s
+     icons, the stage series of «Графіки» and a person's day strip.
+     `features/production/stageColors.ts` is the only reader. */
+  --color-stage-ready: var(--p-stage-ready);
+  --color-stage-soldered: var(--p-stage-soldered);
+  --color-stage-welded: var(--p-stage-welded);
+  --color-stage-assembled: var(--p-stage-assembled);
+
   /* «Р-27»: the assembly table's batch panel and the station's status chips,
      concept B's set carried over as values; nowhere else on the screen. */
   --color-batch-ok: var(--p-batch-ok);
@@ -276,6 +284,16 @@
   --p-chart-7: #9085e9;
   --p-chart-8: #e66767;
 
+  /* «ЗВ-2a», the four stages: done green, the hall plan's amber and sky for
+     soldering and welding, violet for the holder — the one family left.
+     Validated on every pair, on the surface and on the bar's track (the
+     4 500 · 3 450 · 3 300 · 3 200 · 3 000 sample). Not aliases of the chart
+     slots: a chart of people keeps its slots, a stage never changes colour. */
+  --p-stage-ready: #14ae7a;
+  --p-stage-soldered: #c8830b;
+  --p-stage-welded: #288ded;
+  --p-stage-assembled: #834bb9;
+
   --p-shadow-1: 0 1px 2px rgb(0 0 0 / 0.45);
   --p-shadow-2: 0 6px 18px rgb(0 0 0 / 0.38);
   --p-shadow-3: 0 18px 48px rgb(0 0 0 / 0.55);
@@ -367,6 +385,12 @@
   --p-chart-7: #6250d6;
   --p-chart-8: #e34948;
 
+  /* «ЗВ-2a» on the light ground: the same four hues, their own steps. */
+  --p-stage-ready: #059669;
+  --p-stage-soldered: #d39a25;
+  --p-stage-welded: #1d5fb5;
+  --p-stage-assembled: #a975e0;
+
   --p-shadow-1: 0 1px 2px rgb(27 25 22 / 0.06);
   --p-shadow-2: 0 6px 18px rgb(27 25 22 / 0.08);
   --p-shadow-3: 0 18px 48px rgb(27 25 22 / 0.16);
@@ -427,6 +451,11 @@
     --p-zone-graphite: #52525b;
     --p-zone-coral: #a23a26;
     --p-zone-mint: #106b5b;
+    /* «ЗВ-2a»: the stages on paper take the light values. */
+    --p-stage-ready: #059669;
+    --p-stage-soldered: #d39a25;
+    --p-stage-welded: #1d5fb5;
+    --p-stage-assembled: #a975e0;
   }
 }
 

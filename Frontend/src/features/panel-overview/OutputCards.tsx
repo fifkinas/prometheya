@@ -4,6 +4,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 
 import type { ProductionToday } from '@/api/overview.api';
 import { Skeleton } from '@/components/ui';
+import { STAGE_LOOK } from '@/features/production/stageColors';
 
 import { STAGES, count, readFailure } from './overviewWords';
 
@@ -14,19 +15,22 @@ export function StageCell({
     figure,
     sub,
     className = '',
+    iconClassName = '',
 }: {
     icon: LucideIcon;
     word: string;
     figure: ReactNode;
     sub?: ReactNode;
     className?: string;
+    /** «ЗВ-2a»: a stage's icon takes the stage's colour; the word carries the meaning. */
+    iconClassName?: string;
 }) {
     return (
         <div
             className={`flex min-w-0 flex-col gap-1 px-4 py-3 md:py-3.5 xl:px-[18px] [@media(max-height:820px)]:md:py-2 ${className}`}
         >
             <span className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-muted">
-                <Icon size={16} aria-hidden="true" />
+                <Icon size={16} aria-hidden="true" className={iconClassName} />
                 {word}
             </span>
             <span className="text-[30px] font-extrabold leading-none tracking-tight text-ink tabular-nums md:text-[38px] [@media(max-height:820px)]:md:text-[28px]">
@@ -69,6 +73,7 @@ export default function OutputCards({
                     <StageCell
                         key={stage.key}
                         icon={stage.icon}
+                        iconClassName={STAGE_LOOK[stage.key].text}
                         word={stage.word}
                         figure={<Skeleton className="h-8 w-16" />}
                         className="border-b border-line md:border-b-0 md:border-r"
@@ -122,6 +127,7 @@ export default function OutputCards({
                     <StageCell
                         key={stage.key}
                         icon={stage.icon}
+                        iconClassName={STAGE_LOOK[stage.key].text}
                         word={stage.word}
                         figure={count(data[stage.key])}
                         sub={sub}
