@@ -149,7 +149,13 @@ async def test_placing_numbers_the_order_and_tells_three_audiences_not_the_place
         "may_cancel": True,
         "may_ship": False,
         "ship_refusal": None,
+        # «ЗВ-1»: the partner neither sends nor voids; he reads the shipments.
+        "may_send": False,
+        "send_refusal": None,
+        "may_void": False,
     }
+    assert order["shipments"] == []
+    assert (order["shipped"], order["remaining"]) == (0, 1500)
 
     assert len(sent) == 1
     chats, words = sent[0]

@@ -39,6 +39,7 @@ from database.models import (
     ProductionOrderFile,
     ProductionOrderItem,
     ProductionOrderRevision,
+    ProductionOrderShipment,
     StageEvent,
     Worker,
 )
@@ -96,6 +97,57 @@ async def live_units(db: AsyncSession, order_id: int) -> dict[int, int]:
     """battery id → packs made on this order (every stage but the spoiled ones)."""
     counts = (await stage_counts(db, [order_id])).get(order_id, {})
     return {battery_id: live(stages) for battery_id, stages in counts.items()}
+
+
+async def shipped_counts(db: AsyncSession, order_ids: list[int]) -> dict[int, dict[int, int]]:
+    """order id → item id → packs sent («ЗВ-1»): the sum of the live shipment rows.
+
+    Never stored: a voided row drops out of the sum the moment it is voided,
+    and the partial index `ix_production_order_shipments_order_live` makes it
+    one `GROUP BY` for any number of orders.
+    """
+    out: dict[int, dict[int, int]] = defaultdict(dict)
+    if not order_ids:
+        return out
+    rows = await db.execute(
+        select(
+            ProductionOrderShipment.order_id,
+            ProductionOrderShipment.item_id,
+            func.sum(ProductionOrderShipment.quantity),
+        )
+        .where(
+            ProductionOrderShipment.order_id.in_(order_ids),
+            ProductionOrderShipment.voided_at.is_(None),
+        )
+        .group_by(ProductionOrderShipment.order_id, ProductionOrderShipment.item_id)
+    )
+    for order_id, item_id, n in rows.all():
+        out[order_id][item_id] = int(n or 0)
+    return out
+
+
+def grouped(n: int) -> str:
+    """A count as the plant writes it: «2 000»."""
+    return f"{n:,}".replace(",", " ")
+
+
+def shelf(ready: int, shipped: int, quantity: int) -> dict[str, int]:
+    """The derived numbers of one article («ЗВ-1»; P-106a).
+
+    `on_shelf` -- packs done for the order and not sent, never below zero:
+    when the route grows after a shipment (assembly alone, then testing too),
+    fewer packs count as done than were already sent, and the shelf reads
+    empty rather than negative. `remaining` -- what the order still owes.
+    `sendable` -- what one truck may take: the shelf, at most what is owed.
+    """
+    on_shelf = max(0, ready - shipped)
+    remaining = max(0, quantity - shipped)
+    return {
+        "shipped": shipped,
+        "on_shelf": on_shelf,
+        "remaining": remaining,
+        "sendable": min(on_shelf, remaining),
+    }
 
 
 def article(item: ProductionOrderItem) -> str:
@@ -163,11 +215,19 @@ def order_route(order: ProductionOrder, current: Route) -> Route:
 
 
 def _item_view(
-    item: ProductionOrderItem, stages: dict[str, int], route: Route = FULL_ROUTE
+    item: ProductionOrderItem,
+    stages: dict[str, int],
+    route: Route = FULL_ROUTE,
+    shipped: int = 0,
 ) -> dict[str, Any]:
     passed = eta.passed(stages)
     bar = eta.stage_bar(passed, item.quantity, route)
+    ready = route.done(stages)
+    bar_view = bar.view()
+    # P-99 §6: the sent packs are the far-left part of `done`, never more than it.
+    bar_view["shipped"] = min(shipped, bar.done)
     return {
+        "item_id": item.id,
         "battery_id": item.battery_id,
         "article": article(item),
         "display_name": item.battery.display_name if item.battery is not None else None,
@@ -176,22 +236,33 @@ def _item_view(
         "passed": passed,
         "made": live(stages),
         # Done for the order: past the last ticked stage (`core.route`).
-        "ready": route.done(stages),
+        "ready": ready,
         "percent": eta.weighted_percent([(item.quantity, stages)], route),
         # «ЗВ-2a»: the segments and each ticked stage's share, drawn as sent.
-        "bar": bar.view(),
+        "bar": bar_view,
         "stage_percent": bar.stage_percent,
+        # «ЗВ-1»: sent, on the shelf, still owed -- derived, never stored.
+        **shelf(ready, shipped, item.quantity),
     }
 
 
 def _order_view(
-    order: ProductionOrder, counts: dict[int, dict[str, int]], current: Route = FULL_ROUTE
+    order: ProductionOrder,
+    counts: dict[int, dict[str, int]],
+    current: Route = FULL_ROUTE,
+    shipped: dict[int, int] | None = None,
 ) -> dict[str, Any]:
     route = order_route(order, current)
-    items = [_item_view(item, counts.get(item.battery_id, {}), route) for item in order.items]
+    sent = shipped or {}
+    items = [
+        _item_view(item, counts.get(item.battery_id, {}), route, sent.get(item.id, 0))
+        for item in order.items
+    ]
     bar = eta.StageBar.empty(route)
     for item in items:
         bar = bar + eta.stage_bar(item["passed"], item["quantity"], route)
+    bar_view = bar.view()
+    bar_view["shipped"] = sum(i["bar"]["shipped"] for i in items)
     return {
         "id": order.id,
         "order_number": order.order_number,
@@ -214,6 +285,9 @@ def _order_view(
         "total": sum(i["quantity"] for i in items),
         "made": sum(i["made"] for i in items),
         "ready": sum(i["ready"] for i in items),
+        "shipped": sum(i["shipped"] for i in items),
+        "on_shelf": sum(i["on_shelf"] for i in items),
+        "remaining": sum(i["remaining"] for i in items),
         "percent": eta.weighted_percent([(i["quantity"], i["counts"]) for i in items], route),
         # «ЗВ-0a»: the stage readiness is counted by, in code and in words, and
         # whether every stage is scanned -- the page's two lines read these.
@@ -225,7 +299,7 @@ def _order_view(
         "route_stages": list(route.stages),
         "route_words": route.words(),
         "unscanned_words": route.unscanned_words(),
-        "bar": bar.view(),
+        "bar": bar_view,
         "stage_percent": bar.stage_percent,
         "shipped_stage": order.shipped_stage,
         "passed": {stage: sum(i["passed"][stage] for i in items) for stage in eta.STAGES},
@@ -271,6 +345,7 @@ async def list_orders(db: AsyncSession, status: str = "placed") -> list[dict[str
         query = query.order_by(ProductionOrder.cancelled_at.desc(), ProductionOrder.id.desc())
     orders = list((await db.execute(query.limit(LIST_LIMIT))).scalars().all())
     counts = await stage_counts(db, [o.id for o in orders])
+    sent = await shipped_counts(db, [o.id for o in orders])
     route = await production_service.scan_route(db)
     revisions = await _last_revisions(db, [o.id for o in orders])
     # Live, not the stored answer: an arrival turns the row green the moment
@@ -281,7 +356,7 @@ async def list_orders(db: AsyncSession, status: str = "placed") -> list[dict[str
     estimates = await estimate(db, orders, counts, route) if status == "placed" else {}
     rows = []
     for order in orders:
-        row = _order_view(order, counts.get(order.id, {}), route)
+        row = _order_view(order, counts.get(order.id, {}), route, sent.get(order.id))
         row["last_revision"] = revisions.get(order.id)
         row["stock"] = stock.get(order.id)
         row["eta"] = estimates.get(order.id)
@@ -340,11 +415,48 @@ def acts(order: ProductionOrder, view: dict[str, Any], viewer: Worker) -> dict[s
     ship_refusal = None
     if placed and approver and short:
         ship_refusal = ship_sentence(short[0], view.get("ready_stage", "ready"))
+    # «ЗВ-1»: a truck may leave with whatever is on the shelf and still owed.
+    sendable = any(i.get("sendable", 0) > 0 for i in view["items"])
+    send_refusal = None
+    if placed and approver and not sendable:
+        send_refusal = nothing_to_send(view.get("ready_stage", "ready"))
     return {
         "may_edit": placed,
         "may_cancel": placed and (approver or (is_placer and view["made"] == 0)),
         "may_ship": placed and approver and not short,
         "ship_refusal": ship_refusal,
+        "may_send": placed and approver and sendable,
+        "send_refusal": send_refusal,
+        # A void of a closed order's row reopens it, so it is offered there too.
+        "may_void": approver and order.status != "cancelled",
+    }
+
+
+def scan_first(ready_stage: str) -> str:
+    """The stage whose scans put packs on the shelf, as the refusals end."""
+    if ready_stage == "ready":
+        return "спершу скани ВТК"
+    return f"спершу скани на етапі «{stage_word(ready_stage)}»"
+
+
+def nothing_to_send(ready_stage: str) -> str:
+    """Why the send button is greyed: no pack is both done and still owed."""
+    return f"На полиці немає готових виробів для відправки — {scan_first(ready_stage)}"
+
+
+def shipment_view(row: ProductionOrderShipment, names: dict[int, str]) -> dict[str, Any]:
+    """One row of the shipments block; a voided one says who voided it and why."""
+    return {
+        "id": row.id,
+        "item_id": row.item_id,
+        "article": names.get(row.item_id, f"#{row.item_id}"),
+        "quantity": row.quantity,
+        "shipped_at": _iso(row.shipped_at),
+        "shipped_by_name": row.shipped_by_name,
+        "note": row.note,
+        "voided_at": _iso(row.voided_at),
+        "voided_by_name": row.voided_by_name,
+        "void_reason": row.void_reason,
     }
 
 
@@ -365,8 +477,9 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
     """The order page: items with their stage counts, the corrections, the files, the acts."""
     order = await load_order(db, order_id)
     counts = (await stage_counts(db, [order.id])).get(order.id, {})
+    sent = (await shipped_counts(db, [order.id])).get(order.id, {})
     route = await production_service.scan_route(db)
-    view = _order_view(order, counts, route)
+    view = _order_view(order, counts, route, sent)
     revisions = (
         (
             await db.execute(
@@ -394,7 +507,23 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
         .scalars()
         .all()
     )
+    shipments = (
+        (
+            await db.execute(
+                select(ProductionOrderShipment)
+                .where(ProductionOrderShipment.order_id == order.id)
+                .order_by(
+                    ProductionOrderShipment.shipped_at.desc(), ProductionOrderShipment.id.desc()
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    names = {item.id: article(item) for item in order.items}
     view["revisions"] = [_revision_view(rev) for rev in revisions]
+    # «ЗВ-1»: every truck, the voided ones too -- the partner reads them as well.
+    view["shipments"] = [shipment_view(row, names) for row in shipments]
     view["files"] = [file_view(f) for f in files]
     view["stock"] = (await order_stock.answers(db, [order])).get(order.id)
     view["arrivals"] = await order_stock.arrivals(db, order.id)
@@ -533,6 +662,8 @@ def sheet_rows(orders: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]
         "Зварено",
         "Спаяно",
         "Пройшло ВТК",
+        "Відправлено",
+        "Залишилось",
         "Готовність, %",
         "Орієнтовно",
         "Склад",
@@ -556,6 +687,8 @@ def sheet_rows(orders: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]
                     done["welded"],
                     done["soldered"],
                     done["testing"],
+                    item.get("shipped", 0),
+                    item.get("remaining", item["quantity"]),
                     item["percent"],
                     eta_words(order.get("eta")),
                     _stock_word(stock.get("status") or order.get("stock_status")),
