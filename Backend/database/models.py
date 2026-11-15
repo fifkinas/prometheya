@@ -14,6 +14,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     LargeBinary,
@@ -955,6 +956,81 @@ class ProductionOrderItem(Base):
     __table_args__ = (
         UniqueConstraint("order_id", "battery_id", name="uq_production_order_items_order_battery"),
         CheckConstraint("quantity BETWEEN 1 AND 100000", name="ck_production_order_items_quantity"),
+        # «ЗВ-1»: the target of the shipment's composite key, so the schema
+        # says a shipped article is that order's own.
+        UniqueConstraint("id", "order_id", name="uq_production_order_items_id_order"),
+    )
+
+
+class ProductionOrderShipment(Base):
+    """One article on one truck: how many of an order went out, by whom («ЗВ-1»).
+
+    Shipped, on the shelf and remaining are never stored: they are the sum of
+    the live rows against the scan log, read on every request. `(item_id,
+    order_id)` points at the item's own `(id, order_id)`, so a row cannot name
+    another order's article. Nothing is deleted: a wrong row is voided with a
+    reason, and the order it closed opens again.
+    """
+
+    __tablename__ = "production_order_shipments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(
+            "production_orders.id", name="fk_production_order_shipments_order", ondelete="CASCADE"
+        ),
+        nullable=False,
+    )
+    item_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    shipped_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    shipped_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "workers.id", name="fk_production_order_shipments_shipped_by", ondelete="SET NULL"
+        ),
+        nullable=True,
+    )
+    shipped_by_name: Mapped[str] = mapped_column(String(120), server_default="", nullable=False)
+    note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "workers.id", name="fk_production_order_shipments_voided_by", ondelete="SET NULL"
+        ),
+        nullable=True,
+    )
+    voided_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    void_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+    __table_args__ = (
+        # NO ACTION, checked at the end of the statement: deleting an order
+        # takes its items and its shipments together, while removing one
+        # article that has a shipment is refused.
+        ForeignKeyConstraint(
+            ["item_id", "order_id"],
+            ["production_order_items.id", "production_order_items.order_id"],
+            name="fk_production_order_shipments_item",
+        ),
+        CheckConstraint(
+            "quantity BETWEEN 1 AND 100000", name="ck_production_order_shipments_quantity"
+        ),
+        # A void carries its reason; a live row carries none (`ck_premium_payouts_void`).
+        CheckConstraint(
+            "(voided_at IS NULL AND void_reason IS NULL) OR "
+            "(voided_at IS NOT NULL AND void_reason IS NOT NULL "
+            "AND char_length(btrim(void_reason)) >= 1)",
+            name="ck_production_order_shipments_void",
+        ),
+        # Every read sums an order's live rows.
+        Index(
+            "ix_production_order_shipments_order_live",
+            "order_id",
+            "item_id",
+            postgresql_where=sa_text("voided_at IS NULL"),
+        ),
     )
 
 
