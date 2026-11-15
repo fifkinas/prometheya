@@ -838,11 +838,15 @@ async def void_shipment(
     shipment_id: int,
     actor: Worker,
     reason: str,
+    *,
+    background_tasks: BackgroundTasks,
 ) -> ProductionOrder:
     """A wrong row voided with its reason; a closed order owed something again reopens.
 
     Nothing is deleted: the row stays listed with who voided it and why, and
-    drops out of «відправлено» the moment this commits.
+    drops out of «відправлено» the moment this commits. The group that saw
+    the truck (`order_shipped`) is told it was cancelled and what is left, so
+    the chat keeps no number that no longer exists. A refusal tells nobody.
     """
     text = _text(reason, VOID_REASON_MAX, f"Причина — до {VOID_REASON_MAX} символів")
     if not text:
@@ -874,23 +878,42 @@ async def void_shipment(
     await db.flush()
 
     reopened = False
-    if order.status == "shipped":
-        sent = (await shipped_counts(db, [order.id])).get(order.id, {})
-        if any(item.quantity > sent.get(item.id, 0) for item in order.items):
-            order.status = "placed"
-            order.shipped_at = None
-            order.shipped_by_name = None
-            order.shipped_stage = None
-            reopened = True
-    name = next((article(item) for item in order.items if item.id == row.item_id), "виріб")
+    sent = (await shipped_counts(db, [order.id])).get(order.id, {})
+    if order.status == "shipped" and any(
+        item.quantity > sent.get(item.id, 0) for item in order.items
+    ):
+        order.status = "placed"
+        order.shipped_at = None
+        order.shipped_by_name = None
+        order.shipped_stage = None
+        reopened = True
+    item = next((item for item in order.items if item.id == row.item_id), None)
+    name = article(item) if item is not None else "виріб"
+    day = day_words(to_kyiv(row.shipped_at).date())
     description = (
         f"Замовлення {order_title(order)}: скасовано відправку {grouped(row.quantity)} × {name} "
-        f"від {day_words(to_kyiv(row.shipped_at).date())}: {text}"
+        f"від {day}: {text}"
     )
     if reopened:
         description += "; замовлення знову в роботі"
     _journal(db, actor, description)
     await db.commit()
+
+    label = order.external_number or order_title(order)
+    left = item.quantity - sent.get(item.id, 0) if item is not None else 0
+    message = [
+        f"<b>Скасовано відправку за замовленням {order_title(order)}</b> "
+        f"({html.escape(order.customer)})",
+        f"Скасував(ла): {html.escape(actor.full_name)}",
+        html.escape(
+            f"{label}: {name} — скасовано {grouped(row.quantity)} від {day}, "
+            f"залишилось {grouped(left)}"
+        ),
+        f"Причина: {html.escape(text)}",
+    ]
+    if reopened:
+        message.append("Замовлення знову в роботі")
+    await announce(db, "order_shipped", actor, "\n".join(message), background_tasks)
     return order
 
 
