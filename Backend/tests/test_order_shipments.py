@@ -380,7 +380,7 @@ async def test_the_last_truck_closes_the_order_with_its_stage(
 
 
 async def test_a_void_reopens_a_closed_order_and_cannot_be_repeated(
-    db, client, auth_cookie, partner, lead
+    db, client, auth_cookie, partner, lead, sent
 ):
     card = await a_card(db)
     order = await place(client, auth_cookie, partner, [{"battery_id": card.id, "quantity": 2}])
@@ -390,6 +390,7 @@ async def test_a_void_reopens_a_closed_order_and_cannot_be_repeated(
     assert page["status"] == "shipped"
     assert page["acts"]["may_void"] is True
     row = page["shipments"][0]
+    sent.clear()
 
     no_reason = await void(client, auth_cookie, lead, order["id"], row["id"], "  ")
     assert no_reason.status_code == 422
@@ -409,6 +410,16 @@ async def test_a_void_reopens_a_closed_order_and_cannot_be_repeated(
         ": Машина не поїхала; замовлення знову в роботі"
     )
 
+    # The group that saw the truck is told, once, under the shipment's own kind.
+    assert len(sent) == 1
+    chats, words = sent[0]
+    assert "4500001" in chats and "4500003" not in chats
+    assert f"<b>Скасовано відправку за замовленням № {order['id']}</b>" in words
+    assert "Скасував(ла): Директор Відправок" in words
+    assert f"№ {order['id']}: {card.name} — скасовано 2 від " in words
+    assert ", залишилось 2\nПричина: Машина не поїхала\n" in words
+    assert words.endswith("\nЗамовлення знову в роботі")
+
     again = await void(client, auth_cookie, lead, order["id"], row["id"], "Ще раз")
     assert again.status_code == 409
     assert again.json()["detail"].startswith("Цю відправку вже скасовано — Директор Відправок, ")
@@ -416,16 +427,25 @@ async def test_a_void_reopens_a_closed_order_and_cannot_be_repeated(
     missing = await void(client, auth_cookie, lead, order["id"], row["id"] + 10_000, "Немає")
     assert missing.status_code == 404
     assert missing.json()["detail"] == "Відправку не знайдено — оновіть сторінку замовлення"
+    # The second void, the missing row and the empty reason before them told nobody.
+    assert len(sent) == 1
 
 
-async def test_a_void_on_an_open_order_leaves_it_open(db, client, auth_cookie, partner, lead):
+async def test_a_void_on_an_open_order_leaves_it_open(db, client, auth_cookie, partner, lead, sent):
     card = await a_card(db)
-    order = await place(client, auth_cookie, partner, [{"battery_id": card.id, "quantity": 4}])
+    order = await place(
+        client,
+        auth_cookie,
+        partner,
+        [{"battery_id": card.id, "quantity": 4}],
+        external_number="Ч-<12>",
+    )
     await units(db, order["id"], card, "ready", 4)
     item = item_of(order, card)["item_id"]
     page = (await ship(client, auth_cookie, lead, order["id"], [(item, 1)])).json()["data"]
     page = (await ship(client, auth_cookie, lead, order["id"], [(item, 2)])).json()["data"]
     newest = page["shipments"][0]
+    sent.clear()
 
     voided = await void(client, auth_cookie, lead, order["id"], newest["id"], "Не той рахунок")
     assert voided.status_code == 200, voided.text
@@ -435,6 +455,13 @@ async def test_a_void_on_an_open_order_leaves_it_open(db, client, auth_cookie, p
     line = (await journal(db, "Директор Відправок"))[-1]
     assert line.endswith(": Не той рахунок")
     assert "знову в роботі" not in line
+
+    # Their number heads the line, escaped; what is left counts the one live truck.
+    assert len(sent) == 1
+    words = sent[0][1]
+    assert f"Ч-&lt;12&gt;: {card.name} — скасовано 2 від " in words
+    assert words.endswith(", залишилось 3\nПричина: Не той рахунок")
+    assert "знову в роботі" not in words
 
 
 # ---------------------------------------------------------------------------

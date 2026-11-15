@@ -121,7 +121,13 @@ article, the same act closes the order: status `shipped`, `shipped_at`/`by` of
 that truck, `shipped_stage` = `Route.last`, and the journal and Telegram add
 «усе відправлено — замовлення закрито». A void that leaves anything owed on a
 shipped order reopens it (`placed`, the `shipped_*` fields cleared, «замовлення
-знову в роботі» in the journal); a void sends no Telegram.
+знову в роботі» in the journal). A void is told to the same `order_shipped`
+group that saw the truck, so the chat keeps no number that no longer exists:
+«Скасовано відправку за замовленням {№ N}» (customer), «Скасував(ла): {хто}»,
+«{їхній номер або № N}: {article} — скасовано n від {дата}, залишилось r»
+(r counts the live rows after the void), «Причина: …», and «Замовлення знову в
+роботі» only when it reopened. A refused void (no reason, already voided, not
+found, a cancelled order) tells nobody.
 
 **The correction.** A quantity may not go below what was sent: «{article}: не
 нижче відправленого: N» (checked before the made floor). An article with any

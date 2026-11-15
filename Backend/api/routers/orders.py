@@ -309,11 +309,19 @@ async def void_shipment(
     order_id: int,
     shipment_id: int,
     data: VoidDraft,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_may_ship),
 ) -> dict:
     """«Скасувати» a shipment with its reason; a closed order owed something reopens."""
-    order = await order_service.void_shipment(db, order_id, shipment_id, current_user, data.reason)
+    order = await order_service.void_shipment(
+        db,
+        order_id,
+        shipment_id,
+        current_user,
+        data.reason,
+        background_tasks=background_tasks,
+    )
     await _told()
     return {
         "status": "success",
