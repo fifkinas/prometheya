@@ -85,6 +85,8 @@ def test_the_words_are_the_products_own():
         "welding": TaskType.WELDING.value,
         "soldering": TaskType.SOLDERING.value,
         "testing": QC_STAGE,
+        # «ЗВ-3»: no task type -- packing has no norm and no pay.
+        "packing": "Пакування",
     } == KIND_WORDS
     assert production._KIND_LABELS is KIND_WORDS
     assert production._UNIT_STAGE_WORDS is UNIT_STAGE_WORDS
@@ -144,3 +146,111 @@ def test_done_on_a_short_route_names_its_last_stage():
         _every_stage(60.0), [eta.QueuedOrder(1, [eta.Row(1, 5, {"ready": 5})])], date(2026, 10, 5)
     )[1]
     assert "last" not in done_full
+
+
+# --- «ЗВ-3»: packing, the fifth route stage ---
+
+ALL_FIVE = Route(packing=True)
+PACKING_ALONE = Route(assembly=False, welding=False, soldering=False, testing=False, packing=True)
+VTK_AND_PACKING = Route(assembly=False, welding=False, soldering=False, testing=True, packing=True)
+
+
+def test_the_default_route_is_still_the_four_and_full():
+    assert Route() == FULL_ROUTE
+    assert FULL_ROUTE.packing is False
+    assert FULL_ROUTE.is_full is True
+    assert FULL_ROUTE.last == "ready"
+    assert Route.through(None) == FULL_ROUTE
+    assert Route.through("ready") == FULL_ROUTE
+    # Unticked packing still demands «ВТК» before a pack is packed.
+    assert FULL_ROUTE.required("packing") == "ready"
+
+
+def test_all_five_ticked_packing_is_last_and_the_route_is_not_full():
+    counts = {"soldered": 1, "ready": 2, "packed": 3}
+    assert ALL_FIVE.last == "packed"
+    assert ALL_FIVE.is_full is False
+    assert ALL_FIVE.required("packing") == "ready"
+    assert ALL_FIVE.done(counts) == 3
+    assert ALL_FIVE.pack_share("ready") == 0.8
+    assert ALL_FIVE.pack_share("packed") == 1.0
+    assert ALL_FIVE.words() == "Збірка · Зварювання · Паяння · ВТК · Пакування"
+    assert ALL_FIVE.unscanned_words() == ""
+    assert Route.through("packed") == ALL_FIVE
+
+
+def test_packing_alone_takes_any_pack_and_reads_done_by_it():
+    assert PACKING_ALONE.last == "packed"
+    assert PACKING_ALONE.required("packing") is None
+    assert PACKING_ALONE.required("testing") is None
+    assert PACKING_ALONE.pack_share("ready") == 0.0
+    assert PACKING_ALONE.pack_share("packed") == 1.0
+    assert PACKING_ALONE.done({"ready": 4, "packed": 1}) == 1
+    assert PACKING_ALONE.unscanned_words() == "Збірка · Зварювання · Паяння · ВТК"
+
+
+def test_vtk_and_packing_halves_a_checked_pack():
+    assert VTK_AND_PACKING.required("packing") == "ready"
+    assert VTK_AND_PACKING.required("testing") is None
+    assert VTK_AND_PACKING.pack_share("soldered") == 0.0
+    assert VTK_AND_PACKING.pack_share("ready") == 0.5
+    assert VTK_AND_PACKING.pack_share("packed") == 1.0
+
+
+def test_the_flags_carry_the_fifth_tick_and_an_old_body_reads_it_unticked():
+    assert ALL_FIVE.flags()["packing"] is True
+    assert Route.from_flags(FULL_ROUTE.flags()) == FULL_ROUTE
+    old = {"assembly": True, "welding": True, "soldering": True, "testing": True}
+    assert Route.from_flags(old) == FULL_ROUTE
+    with pytest.raises(ValueError):
+        Route(assembly=False, welding=False, soldering=False, testing=False, packing=False)
+
+
+def test_the_bar_on_five_stages_puts_a_checked_pack_at_80_percent():
+    rows = [(10, {"ready": 10})]
+    assert eta.weighted_percent(rows, FULL_ROUTE) == 100.0
+    assert eta.weighted_percent(rows, ALL_FIVE) == 80.0
+    assert eta.weighted_percent([(10, {"packed": 10})], ALL_FIVE) == 100.0
+    assert eta.weighted_percent([(10, {"packed": 5, "ready": 5})], PACKING_ALONE) == 50.0
+
+
+def test_the_bar_draws_the_packed_part_ticked_or_not():
+    full = eta.stage_bar(eta.passed({"ready": 6, "packed": 4}), 10, FULL_ROUTE)
+    assert full.done == 10 and full.packed == 4
+    five = eta.stage_bar(eta.passed({"ready": 6, "packed": 4}), 10, ALL_FIVE)
+    assert five.done == 4 and five.packed == 4
+    assert five.view()["waiting"][0] == {"stage": "ready", "next": "packed", "packs": 6}
+    assert five.view()["packed"] == 4
+    assert (five + five).packed == 8
+    nothing = eta.stage_bar(eta.passed({"ready": 3}), 10, FULL_ROUTE)
+    assert nothing.packed == 0
+
+
+def test_the_date_is_unknown_naming_packing_until_it_has_intervals():
+    w = _every_stage(60.0)
+    del w.days_worked["packed"]
+    del w.stage_seconds["packed"]
+    queue = [eta.QueuedOrder(1, [eta.Row(1, 10, {"ready": 10})])]
+    # Unticked: «ВТК» is done, the order is done -- packing is not waited for.
+    assert eta.estimate_queue(w, queue, date(2026, 10, 5))[1]["state"] == "done"
+    answer = eta.estimate_queue(w, queue, date(2026, 10, 5), ALL_FIVE)[1]
+    assert answer["state"] == "unknown"
+    assert answer["unknown_stage"] == "packed"
+    # The per-article minutes name packing only while it is ticked.
+    assert "packed" in answer["articles"][0]["stages"]
+    full = eta.estimate_queue(w, [eta.QueuedOrder(1, [eta.Row(1, 10, {})])], date(2026, 10, 5))
+    assert set(full[1]["articles"][0]["stages"]) == set(eta.WORK_STAGES)
+
+
+def test_the_date_walks_packing_when_it_is_ticked_and_timed():
+    queue = [eta.QueuedOrder(1, [eta.Row(1, 10, {"ready": 10})])]
+    answer = eta.estimate_queue(_every_stage(60.0), queue, date(2026, 10, 5), ALL_FIVE)[1]
+    assert answer["state"] == "estimate"
+    assert [s["stage"] for s in answer["stages"]] == ["packed"]
+    done = eta.estimate_queue(
+        _every_stage(60.0),
+        [eta.QueuedOrder(1, [eta.Row(1, 10, {"packed": 10})])],
+        date(2026, 10, 5),
+        ALL_FIVE,
+    )[1]
+    assert done == {"state": "done", "articles": done["articles"], "last": "packed"}

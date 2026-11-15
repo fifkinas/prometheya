@@ -127,7 +127,8 @@ ITEM_KINDS = (
 )
 PERSONNEL_KINDS = ("person", "frame", "text", "table", "workplace")
 LINE_KINDS = ("wall", "door", "window")
-STATION_KINDS = ("assembly", "welding", "soldering", "testing")
+# «ЗВ-3»: packing is a scanning table too, the hall's zone «p».
+STATION_KINDS = ("assembly", "welding", "soldering", "testing", "packing")
 # «Я-3»: the closed lists the drawing chooses from. The first is the default an
 # item without the key reads as.
 MATERIALS = ("concrete", "brick", "partition", "glass")

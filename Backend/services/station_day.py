@@ -51,6 +51,7 @@ UNIT_STAGES: tuple[str, ...] = (
     "welded",
     "soldered",
     "ready",
+    "packed",
     "defect",
     "scrapped",
     "discarded",

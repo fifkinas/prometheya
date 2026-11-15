@@ -44,11 +44,17 @@ from typing import Any
 
 from core.route import FULL_ROUTE, Route
 
-# The four work stages in the line's order, as `core.tempo` names their
-# families: `testing` is both verdicts.
-STAGES: tuple[str, ...] = ("assembled", "welded", "soldered", "testing")
+# The stages in the line's order, as `core.tempo` names the four work
+# families (`testing` is both verdicts), then packing («ЗВ-3»), which the
+# tempo never times: the queue estimate times it here (`order_reads`).
+STAGES: tuple[str, ...] = ("assembled", "welded", "soldered", "testing", "packed")
 
-# A unit's current stage → how many of the four it has passed. `defect` has
+# The four stages every answer has always carried. A wire field keyed by stage
+# stays on these, so a tab still running yesterday's bundle (an exhaustive
+# zod record) keeps parsing; packing travels in fields of its own.
+WORK_STAGES: tuple[str, ...] = STAGES[:4]
+
+# A unit's current stage → how many of the stages it has passed. `defect` has
 # passed none on purpose: it is back on somebody's bench before it ships.
 PASSED: dict[str, int] = {
     "printed": 0,
@@ -56,6 +62,7 @@ PASSED: dict[str, int] = {
     "welded": 2,
     "soldered": 3,
     "ready": 4,
+    "packed": 5,
 }
 
 # A route stage (`core.route`) → the name this module gives the same stage.
@@ -64,7 +71,12 @@ ROUTE_STAGE: dict[str, str] = {
     "welded": "welded",
     "soldered": "soldered",
     "ready": "testing",
+    "packed": "packed",
 }
+
+# The last stage of today's four: «done» says which stage it means only when
+# the route ends elsewhere, so the full route's answer keeps its shape.
+FULL_LAST = "testing"
 
 # Equal quarters until the medians say what each stage costs -- with all four
 # stages scanned; `Route.pack_share` says it for any route («ЗВ-0a»).
@@ -139,6 +151,9 @@ class StageBar:
     quantity: int
     stages: tuple[str, ...]
     capped: dict[str, int]
+    # «ЗВ-3»: the packed packs inside `done`, ticked or not -- the bar's
+    # neutral packing part. On a route ending at packing it is `done` itself.
+    packed: int = 0
 
     @classmethod
     def empty(cls, route: Route) -> StageBar:
@@ -151,6 +166,7 @@ class StageBar:
             self.quantity + other.quantity,
             self.stages,
             {s: self.capped[s] + other.capped[s] for s in self.stages},
+            self.packed + other.packed,
         )
 
     @property
@@ -195,6 +211,7 @@ class StageBar:
             "waiting": self.waiting(),
             "idle": self.idle,
             "passed": dict(self.capped),
+            "packed": self.packed,
         }
 
 
@@ -209,6 +226,10 @@ def stage_bar(
     (before the first) -- they sum exactly to the quantity. `passed` is
     cumulative by construction; a later stage is still held under an earlier
     one, so no segment is ever negative whatever the input.
+
+    `packed` («ЗВ-3») is the packed packs held under `done`: the packing part
+    is drawn only when there is one -- packing ticked, or a pack packed while
+    unticked -- and on a route ending at packing it is all of `done`.
     """
     quantity = max(0, int(quantity))
     capped: dict[str, int] = {}
@@ -217,7 +238,9 @@ def stage_bar(
         n = max(0, min(int(passed_by_stage.get(ROUTE_STAGE[stage], 0)), ceiling))
         capped[stage] = n
         ceiling = n
-    return StageBar(quantity, route.stages, capped)
+    done = capped[route.stages[-1]]
+    packed = max(0, min(int(passed_by_stage.get("packed", 0)), done))
+    return StageBar(quantity, route.stages, capped, packed)
 
 
 @dataclass
@@ -392,12 +415,12 @@ def estimate_queue(
     answers: dict[int, dict[str, Any]] = {}
     for order in queue:
         work, left, unknown = order_work(window, order.rows, stages)
-        articles = _article_times(window, order.rows)
+        articles = _article_times(window, order.rows, stages)
         if not left:
             answers[order.order_id] = {"state": "done", "articles": articles}
             # «ЗВ-0a»: the stage «done» means when it is not «ВТК» -- the
             # full route's answer keeps its shape.
-            if stages[-1] != STAGES[-1]:
+            if stages[-1] != FULL_LAST:
                 answers[order.order_id]["last"] = stages[-1]
         else:
             if unknown is None:
@@ -451,12 +474,18 @@ def estimate_queue(
     return answers
 
 
-def _article_times(window: Window, rows: list[Row]) -> list[dict[str, Any]]:
-    """Each row's standard minutes per stage -- «збирання 1,8 хв · зварювання 2,3»."""
+def _article_times(
+    window: Window, rows: list[Row], route: tuple[str, ...] = WORK_STAGES
+) -> list[dict[str, Any]]:
+    """Each row's standard minutes per stage -- «збирання 1,8 хв · зварювання 2,3».
+
+    Always the four work stages, as before; packing («ЗВ-3») joins them only
+    while it is ticked, so an untouched setting changes no answer's shape."""
+    named = WORK_STAGES + (("packed",) if "packed" in route else ())
     out = []
     for row in rows:
         stages: dict[str, dict[str, Any] | None] = {}
-        for stage in STAGES:
+        for stage in named:
             t = standard_time(window, stage, row.battery_id)
             stages[stage] = (
                 None if t is None else {"minutes": round(t.seconds / 60, 1), "measured": t.measured}

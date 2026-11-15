@@ -232,6 +232,8 @@ async def test_a_station_with_a_valid_cookie_reads_its_screen(client, db, monkey
         "soldered",
         "tested_ok",
         "tested_defect",
+        # «ЗВ-3»: the packing table's own count.
+        "packed",
     }
 
 

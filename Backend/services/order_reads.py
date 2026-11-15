@@ -233,10 +233,13 @@ def _item_view(
         "display_name": item.battery.display_name if item.battery is not None else None,
         "quantity": item.quantity,
         "counts": dict(stages),
-        "passed": passed,
+        # The four work stages only (`eta.WORK_STAGES`): packing is `packed`.
+        "passed": {stage: passed[stage] for stage in eta.WORK_STAGES},
         "made": live(stages),
         # Done for the order: past the last ticked stage (`core.route`).
         "ready": ready,
+        # «ЗВ-3»: the packs at `packed`, ticked or not -- «Упаковано».
+        "packed": passed["packed"],
         "percent": eta.weighted_percent([(item.quantity, stages)], route),
         # «ЗВ-2a»: the segments and each ticked stage's share, drawn as sent.
         "bar": bar_view,
@@ -260,7 +263,8 @@ def _order_view(
     ]
     bar = eta.StageBar.empty(route)
     for item in items:
-        bar = bar + eta.stage_bar(item["passed"], item["quantity"], route)
+        passed = {**item["passed"], "packed": item["packed"]}
+        bar = bar + eta.stage_bar(passed, item["quantity"], route)
     bar_view = bar.view()
     bar_view["shipped"] = sum(i["bar"]["shipped"] for i in items)
     return {
@@ -285,6 +289,7 @@ def _order_view(
         "total": sum(i["quantity"] for i in items),
         "made": sum(i["made"] for i in items),
         "ready": sum(i["ready"] for i in items),
+        "packed": sum(i["packed"] for i in items),
         "shipped": sum(i["shipped"] for i in items),
         "on_shelf": sum(i["on_shelf"] for i in items),
         "remaining": sum(i["remaining"] for i in items),
@@ -302,7 +307,7 @@ def _order_view(
         "bar": bar_view,
         "stage_percent": bar.stage_percent,
         "shipped_stage": order.shipped_stage,
-        "passed": {stage: sum(i["passed"][stage] for i in items) for stage in eta.STAGES},
+        "passed": {stage: sum(i["passed"][stage] for i in items) for stage in eta.WORK_STAGES},
         "spoiled": {
             stage: sum(i["counts"].get(stage, 0) for i in items) for stage in sorted(LIVE_EXCLUDED)
         },
@@ -629,6 +634,7 @@ STAGE_WORDS = {
     "welded": "зварювання",
     "soldered": "паяння",
     "testing": "ВТК",
+    "packed": "пакування",
 }
 
 STATUS_WORDS = {"placed": "у роботі", "shipped": "відвантажено", "cancelled": "скасовано"}
@@ -662,6 +668,7 @@ def sheet_rows(orders: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]
         "Зварено",
         "Спаяно",
         "Пройшло ВТК",
+        "Упаковано",
         "Відправлено",
         "Залишилось",
         "Готовність, %",
@@ -687,6 +694,7 @@ def sheet_rows(orders: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]
                     done["welded"],
                     done["soldered"],
                     done["testing"],
+                    item.get("packed", 0),
                     item.get("shipped", 0),
                     item.get("remaining", item["quantity"]),
                     item["percent"],
@@ -769,7 +777,10 @@ def file_view(row: ProductionOrderFile) -> dict[str, Any]:
 ETA_CACHE_PREFIX = "order_eta:window"
 ETA_CACHE_TTL_SECONDS = 300
 
-ETA_WORK_STAGES = ("assembled", "welded", "soldered", "tested_ok", "tested_defect")
+# «ЗВ-3»: packing is read too, so a route ending at packing has a date; the
+# tempo does not know the stage, and `_read_window` times it on its own.
+PACKED = "packed"
+ETA_WORK_STAGES = ("assembled", "welded", "soldered", "tested_ok", "tested_defect", PACKED)
 
 
 async def eta_window(db: AsyncSession, today: date) -> eta.Window:
@@ -797,10 +808,15 @@ async def _read_window(db: AsyncSession, today: date) -> eta.Window:
     person's own breaks left out -- and every interval is charged to the
     article of the pack that closed it. Scans without a person (an unbound
     table) count as output and time nothing.
+
+    Packing («ЗВ-3») is no tempo family -- it must never reach the board, the
+    charts or the norm clock -- so its scans are kept apart and timed by the
+    same runs-at-one-table rule (`tempo.table_runs`), under the stage `packed`.
     """
     days = eta.window_days(today)
     start = start_of_day_kyiv(min(days))
     per_day: dict[tuple[int, date], list[tempo.TempoEvent]] = defaultdict(list)
+    packing_days: dict[tuple[int, date], list[tempo.TempoEvent]] = defaultdict(list)
     window = eta.Window()
     worked: dict[str, set[date]] = defaultdict(set)
     rows = await db.execute(
@@ -825,7 +841,7 @@ async def _read_window(db: AsyncSession, today: date) -> eta.Window:
             source=row.source,
             battery_id=row.battery_id,
         )
-        family = tempo.family_of(event)
+        family = PACKED if row.stage == PACKED else tempo.family_of(event)
         if family is None:
             continue
         day = to_kyiv(row.scanned_at).date()
@@ -833,11 +849,17 @@ async def _read_window(db: AsyncSession, today: date) -> eta.Window:
         key = (family, row.battery_id)
         window.scans[key] = window.scans.get(key, 0) + 1
         if row.worker_id is not None:
-            per_day[(row.worker_id, day)].append(event)
+            (packing_days if family == PACKED else per_day)[(row.worker_id, day)].append(event)
     # «КЯ-11»: the deducted breaks come off a gap before a pile's units share it.
-    breaks = await norms_service.break_spans(db, min(days), today) if per_day else []
-    for events in per_day.values():
-        for family, family_intervals in tempo.by_family(events, breaks).items():
+    timed = per_day or packing_days
+    breaks = await norms_service.break_spans(db, min(days), today) if timed else []
+    by_family = [tempo.by_family(events, breaks) for events in per_day.values()]
+    by_family += [
+        {PACKED: tempo.intervals(tempo.table_runs(events), breaks, family=PACKED)}
+        for events in packing_days.values()
+    ]
+    for day_families in by_family:
+        for family, family_intervals in day_families.items():
             for interval in tempo.without_breaks(family_intervals):
                 battery_id = interval.event.battery_id
                 assert battery_id is not None  # noqa: S101 — every event above carries one

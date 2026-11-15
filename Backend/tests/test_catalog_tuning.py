@@ -1457,9 +1457,13 @@ EXPECTED_DEFAULTS = {
 
 class TestTheDefaultViews:
     def test_the_stages_are_the_station_kinds(self):
+        from core.route import WORK_KINDS
         from services.canvas_service import STATION_KINDS
 
-        assert stage_views.STAGES == STATION_KINDS
+        # The kinds that build a pack; packing («ЗВ-3») has no view of its own
+        # (`ck_catalog_stage_views_stage`) and shows the whole product.
+        assert stage_views.STAGES == WORK_KINDS
+        assert (*WORK_KINDS, "packing") == STATION_KINDS
         assert stage_views.STATES == ("shown", "ghost", "hidden")
         assert dict(stage_views.STAGE_LABELS) == {
             "assembly": "Збірка",

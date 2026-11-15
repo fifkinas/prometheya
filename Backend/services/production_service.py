@@ -173,8 +173,9 @@ REFUSAL_STREAK_RANGE = (2, 10)
 
 # The stages that are a person's own work at a table. A reprint is a print, not
 # a scan -- a label replaced at welding says nothing about whether anybody is
-# welding -- so it never resets the idle clock.
-_WORK_STAGES = ("assembled", "welded", "soldered", "tested_ok", "tested_defect")
+# welding -- so it never resets the idle clock. A packing scan («ЗВ-3») is the
+# packer's own work at the table: no norm, but a packer who scans is not idle.
+_WORK_STAGES = ("assembled", "welded", "soldered", "tested_ok", "tested_defect", "packed")
 
 # Where a table's QR points when PUBLIC_BASE_URL is unset. The sticker is scanned
 # by a phone camera, so it has to be the address the phones actually open.
@@ -217,7 +218,7 @@ _PASS_ORDER: tuple[str, ...] = tuple(_SCAN_STAGE.values())
 # first because a code past 16 characters would reach Postgres as a
 # truncation error, not a CHECK violation, and answer 500.
 _WORKPLACE_CODE_RE = re.compile(r"[0-9a-z_]{1,16}")
-_STATION_KINDS = ("assembly", "welding", "soldering", "testing")
+_STATION_KINDS = ("assembly", "welding", "soldering", "testing", "packing")
 _LABEL_MAX = 80
 
 # The admin's word for each kind, for the journal — never the English code.
@@ -233,6 +234,12 @@ UNATTRIBUTED_MESSAGE = (
 )
 NOT_WELDED = "Цей виріб ще не зварений. Спершу зварювання."
 NOT_SOLDERED = "Цей виріб ще не пройшов паяння — відправте його на ділянку паяння."
+# «ЗВ-3»: the packing table with «ВТК» ticked before it takes only a checked pack.
+NOT_TESTED = "Цей виріб ще не пройшов ВТК — спершу ВТК, потім пакування."
+# A packing table gives no verdict and puts nothing aside: a bad pack goes back to «ВТК».
+NO_DEFECT_AT_PACKING = (
+    "На столі пакування брак не записують — віднесіть виріб на стіл ВТК, там його перевірять."
+)
 ALREADY_READY = "Цей виріб уже готовий. Для повторної перевірки скануйте на столі ВТК."
 IN_DEFECT = "Виріб у браку. Бригадир відкриває його на повторний прохід."
 SCRAPPED = "Виріб списаний — сканування не зараховується."
@@ -343,9 +350,16 @@ EXPORTED_DAY_REASON = "скан {serial} із черги пристрою на {
 READY_REPEAT = "Виріб уже готовий о {time} — повторний тест можливий через {minutes} хв"
 # The refusals a queued scan may be meeting only because its previous stage is
 # still in another device's queue («СК-20», `scan_replay.ChainWaitError`).
-CHAIN_REFUSALS = frozenset({NOT_ASSEMBLED, NOT_WELDED, NOT_SOLDERED})
+# «ЗВ-3»: a packing scan may wait on a «ВТК» verdict still in the testing
+# bench's queue, so the testing refusal is one of them.
+CHAIN_REFUSALS = frozenset({NOT_ASSEMBLED, NOT_WELDED, NOT_SOLDERED, NOT_TESTED})
 # «ЗВ-0a»: the sentence for a pack short of the stage a table requires.
-_MISSING_STAGE = {"assembled": NOT_ASSEMBLED, "welded": NOT_WELDED, "soldered": NOT_SOLDERED}
+_MISSING_STAGE = {
+    "assembled": NOT_ASSEMBLED,
+    "welded": NOT_WELDED,
+    "soldered": NOT_SOLDERED,
+    "ready": NOT_TESTED,
+}
 # A pack already past this table that skipped its stage, unticked on the route:
 # there is no earlier scan to name, so the sentence says where the pack is.
 PASSED_ON = "Цей виріб уже пройшов далі — зараз він «{stage}»."
@@ -1302,6 +1316,12 @@ def _next_stage(
     below the table a `printed` pack is taken. All four ticked is the table as
     it always was (`tests/test_route_next_stage.py` holds a frozen copy).
 
+    Packing («ЗВ-3») is the same rule one stage on: it requires
+    `Route.required("packing")` -- «ВТК» when ticked («спершу ВТК») -- and
+    takes a `ready` pack, so a pack packed already is the duplicate. A packed
+    pack re-tested at «ВТК» goes back to `ready` (or `defect`) like any
+    re-tested pack: it was unpacked to be checked, and is packed again after.
+
     Two stages never reach this function: `discarded` is refused at the door
     by `_assert_live`, which every caller runs on the locked row, because the
     sentence needs the discard's own date and person; and an assembly repeat
@@ -1332,7 +1352,9 @@ def _next_stage(
         if current in ("defect", "ready") or reached:
             return "ready" if verdict == "ok" else "defect"
         raise short
-    if current == "ready":
+    # «ЗВ-3»: packing is the one table past `ready`, so a ready pack is what it
+    # takes; a packed one again is the same-pass path, a defect waits for rework.
+    if current == "ready" and kind != "packing":
         raise ConflictError(ALREADY_READY)
     if current == "defect":
         raise ConflictError(IN_DEFECT)
@@ -1504,6 +1526,7 @@ def route_of(settings: ProductionSettings) -> Route:
         welding=bool(settings.scan_welding),
         soldering=bool(settings.scan_soldering),
         testing=bool(settings.scan_testing),
+        packing=bool(settings.scan_packing),
     )
 
 
@@ -1546,18 +1569,24 @@ async def set_route(db: AsyncSession, flags: dict[str, bool], actor: Worker) -> 
     The same set saved twice writes nothing. Every station and every order
     screen refetches on the signal: what a table takes and when an order is
     ready both moved.
+
+    A body without `packing` («ЗВ-3») is a tab opened before the fifth tick:
+    it keeps the stored packing tick rather than clearing a box it never drew.
     """
+    settings = await ensure_settings(db)
+    before = route_of(settings)
+    if flags.get("packing") is None:
+        flags = {**flags, "packing": before.packing}
     try:
         route = Route.from_flags(flags)
     except ValueError:
         raise ValidationError(ROUTE_EMPTY) from None
-    settings = await ensure_settings(db)
-    before = route_of(settings)
     if before != route:
         settings.scan_assembly = route.assembly
         settings.scan_welding = route.welding
         settings.scan_soldering = route.soldering
         settings.scan_testing = route.testing
+        settings.scan_packing = route.packing
         db.add(
             AdminActionLog(
                 admin_name=actor.full_name,
@@ -3098,7 +3127,11 @@ async def record_scan(
     source: ScanSource = "station",
     clock: scan_replay.BenchClock | None = None,
 ) -> dict[str, Any]:
-    """A plain scan at an assembly, welding or soldering table.
+    """A plain scan at an assembly, welding, soldering or packing table.
+
+    Packing («ЗВ-3») writes `packed` and nothing else follows from it here: no
+    label job (a scan never prints), and no norm, clock or premium -- those
+    readers count the work stages by name and `packed` is none of them.
 
     The event is credited to whoever holds the table at this moment, and its
     `specialization_code` is that person's post now — a promotion next month
@@ -3124,7 +3157,7 @@ async def record_scan(
     kind = await _effective_kind(db, workplace, worker)
     if kind == "testing":
         raise ConflictError(TESTING_NEEDS_VERDICT)
-    if kind not in _SCAN_STAGE:
+    if kind not in _SCAN_STAGE and kind != "packing":
         raise ConflictError(_no_stage_refusal(workplace, worker))
     assert kind is not None  # noqa: S101 — narrowed by the membership test above
 
@@ -3263,7 +3296,7 @@ async def record_test_result(
     worker = await _holder(db, workplace.id, clock)
     kind = await _effective_kind(db, workplace, worker)
     if kind != "testing":
-        if kind in _SCAN_STAGE:
+        if kind in _SCAN_STAGE or kind == "packing":
             raise ConflictError(VERDICT_ONLY_AT_TESTING.format(label=workplace.label_uk))
         raise ConflictError(_no_stage_refusal(workplace, worker))
 
@@ -3384,6 +3417,8 @@ async def _floor_defect(
     kind = await _effective_kind(db, workplace, holder)
     if kind == "testing":
         raise ConflictError(FLOOR_DEFECT_AT_TESTING)
+    if kind == "packing":
+        raise ConflictError(NO_DEFECT_AT_PACKING)
     if kind not in _FLOOR_DEFECT_STAGES:
         raise ConflictError(_no_stage_refusal(workplace, holder))
     assert kind is not None  # noqa: S101 — narrowed by the membership test above
@@ -4721,9 +4756,11 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     # «Р-27», pass 1: the four blocks the redesigned screen draws (`station_day`).
     # One read of the seated person's day feeds both the clock and the day block.
     now = now_kyiv()
+    # «ЗВ-3»: a packing bench has no norm and no clock («У-5b»), so the wall
+    # reads no day for whoever packs there -- the screen draws by this.
     norm_day = (
         await norms_service.worker_norms(db, binding.worker_id, today_kyiv(), now)
-        if binding is not None and binding.worker_id is not None
+        if binding is not None and binding.worker_id is not None and effective != "packing"
         else None
     )
     day = station_day.day_block(norm_day) if norm_day is not None else None
@@ -4762,6 +4799,8 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
             "soldered": int(counted.get("soldered", 0)),
             "tested_ok": int(counted.get("tested_ok", 0)),
             "tested_defect": int(counted.get("tested_defect", 0)),
+            # «ЗВ-3»: the packing table's own count.
+            "packed": int(counted.get("packed", 0)),
         },
         "last_scan": last[0] if last else None,
         # «Т-2b»: a command from «Пристрої» waits for a tablet at this table.
