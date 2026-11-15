@@ -147,6 +147,7 @@ def test_an_empty_quantity_reads_zero_and_never_divides():
 def _order(status: str = "placed", items: list[tuple[int, int]] | None = None):
     rows = [
         SimpleNamespace(
+            id=100 + battery_id,
             battery_id=battery_id,
             quantity=quantity,
             battery=SimpleNamespace(name=f"PRO-{battery_id}", display_name=None),
@@ -190,6 +191,7 @@ def test_the_views_carry_the_bar_the_shares_and_the_route_words():
         ],
         "idle": 1050,
         "passed": {"assembled": 3450, "welded": 3300, "soldered": 3200, "ready": 3000},
+        "shipped": 0,
     }
     assert view["stage_percent"]["ready"] == 66.7
     assert view["percent"] == 71.9
@@ -213,3 +215,28 @@ def test_the_order_bar_caps_each_article_before_it_sums():
     assert view["bar"]["done"] == 10
     assert view["bar"]["idle"] == 6
     assert view["percent"] == eta.weighted_percent([(10, {"ready": 12}), (10, {"welded": 4})])
+
+
+def test_the_sent_packs_are_the_left_part_of_done_and_the_shelf_never_negative():
+    # «ЗВ-1», P-99 §6: the sent packs are the far-left part of `done`, a number
+    # of their own and never a stage colour; P-106a: a route that grew after a
+    # shipment leaves fewer packs done than sent, and the shelf reads 0.
+    counts = {1: {"soldered": 1500, "ready": 3000}}
+    view = _order_view(_order(), counts, FULL_ROUTE, {101: 1000})
+    assert view["bar"]["shipped"] == 1000
+    assert view["bar"]["done"] == 3000
+    item = view["items"][0]
+    assert (item["shipped"], item["on_shelf"], item["remaining"], item["sendable"]) == (
+        1000,
+        2000,
+        3500,
+        2000,
+    )
+    assert (view["shipped"], view["on_shelf"], view["remaining"]) == (1000, 2000, 3500)
+    # The percent is production, untouched by what went out.
+    assert view["percent"] == _order_view(_order(), counts, FULL_ROUTE)["percent"]
+
+    grown = _order_view(_order(), counts, FULL_ROUTE, {101: 3600})
+    assert grown["bar"]["shipped"] == 3000
+    assert grown["items"][0]["on_shelf"] == 0
+    assert grown["items"][0]["remaining"] == 900

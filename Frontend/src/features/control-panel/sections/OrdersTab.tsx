@@ -14,7 +14,14 @@ import OrderForm from './orders/OrderForm';
 import OrderPage from './orders/OrderPage';
 import { etaSentence } from './orders/etaWords';
 import { OrderProgress } from './orders/OrderProgress';
-import { STATUS_ORDER, STATUS_WORDS, isOverdue, itemsLine, orderTitle } from './orders/words';
+import {
+    STATUS_ORDER,
+    STATUS_WORDS,
+    isOverdue,
+    itemsLine,
+    orderTitle,
+    pieces,
+} from './orders/words';
 
 /** The server's cap on one list; past it the oldest are not shown. */
 const LIST_LIMIT = 200;
@@ -103,6 +110,13 @@ function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpe
                             spoiled={order.spoiled}
                             bar={order.bar}
                         />
+                    </span>
+                )}
+                {/* «ЗВ-1»: once a truck has left; an older server sends neither number. */}
+                {order.status !== 'cancelled' && (order.shipped ?? 0) > 0 && (
+                    <span className="text-sm text-ink tnum">
+                        Відправлено {pieces(order.shipped ?? 0)} · Залишилось{' '}
+                        {pieces(order.remaining ?? 0)}
                     </span>
                 )}
                 {order.eta && (

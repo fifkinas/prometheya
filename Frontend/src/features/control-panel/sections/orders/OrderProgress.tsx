@@ -85,6 +85,12 @@ interface TrackProps {
     className?: string;
 }
 
+/** The sent packs are neutral («ЗВ-1»); «не розпочато» is the track showing through. */
+function segmentFill(segment: Segment): string {
+    if (segment.tone === 'shipped') return 'bg-ink-subtle';
+    return segment.stage ? STAGE_LOOK[segment.stage].bg : '';
+}
+
 /**
  * The segmented bar: 8 px, fully rounded ends, a 2 px gap in the surface
  * colour between segments, no text inside a segment; a stage with no packs
@@ -120,7 +126,7 @@ function StageTrack({ segments, labelId, label, value, valueText, className = ''
                     <span
                         key={segment.key}
                         data-segment={segment.key}
-                        className={`block h-full ${segment.stage ? STAGE_LOOK[segment.stage].bg : ''} ${i > 0 ? 'border-l-2 border-surface' : ''}`}
+                        className={`block h-full ${segmentFill(segment)} ${i > 0 ? 'border-l-2 border-surface' : ''}`}
                         style={style}
                     />
                 );
@@ -231,6 +237,7 @@ function StagedProgress({
     }
 
     const rows = empty ? [] : stageRows(bar, stagePercent ?? {}, routeStages);
+    const shipped = segments.find((s) => s.key === 'shipped')?.packs ?? 0;
     return (
         <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -260,6 +267,19 @@ function StagedProgress({
                             <span className="text-ink-muted">{row.tail ?? ''}</span>
                         </li>
                     ))}
+                    {shipped > 0 && (
+                        <li className="col-span-5 grid grid-cols-subgrid items-center border-b border-line py-2">
+                            <StageKey tone="shipped" />
+                            <span className="font-semibold text-ink">Відправлено</span>
+                            <span className="text-right font-semibold text-ink">
+                                {pieces(shipped)}
+                            </span>
+                            <span />
+                            <span className="text-ink-muted">
+                                на полиці {pieces(bar.done - shipped)}
+                            </span>
+                        </li>
+                    )}
                     {bar.idle > 0 && (
                         <li className="col-span-5 grid grid-cols-subgrid items-center py-2 text-ink-muted">
                             <StageKey tone="idle" />

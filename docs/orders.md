@@ -16,6 +16,7 @@ this file describes what is built and grows with each item.
 | У-5 (+У-5a) | the norm as a clock for everybody who scans: what is left, the hour, the day in segments; the assembly and ВТК norms | deployed 03.10.2026 |
 | У-5b | the norm only at welding and soldering: the assembly and ВТК norms removed (migration `157880891d9a`) | on dev 13.11.2026 |
 | У-7 | the write-off by the assembly scan, behind a «Склад» switch (off until the owner switches it on after a stocktake) | deployed 03.10.2026 |
+| ЗВ-1 | shipments by the truck: a count per article capped by the shelf, the order closes itself, a void reopens it (migration `c7e2a9f4b318`) | on dev 15.11.2026 |
 | У-2c | money on the order — a price per item and a total | not built: the owner's word; needs a new migration after `b7e3d9a2c614` (`e5b8c2f7a931` is on the plant, so it cannot be amended in place) |
 
 ## The rows
@@ -56,19 +57,103 @@ as bytea like `catalog_media` (the nightly dump carries them; the weight is in
 |---|---|---|
 | place | `MANAGE_ORDERS` | no customer; no item; > 50 items; a duplicate article; a quantity outside 1…100 000; a due date in the past; an article that does not exist; the shelf is short and `acknowledge_short` is not set (409) |
 | «Довеземо до» | `MANAGE_ORDERS` | the order is not in work; the date is in the past; the note is over 300 |
-| correct | `MANAGE_ORDERS` | shipped or cancelled; a quantity below what is made; removing an article that has made packs; nothing changed |
+| correct | `MANAGE_ORDERS` | shipped or cancelled; a quantity below what was sent («ЗВ-1») or what is made; removing an article that has made packs or any shipment row; nothing changed |
 | cancel | the placer while nothing is made; `APPROVE_ORDERS` any time | no reason; shipped or cancelled |
-| ship («Відвантажено») | `APPROVE_ORDERS` | any article with `ready < quantity` — the sentence names the article and the count; on a short route it names the stage, «… — відвантажити можна після етапу «{stage}» решти». The shipment stores `shipped_stage` (CHECK `ck_production_orders_shipped_stage`) and its journal line adds «, готовність за етапом «{stage}»» when it is not ВТК |
+| ship («Відвантажено», kept for an old tab since «ЗВ-1») | `APPROVE_ORDERS` | any article with `ready < quantity` — the sentence names the article and the count; on a short route it names the stage, «… — відвантажити можна після етапу «{stage}» решти». The shipment stores `shipped_stage` (CHECK `ck_production_orders_shipped_stage`) and its journal line adds «, готовність за етапом «{stage}»» when it is not ВТК |
 | attach a file | `MANAGE_ORDERS` | cancelled; over 5 MiB; empty; not PDF / PNG / JPEG / xlsx / docx by its bytes; the eleventh |
 | delete a file | `MANAGE_ORDERS` | the order is not in work — a shipped order keeps its papers |
 
 Every refusal is a Ukrainian sentence from `order_service`; the panel draws it
 in place and keeps no copy of the rule. What a viewer may press arrives with the
-order as `acts` (`may_edit`, `may_cancel`, `may_ship`, `ship_refusal`), so a
-greyed «Відвантажено» says why beside it.
+order as `acts` (`may_edit`, `may_cancel`, `may_ship`, `ship_refusal`, and since
+«ЗВ-1» `may_send`, `send_refusal`, `may_void`), so a greyed act says why beside it.
+The trucks and their rules: «Shipments by the truck» below.
 
 Writes lock the order row (`SELECT … FOR UPDATE`), so two corrections cannot
 both read revision N and both write N + 1.
+
+## Shipments by the truck («ЗВ-1», 15.11.2026)
+
+The plant ships an order in parts: a truck takes what is on the shelf, the next
+one the rest. Approved by the owner on the pictures of 12.11.2026.
+
+`production_order_shipments` (`c7e2a9f4b318`) — one row per article per truck:
+`item_id`, `quantity` 1…100 000, `shipped_at`, `shipped_by_*`, `note` (≤ 300),
+and a void — `voided_at`, `voided_by_*`, `void_reason` (≤ 300, required with the
+void, CHECK `ck_production_order_shipments_void`). Nothing is deleted: a voided
+row stays and says who voided it and why. **The item belongs to its order in the
+schema**: a composite foreign key `(item_id, order_id)` → `production_order_items
+(id, order_id)` (`fk_production_order_shipments_item`, over the unique key
+`uq_production_order_items_id_order`), so no row can name another order's line.
+The key is NO ACTION: an order's delete cascades through both tables, while
+removing an article that has shipments is refused (the correction says it first).
+The migration carries every order already shipped as one row per article at its
+full quantity, its `shipped_at` and its shipper, so the numbers below read the
+same before and after.
+
+**Derived, never stored** (`order_reads.shelf`), per article and summed per order:
+
+- `shipped` — Σ the live (not voided) rows;
+- `on_shelf` — `max(0, ready − shipped)`: a route that grew after a truck left
+  makes fewer packs ready than sent, and the shelf then reads 0, never negative
+  (P-106a);
+- `remaining` — `quantity − shipped`, never below 0;
+- `sendable` — `min(on_shelf, remaining)`, what the form prefills.
+
+`ready` is the last ticked stage of «Етапи зі сканером» (ЗВ-0a), so «on the
+shelf» follows the route. The percent and the bar's geometry are production and
+do not move when a truck leaves; the bar carries `shipped` (capped at `done`) and
+the page draws it as the far-left part of done (below).
+
+| act | who | refused when |
+|---|---|---|
+| send a truck (`POST /orders/{id}/shipments`, `{lines: [{item_id, quantity}], note?}`) | `APPROVE_ORDERS` | the order is shipped or cancelled; no line; > 50 lines; an article twice; an `item_id` not of this order; a quantity outside 1…100 000; a quantity above what is owed (409, «{article}: замовлено X, відправлено Y — більше Z відправити не можна»); a quantity above the shelf (409, «{article}: готових R, відправлено S — ще N можна відправити, M ні; спершу скани …», «на полиці нічого» when N is 0); the note over 300 |
+| void a row (`POST /orders/{id}/shipments/{sid}/void`, `{reason}`) | `APPROVE_ORDERS` | no reason, or over 300; the order is cancelled; the row is not of this order; the row is already voided («Цю відправку вже скасовано — {хто}, {дата}») |
+
+Both run under `_locked_order`, so two trucks cannot both read the same shelf.
+A truck writes one journal line «Замовлення» per act — «Замовлення № N
+(customer): відправлено 3 × A (залишилось 2), …; примітка: …» — and one Telegram
+`order_shipped` per truck: the header, «Відправив(ла)», a line per article
+«{їхній номер або № N}: {article} — відправлено n, залишилось r», the note.
+
+**Closing and reopening.** When the last truck leaves `remaining` at 0 on every
+article, the same act closes the order: status `shipped`, `shipped_at`/`by` of
+that truck, `shipped_stage` = `Route.last`, and the journal and Telegram add
+«усе відправлено — замовлення закрито». A void that leaves anything owed on a
+shipped order reopens it (`placed`, the `shipped_*` fields cleared, «замовлення
+знову в роботі» in the journal); a void sends no Telegram.
+
+**The correction.** A quantity may not go below what was sent: «{article}: не
+нижче відправленого: N» (checked before the made floor). An article with any
+shipment row, voided ones included, cannot be removed. A short order is closed by
+correcting its quantities down to what was sent: when every article is then
+fully sent, the correction closes the order at `Route.last` and says «усе
+замовлене відправлено — замовлення закрито».
+
+**The old «Відвантажено».** `POST /orders/{id}/ship` stays for an old tab: the
+same `ready < quantity` refusal, then one row per article for what is owed and
+the close — the same journal line and Telegram as before.
+
+**What a viewer may press.** `acts` gains `may_send` (in work, `APPROVE_ORDERS`,
+something sendable), `send_refusal` (why nothing can leave: «На полиці немає
+готових виробів для відправки — спершу скани …») and `may_void`. The panel
+shows the old whole-order button only for an older server that sends no
+`may_send`.
+
+**The page.** «Відправки» under the order's card: «Відправлено N з M ·
+залишилось K», then «Нова відправка» (holders) or the refusal, then every row,
+newest first — date · who · article × count · note, a voided row struck through
+with «Скасовано {date} · {who}: {reason}». The form: a row per article with «на
+полиці N» (and «залишилось відправити R» when fewer are owed), a number field
+prefilled with `sendable` and capped at it, a note, «Відправити»; a line at 0 is
+left out, and a refused truck keeps the form as typed with the server's sentence
+under it. «Скасувати» on a row takes the reason in place and asks with it in the
+confirm. Everyone else, the partner included, reads the rows only. The list row
+says «Відправлено N · Залишилось K» once a truck has left; the xlsx gains
+«Відправлено» and «Залишилось» after «Пройшло ВТК». On the bar (P-99 §6) the
+sent packs are a neutral segment (`bg-ink-subtle`, never a stage hue) at the far
+left of done, with the row «Відправлено N — на полиці M» under the stage rows;
+the bar never carries more than six parts (sent, done, three boundaries, idle).
 
 ## Components and the shelf («У-6»)
 

@@ -855,6 +855,16 @@ CONSTRAINT_MESSAGES = {
     # «ЗВ-0a»: «Етапи зі сканером» and the stage an order shipped by.
     "ck_production_settings_route_not_empty": "Потрібен хоча б один етап зі сканером.",
     "ck_production_orders_shipped_stage": "Невідомий етап відвантаження.",
+    # «ЗВ-1»: shipments per article. The act checks each first; these are floors.
+    "uq_production_order_items_id_order": (
+        "Цей рядок замовлення вже існує — оновіть сторінку замовлення"
+    ),
+    "ck_production_order_shipments_quantity": "Кількість у відправці — від 1 до 100 000",
+    "ck_production_order_shipments_void": "Скасування відправки потребує причини",
+    "fk_production_order_shipments_item": (
+        "Цього виробу немає в замовленні, або для нього вже є відправки — "
+        "оновіть сторінку замовлення"
+    ),
     "ck_warehouse_settings_singleton": "Налаштування складу зберігаються одним рядком",
     # Batch «ХК» (17.10.2026): the staff mirrored into the Hik-Connect portal.
     # Only the reconciler and the card's link write these rows, so they are
@@ -1053,6 +1063,15 @@ CONSTRAINT_MESSAGES = {
     ),
     "fk_production_order_revisions_changed_by": (
         "Вашу картку не знайдено — увійдіть ще раз і повторіть виправлення замовлення"
+    ),
+    "fk_production_order_shipments_order": (
+        "Замовлення, за яким відправляєте, не знайдено — оновіть список замовлень і повторіть"
+    ),
+    "fk_production_order_shipments_shipped_by": (
+        "Вашу картку не знайдено — увійдіть ще раз і повторіть відправку"
+    ),
+    "fk_production_order_shipments_voided_by": (
+        "Вашу картку не знайдено — увійдіть ще раз і повторіть скасування відправки"
     ),
     # The rights matrix: a tick on a bundle another director just deleted.
     "fk_role_permissions_role_code": (

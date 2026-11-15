@@ -7,7 +7,7 @@ import { STAGE_LOOK, type BarStage } from './stageColors';
  * hidden from a screen reader.
  *
  * `tone` draws the same piece for what is not a stage: «Не розпочато» on the
- * track's colour, «Брак» in the danger colour.
+ * track's colour, «Брак» in the danger colour, «Відправлено» neutral («ЗВ-1»).
  */
 export function StageKey({
     stage,
@@ -15,15 +15,17 @@ export function StageKey({
     className = '',
 }: {
     stage?: BarStage;
-    tone?: 'idle' | 'danger';
+    tone?: 'idle' | 'danger' | 'shipped';
     className?: string;
 }) {
     const fill =
         tone === 'danger'
             ? 'bg-danger'
-            : tone === 'idle' || stage === undefined
-              ? 'bg-surface-hover ring-1 ring-line-strong ring-inset'
-              : STAGE_LOOK[stage].bg;
+            : tone === 'shipped'
+              ? 'bg-ink-subtle'
+              : tone === 'idle' || stage === undefined
+                ? 'bg-surface-hover ring-1 ring-line-strong ring-inset'
+                : STAGE_LOOK[stage].bg;
     return (
         <span
             aria-hidden="true"

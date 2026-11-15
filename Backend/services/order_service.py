@@ -22,7 +22,7 @@ import html
 import io
 import re
 import zipfile
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from fastapi import BackgroundTasks
@@ -35,7 +35,7 @@ from core.notification_kinds import audience, kind
 from core.permissions import Permission
 from core.route import stage_word
 from core.security import permissions_for
-from core.timeutils import now_kyiv, today_kyiv
+from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     BatteryConfig,
@@ -43,6 +43,7 @@ from database.models import (
     ProductionOrderFile,
     ProductionOrderItem,
     ProductionOrderRevision,
+    ProductionOrderShipment,
     Worker,
 )
 from services import order_stock, production_service
@@ -51,8 +52,11 @@ from services.order_reads import (
     article,
     change_line,
     day_words,
+    grouped,
     live_units,
+    scan_first,
     ship_sentence,
+    shipped_counts,
     stage_counts,
 )
 from services.role_service import workers_with_permission
@@ -331,6 +335,20 @@ async def update_order(
     made = await live_units(db, order.id)
     wanted = dict(items)
     current = {item.battery_id: item for item in order.items}
+    # «ЗВ-1»: what is sent is a floor before what is made -- a truck that left
+    # cannot be un-ordered; an article with any shipment row, even a voided
+    # one, stays on the order, because the row names it.
+    sent = (await shipped_counts(db, [order.id])).get(order.id, {})
+    with_rows = await _items_with_shipments(db, order.id)
+    for battery_id, item in current.items():
+        new_quantity = wanted.get(battery_id)
+        if new_quantity is None and item.id in with_rows:
+            raise ConflictError(
+                f"Для {article(item)} вже є відправки — прибрати виріб із замовлення не можна"
+            )
+        n_sent = sent.get(item.id, 0)
+        if new_quantity is not None and new_quantity < n_sent:
+            raise ConflictError(f"{article(item)}: не нижче відправленого: {grouped(n_sent)}")
     for battery_id, item in current.items():
         n = made.get(battery_id, 0)
         new_quantity = wanted.get(battery_id)
@@ -392,6 +410,12 @@ async def update_order(
         kept.append(row)
     # delete-orphan on the relationship: a row left out of the list is deleted.
     order.items = kept
+    # «ЗВ-1»: a short order is closed by bringing every quantity down to what
+    # was sent -- the correction itself is the act that closes it.
+    closes = all(row.id is not None and row.quantity <= sent.get(row.id, 0) for row in order.items)
+    if closes:
+        route = await production_service.scan_route(db)
+        _close(order, actor, route.last)
     # The answer follows the quantities: a correction upward can make the
     # order short, and the warehouse hears it the way it heard the placement.
     stock_before = order.stock_status
@@ -418,7 +442,12 @@ async def update_order(
         )
     )
     words = "; ".join(change_line(c) for c in changes)
-    _journal(db, actor, f"Змінив замовлення {order_title(order)} (виправлення {revision}): {words}")
+    closed_words = f"; {CLOSED_BY_CORRECTION}" if closes else ""
+    _journal(
+        db,
+        actor,
+        f"Змінив замовлення {order_title(order)} (виправлення {revision}): {words}{closed_words}",
+    )
     await db.commit()
 
     lines = [
@@ -428,8 +457,12 @@ async def update_order(
     ]
     if reason:
         lines.append(f"Пояснення: {html.escape(reason)}")
+    if closes:
+        lines.append(CLOSED_BY_CORRECTION)
     await announce(db, "order_changed", actor, "\n".join(lines), background_tasks)
-    await announce_stock(db, order, stock, stock_before, actor, background_tasks)
+    if not closes:
+        # A closed order needs nothing more from the shelf; its notice would be noise.
+        await announce_stock(db, order, stock, stock_before, actor, background_tasks)
     return order
 
 
@@ -576,16 +609,21 @@ async def ship_order(
     actor: Worker,
     background_tasks: BackgroundTasks,
 ) -> ProductionOrder:
-    """The plant's act: every row has as many packs done as were ordered.
+    """The whole remainder in one act -- the old «Відвантажено», kept for an old tab.
 
-    Done is past the last stage the plant scans («ЗВ-0a», `core.route`) --
-    «ВТК» while all four are ticked. The order keeps that stage
+    Every row must have as many packs done as were ordered; done is past the
+    last stage the plant scans («ЗВ-0a», `core.route`) -- «ВТК» while all
+    four are ticked. Since «ЗВ-1» it is a thin wrapper over the shipments: it
+    writes one row per article for what is still owed (all of it is on the
+    shelf, or the sentence refuses) and closes the order, with the journal
+    line and the message it always had. The order keeps the stage
     (`shipped_stage`), so it reads whole after the route moves.
     """
     order = await _locked_order(db, order_id)
     _assert_placed(order)
     route = await production_service.scan_route(db)
     counts = (await stage_counts(db, [order.id])).get(order.id, {})
+    sent = (await shipped_counts(db, [order.id])).get(order.id, {})
     for item in order.items:
         ready = route.done(counts.get(item.battery_id, {}))
         if ready < item.quantity:
@@ -596,10 +634,12 @@ async def ship_order(
                 )
             )
 
-    order.status = "shipped"
-    order.shipped_at = now_kyiv()
-    order.shipped_by_name = actor.full_name
-    order.shipped_stage = route.last
+    now = now_kyiv()
+    for item in order.items:
+        owed = item.quantity - sent.get(item.id, 0)
+        if owed > 0:
+            db.add(_shipment_row(order, item, owed, actor, now, None))
+    _close(order, actor, route.last, now)
     total = sum(item.quantity for item in order.items)
     by_stage = "" if route.last == "ready" else f", готовність за етапом «{stage_word(route.last)}»"
     _journal(
@@ -618,6 +658,239 @@ async def ship_order(
         f"{html.escape(_items_line(order))} — разом {total} шт",
         background_tasks,
     )
+    return order
+
+
+# ── Shipments per article («ЗВ-1», 15.11.2026) ──────────────────────────────
+#
+# The owner, 07.11.2026: the shift lead opens the order and marks what went
+# out; the screen shows packed, lying ready, sent, and what is still left. One
+# act is one truck: a row per article, the order's row locked, the shelf read
+# under the lock, so two trucks racing for the same packs cannot both leave.
+
+SHIPMENT_NOTE_MAX = 300
+VOID_REASON_MAX = 300
+CLOSED_BY_CORRECTION = "усе замовлене відправлено — замовлення закрито"
+
+
+def _close(order: ProductionOrder, actor: Worker, stage: str, at: datetime | None = None) -> None:
+    """Status «shipped» by this act, with the stage readiness was counted by («ЗВ-0a»)."""
+    order.status = "shipped"
+    order.shipped_at = at or now_kyiv()
+    order.shipped_by_name = actor.full_name
+    order.shipped_stage = stage
+
+
+def _shipment_row(
+    order: ProductionOrder,
+    item: ProductionOrderItem,
+    quantity: int,
+    actor: Worker,
+    at: datetime,
+    note: str | None,
+) -> ProductionOrderShipment:
+    return ProductionOrderShipment(
+        order_id=order.id,
+        item_id=item.id,
+        quantity=quantity,
+        shipped_at=at,
+        shipped_by_id=actor.id,
+        shipped_by_name=actor.full_name,
+        note=note,
+    )
+
+
+async def _items_with_shipments(db: AsyncSession, order_id: int) -> set[int]:
+    """The order's items any shipment row names, a voided one included."""
+    rows = await db.execute(
+        select(ProductionOrderShipment.item_id)
+        .where(ProductionOrderShipment.order_id == order_id)
+        .distinct()
+    )
+    return set(rows.scalars().all())
+
+
+def _assert_sendable(order: ProductionOrder) -> None:
+    if order.status == "shipped":
+        raise ConflictError("Замовлення вже відправлено повністю — відправляти більше нічого")
+    if order.status == "cancelled":
+        raise ConflictError("Замовлення скасовано — відправити його не можна")
+
+
+def refusal_over_shelf(name: str, ready: int, shipped: int, asked: int, ready_stage: str) -> str:
+    """«3S4P: готових 2 000, відправлено 1 500 — ще 500 можна відправити, 700 ні; спершу скани ВТК»."""
+    on_shelf = max(0, ready - shipped)
+    head = f"{name}: готових {grouped(ready)}, відправлено {grouped(shipped)}"
+    if on_shelf == 0:
+        return (
+            f"{head} — на полиці нічого, {grouped(asked)} відправити не можна; "
+            f"{scan_first(ready_stage)}"
+        )
+    return (
+        f"{head} — ще {grouped(on_shelf)} можна відправити, {grouped(asked - on_shelf)} ні; "
+        f"{scan_first(ready_stage)}"
+    )
+
+
+async def send_shipment(
+    db: AsyncSession,
+    order_id: int,
+    actor: Worker,
+    *,
+    lines: list[tuple[int, int]],
+    note: str | None,
+    background_tasks: BackgroundTasks,
+) -> ProductionOrder:
+    """One truck: `lines` are (item id, packs). Refused whole, in one sentence, or written whole.
+
+    A line is capped by what is still owed and by the shelf -- packs done for
+    the order (`Route.done`) less what already went. When every article is
+    owed nothing more the order closes by this act (`shipped_stage` =
+    `Route.last`, the «ЗВ-0a» rule). The journal and Telegram name each
+    article with what went and what is left.
+    """
+    note_text = _text(
+        note, SHIPMENT_NOTE_MAX, f"Примітка до відправки — до {SHIPMENT_NOTE_MAX} символів"
+    )
+    # The form leaves out the articles nobody typed a number for; a 0 that
+    # arrives is a line somebody meant, and it is refused by name below.
+    wanted = list(lines)
+    if not wanted:
+        raise ValidationError("Вкажіть, скільки відправляєте, хоча б для одного виробу")
+    if len(lines) > ITEMS_MAX:
+        raise ValidationError(f"У відправці до {ITEMS_MAX} позицій")
+    if len({item_id for item_id, _ in lines}) != len(lines):
+        raise ValidationError("Цей виріб уже є у відправці — змініть кількість у його рядку")
+
+    order = await _locked_order(db, order_id)
+    _assert_sendable(order)
+    route = await production_service.scan_route(db)
+    counts = (await stage_counts(db, [order.id])).get(order.id, {})
+    sent = (await shipped_counts(db, [order.id])).get(order.id, {})
+    items = {item.id: item for item in order.items}
+
+    for item_id, quantity in wanted:
+        item = items.get(item_id)
+        if item is None:
+            raise ValidationError(
+                f"Цього виробу немає в замовленні {order_title(order)} — оновіть сторінку"
+            )
+        if not 1 <= quantity <= QUANTITY_MAX:
+            raise ValidationError(f"{article(item)}: кількість у відправці — від 1 до 100 000")
+        shipped = sent.get(item.id, 0)
+        owed = item.quantity - shipped
+        if quantity > owed:
+            raise ConflictError(
+                f"{article(item)}: замовлено {grouped(item.quantity)}, "
+                f"відправлено {grouped(shipped)} — більше {grouped(max(0, owed))} "
+                "відправити не можна"
+            )
+        ready = route.done(counts.get(item.battery_id, {}))
+        if quantity > ready - shipped:
+            raise ConflictError(
+                refusal_over_shelf(article(item), ready, shipped, quantity, route.last)
+            )
+
+    now = now_kyiv()
+    words: list[str] = []
+    told: list[str] = []
+    label = order.external_number or order_title(order)
+    for item_id, quantity in wanted:
+        item = items[item_id]
+        db.add(_shipment_row(order, item, quantity, actor, now, note_text or None))
+        sent[item.id] = sent.get(item.id, 0) + quantity
+        left = item.quantity - sent[item.id]
+        words.append(f"{grouped(quantity)} × {article(item)} (залишилось {grouped(left)})")
+        told.append(
+            f"{label}: {article(item)} — відправлено {grouped(quantity)}, "
+            f"залишилось {grouped(left)}"
+        )
+    closes = all(item.quantity <= sent.get(item.id, 0) for item in order.items)
+    if closes:
+        _close(order, actor, route.last, now)
+    by_stage = "" if route.last == "ready" else f", готовність за етапом «{stage_word(route.last)}»"
+    description = f"Замовлення {order_title(order)} ({order.customer}): відправлено " + ", ".join(
+        words
+    )
+    if note_text:
+        description += f"; примітка: {note_text}"
+    if closes:
+        description += f"; усе відправлено — замовлення закрито{by_stage}"
+    _journal(db, actor, description)
+    await db.commit()
+
+    message = [
+        f"<b>Відправка за замовленням {order_title(order)}</b> ({html.escape(order.customer)})",
+        f"Відправив(ла): {html.escape(actor.full_name)}",
+        *(html.escape(line) for line in told),
+    ]
+    if note_text:
+        message.append(f"Примітка: {html.escape(note_text)}")
+    if closes:
+        message.append("Усе замовлене відправлено — замовлення закрито")
+    await announce(db, "order_shipped", actor, "\n".join(message), background_tasks)
+    return order
+
+
+async def void_shipment(
+    db: AsyncSession,
+    order_id: int,
+    shipment_id: int,
+    actor: Worker,
+    reason: str,
+) -> ProductionOrder:
+    """A wrong row voided with its reason; a closed order owed something again reopens.
+
+    Nothing is deleted: the row stays listed with who voided it and why, and
+    drops out of «відправлено» the moment this commits.
+    """
+    text = _text(reason, VOID_REASON_MAX, f"Причина — до {VOID_REASON_MAX} символів")
+    if not text:
+        raise ValidationError("Вкажіть причину скасування відправки")
+    order = await _locked_order(db, order_id)
+    if order.status == "cancelled":
+        raise ConflictError("Замовлення скасовано — його відправки не змінюються")
+    row = (
+        await db.execute(
+            select(ProductionOrderShipment)
+            .where(
+                ProductionOrderShipment.id == shipment_id,
+                ProductionOrderShipment.order_id == order.id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise NotFoundError("Відправку не знайдено — оновіть сторінку замовлення")
+    if row.voided_at is not None:
+        raise ConflictError(
+            f"Цю відправку вже скасовано — {row.voided_by_name or 'хтось інший'}, "
+            f"{day_words(to_kyiv(row.voided_at).date())}"
+        )
+    row.voided_at = now_kyiv()
+    row.voided_by_id = actor.id
+    row.voided_by_name = actor.full_name
+    row.void_reason = text
+    await db.flush()
+
+    reopened = False
+    if order.status == "shipped":
+        sent = (await shipped_counts(db, [order.id])).get(order.id, {})
+        if any(item.quantity > sent.get(item.id, 0) for item in order.items):
+            order.status = "placed"
+            order.shipped_at = None
+            order.shipped_by_name = None
+            order.shipped_stage = None
+            reopened = True
+    name = next((article(item) for item in order.items if item.id == row.item_id), "виріб")
+    description = (
+        f"Замовлення {order_title(order)}: скасовано відправку {grouped(row.quantity)} × {name} "
+        f"від {day_words(to_kyiv(row.shipped_at).date())}: {text}"
+    )
+    if reopened:
+        description += "; замовлення знову в роботі"
+    _journal(db, actor, description)
+    await db.commit()
     return order
 
 

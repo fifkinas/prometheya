@@ -1,7 +1,8 @@
 """«Замовлення» — the orders from Dnipro («У-2», 02.10.2026).
 
 Every route here is behind MANAGE_ORDERS, the partner's one right and the
-director's; «Відвантажено» alone needs APPROVE_ORDERS, the plant's act. The
+director's; «Відвантажено», a shipment and its void («ЗВ-1») need
+APPROVE_ORDERS, the plant's acts. The
 partner reaches these from the public internet by password + Telegram, the
 chain that already exists -- nothing here is LAN-bound and nothing here opens
 anything a cookie without the right could read.
@@ -85,6 +86,23 @@ class ShortageDraft(BaseModel):
 
 
 class CancelDraft(BaseModel):
+    reason: str = Field(default="", max_length=1000)
+
+
+class ShipmentLine(BaseModel):
+    item_id: int
+    quantity: int
+
+
+class ShipmentDraft(BaseModel):
+    """One truck («ЗВ-1»). The bounds are the service's sentences; these stop a body
+    nobody typed."""
+
+    lines: list[ShipmentLine] = Field(default_factory=list, max_length=200)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class VoidDraft(BaseModel):
     reason: str = Field(default="", max_length=1000)
 
 
@@ -253,8 +271,49 @@ async def ship_order(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_may_ship),
 ) -> dict:
-    """«Відвантажено»: every row has its packs through «ВТК»."""
+    """The old «Відвантажено»: the whole remainder at once, kept for an old tab («ЗВ-1»)."""
     order = await order_service.ship_order(db, order_id, current_user, background_tasks)
+    await _told()
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order.id, current_user),
+    }
+
+
+@router.post("/{order_id}/shipments", dependencies=[_orders_write])
+async def send_shipment(
+    order_id: int,
+    data: ShipmentDraft,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_ship),
+) -> dict:
+    """«Відправити»: one truck, a count per article, capped by the shelf («ЗВ-1»)."""
+    order = await order_service.send_shipment(
+        db,
+        order_id,
+        current_user,
+        lines=[(line.item_id, line.quantity) for line in data.lines],
+        note=data.note,
+        background_tasks=background_tasks,
+    )
+    await _told()
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order.id, current_user),
+    }
+
+
+@router.post("/{order_id}/shipments/{shipment_id}/void", dependencies=[_orders_write])
+async def void_shipment(
+    order_id: int,
+    shipment_id: int,
+    data: VoidDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_ship),
+) -> dict:
+    """«Скасувати» a shipment with its reason; a closed order owed something reopens."""
+    order = await order_service.void_shipment(db, order_id, shipment_id, current_user, data.reason)
     await _told()
     return {
         "status": "success",

@@ -8,6 +8,7 @@ import {
     type OrderDetail,
     type OrderFile,
     type OrderFileKind,
+    type OrderShipment,
     readiness,
 } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
@@ -482,7 +483,298 @@ function StockCard({ order }: { order: OrderDetail }) {
     );
 }
 
-/** «Виправити», «Скасувати», «Відвантажено» — as the server's `acts` allow, nothing else. */
+/**
+ * The next truck («ЗВ-1»): a row per article with what is on the shelf, the
+ * field prefilled with what may leave now and capped at it, a note. A line at
+ * 0 is left out. A refusal keeps the form as typed and says the server's
+ * sentence under it; only a sent truck closes it.
+ */
+function ShipmentForm({ order, onClose }: { order: OrderDetail; onClose: () => void }) {
+    const queryClient = useQueryClient();
+    const lines = order.items.flatMap((item) =>
+        item.item_id === undefined
+            ? []
+            : [{ item, id: item.item_id, cap: Math.max(0, item.sendable ?? 0) }],
+    );
+    const [counts, setCounts] = useState<Record<number, string>>(() =>
+        Object.fromEntries(lines.map((line) => [line.id, String(line.cap)])),
+    );
+    const [note, setNote] = useState('');
+    const [error, setError] = useState<string | null>(null);
+
+    const countOf = (id: number): number => {
+        const n = Math.floor(Number(counts[id] ?? ''));
+        return Number.isFinite(n) ? n : 0;
+    };
+    const chosen = lines
+        .map((line) => ({ item_id: line.id, quantity: countOf(line.id) }))
+        .filter((line) => line.quantity > 0);
+
+    const send = useMutation({
+        mutationFn: () =>
+            ordersApi.sendShipment(order.id, { lines: chosen, note: note.trim() || null }),
+        onSuccess: (detail) => {
+            queryClient.setQueryData(orderKeys.one(detail.id), detail);
+            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+            onClose();
+        },
+        onError: (e) => setError(stationErrorText(e)),
+    });
+
+    const change = (id: number, cap: number, raw: string) => {
+        if (raw === '') {
+            setCounts((now) => ({ ...now, [id]: '' }));
+            return;
+        }
+        const n = Math.floor(Number(raw));
+        if (!Number.isFinite(n)) return;
+        setCounts((now) => ({ ...now, [id]: String(Math.min(cap, Math.max(0, n))) }));
+    };
+
+    return (
+        <form
+            aria-label="Нова відправка"
+            className="flex flex-col gap-3"
+            onSubmit={(event) => {
+                event.preventDefault();
+                setError(null);
+                send.mutate();
+            }}
+        >
+            <ul className="m-0 list-none divide-y divide-line p-0">
+                {lines.map(({ item, id, cap }) => {
+                    const onShelf = item.on_shelf ?? 0;
+                    const remaining = item.remaining ?? 0;
+                    return (
+                        <li key={id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
+                            <span className="min-w-0 flex-1 basis-48">
+                                <span className="block font-mono font-semibold text-ink">
+                                    {item.article}
+                                </span>
+                                <span className="block text-sm text-ink-muted tnum">
+                                    {remaining === 0
+                                        ? 'відправлено все замовлене'
+                                        : `на полиці ${pieces(onShelf)}${
+                                              remaining < onShelf
+                                                  ? ` · залишилось відправити ${pieces(remaining)}`
+                                                  : ''
+                                          }`}
+                                </span>
+                            </span>
+                            <div className="w-32">
+                                <Input
+                                    type="number"
+                                    inputMode="numeric"
+                                    inputSize="sm"
+                                    min={0}
+                                    max={cap}
+                                    step={1}
+                                    aria-label={`${item.article}: скільки відправляємо`}
+                                    disabled={cap === 0}
+                                    value={counts[id] ?? ''}
+                                    onChange={(e) => change(id, cap, e.target.value)}
+                                />
+                            </div>
+                        </li>
+                    );
+                })}
+            </ul>
+            <Input
+                label="Примітка до відправки"
+                inputSize="sm"
+                maxLength={300}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                hint="Номер машини чи накладної. До 300 символів, необов'язково."
+            />
+            <div className="flex flex-wrap items-center gap-3">
+                <Button
+                    type="submit"
+                    size="sm"
+                    variant="success"
+                    disabled={chosen.length === 0}
+                    isLoading={send.isPending}
+                >
+                    Відправити
+                </Button>
+                <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={send.isPending}
+                    onClick={onClose}
+                >
+                    Не відправляти
+                </Button>
+                {chosen.length === 0 && (
+                    <span className="text-sm text-ink-muted">
+                        Вкажіть кількість хоча б для одного виробу.
+                    </span>
+                )}
+            </div>
+            {error && (
+                <p role="alert" className="m-0 text-sm font-semibold text-danger">
+                    {error}
+                </p>
+            )}
+        </form>
+    );
+}
+
+/**
+ * «Відправки» («ЗВ-1»): every truck, newest first, and the form for the next.
+ * The form and «Скасувати» are the plant's acts (`APPROVE_ORDERS`, the
+ * server's `acts`); everyone else, the partner included, reads the rows. A
+ * voided row stays, struck through, with who voided it and why.
+ */
+function Shipments({ order }: { order: OrderDetail }) {
+    const queryClient = useQueryClient();
+    const confirm = useConfirm();
+    const [sending, setSending] = useState(false);
+    const [voiding, setVoiding] = useState<OrderShipment | null>(null);
+    const [reason, setReason] = useState('');
+    const [error, setError] = useState<string | null>(null);
+
+    const voidRow = useMutation({
+        mutationFn: (row: OrderShipment) => ordersApi.voidShipment(order.id, row.id, reason.trim()),
+        onSuccess: (detail) => {
+            queryClient.setQueryData(orderKeys.one(detail.id), detail);
+            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+            setVoiding(null);
+            setReason('');
+        },
+        onError: (e) => setError(stationErrorText(e)),
+    });
+
+    const { acts } = order;
+    const rows = order.shipments;
+    // An older server sends no shipments: the old «Відвантажено» stands in «Acts».
+    if (rows === undefined) return null;
+    if (rows.length === 0 && !acts.may_send && !acts.send_refusal) return null;
+
+    const askVoid = async (row: OrderShipment) => {
+        setError(null);
+        const yes = await confirm({
+            title: `Скасувати відправку ${row.article} × ${pieces(row.quantity)}?`,
+            message: `Причина: ${reason.trim()}. Ці пакети знову рахуватимуться на полиці; рядок лишиться в списку закресленим.`,
+            confirmLabel: 'Скасувати відправку',
+            danger: true,
+        });
+        if (yes) voidRow.mutate(row);
+    };
+
+    return (
+        <Card padding="lg" className="min-w-0">
+            <CardHeader
+                title="Відправки"
+                subtitle={`Відправлено ${pieces(order.shipped ?? 0)} з ${pieces(order.total)} · залишилось ${pieces(order.remaining ?? 0)}`}
+            />
+            <div className="flex flex-col gap-4">
+                {sending ? (
+                    <ShipmentForm order={order} onClose={() => setSending(false)} />
+                ) : (
+                    (acts.may_send || acts.send_refusal) && (
+                        <div className="flex flex-wrap items-center gap-3">
+                            {acts.may_send && (
+                                <Button variant="success" onClick={() => setSending(true)}>
+                                    Нова відправка
+                                </Button>
+                            )}
+                            {acts.send_refusal && (
+                                <p className="m-0 text-sm text-ink-muted">{acts.send_refusal}</p>
+                            )}
+                        </div>
+                    )
+                )}
+                {rows.length === 0 ? (
+                    <p className="m-0 text-sm text-ink-muted">Відправок ще не було.</p>
+                ) : (
+                    <ul aria-label="Відправки" className="m-0 list-none divide-y divide-line p-0">
+                        {rows.map((row) => {
+                            const voided = row.voided_at !== null;
+                            return (
+                                <li key={row.id} className="flex flex-col gap-2 py-2">
+                                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                                        <span
+                                            className={`tnum ${voided ? 'text-ink-muted line-through' : 'text-ink'}`}
+                                        >
+                                            {kyivDayClock(row.shipped_at)} ·{' '}
+                                            {row.shipped_by_name || '—'} ·{' '}
+                                            <span className="font-mono font-semibold">
+                                                {row.article}
+                                            </span>{' '}
+                                            × {pieces(row.quantity)}
+                                            {row.note ? ` · ${row.note}` : ''}
+                                        </span>
+                                        {!voided && acts.may_void && voiding?.id !== row.id && (
+                                            <Button
+                                                size="sm"
+                                                variant="ghost"
+                                                onClick={() => {
+                                                    setError(null);
+                                                    setReason('');
+                                                    setVoiding(row);
+                                                }}
+                                            >
+                                                Скасувати
+                                            </Button>
+                                        )}
+                                    </span>
+                                    {voided && (
+                                        <span className="text-sm text-ink-muted">
+                                            Скасовано {kyivDayClock(row.voided_at)} ·{' '}
+                                            {row.voided_by_name ?? '—'}: {row.void_reason}
+                                        </span>
+                                    )}
+                                    {voiding?.id === row.id && (
+                                        <div className="flex flex-wrap items-end gap-3">
+                                            <div className="min-w-0 flex-1 basis-64">
+                                                <Input
+                                                    label="Причина скасування відправки"
+                                                    inputSize="sm"
+                                                    maxLength={300}
+                                                    value={reason}
+                                                    onChange={(e) => setReason(e.target.value)}
+                                                    hint="Обов'язково. Її прочитають у журналі."
+                                                />
+                                            </div>
+                                            <Button
+                                                size="sm"
+                                                variant="danger"
+                                                disabled={reason.trim() === ''}
+                                                isLoading={voidRow.isPending}
+                                                onClick={() => void askVoid(row)}
+                                            >
+                                                Скасувати відправку
+                                            </Button>
+                                            <Button
+                                                size="sm"
+                                                variant="ghost"
+                                                disabled={voidRow.isPending}
+                                                onClick={() => setVoiding(null)}
+                                            >
+                                                Не скасовувати
+                                            </Button>
+                                        </div>
+                                    )}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                )}
+                {error && (
+                    <p role="alert" className="m-0 text-sm font-semibold text-danger">
+                        {error}
+                    </p>
+                )}
+            </div>
+        </Card>
+    );
+}
+
+/** «Виправити», «Скасувати», «Відвантажено» — as the server's `acts` allow, nothing else.
+    «ЗВ-1»: a server that sends `may_send` ships through «Відправки»; the old
+    whole-order button stays only for an older server. */
 function Acts({ order, onEdit }: { order: OrderDetail; onEdit: () => void }) {
     const queryClient = useQueryClient();
     const confirm = useConfirm();
@@ -510,7 +802,8 @@ function Acts({ order, onEdit }: { order: OrderDetail; onEdit: () => void }) {
     });
 
     const { acts } = order;
-    if (!acts.may_edit && !acts.may_cancel && !acts.may_ship && !acts.ship_refusal) return null;
+    const oldShip = acts.may_send === undefined && (acts.may_ship || Boolean(acts.ship_refusal));
+    if (!acts.may_edit && !acts.may_cancel && !oldShip) return null;
 
     const askShip = async () => {
         setError(null);
@@ -543,7 +836,7 @@ function Acts({ order, onEdit }: { order: OrderDetail; onEdit: () => void }) {
                         Виправити
                     </Button>
                 )}
-                {(acts.may_ship || acts.ship_refusal) && (
+                {oldShip && (
                     <Button
                         variant="success"
                         disabled={!acts.may_ship}
@@ -565,7 +858,9 @@ function Acts({ order, onEdit }: { order: OrderDetail; onEdit: () => void }) {
                     </Button>
                 )}
             </div>
-            {acts.ship_refusal && <p className="m-0 text-sm text-ink-muted">{acts.ship_refusal}</p>}
+            {oldShip && acts.ship_refusal && (
+                <p className="m-0 text-sm text-ink-muted">{acts.ship_refusal}</p>
+            )}
             {cancelling && (
                 <div className="flex flex-wrap items-end gap-3">
                     <div className="min-w-0 flex-1 basis-64">
@@ -725,6 +1020,8 @@ export default function OrderPage({
                     <Acts order={order} onEdit={onEdit} />
                 </div>
             </Card>
+
+            <Shipments order={order} />
 
             <Card padding="lg" className="min-w-0">
                 <CardHeader

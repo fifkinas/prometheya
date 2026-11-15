@@ -33,6 +33,8 @@ vi.mock('@/api/orders.api', async (importOriginal) => {
             correct: vi.fn(),
             cancel: vi.fn(),
             ship: vi.fn(),
+            sendShipment: vi.fn(),
+            voidShipment: vi.fn(),
             attach: vi.fn(),
             download: vi.fn(),
             removeFile: vi.fn(),
@@ -436,5 +438,197 @@ describe('OrderPage', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent(
             'Дата довезення не може бути в минулому',
         );
+    });
+});
+
+/** «ЗВ-1»: 500 ready of 1 500, 300 already gone; the second article not started. */
+function shippingDetail(overrides: Partial<OrderDetail> = {}): OrderDetail {
+    return orderDetail({
+        items: [
+            orderItem({
+                item_id: 41,
+                made: 500,
+                ready: 500,
+                shipped: 300,
+                on_shelf: 200,
+                remaining: 1200,
+                sendable: 200,
+            }),
+            orderItem({
+                item_id: 42,
+                battery_id: 8,
+                article: '8S4P',
+                quantity: 200,
+                shipped: 0,
+                on_shelf: 0,
+                remaining: 200,
+                sendable: 0,
+            }),
+        ],
+        total: 1700,
+        shipped: 300,
+        on_shelf: 200,
+        remaining: 1400,
+        acts: {
+            may_edit: true,
+            may_cancel: true,
+            may_ship: false,
+            ship_refusal: null,
+            may_send: true,
+            send_refusal: null,
+            may_void: true,
+        },
+        shipments: [
+            {
+                id: 5,
+                item_id: 41,
+                article: 'PRO-3S4P-21700-EVE50E',
+                quantity: 300,
+                shipped_at: '2026-11-14T10:00:00+02:00',
+                shipped_by_name: 'Директор Заводу',
+                note: 'машина АА1234',
+                voided_at: null,
+                voided_by_name: null,
+                void_reason: null,
+            },
+        ],
+        ...overrides,
+    });
+}
+
+const FIRST = 'PRO-3S4P-21700-EVE50E: скільки відправляємо';
+
+describe('OrderPage — shipments («ЗВ-1»)', () => {
+    beforeEach(() => {
+        vi.mocked(ordersApi.sendShipment).mockReset();
+        vi.mocked(ordersApi.voidShipment).mockReset();
+    });
+
+    it('prefills what may leave, caps the field at the shelf and sends only the lines above zero', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.sendShipment).mockResolvedValue(shippingDetail());
+        renderPage(shippingDetail());
+
+        await user.click(await screen.findByRole('button', { name: 'Нова відправка' }));
+        // The whole-order button belongs to an older server only.
+        expect(screen.queryByRole('button', { name: 'Відвантажено' })).not.toBeInTheDocument();
+        const form = screen.getByRole('form', { name: 'Нова відправка' });
+        expect(within(form).getByText(/на полиці 200/)).toBeInTheDocument();
+        expect(screen.getByLabelText(FIRST)).toHaveValue(200);
+        expect(screen.getByLabelText('8S4P: скільки відправляємо')).toBeDisabled();
+
+        await user.clear(screen.getByLabelText(FIRST));
+        await user.type(screen.getByLabelText(FIRST), '999');
+        expect(screen.getByLabelText(FIRST)).toHaveValue(200);
+
+        await user.clear(screen.getByLabelText(FIRST));
+        await user.type(screen.getByLabelText(FIRST), '150');
+        await user.type(screen.getByLabelText('Примітка до відправки'), 'машина ВВ5678');
+        await user.click(within(form).getByRole('button', { name: 'Відправити' }));
+
+        await waitFor(() =>
+            expect(ordersApi.sendShipment).toHaveBeenCalledWith(12, {
+                lines: [{ item_id: 41, quantity: 150 }],
+                note: 'машина ВВ5678',
+            }),
+        );
+        expect(await screen.findByRole('button', { name: 'Нова відправка' })).toBeInTheDocument();
+    });
+
+    it('a refused truck keeps the form as typed and says the server sentence', async () => {
+        const user = userEvent.setup();
+        const sentence =
+            'PRO-3S4P-21700-EVE50E: готових 500, відправлено 300 — ще 200 можна відправити, 50 ні; спершу скани ВТК';
+        vi.mocked(ordersApi.sendShipment).mockRejectedValue(
+            new ApiError(409, { detail: sentence }),
+        );
+        renderPage(shippingDetail());
+
+        await user.click(await screen.findByRole('button', { name: 'Нова відправка' }));
+        await user.click(screen.getByRole('button', { name: 'Відправити' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(sentence);
+        expect(screen.getByRole('form', { name: 'Нова відправка' })).toBeInTheDocument();
+        expect(screen.getByLabelText(FIRST)).toHaveValue(200);
+    });
+
+    it('lists every truck; «Скасувати» takes a reason and asks with it before the void', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.voidShipment).mockResolvedValue(shippingDetail());
+        renderPage(shippingDetail());
+
+        const list = await screen.findByRole('list', { name: 'Відправки' });
+        expect(list).toHaveTextContent(
+            /Директор Заводу · PRO-3S4P-21700-EVE50E × 300 · машина АА1234/,
+        );
+        await user.click(within(list).getByRole('button', { name: 'Скасувати' }));
+        const go = screen.getByRole('button', { name: 'Скасувати відправку' });
+        expect(go).toBeDisabled();
+        await user.type(screen.getByLabelText('Причина скасування відправки'), 'Машина не поїхала');
+        await user.click(go);
+
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Причина: Машина не поїхала.');
+        expect(ordersApi.voidShipment).not.toHaveBeenCalled();
+        await user.click(within(dialog).getByRole('button', { name: 'Скасувати відправку' }));
+        await waitFor(() =>
+            expect(ordersApi.voidShipment).toHaveBeenCalledWith(12, 5, 'Машина не поїхала'),
+        );
+    });
+
+    it('the partner reads the trucks, the voided one with its reason, and gets no acts', async () => {
+        renderPage(
+            shippingDetail({
+                acts: {
+                    may_edit: true,
+                    may_cancel: false,
+                    may_ship: false,
+                    ship_refusal: null,
+                    may_send: false,
+                    send_refusal: null,
+                    may_void: false,
+                },
+                shipments: [
+                    {
+                        id: 6,
+                        item_id: 41,
+                        article: 'PRO-3S4P-21700-EVE50E',
+                        quantity: 100,
+                        shipped_at: '2026-11-14T12:00:00+02:00',
+                        shipped_by_name: 'Директор Заводу',
+                        note: null,
+                        voided_at: '2026-11-14T13:00:00+02:00',
+                        voided_by_name: 'Мельник Олег',
+                        void_reason: 'Помилилися кількістю',
+                    },
+                ],
+            }),
+        );
+        const list = await screen.findByRole('list', { name: 'Відправки' });
+        expect(list).toHaveTextContent(/Скасовано .* · Мельник Олег: Помилилися кількістю/);
+        expect(within(list).queryByRole('button')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Нова відправка' })).not.toBeInTheDocument();
+        expect(screen.getByText('Відправлено 300 з 1 700 · залишилось 1 400')).toBeInTheDocument();
+    });
+
+    it('says why nothing can leave, in the server words', async () => {
+        const refusal = 'На полиці немає готових виробів для відправки — спершу скани ВТК';
+        renderPage(
+            shippingDetail({
+                acts: {
+                    may_edit: true,
+                    may_cancel: true,
+                    may_ship: false,
+                    ship_refusal: null,
+                    may_send: false,
+                    send_refusal: refusal,
+                    may_void: true,
+                },
+                shipments: [],
+            }),
+        );
+        expect(await screen.findByText(refusal)).toBeInTheDocument();
+        expect(screen.getByText('Відправок ще не було.')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Нова відправка' })).not.toBeInTheDocument();
     });
 });
