@@ -2,11 +2,12 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import { OrderSchema, readiness, type OrderEta } from '@/api/orders.api';
+import { OrderSchema, readiness, type OrderBar, type OrderEta } from '@/api/orders.api';
 import { order, orderItem } from '@/test/orders';
 
 import { durationWords, etaSentence } from './etaWords';
 import { EtaBlock, OrderProgress } from './OrderProgress';
+import { SEGMENT_FLOOR_PX, segmentWidths } from './stageBar';
 
 /**
  * The bar and the date of an order («У-3», «У-3a»).
@@ -101,6 +102,206 @@ describe('OrderProgress', () => {
     it('explains what a quarter is only where asked', () => {
         render(<OrderProgress percent={25} ready={0} total={4} explain />);
         expect(screen.getByText(/Кожен етап — чверть пакета/)).toBeInTheDocument();
+    });
+});
+
+/** The director's sample on the approved picture (Z0, Z2), as `core/eta.StageBar.view` sends it. */
+const SAMPLE_BAR: OrderBar = {
+    quantity: 4500,
+    done: 3000,
+    waiting: [
+        { stage: 'soldered', next: 'ready', packs: 200 },
+        { stage: 'welded', next: 'soldered', packs: 100 },
+        { stage: 'assembled', next: 'welded', packs: 150 },
+    ],
+    idle: 1050,
+    passed: { assembled: 3450, welded: 3300, soldered: 3200, ready: 3000 },
+};
+const SAMPLE_SHARES = { assembled: 76.7, welded: 73.3, soldered: 71.1, ready: 66.7 };
+
+function segments(): string[] {
+    return [...document.querySelectorAll('[data-segment]')].map(
+        (node) => node.getAttribute('data-segment') ?? '',
+    );
+}
+
+describe('OrderProgress by stage («ЗВ-2a»)', () => {
+    it('draws one segment per stage, most finished first, and a row per stage', () => {
+        render(
+            <OrderProgress
+                variant="page"
+                percent={71.9}
+                ready={3000}
+                total={4500}
+                bar={SAMPLE_BAR}
+                stagePercent={SAMPLE_SHARES}
+                routeStages={['assembled', 'welded', 'soldered', 'ready']}
+                unscanned=""
+            />,
+        );
+        expect(screen.getByText('Виконано 71,9 %')).toBeInTheDocument();
+        expect(segments()).toEqual([
+            'done',
+            'past-soldered',
+            'past-welded',
+            'past-assembled',
+            'idle',
+        ]);
+        const rows = screen.getAllByRole('listitem').map((li) => li.textContent);
+        expect(rows).toEqual([
+            expect.stringMatching(/^Холдер3\s45076,7 %чекають зварювання 150$/),
+            expect.stringMatching(/^Зварено3\s30073,3 %чекають паяння 100$/),
+            expect.stringMatching(/^Спаяно3\s20071,1 %чекають ВТК 200$/),
+            expect.stringMatching(/^ВТК3\s00066,7 %готово$/),
+            expect.stringMatching(/^Не розпочато1\s050$/),
+        ]);
+        expect(screen.queryByText(/не скануємо/)).not.toBeInTheDocument();
+    });
+
+    it('names every shown stage with its packs to a screen reader', () => {
+        render(<OrderProgress percent={71.9} ready={3000} total={4500} bar={SAMPLE_BAR} />);
+        const bar = screen.getByRole('progressbar');
+        expect(bar).toHaveAttribute('aria-valuenow', '71.9');
+        expect(bar.getAttribute('aria-valuetext')).toMatch(
+            /^Виконано 71,9 %: готово 3\s000; спаяно, чекає ВТК 200; зварено, чекає паяння 100; у холдері, чекає зварювання 150; не розпочато 1\s050$/,
+        );
+    });
+
+    it('says «ще не розпочато» over an empty track — no rows of zeros, no 0 %', () => {
+        const empty: OrderBar = {
+            quantity: 40,
+            done: 0,
+            waiting: [
+                { stage: 'soldered', next: 'ready', packs: 0 },
+                { stage: 'welded', next: 'soldered', packs: 0 },
+                { stage: 'assembled', next: 'welded', packs: 0 },
+            ],
+            idle: 40,
+            passed: { assembled: 0, welded: 0, soldered: 0, ready: 0 },
+        };
+        render(<OrderProgress variant="page" percent={0} ready={0} total={40} bar={empty} />);
+        expect(screen.getByText('Ще не розпочато')).toBeInTheDocument();
+        expect(screen.queryByText(/0 %/)).not.toBeInTheDocument();
+        expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+        expect(segments()).toEqual(['idle']);
+        expect(screen.getByRole('progressbar')).toHaveAttribute(
+            'aria-valuetext',
+            'ще не розпочато',
+        );
+    });
+
+    it('draws one full green bar at a hundred', () => {
+        const full: OrderBar = {
+            quantity: 10,
+            done: 10,
+            waiting: [{ stage: 'assembled', next: 'ready', packs: 0 }],
+            idle: 0,
+            passed: { assembled: 10, ready: 10 },
+        };
+        render(<OrderProgress percent={100} ready={10} total={10} bar={full} />);
+        expect(segments()).toEqual(['done']);
+        expect(document.querySelector('[data-segment="done"]')).toHaveClass('bg-stage-ready');
+    });
+
+    it('draws no bar for a cancelled order', () => {
+        const { container } = render(
+            <OrderProgress cancelled percent={50} ready={1} total={2} bar={SAMPLE_BAR} />,
+        );
+        expect(container).toBeEmptyDOMElement();
+    });
+
+    it('shows the ticked stages only, and the rest in one muted line', () => {
+        const short: OrderBar = {
+            quantity: 20,
+            done: 2,
+            waiting: [{ stage: 'assembled', next: 'ready', packs: 8 }],
+            idle: 10,
+            passed: { assembled: 10, ready: 2 },
+        };
+        render(
+            <OrderProgress
+                variant="page"
+                percent={30}
+                ready={2}
+                total={20}
+                bar={short}
+                stagePercent={{ assembled: 50, ready: 10 }}
+                routeStages={['assembled', 'ready']}
+                unscanned="Зварювання · Паяння"
+            />,
+        );
+        const rows = screen.getAllByRole('listitem').map((li) => li.textContent);
+        expect(rows).toEqual(['Холдер1050 %чекають ВТК 8', 'ВТК210 %готово', 'Не розпочато10']);
+        expect(screen.getByText('не скануємо: Зварювання · Паяння')).toBeInTheDocument();
+        expect(screen.getByRole('progressbar').getAttribute('aria-valuetext')).toBe(
+            'Виконано 30 %: готово 2; у холдері, чекає ВТК 8; не розпочато 10',
+        );
+    });
+
+    it('names the spoiled packs outside the bar only when there are some', () => {
+        const { rerender } = render(
+            <OrderProgress
+                percent={71.9}
+                ready={3000}
+                total={4500}
+                bar={SAMPLE_BAR}
+                spoiled={{ defect: 6, scrapped: 0 }}
+            />,
+        );
+        expect(screen.getByText('брак 6')).toBeInTheDocument();
+        rerender(
+            <OrderProgress
+                percent={71.9}
+                ready={3000}
+                total={4500}
+                bar={SAMPLE_BAR}
+                spoiled={{ defect: 0 }}
+            />,
+        );
+        expect(screen.queryByText(/брак/)).not.toBeInTheDocument();
+    });
+
+    it('draws the thin bar of an article line with its percent', () => {
+        render(
+            <OrderProgress
+                variant="thin"
+                percent={71.9}
+                ready={3000}
+                total={4500}
+                bar={SAMPLE_BAR}
+            />,
+        );
+        expect(screen.getByRole('progressbar', { name: 'Хід виробу' })).toBeInTheDocument();
+        expect(screen.getByText('71,9 %')).toBeInTheDocument();
+    });
+
+    it('keeps the single bar of «У-3» for an older server without `bar`', () => {
+        render(<OrderProgress percent={62.5} ready={312} total={1500} passed={PASSED} />);
+        expect(segments()).toEqual([]);
+        expect(
+            screen.getByText('холдер 820 · зварено 410 · спаяно 340 · ВТК 312'),
+        ).toBeInTheDocument();
+    });
+});
+
+describe('the 3 px floor (P-99a §11)', () => {
+    it('keeps one pack of 4 500 visible on a 160 px bar, the widest giving way', () => {
+        const widths = segmentWidths([1, 4499], 160);
+        expect(widths[0]).toBe(SEGMENT_FLOOR_PX);
+        // One gap of 2 px between the two; the total never changes.
+        expect((widths[0] ?? 0) + (widths[1] ?? 0)).toBeCloseTo(158, 6);
+    });
+
+    it('leaves an empty segment at zero and spends no gap on it', () => {
+        const widths = segmentWidths([0, 30, 0, 10], 100);
+        expect(widths[0]).toBe(0);
+        expect(widths[2]).toBe(0);
+        expect((widths[1] ?? 0) + (widths[3] ?? 0)).toBeCloseTo(98, 6);
+        expect(widths[1]).toBeCloseTo(73.5, 6);
+    });
+
+    it('measures nothing before the bar has a width', () => {
+        expect(segmentWidths([1, 2], 0)).toEqual([0, 0]);
     });
 });
 

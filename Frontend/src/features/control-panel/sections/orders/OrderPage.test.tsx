@@ -220,6 +220,49 @@ describe('OrderPage', () => {
         expect(screen.queryByText(/Кожен етап — чверть пакета/)).not.toBeInTheDocument();
     });
 
+    it('«ЗВ-2a»: a short route names every stage it scans, and the thin bar sits on each article', async () => {
+        const bar = {
+            quantity: 20,
+            done: 2,
+            waiting: [{ stage: 'assembled', next: 'ready', packs: 8 }],
+            idle: 10,
+            passed: { assembled: 10, ready: 2 },
+        };
+        renderPage(
+            orderDetail({
+                percent: 30,
+                total: 20,
+                ready: 2,
+                route_full: false,
+                ready_stage: 'ready',
+                ready_stage_word: 'ВТК',
+                route_stages: ['assembled', 'ready'],
+                route_words: 'Збірка · ВТК',
+                unscanned_words: 'Зварювання · Паяння',
+                bar,
+                stage_percent: { assembled: 50, ready: 10 },
+                items: [
+                    orderItem({
+                        quantity: 20,
+                        ready: 2,
+                        percent: 30,
+                        bar,
+                        stage_percent: { assembled: 50, ready: 10 },
+                    }),
+                ],
+            }),
+        );
+        expect(
+            await screen.findByText(
+                'Скануємо: Збірка · ВТК. Готовність рахується за етапом «ВТК».',
+            ),
+        ).toBeInTheDocument();
+        expect(screen.getByText('не скануємо: Зварювання · Паяння')).toBeInTheDocument();
+        expect(screen.getByRole('columnheader', { name: 'Виконано' })).toBeInTheDocument();
+        // The page's bar and the article's thin one.
+        expect(screen.getAllByRole('progressbar')).toHaveLength(2);
+    });
+
     it('«ЗВ-0a»: the full route keeps the old page, with no stage line', async () => {
         renderPage(orderDetail({ percent: 0 }));
         expect(await screen.findByText(/Кожен етап — чверть пакета/)).toBeInTheDocument();

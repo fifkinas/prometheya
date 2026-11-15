@@ -159,3 +159,43 @@ describe('the words of a warning', () => {
         expect(out).toMatch(/\.border-warning\s*\{\s*border-color:\s*var\(--p-warning\);/);
     });
 });
+
+describe('the stage colours («ЗВ-2a»)', () => {
+    const STAGE_TOKENS = {
+        '--p-stage-ready': ['#14ae7a', '#059669'],
+        '--p-stage-soldered': ['#c8830b', '#d39a25'],
+        '--p-stage-welded': ['#288ded', '#1d5fb5'],
+        '--p-stage-assembled': ['#834bb9', '#a975e0'],
+    } as const;
+
+    it('every theme block defines the four, at the validated values', () => {
+        for (const [token, [dark, light]] of Object.entries(STAGE_TOKENS)) {
+            expect(valueOf('dark', token), `${token}, dark`).toBe(dark);
+            expect(valueOf('light', token), `${token}, light`).toBe(light);
+        }
+    });
+
+    it('the paper block takes the light values', () => {
+        const start = css.indexOf('@media print');
+        const paper = css.slice(start, css.indexOf('}', css.indexOf('{', start) + 1));
+        for (const [token, [, light]] of Object.entries(STAGE_TOKENS)) {
+            expect(new RegExp(`${token}\\s*:\\s*([^;]+);`).exec(paper)?.[1]?.trim(), token).toBe(
+                light,
+            );
+        }
+    });
+
+    it('are not aliases of the chart slots, and Tailwind paints them', async () => {
+        for (const token of Object.keys(STAGE_TOKENS)) {
+            for (const theme of ['dark', 'light'] as const) {
+                expect(valueOf(theme, token)).not.toMatch(/var\(--p-chart/);
+            }
+        }
+        const start = css.indexOf('@theme inline');
+        const themeBlock = css.slice(start, css.indexOf('}', start) + 1);
+        const compiler = await compile(`${themeBlock}\n@tailwind utilities;`);
+        const out = compiler.build(['bg-stage-ready', 'text-stage-assembled']);
+        expect(out).toMatch(/\.bg-stage-ready\s*\{\s*background-color:\s*var\(--p-stage-ready\);/);
+        expect(out).toMatch(/\.text-stage-assembled\s*\{\s*color:\s*var\(--p-stage-assembled\);/);
+    });
+});

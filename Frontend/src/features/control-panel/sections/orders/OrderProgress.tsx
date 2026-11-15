@@ -1,7 +1,8 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 
-import type { ArticleTimes, OrderEta, OrderItem } from '@/api/orders.api';
-import type { WorkStage } from '@/api/productivity.api';
+import type { ArticleTimes, OrderBar, OrderEta, OrderItem } from '@/api/orders.api';
+import { StageKey } from '@/features/production/StageKey';
+import { FAMILY_STAGE, STAGE_LOOK } from '@/features/production/stageColors';
 
 import {
     PASSED_WORDS,
@@ -13,40 +14,282 @@ import {
     hoursOf,
     percentWords,
 } from './etaWords';
+import {
+    SEGMENT_GAP_PX,
+    barSegments,
+    notStarted,
+    segmentWidths,
+    segmentsText,
+    stageRows,
+    type Segment,
+} from './stageBar';
 import { pieces } from './words';
 
 /**
- * The bar and the date of an order («У-3», «У-3a»); the words they say live in
- * `etaWords.ts`, where the list and the tests read them too.
+ * The bar and the date of an order («У-3», «У-3a», «ЗВ-2a»); the words they
+ * say live in `etaWords.ts` and `stageBar.ts`, where the list and the tests
+ * read them too.
  */
 
 export interface OrderProgressProps {
-    /** The server's stage-weighted percent; absent from an older server — then ready ÷ total. */
+    /** The server's percent; absent from an older server — then ready ÷ total. */
     percent?: number | undefined;
     ready: number;
     total: number;
-    passed?: Record<WorkStage, number> | undefined;
+    passed?: Record<string, number> | undefined;
     spoiled?: Record<string, number> | undefined;
     /** One line under the bar that says what the percent is a percent of. */
     explain?: boolean;
+    /** «ЗВ-2a»: the bar by stage; absent from an older server — then one bar. */
+    bar?: OrderBar | undefined;
+    stagePercent?: Record<string, number> | undefined;
+    /** The ticked stages in the line's order (the order view's `route_stages`). */
+    routeStages?: readonly string[] | undefined;
+    /** The stages nobody scans, in words — «не скануємо: …» under the rows. */
+    unscanned?: string | undefined;
+    /**
+     * `page` — the percent large, the bar, a row per ticked stage (the order
+     * page); `compact` — the percent and the bar (the list row); `thin` — the
+     * bar and the percent on one line (an article line of «Вироби»).
+     */
+    variant?: 'page' | 'compact' | 'thin';
+    /** A cancelled order draws no bar. */
+    cancelled?: boolean;
+}
+
+/** The track's width in CSS pixels; 0 where nothing measures (jsdom, a first paint). */
+function useTrackWidth(): [RefObject<HTMLSpanElement | null>, number] {
+    const ref = useRef<HTMLSpanElement | null>(null);
+    const [width, setWidth] = useState(0);
+    useEffect(() => {
+        const node = ref.current;
+        if (!node) return;
+        setWidth(node.getBoundingClientRect().width);
+        // Guarded: jsdom has no ResizeObserver; the bar then shares by flex alone.
+        if (typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(([entry]) => {
+            if (entry) setWidth(entry.contentRect.width);
+        });
+        observer.observe(node);
+        return () => observer.disconnect();
+    }, []);
+    return [ref, width];
+}
+
+interface TrackProps {
+    segments: readonly Segment[];
+    labelId?: string;
+    label?: string;
+    value: number;
+    valueText: string;
+    className?: string;
 }
 
 /**
- * The bar of an order. Weighted by stage — each work stage is a quarter — so a
- * 1 500-pack order with 400 welded does not read 0 % for two days; the ready
- * count beside it keeps the other truth on screen.
+ * The segmented bar: 8 px, fully rounded ends, a 2 px gap in the surface
+ * colour between segments, no text inside a segment; a stage with no packs
+ * draws nothing, and «не розпочато» is the track itself showing through.
+ * Measured, the widths keep the 3 px floor; unmeasured, flex shares them.
+ */
+function StageTrack({ segments, labelId, label, value, valueText, className = '' }: TrackProps) {
+    const [ref, width] = useTrackWidth();
+    const shown = segments.filter((s) => s.packs > 0);
+    const widths = segmentWidths(
+        shown.map((s) => s.packs),
+        width,
+    );
+    return (
+        <span
+            ref={ref}
+            role="progressbar"
+            aria-labelledby={labelId}
+            aria-label={labelId ? undefined : label}
+            aria-valuenow={value}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuetext={valueText}
+            className={`flex h-2 w-full overflow-hidden rounded-full bg-surface-hover ${className}`}
+        >
+            {shown.map((segment, i) => {
+                const gap = i > 0 ? SEGMENT_GAP_PX : 0;
+                const style =
+                    width > 0
+                        ? { width: `${(widths[i] ?? 0) + gap}px`, flex: 'none' }
+                        : { flex: `${segment.packs} 1 0px` };
+                return (
+                    <span
+                        key={segment.key}
+                        data-segment={segment.key}
+                        className={`block h-full ${segment.stage ? STAGE_LOOK[segment.stage].bg : ''} ${i > 0 ? 'border-l-2 border-surface' : ''}`}
+                        style={style}
+                    />
+                );
+            })}
+        </span>
+    );
+}
+
+/** «брак 6 · списано 1» with the danger key — only the ones that are not zero. */
+function spoiledWords(spoiled: Record<string, number> | undefined): string {
+    return Object.entries(spoiled ?? {})
+        .filter(([, n]) => n > 0)
+        .map(([stage, n]) => `${SPOILED_WORDS[stage] ?? stage} ${pieces(n)}`)
+        .join(' · ');
+}
+
+function Spoiled({ words }: { words: string }) {
+    if (!words) return null;
+    return (
+        <span className="flex items-center gap-2 text-sm text-ink-muted tnum">
+            <StageKey tone="danger" />
+            {words}
+        </span>
+    );
+}
+
+/**
+ * The bar of an order. «ЗВ-2a»: one segment per stage in the stage's colour,
+ * most finished first; the percent is the mean of the ticked stages' capped
+ * shares, sent by the server. The ready count beside it keeps the other truth
+ * on screen. An older server without `bar` gets the single bar of «У-3».
  *
  * `role="progressbar"`, not `Meter`: an order is on its way to finishing,
- * which is exactly what that role tells a screen reader. Spans throughout: the
- * list draws it inside the row's button, where a block element is not allowed.
+ * which is exactly what that role tells a screen reader. Spans throughout
+ * except the page's rows: the list draws it inside the row's button, where a
+ * block element is not allowed.
  */
-export function OrderProgress({
+export function OrderProgress(props: OrderProgressProps) {
+    if (props.cancelled) return null;
+    if (props.bar) return <StagedProgress {...props} bar={props.bar} />;
+    return <SingleProgress {...props} />;
+}
+
+function StagedProgress({
+    percent,
+    ready,
+    total,
+    spoiled,
+    explain,
+    bar,
+    stagePercent,
+    routeStages,
+    unscanned,
+    variant = 'compact',
+}: OrderProgressProps & { bar: OrderBar }) {
+    const labelId = useId();
+    const empty = notStarted(bar);
+    const value = Math.min(100, Math.max(0, percent ?? 0));
+    const segments = barSegments(bar);
+    const heading = empty ? 'Ще не розпочато' : `Виконано ${percentWords(value)}`;
+    const valueText = empty ? 'ще не розпочато' : `${heading}: ${segmentsText(segments)}`;
+    const spoiledLine = spoiledWords(spoiled);
+
+    if (variant === 'thin') {
+        return (
+            <span className="flex min-w-[140px] items-center gap-2">
+                <StageTrack
+                    segments={segments}
+                    label="Хід виробу"
+                    value={empty ? 0 : value}
+                    valueText={valueText}
+                    className="max-w-[160px]"
+                />
+                <span className="shrink-0 text-sm font-semibold text-ink tnum">
+                    {empty ? 'не розпочато' : percentWords(value)}
+                </span>
+            </span>
+        );
+    }
+
+    const readyWords = (
+        <span className="text-ink-muted tnum">
+            готово <b className="font-semibold text-ink">{pieces(ready)}</b> з {pieces(total)}
+        </span>
+    );
+    const track = (
+        <StageTrack
+            segments={segments}
+            labelId={labelId}
+            value={empty ? 0 : value}
+            valueText={valueText}
+        />
+    );
+
+    if (variant === 'compact') {
+        return (
+            <span className="flex flex-col gap-1.5">
+                <span className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+                    <span id={labelId} className="font-medium text-ink">
+                        {heading}
+                    </span>
+                    {!empty && readyWords}
+                </span>
+                {track}
+                <Spoiled words={spoiledLine} />
+            </span>
+        );
+    }
+
+    const rows = empty ? [] : stageRows(bar, stagePercent ?? {}, routeStages);
+    return (
+        <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <span id={labelId} className="text-2xl font-bold tracking-tight text-ink tnum">
+                    {heading}
+                </span>
+                {!empty && readyWords}
+            </div>
+            {track}
+            {rows.length > 0 && (
+                <ul className="m-0 grid max-w-[640px] list-none grid-cols-[14px_minmax(0,max-content)_max-content_max-content_minmax(0,1fr)] items-center gap-x-4 p-0 text-sm tnum">
+                    {rows.map((row) => (
+                        <li
+                            key={row.stage}
+                            className="col-span-5 grid grid-cols-subgrid items-center border-b border-line py-2"
+                        >
+                            <StageKey stage={row.keyStage} />
+                            <span className="font-semibold text-ink">
+                                {STAGE_LOOK[row.stage].word}
+                            </span>
+                            <span className="text-right font-semibold text-ink">
+                                {pieces(row.passed)}
+                            </span>
+                            <span className="text-right text-ink-muted">
+                                {percentWords(row.percent)}
+                            </span>
+                            <span className="text-ink-muted">{row.tail ?? ''}</span>
+                        </li>
+                    ))}
+                    {bar.idle > 0 && (
+                        <li className="col-span-5 grid grid-cols-subgrid items-center py-2 text-ink-muted">
+                            <StageKey tone="idle" />
+                            <span>Не розпочато</span>
+                            <span className="text-right">{pieces(bar.idle)}</span>
+                        </li>
+                    )}
+                </ul>
+            )}
+            <Spoiled words={spoiledLine} />
+            {unscanned && <span className="text-sm text-ink-muted">не скануємо: {unscanned}</span>}
+            {explain && (
+                <span className="text-sm text-ink-muted">
+                    Кожен етап — чверть пакета: зібраний — 25 %, зварений — 50 %, спаяний — 75 %,
+                    після ВТК — 100 %. Брак і списане у відсоток не входять.
+                </span>
+            )}
+        </div>
+    );
+}
+
+/** The single bar of «У-3», for an answer from a server older than «ЗВ-2a». */
+function SingleProgress({
     percent,
     ready,
     total,
     passed,
     spoiled,
     explain,
+    variant = 'compact',
 }: OrderProgressProps) {
     const labelId = useId();
     const value = Math.min(
@@ -58,9 +301,37 @@ export function OrderProgress({
         .filter(([, n]) => n > 0)
         .map(([stage, n]) => `${SPOILED_WORDS[stage] ?? stage} ${pieces(n)}`);
     const stageParts = passed
-        ? WORK_STAGES.map((stage) => `${PASSED_WORDS[stage]} ${pieces(passed[stage])}`)
+        ? WORK_STAGES.map((stage) => `${PASSED_WORDS[stage]} ${pieces(passed[stage] ?? 0)}`)
         : [];
     const line = [...stageParts, ...spoiledParts].join(' · ');
+    const track = (
+        <span
+            role="progressbar"
+            aria-labelledby={variant === 'thin' ? undefined : labelId}
+            aria-label={variant === 'thin' ? 'Хід виробу' : undefined}
+            aria-valuenow={value}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuetext={`${percentWords(value)}, ${readyWords}`}
+            className="block h-2 w-full overflow-hidden rounded-full bg-surface-hover"
+        >
+            <span
+                className={`block h-full rounded-full ${value >= 100 ? 'bg-success' : 'bg-accent'} transition-[width] duration-300 ease-swift motion-reduce:transition-none`}
+                style={{ width: `${value}%` }}
+            />
+        </span>
+    );
+
+    if (variant === 'thin') {
+        return (
+            <span className="flex min-w-[140px] items-center gap-2">
+                <span className="block w-full max-w-[160px]">{track}</span>
+                <span className="shrink-0 text-sm font-semibold text-ink tnum">
+                    {percentWords(value)}
+                </span>
+            </span>
+        );
+    }
 
     return (
         <span className="flex flex-col gap-1.5">
@@ -70,20 +341,7 @@ export function OrderProgress({
                 </span>
                 <span className="font-semibold text-ink tnum">{readyWords}</span>
             </span>
-            <span
-                role="progressbar"
-                aria-labelledby={labelId}
-                aria-valuenow={value}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuetext={`${percentWords(value)}, ${readyWords}`}
-                className="block h-2 w-full overflow-hidden rounded-full bg-surface-hover"
-            >
-                <span
-                    className={`block h-full rounded-full ${value >= 100 ? 'bg-success' : 'bg-accent'} transition-[width] duration-300 ease-swift motion-reduce:transition-none`}
-                    style={{ width: `${value}%` }}
-                />
-            </span>
+            {track}
             {line && <span className="text-sm text-ink-muted tnum">{line}</span>}
             {explain && (
                 <span className="text-sm text-ink-muted">
@@ -235,6 +493,10 @@ export function EtaBlock({ eta, items }: { eta: OrderEta; items: OrderItem[] }) 
                                                     scope="row"
                                                     className="py-2 pr-4 text-left font-[inherit]"
                                                 >
+                                                    <StageKey
+                                                        stage={FAMILY_STAGE[row.stage]}
+                                                        className="mr-2"
+                                                    />
                                                     {WORK_STAGE_WORDS[row.stage]}
                                                     {slowest && (
                                                         <span className="ml-2 text-warning">

@@ -68,6 +68,26 @@ afterEach(() => {
 });
 
 describe('the day strip («КЯ-15»)', () => {
+    it('paints each tick in its stage’s colour, the one the order’s bar gives it («ЗВ-2a»)', () => {
+        const events = [
+            scan(0, { stage: 'assembled', family: 'assembled' }),
+            scan(2),
+            scan(4, { stage: 'soldered', family: 'soldered' }),
+            scan(6, { stage: 'tested_ok', family: 'testing' }),
+        ];
+        render(<DayTimeline data={day(events)} day={DAY} />);
+
+        const strokes = screen
+            .getAllByTestId('tick')
+            .map((tick) => tick.querySelector('line')?.style.stroke);
+        expect(strokes).toEqual([
+            'var(--color-stage-assembled)',
+            'var(--color-stage-welded)',
+            'var(--color-stage-soldered)',
+            'var(--color-stage-ready)',
+        ]);
+    });
+
     it('draws one lane per table the person worked', () => {
         const events = [
             scan(0),

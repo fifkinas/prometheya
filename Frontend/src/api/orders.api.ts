@@ -21,6 +21,24 @@ import { BatteryColorSchema } from '@/lib/batteryColor';
 export const OrderStatusSchema = z.enum(['placed', 'shipped', 'cancelled']);
 export type OrderStatus = z.infer<typeof OrderStatusSchema>;
 
+/**
+ * The bar by stage («ЗВ-2a», `core/eta.StageBar.view`): packs per ticked stage,
+ * capped per article at the quantity. `done` + the `waiting` segments + `idle`
+ * sum exactly to `quantity`; the screen draws them and adds nothing up.
+ */
+export const OrderBarSchema = z.object({
+    quantity: z.number().int(),
+    /** Through the last ticked stage. */
+    done: z.number().int(),
+    /** Most finished first: past `stage`, not yet past `next`. */
+    waiting: z.array(z.object({ stage: z.string(), next: z.string(), packs: z.number().int() })),
+    /** Before the first ticked stage — «Не розпочато». */
+    idle: z.number().int(),
+    /** Packs past each ticked stage, capped, in the line's order. */
+    passed: z.record(z.string(), z.number().int()),
+});
+export type OrderBar = z.infer<typeof OrderBarSchema>;
+
 export const OrderItemSchema = z.object({
     battery_id: z.number().int(),
     /** The article as the label prints it — what both sides call the battery. */
@@ -35,8 +53,11 @@ export const OrderItemSchema = z.object({
     ready: z.number().int(),
     /** Packs past each stage, cumulative — a ready pack was welded too («У-3»). */
     passed: z.record(WorkStageSchema, z.number().int()).optional(),
-    /** The row's bar: each stage a quarter, capped at the quantity. */
+    /** The row's percent: the mean of the ticked stages' capped shares. */
     percent: z.number().optional(),
+    /** «ЗВ-2a»: absent from an older server — then the single bar of «У-3». */
+    bar: OrderBarSchema.optional(),
+    stage_percent: z.record(z.string(), z.number()).optional(),
 });
 export type OrderItem = z.infer<typeof OrderItemSchema>;
 
@@ -175,6 +196,14 @@ export const OrderSchema = z.object({
     route_full: z.boolean().optional(),
     /** The stage a shipped order was counted ready by; null before the shipment. */
     shipped_stage: z.string().nullable().optional(),
+    /** «ЗВ-2a»: the ticked stages in code, and in words — «Збірка · ВТК» (`Route.words`). */
+    route_stages: z.array(z.string()).optional(),
+    route_words: z.string().optional(),
+    /** The stages nobody scans, in the same words; empty on the full route. */
+    unscanned_words: z.string().optional(),
+    /** The order's bar by stage and each ticked stage's share; absent from an older server. */
+    bar: OrderBarSchema.optional(),
+    stage_percent: z.record(z.string(), z.number()).optional(),
 });
 export type Order = z.infer<typeof OrderSchema>;
 

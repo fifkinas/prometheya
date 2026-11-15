@@ -1,0 +1,125 @@
+import type { OrderBar } from '@/api/orders.api';
+import { STAGE_LOOK, isBarStage, type BarStage } from '@/features/production/stageColors';
+
+import { pieces } from './words';
+
+/**
+ * The order's bar by stage («ЗВ-2a»), as `core/eta.stage_bar` sends it. The
+ * server's geometry is drawn as it comes — the segments already sum to the
+ * quantity — and the one sum this file does is in pixels: the 3 px floor.
+ */
+
+/** A segment holding at least one pack is never narrower than this (P-99a §11). */
+export const SEGMENT_FLOOR_PX = 3;
+/** The gap in the surface colour between two segments. */
+export const SEGMENT_GAP_PX = 2;
+
+/**
+ * Pixel widths of the segments on a bar `width` px wide.
+ *
+ * Each non-empty segment takes its share of the width left after the gaps; a
+ * segment under the floor is raised to it, and the widest segment gives up
+ * the difference, so the total never changes and the numbers beside the bar
+ * stay exact. An empty segment is 0 and takes no gap.
+ */
+export function segmentWidths(
+    packs: readonly number[],
+    width: number,
+    floor: number = SEGMENT_FLOOR_PX,
+    gap: number = SEGMENT_GAP_PX,
+): number[] {
+    const total = packs.reduce((sum, n) => sum + Math.max(0, n), 0);
+    const shown = packs.filter((n) => n > 0).length;
+    if (total <= 0 || width <= 0) return packs.map(() => 0);
+    const room = Math.max(0, width - gap * (shown - 1));
+    const raw = packs.map((n) => (n > 0 ? (n / total) * room : 0));
+    let widest = 0;
+    raw.forEach((w, i) => {
+        if (w > (raw[widest] ?? 0)) widest = i;
+    });
+    let owed = 0;
+    const out = raw.map((w, i) => {
+        if (w > 0 && w < floor && i !== widest) {
+            owed += floor - w;
+            return floor;
+        }
+        return w;
+    });
+    out[widest] = Math.max(0, (out[widest] ?? 0) - owed);
+    return out;
+}
+
+export interface Segment {
+    key: string;
+    /** The colour's stage; null for «не розпочато», which is the track itself. */
+    stage: BarStage | null;
+    packs: number;
+    /** «готово», «спаяно, чекає ВТК» — read aloud, never drawn inside the segment. */
+    words: string;
+}
+
+/**
+ * The segments, most finished first: done (always the done green — a pack
+ * through the last ticked stage is «готово» whatever that stage is), one per
+ * ticked boundary in the colour of the stage the packs are past, then idle.
+ */
+export function barSegments(bar: OrderBar): Segment[] {
+    const out: Segment[] = [{ key: 'done', stage: 'ready', packs: bar.done, words: 'готово' }];
+    for (const w of bar.waiting) {
+        if (!isBarStage(w.stage) || !isBarStage(w.next)) continue;
+        out.push({
+            key: `past-${w.stage}`,
+            stage: w.stage,
+            packs: w.packs,
+            words: `${STAGE_LOOK[w.stage].segmentWord}, чекає ${STAGE_LOOK[w.next].waitWord}`,
+        });
+    }
+    out.push({ key: 'idle', stage: null, packs: bar.idle, words: 'не розпочато' });
+    return out;
+}
+
+export interface StageRow {
+    stage: BarStage;
+    /** The key's colour: the last ticked stage's row is the done segment. */
+    keyStage: BarStage;
+    passed: number;
+    percent: number;
+    /** «чекають паяння 28»; «готово» on the last ticked stage; null when none wait. */
+    tail: string | null;
+}
+
+/** A row per ticked stage, in the line's order, read straight off the server's numbers. */
+export function stageRows(
+    bar: OrderBar,
+    stagePercent: Record<string, number>,
+    routeStages?: readonly string[],
+): StageRow[] {
+    const stages = (routeStages ?? Object.keys(bar.passed)).filter(isBarStage);
+    return stages.map((stage, i) => {
+        const last = i === stages.length - 1;
+        const waiting = bar.waiting.find((w) => w.stage === stage);
+        const next = stages[i + 1];
+        return {
+            stage,
+            keyStage: last ? 'ready' : stage,
+            passed: bar.passed[stage] ?? 0,
+            percent: stagePercent[stage] ?? 0,
+            tail: last
+                ? 'готово'
+                : waiting && waiting.packs > 0 && next
+                  ? `чекають ${STAGE_LOOK[next].waitWord} ${pieces(waiting.packs)}`
+                  : null,
+        };
+    });
+}
+
+/** Nothing past the first ticked stage: the order has not started. */
+export const notStarted = (bar: OrderBar): boolean => bar.idle >= bar.quantity;
+
+/** «готово 3 000; спаяно, чекає ВТК 200; …» — every shown segment with its packs. */
+export function segmentsText(segments: readonly Segment[]): string {
+    return segments
+        .filter((s) => s.packs > 0)
+        .map((s) => `${s.words} ${pieces(s.packs)}`)
+        .join('; ');
+}
