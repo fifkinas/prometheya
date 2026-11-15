@@ -62,15 +62,21 @@ export interface Segment {
 
 /**
  * The segments, most finished first: the sent packs («ЗВ-1», P-99 §6 — the
- * far-left part of done, neutral), done (always the done green — a pack
- * through the last ticked stage is «готово» whatever that stage is), one per
+ * far-left part of done, the muted neutral), the packed ones not sent
+ * («ЗВ-3», P-127 §1 — the neutral at the ink end), the rest of done (the done
+ * green — a pack through «ВТК» or the last ticked stage is «готово»), one per
  * ticked boundary in the colour of the stage the packs are past, then idle.
- * Six parts at most: sent, done, three boundaries of the full route, idle.
+ * Seven parts at most: sent, packed, done, three boundaries, idle with packing
+ * unticked; sent, packed, four boundaries, idle with it ticked (done is then
+ * all packed, so its green part is empty).
  */
 export function barSegments(bar: OrderBar): Segment[] {
     // A route that grew after a shipment leaves fewer packs done than sent
     // (P-106a): the sent part is then all of done, never more.
     const shipped = Math.min(Math.max(0, bar.shipped ?? 0), bar.done);
+    // A truck takes packed packs first, so the sent ones come out of the packed part.
+    const packed = Math.max(0, Math.min(bar.packed ?? 0, bar.done) - shipped);
+    const shelf = shipped > 0 ? ', на полиці' : '';
     const out: Segment[] = [];
     if (shipped > 0) {
         out.push({
@@ -81,11 +87,19 @@ export function barSegments(bar: OrderBar): Segment[] {
             words: 'відправлено',
         });
     }
+    if (packed > 0) {
+        out.push({
+            key: 'packed',
+            stage: 'packed',
+            packs: packed,
+            words: `упаковано${shelf}`,
+        });
+    }
     out.push({
         key: 'done',
         stage: 'ready',
-        packs: bar.done - shipped,
-        words: shipped > 0 ? 'готово, на полиці' : 'готово',
+        packs: bar.done - shipped - packed,
+        words: `готово${shelf}`,
     });
     for (const w of bar.waiting) {
         if (!isBarStage(w.stage) || !isBarStage(w.next)) continue;
@@ -123,7 +137,8 @@ export function stageRows(
         const next = stages[i + 1];
         return {
             stage,
-            keyStage: last ? 'ready' : stage,
+            // The last row's packs are the done part: green, or the packing neutral.
+            keyStage: last && stage !== 'packed' ? 'ready' : stage,
             passed: bar.passed[stage] ?? 0,
             percent: stagePercent[stage] ?? 0,
             tail: last

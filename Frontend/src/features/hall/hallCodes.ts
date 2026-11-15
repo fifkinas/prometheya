@@ -42,14 +42,16 @@ export const isLine = (item: CanvasItem): boolean => LINE_KINDS.has(item.kind);
 
 /**
  * The stage a zone's letter implies for a new table (О-3's letters). Only the
- * four stages a table can scan: a packing or tunnel table is created without
- * one, and its kind is set on «Столи» the day it gets a scanner.
+ * five kinds a table can scan — packing («ЗВ-3») among them: a balancer or
+ * tunnel table is created without one, and its kind is set on «Столи» the day
+ * it gets a scanner.
  */
 export const LETTER_KINDS: Readonly<Record<string, StationKind>> = {
     a: 'assembly',
     w: 'welding',
     s: 'soldering',
     t: 'testing',
+    p: 'packing',
 };
 
 /** The words a new table is named with, by zone letter: «Пайка 1_3». */

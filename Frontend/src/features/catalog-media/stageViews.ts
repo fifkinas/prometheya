@@ -16,8 +16,12 @@ import { STATION_KIND_LABELS } from '@/features/production/stageLabels';
 
 import type { PartRef, PartState } from './partStates';
 
-/** The stages whose view a person may change — «ВТК» always sees the whole product. */
-export type EditableStage = Exclude<StationKind, 'testing'>;
+/**
+ * The stages whose view a person may change — «ВТК» always sees the whole
+ * product, and so does packing («ЗВ-3»): a packed pack is the finished one,
+ * and `ck_catalog_stage_views_stage` names no packing view.
+ */
+export type EditableStage = Exclude<StationKind, 'testing' | 'packing'>;
 
 export const EDITABLE_STAGES: readonly EditableStage[] = ['assembly', 'welding', 'soldering'];
 

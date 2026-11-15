@@ -36,6 +36,7 @@ import {
     STATION_TOP,
     STATION_WORK_MAIN,
 } from './stationStyles';
+import PackingStation from './PackingStation';
 import TestingStation from './TestingStation';
 import { useOutboxFlusher } from './useOutbox';
 import { stationBeatKind, useStationBeat } from './useStationBeat';
@@ -602,6 +603,8 @@ function StationWork({ code, view }: { code: string; view: StationView }) {
             );
         case 'testing':
             return <TestingStation key="testing" code={code} view={view} />;
+        case 'packing':
+            return <PackingStation key="packing" code={code} view={view} />;
         case null:
             return <BenchWithoutAStage view={view} />;
     }

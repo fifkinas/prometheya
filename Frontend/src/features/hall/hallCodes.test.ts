@@ -89,11 +89,18 @@ describe('zoneAt and makeItem', () => {
         expect([item.x, item.y, item.w, item.h]).toEqual([40, 40, 80, 40]);
     });
 
-    it('gives a packing table no stage: it scans nothing until somebody says so', () => {
+    it('makes a table in zone «p» a packing table («ЗВ-3»)', () => {
         const packing = [zone('p', 'p', 0, 0)];
         const item = makeItem('workplace', 10, 10, packing, new Set()) as HallItem;
-        expect(item.payload.station_kind).toBeNull();
+        expect(item.payload.station_kind).toBe('packing');
         expect(item.payload.label_uk).toBe('Упаковка 1_1');
+    });
+
+    it('gives a balancer table no stage: it scans nothing until somebody says so', () => {
+        const balancer = [zone('b', 'b', 0, 0)];
+        const item = makeItem('workplace', 10, 10, balancer, new Set()) as HallItem;
+        expect(item.payload.station_kind).toBeNull();
+        expect(item.payload.label_uk).toBe('Балансир 1_1');
     });
 
     it('refuses a table outside every zone, or in a zone with no letter, with the sentence', () => {

@@ -1,4 +1,4 @@
-import type { OrderEta } from '@/api/orders.api';
+import type { ArticleTimes, EtaStageCode, OrderEta } from '@/api/orders.api';
 import type { WorkStage } from '@/api/productivity.api';
 import { formatFullDate } from '@/lib/date';
 import { plural } from '@/lib/plural';
@@ -12,13 +12,23 @@ import { plural } from '@/lib/plural';
 /** The four work stages in the line's order, as the ETA names them. */
 export const WORK_STAGES: readonly WorkStage[] = ['assembled', 'welded', 'soldered', 'testing'];
 
-/** «темп паяння», «вузьке місце — паяння». */
-export const WORK_STAGE_WORDS: Record<WorkStage, string> = {
+/** «темп паяння», «вузьке місце — паяння»; packing («ЗВ-3») when it is ticked. */
+export const WORK_STAGE_WORDS: Record<EtaStageCode, string> = {
     assembled: 'збирання',
     welded: 'зварювання',
     soldered: 'паяння',
     testing: 'ВТК',
+    packed: 'пакування',
 };
+
+/**
+ * The columns of the minutes per article: the four work stages, and packing
+ * when the server times it — it names packing only while packing is ticked.
+ */
+export function timedStages(articles: readonly ArticleTimes[]): EtaStageCode[] {
+    const packing = articles.some((a) => a.stages.packed !== undefined);
+    return packing ? [...WORK_STAGES, 'packed'] : [...WORK_STAGES];
+}
 
 /** The line under the bar: packs past each stage. «Холдер» is the owner's word for assembled. */
 export const PASSED_WORDS: Record<WorkStage, string> = {

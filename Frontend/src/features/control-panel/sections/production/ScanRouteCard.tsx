@@ -13,7 +13,7 @@ import { Button, Card, CardHeader, Skeleton, useConfirm, useToast } from '@/comp
 import { STATION_KIND_LABELS } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
-import { KINDS, lastStageWord, routeWords, sameRoute } from './scanRouteWords';
+import { KINDS, PACKING_LAST_WORDS, lastStageWord, routeWords, sameRoute } from './scanRouteWords';
 
 /**
  * «Етапи зі сканером» («ЗВ-0a», owner 12.11.2026).
@@ -141,6 +141,8 @@ export default function ScanRouteCard({ canEdit = true }: { canEdit?: boolean })
                             </label>
                         ))}
                     </fieldset>
+
+                    {shown.packing && <p className="text-sm text-ink">{PACKING_LAST_WORDS}</p>}
 
                     {last ? (
                         <p className="text-sm text-ink-muted">

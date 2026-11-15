@@ -29,6 +29,7 @@ export const UNIT_STAGE_LABELS: Record<UnitStage, string> = {
     welded: 'Зварено',
     soldered: 'Спаяно',
     ready: 'Готово',
+    packed: 'Упаковано',
     defect: 'Брак',
     scrapped: 'Списано',
     discarded: 'Викинуто',
@@ -44,6 +45,7 @@ export const EVENT_STAGE_LABELS: Record<EventStage, string> = {
     tested_ok: 'ВТК: готово',
     tested_defect: 'ВТК: брак',
     reprint: 'Передрук',
+    packed: 'Упаковано',
 };
 
 export const STATION_KIND_LABELS: Record<StationKind, string> = {
@@ -51,6 +53,7 @@ export const STATION_KIND_LABELS: Record<StationKind, string> = {
     welding: 'Зварювання',
     soldering: 'Паяння',
     testing: 'ВТК',
+    packing: 'Пакування',
 };
 
 function lookup(labels: Record<string, string>, code: string): string | undefined {
