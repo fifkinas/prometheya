@@ -210,6 +210,7 @@ export default function PanelItemBody({
                     canManageSystem={can('manage_system')}
                     canViewActionLogs={can('view_action_logs')}
                     canManagePosts={can('manage_posts')}
+                    canAssignRoles={can('assign_roles')}
                     canOverrideAttendance={can('override_attendance')}
                     canViewProduction={can('view_production')}
                     canManageProduction={can('manage_production')}
@@ -397,9 +398,16 @@ export default function PanelItemBody({
                 default:
                     // «Посади»: one copy. From «Огляд» the posts' own bundles
                     // rode along for a manage_system reader («Л-2d», fix 2);
-                    // the HR page never asked for the rights matrix.
+                    // the HR page never asked for the rights matrix. The matrix
+                    // is `GET /admin/roles`, which answers `assign_roles` only:
+                    // a manage_posts reader without it was shown the refusal
+                    // as «Набори прав не завантажилися. Оновіть сторінку»
+                    // (the walk after deploy 421, 15.11.2026, a group leader).
                     return has('main') ? (
-                        <SpecializationsPanel canManageSystem={can('manage_system')} />
+                        <SpecializationsPanel
+                            canManageSystem={can('manage_system')}
+                            canEditBundles={can('assign_roles')}
+                        />
                     ) : (
                         <SpecializationsPanel canEditBundles={false} />
                     );

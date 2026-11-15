@@ -39,6 +39,9 @@ interface MainTabProps {
      * («Р-16», 25.09.2026). Optional so an older caller keeps the tab.
      */
     canManagePosts?: boolean;
+    /** `assign_roles`: the only right `GET /admin/roles` answers, so the only
+     *  reader the rights matrix under «Посади» is asked for. */
+    canAssignRoles?: boolean;
     /** Who may submit a foreman's day from «Вивантаження й табель». */
     canOverrideAttendance: boolean;
     /**
@@ -146,6 +149,7 @@ export default function MainTab({
     canManageSystem,
     canViewActionLogs,
     canManagePosts = true,
+    canAssignRoles = true,
     canOverrideAttendance,
     canViewProduction,
     canManageProduction,
@@ -380,7 +384,10 @@ export default function MainTab({
                     ASKED for — the posts' own bundles ride along only for a
                     MANAGE_SYSTEM reader, and the request is refused outright
                     for anybody else. */}
-                    <SpecializationsPanel canManageSystem={canManageSystem} />
+                    <SpecializationsPanel
+                        canManageSystem={canManageSystem}
+                        canEditBundles={canAssignRoles}
+                    />
                 </TabPanel>
             )}
         </div>

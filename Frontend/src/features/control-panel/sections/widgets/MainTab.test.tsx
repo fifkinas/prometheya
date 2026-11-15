@@ -24,8 +24,10 @@ vi.mock('@/features/control-panel/sections/widgets/LiveShiftsPanel', () => ({
 vi.mock('@/features/control-panel/sections/widgets/PrintMatrixPanel', () => ({
     default: () => null,
 }));
+// Captures its props: what «Посади» is asked to fetch is decided here, by MainTab.
+const specsPanel = vi.hoisted(() => vi.fn<(props: Record<string, unknown>) => null>(() => null));
 vi.mock('@/features/control-panel/sections/widgets/SpecializationsPanel', () => ({
-    default: () => null,
+    default: specsPanel,
 }));
 vi.mock('@/features/control-panel/sections/widgets/PhasesChart', () => ({ default: () => null }));
 // «Р-27», pass 3b: the two screens read their own data and have their own tests.
@@ -111,6 +113,7 @@ function renderMainTab(
     data: DashboardData,
     options: {
         canManagePosts?: boolean;
+        canAssignRoles?: boolean;
         openPerson?: (workerId: number) => void;
         view?: OverviewView;
         onView?: (view: OverviewView) => void;
@@ -133,6 +136,7 @@ function renderMainTab(
             canManageSystem
             canViewActionLogs
             canManagePosts={options.canManagePosts ?? true}
+            canAssignRoles={options.canAssignRoles ?? true}
             canOverrideAttendance
             // Off: the production panel runs its own queries, and none of
             // them is what this file is about.
@@ -206,6 +210,23 @@ describe('the sections of «Огляд»', () => {
 
         expect(screen.queryByRole('tab', { name: 'Посади' })).not.toBeInTheDocument();
         expect(screen.getAllByRole('tab')).toHaveLength(5);
+    });
+
+    it('asks for the rights matrix under «Посади» only for an assign_roles reader', async () => {
+        // The walk after deploy 421 (15.11.2026): a group leader with manage_posts
+        // and no assign_roles got the server's refusal of GET /admin/roles drawn
+        // as «Набори прав не завантажилися. Оновіть сторінку».
+        renderMainTab(dataWith([]), { canAssignRoles: false });
+        await userEvent.click(screen.getByRole('tab', { name: 'Посади' }));
+
+        expect(specsPanel.mock.lastCall?.[0]).toMatchObject({ canEditBundles: false });
+    });
+
+    it('keeps the rights matrix under «Посади» for a reader who assigns rights', async () => {
+        renderMainTab(dataWith([]), { canAssignRoles: true });
+        await userEvent.click(screen.getByRole('tab', { name: 'Посади' }));
+
+        expect(specsPanel.mock.lastCall?.[0]).toMatchObject({ canEditBundles: true });
     });
 
     it('opens on the one-screen «Огляд», whose «Табель» leads to the roster', async () => {
