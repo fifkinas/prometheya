@@ -419,7 +419,7 @@ export default function AttendanceTab({
     const selectedWorkers = filteredWorkers.filter((w) => selected.has(w.id));
 
     return (
-        <div className="w-full flex flex-col gap-4 animate-fade-in">
+        <div className="w-full flex flex-col gap-4">
             <AdvancedFiltersModal
                 isOpen={showAdvancedFilters}
                 onClose={() => setShowAdvancedFilters(false)}

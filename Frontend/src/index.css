@@ -975,3 +975,191 @@ html {
     transition: none;
   }
 }
+
+/* «Р-27i», pass i-3: data (sentence 4 — a figure that changed shows that it
+   changed; a figure that did not change does not move). The components set
+   none of these classes under reduced motion or on a station's screen
+   (`useMotionAllowed`), never on a first paint and never on a refetch that
+   changed nothing; the media rules below are only the net.
+
+   - a large figure of «Огляд» rolls the digits that changed, 320 ms
+     (`RollingFigure`): the new digit comes from below when the figure grew,
+     from above when it fell, the old one leaves the other way, each inside
+     its own clipped column; the separators stand still;
+   - a new live row enters `--shift-1` from above at 0.35, 200 ms, and flashes
+     with the existing `row-flash` (`useEnteringRows`);
+   - a status chip cross-fades in 120 ms (`ChipSwap`);
+   - a meter or a progress bar grows by `scaleX` from its left edge, 320 ms —
+     a transition, so the first paint stands at its value and never grows
+     from 0;
+   - `Collapsible` opens by `grid-template-rows` in 200 ms. */
+@keyframes roll-in-up {
+  from { transform: translateY(100%); }
+}
+@keyframes roll-in-down {
+  from { transform: translateY(-100%); }
+}
+@keyframes roll-out-up {
+  to { transform: translateY(-100%); }
+}
+@keyframes roll-out-down {
+  to { transform: translateY(100%); }
+}
+.figure-roll {
+  white-space: nowrap;
+}
+/* `clip-path` rather than `overflow: hidden`: it clips the travelling digit
+   without changing the cell's baseline, so the rolling figure sits exactly
+   where the settled text does. */
+.figure-roll-cell {
+  position: relative;
+  display: inline-block;
+  clip-path: inset(0);
+}
+.figure-roll-cell > .roll-out {
+  position: absolute;
+  inset: 0 auto auto 0;
+}
+.roll-in-up {
+  display: inline-block;
+  animation: roll-in-up var(--dur-3) var(--ease-swift) backwards;
+}
+.roll-in-down {
+  display: inline-block;
+  animation: roll-in-down var(--dur-3) var(--ease-swift) backwards;
+}
+.roll-out.roll-up {
+  animation: roll-out-up var(--dur-3) var(--ease-swift) forwards;
+}
+.roll-out.roll-down {
+  animation: roll-out-down var(--dur-3) var(--ease-swift) forwards;
+}
+@keyframes row-enter {
+  from {
+    opacity: 0.35;
+    transform: translateY(calc(-1 * var(--shift-1)));
+  }
+}
+/* After `[data-flash]`, so a row that is still entering keeps both. */
+.row-enter {
+  animation:
+    row-enter var(--dur-2) var(--ease-swift) backwards,
+    row-flash 0.6s ease-out;
+}
+@keyframes chip-in {
+  from { opacity: 0; }
+}
+@keyframes chip-out {
+  to { opacity: 0; }
+}
+.chip-swap {
+  display: inline-grid;
+  justify-items: end;
+  align-items: center;
+}
+.chip-swap > * {
+  grid-area: 1 / 1;
+}
+.chip-in {
+  animation: chip-in var(--dur-1) var(--ease-swift) backwards;
+}
+.chip-out {
+  pointer-events: none;
+  animation: chip-out var(--dur-1) var(--ease-swift) forwards;
+}
+.meter-fill {
+  transform-origin: left center;
+  transition: transform var(--dur-3) var(--ease-swift);
+}
+@keyframes collapsible-open {
+  from { grid-template-rows: 0fr; }
+}
+.collapsible-body {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.collapsible-body > * {
+  min-height: 0;
+}
+.collapsible-opening {
+  animation: collapsible-open var(--dur-2) var(--ease-swift) backwards;
+}
+.collapsible-opening > * {
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .roll-in-up,
+  .roll-in-down,
+  .roll-out,
+  .row-enter,
+  .chip-in,
+  .chip-out,
+  .collapsible-opening {
+    animation: none;
+  }
+  .meter-fill {
+    transition: none;
+  }
+}
+
+/* «Р-27i» m6: the press. Every touch target answers a finger — 120 ms to
+   0.98 — under a coarse pointer only; under a mouse the hover changes colour
+   and nothing else, and focus rings stay instant. Outside every layer, so it
+   wins over a utility's own `transition` while the finger is down (a target
+   whose transition does not list `scale` comes back in one frame on release:
+   1 px at each edge of a 56 px button). The `scale` property, not
+   `transform`, so a target's own translate is kept. Not under reduced
+   motion. Stations keep it (m8). */
+@media (pointer: coarse) and (prefers-reduced-motion: no-preference) {
+  :where(
+      button,
+      a[href],
+      summary,
+      [role='button'],
+      [role='tab'],
+      [role='link'],
+      [role='menuitem'],
+      [role='option'],
+      [role='switch'],
+      [role='checkbox'],
+      [role='radio']
+    ):not(:disabled, [aria-disabled='true']):active {
+    scale: 0.98;
+    transition: scale var(--dur-1) var(--ease-swift);
+  }
+}
+
+/* «Р-27i» m8: a station's screen (`html.kiosk`) keeps the press, the scan
+   flash, the batch fill and the figure's tick, and nothing else. The
+   components already leave the motion classes off there
+   (`useMotionAllowed`); this is the net under the entries they share with
+   the office, so none of them can start a station screen elsewhere than its
+   place. Exits are not here: a closing layer must be removed by its
+   component, never left standing for its exit's length. */
+html.kiosk
+  :is(
+    .animate-fade-in,
+    .animate-fade-in-up,
+    .animate-rise,
+    .stagger-item,
+    .animate-day-fade,
+    .animate-drawer-in,
+    .backdrop-in,
+    .dialog-in,
+    .menu-in,
+    .toast-in,
+    .panel-enter-right,
+    .panel-enter-left,
+    .panel-enter-down,
+    .panel-enter-up,
+    .row-enter,
+    .chip-in,
+    .collapsible-opening,
+    .roll-in-up,
+    .roll-in-down
+  ) {
+  animation: none;
+}
+html.kiosk :is(.mark-travel, .meter-fill, .is-stale) {
+  transition: none;
+}

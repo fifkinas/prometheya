@@ -27,7 +27,7 @@ describe('Meter', () => {
         const meter = screen.getByRole('meter', { name: 'Диск' });
         expect(meter).toHaveAttribute('data-tone', tone);
         expect(meter.firstElementChild).toHaveClass(fill);
-        expect(meter.firstElementChild).toHaveStyle({ width: '50%' });
+        expect(meter.firstElementChild).toHaveStyle({ transform: 'scaleX(0.5)' });
     });
 
     it('clamps a value outside the range instead of drawing past the end', () => {
@@ -35,7 +35,7 @@ describe('Meter', () => {
 
         const meter = screen.getByRole('meter', { name: "Пам'ять" });
         expect(meter).toHaveAttribute('aria-valuenow', '100');
-        expect(meter.firstElementChild).toHaveStyle({ width: '100%' });
+        expect(meter.firstElementChild).toHaveStyle({ transform: 'scaleX(1)' });
     });
 
     it('measures against a range other than 0..100', () => {
@@ -45,7 +45,7 @@ describe('Meter', () => {
 
         const meter = screen.getByRole('meter', { name: 'Символи' });
         expect(meter).toHaveAttribute('aria-valuemax', '1000');
-        expect(meter.firstElementChild).toHaveStyle({ width: '25%' });
+        expect(meter.firstElementChild).toHaveStyle({ transform: 'scaleX(0.25)' });
     });
 
     it('says what the figure is a figure of, under the bar', () => {

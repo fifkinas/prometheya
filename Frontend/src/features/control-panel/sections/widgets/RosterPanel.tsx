@@ -1,4 +1,4 @@
-import { memo, useState, useMemo, useCallback, useEffect } from 'react';
+import { memo, useState, useMemo, useCallback } from 'react';
 import { AlertTriangle, EyeOff, Lock, MessageSquare, Users } from 'lucide-react';
 import { Avatar, Button, Card, CardHeader, Switch } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
@@ -69,10 +69,6 @@ interface RosterPanelProps {
      */
     showTint: boolean;
 }
-
-/* Entrance stagger runs 200 ms delay (item 8) + 200 ms animation; the guard
-   flips after both so removing .stagger-item is visually inert. */
-const ENTRANCE_MS = 500;
 
 /* Status chips are dot + label (icons.md): the dot carries the tone token. */
 const noMarkChip = (
@@ -172,8 +168,6 @@ interface WorkerCardProps {
     /** This worker's row from the live board, or undefined if nobody marked him. */
     record: LiveAttendanceRow | undefined;
     onSelect: (worker: StaffMember) => void;
-    /** null once the entrance has run; see ENTRANCE_MS. */
-    staggerDelayMs: number | null;
     /**
      * «Підсвічувати оформлення» from this account's own settings.
      *
@@ -214,7 +208,6 @@ const WorkerCard = memo(function WorkerCard({
     worker,
     record,
     onSelect,
-    staggerDelayMs,
     showTint,
     specLabel,
 }: WorkerCardProps) {
@@ -232,12 +225,11 @@ const WorkerCard = memo(function WorkerCard({
             type="button"
             onClick={() => onSelect(worker)}
             aria-label={`Відкрити досьє: ${worker.full_name}`}
-            style={staggerDelayMs === null ? undefined : { animationDelay: `${staggerDelayMs}ms` }}
             // The Card-interactive treatment, kept on a real <button> so the
             // card stays keyboard-reachable. `relative isolate overflow-hidden`
             // is what lets the employment wash live behind the content as a
             // `-z-10` layer — see EMPLOYMENT_TINT in director.utils.
-            className={`${staggerDelayMs === null ? '' : 'stagger-item '}relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-4 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
+            className={`relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-4 text-left transition-colors duration-100 ease-swift focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
         >
             {showTint && worker.employment_kind && (
                 <span
@@ -360,14 +352,8 @@ export default function RosterPanel({
     // dropdown, and in the stealth section below.
     const specLabel = useSpecLabels();
 
-    // First-mount gate for the entrance stagger. The flip must be async (the
-    // compiler lint rejects a bare setState in an effect body) and must land
-    // after the animation has finished, or removing the class cancels it.
-    const [entrance, setEntrance] = useState(true);
-    useEffect(() => {
-        const timer = setTimeout(() => setEntrance(false), ENTRANCE_MS);
-        return () => clearTimeout(timer);
-    }, []);
+    // «Р-27i»: no entrance stagger — the screen enters as a whole (`PanelApp`),
+    // and a per-row animation on every switch is what P-126 rules out.
 
     const stealthWorkers = useMemo(() => workers.filter((w) => w.is_hidden), [workers]);
 
@@ -666,13 +652,12 @@ export default function RosterPanel({
                    useWindowListOffset and useVirtualScaleReset are still in the
                    tree and still correct. */
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                    {filteredActiveWorkers.map((w, index) => (
+                    {filteredActiveWorkers.map((w) => (
                         <WorkerCard
                             key={w.id}
                             worker={w}
                             record={attendanceById.get(w.id)}
                             onSelect={onSelectWorker}
-                            staggerDelayMs={entrance ? Math.min(index, 8) * 25 : null}
                             showTint={showTint}
                             specLabel={specLabel(w.specialization)}
                         />
@@ -701,7 +686,7 @@ export default function RosterPanel({
                                     type="button"
                                     onClick={() => onSelectWorker(w)}
                                     aria-label={`Відкрити досьє: ${w.full_name}`}
-                                    className={`relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-4 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-accent/40 hover:border-accent'}`}
+                                    className={`relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-4 text-left transition-colors duration-100 ease-swift focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-accent/40 hover:border-accent'}`}
                                 >
                                     {showTint && w.employment_kind && (
                                         <span

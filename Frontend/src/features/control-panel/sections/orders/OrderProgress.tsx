@@ -350,8 +350,8 @@ function SingleProgress({
             className="block h-2 w-full overflow-hidden rounded-full bg-surface-hover"
         >
             <span
-                className={`block h-full rounded-full ${value >= 100 ? 'bg-success' : 'bg-accent'} transition-[width] duration-300 ease-swift motion-reduce:transition-none`}
-                style={{ width: `${value}%` }}
+                className={`meter-fill block h-full w-full ${value >= 100 ? 'bg-success' : 'bg-accent'}`}
+                style={{ transform: `scaleX(${String(Math.min(100, Math.max(0, value)) / 100)})` }}
             />
         </span>
     );

@@ -325,7 +325,7 @@ export default function PrintersTab() {
     };
 
     return (
-        <div className="animate-fade-in">
+        <div>
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="m-0 flex items-center gap-2 text-xl font-semibold tracking-tight text-accent-text">
                     Принтери та формати

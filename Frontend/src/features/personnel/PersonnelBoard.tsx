@@ -74,7 +74,7 @@ import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { usePersistentState } from '@/hooks/usePersistentState';
-import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
+import { useMotionAllowed } from '@/hooks/useMotionAllowed';
 import { todayKyivISO } from '@/lib/date';
 import { plural } from '@/lib/plural';
 import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
@@ -1714,7 +1714,7 @@ function PrintMenu({
 }) {
     const [open, setOpen] = useState(false);
     // «Р-27i» i-2: opens from the button in 120 ms; nothing under reduced motion.
-    const menuMotion = usePrefersReducedMotion() ? '' : 'menu-in';
+    const menuMotion = useMotionAllowed() ? 'menu-in' : '';
     const box = useRef<HTMLSpanElement>(null);
     const button = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLSpanElement>(null);

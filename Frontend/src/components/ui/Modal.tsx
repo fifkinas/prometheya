@@ -2,7 +2,7 @@ import React, { memo, useCallback, useEffect, useId, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
-import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
+import { useMotionAllowed } from '@/hooks/useMotionAllowed';
 
 import { dialogStack } from './dialogStack';
 import { LAYER_EXIT_MS } from './layerMotion';
@@ -120,7 +120,8 @@ export const Modal: React.FC<ModalProps> = ({
     className = '',
     onExited,
 }) => {
-    const reduceMotion = usePrefersReducedMotion();
+    // m8: a station keeps no layer motion either (`useMotionAllowed`).
+    const reduceMotion = !useMotionAllowed();
     const exitMs = placement === 'side' ? LAYER_EXIT_MS.drawer : LAYER_EXIT_MS.dialog;
 
     // «Р-27i» i-2: the closing state. When `isOpen` turns false the dialog

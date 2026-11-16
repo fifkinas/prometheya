@@ -2,7 +2,7 @@ import { ShieldAlert } from 'lucide-react';
 import type { UseQueryResult } from '@tanstack/react-query';
 
 import type { QualityToday } from '@/api/overview.api';
-import { Skeleton } from '@/components/ui';
+import { RollingFigure, Skeleton } from '@/components/ui';
 
 import { StageCell } from './OutputCards';
 import { count, percent, readFailure } from './overviewWords';
@@ -70,7 +70,9 @@ export default function DefectCard({
             icon={ShieldAlert}
             word="Брак сьогодні"
             figure={
-                <span className={defect > 0 ? 'text-warning' : undefined}>{percent(rate)}</span>
+                <span className={defect > 0 ? 'text-warning' : undefined}>
+                    <RollingFigure value={rate} format={percent} />
+                </span>
             }
             sub={
                 <>

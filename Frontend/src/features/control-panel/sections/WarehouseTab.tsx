@@ -180,7 +180,7 @@ export default function WarehouseTab({
     };
 
     return (
-        <div className="flex flex-col gap-5 animate-fade-in pb-10">
+        <div className="flex flex-col gap-5 pb-10">
             {actions.modals}
 
             <WarehouseMaterialModal

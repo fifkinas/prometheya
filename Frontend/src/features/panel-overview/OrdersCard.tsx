@@ -2,6 +2,7 @@ import type { UseQueryResult } from '@tanstack/react-query';
 
 import type { Order } from '@/api/orders.api';
 import { Badge, Skeleton } from '@/components/ui';
+import { useEnteringRows } from '@/hooks/useEnteringRows';
 import { isOverdue, orderTitle, pieces } from '@/features/control-panel/sections/orders/words';
 
 import { listOf } from './listOf';
@@ -30,6 +31,12 @@ export default function OrdersCard({
 }) {
     const { stale, failed } = readFailure(orders, 'замовлення');
     const aside = onOpenAll ? <CardLink label="Усі замовлення" onClick={onOpenAll} /> : undefined;
+    // «Р-27i» i-3: an order put into work while the screen is open enters with
+    // the flash; its bar grows by `scaleX` (`meter-fill`). Null until read,
+    // so the first list is a load and nothing enters.
+    const entering = useEnteringRows(
+        orders.data ? listOf(orders.data).map((order) => order.id) : null,
+    );
 
     let body;
     if (orders.isPending) {
@@ -63,7 +70,7 @@ export default function OrdersCard({
                         return (
                             <li
                                 key={order.id}
-                                className="flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0 [@media(max-height:820px)]:py-1"
+                                className={`${entering.has(order.id) ? 'row-enter ' : ''}flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0 [@media(max-height:820px)]:py-1`}
                             >
                                 <div className="flex min-w-0 flex-[1.4] flex-col">
                                     <b className="truncate text-[14px] font-semibold text-ink tabular-nums">
@@ -83,7 +90,7 @@ export default function OrdersCard({
                                         className="hidden h-1.5 min-w-[40px] flex-1 overflow-hidden rounded-full bg-surface-hover xl:block"
                                     >
                                         <span
-                                            className="block h-full origin-left rounded-full bg-accent"
+                                            className="meter-fill block h-full bg-accent"
                                             style={{ transform: `scaleX(${String(share)})` }}
                                         />
                                     </span>

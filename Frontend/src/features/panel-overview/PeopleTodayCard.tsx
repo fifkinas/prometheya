@@ -1,4 +1,4 @@
-import { Badge } from '@/components/ui';
+import { Badge, RollingFigure } from '@/components/ui';
 
 import { count } from './overviewWords';
 import type { PeopleToday } from './overviewMath';
@@ -10,7 +10,8 @@ function Figure({ n, label, warn = false }: { n: number; label: string; warn?: b
             <span
                 className={`text-[28px] font-extrabold leading-none tracking-tight tabular-nums md:text-[32px] [@media(max-height:820px)]:md:text-[28px] ${warn ? 'text-warning' : 'text-ink'}`}
             >
-                {count(n)}
+                {/* «Р-27i» i-3: rolls when a mark changes it on screen. */}
+                <RollingFigure value={n} format={count} />
             </span>
             <span className="mt-1 text-[13px] text-ink-muted">{label}</span>
         </div>

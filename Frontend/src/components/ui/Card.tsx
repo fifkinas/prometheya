@@ -29,7 +29,8 @@ export const Card: React.FC<CardProps> = ({
             surface === 'raised' ? 'bg-surface-raised' : 'bg-surface',
             paddings[padding],
             interactive
-                ? 'transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:border-line-strong hover:-translate-y-px hover:shadow-2'
+                ? // «Р-27i» m6: under a mouse the hover changes colour and nothing else.
+                  'transition-colors duration-100 ease-swift hover:border-line-strong'
                 : '',
             className,
         ]

@@ -258,9 +258,7 @@ export default function MainTab({
     );
 
     return (
-        <div
-            className={`flex flex-col animate-fade-in ${fitsWindow ? 'gap-3 lg:gap-[14px]' : 'gap-8 pb-12'}`}
-        >
+        <div className={`flex flex-col ${fitsWindow ? 'gap-3 lg:gap-[14px]' : 'gap-8 pb-12'}`}>
             {view === undefined && (
                 <Tabs tabs={tabs} active={section} onChange={setSection} label="Розділи огляду" />
             )}
