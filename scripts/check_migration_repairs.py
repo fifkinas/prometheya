@@ -668,7 +668,7 @@ BEFORE_ORDER_SHIPMENTS = "b8d4f2a6c913"
 BEFORE_PACKING = "c7e2a9f4b318"
 
 # «Ж-9» (f1c7a3e9b258): «Оформлення» by date. [74/75] goes down to
-# e3c9a5d1f742 and plants D2's six shapes in `worker_journal`;
+# e3c9a5d1f742 and plants D2's seven shapes in `worker_journal`;
 # `verify_employment_kinds` says the rest.
 BEFORE_EMPLOYMENT_KINDS = "e3c9a5d1f742"
 
@@ -7111,7 +7111,7 @@ def main() -> int:
             return 1
 
         print(
-            f"[74/75] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
+            f"[75/75] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
             f"{BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it"
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -7371,7 +7371,7 @@ def verify_order_shipments(backend, env, scratch_url: str) -> bool:
     and the quantity CHECK, the void CHECK and the composite key (an article
     of another order) bite. Down: the dropped rows are counted, the table and
     the item key are gone. Up again: carried again. The planted rows are
-    removed at the end so [74/75]'s long way down meets the database it knew.
+    removed at the end so [75/75]'s long way down meets the database it knew.
     False when alembic itself fails.
     """
     print(f"[72/75] alembic downgrade {BEFORE_ORDER_SHIPMENTS}, then a whole-order shipment")
@@ -7532,7 +7532,7 @@ def verify_packing_stage(backend, env, scratch_url: str) -> bool:
     c7e2a9f4b318: each narrowing is repaired first and counted (the pack back
     to «Готово», the scan gone, the table without a kind, the order read by
     «ВТК», the four ticks back) and the column is gone. Up again: the tick is
-    back, unticked. The planted rows are removed at the end so [74/75]'s long
+    back, unticked. The planted rows are removed at the end so [75/75]'s long
     way down meets the database it knew. False when alembic itself fails.
     """
     with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -7623,9 +7623,11 @@ def verify_packing_stage(backend, env, scratch_url: str) -> bool:
     return True
 
 
-# D2's six shapes, one person each (9281-9285) and a line whose person is gone:
+# D2's seven shapes, one person each (9281-9286) and a line whose person is gone:
 # a chain from a registration, a same-day pair, a card that contradicts its
-# journal, a kind with no date, an unknown label, a deleted worker's line.
+# journal, a kind with no date, an unknown label, a deleted worker's line, and
+# the card's own dated lines: a change «з DD.MM.YYYY», a correction «діє з»
+# that moves it earlier, and a change dated inside the corrected run.
 EMPLOYMENT_KINDS_PLANT = """
 INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden,
                      employment_kind, employment_kind_since) VALUES
@@ -7633,7 +7635,8 @@ INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden,
     (9282, 'Пара Одного Дня', 'EK282', 'worker', false, 'unofficial', DATE '2026-10-21'),
     (9283, 'Картка Проти Журналу', 'EK283', 'worker', false, 'official', DATE '2026-11-01'),
     (9284, 'Без Дати', 'EK284', 'worker', false, 'trainee', NULL),
-    (9285, 'Чужа Мітка', 'EK285', 'worker', false, 'official', DATE '2026-10-31');
+    (9285, 'Чужа Мітка', 'EK285', 'worker', false, 'official', DATE '2026-10-31'),
+    (9286, 'Дата У Рядку', 'EK286', 'worker', false, 'trainee', DATE '2026-10-10');
 INSERT INTO worker_journal (worker_id, actor_name, action_type, details, created_at) VALUES
     (9281, 'Кадри', 'registration',
      'Додано працівника ''Ланцюг Оформлення'' (№EK281), посада: Паяльщик, права: «Працівник», '
@@ -7656,38 +7659,50 @@ INSERT INTO worker_journal (worker_id, actor_name, action_type, details, created
     (9285, 'Кадри', 'profile',
      'Змінено профіль ''Чужа Мітка'': оформлення: ''Неофіційно'' на ''Офіціально''',
      TIMESTAMPTZ '2026-10-31 10:00+03'),
+    (9286, 'Кадри', 'profile',
+     'Змінено профіль ''Дата У Рядку'': оформлення: ''Неофіційно'' на ''Офіційно'' '
+     'з 15.10.2026', TIMESTAMPTZ '2026-10-20 10:00+03'),
+    (9286, 'Кадри', 'profile',
+     'Змінено профіль ''Дата У Рядку'': оформлення ''Офіційно'': діє з 05.10.2026 '
+     '(було з 15.10.2026)', TIMESTAMPTZ '2026-10-22 10:00+03'),
+    (9286, 'Кадри', 'profile',
+     'Змінено профіль ''Дата У Рядку'': оформлення: ''Офіційно'' на ''Стажер'' '
+     'з 10.10.2026', TIMESTAMPTZ '2026-10-26 10:00+03'),
     (NULL, 'Кадри', 'profile',
      'Змінено профіль ''Звільнений'': оформлення: ''Стажер'' на ''Офіційно''',
      TIMESTAMPTZ '2026-10-01 10:00+03');
 """
 
 FORGET_EMPLOYMENT_KINDS_PLANT = """
-DELETE FROM worker_journal WHERE worker_id BETWEEN 9281 AND 9285
+DELETE FROM worker_journal WHERE worker_id BETWEEN 9281 AND 9286
     OR (worker_id IS NULL AND details LIKE 'Змінено профіль ''Звільнений''%');
-DELETE FROM workers WHERE id BETWEEN 9281 AND 9285;
+DELETE FROM workers WHERE id BETWEEN 9281 AND 9286;
 """
 
 EMPLOYMENT_ROWS_SQL = (
     "SELECT worker_id, kind, valid_from::text FROM worker_employment_kinds "
-    "WHERE worker_id BETWEEN 9281 AND 9285 ORDER BY worker_id, valid_from"
+    "WHERE worker_id BETWEEN 9281 AND 9286 ORDER BY worker_id, valid_from"
 )
 
 
 def verify_employment_kinds(backend, env, scratch_url: str) -> bool:
     """[74/75] «Ж-9» (f1c7a3e9b258): «Оформлення» by date.
 
-    Down to e3c9a5d1f742 and plant D2's six shapes. Up: the chain becomes its
+    Down to e3c9a5d1f742 and plant D2's seven shapes. Up: the chain becomes its
     rows from the registration's day (a change typed at 23:30 Kyiv time lands
     on that Kyiv day), the same-day pair one row, the card that contradicts
     its journal an opening row, its change and a closing row by the card, the
     undated kind one row from 1970-01-01, the unknown label is skipped and the
-    card's kind stands; the gone person's line is skipped; each repair is
+    card's kind stands; the gone person's line is skipped; the card's own
+    dated lines give their dates, and the change inside the corrected run
+    takes the run's old start with it, so no closing row is needed; each
+    repair is
     counted and the CHECK and the key bite. Down: the table is gone and its
     rows counted. Up again: the same rows. The planted rows are removed at the
     end so [75/75]'s long way down meets the database it knew.
     False when alembic itself fails.
     """
-    print(f"[74/75] alembic downgrade {BEFORE_EMPLOYMENT_KINDS}, then D2's six shapes")
+    print(f"[74/75] alembic downgrade {BEFORE_EMPLOYMENT_KINDS}, then D2's seven shapes")
     result = _alembic(backend, env, "downgrade", BEFORE_EMPLOYMENT_KINDS)
     if result.returncode != 0:
         print(result.stderr.rstrip())
@@ -7705,6 +7720,10 @@ def verify_employment_kinds(backend, env, scratch_url: str) -> bool:
         (9283, "official", "2026-11-01"),
         (9284, "trainee", "1970-01-01"),
         (9285, "official", "2026-10-31"),
+        (9286, "unofficial", "1970-01-01"),
+        (9286, "official", "2026-10-05"),
+        (9286, "trainee", "2026-10-10"),
+        (9286, "trainee", "2026-10-15"),
     ]
     for attempt in ("up", "up again"):
         result = _alembic(backend, env, "upgrade", "head")
@@ -8966,7 +8985,7 @@ def verify_accesses_downgrade(
 ) -> None:
     """e3b7c9d2a614 taken back down: the tables, the right and the journal code go.
 
-    Without `log` -- the long way down in [74/75], to revisions whose rights and
+    Without `log` -- the long way down in [75/75], to revisions whose rights and
     journal are older shapes -- only the tables are asked about.
     """
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
