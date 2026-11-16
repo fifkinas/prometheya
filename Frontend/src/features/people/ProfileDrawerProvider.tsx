@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 /**
@@ -36,12 +36,25 @@ export function ProfileDrawerProvider({ children }: { children?: ReactNode }) {
     const workerId = personFrom(params);
     const close = useCloseProfile();
 
+    // «Р-27i» i-2: the drawer leaves by its edge (200 ms) rather than in one
+    // frame, so the card that was open stays mounted, closed, until its
+    // `Modal` says it has left (`onExited`; at once under reduced motion).
+    const [leaving, setLeaving] = useState<number | null>(workerId);
+    if (workerId !== null && workerId !== leaving) setLeaving(workerId);
+    const drawn = workerId ?? leaving;
+
     return (
         <>
             {children}
-            {workerId !== null && (
+            {drawn !== null && (
                 <Suspense fallback={null}>
-                    <PersonProfileDrawer key={workerId} workerId={workerId} onClose={close} />
+                    <PersonProfileDrawer
+                        key={drawn}
+                        workerId={drawn}
+                        open={workerId !== null}
+                        onClose={close}
+                        onExited={() => setLeaving(null)}
+                    />
                 </Suspense>
             )}
         </>

@@ -13,6 +13,10 @@ import { useFooterAction } from './profileFooter';
 interface PersonProfileDrawerProps {
     workerId: number;
     onClose: () => void;
+    /** false while the closed card leaves by its edge («Р-27i» i-2). */
+    open?: boolean;
+    /** The card has left the screen; the provider unmounts it. */
+    onExited?: () => void;
 }
 
 /**
@@ -34,7 +38,12 @@ interface PersonProfileDrawerProps {
  * it for (`personPageLink.ts`), and never for an archived person, whose page
  * has no tabs to add to this card.
  */
-export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerProps) {
+export function PersonProfileDrawer({
+    workerId,
+    onClose,
+    open = true,
+    onExited,
+}: PersonProfileDrawerProps) {
     const profile = useQuery({
         queryKey: peopleKeys.profile(workerId),
         queryFn: () => peopleApi.profile(workerId),
@@ -68,8 +77,9 @@ export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerPr
 
     return (
         <Modal
-            isOpen
+            isOpen={open}
             onClose={onClose}
+            {...(onExited ? { onExited } : {})}
             placement="side"
             chrome={false}
             ariaLabel={

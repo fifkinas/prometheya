@@ -3,6 +3,7 @@ import { ChevronDown, LogOut, UserRound } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 import { Avatar, Button, ThemeToggleButton } from '@/components/ui';
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import type { PanelLink } from '@/components/layout/panelLinks';
 
 import { panelDateParts } from './panelDate';
@@ -76,6 +77,9 @@ export default function PanelHeader({
     const { date, time } = panelDateParts(useMinuteClock());
     const under = useScrolledUnder();
     const [menuOpen, setMenuOpen] = useState(false);
+    // «Р-27i» i-2: the menu opens from its button in 120 ms, and closes at
+    // once; nothing moves under reduced motion.
+    const menuMotion = usePrefersReducedMotion() ? '' : 'menu-in';
     const menuRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -140,7 +144,7 @@ export default function PanelHeader({
                     <div
                         role="menu"
                         aria-label="Меню"
-                        className="absolute right-0 z-20 mt-1 flex w-60 flex-col gap-1 rounded-md border border-line bg-surface p-2 shadow-3"
+                        className={`absolute right-0 z-20 mt-1 flex w-60 origin-top-right flex-col gap-1 rounded-md border border-line bg-surface p-2 shadow-3 ${menuMotion}`}
                     >
                         <button
                             type="button"

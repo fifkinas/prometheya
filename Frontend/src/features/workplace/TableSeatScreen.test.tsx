@@ -149,6 +149,9 @@ describe('TableSeatScreen', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: 'Скасувати' }));
 
         await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        // The dialog is closed at once but drawn for its 140 ms exit, holding
+        // the same name («Р-27i» i-2); the screen's own line is what stays.
+        await waitFor(() => expect(document.querySelector('[data-closing]')).toBeNull());
         expect(screen.getByText('Петренко Олена')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Пересісти сюди' })).toBeInTheDocument();
         expect(productionApi.bindWithCode).not.toHaveBeenCalled();
