@@ -1,0 +1,412 @@
+package ua.net.svarog.kiosk
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.ActivityManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import ua.net.svarog.kiosk.core.Messages
+
+/**
+ * The one activity: the station page full screen (P-144 D3), the bridge bound to
+ * our origin by the WebView itself (D4), the native «Немає зв'язку» card and the
+ * recovery rules (D7), and the focus rule of P-150 D1 -- a key that finds the
+ * page unfocused is the other road to «the scanner beeps and the screen is silent».
+ */
+class KioskActivity : Activity() {
+    private lateinit var root: FrameLayout
+    private lateinit var card: OfflineCard
+    private var web: WebView? = null
+    private lateinit var bridge: Bridge
+
+    /** The page's reply channel, renewed by every message it sends (its `hello` on each load). */
+    private var proxy: JavaScriptReplyProxy? = null
+
+    private var loadFailed = false
+    private var failedUrl: String? = null
+    private var failures = 0
+    private var pageLoaded = false
+
+    private val screenOn = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // Somebody woke the tablet (a key, the button): that is the person at the table.
+            Kiosk.noteActivity()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Kiosk.init(this)
+        Kiosk.activity = this
+        bridge = Bridge(this)
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        root = FrameLayout(this)
+        card = OfflineCard(this, onRetry = { retryNow() })
+        setContentView(root)
+        buildWebView()
+        root.addView(card.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        card.hide()
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON), RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
+        }
+        Policies.apply(this)
+        KeepAliveService.start(this)
+        Kiosk.store.shellOffer()?.let { Updater.consider(this, it) }
+        loadStart()
+        ScreenController.evaluate(this)
+        Kiosk.main.postDelayed(watchdog, WATCHDOG_MS)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == Doors.ACTION_RELOCK) enterLockTask()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Kiosk.activity = this
+        hideSystemBars()
+        if (!Kiosk.unlocked) enterLockTask()
+        focusPage()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        CookieManager.getInstance().flush()
+    }
+
+    override fun onDestroy() {
+        Kiosk.main.removeCallbacks(watchdog)
+        try {
+            unregisterReceiver(screenOn)
+        } catch (e: IllegalArgumentException) {
+            // Never registered: nothing to undo.
+        }
+        if (Kiosk.activity === this) Kiosk.activity = null
+        web?.destroy()
+        super.onDestroy()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            hideSystemBars()
+            focusPage()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        Kiosk.noteActivity()
+        if (event.action == KeyEvent.ACTION_DOWN && !card.visible) focusPage()
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) Kiosk.noteActivity()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    @Deprecated("The page owns its own history; the system back key never leaves it.")
+    override fun onBackPressed() {
+        val view = web ?: return
+        if (view.canGoBack()) view.goBack()
+    }
+
+    // -- the page --------------------------------------------------------------
+
+    fun loadStart() {
+        failures = 0
+        web?.loadUrl(Kiosk.startUrl)
+    }
+
+    private fun retryNow() {
+        val target = failedUrl?.takeIf { Kiosk.origin.owns(it) } ?: Kiosk.startUrl
+        card.showRetrying()
+        web?.loadUrl(target)
+    }
+
+    private val retry = Runnable { retryNow() }
+
+    private fun focusPage() {
+        val view = web ?: return
+        if (!view.hasFocus()) view.requestFocus(View.FOCUS_DOWN)
+    }
+
+    fun applyScreen(on: Boolean) {
+        if (on) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun buildWebView() {
+        val view = WebView(this)
+        web = view
+        with(view.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            textZoom = 100
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            setGeolocationEnabled(false)
+            safeBrowsingEnabled = false
+            userAgentString = "$userAgentString PrometheyaKiosk/${BuildConfig.VERSION_NAME}"
+        }
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(view, false)
+        }
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        view.isFocusable = true
+        view.isFocusableInTouchMode = true
+        view.webViewClient = Client()
+        view.webChromeClient = Chrome()
+        view.setDownloadListener { _, _, _, _, _ -> /* nothing on the station page downloads */ }
+        attachBridge(view)
+        root.addView(view, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    /** The bridge exists only for frames of our origin: the WebView itself enforces it (P-144 D4). */
+    private fun attachBridge(view: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            Log.w(TAG, "this WebView has no message listener: the page runs as in a bare browser")
+            return
+        }
+        WebViewCompat.addWebMessageListener(view, BRIDGE_NAME, setOf(Kiosk.origin.text)) {
+                source: WebView, message: WebMessageCompat, sourceOrigin: Uri, isMainFrame: Boolean, reply: JavaScriptReplyProxy ->
+            // Our page has no frames; a frame of our own origin gets no bridge either. The origin
+            // also serves the vault's web app and uploaded media: only `/station` and below may call.
+            if (!isMainFrame || !Kiosk.origin.owns(sourceOrigin.toString())) return@addWebMessageListener
+            if (!Kiosk.origin.ownsPath(source.url, STATION_PATH)) return@addWebMessageListener
+            proxy = reply
+            val text = message.data ?: return@addWebMessageListener
+            val answer = when (val decoded = Messages.decode(text)) {
+                is Messages.Decoded.Refused -> decoded.reply
+                is Messages.Decoded.Ok -> try {
+                    bridge.handle(decoded.request)
+                } catch (e: Exception) {
+                    Log.w(TAG, "call ${decoded.request.call} failed", e)
+                    Messages.error(decoded.request.id, Messages.E_FAILED)
+                }
+            }
+            reply.postMessage(answer)
+        }
+    }
+
+    fun pushEvent(name: String, fields: Map<String, Any?>) {
+        val channel = proxy ?: return
+        try {
+            channel.postMessage(Messages.event(name, fields))
+        } catch (e: Exception) {
+            Log.w(TAG, "event $name not delivered", e)
+        }
+    }
+
+    private fun rebuildWebView() {
+        val old = web
+        web = null
+        proxy = null
+        if (old != null) {
+            root.removeView(old)
+            old.destroy()
+        }
+        buildWebView()
+        loadStart()
+    }
+
+    private fun onMainFrameFailed(url: String?) {
+        loadFailed = true
+        pageLoaded = false
+        failedUrl = url
+        val delay = RETRY_MS[failures.coerceAtMost(RETRY_MS.size - 1)]
+        failures++
+        Kiosk.main.removeCallbacks(retry)
+        Kiosk.main.postDelayed(retry, delay)
+        card.show(System.currentTimeMillis() + delay)
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            // Refused, not handed to another app: no browser, no intent:, no tel:.
+            val ours = Kiosk.origin.owns(request.url.toString())
+            if (!ours) Log.i(TAG, "navigation refused: ${request.url.scheme}://${request.url.host}")
+            return !ours
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            loadFailed = false
+            if (!Kiosk.origin.owns(url)) {
+                // A load we did not allow (it cannot happen through the checks above): back to ours.
+                view.stopLoading()
+                view.loadUrl(Kiosk.startUrl)
+            }
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            if (loadFailed) return
+            pageLoaded = true
+            failures = 0
+            failedUrl = null
+            Kiosk.main.removeCallbacks(retry)
+            if (card.visible) {
+                card.hide()
+            }
+            focusPage()
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame) onMainFrameFailed(request.url.toString())
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            // A deploy's 502 is a failed load, not a page to leave on the bench.
+            if (request.isForMainFrame && response.statusCode >= 500) onMainFrameFailed(request.url.toString())
+        }
+
+        @SuppressLint("WebViewClientOnReceivedSslError")
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+            if (Kiosk.origin.owns(error.url)) onMainFrameFailed(error.url)
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            Log.w(TAG, "renderer gone (crash=${detail.didCrash()}): rebuilding the page")
+            if (view === web) Kiosk.main.post { rebuildWebView() }
+            return true
+        }
+    }
+
+    private class Chrome : WebChromeClient() {
+        override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+
+        override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback) =
+            callback.invoke(origin, false, false)
+    }
+
+    // -- the lock --------------------------------------------------------------
+
+    fun inLockTask(): Boolean =
+        getSystemService(ActivityManager::class.java).lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
+
+    private fun enterLockTask() {
+        if (inLockTask()) return
+        val dpm = Policies.dpm(this)
+        if (!dpm.isLockTaskPermitted(packageName)) return
+        try {
+            startLockTask()
+        } catch (e: Exception) {
+            Log.w(TAG, "lock task refused", e)
+        }
+    }
+
+    fun leaveLockTask() {
+        if (!inLockTask()) return
+        try {
+            stopLockTask()
+        } catch (e: Exception) {
+            Log.w(TAG, "could not leave lock task", e)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hideSystemBars() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.let {
+                it.hide(WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        }
+    }
+
+    // -- recovery (P-144 D7) ---------------------------------------------------
+
+    /** Five minutes without `alive` from a page that has ever sent one: reload it. */
+    private val watchdog: Runnable = object : Runnable {
+        override fun run() {
+            val now = System.currentTimeMillis()
+            if (Kiosk.store.pageSpeaksAlive && pageLoaded && !card.visible &&
+                Kiosk.lastAliveMs > 0 && now - Kiosk.lastAliveMs > SILENT_PAGE_MS
+            ) {
+                Log.w(TAG, "the page has been silent for five minutes: reloading")
+                Kiosk.lastAliveMs = now
+                loadStart()
+            }
+            if (Kiosk.lastAliveMs == 0L) Kiosk.lastAliveMs = now
+            guardLock()
+            Kiosk.main.postDelayed(this, WATCHDOG_MS)
+        }
+    }
+
+    /**
+     * Every 30 s: a door past its time (its alarm lost or late) closes, and a
+     * tablet out of the lock task with no door open goes back into it -- whatever
+     * let it out.
+     */
+    private fun guardLock() {
+        if (Kiosk.store.window.isStale(SystemClock.elapsedRealtime(), Kiosk.boot)) {
+            Log.w(TAG, "a door outlived its window: relocking")
+            Doors.relock(this)
+        } else if (!Kiosk.unlocked && !inLockTask() && Policies.isOwner(this)) {
+            Log.w(TAG, "out of the lock task with no door open: relocking")
+            Doors.relock(this)
+        }
+    }
+
+    companion object {
+        private const val TAG = "PrometheyaKiosk"
+        const val BRIDGE_NAME = "PrometheyaKiosk"
+        const val STATION_PATH = "/station"
+        private val RETRY_MS = longArrayOf(5_000, 15_000, 60_000)
+        private const val SILENT_PAGE_MS = 5 * 60_000L
+        private const val WATCHDOG_MS = 30_000L
+    }
+}

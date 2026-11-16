@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Everything a person on the tablet reads: Ukrainian, never Russian. -->
+<resources>
+    <string name="app_name">Прометея: стіл</string>
+    <string name="offline_title">Немає зв\'язку із сервером</string>
+    <string name="offline_retry_at">Пробую ще раз о %1$s</string>
+    <string name="offline_retrying">Пробую зараз…</string>
+    <string name="offline_version">Прометея: стіл %1$s</string>
+    <string name="pin_title">Службовий PIN</string>
+    <string name="pin_hint">PIN</string>
+    <string name="pin_open">Відкрити Wi-Fi на 10 хвилин</string>
+    <string name="pin_cancel">Скасувати</string>
+    <string name="pin_wrong">Невірний PIN. Залишилось спроб: %1$d</string>
+    <string name="pin_locked">Забагато невірних спроб. Наступна — о %1$s</string>
+    <string name="pin_none">Службовий PIN ще не задано на сайті — двері закриті.</string>
+    <string name="notify_channel">Сторінка столу</string>
+    <string name="notify_text">Сторінка столу працює</string>
+</resources>

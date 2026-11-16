@@ -35,12 +35,18 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ROOTS = [ROOT / "Backend", ROOT / "Frontend" / "src", ROOT / "Frontend" / "e2e", ROOT / "scripts"]
+ROOTS = [
+    ROOT / "Backend", ROOT / "Frontend" / "src", ROOT / "Frontend" / "e2e", ROOT / "scripts",
+    # The tablet's own shell («Т-14a»): Kotlin and its Gradle scripts take the
+    # C-style scanner (`//`, `/* */`, KDoc); the manifest and resources take the
+    # XML one. String literals there are the UI, Ukrainian, and never examined.
+    ROOT / "kiosk-android",
+]
 SKIP_DIRS = {
     "venv", "venv_linux", "venv_windows", "env", "ENV", ".venv",
-    "node_modules", "__pycache__", ".pytest_cache", ".git", "dist", "build",
+    "node_modules", "__pycache__", ".pytest_cache", ".git", "dist", "build", ".gradle",
 }
-EXTS = {".py", ".ts", ".tsx"}
+EXTS = {".py", ".ts", ".tsx", ".kt", ".kts", ".xml"}
 
 # The infrastructure files, checked individually rather than by walking a tree.
 #
@@ -97,10 +103,15 @@ INFRA_FILES = [
     "scripts/standby/rehearse.sh",
     "scripts/standby/failover.sh",
     "scripts/standby/standby.conf.example",
+    # The tablet shell's CI job and its build settings («Т-14a»).
+    ".github/workflows/kiosk-android.yml",
+    "kiosk-android/.gitignore",
+    "kiosk-android/.gitattributes",
+    "kiosk-android/gradle.properties",
 ]
 # Which scanner each one needs: `#` comments for shell/YAML/Dockerfile/ini, and
 # the C-style ones for the tsconfigs, which are JSON-with-comments.
-HASH_SYNTAX = {".sh", ".yml", ".yaml", ".ini", ".conf", ".example", ""}
+HASH_SYNTAX = {".sh", ".yml", ".yaml", ".ini", ".conf", ".example", ".properties", ""}
 
 CYRILLIC = re.compile(r"[Ѐ-ӿ]")
 # Quoted spans are exempt -- that is how a comment names a Ukrainian UI string.
@@ -216,6 +227,42 @@ def scan_ts(lines):
             j += 1
 
 
+def scan_xml(lines):
+    """`<!-- ... -->` comments, single- or multi-line.
+
+    Element text is never examined: in res/values it is what the tablet shows,
+    and Ukrainian. The caller cuts each span at its `-->`, so text after a
+    comment on the same line stays unread.
+    """
+    in_comment = False
+    for i, line in enumerate(lines):
+        if in_comment:
+            yield i, len(line) - len(line.lstrip())
+            if "-->" in line:
+                in_comment = False
+            continue
+        j = line.find("<!--")
+        if j >= 0:
+            yield i, j
+            if "-->" not in line[j + 4:]:
+                in_comment = True
+
+
+def scanner_for(suffix):
+    if suffix == ".py":
+        return scan_python
+    if suffix == ".xml":
+        return scan_xml
+    return scan_ts
+
+
+def comment_body(line, col, suffix):
+    body = line[col:]
+    if suffix == ".xml":
+        body = body.replace("<!--", "", 1).split("-->", 1)[0]
+    return body
+
+
 def offenders():
     found = []
     for root in ROOTS:
@@ -226,9 +273,8 @@ def offenders():
                 continue
 
             lines = path.read_text(encoding="utf-8").splitlines()
-            spans = scan_python(lines) if path.suffix == ".py" else scan_ts(lines)
-            for idx, col in spans:
-                body = lines[idx][col:]
+            for idx, col in scanner_for(path.suffix)(lines):
+                body = comment_body(lines[idx], col, path.suffix)
                 if CYRILLIC.search(prose(body)):
                     rel = path.relative_to(ROOT).as_posix()
                     found.append(("comment", rel, idx + 1, body.strip()))
