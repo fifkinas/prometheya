@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError } from '@/api/client';
+import { ApiError, NetworkError } from '@/api/client';
 import { peopleApi, type PersonProfileData } from '@/api/people.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
@@ -31,6 +31,10 @@ vi.mock('@/MobileAuth/components/MyBadge', () => ({
     ),
 }));
 
+/** The server's one refusal for every cause (`person_profile.NOT_ON_ROSTER`). */
+const REFUSAL =
+    'Цієї людини немає у вашому списку явки, тому її картка вам недоступна. Її бачить той, хто веде її зміну, і керівник зміни.';
+
 /** A foreman's view of a welder: the day and the journal, no money. */
 const foremanView: PersonProfileData = {
     person: {
@@ -45,6 +49,7 @@ const foremanView: PersonProfileData = {
     },
     badge: { available: false },
     page: false,
+    off_roster: null,
     today: {
         date: '2026-11-08',
         task: 'welding',
@@ -162,6 +167,44 @@ describe('PersonProfile draws what arrived and nothing else', () => {
     });
 });
 
+describe('An off-the-floor card names why, in one line under the name («Р-27k»)', () => {
+    it.each([
+        [
+            { reason: 'archived', since: '2026-11-12', archive_reason: 'dismissed' },
+            'В архіві з 12.11.2026',
+        ],
+        [{ reason: 'hidden', since: null, archive_reason: null }, 'Прихована у списках'],
+        [
+            { reason: 'not_started', since: '2026-11-20', archive_reason: null },
+            'Перший день — 20.11.2026',
+        ],
+        [{ reason: 'partner', since: null, archive_reason: null }, 'Партнер, не у штаті'],
+        // «К-N16b»: never «архів» about a failed trainee.
+        [
+            { reason: 'archived', since: '2026-11-12', archive_reason: 'internship_failed' },
+            'Не пройшов стажування, 12.11.2026',
+        ],
+    ] as const)('%o reads «%s» and draws no day', (off_roster, line) => {
+        render(
+            providers(
+                <PersonProfile
+                    data={{ ...foremanView, today: null, off_roster: { ...off_roster } }}
+                    mode="drawer"
+                />,
+            ),
+        );
+
+        expect(screen.getByText(line)).toBeInTheDocument();
+        expect(screen.queryByRole('region', { name: 'Сьогодні' })).not.toBeInTheDocument();
+    });
+
+    it('draws no status line for a person on the roster', () => {
+        const { container } = render(providers(<PersonProfile data={foremanView} mode="drawer" />));
+
+        expect(container.querySelector('[data-off-roster]')).toBeNull();
+    });
+});
+
 describe('PersonProfileDrawer lives in the address', () => {
     it('opens on a tap as `?person=` and closes on Escape, keeping the screen', async () => {
         const user = userEvent.setup();
@@ -210,17 +253,75 @@ describe('PersonProfileDrawer lives in the address', () => {
         );
     });
 
-    it('says the refusal in the server’s own words and offers to ask again', async () => {
-        vi.mocked(peopleApi.profile).mockRejectedValue(
-            new ApiError(403, { detail: 'Ця людина не у вашому списку' }),
-        );
+    it('says a refusal in the server’s own words and offers no retry that cannot work', async () => {
+        vi.mocked(peopleApi.profile).mockRejectedValue(new ApiError(403, { detail: REFUSAL }));
+        renderApp('/foreman-dashboard?person=17');
+
+        const card = await screen.findByRole('dialog', { name: 'Картка людини' });
+        expect(await within(card).findByRole('alert')).toHaveTextContent(REFUSAL);
+        expect(within(card).queryByRole('button', { name: 'Спробувати ще раз' })).toBeNull();
+        // The way out: the header's and the footer's «Закрити».
+        expect(within(card).getAllByRole('button', { name: /Закрити/ }).length).toBeGreaterThan(0);
+    });
+
+    it('offers to ask again on a 5xx and says it in Ukrainian, not «API Error: 502»', async () => {
+        vi.mocked(peopleApi.profile).mockRejectedValue(new ApiError(502, null));
         renderApp('/foreman-dashboard?person=17');
 
         const card = await screen.findByRole('dialog', { name: 'Картка людини' });
         expect(await within(card).findByRole('alert')).toHaveTextContent(
-            'Ця людина не у вашому списку',
+            'Сервер тимчасово не відповідає. Спробуйте ще раз.',
         );
         expect(within(card).getByRole('button', { name: 'Спробувати ще раз' })).toBeInTheDocument();
+    });
+
+    it('offers to ask again when the server was not reached', async () => {
+        const user = userEvent.setup();
+        vi.mocked(peopleApi.profile)
+            .mockRejectedValueOnce(new NetworkError('Помилка з’єднання з сервером.'))
+            .mockResolvedValue(foremanView);
+        renderApp('/foreman-dashboard?person=17');
+
+        const card = await screen.findByRole('dialog', { name: 'Картка людини' });
+        expect(await within(card).findByRole('alert')).toHaveTextContent(
+            'Помилка з’єднання з сервером.',
+        );
+        await user.click(within(card).getByRole('button', { name: 'Спробувати ще раз' }));
+
+        expect(
+            await screen.findByRole('dialog', { name: 'Картка людини: Тарас Мельничук' }),
+        ).toBeInTheDocument();
+    });
+
+    it('does not offer the page of an archived person, whose page has no tabs', async () => {
+        vi.mocked(peopleApi.profile).mockResolvedValue({
+            ...foremanView,
+            page: true,
+            today: null,
+            off_roster: { reason: 'archived', since: '2026-11-12', archive_reason: 'dismissed' },
+        });
+        renderApp('/control-panel?person=17');
+
+        const card = await screen.findByRole('dialog', {
+            name: 'Картка людини: Тарас Мельничук',
+        });
+        expect(within(card).getByText('В архіві з 12.11.2026')).toBeInTheDocument();
+        expect(within(card).queryByRole('link', { name: /Відкрити сторінку/ })).toBeNull();
+    });
+
+    it('still offers the page of a hidden person, whom the floor read carries', async () => {
+        vi.mocked(peopleApi.profile).mockResolvedValue({
+            ...foremanView,
+            page: true,
+            today: null,
+            off_roster: { reason: 'hidden', since: null, archive_reason: null },
+        });
+        renderApp('/control-panel?person=17');
+
+        const card = await screen.findByRole('dialog', {
+            name: 'Картка людини: Тарас Мельничук',
+        });
+        expect(within(card).getByRole('link', { name: /Відкрити сторінку/ })).toBeInTheDocument();
     });
 
     it('opens nothing for a mangled link', () => {

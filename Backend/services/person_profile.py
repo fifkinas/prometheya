@@ -5,17 +5,31 @@ back filled. A key the viewer may not read is `None`, never an empty list or a
 zero: the screen draws a section only when its key is there, so «no right» and
 «nothing to show» cannot look alike.
 
-**Who may open whose card — the roster rule, and nothing else.** A person may
-always open their own. Anybody else's card opens when that person is on the
-viewer's roster: `foreman_service.get_allowed_workers`, the same list «Явка»
-draws and every attendance write is checked against, so the card can never
-show somebody the viewer could not mark. The roster is the foreman panel's —
-`GET /foreman/workers` is behind SUBMIT_REPORTS — and a viewer without that
-right has no roster at all, so for him every other card is refused: without
-the gate a plain worker's «roster» would read as the whole visible plant
-(`reach_of` answers «no_trade», which only narrows nothing). The director's
-roster is everyone on the floor, as it is on «Явка». A refusal says
-«Ця людина не у вашому списку».
+**Who may open whose card — the roster, then the lists the viewer already
+reads («Р-27k»).** A person may always open their own. Anybody else's card
+asks for SUBMIT_REPORTS first: the drawer is the foreman panel's, and a viewer
+without that right has no roster at all, so for him every other card is
+refused — without the gate a plain worker's «roster» would read as the whole
+visible plant (`reach_of` answers «no_trade», which only narrows nothing).
+Behind the gate there are two doors:
+
+* **the roster** — the person is on `foreman_service.get_allowed_workers`,
+  the list «Явка» draws and every attendance write is checked against. The
+  director's roster is everyone on the floor, as it is on «Явка»;
+* **off the floor** — the person is on nobody's roster today for a reason
+  `on_the_floor_today()` names, and the viewer already sees people of that
+  kind in a list: archived needs ARCHIVE_WORKERS (the «Архів» chip); hidden
+  needs VIEW_ALL_LOGS at SUPERVISOR_RANK or above (the rank the leaderboard
+  opens the stealth papers at); a first day ahead and an outside partner need
+  VIEW_ALL_LOGS («Люди» reads them on «Штат»). A person off the floor for two
+  reasons needs both rights. A future hire waits in the archive without an
+  `archive_reason` (`not_yet_started`): that is «not started», not «archived».
+
+A person who is on the floor but outside a senior's trade has no reason and
+is refused, as before. Every refusal — no right, no reason, no such id — is
+one status and one sentence, `NOT_ON_ROSTER`, so a refusal never tells
+anybody that a hidden person exists. An off-the-floor card carries
+`off_roster` (the reason the screen names, and since when) and no `today`.
 
 What else is decided here, key by key:
 
@@ -33,7 +47,12 @@ What else is decided here, key by key:
   offers it; nobody's else, because nothing in the product shows another
   person's code (the printed badge's code exists only on the sticker).
 * `today` — the day under the roster's name, read by `forecast.day_rows`, the
-  function behind `GET /foreman/shift/current/day`.
+  function behind `GET /foreman/shift/current/day`; `None` on an off-the-floor
+  card, whose day nobody leads (the table too: it comes from the same read).
+* `off_roster` — `None` on one's own card and on the roster's; on the third
+  door, the reason the card's status line names, the date it starts from and,
+  beside «archived», the stored `archive_reason`. Such a card names no
+  foreman either: nobody leads the day it does not read.
 
 Money leaves as a float of hryvnias, the way «Щ» and `/auth/profile/pay` send
 it: never a Decimal on the wire (invariant 5).
@@ -43,16 +62,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import and_, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import Permission
+from core.role_registry import SUPERVISOR_RANK, role_rank
 from core.schemas import post_label
 from core.security import permissions_for
-from core.timeutils import KYIV_TZ, to_kyiv
+from core.timeutils import KYIV_TZ, to_kyiv, today_kyiv
 from database.models import Attendance, Shift, Worker
 from services import (
     forecast,
@@ -62,9 +82,23 @@ from services import (
     phone_badges,
     worker_journal,
 )
+from services.employment_dates import not_yet_started, on_the_staff
 from services.photo_service import photo_versions
 
-NOT_ON_ROSTER = "Ця людина не у вашому списку"
+# One sentence for every refusal, whatever its cause («Р-27k»): a different one
+# for «hidden» would tell a senior that the person exists.
+NOT_ON_ROSTER = (
+    "Цієї людини немає у вашому списку явки, тому її картка вам недоступна. "
+    "Її бачить той, хто веде її зміну, і керівник зміни."
+)
+
+OffRosterReason = Literal["archived", "hidden", "not_started", "partner"]
+
+# The largest id `workers.id` (a Postgres integer) can hold.
+MAX_WORKER_ID = 2**31 - 1
+
+# The order the status line picks the reason it names in.
+REASON_ORDER: tuple[OffRosterReason, ...] = ("archived", "hidden", "not_started", "partner")
 
 # How many journal lines the card carries; the rest are on the dossier's tab.
 JOURNAL_LINES = 3
@@ -79,15 +113,94 @@ TASK_WORDS: dict[str, str] = {
 }
 
 
-async def subject_for(db: AsyncSession, viewer: Worker, worker_id: int | None) -> Worker:
-    """The person whose card this is, or a 403 when the roster rule refuses it."""
+def _reason_rights(viewer: Worker, held: list[Permission]) -> dict[OffRosterReason, bool]:
+    """Which off-the-floor reasons this viewer already sees people for in a list."""
+    sees_all = Permission.VIEW_ALL_LOGS in held
+    return {
+        "archived": Permission.ARCHIVE_WORKERS in held,
+        # The leaderboard's own rank test for the stealth papers
+        # (`api/routers/admin.py`, `full_authority`), not a second rule.
+        "hidden": sees_all and role_rank(viewer.system_role) >= SUPERVISOR_RANK,
+        "not_started": sees_all,
+        "partner": sees_all,
+    }
+
+
+async def _off_the_floor(
+    db: AsyncSession, worker_id: int
+) -> tuple[Worker, list[OffRosterReason]] | None:
+    """The person and why `on_the_floor_today()` leaves them out, or None for no such id.
+
+    Each reason is the negation of one of that function's conditions, read
+    off the same columns in SQL, so the two cannot drift apart: `is_hidden`
+    true (NULL is not hidden, invariant 4), archived for good (a future hire
+    waiting in the archive is «not started» instead), a first day after today,
+    a bundle that is not staff.
+    """
+    row = (
+        await db.execute(
+            select(
+                Worker,
+                Worker.is_hidden.is_(True).label("hidden"),
+                and_(Worker.archived_at.isnot(None), not_(not_yet_started())).label("archived"),
+                and_(Worker.starts_on.isnot(None), Worker.starts_on > today_kyiv()).label(
+                    "not_started"
+                ),
+                not_(on_the_staff()).label("partner"),
+            ).where(Worker.id == worker_id)
+        )
+    ).first()
+    if row is None:
+        return None
+    reasons = [reason for reason in REASON_ORDER if getattr(row, reason)]
+    return row[0], reasons
+
+
+def _off_roster(person: Worker, reasons: list[OffRosterReason]) -> dict[str, Any]:
+    """`{"reason", "since", "archive_reason"}` for the status line.
+
+    The reason is the first by `REASON_ORDER`. `archive_reason` is the stored
+    code, carried only beside «archived»: a failed trainee is archived and
+    opens on the same right, but «К-N16b» never writes «архів» about him, so
+    the screen needs the code to say «Не пройшов стажування» instead.
+    """
+    reason = reasons[0]
+    since = None
+    archive_reason = None
+    if reason == "archived" and person.archived_at is not None:
+        since = to_kyiv(person.archived_at).date().isoformat()
+        archive_reason = person.archive_reason
+    elif reason == "not_started" and person.starts_on is not None:
+        since = person.starts_on.isoformat()
+    return {"reason": reason, "since": since, "archive_reason": archive_reason}
+
+
+async def subject_for(
+    db: AsyncSession, viewer: Worker, worker_id: int | None
+) -> tuple[Worker, dict[str, Any] | None]:
+    """The person whose card this is and its `off_roster`, or a 403 when no door opens.
+
+    Every refusal below is the same status and the same sentence, and a
+    viewer past the gate always runs both reads, so neither the body nor the
+    number of queries tells a missing id from a hidden person.
+    """
     if worker_id is None or worker_id == viewer.id:
-        return viewer
-    if Permission.SUBMIT_REPORTS not in permissions_for(viewer):
+        return viewer, None
+    held = permissions_for(viewer)
+    # An id no `workers.id` (int4) can hold is refused before any read: bound
+    # into SQL it would overflow into a 500, which is a different answer
+    # from the one a missing id gets.
+    if Permission.SUBMIT_REPORTS not in held or not 1 <= worker_id <= MAX_WORKER_ID:
         raise HTTPException(status_code=403, detail=NOT_ON_ROSTER)
     for person in await foreman_service.get_allowed_workers(db, viewer):
         if person.id == worker_id:
-            return person
+            return person, None
+    found = await _off_the_floor(db, worker_id)
+    if found is not None:
+        person, reasons = found
+        rights = _reason_rights(viewer, held)
+        if reasons and all(rights[reason] for reason in reasons):
+            return person, _off_roster(person, reasons)
     raise HTTPException(status_code=403, detail=NOT_ON_ROSTER)
 
 
@@ -199,13 +312,18 @@ async def person_profile(
     viewing_as: bool = False,
 ) -> dict[str, Any]:
     """`GET /people/{id}/profile` and `/people/me/profile`: one card, keys by right."""
-    subject = await subject_for(db, viewer, worker_id)
+    subject, off_roster = await subject_for(db, viewer, worker_id)
     is_self = subject.id == viewer.id
     held = permissions_for(viewer)
 
-    rows = await forecast.day_rows(db, [subject.id], now)
-    row, norm_day = rows[0]
-    table = row.get("table")
+    # Nobody leads an off-the-floor person's day, so it is not read at all.
+    day: dict | None = None
+    table = None
+    if off_roster is None:
+        rows = await forecast.day_rows(db, [subject.id], now)
+        row, norm_day = rows[0]
+        table = row.get("table")
+        day = _today(row, norm_day, now)
     versions = await photo_versions(db, [subject.id])
 
     rates = None
@@ -244,14 +362,15 @@ async def person_profile(
                 if table
                 else None
             ),
-            "foreman": await _foreman_today(db, subject, now),
+            "foreman": None if off_roster else await _foreman_today(db, subject, now),
             "is_self": is_self,
         },
         "badge": {
             "available": is_self and not viewing_as and phone_badges.offered_to(subject),
         },
         "page": Permission.ACCESS_CONTROL_PANEL in held,
-        "today": _today(row, norm_day, now),
+        "off_roster": off_roster,
+        "today": day,
         "rates": rates,
         "month": month,
         "journal": await _journal(db, subject, held, is_self),

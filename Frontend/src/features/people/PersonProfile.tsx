@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { QrCode } from 'lucide-react';
 
+import { ApiError, isRetriable } from '@/api/client';
 import type { PersonProfileData } from '@/api/people.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar, Badge, Button } from '@/components/ui';
 import { MyBadge } from '@/MobileAuth/components/MyBadge';
+import { describeSessionFailure } from '@/features/auth/sessionFailure';
 import { shiftsWord, shortDay } from '@/MobileAuth/components/cabinetWords';
 import { kyivClock, kyivISODate } from '@/features/control-panel/sections/production/kyivClock';
 import { monthLabel } from '@/features/control-panel/sections/payments/payments.utils';
@@ -46,6 +48,79 @@ function monthLine(month: string, shifts: number): string {
 /** «Зварка 1_0 з 07:52» — the table the person holds and since when. */
 function tableLine(table: PersonProfileData['person']['table']): string | null {
     return table ? `${table.label} з ${kyivClock(table.since)}` : null;
+}
+
+/** «12.11.2026» from the server's `YYYY-MM-DD`. */
+function dayMonthYear(iso: string): string {
+    const [year, month, date] = iso.split('-');
+    return `${date}.${month}.${year}`;
+}
+
+/**
+ * The one line an off-the-floor card carries under the name («Р-27k»): why
+ * the person is on nobody's roster today, in place of the day block the
+ * server does not send for them.
+ */
+function offRosterLine(off: NonNullable<PersonProfileData['off_roster']>): string {
+    switch (off.reason) {
+        case 'archived':
+            // «К-N16b»: a failed trainee is a category of its own, and the
+            // word «архів» is never written about him.
+            if (off.archive_reason === 'internship_failed') {
+                return off.since
+                    ? `Не пройшов стажування, ${dayMonthYear(off.since)}`
+                    : 'Не пройшов стажування';
+            }
+            return off.since ? `В архіві з ${dayMonthYear(off.since)}` : 'В архіві';
+        case 'hidden':
+            return 'Прихована у списках';
+        case 'not_started':
+            return off.since ? `Перший день — ${dayMonthYear(off.since)}` : 'Перший день попереду';
+        case 'partner':
+            return 'Партнер, не у штаті';
+    }
+}
+
+interface ProfileLoadErrorProps {
+    error: Error;
+    onRetry: () => void;
+    retrying: boolean;
+    /** The phone's «Профіль» draws it a step smaller. */
+    compact?: boolean;
+}
+
+/**
+ * Why the card did not come, and a way out only where one exists («Р-27k»).
+ *
+ * A 4xx is the server's decision — a refusal says its cause in its own
+ * sentence, and asking again would get the same sentence, so there is no
+ * button for it (the frame's «Закрити» stays). A network failure or a 5xx
+ * (nginx during a deploy swap, the application falling) is the server not
+ * deciding, and «Спробувати ще раз» is the repair — `isRetriable`, the same
+ * line invariant 29 draws for writes. A 5xx is said in the session screen's
+ * words rather than as «API Error: 502».
+ */
+export function ProfileLoadError({ error, onRetry, retrying, compact }: ProfileLoadErrorProps) {
+    const answered = !isRetriable(error);
+    const message =
+        error instanceof ApiError && error.status >= 500
+            ? describeSessionFailure(error)
+            : error.message;
+    return (
+        <div className={`flex flex-col items-start ${compact ? 'gap-2' : 'gap-3'}`}>
+            <p
+                role="alert"
+                className={`m-0 font-semibold text-danger ${compact ? 'text-sm' : 'text-[15px]'}`}
+            >
+                {message}
+            </p>
+            {!answered && (
+                <Button variant="secondary" size="sm" onClick={onRetry} isLoading={retrying}>
+                    Спробувати ще раз
+                </Button>
+            )}
+        </div>
+    );
 }
 
 /** A section of the card: a small caps heading with a note on its right, then its lines. */
@@ -92,6 +167,10 @@ function Pair({ name, value }: { name: string; value: string }) {
  * Nothing here is computed but the wording: the day is the roster's read, the
  * rates are «Щ»'s, the month is the phone's «Оплата» card's.
  *
+ * A person off the floor today — archived, hidden, a first day ahead, an
+ * outside partner — arrives with `off_roster` and no `today` («Р-27k»): one
+ * line under the name says which, and there is no day block to draw.
+ *
  * The badge is offered only where the server says a code may be shown — your
  * own phone badge, opened full-screen as on «Сьогодні». Nothing in the product
  * shows another person's code, so another person's card has no such button.
@@ -131,6 +210,14 @@ export function PersonProfile({ data, mode }: PersonProfileProps) {
                     >
                         {person.full_name}
                     </h2>
+                    {data.off_roster && (
+                        <p
+                            data-off-roster
+                            className="m-0 mt-1 text-[14.5px] leading-snug font-semibold text-ink-muted tabular-nums"
+                        >
+                            {offRosterLine(data.off_roster)}
+                        </p>
+                    )}
                     {!self && person.posts.length > 0 && (
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                             {person.posts.map((name) => (
