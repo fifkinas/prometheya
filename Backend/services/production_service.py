@@ -108,6 +108,7 @@ from services import (
     day_plan,
     exported_day,
     norms_service,
+    order_made,
     premium,
     presence,
     production_reads,
@@ -422,6 +423,21 @@ ORDERS_ONLY = (
     "Друк лише за замовленням: виберіть замовлення на вкладці «За замовленням» "
     "на екрані стола складання"
 )
+# «У-8» (the owner's note on card «В-116», 16.11.2026: once enough is printed,
+# say the order is closed and whom to ask — the shift lead or the senior):
+# the print by an order stops at the order's quantity. `code` is what the
+# station branches on — a full order closes its card, an over-large run is
+# only said on it.
+ORDER_ITEM_FULL = (
+    "Замовлення № {n} закрито для друку: «{name}» надруковано повністю — {q} з {q}. "
+    "Потрібно більше — зверніться до керівника зміни або старшого."
+)
+ORDER_ITEM_FULL_CODE = "order_item_full"
+RUN_OVER_ORDER = (
+    "Замовленню № {n} потрібно ще {r} шт. «{name}» — більше за ним не друкуємо. "
+    "Надрукуйте {r} або зверніться до керівника зміни чи старшого."
+)
+RUN_OVER_ORDER_CODE = "run_over_order"
 NO_SUCH_RUN = "Такого запуску друку немає."
 RUN_ALREADY_WHOLE = "Цей запуск уже завершено — ненадрукованих етикеток немає."
 NOTHING_PRINTED = "Жодної етикетки не надруковано. {cause} Номери не створено — спробуйте ще раз."
@@ -1846,11 +1862,20 @@ async def create_units(
 
     `order_id` is the pick by order («У-4», 02.10.2026): the run's units carry
     it, and an order's progress is read from them and from nothing else. A
-    shipped or cancelled order is refused; a run over what the order still
-    needs is not — the spares go to the defect shelf, and the station says so
-    before the press. While `assembly_pick_mode` is `order` a run without one
-    is refused, on the phone's path too: «лише за замовленням» is the plant's
-    rule, not the wall's.
+    shipped or cancelled order is refused, and since «У-8» (16.11.2026) so is
+    a run over what the order still needs of the article: nothing left is
+    `ORDER_ITEM_FULL`, more than is left is `RUN_OVER_ORDER`, each with the
+    number and whom to ask. «Made» is `order_made.made_of`, the definition the
+    order page reads, so a pack written off leaves it and opens the order for
+    its replacement by itself. The order's item row is taken `FOR UPDATE`
+    before the count and held to the commit: two tables printing the same
+    last labels wait for each other, one prints and the other is answered
+    with the number. The answer carries `order_left` — what that order and
+    article still need after this run — so the station need not wait for its
+    poll. While `assembly_pick_mode` is `order` a run without one is refused,
+    on the phone's path too: «лише за замовленням» is the plant's rule, not
+    the wall's. A run by article, a reprint and «Надрукувати решту» mint
+    nothing against an order and are not capped.
     """
     if not 1 <= quantity <= MAX_UNITS_PER_RUN:
         raise ValidationError(QUANTITY_RANGE)
@@ -1859,6 +1884,7 @@ async def create_units(
         raise ConflictError(MINT_ONLY_AT_ASSEMBLY.format(label=workplace.label_uk))
 
     order: ProductionOrder | None = None
+    order_left: int | None = None
     if order_id is not None:
         order = await db.get(ProductionOrder, order_id)
         if order is None:
@@ -1867,17 +1893,33 @@ async def create_units(
             raise ConflictError(ORDER_NOT_PLACED.format(n=order.id))
         if battery_id is None:
             raise ValidationError(NO_CURRENT_BATTERY)
-        in_order = (
+        # «У-8»: the lock comes before the count, so a second table printing
+        # the same order's last labels counts after this run has committed.
+        ordered = (
             await db.execute(
-                select(ProductionOrderItem.id).where(
+                select(ProductionOrderItem.quantity)
+                .where(
                     ProductionOrderItem.order_id == order.id,
                     ProductionOrderItem.battery_id == battery_id,
                 )
+                .with_for_update()
             )
         ).scalar_one_or_none()
-        if in_order is None:
-            name = await db.scalar(select(BatteryConfig.name).where(BatteryConfig.id == battery_id))
+        name = await db.scalar(select(BatteryConfig.name).where(BatteryConfig.id == battery_id))
+        if ordered is None:
             raise ConflictError(ITEM_NOT_IN_ORDER.format(n=order.id, name=name or battery_id))
+        left = max(0, ordered - await order_made.made_of(db, order.id, battery_id))
+        if left == 0:
+            raise ConflictError(
+                ORDER_ITEM_FULL.format(n=order.id, name=name, q=ordered),
+                code=ORDER_ITEM_FULL_CODE,
+            )
+        if quantity > left:
+            raise ConflictError(
+                RUN_OVER_ORDER.format(n=order.id, r=left, name=name),
+                code=RUN_OVER_ORDER_CODE,
+            )
+        order_left = left - quantity
     elif (await ensure_settings(db)).assembly_pick_mode == "order":
         raise ConflictError(ORDERS_ONLY)
 
@@ -1966,6 +2008,9 @@ async def create_units(
         "units": [{"serial": serial} for serial in serials],
         "battery": snapshot,
         "order_id": order_id,
+        # «У-8»: what the order still needs of this article after the run;
+        # None for a run by article.
+        "order_left": order_left,
         "run_id": run_id,
         "printer_label": run.printer_label,
         "printed": run.printed,

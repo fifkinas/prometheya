@@ -11,7 +11,7 @@ A correction is never a silent overwrite: each one is a numbered row in
 because the owner's ask was exactly that -- «исправили такое число на такое».
 Revision 0 is the order as placed.
 
-What is made is read, never stored (`order_reads.live_units`), so the two
+What is made is read, never stored (`order_made.live_units`), so the two
 refusals that depend on it -- a quantity below what is made, a placer
 cancelling an order already in work -- read the scan log at the moment of the
 write, under the order's row lock.
@@ -48,16 +48,15 @@ from database.models import (
 )
 from services import order_stock, production_service
 from services.notification_prefs import filter_chats
+from services.order_made import live_units, stage_counts
 from services.order_reads import (
     article,
     change_line,
     day_words,
     grouped,
-    live_units,
     scan_first,
     ship_sentence,
     shipped_counts,
-    stage_counts,
 )
 from services.role_service import workers_with_permission
 

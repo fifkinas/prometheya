@@ -4,10 +4,9 @@ Nothing here writes. How much of an order is made is never a stored counter:
 it is read from `battery_units.order_id`, the one place the floor writes to,
 so the number the partner in Dnipro reads is the scan log and nothing else.
 
-«Made» has one definition, `LIVE_EXCLUDED` below, and three readers share it:
-the order page, the refusal to cut a quantity below what is made, and the
-station picker's «залишилось» («У-4»). A spare label printed over the order
-is made too -- a run needs spares, and the pack exists.
+«Made» has one definition, `order_made.LIVE_EXCLUDED`, shared by the order
+page, the refusal to cut a quantity below what is made, the station picker's
+«залишилось» («У-4») and the mint's refusal to print over an order («У-8»).
 """
 
 import json
@@ -50,53 +49,16 @@ from services import (
     production_service,
     productivity,
 )
+from services.order_made import LIVE_EXCLUDED, live, stage_counts
 from services.production_reads import masked_people
 
 logger = logging.getLogger(f"prometheya.{__name__}")
-
-# Stages a pack is not «made» in: a discarded label never became a pack, a
-# scrapped one is gone, and one at «Брак» is waiting to be reworked or thrown
-# out -- counting it would let a quantity be cut below what will ship.
-LIVE_EXCLUDED = frozenset({"discarded", "scrapped", "defect"})
 
 STATUSES = ("placed", "shipped", "cancelled")
 
 # The list is bounded (invariant 20): an order a working day for a year is
 # well under it, and the shipped tab is newest first.
 LIST_LIMIT = 200
-
-
-def live(counts: dict[str, int]) -> int:
-    """Packs of one article on one order that exist and are not spoiled."""
-    return sum(n for stage, n in counts.items() if stage not in LIVE_EXCLUDED)
-
-
-async def stage_counts(
-    db: AsyncSession, order_ids: list[int]
-) -> dict[int, dict[int, dict[str, int]]]:
-    """order id → battery id → stage → packs, in one query for any number of orders."""
-    out: dict[int, dict[int, dict[str, int]]] = defaultdict(lambda: defaultdict(dict))
-    if not order_ids:
-        return out
-    rows = await db.execute(
-        select(
-            BatteryUnit.order_id,
-            BatteryUnit.battery_id,
-            BatteryUnit.current_stage,
-            func.count(),
-        )
-        .where(BatteryUnit.order_id.in_(order_ids))
-        .group_by(BatteryUnit.order_id, BatteryUnit.battery_id, BatteryUnit.current_stage)
-    )
-    for order_id, battery_id, stage, n in rows.all():
-        out[order_id][battery_id][stage] = int(n)
-    return out
-
-
-async def live_units(db: AsyncSession, order_id: int) -> dict[int, int]:
-    """battery id → packs made on this order (every stage but the spoiled ones)."""
-    counts = (await stage_counts(db, [order_id])).get(order_id, {})
-    return {battery_id: live(stages) for battery_id, stages in counts.items()}
 
 
 async def shipped_counts(db: AsyncSession, order_ids: list[int]) -> dict[int, dict[int, int]]:
@@ -553,8 +515,9 @@ async def station_orders(db: AsyncSession) -> dict[str, Any]:
 
     Every assembly table sees the same queue: an order belongs to the plant,
     not to a bench. `remaining` is the order's quantity less what is made
-    (`live`, the one definition), never below zero — a run over it is the
-    station's business to announce, not this read's. The stock answer is the
+    (`live`, the one definition), never below zero; since «У-8» the mint
+    refuses a run over it, and an item at 0 is drawn as printed, not offered.
+    The stock answer is the
     sentence only: the bench reads «не вистачає …» as a warning, never a
     block, and the material lines stay on the order page.
 
