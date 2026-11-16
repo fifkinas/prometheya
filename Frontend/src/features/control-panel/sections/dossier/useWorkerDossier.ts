@@ -29,6 +29,7 @@ import {
     draftFromRecord,
     type OverrideDraft,
 } from '@/features/control-panel/sections/dossier/attendance.utils';
+import { todayLocalISO } from '@/lib/date';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import {
     employmentAfterPost,
@@ -114,6 +115,8 @@ interface SavedForm {
     name: string | null;
     phone: string | null;
     email: string | null;
+    /** «Діє з» as the card holds it after this save («Ж-9b»). */
+    kindSince: string | null;
 }
 
 /**
@@ -139,7 +142,10 @@ function baselineAfterSave(
         specialization: e.specialization || '',
         starts_on: e.starts_on || null,
         ...(sinceKnown && { employed_since: e.employed_since || null }),
-        ...(employmentKnown && { employment_kind: e.employment_kind ?? null }),
+        ...(employmentKnown && {
+            employment_kind: e.employment_kind ?? null,
+            employment_kind_since: sent.kindSince,
+        }),
         is_hidden: e.is_hidden,
         is_hidden_from_status: Boolean(e.is_hidden_from_status),
         show_in_status_when_hidden: Boolean(e.show_in_status_when_hidden),
@@ -305,6 +311,28 @@ export function useWorkerDossier({
      */
     const employmentKnown = worker.employment_kind !== undefined;
     const nextEmployment = editData.employment_kind ?? null;
+
+    /**
+     * «Діє з» («Ж-9b», P-138 D6): the day the paper counts the kind from.
+     *
+     * `null` is untouched — a changed kind then counts from today, the
+     * server's default, and the field shows today. A date typed for an
+     * unchanged kind is a correction of the date alone; the server adds a row
+     * and a journal line and edits nothing. Never later than today (a hire
+     * entered ahead: their first day), and the server refuses a date before
+     * the previous change in its own words.
+     */
+    const [kindSinceInput, setKindSinceInput] = useState<string | null>(null);
+    const kindChanged = employmentKnown && nextEmployment !== (worker.employment_kind ?? null);
+    const storedKindSince = worker.employment_kind_since ?? null;
+    const kindSince = kindSinceInput ?? (kindChanged ? todayLocalISO() : (storedKindSince ?? ''));
+    const kindSinceMax =
+        worker.starts_on && worker.starts_on > todayLocalISO() ? worker.starts_on : todayLocalISO();
+    const kindSinceChanged =
+        employmentKnown &&
+        nextEmployment !== null &&
+        Boolean(kindSinceInput) &&
+        (kindChanged || kindSinceInput !== storedKindSince);
 
     // Whether «Оформлення» holds the trainee-post suggestion rather than an
     // answer somebody picked — see `employmentAfterPost` (owner, 11.09.2026).
@@ -642,6 +670,14 @@ export function useWorkerDossier({
                 name: nameChanged ? nextName : null,
                 phone: nextPhone,
                 email: nextEmail,
+                kindSince:
+                    nextEmployment === null
+                        ? null
+                        : kindSinceChanged
+                          ? kindSinceInput
+                          : kindChanged
+                            ? todayLocalISO()
+                            : storedKindSince,
             };
             const res = await adminApi.updateWorkerProfile(editData.id, {
                 unique_code: editData.unique_code,
@@ -688,6 +724,10 @@ export function useWorkerDossier({
                     nextEmployment !== (worker.employment_kind ?? null) && {
                         employment_kind: nextEmployment,
                     }),
+                // «Діє з» only when somebody typed it: untouched, the server
+                // counts a change from today (or a future hire's first day).
+                ...(kindSinceChanged &&
+                    kindSinceInput && { employment_kind_since: kindSinceInput }),
                 // The one pair here that must NOT be sent the way the rates
                 // are. An absent key means «не чіпати» and null means «стерти»
                 // — the server tells them apart by pydantic's model_fields_set
@@ -723,6 +763,7 @@ export function useWorkerDossier({
             // over a stored «Стажер», and once «Оновити» had moved the snapshot
             // the next save sent that withdrawal as null (review, 11.09.2026).
             setEmploymentSuggested(false);
+            setKindSinceInput(null);
             // A post change applies the new post's base on the server, with
             // the personal overlay wiped or kept as «Змінити посаду?» was
             // answered BEFORE the save (see handleSaveWorker). Here we only
@@ -865,6 +906,7 @@ export function useWorkerDossier({
         startChanged ||
         sinceChanged ||
         (employmentKnown && nextEmployment !== (worker.employment_kind ?? null)) ||
+        kindSinceChanged ||
         editData.is_hidden !== worker.is_hidden ||
         Boolean(editData.is_hidden_from_status) !== Boolean(worker.is_hidden_from_status) ||
         Boolean(editData.show_in_status_when_hidden) !==
@@ -1012,6 +1054,10 @@ export function useWorkerDossier({
         chooseEmployment,
         /** The trainee-post line for under «Оформлення», or null. */
         employmentHint,
+        /** «Діє з» («Ж-9b»): the shown date, its ceiling and its setter. */
+        kindSince,
+        kindSinceMax,
+        setKindSince: setKindSinceInput,
         /** «Фото», ready to spread into DossierPhoto. */
         photo: {
             name: worker.full_name,

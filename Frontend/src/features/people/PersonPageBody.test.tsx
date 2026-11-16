@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -2300,5 +2300,53 @@ describe('the person page save waits for a change', () => {
         );
         expect(saveButton()).toBeEnabled();
         expect(screen.getByLabelText('ID-код')).toHaveValue('042');
+    });
+});
+
+/**
+ * «Діє з» («Ж-9b», P-138 D6): the day the paper counts «Оформлення» from. A
+ * list by kind for a past day reads it, so a correction of the date alone is
+ * a save of its own; an untouched field sends nothing and a changed kind then
+ * counts from today on the server.
+ */
+describe('PersonPageBody «Діє з»', () => {
+    const filed = {
+        ...worker,
+        employment_kind: 'unofficial',
+        employment_kind_since: '2026-09-01',
+    } as StaffMember;
+
+    it('shows the date the kind counts from and sends a corrected one alone', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        const since = await screen.findByLabelText('Діє з');
+        expect(since).toHaveValue('2026-09-01');
+        fireEvent.change(since, { target: { value: '2026-08-20' } });
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).toMatchObject({ employment_kind_since: '2026-08-20' });
+        expect(payload).not.toHaveProperty('employment_kind');
+    });
+
+    it('sends no date for a save that did not touch it', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        await changeCode('042');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).not.toHaveProperty('employment_kind_since');
+    });
+
+    it('is not drawn where «Оформлення» never arrived', async () => {
+        renderDossier({ canEditContacts: true });
+
+        await screen.findByLabelText('ID-код');
+        expect(screen.queryByLabelText('Діє з')).not.toBeInTheDocument();
     });
 });

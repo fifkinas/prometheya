@@ -208,6 +208,7 @@ export default function PanelItemBody({
                     data={data}
                     live={ctx.dashboard.isLive}
                     canManageSystem={can('manage_system')}
+                    canExportSalary={can('export_salary')}
                     canViewActionLogs={can('view_action_logs')}
                     canManagePosts={can('manage_posts')}
                     canAssignRoles={can('assign_roles')}
