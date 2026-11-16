@@ -82,9 +82,7 @@ def _constraints(conn, table: str) -> set[str]:
     return {
         row[0]
         for row in conn.execute(
-            sa.text(
-                "SELECT conname FROM pg_constraint WHERE conrelid = to_regclass(:t)"
-            ),
+            sa.text("SELECT conname FROM pg_constraint WHERE conrelid = to_regclass(:t)"),
             {"t": f"public.{table}"},
         ).fetchall()
     }
@@ -103,8 +101,7 @@ def _workers_columns(conn) -> None:
         "ALTER TABLE workers ADD COLUMN IF NOT EXISTS home_password_hash VARCHAR(128)"
     )
     conn.exec_driver_sql(
-        "ALTER TABLE workers ADD COLUMN IF NOT EXISTS home_password_set_at "
-        "TIMESTAMP WITH TIME ZONE"
+        "ALTER TABLE workers ADD COLUMN IF NOT EXISTS home_password_set_at TIMESTAMP WITH TIME ZONE"
     )
     conn.exec_driver_sql(
         "ALTER TABLE workers ADD COLUMN IF NOT EXISTS home_password_chat_id VARCHAR"
@@ -215,9 +212,7 @@ def _sessions_table(conn) -> None:
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("revoked_reason", sa.String(length=120), nullable=True),
         sa.CheckConstraint("expires_at > created_at", name=CK_EXPIRES),
-        sa.CheckConstraint(
-            "revoked_at IS NULL OR revoked_reason IS NOT NULL", name=CK_REASON
-        ),
+        sa.CheckConstraint("revoked_at IS NULL OR revoked_reason IS NOT NULL", name=CK_REASON),
         sa.UniqueConstraint("jti", name=UQ_JTI),
     )
     op.create_index(IX_WORKER, SESSIONS, ["worker_id", "created_at"])
@@ -248,9 +243,7 @@ def _settings_table(conn) -> None:
         conn.exec_driver_sql(
             f"ALTER TABLE {SETTINGS} ALTER COLUMN home_login_enabled SET DEFAULT false"
         )
-        conn.exec_driver_sql(
-            f"ALTER TABLE {SETTINGS} ALTER COLUMN home_login_enabled SET NOT NULL"
-        )
+        conn.exec_driver_sql(f"ALTER TABLE {SETTINGS} ALTER COLUMN home_login_enabled SET NOT NULL")
         if CK_SINGLETON not in _constraints(conn, SETTINGS):
             op.create_check_constraint(CK_SINGLETON, SETTINGS, "id = 1")
     else:
