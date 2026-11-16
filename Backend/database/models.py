@@ -154,6 +154,20 @@ class Worker(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # «Вхід з дому» («СК-45», P-125 D2): a password of its own for the read-only
+    # door from home, never `password_hash` -- that column means «a management
+    # account with a password» to the promotion, the bot and both change routes.
+    # bcrypt through core/passwords.py. `home_password_chat_id` is the chat that
+    # was bound when the password was set: the door is open only while
+    # `tg_chat_id` still equals it (core/home_session.home_door_open), so any
+    # change of chat ends the password with no hook in the seven paths that
+    # empty a chat. All three or none (ck_workers_home_password_whole).
+    home_password_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    home_password_set_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    home_password_chat_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
     # NOT NULL with a server default. A NULL here reaches the permission lookup
     # as an empty list, so the account is silently locked out of everything and
     # the reason is invisible.
@@ -445,6 +459,13 @@ class Worker(Base):
         CheckConstraint(
             "(station_pin_hash IS NULL) = (station_pin_set_at IS NULL)",
             name="ck_workers_station_pin_pair",
+        ),
+        # The home password, its date and its chat travel together («СК-45»,
+        # the migration of that name). Message in CONSTRAINT_MESSAGES.
+        CheckConstraint(
+            "(home_password_hash IS NULL) = (home_password_set_at IS NULL) "
+            "AND (home_password_hash IS NULL) = (home_password_chat_id IS NULL)",
+            name="ck_workers_home_password_whole",
         ),
         # This used to be a CHECK naming the seven roles. Roles became data in
         # batch 10, so the closed set moved into `roles` and the guarantee is
@@ -3312,6 +3333,73 @@ class WorkerSession(Base):
             postgresql_where=sa_text("device_id IS NOT NULL"),
         ),
     )
+
+
+class HomeSession(Base):
+    """One device signed in through the read-only door from home («СК-45», P-125 D1).
+
+    A table of its own, never a flag on `worker_sessions`: the row has nowhere
+    to say «at a table» -- no `proved_at`, no `station_code`, no `device_id` --
+    so a home session cannot be mistaken for a floor one by any reader of that
+    table. It lives 90 days fixed from its birth (P-151 A1) and is never
+    renewed by use; at most three live per person, the oldest ends.
+    `core/home_session.py` writes and reads it.
+    """
+
+    __tablename__ = "home_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    worker_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", ondelete="CASCADE", name="fk_home_sessions_worker_id"),
+        nullable=False,
+    )
+    # The `sid` claim of the `home_code` cookie. Random, unique.
+    jti: Mapped[str] = mapped_column(String(32), nullable=False)
+    device_label: Mapped[str] = mapped_column(String(80), nullable=False)
+    user_agent: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("expires_at > created_at", name="ck_home_sessions_expires_after_birth"),
+        CheckConstraint(
+            "revoked_at IS NULL OR revoked_reason IS NOT NULL",
+            name="ck_home_sessions_revoked_reason",
+        ),
+        UniqueConstraint("jti", name="uq_home_sessions_jti"),
+        Index("ix_home_sessions_worker_id", "worker_id", "created_at"),
+    )
+
+
+class AuthSettings(Base):
+    """The plant's switches for the doors people sign in by, in one row («СК-45», P-125 D4).
+
+    `home_login_enabled` is «Вхід з дому для працівників» on «Система»: off
+    after the deploy, and the owner turns it on. Off closes the door at the
+    next request of every home session; the passwords stay, so switching back
+    on asks nobody to start over. A single row (`id = 1`), the `kiosk_settings`
+    pattern.
+    """
+
+    __tablename__ = "auth_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    home_login_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("false")
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_auth_settings_singleton"),)
 
 
 class WorkerDevice(Base):
