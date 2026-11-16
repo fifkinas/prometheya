@@ -1,6 +1,19 @@
-import React, { createContext, use, useCallback, useMemo, useRef, useState } from 'react';
+import React, {
+    createContext,
+    use,
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
+
+import { LAYER_EXIT_MS } from './layerMotion';
 
 export type ToastKind = 'success' | 'error' | 'info' | 'warning';
 
@@ -17,6 +30,11 @@ export interface ToastItem {
     duration: number;
     /** «Скасувати», and what it undoes. See `undo` below. */
     action?: ToastAction;
+    /**
+     * Dismissed and leaving («Р-27i» i-2): drawn for its 160 ms exit, hidden
+     * from the accessibility tree and from the pointer, then removed.
+     */
+    closing?: boolean;
 }
 
 interface ToastApi {
@@ -70,15 +88,65 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const [items, setItems] = useState<ToastItem[]>([]);
     const nextId = useRef(1);
     const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+    const reduceMotion = usePrefersReducedMotion();
+    // Read by `dismiss`, which keeps one identity for the timers that call it.
+    const reduceRef = useRef(reduceMotion);
+    useEffect(() => {
+        reduceRef.current = reduceMotion;
+    }, [reduceMotion]);
 
-    const dismiss = useCallback((id: number) => {
-        const timer = timers.current.get(id);
-        if (timer) {
-            clearTimeout(timer);
-            timers.current.delete(id);
-        }
+    const remove = useCallback((id: number) => {
         setItems((prev) => prev.filter((t) => t.id !== id));
     }, []);
+
+    // «Р-27i» i-2: a dismissed notification leaves in 160 ms rather than in
+    // one frame — marked `closing`, then removed. Under reduced motion it goes
+    // at once. A second dismiss of a leaving one changes nothing.
+    const dismiss = useCallback(
+        (id: number) => {
+            const timer = timers.current.get(id);
+            if (timer) {
+                clearTimeout(timer);
+                timers.current.delete(id);
+            }
+            if (reduceRef.current) {
+                remove(id);
+                return;
+            }
+            setItems((prev) => prev.map((t) => (t.id === id ? { ...t, closing: true } : t)));
+            setTimeout(() => remove(id), LAYER_EXIT_MS.toast);
+        },
+        [remove],
+    );
+
+    // The stack closes a gap by moving, never by snapping (FLIP): after every
+    // change each notification that stays is put back where it stood with a
+    // transform and let go over `--dur-2`. A new one has no old place and
+    // enters by its own class. Nothing travels under reduced motion.
+    const nodes = useRef(new Map<number, HTMLDivElement>());
+    const tops = useRef(new Map<number, number>());
+    useLayoutEffect(() => {
+        const next = new Map<number, number>();
+        for (const [id, node] of nodes.current) {
+            const top = node.getBoundingClientRect().top;
+            next.set(id, top);
+            const before = tops.current.get(id);
+            if (reduceMotion || before === undefined || before === top) continue;
+            node.style.transition = 'none';
+            node.style.transform = `translateY(${before - top}px)`;
+            // Commit the old place before letting it go.
+            void node.offsetHeight;
+            node.style.transition = 'transform var(--dur-2) var(--ease-swift)';
+            node.style.transform = '';
+            const settle = (event: TransitionEvent) => {
+                if (event.target !== node) return;
+                node.style.transition = '';
+                node.removeEventListener('transitionend', settle);
+            };
+            node.addEventListener('transitionend', settle);
+        }
+        tops.current = next;
+    }, [items, reduceMotion]);
 
     const push = useCallback(
         (message: string, kind: ToastKind, duration: number, action?: ToastAction) => {
@@ -87,11 +155,14 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 // More than five on screen is pointless: nobody will read the bottom ones in time.
                 // Spread rather than `action` outright: exactOptionalPropertyTypes
                 // treats an explicit undefined as a different thing from absent.
+                // A leaving one does not count against the five.
                 const next: ToastItem[] = [
                     ...prev,
                     { id, kind, message, duration, ...(action ? { action } : {}) },
                 ];
-                return next.slice(-5);
+                const staying = next.filter((t) => !t.closing);
+                const dropped = new Set(staying.slice(0, -5).map((t) => t.id));
+                return next.filter((t) => !dropped.has(t.id));
             });
 
             if (duration > 0) {
@@ -145,8 +216,23 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                             return (
                                 <div
                                     key={t.id}
+                                    ref={(node) => {
+                                        if (node) nodes.current.set(t.id, node);
+                                        else nodes.current.delete(t.id);
+                                    }}
                                     role={t.kind === 'error' ? 'alert' : 'status'}
-                                    className="animate-fade-in-up pointer-events-auto flex items-start gap-3 overflow-hidden rounded-lg border border-line bg-surface-raised p-4 shadow-2"
+                                    aria-hidden={t.closing || undefined}
+                                    inert={t.closing || undefined}
+                                    data-closing={t.closing || undefined}
+                                    className={[
+                                        // In on mount only, so a re-render replays
+                                        // nothing; no class under reduced motion.
+                                        reduceMotion ? '' : t.closing ? 'toast-out' : 'toast-in',
+                                        t.closing ? 'pointer-events-none' : 'pointer-events-auto',
+                                        'flex items-start gap-3 overflow-hidden rounded-lg border border-line bg-surface-raised p-4 shadow-2',
+                                    ]
+                                        .filter(Boolean)
+                                        .join(' ')}
                                 >
                                     <span
                                         aria-hidden="true"

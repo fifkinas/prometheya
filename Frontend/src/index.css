@@ -546,11 +546,18 @@
   }
   ::-webkit-scrollbar-thumb:hover { background: var(--p-accent); }
 
-  /* Плавний перехід при перемиканні теми — але лише для кольорів,
-     інакше «попливе» кожна анімація в застосунку. */
+  /* The theme switch cross-fades colours over `--dur-2` («Р-27i» m4) —
+     colours only, or every animation in the app would drift with it.
+     `applyTheme` sets the class for the switch alone, and never under
+     reduced motion: there the new theme stands in the next frame. */
   html.theme-transition,
   html.theme-transition * {
-    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+    transition:
+      background-color var(--dur-2) ease,
+      border-color var(--dur-2) ease,
+      color var(--dur-2) ease,
+      fill var(--dur-2) ease,
+      stroke var(--dur-2) ease;
   }
 
   /* Прибираємо потворні стрілочки у числових полів */
@@ -735,6 +742,12 @@ html {
   --shift-1: 8px;
   --shift-2: 16px;
   --dur-enter: 220ms;
+  /* «Р-27i» i-2: how long a layer takes to leave — a dialog 140 ms, a
+     notification 160 ms (the drawer leaves in `--dur-2`). Faster than it
+     came, on `--ease-exit`; `components/ui/layerMotion.ts` holds the same
+     numbers for the unmount. */
+  --dur-leave: 140ms;
+  --dur-leave-toast: 160ms;
   --p-glass: color-mix(in srgb, var(--p-surface) 72%, transparent);
   --p-glass-line: color-mix(in srgb, var(--p-ink) 12%, transparent);
   --p-badge-ink: #111111;
@@ -810,17 +823,105 @@ html {
 }
 
 /* «Р-27», pass 3c: the person card. The drawer comes in from the right edge, the
-   approved S8c's `dr-in`: 32 px and the house curve, 320 ms; reduced motion
-   takes the step. */
+   approved S8c's `dr-in`: 32 px and the house curve, 320 ms. «Р-27i» i-2:
+   `backwards` rather than `both` — once it lands no transform is left on the
+   drawer — and `Modal` sets the class only when motion is wanted. */
 @keyframes drawer-in {
   from { transform: translateX(32px); opacity: 0; }
-  to { transform: none; opacity: 1; }
 }
 .animate-drawer-in {
-  animation: drawer-in var(--dur-3) var(--ease-swift) both;
+  animation: drawer-in var(--dur-3) var(--ease-swift) backwards;
+}
+
+/* «Р-27i», pass i-2: a layer comes from its edge or its button and leaves
+   faster than it came (sentence 3 of «Рух», docs/frontend.md). Every layer
+   keeps the short travel `--shift-1` at every strength: a dialog that travels
+   a screen's distance is a heavier design, not a stronger one.
+
+   - the backdrop fades in over `--dur-2` and out with its layer;
+   - a dialog (centre, bottom sheet, dock sheet, full screen) rises from 0.98
+     and `--shift-1` below, 200 ms in, `--dur-leave` 140 ms out;
+   - the drawer (`placement="side"`) is the one above, and leaves by the
+     same edge in `--dur-2` 200 ms;
+   - a menu opens from its button, `--dur-1` 120 ms (the origin is the
+     corner under the button: `origin-top-right` / `origin-top-left`); it
+     closes at once — the next press is already somewhere else;
+   - a notification rises in over `--dur-2` and leaves in `--dur-leave-toast`
+     160 ms, and the stack closes the gap by moving (`Toast.tsx`, FLIP).
+
+   An entry is `backwards`: nothing is left transformed once it has landed (a
+   held transform is the containing block of any `fixed` child). An exit is
+   `forwards`: it holds its last frame until the component unmounts it, the
+   very number of milliseconds `components/ui/layerMotion.ts` names, which
+   `layerMotion.test.ts` holds equal to these. The components set none of
+   these classes under reduced motion (`usePrefersReducedMotion`), so neither
+   the from-state of an entry nor the closing state is ever painted there; the
+   media rule below is only the net. Opacity from 0 is right here: a layer
+   fades in over a page that is already painted (the note on `rise` above). */
+@keyframes layer-fade-in {
+  from { opacity: 0; }
+}
+@keyframes layer-fade-out {
+  to { opacity: 0; }
+}
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(var(--shift-1)) scale(0.98); }
+}
+@keyframes dialog-out {
+  to { opacity: 0; transform: translateY(var(--shift-1)) scale(0.98); }
+}
+@keyframes drawer-out {
+  to { opacity: 0; transform: translateX(32px); }
+}
+@keyframes menu-in {
+  from { opacity: 0; transform: translateY(calc(-0.5 * var(--shift-1))) scale(0.98); }
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(var(--shift-1)); }
+}
+@keyframes toast-out {
+  to { opacity: 0; transform: translateY(var(--shift-1)); }
+}
+.backdrop-in {
+  animation: layer-fade-in var(--dur-2) var(--ease-swift) backwards;
+}
+.backdrop-out {
+  animation: layer-fade-out var(--dur-leave) var(--ease-exit) forwards;
+}
+.backdrop-out-drawer {
+  animation: layer-fade-out var(--dur-2) var(--ease-exit) forwards;
+}
+.dialog-in {
+  animation: dialog-in var(--dur-2) var(--ease-swift) backwards;
+}
+.dialog-out {
+  animation: dialog-out var(--dur-leave) var(--ease-exit) forwards;
+}
+.drawer-out {
+  animation: drawer-out var(--dur-2) var(--ease-exit) forwards;
+}
+.menu-in {
+  animation: menu-in var(--dur-1) var(--ease-swift) backwards;
+}
+.toast-in {
+  animation: toast-in var(--dur-2) var(--ease-swift) backwards;
+}
+.toast-out {
+  animation: toast-out var(--dur-leave-toast) var(--ease-exit) forwards;
 }
 @media (prefers-reduced-motion: reduce) {
-  .animate-drawer-in { animation: none; }
+  .animate-drawer-in,
+  .backdrop-in,
+  .backdrop-out,
+  .backdrop-out-drawer,
+  .dialog-in,
+  .dialog-out,
+  .drawer-out,
+  .menu-in,
+  .toast-in,
+  .toast-out {
+    animation: none;
+  }
 }
 
 /* «Р-27i», pass i-1: a screen of «Панель» comes from where you pressed
