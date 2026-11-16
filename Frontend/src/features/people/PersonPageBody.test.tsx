@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import PersonPageBody from './PersonPageBody';
 import { adminApi, type StaffMember, type WorkerRights } from '@/api/admin.api';
+import { ApiError } from '@/api/client';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi, type SystemRolesPayload } from '@/api/staff.api';
@@ -2343,10 +2344,47 @@ describe('PersonPageBody «Діє з»', () => {
         expect(payload).not.toHaveProperty('employment_kind_since');
     });
 
+    it('sends a changed kind together with the date typed for it', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'official');
+        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-10-05' } });
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).toMatchObject({
+            employment_kind: 'official',
+            employment_kind_since: '2026-10-05',
+        });
+    });
+
+    it('says the refusal in the server words and keeps what was typed', async () => {
+        // Invariant 29: a write the server refused is never reported as done.
+        const refusal = 'Раніше, 01.09.2026, оформлення вже змінювали — дата має бути пізнішою';
+        vi.mocked(adminApi.updateWorkerProfile).mockRejectedValue(
+            new ApiError(422, { detail: refusal }),
+        );
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'official');
+        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-08-20' } });
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(await screen.findByText(refusal)).toBeInTheDocument();
+        expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
+        expect(screen.getByLabelText('Діє з')).toHaveValue('2026-08-20');
+        expect(screen.getByRole('button', { name: 'Зберегти' })).toBeEnabled();
+    });
+
     it('is not drawn where «Оформлення» never arrived', async () => {
+        // A foreman's copy of the roster: neither field, so neither can be sent
+        // (the server refuses both to anyone without EXPORT_SALARY as well).
         renderDossier({ canEditContacts: true });
 
         await screen.findByLabelText('ID-код');
         expect(screen.queryByLabelText('Діє з')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Оформлення')).not.toBeInTheDocument();
     });
 });
