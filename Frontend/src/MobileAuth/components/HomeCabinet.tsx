@@ -4,6 +4,7 @@ import { Banknote, Gauge, LogOut, UserRound } from 'lucide-react';
 
 import { ApiError } from '@/api/client';
 import { homeApi, type HomeCheck } from '@/api/home.api';
+import { dropHomeReads } from '@/api/homeCache';
 import { homeKeys } from '@/api/queryKeys';
 import { Button, Card, ThemeToggleButton, TabPanel, useConfirm, useToast } from '@/components/ui';
 import { monthStart } from '@/features/control-panel/sections/payments/payments.utils';
@@ -71,6 +72,10 @@ export function HomeCabinet({ check }: HomeCabinetProps) {
             }
         });
     }, [queryClient]);
+
+    // Whatever ends this cabinet, its reads end with it: the next person in
+    // this tab starts from the server, never from this person's cache.
+    useEffect(() => () => dropHomeReads(queryClient), [queryClient]);
 
     const leave = async () => {
         const yes = await confirm({

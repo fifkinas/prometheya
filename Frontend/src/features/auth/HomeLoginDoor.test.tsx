@@ -31,7 +31,7 @@ function renderDoor(notice: string | null = null) {
             <HomeLoginDoor contact={NUMBER} onBack={onBack} notice={notice} pollMs={5} />
         </QueryClientProvider>,
     );
-    return { invalidate, onBack };
+    return { invalidate, onBack, queryClient };
 }
 
 async function sendPassword(user: ReturnType<typeof userEvent.setup>, password = 'ліхтар-2026') {
@@ -77,6 +77,26 @@ describe('HomeLoginDoor', () => {
         await waitFor(() =>
             expect(invalidate).toHaveBeenCalledWith({ queryKey: homeKeys.session() }),
         );
+    });
+
+    it('a confirmed press forgets reads left from an earlier session in this tab', async () => {
+        const user = userEvent.setup();
+        vi.mocked(homeApi.login).mockResolvedValue('poll-1');
+        vi.mocked(homeApi.loginStatus).mockResolvedValueOnce({
+            status: 'success',
+            expires_at: '2027-02-14T10:00:00+02:00',
+        });
+        const { invalidate, queryClient } = renderDoor();
+        queryClient.setQueryData(homeKeys.profile(), { full_name: 'Попередня Людина' });
+        queryClient.setQueryData(homeKeys.pay('2026-11-01'), { days: [] });
+
+        await sendPassword(user);
+
+        await waitFor(() =>
+            expect(invalidate).toHaveBeenCalledWith({ queryKey: homeKeys.session() }),
+        );
+        expect(queryClient.getQueryData(homeKeys.profile())).toBeUndefined();
+        expect(queryClient.getQueryData(homeKeys.pay('2026-11-01'))).toBeUndefined();
     });
 
     it('a refused press returns to the form with the server sentence, the number kept', async () => {

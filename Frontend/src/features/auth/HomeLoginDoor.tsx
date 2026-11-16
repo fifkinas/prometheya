@@ -5,6 +5,7 @@ import { ArrowLeft, House, Send } from 'lucide-react';
 
 import { NetworkError } from '@/api/client';
 import { homeApi } from '@/api/home.api';
+import { dropHomeReads } from '@/api/homeCache';
 import { homeKeys } from '@/api/queryKeys';
 import { Button, Card, Input } from '@/components/ui';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
@@ -86,6 +87,9 @@ export function HomeLoginDoor({
                 }
                 if (answer.status === 'success') {
                     live.current = null;
+                    // A new cookie may be a new person: nothing read under the
+                    // old one is drawn for them, even for a moment.
+                    dropHomeReads(queryClient);
                     // The cabinet's own question, asked again: the cookie is set.
                     await queryClient.invalidateQueries({ queryKey: homeKeys.session() });
                     return;

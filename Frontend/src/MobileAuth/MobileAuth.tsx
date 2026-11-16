@@ -414,7 +414,11 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
         return <FullScreenLoader label="Перевіряємо сесію" />;
     }
     if (!sessionId && homeSession.data?.kind === 'home') {
-        return <HomeCabinet check={homeSession.data.check} />;
+        // Keyed by the session's own end, fixed at login: another session in
+        // this tab is another cabinet, mounted fresh, never this one re-labelled.
+        return (
+            <HomeCabinet key={homeSession.data.check.expires_at} check={homeSession.data.check} />
+        );
     }
     // A failure of the home question is not a failure of the login page: the
     // door from the plant still works, so the form is drawn as before.

@@ -71,7 +71,7 @@ function renderCabinet() {
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
-    render(
+    const view = render(
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
                 <ConfirmProvider>
@@ -80,7 +80,7 @@ function renderCabinet() {
             </ToastProvider>
         </QueryClientProvider>,
     );
-    return { queryClient, invalidate };
+    return { queryClient, invalidate, unmount: view.unmount };
 }
 
 describe('HomeCabinet', () => {
@@ -153,6 +153,24 @@ describe('HomeCabinet', () => {
         await waitFor(() =>
             expect(invalidate).toHaveBeenCalledWith({ queryKey: homeKeys.session() }),
         );
+    });
+
+    it('leaving the cabinet forgets its reads, so the next person never sees them', async () => {
+        const { queryClient, unmount } = renderCabinet();
+        const session = { kind: 'none', notice: 'Вхід з дому закінчився. Увійдіть ще раз.' };
+        queryClient.setQueryData(homeKeys.session(), session);
+
+        await screen.findByText('Борг заводу перед вами');
+        await waitFor(() => expect(queryClient.getQueryData(homeKeys.profile())).toBeDefined());
+        const homePay = () => queryClient.getQueryCache().findAll({ queryKey: ['home', 'pay'] });
+        expect(homePay()).toHaveLength(1);
+
+        unmount();
+
+        expect(queryClient.getQueryData(homeKeys.profile())).toBeUndefined();
+        expect(homePay()).toHaveLength(0);
+        // The sentence about the session that ended stays for the login door.
+        expect(queryClient.getQueryData(homeKeys.session())).toEqual(session);
     });
 
     it('«Вийти» ends the home session and leaves for the login page', async () => {
