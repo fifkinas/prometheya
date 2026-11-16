@@ -66,9 +66,10 @@ interface RunConfirmCardProps {
  * costs the whole run.
  *
  * The card is mounted afresh for every pick (its `key` is the pick), so the
- * ticks never carry over from the article before. A run over what the order
- * still needs is allowed — spares are part of a run — and the card says what
- * they are for.
+ * ticks never carry over from the article before. Since «У-8» (16.11.2026) a
+ * run by order cannot ask for more than the order still needs: the plus stops
+ * there, and a larger number typed in holds the button and says why — the
+ * server refuses it all the same.
  *
  * Since «СК-17» (29.10.2026) the card shares one screen with the pick list:
  * the picture and the article on the left, the ticks and the quantity on the
@@ -92,14 +93,18 @@ export default function RunConfirmCard({
     const [quantityText, setQuantityText] = useState(() => String(defaultQuantity(subject)));
 
     const quantity = /^\d+$/.test(quantityText) ? Number(quantityText) : Number.NaN;
-    const quantityValid = Number.isInteger(quantity) && quantity >= 1 && quantity <= MAX_UNITS;
-    const tooMany = Number.isInteger(quantity) && quantity > MAX_UNITS;
+    // «У-8»: by order, the run is held to what the order still needs.
+    const ceiling = subject.order ? Math.min(subject.order.remaining, MAX_UNITS) : MAX_UNITS;
+    const overOrder =
+        subject.order !== null && Number.isInteger(quantity) && quantity > subject.order.remaining;
+    const tooMany = !overOrder && Number.isInteger(quantity) && quantity > MAX_UNITS;
+    const quantityValid =
+        Number.isInteger(quantity) && quantity >= 1 && quantity <= MAX_UNITS && !overOrder;
     const unticked = rows.filter((row) => !ticked.has(row)).length;
-    const over = subject.order && quantityValid ? quantity - subject.order.remaining : 0;
 
     const step = (delta: number) => {
         const base = Number.isInteger(quantity) ? quantity : 1;
-        setQuantityText(String(Math.min(MAX_UNITS, Math.max(1, base + delta))));
+        setQuantityText(String(Math.min(ceiling, Math.max(1, base + delta))));
     };
     const toggle = (row: string) =>
         setTicked((prev) => {
@@ -241,8 +246,10 @@ export default function RunConfirmCard({
                                 autoComplete="off"
                                 className={QUANTITY}
                                 value={quantityText}
-                                aria-invalid={tooMany || undefined}
-                                aria-describedby={tooMany ? 'station-quantity-error' : undefined}
+                                aria-invalid={tooMany || overOrder || undefined}
+                                aria-describedby={
+                                    tooMany || overOrder ? 'station-quantity-error' : undefined
+                                }
                                 onChange={(e) =>
                                     setQuantityText(e.target.value.replace(/\D/g, '').slice(0, 3))
                                 }
@@ -255,7 +262,7 @@ export default function RunConfirmCard({
                                 type="button"
                                 aria-label="Більше на одну"
                                 className={STEP}
-                                disabled={Number.isInteger(quantity) && quantity >= MAX_UNITS}
+                                disabled={Number.isInteger(quantity) && quantity >= ceiling}
                                 onClick={() => step(1)}
                             >
                                 +
@@ -271,18 +278,15 @@ export default function RunConfirmCard({
                                 </StationButton>
                             </span>
                         </div>
-                        {tooMany && (
+                        {(tooMany || overOrder) && (
                             <p
                                 id="station-quantity-error"
                                 role="alert"
                                 className="text-st-body font-semibold text-danger"
                             >
-                                {`Не більше ${MAX_UNITS} етикеток за раз.`}
-                            </p>
-                        )}
-                        {over > 0 && (
-                            <p className="text-st-body text-warning">
-                                {`${count(over)} понад замовлення — на брак`}
+                                {overOrder && subject.order
+                                    ? `Замовленню потрібно ще ${count(subject.order.remaining)} — більше за ним не друкуємо.`
+                                    : `Не більше ${MAX_UNITS} етикеток за раз.`}
                             </p>
                         )}
                     </div>

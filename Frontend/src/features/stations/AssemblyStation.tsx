@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { ApiError } from '@/api/client';
 import { productionApi, type CreateUnitsResult, type StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { LoadFailed } from '@/components/ui';
@@ -14,6 +15,8 @@ import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import OrderPicker from './OrderPicker';
 import RunConfirmCard from './RunConfirmCard';
 import {
+    count,
+    hasPrintLeft,
     subjectOfBattery,
     subjectOfCurrent,
     subjectOfOrderItem,
@@ -56,6 +59,17 @@ type AssemblyPane = 'scan' | PickTab | 'batch';
 
 /** «СК-20»: a serial whose scan this device still holds — not on the server yet. */
 const HELD_ROW = { text: 'Очікує', reprintable: true, tone: 'gone' } as const;
+
+/** «У-8»: the server's tag for a run against an order whose article is printed in full. */
+const ORDER_ITEM_FULL = 'order_item_full';
+
+/** «У-8»: one article of an order printed in full — what the notice and the batch head say. */
+interface OrderFull {
+    orderId: number;
+    batteryId: number;
+    article: string;
+    quantity: number;
+}
 
 interface AssemblyStationProps {
     code: string;
@@ -113,6 +127,16 @@ interface AssemblyStationProps {
  * opens its own list. The confirmation card's print button stands in the same
  * row, beside «Брак». A free table opens on its login code; an occupied one
  * on the pick, where the day starts.
+ *
+ * Since «У-8» (16.11.2026) the print by an order stops at its quantity. The
+ * page learns that an article is printed in full from three places — its own
+ * run's `order_left`, the half-minute poll (another table printed the rest)
+ * and the server's refusal `order_item_full` — and treats them as one event:
+ * the order's card closes, and the pick area opens on a notice in place of the
+ * card that says whom to ask. No band over the screen, no tone, no modal. When
+ * the whole order is printed, the plant picks both ways and its current
+ * product is in production, the notice carries one button naming it; the tap
+ * is the pick, so «СК-19» holds — nothing is chosen for the assembler.
  */
 export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     const queryClient = useQueryClient();
@@ -129,6 +153,10 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
      */
     const [batteryPick, setBatteryPick] = useState('');
     const [orderPick, setOrderPick] = useState<{ orderId: number; batteryId: number } | null>(null);
+    /** «У-8»: the order article just printed in full, until the assembler picks again. */
+    const [orderFull, setOrderFull] = useState<OrderFull | null>(null);
+    /** «У-8»: the same, when it was this page's own run that printed the last labels. */
+    const [batchFull, setBatchFull] = useState<OrderFull | null>(null);
     /** Bumped by every printed run, so the card's ticks are asked for again. */
     const [runCount, setRunCount] = useState(0);
     const [batch, setBatch] = useState<CreateUnitsResult | null>(null);
@@ -166,7 +194,38 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         tableLast && batteries.data?.some((b) => b.id === String(tableLast.id)) ? tableLast : null;
     const mode = orders.data?.mode ?? 'both';
     const placed = orders.data?.orders ?? [];
-    const defaultPick: PickTab = mode === 'order' || placed.length > 0 ? 'orders' : 'battery';
+
+    /**
+     * «У-8»: one event whoever printed the last labels — the card closes and
+     * the notice takes its place. A pick pane the table chose for itself
+     * stays the orders', where the notice is; a pane the assembler chose is
+     * left alone.
+     */
+    const closeOrder = (full: OrderFull) => {
+        setOrderPick(null);
+        setOrderFull(full);
+        setPane((prev) => prev ?? (freeTile ? null : 'orders'));
+    };
+
+    // «У-8»: the poll says the picked article has nothing left — another
+    // table printed the rest. Set during render (React's «information from
+    // previous renders» pattern), so the card never draws a dead order.
+    const pickedOrder = orderPick ? placed.find((o) => o.id === orderPick.orderId) : undefined;
+    const pickedItem = pickedOrder?.items.find((i) => i.battery_id === orderPick?.batteryId);
+    const pickedFull =
+        pickedOrder !== undefined && pickedItem !== undefined && pickedItem.remaining <= 0;
+    if (pickedFull) {
+        closeOrder({
+            orderId: pickedOrder.id,
+            batteryId: pickedItem.battery_id,
+            article: pickedItem.battery?.name ?? pickedItem.article,
+            quantity: pickedItem.quantity,
+        });
+    }
+
+    // «У-8»: only an order with something left to print opens the station on its tab.
+    const defaultPick: PickTab =
+        mode === 'order' || placed.some(hasPrintLeft) ? 'orders' : 'battery';
     let pane: AssemblyPane = chosenPane ?? (freeTile ? 'scan' : defaultPick);
     // «лише за замовленням» has no «За виробом»; a run that is gone has no list.
     if (pane === 'battery' && mode === 'order') pane = 'orders';
@@ -175,9 +234,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
 
     let subject: RunSubject | null = null;
     if (pickTab === 'orders') {
-        const order = orderPick ? placed.find((o) => o.id === orderPick.orderId) : undefined;
-        const item = order?.items.find((i) => i.battery_id === orderPick?.batteryId);
-        if (order && item) subject = subjectOfOrderItem(order, item);
+        if (pickedOrder && pickedItem && !pickedFull) {
+            subject = subjectOfOrderItem(pickedOrder, pickedItem);
+        }
     } else if (!batteries.isPending && batteryPick !== '') {
         const row = batteries.data?.find((b) => b.id === batteryPick);
         if (row) subject = subjectOfBattery(row);
@@ -287,18 +346,23 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     });
 
     const create = useMutation({
-        mutationFn: (vars: { batteryId: number; quantity: number; orderId: number | null }) =>
+        mutationFn: (vars: {
+            batteryId: number;
+            quantity: number;
+            /** The order the run is picked by, with what the notice needs to name it («У-8»). */
+            order: { id: number; quantity: number; article: string } | null;
+        }) =>
             productionApi.createUnits({
                 workplace_code: code,
                 battery_id: vars.batteryId,
                 quantity: vars.quantity,
-                ...(vars.orderId !== null ? { order_id: vars.orderId } : {}),
+                ...(vars.order !== null ? { order_id: vars.order.id } : {}),
                 // Whom this page drew. Somebody may have scanned themselves
                 // onto the table while the picker was open, and the run would
                 // otherwise land in their output instead of the assembler's.
                 ...(view.binding ? { expected_worker_id: view.binding.worker_id } : {}),
             }),
-        onSuccess: (result) => {
+        onSuccess: (result, vars) => {
             // The next load's first offer, never its pick («СК-19»).
             rememberArticle(code, {
                 id: result.battery.id,
@@ -313,6 +377,30 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             firstPending.current = new Set(result.units.map(({ serial }) => serial));
             setRunCount((n) => n + 1);
             setPane('batch');
+            // «У-8»: this run printed the order's last labels of the article.
+            const full =
+                vars.order && result.order_left === 0
+                    ? {
+                          orderId: vars.order.id,
+                          batteryId: result.battery.id,
+                          article: result.battery.name,
+                          quantity: vars.order.quantity,
+                      }
+                    : null;
+            setBatchFull(full);
+            if (full) closeOrder(full);
+        },
+        onError: (error, vars) => {
+            // «У-8»: the server says the article is already printed in full —
+            // the same event as the poll's, and the card closes on it.
+            if (vars.order && error instanceof ApiError && error.code === ORDER_ITEM_FULL) {
+                closeOrder({
+                    orderId: vars.order.id,
+                    batteryId: vars.batteryId,
+                    article: vars.order.article,
+                    quantity: vars.order.quantity,
+                });
+            }
         },
         onSettled: () => {
             invalidateStation();
@@ -322,10 +410,12 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
 
     const pickOrderItem = (orderId: number, batteryId: number) => {
         create.reset();
+        setOrderFull(null);
         setOrderPick({ orderId, batteryId });
     };
     const pickBattery = (id: string) => {
         create.reset();
+        setOrderFull(null);
         setBatteryPick(id);
     };
     const dismiss = () => {
@@ -371,6 +461,65 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     /** A toggle in the actions row: pressed shows its view, pressed again goes back to the scan. */
     const toggle = (target: AssemblyPane) => setPane(pane === target ? 'scan' : target);
 
+    // «У-8»: the notice in place of the card. Whether the whole order is
+    // printed is read from the list as it stands, so a poll that brings the
+    // order's other articles to 0 turns one notice into the other.
+    const fullOrder = orderFull ? placed.find((o) => o.id === orderFull.orderId) : undefined;
+    const wholeOrderPrinted =
+        orderFull !== null &&
+        (fullOrder === undefined ||
+            fullOrder.items.every((i) => i.battery_id === orderFull.batteryId || i.remaining <= 0));
+    /** Card «В-123», answer a: the plant's current product, offered by name — a tap is the pick. */
+    const nextProduct =
+        current && batteries.data?.some((b) => b.id === String(current.id)) ? current : null;
+    const orderNotice =
+        orderFull && pickTab === 'orders' && !subject ? (
+            <section
+                role="status"
+                aria-label="Друк за замовленням закрито"
+                className="flex shrink-0 flex-col gap-[1vmin] rounded-lg border border-line-strong bg-surface px-[2.5vmin] py-[2vmin]"
+            >
+                {wholeOrderPrinted ? (
+                    <>
+                        <h2 className="text-st-header font-semibold text-ink">
+                            {`Замовлення № ${orderFull.orderId} закрито для друку`}
+                        </h2>
+                        <p className="text-st-body text-ink">
+                            {`«${orderFull.article}»: надруковано всі ${count(orderFull.quantity)} шт. Більше за цим замовленням не друкуємо. Потрібно ще — зверніться до керівника зміни або старшого.`}
+                        </p>
+                        {mode === 'order' ? (
+                            <p className="text-st-body text-ink">Виберіть наступне замовлення.</p>
+                        ) : !current ? (
+                            <p className="text-st-body text-ink">
+                                Поточний виріб заводу не вибрано — зверніться до керівника зміни або
+                                старшого.
+                            </p>
+                        ) : nextProduct ? (
+                            <StationButton
+                                tone="primary"
+                                className="self-start"
+                                onClick={() => {
+                                    setPane('battery');
+                                    pickBattery(String(nextProduct.id));
+                                }}
+                            >
+                                {`Далі — поточний виріб заводу: «${nextProduct.name}»`}
+                            </StationButton>
+                        ) : null}
+                    </>
+                ) : (
+                    <>
+                        <h2 className="text-st-header font-semibold text-ink">
+                            {`Замовлення № ${orderFull.orderId}: «${orderFull.article}» надруковано повністю`}
+                        </h2>
+                        <p className="text-st-body text-ink">
+                            {`${count(orderFull.quantity)} з ${count(orderFull.quantity)}. У цьому замовленні ще є що друкувати — виберіть виріб зі списку.`}
+                        </p>
+                    </>
+                )}
+            </section>
+        ) : null;
+
     return (
         <>
             <StationWorkArea view={view}>
@@ -403,6 +552,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
 
                 {(pane === 'orders' || pane === 'battery') && (
                     <div className="flex h-full min-h-0 flex-1 flex-col gap-[2vmin]">
+                        {orderNotice}
                         {/* «Р-27»: the list until a run is picked, then the
                             card alone with room for its picture and its
                             ticks; «Ні, інший виріб» brings the list back. */}
@@ -536,7 +686,14 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                         create.mutate({
                                             batteryId: subject.batteryId,
                                             quantity,
-                                            orderId: subject.order?.id ?? null,
+                                            order:
+                                                subject.order && pickedItem
+                                                    ? {
+                                                          id: subject.order.id,
+                                                          quantity: pickedItem.quantity,
+                                                          article: subject.name,
+                                                      }
+                                                    : null,
                                         })
                                     }
                                     onDismiss={dismiss}
@@ -544,7 +701,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                     printSlot={printSlot}
                                     stage={view.effective_kind ?? view.workplace.station_kind}
                                 />
-                            ) : (
+                            ) : orderNotice ? null : (
                                 <p className="rounded-lg border border-line bg-surface px-[2.5vmin] py-[3vmin] text-st-header text-ink-muted">
                                     {pickHint}
                                 </p>
@@ -564,6 +721,11 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                             </span>
                             <p className="text-st-body text-ink-muted">{batch.battery.name}</p>
                         </div>
+                        {batchFull && (
+                            <p className="shrink-0 text-st-body font-semibold text-ink">
+                                {`Останні етикетки замовлення № ${batchFull.orderId}: «${batchFull.article}» надруковано повністю — ${count(batchFull.quantity)} з ${count(batchFull.quantity)}.`}
+                            </p>
+                        )}
 
                         {/* The whole sentence the server built: how many of how
                             many, what stopped, and what to do about it. */}
