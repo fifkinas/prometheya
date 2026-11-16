@@ -712,7 +712,7 @@ async def update_attendance(
     await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
     await foreman_service.assert_worker_on_roster(db, current_user, worker_id)
     await foreman_service.upsert_attendance(
-        db, shift_id, worker_id, data, edited_by_id=current_user.id
+        db, shift_id, worker_id, data, edited_by_id=current_user.id, actor=current_user
     )
     # Management panels already open learn about the edit immediately, instead of
     # re-fetching the whole dashboard on a 15-second loop.

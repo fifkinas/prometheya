@@ -37,7 +37,7 @@ from database.models import AdminActionLog, Attendance, Shift, Worker
 from services import worker_journal
 from services.exported_day import refuse_exported_day
 from services.foreman_service import write_attendance_row
-from services.own_shift import crew_count, target_shift_for
+from services.own_shift import crew_count, own_mark_never_waits, own_row_home, target_shift_for
 
 # The floor under the per-person switch: `senior` and up.
 #
@@ -164,36 +164,52 @@ def may_mark_self(worker: Worker) -> bool:
 
 
 async def _own_row(db: AsyncSession, worker: Worker) -> tuple[Attendance | None, str | None, int]:
-    """This person's mark in this person's own shift for today, and that shift's status.
+    """This person's own mark for today, where it lives, and that shift's status.
 
     Deliberately not «any mark for today»: a foreman who marked the director
     present wrote a row in HIS shift, and that is his statement about somebody
-    else, not something this widget may edit away.
+    else, not something this widget may edit away. Since «ДФ-3» the place is
+    `own_shift.own_row_home` — a manager's locked row wherever it stands, then
+    the date's management shift (where a supervisor's own mark lives), then the
+    person's own shift — the same order the write follows, read with `.first()`
+    because one person may hold two rows on one date.
 
     The status rides along because a mark inside a draft is saved and still
     absent from the board and the export until the draft is handed in («ДФ-1b»),
     and with it how many people the crew of that draft holds («Х-10»): since
     29.10.2026 a self-mark stays in a draft only when somebody runs a crew in it.
     """
+    home = await own_row_home(db, worker.id, today_kyiv())
+    if home is None:
+        return None, None, 0
+    status = home.shift.status
+    crew = await crew_count(db, home.shift.id, [worker.id]) if status == "draft" else 0
+    return home.row, status, crew
+
+
+async def _draft_others(db: AsyncSession, worker: Worker) -> int:
+    """The marks of other people in the person's own draft of today; 0 without one.
+
+    «ДФ-3», D7: a supervisor's own mark is counted at once, the crew's marks he
+    touched in «Години» are not — the card names how many still wait.
+    """
     res = await db.execute(
-        select(Attendance, Shift.status)
-        .join(Shift, Shift.id == Attendance.shift_id)
-        .where(
+        select(Shift.id).where(
             Shift.date == today_kyiv(),
             Shift.foreman_id == worker.id,
-            Attendance.worker_id == worker.id,
+            Shift.status == "draft",
         )
     )
-    found = res.one_or_none()
-    if not found:
-        return None, None, 0
-    row, status = found[0], found[1]
-    crew = await crew_count(db, row.shift_id, [worker.id]) if status == "draft" else 0
-    return row, status, crew
+    draft_id = res.scalar_one_or_none()
+    return await crew_count(db, draft_id, [worker.id]) if draft_id is not None else 0
 
 
 def _state(
-    worker: Worker, row: Attendance | None, shift_status: str | None, crew: int = 0
+    worker: Worker,
+    row: Attendance | None,
+    shift_status: str | None,
+    crew: int = 0,
+    draft_others: int = 0,
 ) -> dict[str, Any]:
     """What the widget renders, whether or not the day has been marked yet."""
     return {
@@ -216,7 +232,15 @@ def _state(
         # naming how many people that crew holds («Х-10»).
         "shift_status": shift_status,
         "crew_count": crew,
+        # «ДФ-3», D7: the server's answer to D1, so the page does not repeat the
+        # rank rule — this person's own mark never waits in a draft.
+        "own_never_waits": own_mark_never_waits(worker),
+        "draft_others": draft_others,
     }
+
+
+async def _read_state(db: AsyncSession, worker: Worker) -> dict[str, Any]:
+    return _state(worker, *await _own_row(db, worker), draft_others=await _draft_others(db, worker))
 
 
 async def own_attendance(db: AsyncSession, worker: Worker) -> dict[str, Any]:
@@ -226,7 +250,7 @@ async def own_attendance(db: AsyncSession, worker: Worker) -> dict[str, Any]:
     switch is off should still see what their day says, and the widget renders
     it as a sentence instead of a form.
     """
-    return _state(worker, *await _own_row(db, worker))
+    return await _read_state(db, worker)
 
 
 async def mark_own_attendance(
@@ -273,7 +297,7 @@ async def mark_own_attendance(
     await db.commit()
     logger.info("[ЯВКА] %s відмітив(ла) себе: %s", worker.full_name, spent)
 
-    return _state(worker, *await _own_row(db, worker))
+    return await _read_state(db, worker)
 
 
 # Who the repair below writes as, in both journals: a script the owner ran,

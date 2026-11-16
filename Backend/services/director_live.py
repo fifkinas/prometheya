@@ -26,7 +26,7 @@ from database.models import (
     Worker,
 )
 from services import merge_settings
-from services.director_common import MANAGEMENT_SHIFT_LABEL
+from services.director_common import MANAGEMENT_SHIFT_LABEL, is_own_mark
 from services.production_service import ensure_settings
 from services.role_service import permission_predicate
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
@@ -275,6 +275,14 @@ async def get_live_attendance_board(
                 # «Х-10»: the date's management correction, drawn as such with
                 # its author (the row's `edited_by_id`) instead of a foreman.
                 "is_management": shift.is_management,
+                # «ДФ-3»: the person's own mark kept in the management shift --
+                # the board prints «власна відмітка» for it (`markAuthor`).
+                "is_own": is_own_mark(
+                    is_management=shift.is_management,
+                    worker_id=att.worker_id,
+                    edited_by_id=att.edited_by_id,
+                    locked_at=att.locked_at,
+                ),
                 "corrected_by_name": (
                     foremen_dict.get(att.edited_by_id)
                     if shift.is_management and att.edited_by_id
