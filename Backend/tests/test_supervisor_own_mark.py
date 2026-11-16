@@ -1,0 +1,756 @@
+"""«ДФ-3»: a supervisor's own mark never waits in a draft (P-149, 16.11.2026).
+
+The symptom: on 16.11.2026 the programmer marked himself on the own-mark card
+while his own book held a draft with a few people he had corrected in
+«Години». The row stayed in that draft (the «Х-10» rule for a crew draft),
+nobody hands a programmer's book in, and the 17:40 export never saw his day.
+
+A supervisor (rank ≥ SUPERVISOR_RANK who may mark himself) hands nobody in, so
+wherever his own mark would stay in a draft it goes to the date's management
+shift instead, unlocked and authored by himself. A foreman, a senior and a
+group leader keep the old contract: their own mark goes with the hand-in.
+These pin each road (the card, the book, the recall), the hand-in that must
+never fork a second row, the exported day nothing may write into, and the
+names every view gives such a row.
+"""
+
+from datetime import timedelta
+from decimal import Decimal
+
+import pytest
+from fastapi import BackgroundTasks
+from sqlalchemy import select
+
+from core.errors import AttendanceLockedError, ShiftStateError
+from core.schemas import AttendanceItem, AttendanceUpdate, SyncShiftRequest
+from core.timeutils import now_kyiv, today_kyiv
+from database.models import AdminActionLog, Attendance, Shift
+from services import director_service, self_attendance
+from services.admin_reports import _gather_consolidated_attendance
+from services.export_job import _consolidate_shift_attendance
+from services.foreman_service import (
+    _shift_state,
+    close_shift_and_notify,
+    process_offline_sync,
+    reopen_shift,
+    upsert_attendance,
+)
+from services.own_shift import own_row_home
+from services.worked_days import load_worked_days
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.db]
+
+
+def _mark(hours: int = 7, minutes: int = 30) -> AttendanceUpdate:
+    return AttendanceUpdate(is_present=True, hours=hours, minutes=minutes)
+
+
+async def _rows_of(db, worker_id: int) -> list[tuple[Attendance, Shift]]:
+    """Every row of the person on today's date, with its shift."""
+    res = await db.execute(
+        select(Attendance, Shift)
+        .join(Shift, Shift.id == Attendance.shift_id)
+        .where(Shift.date == today_kyiv(), Attendance.worker_id == worker_id)
+        .order_by(Attendance.id)
+    )
+    return [(row[0], row[1]) for row in res.all()]
+
+
+async def _crew_draft(db, make_shift, make_worker, holder) -> tuple[Shift, int]:
+    """The holder's own draft with one person he actually marked in «Години»."""
+    crew = await make_worker("worker", specialization="welder")
+    shift = await make_shift(holder)
+    db.add(
+        Attendance(
+            shift_id=shift.id, worker_id=crew.id, is_present=True, hours=8, edited_by_id=holder.id
+        )
+    )
+    await db.flush()
+    return shift, crew.id
+
+
+async def _management_shift(db, status: str = "closed") -> Shift:
+    shift = Shift(date=today_kyiv(), foreman_id=None, status=status, is_management=True)
+    db.add(shift)
+    await db.flush()
+    return shift
+
+
+def _payload(holder, attendances) -> SyncShiftRequest:
+    return SyncShiftRequest(
+        shift_date=today_kyiv(),
+        foreman_code=holder.unique_code,
+        attendances=attendances,
+        work_logs=[],
+    )
+
+
+def _item(worker_id: int, hours: int) -> AttendanceItem:
+    return AttendanceItem(worker_id=worker_id, is_present=True, hours=hours, minutes=0)
+
+
+# ------------------------------------------------------------------ the card
+
+
+async def test_a_supervisors_card_with_a_crew_draft_lands_in_the_management_shift(
+    db, make_worker, make_shift
+):
+    """The plant's case of 16.11: the row leaves the draft and counts at once."""
+    programmer = await make_worker("programmer", can_mark_self=True)
+    draft, crew_id = await _crew_draft(db, make_shift, make_worker, programmer)
+    # The deploy day: a row the old rule left in the draft.
+    db.add(
+        Attendance(
+            shift_id=draft.id,
+            worker_id=programmer.id,
+            is_present=True,
+            hours=9,
+            edited_by_id=programmer.id,
+        )
+    )
+    await db.flush()
+
+    state = await self_attendance.mark_own_attendance(db, programmer, _mark())
+
+    rows = await _rows_of(db, programmer.id)
+    assert len(rows) == 1
+    row, shift = rows[0]
+    assert shift.is_management is True and shift.status == "closed"
+    assert row.locked_at is None and row.edited_by_id == programmer.id
+    assert (row.hours, row.minutes) == (7, 30)
+    assert state["shift_status"] == "closed" and state["crew_count"] == 0
+    assert state["own_never_waits"] is True and state["draft_others"] == 1
+
+    await db.refresh(draft)
+    assert draft.status == "draft"
+    crew = (
+        await db.execute(
+            select(Attendance).where(
+                Attendance.shift_id == draft.id, Attendance.worker_id == crew_id
+            )
+        )
+    ).scalar_one()
+    assert crew.hours == 8, "the crew's marks are not touched"
+
+    days = await load_worked_days(db, today_kyiv(), today_kyiv(), worker_ids=[programmer.id])
+    assert [d.hours for d in days] == [Decimal("7.5")], "in the day's export pool"
+
+    line = (
+        await db.execute(
+            select(AdminActionLog.description).where(
+                AdminActionLog.action_type == "Явка",
+                AdminActionLog.description.like("%перенесено з чернетки%"),
+            )
+        )
+    ).scalar_one()
+    assert line == (
+        f"Власну відмітку {programmer.full_name} за {today_kyiv():%d.%m.%Y} "
+        f"перенесено з чернетки #{draft.id} у корекцію керівництва"
+    )
+
+
+async def test_a_second_save_updates_the_same_management_row(db, make_worker, make_shift):
+    director = await make_worker("super_admin", can_mark_self=True)
+    await _crew_draft(db, make_shift, make_worker, director)
+
+    await self_attendance.mark_own_attendance(db, director, _mark(7, 30))
+    first = await _rows_of(db, director.id)
+    state = await self_attendance.mark_own_attendance(db, director, _mark(5, 0))
+    assert state["hours"] == 5, "the save answers with the row it wrote"
+
+    rows = await _rows_of(db, director.id)
+    assert len(rows) == 1
+    assert rows[0][0].id == first[0][0].id
+    assert rows[0][0].hours == 5
+
+
+async def test_a_foremans_card_with_a_crew_draft_still_waits_in_the_draft(
+    db, make_worker, make_shift
+):
+    """Card «В-122», option a: a foreman keeps today's contract word for word."""
+    foreman = await make_worker("sub_admin", can_mark_self=True, specialization="foreman")
+    draft, _ = await _crew_draft(db, make_shift, make_worker, foreman)
+
+    state = await self_attendance.mark_own_attendance(db, foreman, _mark())
+
+    rows = await _rows_of(db, foreman.id)
+    assert [shift.id for _, shift in rows] == [draft.id]
+    assert state["shift_status"] == "draft" and state["crew_count"] == 1
+    assert state["own_never_waits"] is False
+    assert (
+        await db.execute(select(Shift.id).where(Shift.is_management.is_(True)))
+    ).scalar_one_or_none() is None
+
+
+async def test_own_row_home_with_two_rows_lets_the_lock_win(db, make_worker, make_shift):
+    """An override writes a locked copy into the draft; the management shift
+    holds an own row. Two rows of one person must not raise."""
+    lead = await make_worker("shift_lead", can_mark_self=True)
+    draft = await make_shift(lead)
+    management = await _management_shift(db)
+    db.add_all(
+        [
+            Attendance(
+                shift_id=draft.id,
+                worker_id=lead.id,
+                is_present=True,
+                hours=6,
+                locked_at=now_kyiv(),
+                edited_by_id=lead.id,
+            ),
+            Attendance(
+                shift_id=management.id,
+                worker_id=lead.id,
+                is_present=True,
+                hours=9,
+                edited_by_id=lead.id,
+            ),
+        ]
+    )
+    await db.flush()
+
+    home = await own_row_home(db, lead.id, today_kyiv())
+
+    assert home is not None and home.shift.id == draft.id and home.row.hours == 6
+    with pytest.raises(AttendanceLockedError):
+        await self_attendance.mark_own_attendance(db, lead, _mark())
+
+
+# ------------------------------------------------------------------ the book
+
+
+async def test_a_supervisors_book_mark_on_a_draft_goes_to_the_management_shift(
+    db, client, make_worker, auth_cookie
+):
+    director = await make_worker("super_admin", can_mark_self=True)
+    welder = await make_worker("worker", specialization="welder")
+    opened = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(director))
+    assert opened.status_code == 200, opened.text
+    shift_id = opened.json()["shift_id"]
+    # Another foreman's book, to read `others_marks` from the other side.
+    other = await make_worker("sub_admin", specialization="foreman")
+    other_shift = Shift(date=today_kyiv(), foreman_id=other.id, status="draft")
+    db.add(other_shift)
+    await db.flush()
+
+    put = await client.put(
+        f"/api/v1/foreman/shift/{shift_id}/attendance/{director.id}",
+        headers=auth_cookie(director),
+        json={"is_present": True, "hours": 8, "minutes": 0, "comment": "Ранній вихід"},
+    )
+    assert put.status_code == 200, put.text
+
+    rows = await _rows_of(db, director.id)
+    assert len(rows) == 1
+    row, shift = rows[0]
+    assert shift.is_management is True and row.edited_by_id == director.id
+    assert row.locked_at is None
+
+    own = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(director))
+    body = own.json()
+    assert body["shift_id"] == shift_id
+    mine = [a for a in body["attendances"] if a["worker_id"] == director.id]
+    assert [(a["id"], a["hours"]) for a in mine] == [(row.id, 8)]
+    assert all(m["worker_id"] != director.id for m in body["others_marks"])
+    assert all(c["worker_id"] != director.id for c in body["others_comments"])
+    assert welder.id in {a["worker_id"] for a in body["attendances"]}
+
+    state = await _shift_state(db, other_shift)
+    seen = [m for m in state["others_marks"] if m["worker_id"] == director.id]
+    assert [m["foreman_name"] for m in seen] == ["Власна відмітка"]
+    notes = [c for c in state["others_comments"] if c["worker_id"] == director.id]
+    assert [c["foreman_name"] for c in notes] == ["Власна відмітка"]
+
+
+async def test_a_foremans_book_mark_stays_in_his_draft(db, make_worker, make_shift):
+    foreman = await make_worker("sub_admin", can_mark_self=True, specialization="foreman")
+    draft = await make_shift(foreman)
+
+    await upsert_attendance(
+        db, draft.id, foreman.id, _mark(), edited_by_id=foreman.id, actor=foreman
+    )
+
+    assert [shift.id for _, shift in await _rows_of(db, foreman.id)] == [draft.id]
+
+
+async def test_a_holder_excluded_from_self_marking_is_never_redirected(db, make_worker, make_shift):
+    """The column alone is not the gate: an HR post on a rank-5 bundle with the
+    switch still on keeps the old rule."""
+    lead = await make_worker("shift_lead", can_mark_self=True, specialization="hr_manager")
+    draft, _ = await _crew_draft(db, make_shift, make_worker, lead)
+
+    await upsert_attendance(db, draft.id, lead.id, _mark(), edited_by_id=lead.id, actor=lead)
+
+    assert [shift.id for _, shift in await _rows_of(db, lead.id)] == [draft.id]
+    assert (await self_attendance.own_attendance(db, lead))["own_never_waits"] is False
+
+
+async def test_the_book_after_the_export_with_a_management_row_is_refused(
+    db, make_worker, make_shift
+):
+    director = await make_worker("super_admin", can_mark_self=True)
+    draft = await make_shift(director)
+    management = await _management_shift(db, status="exported")
+    db.add(
+        Attendance(
+            shift_id=management.id,
+            worker_id=director.id,
+            is_present=True,
+            hours=9,
+            edited_by_id=director.id,
+        )
+    )
+    await db.flush()
+
+    with pytest.raises(ShiftStateError, match="вже зведено"):
+        await upsert_attendance(
+            db, draft.id, director.id, _mark(), edited_by_id=director.id, actor=director
+        )
+
+
+async def test_the_book_after_the_export_without_a_management_row_stays_in_the_draft(
+    db, make_worker, make_shift
+):
+    """D3: nothing makes a management shift on an exported day by itself."""
+    director = await make_worker("super_admin", can_mark_self=True)
+    foreman = await make_worker("sub_admin")
+    await make_shift(foreman, status="exported")
+    draft = await make_shift(director)
+
+    await upsert_attendance(
+        db, draft.id, director.id, _mark(), edited_by_id=director.id, actor=director
+    )
+
+    assert [shift.id for _, shift in await _rows_of(db, director.id)] == [draft.id]
+    assert (
+        await db.execute(select(Shift.id).where(Shift.is_management.is_(True)))
+    ).scalar_one_or_none() is None
+
+
+# ------------------------------------------------------------------ the hand-in
+
+
+async def _held_in_management(db, make_worker, make_shift, hours: int = 9, **row):
+    director = await make_worker("super_admin", can_mark_self=True)
+    welder = await make_worker("worker", specialization="welder")
+    draft = await make_shift(director)
+    management = await _management_shift(db, status=row.pop("status", "closed"))
+    own = Attendance(
+        shift_id=management.id,
+        worker_id=director.id,
+        is_present=True,
+        hours=hours,
+        edited_by_id=director.id,
+        **row,
+    )
+    db.add(own)
+    await db.flush()
+    return director, welder, draft, own
+
+
+async def test_a_hand_in_ends_with_exactly_one_row_of_the_holder(db, make_worker, make_shift):
+    """The most important pin: the payload carries the holder, and his row
+    lives in the management shift. One row on the date, updated in place."""
+    director, welder, draft, own = await _held_in_management(db, make_worker, make_shift)
+
+    await process_offline_sync(
+        _payload(director, [_item(director.id, 6), _item(welder.id, 8)]),
+        db,
+        BackgroundTasks(),
+        director,
+    )
+
+    rows = await _rows_of(db, director.id)
+    assert len(rows) == 1
+    assert rows[0][0].id == own.id and rows[0][0].hours == 6
+    assert rows[0][1].is_management is True
+    await db.refresh(draft)
+    assert draft.status == "closed"
+    assert [shift.id for _, shift in await _rows_of(db, welder.id)] == [draft.id]
+
+
+async def test_the_same_payload_replayed_twice_changes_nothing_more(db, make_worker, make_shift):
+    director, welder, _draft, own = await _held_in_management(db, make_worker, make_shift)
+    payload = _payload(director, [_item(director.id, 6), _item(welder.id, 8)])
+
+    for _ in range(2):
+        await process_offline_sync(payload, db, BackgroundTasks(), director)
+
+    rows = await _rows_of(db, director.id)
+    assert [(row.id, row.hours) for row, _ in rows] == [(own.id, 6)]
+    assert len(await _rows_of(db, welder.id)) == 1
+
+
+async def test_the_payloads_own_entry_never_rewrites_a_locked_management_row(
+    db, make_worker, make_shift
+):
+    director, welder, draft, own = await _held_in_management(
+        db, make_worker, make_shift, hours=4, locked_at=now_kyiv()
+    )
+
+    await process_offline_sync(
+        _payload(director, [_item(director.id, 9), _item(welder.id, 8)]),
+        db,
+        BackgroundTasks(),
+        director,
+    )
+
+    rows = await _rows_of(db, director.id)
+    assert [(row.id, row.hours) for row, _ in rows] == [(own.id, 4)]
+    assert [shift.id for _, shift in await _rows_of(db, welder.id)] == [draft.id]
+
+
+async def test_the_payloads_own_entry_never_rewrites_an_exported_management_row(
+    db, make_worker, make_shift
+):
+    """A late hand-in after the export: the rest lands, his exported row stands."""
+    director, welder, draft, own = await _held_in_management(
+        db, make_worker, make_shift, hours=4, status="exported"
+    )
+
+    await process_offline_sync(
+        _payload(director, [_item(director.id, 9), _item(welder.id, 8)]),
+        db,
+        BackgroundTasks(),
+        director,
+    )
+
+    rows = await _rows_of(db, director.id)
+    assert [(row.id, row.hours) for row, _ in rows] == [(own.id, 4)]
+    assert [shift.id for _, shift in await _rows_of(db, welder.id)] == [draft.id]
+
+
+async def test_a_hand_in_passes_on_the_management_row_alone_and_writes_no_auto_row(
+    db, make_worker, make_shift
+):
+    director, welder, _draft, own = await _held_in_management(db, make_worker, make_shift)
+
+    await process_offline_sync(
+        _payload(director, [_item(welder.id, 8)]), db, BackgroundTasks(), director
+    )
+
+    rows = await _rows_of(db, director.id)
+    assert [row.id for row, _ in rows] == [own.id]
+    assert rows[0][0].is_auto_self is False
+
+
+async def test_a_hand_in_with_the_holder_unmarked_anywhere_is_refused(db, make_worker, make_shift):
+    director = await make_worker("super_admin", can_mark_self=True)
+    welder = await make_worker("worker", specialization="welder")
+    await make_shift(director)
+
+    with pytest.raises(ShiftStateError, match="Ви не відмітили себе"):
+        await process_offline_sync(
+            _payload(director, [_item(welder.id, 8)]), db, BackgroundTasks(), director
+        )
+
+
+# ------------------------------------------------------------------ the recall
+
+
+async def test_a_recall_moves_a_supervisors_manual_own_row(db, make_worker, make_shift):
+    lead = await make_worker("shift_lead", can_mark_self=True)
+    closed = await make_shift(lead, status="closed")
+    db.add(
+        Attendance(
+            shift_id=closed.id, worker_id=lead.id, is_present=True, hours=9, edited_by_id=lead.id
+        )
+    )
+    await db.flush()
+
+    await reopen_shift(db, closed.id, lead, BackgroundTasks())
+
+    rows = await _rows_of(db, lead.id)
+    assert len(rows) == 1 and rows[0][1].is_management is True
+    await db.refresh(closed)
+    assert closed.status == "draft"
+    journal = (
+        await db.execute(
+            select(AdminActionLog.description).where(
+                AdminActionLog.description.like(f"%перенесено з чернетки #{closed.id}%")
+            )
+        )
+    ).scalar_one()
+    assert lead.full_name in journal
+
+
+@pytest.mark.parametrize(
+    ("role", "row"),
+    [
+        ("sub_admin", {}),
+        ("shift_lead", {"is_auto_self": True, "edited_by_id": None}),
+        ("shift_lead", {"locked_at": "now"}),
+    ],
+    ids=["a-foremans-row", "an-auto-row", "a-locked-row"],
+)
+async def test_a_recall_leaves_other_own_rows_where_they_are(
+    db, make_worker, make_shift, role, row
+):
+    holder = await make_worker(role, can_mark_self=True, specialization="foreman")
+    closed = await make_shift(holder, status="closed")
+    values = {"edited_by_id": holder.id, **row}
+    if values.get("locked_at") == "now":
+        values["locked_at"] = now_kyiv()
+    db.add(Attendance(shift_id=closed.id, worker_id=holder.id, is_present=True, hours=9, **values))
+    await db.flush()
+
+    await reopen_shift(db, closed.id, holder, BackgroundTasks())
+
+    assert [shift.id for _, shift in await _rows_of(db, holder.id)] == [closed.id]
+
+
+async def test_the_recall_of_an_exported_own_shift_moves_nothing(db, make_worker, make_shift):
+    lead = await make_worker("shift_lead", can_mark_self=True)
+    exported = await make_shift(lead, status="exported")
+    db.add(
+        Attendance(
+            shift_id=exported.id,
+            worker_id=lead.id,
+            is_present=True,
+            hours=9,
+            edited_by_id=lead.id,
+        )
+    )
+    await db.flush()
+
+    await reopen_shift(db, exported.id, lead, BackgroundTasks())
+
+    assert [shift.id for _, shift in await _rows_of(db, lead.id)] == [exported.id]
+    assert (
+        await db.execute(select(Shift.id).where(Shift.is_management.is_(True)))
+    ).scalar_one_or_none() is None
+
+
+# ------------------------------------------------------------------ the names
+
+
+async def test_every_view_names_an_own_mark_as_such(db, make_worker, make_shift):
+    """D6: the board ships `is_own`; both comment prefixes say «Власна відмітка»;
+    an override in the same shift keeps «Корекція керівництва»."""
+    director = await make_worker("super_admin", can_mark_self=True)
+    nobody_held = await make_worker("worker")
+    management = await _management_shift(db)
+    db.add_all(
+        [
+            Attendance(
+                shift_id=management.id,
+                worker_id=director.id,
+                is_present=True,
+                hours=9,
+                edited_by_id=director.id,
+                comment="Був на нараді",
+            ),
+            Attendance(
+                shift_id=management.id,
+                worker_id=nobody_held.id,
+                is_present=True,
+                hours=5,
+                edited_by_id=director.id,
+                locked_at=now_kyiv(),
+                locked_by_id=director.id,
+                comment="Виправлено",
+            ),
+        ]
+    )
+    await db.flush()
+
+    _, board = await director_service.get_live_attendance_board(db, today_kyiv())
+    by_worker = {row["worker_id"]: row for row in board}
+    assert [m["is_own"] for m in by_worker[director.id]["marks"]] == [True]
+    assert [m["is_own"] for m in by_worker[nobody_held.id]["marks"]] == [False]
+
+    evening, _ = await _consolidate_shift_attendance(db, [management.id], today_kyiv())
+    assert evening[director.id]["comments"] == ["Власна відмітка: Був на нараді"]
+    assert evening[nobody_held.id]["comments"] == ["Корекція керівництва: Виправлено"]
+
+    download = await _gather_consolidated_attendance(db, [management], today_kyiv())
+    assert download[director.id]["comments"] == ["Власна відмітка: Був на нараді"]
+    assert download[nobody_held.id]["comments"] == ["Корекція керівництва: Виправлено"]
+
+
+async def test_a_card_mark_beside_an_old_draft_row_is_named_on_the_card(
+    db, make_worker, make_shift
+):
+    """D7: a supervisor's row still in a draft (written under the old rule)
+    reads as such — `shift_status` «draft» with `own_never_waits`."""
+    director = await make_worker("super_admin", can_mark_self=True)
+    draft, _ = await _crew_draft(db, make_shift, make_worker, director)
+    db.add(
+        Attendance(
+            shift_id=draft.id,
+            worker_id=director.id,
+            is_present=True,
+            hours=9,
+            edited_by_id=director.id,
+            marked_at=now_kyiv() - timedelta(hours=1),
+        )
+    )
+    await db.flush()
+
+    state = await self_attendance.own_attendance(db, director)
+
+    assert state["shift_status"] == "draft" and state["own_never_waits"] is True
+    assert state["draft_others"] == 1
+
+
+# ------------------------------------------------------------------ D9: the prefills
+
+# The plant's book of 16.11.2026: 110 rows, 108 of them the panel's untouched
+# prefills, 2 tapped by the holder. Handed in as they stood, every person on
+# the roster went into the day's export with 9 hours.
+PREFILLS = 108
+
+
+async def _prefilled_book(
+    db, make_worker, make_shift, holder
+) -> tuple[Shift, list[int], list[int]]:
+    """The holder's draft: PREFILLS untouched 9-hour rows and two people he tapped
+    in «Години» (one present at the default, one absent), then his own card mark."""
+    shift = await make_shift(holder)
+    crew = [await make_worker("worker", specialization="welder") for _ in range(PREFILLS + 2)]
+    db.add_all(
+        [
+            Attendance(shift_id=shift.id, worker_id=w.id, is_present=True, hours=9, minutes=0)
+            for w in crew
+        ]
+    )
+    await db.flush()
+    tapped = [crew[0].id, crew[1].id]
+    await upsert_attendance(
+        db,
+        shift.id,
+        tapped[0],
+        AttendanceUpdate(is_present=True, hours=9, minutes=0),
+        edited_by_id=holder.id,
+        actor=holder,
+    )
+    await upsert_attendance(
+        db,
+        shift.id,
+        tapped[1],
+        AttendanceUpdate(is_present=False, absence_reason="Лікарняний"),
+        edited_by_id=holder.id,
+        actor=holder,
+    )
+    await self_attendance.mark_own_attendance(db, holder, _mark(9, 0))
+    return shift, [w.id for w in crew[2:]], tapped
+
+
+async def _others_in(db, shift: Shift, holder) -> dict[int, Attendance]:
+    res = await db.execute(
+        select(Attendance).where(Attendance.shift_id == shift.id, Attendance.worker_id != holder.id)
+    )
+    return {row.worker_id: row for row in res.scalars().all()}
+
+
+def _whole_book(prefill_ids: list[int], tapped: list[int]) -> list[AttendanceItem]:
+    """What the tablet sends: every line of the book as it shows it."""
+    return [
+        AttendanceItem(worker_id=tapped[0], is_present=True, hours=9, minutes=0),
+        AttendanceItem(worker_id=tapped[1], is_present=False, absence_reason="Лікарняний"),
+        *[_item(wid, 9) for wid in prefill_ids],
+    ]
+
+
+async def _prune_line(db, shift: Shift) -> str:
+    return (
+        await db.execute(
+            select(AdminActionLog.description).where(
+                AdminActionLog.action_type == "Зміна",
+                AdminActionLog.description.like(f"Здача зміни #{shift.id} %"),
+            )
+        )
+    ).scalar_one()
+
+
+async def test_d9_a_supervisors_button_hands_in_only_the_tapped_rows(db, make_worker, make_shift):
+    programmer = await make_worker("programmer", can_mark_self=True)
+    shift, _prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, programmer)
+
+    await close_shift_and_notify(shift.id, db, BackgroundTasks())
+
+    await db.refresh(shift)
+    assert shift.status == "closed"
+    rows = await _others_in(db, shift, programmer)
+    assert sorted(rows) == sorted(tapped)
+    assert rows[tapped[1]].is_present is False
+    assert f"знято {PREFILLS} типових рядків" in await _prune_line(db, shift)
+    own = await _rows_of(db, programmer.id)
+    assert len(own) == 1 and own[0][1].is_management is True
+
+
+async def test_d9_a_supervisors_sync_with_the_whole_book_hands_in_only_the_tapped_rows(
+    db, make_worker, make_shift
+):
+    """The trap: the upsert stamps an author on every payload row. The server's
+    rows are read first, and a line equal to an untouched prefill stays one."""
+    director = await make_worker("super_admin", can_mark_self=True)
+    shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, director)
+    book = _whole_book(prefill_ids, tapped)
+    assert len(book) == PREFILLS + 2
+
+    await process_offline_sync(_payload(director, book), db, BackgroundTasks(), director)
+
+    await db.refresh(shift)
+    assert shift.status == "closed"
+    rows = await _others_in(db, shift, director)
+    assert sorted(rows) == sorted(tapped)
+    assert all(row.edited_by_id == director.id for row in rows.values())
+    assert f"знято {PREFILLS} типових рядків" in await _prune_line(db, shift)
+
+    # The same payload replayed after a lost response brings none of them back.
+    await process_offline_sync(_payload(director, book), db, BackgroundTasks(), director)
+    assert sorted(await _others_in(db, shift, director)) == sorted(tapped)
+
+
+async def test_d9_a_line_the_payload_changed_is_a_decision(db, make_worker, make_shift):
+    """A prefill the tablet changed offline (4 hours, a note) is somebody's answer."""
+    lead = await make_worker("shift_lead", can_mark_self=True)
+    shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, lead)
+    book = _whole_book(prefill_ids, tapped)
+    book[2] = _item(prefill_ids[0], 4)
+    book[3] = AttendanceItem(
+        worker_id=prefill_ids[1], is_present=True, hours=9, minutes=0, comment="Пізно прийшов"
+    )
+
+    await process_offline_sync(_payload(lead, book), db, BackgroundTasks(), lead)
+
+    rows = await _others_in(db, shift, lead)
+    assert sorted(rows) == sorted([*tapped, prefill_ids[0], prefill_ids[1]])
+    assert rows[prefill_ids[0]].hours == 4 and rows[prefill_ids[0]].edited_by_id == lead.id
+    assert rows[prefill_ids[1]].comment == "Пізно прийшов"
+
+
+async def test_d9_a_foremans_book_of_the_same_shape_hands_in_all_its_rows(
+    db, make_worker, make_shift
+):
+    """Card «В-122», option a: a foreman's hand-in is the whole book, as today."""
+    foreman = await make_worker("sub_admin", can_mark_self=True, specialization="foreman")
+    shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, foreman)
+
+    await process_offline_sync(
+        _payload(foreman, _whole_book(prefill_ids, tapped)), db, BackgroundTasks(), foreman
+    )
+
+    rows = await _others_in(db, shift, foreman)
+    assert len(rows) == PREFILLS + 2
+    assert (
+        await db.execute(
+            select(AdminActionLog.id).where(AdminActionLog.description.like("Здача зміни #%"))
+        )
+    ).first() is None
+
+
+async def test_d9_the_days_export_pays_nobody_nine_hours_from_the_supervisors_book(
+    db, make_worker, make_shift
+):
+    programmer = await make_worker("programmer", can_mark_self=True)
+    shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, programmer)
+
+    await close_shift_and_notify(shift.id, db, BackgroundTasks())
+
+    days = await load_worked_days(db, today_kyiv(), today_kyiv(), worker_ids=prefill_ids)
+    assert days == [], "no untouched prefill reaches the day's export"
+    evening, _ = await _consolidate_shift_attendance(db, [shift.id], today_kyiv())
+    assert not set(prefill_ids) & set(evening)
+    assert tapped[0] in evening
