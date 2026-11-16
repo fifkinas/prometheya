@@ -596,15 +596,244 @@ describe('AssemblyStation', () => {
         });
     });
 
-    it('allows a run over the order and says what the spares are for', async () => {
-        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 8));
+    // ── «У-8»: the print by an order stops at its quantity ──────────────────
+
+    it("closes the order's card when nothing is left and says whom to ask", async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 3));
+        vi.spyOn(productionApi, 'createUnits').mockImplementation(() => {
+            // What the refetch after the run reads: the order printed in full.
+            vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 10));
+            return Promise.resolve({ ...run(['0000000017'], CARD), order_id: 41, order_left: 0 });
+        });
         const user = userEvent.setup();
         renderStation();
 
         await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
-        fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '5' } });
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Друкувати 7 етикеток' }));
 
-        expect(screen.getByText('3 понад замовлення — на брак')).toBeInTheDocument();
+        // The batch panel is on screen as today, and its head says the order is done.
+        expect(
+            await screen.findByText(
+                'Останні етикетки замовлення № 41: «PRO-3S4P-21700-EVE50E-01» надруковано повністю — 10 з 10.',
+            ),
+        ).toBeInTheDocument();
+
+        // Back at the pick: the notice in place of the card, no ticks, no button for the order.
+        await user.click(screen.getByRole('button', { name: 'За замовленням' }));
+        const notice = await screen.findByRole('status', { name: 'Друк за замовленням закрито' });
+        expect(notice).toHaveTextContent('Замовлення № 41 закрито для друку');
+        expect(notice).toHaveTextContent(
+            '«PRO-3S4P-21700-EVE50E-01»: надруковано всі 10 шт. Більше за цим замовленням не друкуємо. Потрібно ще — зверніться до керівника зміни або старшого.',
+        );
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        await waitFor(() =>
+            expect(
+                screen.queryByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }),
+            ).not.toBeInTheDocument(),
+        );
+        expect(
+            screen.getByText('Надруковано повністю, чекають наступних етапів: № 41'),
+        ).toBeInTheDocument();
+    });
+
+    it("leads to the plant's current product by one button that names it", async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 9));
+        vi.spyOn(productionApi, 'createUnits').mockImplementation(() => {
+            vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 10));
+            return Promise.resolve({ ...run(['0000000017'], CARD), order_id: 41, order_left: 0 });
+        });
+        const user = userEvent.setup();
+        renderStation();
+
+        await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
+        await screen.findByText(/Останні етикетки замовлення № 41/);
+        await user.click(screen.getByRole('button', { name: 'За замовленням' }));
+
+        // «СК-19»: nothing is picked until the tap — the button names the product.
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        await user.click(
+            await screen.findByRole('button', {
+                name: 'Далі — поточний виріб заводу: «16S2P Scooter»',
+            }),
+        );
+
+        expect(screen.getByRole('button', { name: 'За виробом' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        expect(screen.getByTestId('run-article-band')).toHaveTextContent('16S2P Scooter');
+        const boxes = screen.getAllByRole('checkbox');
+        expect(boxes).not.toHaveLength(0);
+        for (const box of boxes) expect(box).toHaveAttribute('aria-checked', 'false');
+        expect(
+            screen.queryByRole('status', { name: 'Друк за замовленням закрито' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('says the article is complete while the order has others', async () => {
+        const other: BatteryCard = { ...CARD, id: 13, name: 'PRO-4S2P-21700-EVE50E-01' };
+        const twoArticles = (madeOfCard: number): StationOrders => {
+            const base = ordersWith(CARD, 10, madeOfCard);
+            const order = base.orders[0]!;
+            return {
+                ...base,
+                orders: [
+                    {
+                        ...order,
+                        items: [
+                            ...order.items,
+                            {
+                                battery_id: other.id,
+                                article: other.name,
+                                quantity: 5,
+                                made: 0,
+                                remaining: 5,
+                                battery: other,
+                            },
+                        ],
+                    },
+                ],
+            };
+        };
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(twoArticles(8));
+        const client = makeQueryClient();
+        const user = userEvent.setup();
+        render(
+            <QueryClientProvider client={client}>
+                <AssemblyStation code="asm_1" view={assemblyView()} />
+            </QueryClientProvider>,
+        );
+        await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
+        expect(screen.getAllByRole('checkbox')).not.toHaveLength(0);
+
+        // The poll: another table printed the rest of this article.
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(twoArticles(10));
+        await client.refetchQueries({ queryKey: productionKeys.stationOrders('asm_1') });
+
+        const notice = await screen.findByRole('status', { name: 'Друк за замовленням закрито' });
+        expect(notice).toHaveTextContent(
+            'Замовлення № 41: «PRO-3S4P-21700-EVE50E-01» надруковано повністю',
+        );
+        expect(notice).toHaveTextContent(
+            '10 з 10. У цьому замовленні ще є що друкувати — виберіть виріб зі списку.',
+        );
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: /Далі — поточний виріб/ }),
+        ).not.toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: /PRO-4S2P-21700-EVE50E-01/ }),
+        ).toBeInTheDocument();
+    });
+
+    it("takes the server's refusal of a full order as the same event", async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 9));
+        vi.spyOn(productionApi, 'createUnits').mockImplementation(() => {
+            // Another table printed the last one; the refetch after the refusal reads it.
+            vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 10));
+            return Promise.reject(
+                new ApiError(409, {
+                    detail: 'Замовлення № 41 закрито для друку: «PRO-3S4P-21700-EVE50E-01» надруковано повністю — 10 з 10. Потрібно більше — зверніться до керівника зміни або старшого.',
+                    code: 'order_item_full',
+                }),
+            );
+        });
+        const user = userEvent.setup();
+        renderStation();
+
+        await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
+
+        const notice = await screen.findByRole('status', { name: 'Друк за замовленням закрито' });
+        expect(notice).toHaveTextContent('Замовлення № 41 закрито для друку');
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        // Refused, so nothing is reported as printed.
+        expect(screen.queryByText(/Останні етикетки замовлення/)).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Передрукувати' })).not.toBeInTheDocument();
+    });
+
+    it('a poll that reopens the article clears the notice', async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 9));
+        vi.spyOn(productionApi, 'createUnits').mockImplementation(() => {
+            vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 10));
+            return Promise.resolve({ ...run(['0000000017'], CARD), order_id: 41, order_left: 0 });
+        });
+        const client = makeQueryClient();
+        const user = userEvent.setup();
+        render(
+            <QueryClientProvider client={client}>
+                <AssemblyStation code="asm_1" view={assemblyView()} />
+            </QueryClientProvider>,
+        );
+        await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
+        await screen.findByText(/Останні етикетки замовлення № 41/);
+        await user.click(screen.getByRole('button', { name: 'За замовленням' }));
+        await screen.findByRole('status', { name: 'Друк за замовленням закрито' });
+
+        // A pack went to «Брак»: the next poll reads one left again.
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 9));
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await client.refetchQueries({ queryKey: productionKeys.stationOrders('asm_1') });
+
+        await waitFor(() =>
+            expect(
+                screen.queryByRole('status', { name: 'Друк за замовленням закрито' }),
+            ).not.toBeInTheDocument(),
+        );
+        expect(screen.queryByText(/Більше за цим замовленням не друкуємо/)).not.toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }),
+        ).toBeInTheDocument();
+    });
+
+    it('a poll that finds the whole order printed raises the same notice', async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 8));
+        const client = makeQueryClient();
+        const user = userEvent.setup();
+        render(
+            <QueryClientProvider client={client}>
+                <AssemblyStation code="asm_1" view={assemblyView()} />
+            </QueryClientProvider>,
+        );
+        await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
+        expect(screen.getAllByRole('checkbox')).not.toHaveLength(0);
+
+        // The poll: another table printed the order's last labels.
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 10));
+        await client.refetchQueries({ queryKey: productionKeys.stationOrders('asm_1') });
+
+        const notice = await screen.findByRole('status', { name: 'Друк за замовленням закрито' });
+        expect(notice).toHaveTextContent('Замовлення № 41 закрито для друку');
+        expect(notice).toHaveTextContent(
+            '«PRO-3S4P-21700-EVE50E-01»: надруковано всі 10 шт. Більше за цим замовленням не друкуємо. Потрібно ще — зверніться до керівника зміни або старшого.',
+        );
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: 'Далі — поточний виріб заводу: «16S2P Scooter»' }),
+        ).toBeInTheDocument();
+    });
+
+    it('opens on the articles when every order is printed', async () => {
+        const read = vi
+            .spyOn(productionApi, 'getStationOrders')
+            .mockResolvedValue(ordersWith(CARD, 10, 10));
+        renderStation();
+
+        await waitFor(() => expect(read).toHaveBeenCalled());
+        expect(await screen.findByRole('button', { name: CURRENT_OFFER })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'За виробом' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        expect(
+            screen.queryByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }),
+        ).not.toBeInTheDocument();
     });
 
     it('asks for the ticks again every time the card opens', async () => {

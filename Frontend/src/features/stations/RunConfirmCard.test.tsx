@@ -171,6 +171,33 @@ describe('RunConfirmCard', () => {
         expect(screen.queryByText(/понад замовлення/)).not.toBeInTheDocument();
     });
 
+    it('caps the run at what the order needs and says why', async () => {
+        const user = userEvent.setup();
+        const { onPrint } = renderCard({ ...SUBJECT, order: { id: 41, remaining: 3 } });
+        for (const row of checkRows(SUBJECT)) {
+            await user.click(screen.getByRole('checkbox', { name: row }));
+        }
+
+        // «У-8»: the plus stops at what is left.
+        expect(screen.getByLabelText('Кількість етикеток')).toHaveValue('3');
+        expect(screen.getByRole('button', { name: 'Більше на одну' })).toBeDisabled();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+        // A larger number typed in holds the button and says why, in words.
+        fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '5' } });
+        expect(screen.getByRole('alert')).toHaveTextContent(
+            'Замовленню потрібно ще 3 — більше за ним не друкуємо.',
+        );
+        expect(screen.getByLabelText('Кількість етикеток')).toHaveAttribute('aria-invalid', 'true');
+        const print = screen.getByRole('button', { name: 'Друкувати етикетки' });
+        expect(print).toBeDisabled();
+        expect(screen.queryByText(/понад замовлення/)).not.toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '3' } });
+        await user.click(screen.getByRole('button', { name: 'Друкувати 3 етикетки' }));
+        expect(onPrint).toHaveBeenCalledWith(3);
+    });
+
     it('shows the display name under the article and the refusal in place', () => {
         render(
             <RunConfirmCard
