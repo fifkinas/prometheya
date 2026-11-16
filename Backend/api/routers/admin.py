@@ -130,6 +130,10 @@ class SpecUpdate(BaseModel):
     # posts-only form must not clear either of them by omission.
     employment_kind: EmploymentKind | None = None
     employed_since: date | None = None
+    # «Ж-9b»: «Діє з» — the day the kind counts from. Sent beside a changed
+    # kind (omitted = today), or alone to correct the current kind's date;
+    # the rules are `admin_people._employment_change`.
+    employment_kind_since: date | None = None
     # «К-N6», the owner's question 11 (11.09.2026): the answer to
     # «Змінити посаду?». False — the default, and what every older client
     # sends by omission — applies the new post's base and wipes the personal

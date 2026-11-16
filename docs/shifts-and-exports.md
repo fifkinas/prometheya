@@ -406,6 +406,58 @@ hand. Both are bounded at **92 days**: past that the server answers 413
 Neither filters `is_hidden`: payroll does not, and a sheet that dropped a
 hidden person would disagree with the workbook about the same days.
 
+## «Явка» by «Оформлення» («Ж-9», 16.11.2026)
+
+The office asked for a list of the official, the unofficial or the trainees
+for a day or a period (P-138), and then for several of them in one file
+(P-138a). Two downloads, both behind `EXPORT_SALARY` — «Оформлення» is office
+information everywhere — both refused under view-as before any read (the
+journal line would name the viewed person), both journaled under
+«Вивантаження» with the kinds named:
+
+- `GET /director/export/attendance-by-employment?date&mode&employment=…` —
+  the day's «Явка», `final` or `preview` like the plain download.
+- `GET /director/export/day-book-by-employment?start_date&end_date&employment=…`
+  — the period's «Явка» sheet alone, ≤ 92 days (`_bounded_period`).
+
+`employment` is repeatable: `official`, `unofficial`, `trainee`, `none`, one to
+four distinct values in any order. Repeats collapse, the order asked changes
+nothing (files are named and titled in the card's order), an unknown value is
+422 «Невідоме оформлення — оберіть зі списку», none at all is 422 «Оберіть
+оформлення — хоча б одне». Nobody of the chosen kinds is a 404 sentence naming
+them («… немає людей з оформленням «Офіційно» чи «Стажер» — оберіть інше
+оформлення або дату»), never an empty workbook.
+
+- **The kind is the one held on the row's own day**, read from the dated
+  table `worker_employment_kinds` through `employment_history.kinds_on`, never
+  from today's card. On 02.11.2026 four people of 108 were already filed
+  differently from their cards; a list by today's card would put them in the
+  wrong file for every past day. The table's rule and its one writer:
+  `docs/database.md` «Оформлення by date».
+- **Nothing here merges a mark.** `employment_exports` reads the plain day's
+  rows (`admin_reports.get_attendance_rows`) and the period's
+  (`period_daybook.collect`) and only files them; `tests/test_timesheet_merge.py`
+  holds it to that. So the four lists never share a person and add up to the
+  plain «Явка» — `none` takes a row with no kind that day and a deleted
+  person's pooled row (invariant 3).
+- **One kind** is that list, with no column naming the kind and no count of the
+  others. **Two or more** are one sheet in the house order (invariant 28 — the
+  kind never enters the sort key, the list is not cut into blocks) with a
+  column «Оформлення» before «Примітка». All four is the plain «Явка» plus that
+  column.
+- **«Примітка»** is the next change after the row's day, «з 14.11.2026 —
+  Офіційно», on the hours warning's soft yellow, and the column exists only
+  when at least one row has a note.
+- **The day file** is `generate_shift_report_buffer` with two keyword-only
+  arguments: `title_suffix` («ЯВКА ЗА 02.11.2026 · ОФІЦІЙНІ І СТАЖЕРИ»; three
+  kinds «…, … І …»; four «ЗА ОФОРМЛЕННЯМ») and `list_totals` («Разом
+  присутні», «Відсутні», «Усього у списку», and a line per kind when two or
+  more are ticked). The 17:40 file, Drive and the plain downloads pass neither,
+  and a test compares the plain download with the builder part for part.
+- **Names:** `Явка_{date}_офіційні_стажери.xlsx`, `Явка_проміжна_…` in preview,
+  `Явка_{date}_за_оформленням.xlsx` for all four, `Явка_{start}_{end}_…` for a
+  period, through `content_disposition()` (invariant 13).
+
 ## Two books during the pilot (batch «З»)
 
 From the pilot on, a pack's welding, soldering and testing are recorded twice: by the scan at the table (`stage_events`, `docs/stations.md`) and by the foreman, who keeps entering `work_logs` exactly as before. **The foreman's book is the one that pays until the exit criterion below is met.**

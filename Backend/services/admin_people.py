@@ -9,6 +9,8 @@ number or the contact, because a clash is almost always a typo on the wrong
 card rather than something invented.
 """
 
+from datetime import date
+
 from fastapi import HTTPException
 from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
@@ -31,7 +33,7 @@ from database.models import (
     Specialization,
     Worker,
 )
-from services import worker_journal
+from services import employment_history, worker_journal
 from services.admin_authority import (
     OFFICE_POST_REFUSAL,
     assert_can_manage,
@@ -481,6 +483,16 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         # against — a phone or an e-mail that collided with a row inserted
         # between our check and this statement.
         await db.flush()
+        # «Ж-9»: the dated row beside the column, in the same transaction, so
+        # a past day's list files the person from the day the card says.
+        if worker.employment_kind and worker.employment_kind_since:
+            await employment_history.record(
+                db,
+                worker,
+                worker.employment_kind,
+                worker.employment_kind_since,
+                current_user,
+            )
         worker_journal.record(
             db,
             worker_id=worker.id,
@@ -501,6 +513,107 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
 
     logger.info("[ШТАТ] %s додав працівника %s (№%s)", current_user.full_name, full_name, new_code)
     return worker
+
+
+def _kind_label(kind: str | None) -> str:
+    return EMPLOYMENT_KIND_LABELS.get(kind or "", "не вказано")
+
+
+def _since_refusal(previous: date) -> HTTPException:
+    """D6's sentence: a change may not be dated before the one it follows."""
+    return HTTPException(
+        status_code=422,
+        detail=(f"Раніше, {previous:%d.%m.%Y}, оформлення вже змінювали — дата має бути пізнішою"),
+    )
+
+
+async def _employment_change(
+    db: AsyncSession, worker: Worker, data, current_user: Worker, office_changes: list[str]
+) -> None:
+    """«Оформлення» and its «Діє з» («Ж-9b», P-138 D6; card «В-119» = b).
+
+    Two acts, both additive. A change of the kind takes the day it counts from
+    — today by default (a hire's first day while they wait in the archive),
+    never later, never before the row it follows — and becomes the card's
+    `employment_kind_since`, the dated row and a journal line «… з 01.11.2026».
+    A correction of the date alone adds a row for the same kind from the new
+    day and journals «… діє з 01.11.2026 (було з 14.11.2026)»: nothing is
+    edited or deleted, so a date may only move earlier — a later one would
+    leave the older row saying the kind held all along.
+
+    Omitted keys are «не чіпати» (`model_fields_set`), as everywhere on the card.
+    """
+    fields = data.model_fields_set
+    kind_sent = "employment_kind" in fields
+    since_sent = "employment_kind_since" in fields
+    asked_since: date | None = getattr(data, "employment_kind_since", None) if since_sent else None
+    today = today_kyiv()
+    # A hire who waits in the archive is filed from the first day (registration's rule).
+    first_day = worker.starts_on if worker.starts_on and worker.starts_on > today else None
+    latest = first_day or today
+
+    if kind_sent and data.employment_kind != worker.employment_kind:
+        new_kind = data.employment_kind
+        valid_from = asked_since or latest
+        if valid_from > latest:
+            raise HTTPException(status_code=422, detail="«Діє з» не може бути пізніше за сьогодні")
+        rows = await employment_history.history(db, worker.id)
+        if (
+            rows
+            and rows[-1].valid_from != employment_history.SINCE_BEFORE_RECORDS
+            and valid_from < rows[-1].valid_from
+        ):
+            raise _since_refusal(rows[-1].valid_from)
+        office_changes.append(
+            f"оформлення: '{_kind_label(worker.employment_kind)}' на "
+            f"'{_kind_label(new_kind)}' з {valid_from:%d.%m.%Y}"
+        )
+        worker.employment_kind = new_kind
+        # A cleared kind clears the date with it: «не вказано з 12.09» is not a
+        # sentence on the card; the dated row still says it from that day.
+        worker.employment_kind_since = valid_from if new_kind else None
+        await employment_history.record(db, worker, new_kind, valid_from, current_user)
+        return
+
+    kind = worker.employment_kind
+    if asked_since is None or kind is None or asked_since == worker.employment_kind_since:
+        return
+    if asked_since > latest:
+        raise HTTPException(status_code=422, detail="«Діє з» не може бути пізніше за сьогодні")
+    rows = await employment_history.history(db, worker.id)
+    # The current kind's run: the trailing rows that carry it.
+    run = len(rows)
+    while run > 0 and rows[run - 1].kind == kind:
+        run -= 1
+    started = rows[run].valid_from if run < len(rows) else worker.employment_kind_since
+    if (
+        started is not None
+        and started != employment_history.SINCE_BEFORE_RECORDS
+        and asked_since > started
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Оформлення «{_kind_label(kind)}» уже діє з {started:%d.%m.%Y} — "
+                "дату можна перенести лише на раніше"
+            ),
+        )
+    if (
+        run > 0
+        and rows[run - 1].valid_from != employment_history.SINCE_BEFORE_RECORDS
+        and asked_since < rows[run - 1].valid_from
+    ):
+        raise _since_refusal(rows[run - 1].valid_from)
+    before = (
+        f"було з {worker.employment_kind_since:%d.%m.%Y}"
+        if worker.employment_kind_since
+        else "дати не було"
+    )
+    office_changes.append(
+        f"оформлення '{_kind_label(kind)}': діє з {asked_since:%d.%m.%Y} ({before})"
+    )
+    worker.employment_kind_since = asked_since
+    await employment_history.record(db, worker, kind, asked_since, current_user)
 
 
 async def update_worker_profile(
@@ -803,20 +916,10 @@ async def update_worker_profile(
     # omitted is «не чіпати», null is «не вказано» — a state HR reaches on
     # purpose when a card turns out to have been filled in wrongly, and one a
     # posts-only save must not reach by accident.
-    if "employment_kind" in data.model_fields_set:
-        new_kind = data.employment_kind
-        if new_kind != worker.employment_kind:
-            office_changes.append(
-                "оформлення: '{}' на '{}'".format(
-                    EMPLOYMENT_KIND_LABELS.get(worker.employment_kind or "", "не вказано"),
-                    EMPLOYMENT_KIND_LABELS.get(new_kind or "", "не вказано"),
-                )
-            )
-            worker.employment_kind = new_kind
-            # «З якого числа так оформлено» — the day the office said so. A
-            # cleared kind clears the date with it: «не вказано з 12.09» is
-            # not a sentence.
-            worker.employment_kind_since = today_kyiv() if new_kind else None
+    # «Ж-9b»: the change carries the day it counts from («Діє з»), and that day
+    # alone may be corrected; both land in `worker_employment_kinds` beside
+    # the column and the journal line (`_employment_change`).
+    await _employment_change(db, worker, data, current_user, office_changes)
 
     if "employed_since" in data.model_fields_set:
         new_since = data.employed_since
