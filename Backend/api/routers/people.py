@@ -61,6 +61,9 @@ class OffRosterOut(BaseModel):
     # date for «archived» and «not_started», None for the other two.
     reason: Literal["archived", "hidden", "not_started", "partner"]
     since: str | None
+    # The stored code (`ck_workers_archive_reason`) beside «archived» only:
+    # a failed trainee's line says «Не пройшов стажування», never «архів».
+    archive_reason: Literal["dismissed", "internship_failed", "duplicate"] | None
 
 
 class TodayOut(BaseModel):

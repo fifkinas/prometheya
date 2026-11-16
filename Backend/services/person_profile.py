@@ -50,7 +50,9 @@ What else is decided here, key by key:
   function behind `GET /foreman/shift/current/day`; `None` on an off-the-floor
   card, whose day nobody leads (the table too: it comes from the same read).
 * `off_roster` — `None` on one's own card and on the roster's; on the third
-  door, the reason the card's status line names and the date it starts from.
+  door, the reason the card's status line names, the date it starts from and,
+  beside «archived», the stored `archive_reason`. Such a card names no
+  foreman either: nobody leads the day it does not read.
 
 Money leaves as a float of hryvnias, the way «Щ» and `/auth/profile/pay` send
 it: never a Decimal on the wire (invariant 5).
@@ -91,6 +93,9 @@ NOT_ON_ROSTER = (
 )
 
 OffRosterReason = Literal["archived", "hidden", "not_started", "partner"]
+
+# The largest id `workers.id` (a Postgres integer) can hold.
+MAX_WORKER_ID = 2**31 - 1
 
 # The order the status line picks the reason it names in.
 REASON_ORDER: tuple[OffRosterReason, ...] = ("archived", "hidden", "not_started", "partner")
@@ -152,14 +157,22 @@ async def _off_the_floor(
 
 
 def _off_roster(person: Worker, reasons: list[OffRosterReason]) -> dict[str, Any]:
-    """`{"reason", "since"}` for the status line: the first reason by `REASON_ORDER`."""
+    """`{"reason", "since", "archive_reason"}` for the status line.
+
+    The reason is the first by `REASON_ORDER`. `archive_reason` is the stored
+    code, carried only beside «archived»: a failed trainee is archived and
+    opens on the same right, but «К-N16b» never writes «архів» about him, so
+    the screen needs the code to say «Не пройшов стажування» instead.
+    """
     reason = reasons[0]
     since = None
+    archive_reason = None
     if reason == "archived" and person.archived_at is not None:
         since = to_kyiv(person.archived_at).date().isoformat()
+        archive_reason = person.archive_reason
     elif reason == "not_started" and person.starts_on is not None:
         since = person.starts_on.isoformat()
-    return {"reason": reason, "since": since}
+    return {"reason": reason, "since": since, "archive_reason": archive_reason}
 
 
 async def subject_for(
@@ -174,7 +187,10 @@ async def subject_for(
     if worker_id is None or worker_id == viewer.id:
         return viewer, None
     held = permissions_for(viewer)
-    if Permission.SUBMIT_REPORTS not in held:
+    # An id no `workers.id` (int4) can hold is refused before any read: bound
+    # into SQL it would overflow into a 500, which is a different answer
+    # from the one a missing id gets.
+    if Permission.SUBMIT_REPORTS not in held or not 1 <= worker_id <= MAX_WORKER_ID:
         raise HTTPException(status_code=403, detail=NOT_ON_ROSTER)
     for person in await foreman_service.get_allowed_workers(db, viewer):
         if person.id == worker_id:
@@ -346,7 +362,7 @@ async def person_profile(
                 if table
                 else None
             ),
-            "foreman": await _foreman_today(db, subject, now),
+            "foreman": None if off_roster else await _foreman_today(db, subject, now),
             "is_self": is_self,
         },
         "badge": {

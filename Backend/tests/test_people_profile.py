@@ -249,7 +249,11 @@ async def test_an_archived_person_opens_with_archive_workers(client, make_worker
     data = resp.json()
     assert data["person"]["full_name"] == "Мельник Тарас"
     # The Kyiv date of the archive, not UTC's 12th.
-    assert data["off_roster"] == {"reason": "archived", "since": "2026-11-13"}
+    assert data["off_roster"] == {
+        "reason": "archived",
+        "since": "2026-11-13",
+        "archive_reason": None,
+    }
     # Nobody leads a leaver's day: no day block, no table.
     assert data["today"] is None
     assert data["person"]["table"] is None
@@ -281,7 +285,7 @@ async def test_a_hidden_person_opens_for_the_shift_lead(client, make_worker, aut
 
     assert resp.status_code == 200, resp.text
     data = resp.json()
-    assert data["off_roster"] == {"reason": "hidden", "since": None}
+    assert data["off_roster"] == {"reason": "hidden", "since": None, "archive_reason": None}
     assert data["today"] is None
     # The shift lead holds «Оплати» and the journal's right: both stay filled.
     assert data["rates"] is not None
@@ -327,7 +331,11 @@ async def test_archived_and_hidden_needs_both_rights(client, make_worker, auth_c
     resp = await client.get(card(both), headers=auth_cookie(shift_lead))
     assert resp.status_code == 200, resp.text
     # Archived goes first in the line the card draws.
-    assert resp.json()["off_roster"] == {"reason": "archived", "since": "2026-11-13"}
+    assert resp.json()["off_roster"] == {
+        "reason": "archived",
+        "since": "2026-11-13",
+        "archive_reason": None,
+    }
 
     # Hidden without the archive right; archive right without the rank.
     await refused_like_nobody(client, card(both), auth_cookie(shift_lead_no_archive))
@@ -342,7 +350,11 @@ async def test_a_first_day_ahead_opens_with_view_all_logs(client, make_worker, a
     resp = await client.get(card(hire), headers=auth_cookie(foreman))
 
     assert resp.status_code == 200, resp.text
-    assert resp.json()["off_roster"] == {"reason": "not_started", "since": starts.isoformat()}
+    assert resp.json()["off_roster"] == {
+        "reason": "not_started",
+        "since": starts.isoformat(),
+        "archive_reason": None,
+    }
     assert resp.json()["today"] is None
 
 
@@ -364,7 +376,11 @@ async def test_a_future_hire_waiting_in_the_archive_is_not_started_not_archived(
     resp = await client.get(card(hire), headers=auth_cookie(foreman))
 
     assert resp.status_code == 200, resp.text
-    assert resp.json()["off_roster"] == {"reason": "not_started", "since": starts.isoformat()}
+    assert resp.json()["off_roster"] == {
+        "reason": "not_started",
+        "since": starts.isoformat(),
+        "archive_reason": None,
+    }
 
 
 async def test_a_first_day_ahead_is_refused_without_view_all_logs(client, make_worker, auth_cookie):
@@ -390,7 +406,7 @@ async def test_an_outside_partner_opens_with_view_all_logs(
     resp = await client.get(card(partner), headers=auth_cookie(foreman))
 
     assert resp.status_code == 200, resp.text
-    assert resp.json()["off_roster"] == {"reason": "partner", "since": None}
+    assert resp.json()["off_roster"] == {"reason": "partner", "since": None, "archive_reason": None}
     assert resp.json()["today"] is None
 
 
@@ -424,3 +440,36 @@ async def test_on_the_floor_outside_the_trade_is_still_refused_like_nobody(
     solderer = await make_worker("worker", specialization="solderer")
 
     await refused_like_nobody(client, card(solderer), auth_cookie(senior))
+
+
+async def test_a_failed_trainee_carries_his_archive_reason(client, make_worker, auth_cookie):
+    # «К-N16b»: the same reason and right as any archived person, but the
+    # screen must be able to say «Не пройшов стажування» instead of «архів».
+    foreman = await make_worker("sub_admin", specialization="foreman")
+    trainee = await make_worker(
+        "worker",
+        specialization="welder",
+        archived_at=ARCHIVED_AT,
+        archive_reason="internship_failed",
+    )
+
+    resp = await client.get(card(trainee), headers=auth_cookie(foreman))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["off_roster"] == {
+        "reason": "archived",
+        "since": "2026-11-13",
+        "archive_reason": "internship_failed",
+    }
+    # Nobody leads the day of a person off the floor.
+    assert resp.json()["person"]["foreman"] is None
+
+
+@pytest.mark.parametrize("worker_id", [2**31, 2**63, 0, -5])
+async def test_an_id_no_row_can_hold_is_refused_like_nobody(
+    client, make_worker, auth_cookie, worker_id
+):
+    # Bound into SQL, 2**31 would overflow int4 into a 500.
+    director = await make_worker("super_admin", specialization="director")
+
+    await refused_like_nobody(client, f"/api/v1/people/{worker_id}/profile", auth_cookie(director))

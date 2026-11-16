@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { QrCode } from 'lucide-react';
 
-import { ApiError } from '@/api/client';
+import { ApiError, isRetriable } from '@/api/client';
 import type { PersonProfileData } from '@/api/people.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar, Badge, Button } from '@/components/ui';
 import { MyBadge } from '@/MobileAuth/components/MyBadge';
+import { describeSessionFailure } from '@/features/auth/sessionFailure';
 import { shiftsWord, shortDay } from '@/MobileAuth/components/cabinetWords';
 import { kyivClock, kyivISODate } from '@/features/control-panel/sections/production/kyivClock';
 import { monthLabel } from '@/features/control-panel/sections/payments/payments.utils';
@@ -63,6 +64,13 @@ function dayMonthYear(iso: string): string {
 function offRosterLine(off: NonNullable<PersonProfileData['off_roster']>): string {
     switch (off.reason) {
         case 'archived':
+            // «К-N16b»: a failed trainee is a category of its own, and the
+            // word «архів» is never written about him.
+            if (off.archive_reason === 'internship_failed') {
+                return off.since
+                    ? `Не пройшов стажування, ${dayMonthYear(off.since)}`
+                    : 'Не пройшов стажування';
+            }
             return off.since ? `В архіві з ${dayMonthYear(off.since)}` : 'В архіві';
         case 'hidden':
             return 'Прихована у списках';
@@ -84,21 +92,27 @@ interface ProfileLoadErrorProps {
 /**
  * Why the card did not come, and a way out only where one exists («Р-27k»).
  *
- * An `ApiError` is the server's answer — a refusal says its cause in its own
+ * A 4xx is the server's decision — a refusal says its cause in its own
  * sentence, and asking again would get the same sentence, so there is no
- * button for it (the frame's «Закрити» stays). Anything else means the
- * server was not reached, and «Спробувати ще раз» is the repair. The same
- * line invariant 29 draws for writes.
+ * button for it (the frame's «Закрити» stays). A network failure or a 5xx
+ * (nginx during a deploy swap, the application falling) is the server not
+ * deciding, and «Спробувати ще раз» is the repair — `isRetriable`, the same
+ * line invariant 29 draws for writes. A 5xx is said in the session screen's
+ * words rather than as «API Error: 502».
  */
 export function ProfileLoadError({ error, onRetry, retrying, compact }: ProfileLoadErrorProps) {
-    const answered = error instanceof ApiError;
+    const answered = !isRetriable(error);
+    const message =
+        error instanceof ApiError && error.status >= 500
+            ? describeSessionFailure(error)
+            : error.message;
     return (
         <div className={`flex flex-col items-start ${compact ? 'gap-2' : 'gap-3'}`}>
             <p
                 role="alert"
                 className={`m-0 font-semibold text-danger ${compact ? 'text-sm' : 'text-[15px]'}`}
             >
-                {error.message}
+                {message}
             </p>
             {!answered && (
                 <Button variant="secondary" size="sm" onClick={onRetry} isLoading={retrying}>

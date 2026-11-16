@@ -169,10 +169,21 @@ describe('PersonProfile draws what arrived and nothing else', () => {
 
 describe('An off-the-floor card names why, in one line under the name («Р-27k»)', () => {
     it.each([
-        [{ reason: 'archived', since: '2026-11-12' }, 'В архіві з 12.11.2026'],
-        [{ reason: 'hidden', since: null }, 'Прихована у списках'],
-        [{ reason: 'not_started', since: '2026-11-20' }, 'Перший день — 20.11.2026'],
-        [{ reason: 'partner', since: null }, 'Партнер, не у штаті'],
+        [
+            { reason: 'archived', since: '2026-11-12', archive_reason: 'dismissed' },
+            'В архіві з 12.11.2026',
+        ],
+        [{ reason: 'hidden', since: null, archive_reason: null }, 'Прихована у списках'],
+        [
+            { reason: 'not_started', since: '2026-11-20', archive_reason: null },
+            'Перший день — 20.11.2026',
+        ],
+        [{ reason: 'partner', since: null, archive_reason: null }, 'Партнер, не у штаті'],
+        // «К-N16b»: never «архів» about a failed trainee.
+        [
+            { reason: 'archived', since: '2026-11-12', archive_reason: 'internship_failed' },
+            'Не пройшов стажування, 12.11.2026',
+        ],
     ] as const)('%o reads «%s» and draws no day', (off_roster, line) => {
         render(
             providers(
@@ -253,6 +264,17 @@ describe('PersonProfileDrawer lives in the address', () => {
         expect(within(card).getAllByRole('button', { name: /Закрити/ }).length).toBeGreaterThan(0);
     });
 
+    it('offers to ask again on a 5xx and says it in Ukrainian, not «API Error: 502»', async () => {
+        vi.mocked(peopleApi.profile).mockRejectedValue(new ApiError(502, null));
+        renderApp('/foreman-dashboard?person=17');
+
+        const card = await screen.findByRole('dialog', { name: 'Картка людини' });
+        expect(await within(card).findByRole('alert')).toHaveTextContent(
+            'Сервер тимчасово не відповідає. Спробуйте ще раз.',
+        );
+        expect(within(card).getByRole('button', { name: 'Спробувати ще раз' })).toBeInTheDocument();
+    });
+
     it('offers to ask again when the server was not reached', async () => {
         const user = userEvent.setup();
         vi.mocked(peopleApi.profile)
@@ -276,7 +298,7 @@ describe('PersonProfileDrawer lives in the address', () => {
             ...foremanView,
             page: true,
             today: null,
-            off_roster: { reason: 'archived', since: '2026-11-12' },
+            off_roster: { reason: 'archived', since: '2026-11-12', archive_reason: 'dismissed' },
         });
         renderApp('/control-panel?person=17');
 
@@ -292,7 +314,7 @@ describe('PersonProfileDrawer lives in the address', () => {
             ...foremanView,
             page: true,
             today: null,
-            off_roster: { reason: 'hidden', since: null },
+            off_roster: { reason: 'hidden', since: null, archive_reason: null },
         });
         renderApp('/control-panel?person=17');
 

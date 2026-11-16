@@ -37,6 +37,8 @@ export const PersonProfileSchema = z.object({
         .object({
             reason: z.enum(['archived', 'hidden', 'not_started', 'partner']),
             since: z.string().nullable(),
+            /** The stored code beside «archived»; a failed trainee is never called «архів». */
+            archive_reason: z.enum(['dismissed', 'internship_failed', 'duplicate']).nullable(),
         })
         .nullable(),
     today: z
