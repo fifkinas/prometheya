@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+# The release keystore is the owner's alone and never lives in this tree.
+release.keystore
+*.jks

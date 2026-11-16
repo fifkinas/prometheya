@@ -1,0 +1,2 @@
+# The committed debug signing key is a PKCS#12 file: never let git touch its bytes.
+*.keystore binary

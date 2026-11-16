@@ -1,0 +1,111 @@
+name: 📱 Tablet shell
+
+# The tablet's own kiosk shell («Т-14», `kiosk-android/`, docs/stations.md
+# «The tablet's own shell»): the JVM unit tests of its pure logic and a debug
+# APK signed with the committed debug key, kept as the run's artifact.
+#
+# Where it runs (docs/ci.md, «The tablet shell's job»): a GitHub-hosted runner,
+# never the plant's. The plant runner's workspace is production and its gates
+# run only `docker` (pr.yml); this job needs a JDK and the Android SDK, which
+# the hosted image carries. Nothing here reads a secret: the release keystore
+# is the owner's and is not part of any CI run.
+#
+# No Gradle wrapper is committed (no binary in the tree): this job installs one
+# pinned Gradle version, checks its published sha256, and calls it directly.
+
+on:
+  push:
+    branches: [ "dev", "t14a-*" ]
+    paths:
+      - "kiosk-android/**"
+      - ".github/workflows/kiosk-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kiosk-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shell:
+    name: 🧪 JVM tests and the debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GRADLE_VERSION: "8.10.2"
+      GRADLE_SHA256: "31c55713e40233a8303827ceb42ca48a47267a0ad4bab9177123121e71524c26"
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ☕ JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 🐘 The pinned Gradle
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gradle.zip" \
+            "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
+          echo "${GRADLE_SHA256}  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-${GRADLE_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: 🤖 Android platform 34
+        run: |
+          set -eo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" --install "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          echo "sdk.dir=$ANDROID_HOME" > kiosk-android/local.properties
+
+      - name: 🧪 JVM unit tests
+        working-directory: kiosk-android
+        run: gradle --no-daemon --stacktrace :core:test
+
+      - name: 🔢 Count the tests
+        if: always()
+        working-directory: kiosk-android
+        run: |
+          python3 - <<'EOF'
+          import glob, os, xml.etree.ElementTree as ET
+          tests = failures = errors = skipped = 0
+          for path in glob.glob("core/build/test-results/test/*.xml"):
+              root = ET.parse(path).getroot()
+              tests += int(root.get("tests", 0))
+              failures += int(root.get("failures", 0))
+              errors += int(root.get("errors", 0))
+              skipped += int(root.get("skipped", 0))
+          line = f"{tests} JVM tests, {failures} failures, {errors} errors, {skipped} skipped"
+          print(f"::notice title=JVM tests::{line}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write(f"**{line}**\n")
+          EOF
+
+      - name: 📦 Debug APK
+        working-directory: kiosk-android
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
+
+      - name: 📤 Keep the APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prometheya-kiosk-debug
+          path: kiosk-android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 📤 Keep the test report on a failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kiosk-android-test-report
+          path: kiosk-android/core/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
