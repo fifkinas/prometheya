@@ -34,7 +34,9 @@ Two rules follow from that shape:
 - **What breaks when it turns:** every token it signed fails on its signature at the next request.
   That is every worker and management session (`create_access_token`), **every wall tablet's and
   every station's kiosk cookie** (`create_kiosk_token`, a year long), every station-PIN seat
-  session and every «перегляд очима» token (`create_view_as_token`). The stored kiosk password
+  session, every «перегляд очима» token (`create_view_as_token`) and every «Вхід з дому» cookie
+  (`core/home_session.py` keys on HMAC of this secret; the worker signs in from home again
+  after the floor proof, СК-45). The stored kiosk password
   itself survives (its fingerprint lives in the database, not in the key), so each tablet and
   station asks for the same password again.
 - **Order:**
