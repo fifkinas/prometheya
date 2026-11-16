@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
+
 import { Badge } from './Badge';
 
 export interface TabItem {
@@ -82,10 +84,16 @@ export interface TabsProps {
      * the accent — a section's own row of sub-sections under its heading
      * («Р-27», pass 3; S8's «Люди і години · Виробіток · Брак»). The pill
      * (`pill`, the default) stays for a strip that switches what one card
-     * shows. No thumb under `line`: the underline is the selected tab's own
-     * border, so nothing slides.
+     * shows. Under `line` the underline is one bar that travels to the
+     * pressed tab («Р-27i»; see the bar below).
      */
     variant?: 'pill' | 'line';
+    /**
+     * A tab is about to be pressed — the pointer is over it, it has focus, a
+     * finger touched it («Р-27i», m2). The caller starts what that tab will
+     * need (its chunk, its main read), so the press finds it ready.
+     */
+    onIntent?: (id: string) => void;
 }
 
 /**
@@ -105,8 +113,16 @@ export function Tabs({
     scrollHint = false,
     wrap = false,
     variant = 'pill',
+    onIntent,
 }: TabsProps) {
     const line = variant === 'line';
+    const reduced = usePrefersReducedMotion();
+    // The underline travels only once the person has switched: its first
+    // placement — the mount, a section switch (the caller keys the row by
+    // its section) — stands still, so it never slides in from zero.
+    const [mountedActive] = useState(active);
+    const [switched, setSwitched] = useState(false);
+    if (!switched && active !== mountedActive) setSwitched(true);
     // `wrap` means nothing without `fill`: a scroller gives every tab the
     // width its label asks for, so no label ever needs a second line.
     const wraps = fill && wrap;
@@ -217,12 +233,12 @@ export function Tabs({
     }, [active, tabs.length, badges, scrollHint]);
 
     // One screenful per press, and the strip's own width is the screenful.
-    // `scrollBy` and not `scrollLeft +=` so the row slides — a strip that
-    // jumps leaves the person to work out whether it moved by one tab or six.
+    // Instant, never `behavior: 'smooth'`: no smooth scrolling anywhere (the
+    // owner's rule of 30.10.2026, restated for «Р-27i»).
     const step = (dir: -1 | 1) => {
         const list = listRef.current;
         if (!list) return;
-        list.scrollBy({ left: dir * list.clientWidth, behavior: 'smooth' });
+        list.scrollBy({ left: dir * list.clientWidth });
     };
 
     const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -288,6 +304,27 @@ export function Tabs({
                         style={{ width: thumb.width, transform: `translateX(${thumb.left}px)` }}
                     />
                 )}
+                {/* «Р-27i»: the line's underline, one bar for the row. Placed by
+                    `translateX` and sized by `scaleX` from a 1px base, so its
+                    position AND its width travel on the compositor — nothing is
+                    laid out (the pill above moves by transform and snaps its
+                    width; the underline must not). Its box is the selected
+                    tab's own border (`-bottom-px`, 2px): each tab keeps that
+                    border as a transparent spacer, so the row keeps its height,
+                    and until the first measure the selected tab still draws its
+                    own. Inside the scroller, so under `scrollHint` it scrolls
+                    with the tabs. No transition under reduced motion: it stands
+                    in its new place on the first frame. */}
+                {thumb && line && (
+                    <span
+                        aria-hidden="true"
+                        data-testid="tab-underline"
+                        className={`pointer-events-none absolute -bottom-px left-0 z-[1] h-0.5 w-px origin-left bg-accent ${
+                            switched && !reduced ? 'mark-travel' : ''
+                        }`}
+                        style={{ transform: `translateX(${thumb.left}px) scaleX(${thumb.width})` }}
+                    />
+                )}
                 {tabs.map((tab) => {
                     const selected = tab.id === active;
                     return (
@@ -300,6 +337,11 @@ export function Tabs({
                             tabIndex={selected ? 0 : -1}
                             data-emphasis={tab.emphasis ? 'true' : undefined}
                             onClick={() => onChange(tab.id)}
+                            {...(onIntent && {
+                                onPointerEnter: () => onIntent(tab.id),
+                                onFocus: () => onIntent(tab.id),
+                                onTouchStart: () => onIntent(tab.id),
+                            })}
                             // `min-h-11 md:min-h-0`: 44px wherever a finger is the
                             // pointer, and the desktop's own density above that —
                             // a director's tablist is read at arm's length with a
@@ -316,7 +358,9 @@ export function Tabs({
                             className={`relative z-[1] flex ${wraps ? 'items-start' : 'items-center'} gap-2 font-semibold whitespace-nowrap transition-colors duration-100 ${
                                 line
                                     ? `-mb-px min-h-11 border-b-2 text-[15px] ${
-                                          selected ? 'border-accent' : 'border-transparent'
+                                          selected && !thumb
+                                              ? 'border-accent'
+                                              : 'border-transparent'
                                       }`
                                     : `rounded-sm ${tab.emphasis ? 'text-base' : 'text-sm'}`
                             } ${

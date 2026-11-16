@@ -154,6 +154,9 @@
 
   /* House easing (ease-swift utility). Same curve the entry animations use. */
   --ease-swift: cubic-bezier(0.16, 1, 0.3, 1);
+  /* «Р-27i»: the curve of a layer leaving — it accelerates away, so leaving
+     reads faster than coming (sentence 3 of «Рух», docs/frontend.md). */
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 
   /* Elevation, themed via --p-* (parity-checked by theme.test.ts). */
   --shadow-1: var(--p-shadow-1);
@@ -724,6 +727,14 @@ html {
   --dur-1: 120ms;
   --dur-2: 200ms;
   --dur-3: 320ms;
+  /* «Р-27i»: the strength of motion, the owner's «Помітно» (m7, 16.11.2026).
+     `--shift-2` is how far a screen travels as it enters, `--dur-enter` how
+     long it takes; `--shift-1` is the short travel of a layer or a row, the
+     same at every strength. «Стримано» would be 8px / 160ms, «Виразно»
+     28px / 320ms — one edit here, nothing else moves. */
+  --shift-1: 8px;
+  --shift-2: 16px;
+  --dur-enter: 220ms;
   --p-glass: color-mix(in srgb, var(--p-surface) 72%, transparent);
   --p-glass-line: color-mix(in srgb, var(--p-ink) 12%, transparent);
   --p-badge-ink: #111111;
@@ -810,4 +821,56 @@ html {
 }
 @media (prefers-reduced-motion: reduce) {
   .animate-drawer-in { animation: none; }
+}
+
+/* «Р-27i», pass i-1: a screen of «Панель» comes from where you pressed
+   (sentence 1 of «Рух», docs/frontend.md). The new screen enters alone — the
+   old one is gone the same frame — from opacity 0.35, never 0 (the shell
+   around it is painted; a transparent first frame reads as a blink), across
+   `--shift-2` on the house curve. `backwards` and not `both`: once it lands
+   no transform is left on the panel, so a `fixed` bar inside it is pinned to
+   the viewport again (a kept transform makes the panel its containing block).
+   `PanelApp` puts the class on only after a switch — never on a first paint,
+   never under reduced motion (`usePrefersReducedMotion`), so there the
+   from-state is never painted at all. */
+@keyframes panel-enter {
+  from {
+    opacity: 0.35;
+    transform: translate(var(--enter-x, 0), var(--enter-y, 0));
+  }
+}
+.panel-enter-right,
+.panel-enter-left,
+.panel-enter-down,
+.panel-enter-up {
+  animation: panel-enter var(--dur-enter) var(--ease-swift) backwards;
+}
+.panel-enter-right { --enter-x: var(--shift-2); }
+.panel-enter-left { --enter-x: calc(-1 * var(--shift-2)); }
+.panel-enter-down { --enter-y: var(--shift-2); }
+.panel-enter-up { --enter-y: calc(-1 * var(--shift-2)); }
+
+/* «Р-27i»: a mark travels, it never jumps (sentence 2) — the tab row's
+   underline, the rail's mark and the dock's pill. Transform only, 200 ms on
+   the house curve. The components add `.mark-travel` only after the first
+   placement (a mark never slides in from zero) and never under reduced
+   motion, where the mark has no transition and simply stands in its new
+   place: a duration collapsed to 0.01 ms still holds it one frame in the old
+   one (P-126, the build rule). */
+.mark-travel {
+  transition: transform var(--dur-2) var(--ease-swift);
+}
+
+/* «Р-27i»: the same list under another filter keeps its rows while the new
+   ones load (`placeholderData`), dimmed — they say «this is the previous
+   answer», and the list does not blank for a second. */
+.is-stale {
+  opacity: 0.6;
+  transition: opacity var(--dur-1) var(--ease-swift);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mark-travel,
+  .is-stale {
+    transition: none;
+  }
 }

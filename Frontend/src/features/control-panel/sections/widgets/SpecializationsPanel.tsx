@@ -40,6 +40,7 @@ import {
 } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
+import { postDictionaryQuery } from '@/features/panel/queries/staff';
 import { perHour } from '@/lib/money';
 import { plural } from '@/lib/plural';
 import { BUNDLE_KIND_LABEL } from '@/lib/roles';
@@ -417,10 +418,7 @@ export default function SpecializationsPanel({
     // shut. A bare `SystemRole | null` could not tell those two apart.
     const [bundleEdit, setBundleEdit] = useState<{ bundle: SystemRole | null } | null>(null);
 
-    const { data: dictionaryData, isLoading } = useQuery({
-        queryKey: staffKeys.postDictionary(),
-        queryFn: staffApi.getPostDictionary,
-    });
+    const { data: dictionaryData, isLoading } = useQuery(postDictionaryQuery());
     const dictionary = dictionaryData?.rows ?? [];
     const groups = dictionaryData?.groups ?? [];
     const mayRetire = dictionaryData?.mayRetire ?? true;

@@ -2,10 +2,9 @@ import { BatteryCharging, Cpu, FileSpreadsheet, Palette } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 
-import { directorApi } from '@/api/director.api';
-import { directorKeys } from '@/api/queryKeys';
 import { TabPanel, Tabs, type TabItem } from '@/components/ui';
 import { usePersistentState } from '@/hooks/usePersistentState';
+import { batteriesQuery, cellsQuery } from '@/features/panel/queries/director';
 import CellsPanel from '@/features/control-panel/sections/batteries/CellsPanel';
 import ColorsPanel from '@/features/control-panel/sections/batteries/ColorsPanel';
 import ImportPanel from '@/features/control-panel/sections/batteries/ImportPanel';
@@ -59,18 +58,11 @@ export default function BatteriesTab({
     canManageWarehouse,
     section: asked,
 }: BatteriesTabProps) {
-    const { data: batteries = [], isLoading } = useQuery({
-        queryKey: directorKeys.batteries(),
-        queryFn: () => directorApi.getBatteries(),
-    });
+    const { data: batteries = [], isLoading } = useQuery(batteriesQuery());
 
-    const { data: cells = [], isLoading: cellsLoading } = useQuery({
-        queryKey: directorKeys.cells(),
-        // Retired ones included, under the one key the directory has: «Елементи»
-        // is where a retired cell is brought back, and the catalogue card needs
-        // the row of a cell that has since been retired to name its maker.
-        queryFn: () => directorApi.getCells(true),
-    });
+    // Retired cells included (`cellsQuery`): the catalogue card needs the row
+    // of a cell that has since been retired to name its maker.
+    const { data: cells = [], isLoading: cellsLoading } = useQuery(cellsQuery());
 
     const sections: TabItem[] = [
         {

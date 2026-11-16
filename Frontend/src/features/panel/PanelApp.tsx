@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangle, Home, Search } from 'lucide-react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 
@@ -8,7 +8,6 @@ import {
     ConnectionBadge,
     EmptyState,
     FullScreenLoader,
-    Skeleton,
     TabPanel,
     Tabs,
 } from '@/components/ui';
@@ -25,6 +24,7 @@ import { useDirectorData } from '@/features/control-panel/sections/useDirectorDa
 import { useOpenTrialCount } from '@/features/control-panel/useOpenTrialCount';
 import MyProfileModal from '@/features/profile/MyProfileModal';
 import { usePersistentState } from '@/hooks/usePersistentState';
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import { noteServerBuild } from '@/lib/appUpdate';
 import { todayLocalISO } from '@/lib/date';
 import { CardBoundary } from '@/TabletApp/components/CardBoundary';
@@ -36,6 +36,9 @@ import PanelDock from './PanelDock';
 import PanelItemBody, { type PanelItemContext } from './PanelItemBody';
 import PanelNav from './PanelNav';
 import { resolvePanelPlace, type PanelPlace } from './panelLanding';
+import { ENTRY_CLASS, entryDirection, type EntryDirection } from './panelMotion';
+import { usePanelPrefetch } from './panelPrefetch';
+import { PanelSuspense } from './PanelSkeleton';
 import {
     SOURCE_HOME,
     openSections,
@@ -115,6 +118,8 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     const location = useLocation();
     const params = useParams();
     const coarse = useCoarsePointer();
+    const reducedMotion = usePrefersReducedMotion();
+    const prefetch = usePanelPrefetch();
 
     // The control panel remembered its section in the browser; the address
     // does that now, and a stale value must not be read by anything again.
@@ -267,6 +272,17 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
         setLastPath(activePath);
         if (lastPath === boardPath && boardAsk !== null) setBoardAsk(null);
     }
+    // «Р-27i», m1: where the screen now open came from — the side of the
+    // pressed tab, or above / below for another section (`panelMotion`).
+    // `drawn` is the tab the shell last drew, so a tab never drawn (the
+    // landing an arrival skips, the loader's moment) is never a «from»: the
+    // first paint never enters. Decided once per switch: a refetch, a badge,
+    // any later render keeps it, and the entering element is keyed by the
+    // tab, so it never plays again.
+    const [motion, setMotion] = useState<{ drawn: string | null; entry: EntryDirection | null }>({
+        drawn: null,
+        entry: null,
+    });
 
     if (isAuthChecking || !isReady) {
         return <FullScreenLoader label="Завантажуємо панель" />;
@@ -275,6 +291,11 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     if (arrivalPending && arrivalPath !== null && arrivalPath !== activePath) {
         return <Navigate to={arrivalPath} replace />;
     }
+
+    if (motion.drawn !== activePath) {
+        setMotion({ drawn: activePath, entry: entryDirection(motion.drawn, activePath) });
+    }
+    const entry = motion.drawn === activePath ? motion.entry : null;
 
     const goToHit = (target: SearchTarget) => goTo(target.section, target.workerId);
     const canOpenBoard = openIds.has('personnel');
@@ -322,6 +343,14 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     const openSearch = () => {
         setFocusWorkerId(null);
         setSearchOpen(true);
+    };
+
+    // «Р-27i», m2: a section approached in the rail or the dock starts what
+    // its first tab needs (the tab its link opens).
+    const prefetchSection = (id: string) => {
+        const section = open.find((entry) => entry.id === id);
+        const first = section?.tabs[0];
+        if (section && first) prefetch(section.path, first);
     };
 
     // The phone's bar only: from 768 px up the search heads the sidebar and
@@ -413,11 +442,26 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
         const tabs = section.tabs;
         const freshHere = freshOf(section.path, tab);
         const tabId = `${section.path}-${tab.key}`;
+        // The tab's own boundary, keyed by it: a lazy screen shows the tab's
+        // shaped skeleton HERE, and the title and the tab row above stay put.
         const content = (
-            <CardBoundary key={tabId} name={tab.label}>
-                <PanelItemBody section={section.path} tab={tab.key} open={tab.open} ctx={ctx} />
-            </CardBoundary>
+            <PanelSuspense key={tabId} shape={tab.skeleton}>
+                <CardBoundary name={tab.label}>
+                    <PanelItemBody
+                        section={section.path}
+                        tab={tab.key}
+                        open={tab.open}
+                        shape={tab.skeleton}
+                        ctx={ctx}
+                    />
+                </CardBoundary>
+            </PanelSuspense>
         );
+        // «Р-27i», m1: the new screen enters alone, keyed by the tab (two
+        // screens are never mounted together), from the side of the press —
+        // and not at all under reduced motion, where its from-state would
+        // otherwise be painted for one frame.
+        const enter = entry && !reducedMotion ? ENTRY_CLASS[entry] : '';
         body = (
             <>
                 {/* «Ю»: only the tab a change is about says so, in one line. */}
@@ -429,7 +473,11 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                 </h1>
                 {tabs.length > 1 ? (
                     <>
+                        {/* Keyed by the section: a section switch places the
+                            underline afresh — it never slides in from another
+                            section's row. */}
                         <Tabs
+                            key={section.path}
                             variant="line"
                             label={`Розділ «${section.label}»`}
                             tabs={tabs.map((entry) => {
@@ -449,20 +497,25 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                             onChange={(id) =>
                                 goToTab(section.path, id.slice(section.path.length + 1))
                             }
+                            onIntent={(id) => {
+                                const next = tabs.find(
+                                    (entry) => `${section.path}-${entry.key}` === id,
+                                );
+                                if (next) prefetch(section.path, next);
+                            }}
                             scrollHint
                         />
                         <TabPanel
+                            key={tabId}
                             id={tabId}
                             active={tabId}
-                            {...(fill && {
-                                className: 'lg:flex lg:min-h-0 lg:flex-1 lg:flex-col',
-                            })}
+                            className={`${enter} ${fill ? 'lg:flex lg:min-h-0 lg:flex-1 lg:flex-col' : ''}`}
                         >
                             {content}
                         </TabPanel>
                     </>
                 ) : (
-                    <TabPanel nested id={tabId} active={tabId}>
+                    <TabPanel key={tabId} nested id={tabId} active={tabId} className={enter}>
                         {content}
                     </TabPanel>
                 )}
@@ -491,6 +544,7 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
             <PanelNav
                 sections={sectionNav}
                 active={activeSection?.id ?? ''}
+                onIntent={prefetchSection}
                 onSearch={dashboardData ? openSearch : undefined}
                 footer={
                     dashboardData ? (
@@ -550,27 +604,27 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                         item gets a fresh boundary: the router runs navigations
                         inside `startTransition`, which would otherwise keep the
                         previous item on screen with no sign that a click took. */}
-                    <Suspense
+                    <PanelSuspense
                         key={
                             place.kind === 'tab'
-                                ? `${place.section.path}-${place.tab.key}`
+                                ? `section-${place.section.path}`
                                 : place.kind === 'person'
                                   ? `person-${place.workerId}`
                                   : place.kind
                         }
-                        fallback={
-                            <div data-testid="panel-content-loading">
-                                <Skeleton lines={8} />
-                            </div>
-                        }
+                        shape={place.kind === 'tab' ? place.tab.skeleton : 'cards'}
                     >
                         {body}
-                    </Suspense>
+                    </PanelSuspense>
                 </div>
             </div>
 
             {/* Below 768: the sections under the thumb, «Ще» for the rest. */}
-            <PanelDock sections={sectionNav} active={activeSection?.id ?? ''} />
+            <PanelDock
+                sections={sectionNav}
+                active={activeSection?.id ?? ''}
+                onIntent={prefetchSection}
+            />
         </div>
     );
 }
