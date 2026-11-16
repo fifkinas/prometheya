@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { Tabs } from './Tabs';
@@ -363,5 +363,116 @@ describe('Tabs with wrap', () => {
             expect(tab.querySelector('.truncate')).not.toBeNull();
             expect(tab).toHaveClass('items-center');
         }
+    });
+});
+
+/**
+ * «Р-27i»: the `line` variant's underline is one bar that travels — placed by
+ * `translateX`, sized by `scaleX` from a 1px base — instead of each tab's own
+ * border jumping. Its box must be the active tab's, it must not slide in on
+ * the first render, and under reduced motion it must stand in its new place
+ * on the first frame.
+ */
+describe('the line underline', () => {
+    const rowTabs = [
+        { id: 'hours', label: 'Люди і години' },
+        { id: 'output', label: 'Виробіток' },
+        { id: 'defects', label: 'Брак' },
+    ];
+
+    /** The bar's box from its transform: [left, width]. */
+    function barBox(): [number, number] {
+        const transform = screen.getByTestId('tab-underline').style.transform;
+        const match = /translateX\((-?[\d.]+)px\) scaleX\(([\d.]+)\)/.exec(transform);
+        expect(match).not.toBeNull();
+        return [Number(match?.[1]), Number(match?.[2])];
+    }
+
+    function expectOnTab(name: string) {
+        const tab = screen.getByRole('tab', { name });
+        const [left, width] = barBox();
+        expect(Math.abs(left - tab.offsetLeft)).toBeLessThanOrEqual(1);
+        expect(Math.abs(width - tab.offsetWidth)).toBeLessThanOrEqual(1);
+    }
+
+    let originalMatchMedia: typeof window.matchMedia;
+    beforeEach(() => {
+        originalMatchMedia = window.matchMedia;
+    });
+    afterEach(() => {
+        window.matchMedia = originalMatchMedia;
+    });
+
+    function reduceMotion() {
+        window.matchMedia = (query: string) => {
+            const list = originalMatchMedia(query);
+            Object.defineProperty(list, 'matches', {
+                value: query.includes('prefers-reduced-motion'),
+            });
+            return list;
+        };
+    }
+
+    it('sits on the active tab, and on the new one after a switch', () => {
+        const { rerender } = render(
+            <Tabs variant="line" tabs={rowTabs} active="hours" onChange={() => {}} />,
+        );
+        expectOnTab('Люди і години');
+
+        rerender(<Tabs variant="line" tabs={rowTabs} active="defects" onChange={() => {}} />);
+        expectOnTab('Брак');
+    });
+
+    it('carries no transition on the first render, and travels after a switch', () => {
+        const { rerender } = render(
+            <Tabs variant="line" tabs={rowTabs} active="output" onChange={() => {}} />,
+        );
+        expect(screen.getByTestId('tab-underline')).not.toHaveClass('mark-travel');
+
+        rerender(<Tabs variant="line" tabs={rowTabs} active="hours" onChange={() => {}} />);
+        expect(screen.getByTestId('tab-underline')).toHaveClass('mark-travel');
+    });
+
+    it('jumps under reduced motion: the first frame after the press is the settled one', () => {
+        reduceMotion();
+        const { rerender } = render(
+            <Tabs variant="line" tabs={rowTabs} active="hours" onChange={() => {}} />,
+        );
+        rerender(<Tabs variant="line" tabs={rowTabs} active="defects" onChange={() => {}} />);
+
+        const bar = screen.getByTestId('tab-underline');
+        expect(bar).not.toHaveClass('mark-travel');
+        expect(bar.style.transition).toBe('');
+        expectOnTab('Брак');
+    });
+
+    it('leaves each tab its border as a transparent spacer once the bar is placed', () => {
+        render(<Tabs variant="line" tabs={rowTabs} active="output" onChange={() => {}} />);
+        for (const tab of screen.getAllByRole('tab')) {
+            expect(tab).toHaveClass('border-b-2', 'border-transparent');
+        }
+    });
+
+    it('draws no bar under the pill variant', () => {
+        render(<Tabs tabs={rowTabs} active="output" onChange={() => {}} />);
+        expect(screen.queryByTestId('tab-underline')).toBeNull();
+    });
+
+    it('tells the caller which tab is about to be pressed', () => {
+        const asked: string[] = [];
+        render(
+            <Tabs
+                variant="line"
+                tabs={rowTabs}
+                active="hours"
+                onChange={() => {}}
+                onIntent={(id) => asked.push(id)}
+            />,
+        );
+        const output = screen.getByRole('tab', { name: 'Виробіток' });
+        fireEvent.pointerEnter(output);
+        fireEvent.focus(output);
+        fireEvent.touchStart(screen.getByRole('tab', { name: 'Брак' }));
+        expect(asked).toEqual(['output', 'output', 'defects']);
     });
 });

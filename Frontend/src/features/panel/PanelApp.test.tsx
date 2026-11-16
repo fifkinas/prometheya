@@ -1,6 +1,7 @@
 import { lazy, type ReactNode } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -212,17 +213,22 @@ const entry = (at: string, section: string, text: string): ChangeEntry => ({
 /** The panel's routes as App.tsx mounts them, opened at `path`. */
 function renderAt(path: string, renderPerson?: (workerId: number) => ReactNode) {
     window.history.replaceState(null, '', path);
+    // A client of its own per test: the panel prefetches as a tab is
+    // approached («Р-27i»), and nothing here may share a cache.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
-        <BrowserRouter>
-            <Routes>
-                <Route
-                    path="/panel/*"
-                    element={<PanelApp {...(renderPerson && { renderPerson })} />}
-                />
-                <Route path="/control-panel/*" element={<ControlPanelRedirect />} />
-                <Route path="/cabinet" element={<p>cabinet-page</p>} />
-            </Routes>
-        </BrowserRouter>,
+        <QueryClientProvider client={client}>
+            <BrowserRouter>
+                <Routes>
+                    <Route
+                        path="/panel/*"
+                        element={<PanelApp {...(renderPerson && { renderPerson })} />}
+                    />
+                    <Route path="/control-panel/*" element={<ControlPanelRedirect />} />
+                    <Route path="/cabinet" element={<p>cabinet-page</p>} />
+                </Routes>
+            </BrowserRouter>
+        </QueryClientProvider>,
     );
 }
 
@@ -988,5 +994,118 @@ describe('The panel on a phone and on a wall tablet', () => {
         const badge = within(footer).getByRole('status');
         expect(badge).toHaveTextContent("Немає зв'язку");
         expect(badge.className).toContain('rail:flex-col');
+    });
+});
+
+/**
+ * «Р-27i», m1: a screen comes from where you pressed — a tab to the right
+ * from the right, a section higher in the rail from above — enter-only, keyed
+ * by the tab, never on the first paint, never again on a refetch, and not at
+ * all under reduced motion.
+ */
+describe('The panel’s screen entry', () => {
+    const SESSION = ['access_control_panel', 'view_all_logs', 'register_workers'];
+    const panel = () => screen.getByRole('tabpanel');
+    const entryClass = (el: HTMLElement) =>
+        [...el.classList].find((name) => name.startsWith('panel-enter-')) ?? null;
+
+    let originalMatchMedia: typeof window.matchMedia;
+    beforeEach(() => {
+        originalMatchMedia = window.matchMedia;
+    });
+    afterEach(() => {
+        window.matchMedia = originalMatchMedia;
+    });
+
+    it('plays nothing on the first paint', () => {
+        withSession(SESSION);
+        renderAt('/panel/people/list');
+        expect(entryClass(panel())).toBeNull();
+    });
+
+    it('enters from the side of the pressed tab', async () => {
+        const user = userEvent.setup();
+        withSession(SESSION);
+        renderAt('/panel/people/list');
+
+        await user.click(screen.getByRole('tab', { name: 'Явка' }));
+        expect(entryClass(panel())).toBe('panel-enter-right');
+
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
+        expect(entryClass(panel())).toBe('panel-enter-left');
+    });
+
+    it('enters from above for a section higher in the rail', async () => {
+        const user = userEvent.setup();
+        withSession(SESSION);
+        renderAt('/panel/people/list');
+
+        const rail = screen.getByRole('navigation', { name: 'Розділи панелі' });
+        await user.click(within(rail).getByRole('link', { name: 'Огляд' }));
+        expect(window.location.pathname).toBe('/panel/overview/today');
+        expect(entryClass(panel())).toBe('panel-enter-up');
+    });
+
+    it('mounts one screen at a time, a new element per tab', async () => {
+        const user = userEvent.setup();
+        withSession(SESSION);
+        renderAt('/panel/people/list');
+        const before = panel();
+
+        await user.click(screen.getByRole('tab', { name: 'Явка' }));
+        expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
+        expect(panel()).not.toBe(before);
+    });
+
+    it('never replays the entry on a refetch', async () => {
+        const user = userEvent.setup();
+        withSession(SESSION);
+        renderAt('/panel/people/list');
+        await user.click(screen.getByRole('tab', { name: 'Явка' }));
+        const entered = panel();
+
+        // A fresh answer of the director's read, and a render of the shell
+        // for a reason of its own (the search opening).
+        vi.mocked(useDirectorData).mockReturnValue({
+            data: { workers: [], materials: [] },
+            isLoading: false,
+            isError: false,
+            isLive: true,
+            dataUpdatedAt: 1,
+            refetch: vi.fn(),
+        } as unknown as ReturnType<typeof useDirectorData>);
+        fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+
+        // The same element: an animation plays on mount, and nothing remounted.
+        expect(panel()).toBe(entered);
+        expect(entryClass(panel())).toBe('panel-enter-right');
+    });
+
+    it('plays no entry under reduced motion: the first frame is the settled one', async () => {
+        window.matchMedia = (query: string) => {
+            const list = originalMatchMedia(query);
+            Object.defineProperty(list, 'matches', {
+                value: query.includes('prefers-reduced-motion'),
+            });
+            return list;
+        };
+        const user = userEvent.setup();
+        withSession(SESSION);
+        renderAt('/panel/people/list');
+
+        await user.click(screen.getByRole('tab', { name: 'Явка' }));
+        expect(entryClass(panel())).toBeNull();
+        expect(panel().style.transform).toBe('');
+    });
+
+    it('keeps the tab row in place across a switch inside the section', async () => {
+        const user = userEvent.setup();
+        withSession(SESSION);
+        renderAt('/panel/people/list');
+        const row = screen.getByRole('tablist', { name: 'Розділ «Люди»' });
+
+        await user.click(screen.getByRole('tab', { name: 'Явка' }));
+        // The same row: the switch redrew the content, not the strip above it.
+        expect(screen.getByRole('tablist', { name: 'Розділ «Люди»' })).toBe(row);
     });
 });
