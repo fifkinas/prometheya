@@ -14,6 +14,12 @@ from home, not only at a table. Designed on P-125 (D1-D9), answered on P-151
   (`ck_workers_home_password_whole`): a hash without its chat would open a
   door whose confirmation goes nowhere, and a date without a hash tells the
   profile «увімкнено» about a password that does not exist.
+- **`workers.tg_bound_at`** -- when `tg_chat_id` last became a chat. The
+  door needs the home password to be no older than it: a chat that was
+  cleared and bound again (a private chat's id is the person's own, so the
+  same id comes back after a lost phone) still ends every older session and
+  the old password. NULL -- bound before this column -- passes; values are
+  never repaired, because a wrong one only shuts a door.
 - **`home_sessions`** -- one row per phone signed in from home. A row is the
   session: the cookie carries its `jti`, and a cookie without a live row is
   refused. `expires_at > created_at` and «a revoked row names why» are CHECKs.
@@ -38,7 +44,7 @@ The two tables are adopted the same way when they already exist; the switch's
 row is written by `ON CONFLICT DO NOTHING` (invariant 8), so a switch somebody
 turned on by hand stays on.
 
-The downgrade drops both tables and the three columns: every home password
+The downgrade drops both tables and the four columns: every home password
 and every home session goes, and the door is shut. Nothing on the floor reads
 them.
 
@@ -96,6 +102,24 @@ def _exists(conn, table: str) -> bool:
     )
 
 
+def _as_timestamptz(conn, column: str, from_naive: str, from_other: str) -> None:
+    """A hand-typed naive time is read as Kyiv's; any other type goes through text.
+
+    Both statements are spelled out by the caller, so no SQL is built from a name.
+    """
+    date_type = conn.execute(
+        sa.text(
+            "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' "
+            "AND table_name = 'workers' AND column_name = :column"
+        ),
+        {"column": column},
+    ).scalar()
+    if date_type == "timestamp without time zone":
+        conn.exec_driver_sql(from_naive)
+    elif date_type != "timestamp with time zone":
+        conn.exec_driver_sql(from_other)
+
+
 def _workers_columns(conn) -> None:
     conn.exec_driver_sql(
         "ALTER TABLE workers ADD COLUMN IF NOT EXISTS home_password_hash VARCHAR(128)"
@@ -105,6 +129,9 @@ def _workers_columns(conn) -> None:
     )
     conn.exec_driver_sql(
         "ALTER TABLE workers ADD COLUMN IF NOT EXISTS home_password_chat_id VARCHAR"
+    )
+    conn.exec_driver_sql(
+        "ALTER TABLE workers ADD COLUMN IF NOT EXISTS tg_bound_at TIMESTAMP WITH TIME ZONE"
     )
 
     cleared = conn.execute(
@@ -128,22 +155,22 @@ def _workers_columns(conn) -> None:
         "ALTER TABLE workers ALTER COLUMN home_password_hash TYPE VARCHAR(128) "
         "USING home_password_hash::varchar(128)"
     )
-    date_type = conn.execute(
-        sa.text(
-            "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' "
-            "AND table_name = 'workers' AND column_name = 'home_password_set_at'"
-        )
-    ).scalar()
-    if date_type == "timestamp without time zone":
-        conn.exec_driver_sql(
-            "ALTER TABLE workers ALTER COLUMN home_password_set_at TYPE "
-            "TIMESTAMP WITH TIME ZONE USING home_password_set_at AT TIME ZONE 'Europe/Kyiv'"
-        )
-    elif date_type != "timestamp with time zone":
-        conn.exec_driver_sql(
-            "ALTER TABLE workers ALTER COLUMN home_password_set_at TYPE "
-            "TIMESTAMP WITH TIME ZONE USING home_password_set_at::text::timestamptz"
-        )
+    _as_timestamptz(
+        conn,
+        "home_password_set_at",
+        "ALTER TABLE workers ALTER COLUMN home_password_set_at TYPE "
+        "TIMESTAMP WITH TIME ZONE USING home_password_set_at AT TIME ZONE 'Europe/Kyiv'",
+        "ALTER TABLE workers ALTER COLUMN home_password_set_at TYPE "
+        "TIMESTAMP WITH TIME ZONE USING home_password_set_at::text::timestamptz",
+    )
+    _as_timestamptz(
+        conn,
+        "tg_bound_at",
+        "ALTER TABLE workers ALTER COLUMN tg_bound_at TYPE "
+        "TIMESTAMP WITH TIME ZONE USING tg_bound_at AT TIME ZONE 'Europe/Kyiv'",
+        "ALTER TABLE workers ALTER COLUMN tg_bound_at TYPE "
+        "TIMESTAMP WITH TIME ZONE USING tg_bound_at::text::timestamptz",
+    )
     conn.exec_driver_sql(
         "ALTER TABLE workers ALTER COLUMN home_password_chat_id TYPE VARCHAR "
         "USING home_password_chat_id::varchar"
@@ -289,3 +316,4 @@ def downgrade() -> None:
     op.execute("ALTER TABLE workers DROP COLUMN IF EXISTS home_password_chat_id")
     op.execute("ALTER TABLE workers DROP COLUMN IF EXISTS home_password_set_at")
     op.execute("ALTER TABLE workers DROP COLUMN IF EXISTS home_password_hash")
+    op.execute("ALTER TABLE workers DROP COLUMN IF EXISTS tg_bound_at")

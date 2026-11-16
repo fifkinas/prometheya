@@ -7631,12 +7631,13 @@ def verify_home_login(backend, env, scratch_url: str) -> bool:
     """[74/75] «СК-45» (a4d8f2c6e913): the door from home, over hand-made columns.
 
     Down to e3c9a5d1f742, then what somebody reading the plan could have added
-    by hand: the three columns in the wrong types (TEXT, a naive TIMESTAMP, a
-    BIGINT chat), one person whose «hash» is the password itself, one whole and
+    by hand: the four columns in the wrong types (TEXT, a naive TIMESTAMP, a
+    BIGINT chat, a naive `tg_bound_at`), one person whose «hash» is the password itself, one whole and
     bcrypt-shaped, one bcrypt-shaped without its chat; a `home_sessions` with a
     row no server issued; an `auth_settings` turned on by hand with a second row
     and no CHECK. Up: the plain password and the partial triple are cleared and
     counted by id, the whole one is kept with its naive time read as Kyiv's,
+    the binding time is kept and read as Kyiv's,
     the hand-made session is gone, the switch stays on, the extra row goes and
     the three constraints bite. The planted values are cleared at the end so
     [75/75]'s long way down meets the database it knew. False when alembic
@@ -7656,8 +7657,10 @@ def verify_home_login(backend, env, scratch_url: str) -> bool:
         conn.execute(
             "ALTER TABLE workers ADD COLUMN home_password_hash TEXT, "
             "ADD COLUMN home_password_set_at TIMESTAMP WITHOUT TIME ZONE, "
-            "ADD COLUMN home_password_chat_id BIGINT"
+            "ADD COLUMN home_password_chat_id BIGINT, "
+            "ADD COLUMN tg_bound_at TIMESTAMP WITHOUT TIME ZONE"
         )
+        conn.execute("UPDATE workers SET tg_bound_at = '2026-11-09 08:30' WHERE id = %s", (whole,))
         conn.execute(
             "UPDATE workers SET home_password_hash = 'сонце2026', "
             "home_password_set_at = '2026-11-10 12:00', home_password_chat_id = 555000 "
@@ -7731,6 +7734,16 @@ def verify_home_login(backend, env, scratch_url: str) -> bool:
             kept == (HOME_BCRYPT_SHAPED, "2026-11-10 12:00", "555001"),
             "up: the whole triple stays, its naive time read as Kyiv's, the chat as text",
         )
+        bound = conn.execute(
+            "SELECT data_type, (SELECT to_char(tg_bound_at AT TIME ZONE 'Europe/Kyiv', "
+            "'YYYY-MM-DD HH24:MI') FROM workers WHERE id = %s) FROM information_schema.columns "
+            "WHERE table_name = 'workers' AND column_name = 'tg_bound_at'",
+            (whole,),
+        ).fetchone()
+        check(
+            bound == ("timestamp with time zone", "2026-11-09 08:30"),
+            "up: a hand-made naive tg_bound_at becomes timestamptz, its time read as Kyiv's",
+        )
         check(
             one_of(conn, "SELECT count(*) FROM home_sessions") == 0,
             "up: home_sessions is the migration's own, empty",
@@ -7761,7 +7774,7 @@ def verify_home_login(backend, env, scratch_url: str) -> bool:
         )
         conn.execute(
             "UPDATE workers SET home_password_hash = NULL, home_password_set_at = NULL, "
-            "home_password_chat_id = NULL WHERE id = %s",
+            "home_password_chat_id = NULL, tg_bound_at = NULL WHERE id = %s",
             (whole,),
         )
         conn.execute("UPDATE auth_settings SET home_login_enabled = false")

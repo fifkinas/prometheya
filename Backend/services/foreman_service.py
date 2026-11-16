@@ -754,6 +754,8 @@ async def undo_promotion_password(db: AsyncSession, worker_id: int, chat: str) -
     worker.pin_code = None
     worker.password_reset_required = True
     worker.tg_chat_id = chat
+    # The chat comes back: every home session from before it stays dead.
+    worker.tg_bound_at = now_kyiv()
     worker.tg_bound_device_id = None
     worker.token_version = (worker.token_version or 0) + 1
     await revoke_all(db, worker.id, "Відхилено пароль у Telegram")

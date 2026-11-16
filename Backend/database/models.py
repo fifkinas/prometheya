@@ -167,6 +167,12 @@ class Worker(Base):
         DateTime(timezone=True), nullable=True
     )
     home_password_chat_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # When `tg_chat_id` last became a chat (both bind sites stamp it). The same
+    # chat id can come back after a clear -- a private chat's id is the
+    # person's own -- so equality alone would revive every older home session;
+    # the door also needs `home_password_set_at >= tg_bound_at`. NULL: bound
+    # before the column existed.
+    tg_bound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # NOT NULL with a server default. A NULL here reaches the permission lookup
     # as an empty list, so the account is silently locked out of everything and

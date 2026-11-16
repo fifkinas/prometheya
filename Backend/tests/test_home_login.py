@@ -21,6 +21,7 @@ import pytest_asyncio
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from httpx import ASGITransport, AsyncClient
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
@@ -345,6 +346,40 @@ async def test_a_home_session_lives_ninety_days_and_not_a_day_more(
     assert resp.json()["detail"] == hs.HOME_SESSION_EXPIRED
 
 
+@pytest.mark.parametrize(
+    ("age", "alive"), [(timedelta(days=89), True), (timedelta(days=90), False)]
+)
+async def test_a_token_minted_ninety_days_ago_reads_the_ninety_day_sentence(
+    client, db, make_worker, switch_on, monkeypatch, age, alive
+):
+    """The real cookie, minted on a frozen clock: the row decides, not the JWT's `exp`.
+
+    The token's `exp` is the row's `expires_at`; a verifier that enforced it
+    would refuse the day-90 cookie before the row is read, and the person would
+    get the generic sentence instead of «діяв 90 днів».
+    """
+    born = now_kyiv() - age - timedelta(seconds=1)
+    worker = await _armed(make_worker, db)
+    worker.home_password_set_at = born - timedelta(minutes=1)
+    await db.flush()
+    real_clock = hs.now_kyiv
+    monkeypatch.setattr(hs, "now_kyiv", lambda: born)
+    opened = await hs.open_home_session(db, worker, _request())
+    await db.flush()
+    monkeypatch.setattr(hs, "now_kyiv", real_clock)
+
+    resp = await client.get(CHECK, headers={"Cookie": f"home_code={opened.token}"})
+
+    if alive:
+        assert resp.status_code == 200, resp.text
+    else:
+        assert resp.status_code == 401
+        assert resp.json()["detail"] == hs.HOME_SESSION_EXPIRED
+    # A token whose signature is not the home key's is still nobody's.
+    forged = opened.token[:-4] + ("AAAA" if not opened.token.endswith("AAAA") else "BBBB")
+    assert hs.verify_home_token(forged) is None
+
+
 async def test_a_new_password_ends_the_older_sessions_and_keeps_the_one_it_made(
     client, db, make_worker, known_phone_cookie, switch_on, outbox
 ):
@@ -529,9 +564,11 @@ def test_the_home_router_only_reads():
         "switch_off",
         "archived",
         "management",
+        "promotion",
         "no_password",
         "no_chat",
         "chat_changed",
+        "chat_rebound",
         "closed_for_the_day",
     ],
 )
@@ -546,7 +583,8 @@ async def test_every_closed_reason_reads_like_a_wrong_password(
         return real_burn(plain)
 
     monkeypatch.setattr(home_login, "burn_verification_time", watch)
-    worker = await _armed(make_worker, db, role="sub_admin" if reason == "management" else "worker")
+    role = {"management": "sub_admin", "promotion": "senior"}.get(reason, "worker")
+    worker = await _armed(make_worker, db, role=role)
     password = HOME_PASSWORD
     if reason == "wrong_password":
         password = "не-той-пароль"
@@ -564,8 +602,15 @@ async def test_every_closed_reason_reads_like_a_wrong_password(
         worker.home_password_chat_id = None
     elif reason == "no_chat":
         worker.tg_chat_id = None
+    elif reason == "promotion":
+        # Promoted into a password bundle and not through the screen yet.
+        worker.password_hash = None
+        worker.pin_code = None
     elif reason == "chat_changed":
         worker.tg_chat_id = _chat()
+    elif reason == "chat_rebound":
+        # The same chat id bound again after the password was set.
+        worker.tg_bound_at = now_kyiv()
     elif reason == "closed_for_the_day":
         await redis_client.set(f"home:day:{worker.id}", home_login.MAX_MISSES_PER_DAY, ex=600)
     await db.flush()
@@ -669,6 +714,56 @@ async def test_no_burns_the_password(client, db, make_worker, switch_on, outbox,
         .all()
     )
     assert any("«Ні, це не я»" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["nothing", "new_password", "chat_lost", "chat_rebound", "switch_off", "no_on_another_prompt"],
+)
+async def test_a_change_between_the_press_and_the_poll_wins(
+    client, db, make_worker, switch_on, outbox, fake_bot, change
+):
+    """The two guards after the GETDEL (reviewer's PROBE-2): the password the press
+    was about is still the one in force, and the door is still open.
+
+    `db.expire_all()` before the poll: the `client` fixture shares this session,
+    and a stale identity map would read the worker as he was at the press, the
+    way no production request (a fresh session each) ever could.
+    """
+    worker = await _armed(make_worker, db)
+    started = await _login(client, worker)
+    ok = home_login.CALLBACK_OK + _confirm_token(outbox)
+    if change == "no_on_another_prompt":
+        await _login(client, worker, ip="198.51.100.5")
+        no = home_login.CALLBACK_NO + _confirm_token(outbox)
+        await auth_bot.callback_home_login(_press(worker.tg_chat_id, ok))
+        await auth_bot.callback_home_login(_press(worker.tg_chat_id, no))
+    else:
+        await auth_bot.callback_home_login(_press(worker.tg_chat_id, ok))
+        fresh = await _reload(db, worker.id)
+        if change == "new_password":
+            fresh.home_password_set_at = now_kyiv()
+        elif change == "chat_lost":
+            fresh.tg_chat_id = None
+        elif change == "chat_rebound":
+            chat = fresh.tg_chat_id
+            fresh.tg_chat_id = None
+            await db.flush()
+            await auth_bot._bind_chat(db, fresh, int(chat))
+        elif change == "switch_off":
+            await _switch(db, False)
+        await db.flush()
+    db.expire_all()
+
+    answer = await _poll(client, started)
+
+    if change == "nothing":
+        assert answer.json()["status"] == "success"
+        assert hs.HOME_COOKIE in answer.cookies
+        return
+    assert answer.json()["status"] == "expired"
+    assert hs.HOME_COOKIE not in answer.cookies
+    assert all(r.revoked_at is not None for r in await _rows(db, worker.id))
 
 
 async def test_a_second_right_password_gets_its_own_request_and_prompt(
@@ -915,6 +1010,147 @@ async def test_a_changed_chat_closes_the_door_and_every_session_undo_promotion(
     assert (await _reload(db, worker.id)).tg_chat_id is None
     assert await _all_dead(client, cookies)
     await telegram_binding.forget_previous_chat(neighbour.id)
+
+
+async def _lose_the_chat(path, client, db, make_worker, worker, auth_cookie, device_cookie):
+    """Take the chat off `worker` by one of the seven paths, the way test 6 does."""
+    from services.foreman_service import undo_promotion_password
+
+    chat = worker.tg_chat_id
+    if path == "forget_phone":
+        phone = WorkerDevice(
+            worker_id=worker.id,
+            token_hash=uuid.uuid4().hex,
+            label="Телефон",
+            trusted_at=now_kyiv() - timedelta(days=3),
+            trusted_by="first",
+        )
+        db.add(phone)
+        await db.flush()
+        worker.tg_bound_device_id = phone.id
+        await db.flush()
+        await worker_devices.forget_device(
+            db, phone, worker, reason="Втрачено", actor_name=worker.full_name, acting_device_id=None
+        )
+    elif path == "keepers_clear":
+        director = await make_worker("super_admin")
+        resp = await client.post(
+            f"/api/v1/admin/worker/{worker.id}/clear-telegram", headers=auth_cookie(director)
+        )
+        assert resp.status_code == 200, resp.text
+    elif path == "promotion_password":
+        phone = await device_cookie(worker)
+        director = await make_worker("super_admin")
+        promoted = await client.put(
+            f"/api/v1/admin/worker/{worker.id}/role",
+            json={"system_role": "senior"},
+            headers=auth_cookie(director),
+        )
+        assert promoted.status_code == 200, promoted.text
+        resp = await client.post(
+            "/api/v1/auth/profile/promotion/password",
+            json={"new_password": "новий-пароль-керівника-1"},
+            headers=phone,
+        )
+        assert resp.status_code == 200, resp.text
+        # Back on the floor without a token bump, so only the chat can end the door.
+        fresh = await _reload(db, worker.id)
+        fresh.system_role = "worker"
+        fresh.password_hash = None
+        fresh.pin_code = None
+        await db.flush()
+    elif path == "blocked_bot":
+        forbidden = httpx.HTTPStatusError(
+            "403",
+            request=httpx.Request("POST", "https://example.invalid"),
+            response=httpx.Response(403),
+        )
+        await telegram_service.handle_tg_error(forbidden, chat)
+    elif path == "neighbour_binds":
+        await auth_bot._bind_chat(db, await make_worker("worker"), int(chat))
+    elif path == "undo_promotion":
+        neighbour = await make_worker("senior", tg_chat_id=None)
+        await telegram_binding.remember_previous_chat(neighbour.id, chat)
+        assert await undo_promotion_password(db, neighbour.id, chat) is True
+        await db.flush()
+        await telegram_binding.forget_previous_chat(neighbour.id)
+    assert (await _reload(db, worker.id)).tg_chat_id is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "forget_phone",
+        "keepers_clear",
+        "promotion_password",
+        "blocked_bot",
+        "neighbour_binds",
+        "undo_promotion",
+    ],
+)
+async def test_the_same_chat_bound_again_revives_no_session_and_no_password(
+    client,
+    db,
+    make_worker,
+    auth_cookie,
+    device_cookie,
+    known_phone_cookie,
+    switch_on,
+    outbox,
+    fake_bot,
+    path,
+):
+    """A private chat's id is the person's own, so after a lost phone the SAME id
+    binds again (reviewer's PROBE-1). Equal ids are a new binding: every session
+    and the password from before it stay dead (D8, A1), until a new password is
+    set after the rebind. Paths 3 and 4 are the one promotion route, as in test 6.
+    """
+    worker = await _armed(make_worker, db)
+    chat = worker.tg_chat_id
+    cookies = await _two_sessions(db, worker)
+    assert not await _all_dead(client, cookies)
+
+    await _lose_the_chat(path, client, db, make_worker, worker, auth_cookie, device_cookie)
+    await auth_bot._bind_chat(db, await _reload(db, worker.id), int(chat))
+    await db.flush()
+
+    back = await _reload(db, worker.id)
+    assert back.tg_chat_id == back.home_password_chat_id == chat
+    assert back.tg_bound_at is not None
+    assert await _all_dead(client, cookies), "a session from before the chat left lives again"
+    old = await _login(client, back)
+    assert (old.status_code, old.json()["detail"]) == (404, home_login.REFUSED)
+
+    resp = await client.put(
+        PROFILE_BLOCK,
+        json={"password": "новий-ранок-після-втрати"},
+        headers=await known_phone_cookie(back),
+    )
+    assert resp.status_code == 200, resp.text
+    newer = {"Cookie": f"home_code={resp.cookies[hs.HOME_COOKIE]}"}
+    assert (await client.get(CHECK, headers=newer)).status_code == 200
+    assert await _all_dead(client, cookies)
+
+
+async def test_a_binding_from_before_the_column_keeps_the_door(client, db, make_worker, switch_on):
+    """`tg_bound_at` NULL: bound before the column existed, and the door stays open."""
+    worker = await _armed(make_worker, db)
+    assert worker.tg_bound_at is None
+    headers = await _home_cookie(db, worker)
+    assert (await client.get(CHECK, headers=headers)).status_code == 200
+
+
+async def test_a_rebind_to_the_chat_already_held_stamps_nothing(
+    client, db, make_worker, switch_on, fake_bot
+):
+    """`_bind_chat` for the chat the account already has is no new binding."""
+    worker = await _armed(make_worker, db)
+    headers = await _home_cookie(db, worker)
+
+    await auth_bot._bind_chat(db, worker, int(worker.tg_chat_id))
+
+    assert (await _reload(db, worker.id)).tg_bound_at is None
+    assert (await client.get(CHECK, headers=headers)).status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -1198,6 +1434,58 @@ async def test_the_home_door_fails_closed_without_redis(
     assert resp.json()["detail"] == home_login.UNAVAILABLE
     assert read == [], "the account is not read before Redis answers"
     assert outbox.sent == []
+
+
+async def test_the_home_door_fails_closed_when_redis_dies_mid_login(
+    client, db, make_worker, switch_on, outbox, monkeypatch
+):
+    """The ping answered, the password was right, and the poll record cannot be written."""
+    worker = await _armed(make_worker, db)
+    real_set = home_login.redis_client.set
+
+    async def poll_record_fails(name, *args, **kwargs):
+        if str(name).startswith("home:poll:"):
+            raise RedisConnectionError("redis went away")
+        return await real_set(name, *args, **kwargs)
+
+    monkeypatch.setattr(home_login.redis_client, "set", poll_record_fails)
+
+    resp = await _login(client, worker)
+
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == home_login.UNAVAILABLE
+    assert hs.HOME_NONCE_COOKIE not in resp.cookies
+    assert outbox.sent == [], "no prompt for a request that cannot be confirmed"
+    monkeypatch.setattr(home_login.redis_client, "set", real_set)
+    assert [k async for k in redis_client.scan_iter("home:confirm:*")] == []
+
+
+@pytest.mark.parametrize("step", ["read", "claim"])
+async def test_the_login_status_fails_closed_without_redis(
+    client, db, make_worker, switch_on, outbox, fake_bot, monkeypatch, step
+):
+    """Redis gone at the poll: 503, no cookie, no session row — at the first read
+    and at the GETDEL that would spend an approved request."""
+    worker = await _armed(make_worker, db)
+    started = await _login(client, worker)
+    await auth_bot.callback_home_login(
+        _press(worker.tg_chat_id, home_login.CALLBACK_OK + _confirm_token(outbox))
+    )
+
+    async def down(*args, **kwargs):
+        raise RedisConnectionError("redis went away")
+
+    if step == "read":
+        monkeypatch.setattr(home_login, "redis_get_str", down)
+    else:
+        monkeypatch.setattr(home_login.redis_client, "getdel", down)
+
+    answer = await _poll(client, started)
+
+    assert answer.status_code == 503
+    assert answer.json()["detail"] == home_login.UNAVAILABLE
+    assert hs.HOME_COOKIE not in answer.cookies
+    assert await _rows(db, worker.id) == []
 
 
 async def test_ten_misses_from_ten_addresses_close_the_account_for_the_day(

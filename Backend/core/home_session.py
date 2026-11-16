@@ -99,11 +99,23 @@ def create_home_token(worker: Worker, session_id: str, expires_at: datetime) -> 
 
 
 def verify_home_token(token: str | None) -> HomeClaims | None:
-    """The home cookie's claims, or None. A worker cookie fails here twice: key and `typ`."""
+    """The home cookie's claims, or None. A worker cookie fails here twice: key and `typ`.
+
+    `exp` is carried but not enforced here: the row's `expires_at` is the same
+    instant and every caller that admits anybody reads the row, so on day 90
+    the person reads `HOME_SESSION_EXPIRED` («діяв 90 днів») instead of the
+    generic sentence a refused signature would give. The signature, the key
+    and the claim's presence are still checked.
+    """
     if not token:
         return None
     try:
-        payload = jwt.decode(token, _home_key(), algorithms=[security.ALGORITHM])
+        payload = jwt.decode(
+            token,
+            _home_key(),
+            algorithms=[security.ALGORITHM],
+            options={"verify_exp": False, "require": ["exp"]},
+        )
     except jwt.PyJWTError:
         return None
     if payload.get("typ") != HOME_TOKEN_TYPE:
@@ -141,7 +153,10 @@ def home_door_open(worker: Worker, settings: AuthSettings | None) -> ClosedReaso
     Asked by the login, by every home request and by the cabinet's state read.
     The last test is what makes the seven paths that empty `tg_chat_id`
     harmless: a chat that left, came back different or moved to a neighbour
-    closes the door at the next request with no line in any of them.
+    closes the door at the next request with no line in any of them. A chat
+    cleared and bound again keeps its id (a private chat's id is the
+    person's own), so the password must also be no older than `tg_bound_at`,
+    which both bind sites stamp; NULL there means «bound before the column».
     """
     # Imported here: core.security imports the registries the other way round.
     from core.security import promotion_step
@@ -159,6 +174,10 @@ def home_door_open(worker: Worker, settings: AuthSettings | None) -> ClosedReaso
     if not worker.tg_chat_id:
         return "no_chat"
     if worker.tg_chat_id != worker.home_password_chat_id:
+        return "chat_changed"
+    bound_at, set_at = as_aware(worker.tg_bound_at), as_aware(worker.home_password_set_at)
+    if bound_at is not None and (set_at is None or set_at < bound_at):
+        # The same chat id bound again after a clear: equal ids, a new binding.
         return "chat_changed"
     return None
 

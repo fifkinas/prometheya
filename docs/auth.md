@@ -451,7 +451,10 @@ person's `token_version`), `sid` (a `home_sessions.jti`) and `exp`, signed with
 (`core/home_session.py`). `core.security.verify_token` refuses any token with
 `typ: "home"` and the home verifier refuses anything without it, so neither door
 reads the other's cookie even if a browser sent it under the wrong name (the
-key differs as well). HttpOnly, `Secure` by `COOKIE_SECURE`, SameSite lax, and
+key differs as well). The verifier checks the signature, the key, `typ` and
+that `exp` is present, but does not enforce `exp`: it is the row's
+`expires_at`, and every caller that admits anybody reads the row, so the row
+decides when the cookie ends and the person reads the sentence below. HttpOnly, `Secure` by `COOKIE_SECURE`, SameSite lax, and
 `Path=/api/v1/home`: a browser never sends it to a route that acts. Only
 `api/routers/home.py` depends on `get_home_user`, and that router only reads:
 `check`, `profile`, `pay`, `production`, `production/days`, each calling the
@@ -464,7 +467,8 @@ device list or socket.
 birth and is never renewed by use; at most `MAX_LIVE_HOME_SESSIONS = 3` live per
 person and the oldest ends («Автоматично (забагато входів з дому)»). A session
 that renews itself never ends on a computer somebody forgot; ninety days is a
-quarter's pay slips without a weekly password. The end reads «Вхід з дому діяв
+quarter's pay slips without a weekly password. The end — `expires_at` passed,
+asked of the row, so the day-90 cookie gets it too — reads «Вхід з дому діяв
 90 днів — введіть пароль ще раз…»; every other end reads one sentence, «Вхід з
 дому закінчився. Увійдіть ще раз.» — why the door shut is nothing a stranger
 with a stale cookie needs.
@@ -475,7 +479,8 @@ the plant's switch «Вхід з дому для працівників» on «�
 journalled under «Доступ»); the account is not archived; it is not a password
 post (`password_2fa_roles()`) and no promotion is pending; a home password is
 set; and the chat bound now is the chat the password was set from
-(`home_password_chat_id`). `get_home_user` adds the cookie checks in D8's order:
+(`home_password_chat_id`) **and** the password is no older than that binding
+(`home_password_set_at >= workers.tg_bound_at`). `get_home_user` adds the cookie checks in D8's order:
 the verifier → the worker → `ver` equals `token_version` → a live row of that
 worker by `jti` → not past `expires_at` → the row is not older than
 `home_password_set_at`. Because all of it is asked per request, the seven
@@ -484,6 +489,19 @@ the keepers' clear, the first-password and promotion routes, a Telegram 403, a
 neighbour binding the same chat, the promotion undo) need no hook: the next home
 request finds the chat changed and the door shut. The explicit revokes in
 `services/home_login.py` keep the phone's list truthful; they are not the lock.
+
+**The same chat, bound again, is a new binding** (the security review of
+16.11.2026). A private chat's id is the person's own Telegram id, so after a
+lost phone — the keeper clears the chat, the worker binds his Telegram again —
+`tg_chat_id` equals `home_password_chat_id` once more. Equality alone would
+revive every session from before the clear for the rest of its 90 days, and
+the old password with it. `workers.tg_bound_at` is stamped with `now_kyiv()`
+wherever `tg_chat_id` becomes a chat: `auth_bot._bind_chat` when the chat
+differs from the one the account holds (a re-bind to the same held chat is no
+new binding), and `foreman_service.undo_promotion_password`. A binding newer
+than the password reads as «changed chat»: every older session and the old
+password are dead until a new password is set after it. NULL — a chat bound
+before the column existed — passes.
 
 **Setting it.** `PUT /auth/profile/home-login` from «Мій профіль», with the same
 gates as the Telegram link: not a table session, the floor proof, not a password
@@ -505,8 +523,11 @@ switch) on all three answers, so the login page knows whether to offer the door.
 **Signing in from home.** `POST /home/login` with the number and the password.
 The door FAILS CLOSED: it pings Redis first and answers 503 «Вхід з дому тимчасово
 недоступний» before reading any account, because `RateLimit` fails open and
-the budget would too. Every refusal — unknown number, wrong password, switch off,
-archived, management, no password, no chat, changed chat, closed for the day —
+the budget would too; a Redis failure later in the login (the counters, the
+request record) or in `login-status` (the read or the `GETDEL`) answers the same
+503, sends no prompt and mints no session. Every refusal — unknown number, wrong
+password, switch off, archived, management, a pending promotion, no password, no
+chat, changed chat, the same chat bound again, closed for the day —
 answers the same 404 «Невірний номер або пароль», byte for byte, and every path
 that verifies nothing burns bcrypt's time (`burn_verification_time`). The
 budget is `core/door_budget.py` under `home:{id}` (or the number's subject for
@@ -517,8 +538,12 @@ password sends one press to the bound chat — «Так, це я» / «Ні, ц�
 (`home_ok_` / `home_no_`), five minutes, at most six an hour per person on top
 of the per-address limiter — and the browser polls
 `POST /home/login-status/{poll_token}`; the poll is a `GETDEL`, so two polls
-mint one cookie, and it re-checks that the password and the door did not change
-while it waited.
+mint one cookie, and after it the poll re-reads the worker and refuses
+(«expired») unless the password is the one the press was about — compared as an
+instant, since the row may come back in another offset than the record was
+written from — and the door is still open: a «Ні» on another prompt, a new
+password, a lost or re-bound chat or the switch turned off between the press and
+the poll wins over the press.
 
 **Every right password is its own request, bound to its own browser** (the
 security review of 16.11.2026, amending P-125 D6). The first build handed a

@@ -26,6 +26,7 @@ from core.role_registry import ensure_roles_fresh, password_2fa_roles, role_labe
 from core.schemas import post_label
 from core.security import permissions_for
 from core.spec_registry import ensure_specs_fresh
+from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
 from services import home_login, telegram_binding, worker_devices
@@ -1173,6 +1174,10 @@ async def _bind_chat(db, worker, chat_id, device_id: int | None = None) -> bool:
         .where(Worker.tg_chat_id == str(chat_id), Worker.id != worker.id)
         .values(tg_chat_id=None, tg_bound_device_id=None)
     )
+    if worker.tg_chat_id != str(chat_id):
+        # A chat that becomes this account's ends every older home password
+        # and session, even when the same id comes back after a clear.
+        worker.tg_bound_at = now_kyiv()
     worker.tg_chat_id = str(chat_id)
     worker.tg_bound_device_id = device_id
     await db.commit()

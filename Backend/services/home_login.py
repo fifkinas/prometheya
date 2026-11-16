@@ -547,7 +547,10 @@ async def login_status(
     # The password the press was about is the one in force, and the door is
     # still open: a «Ні» on another prompt, a new password or a lost chat in
     # those few seconds wins over the press.
-    if set_at is None or set_at.isoformat() != data.get("set_at"):
+    # Compared as instants: the row may come back in another offset than the
+    # one the record was written from.
+    recorded = data.get("set_at")
+    if set_at is None or not recorded or as_aware(set_at) != datetime.fromisoformat(recorded):
         return PollAnswer("expired")
     if home_door_open(worker, await read_auth_settings(db)) is not None:
         return PollAnswer("expired")
