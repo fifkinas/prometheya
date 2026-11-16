@@ -10,6 +10,7 @@ Nothing here reaches Telegram: the conftest stub, a recorder over the same
 
 import inspect
 import os
+import re
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -225,6 +226,15 @@ def _confirm_token(outbox) -> str:
     return markup["inline_keyboard"][0][0]["callback_data"].removeprefix(home_login.CALLBACK_OK)
 
 
+async def _poll(client, started, nonce_of=None):
+    """Poll as the browser that got `started` (its nonce cookie), or as `nonce_of`'s."""
+    nonce = (nonce_of or started).cookies.get(hs.HOME_NONCE_COOKIE)
+    headers = {"user-agent": UA}
+    if nonce:
+        headers["Cookie"] = f"{hs.HOME_NONCE_COOKIE}={nonce}"
+    return await client.post(STATUS.format(started.json()["poll_token"]), headers=headers)
+
+
 async def _login(client, worker: Worker, password: str = HOME_PASSWORD, ip: str = "198.51.100.4"):
     return await client.post(
         LOGIN,
@@ -371,8 +381,6 @@ async def test_at_most_three_home_sessions_live_and_the_oldest_ends(db, make_wor
 
 
 def _concrete(path: str) -> str:
-    import re
-
     return re.sub(r"\{[^}]+\}", "1", path)
 
 
@@ -603,22 +611,23 @@ async def test_the_press_from_another_chat_confirms_nothing(
     )
 
     assert fake_bot.answered == [auth_bot.CONFIRM_NOT_YOURS, auth_bot.CONFIRM_NOT_YOURS]
-    assert (await client.post(STATUS.format(poll))).json()["status"] == "pending"
+    assert (await _poll(client, resp)).json()["status"] == "pending"
+    assert poll == resp.json()["poll_token"]
     # The button stays live for its owner.
     await auth_bot.callback_home_login(_press(worker.tg_chat_id, home_login.CALLBACK_OK + token))
-    done = await client.post(STATUS.format(poll), headers={"user-agent": UA})
+    done = await _poll(client, resp)
     assert done.json()["status"] == "success"
 
 
 async def test_two_polls_mint_one_cookie(client, db, make_worker, switch_on, outbox, fake_bot):
     worker = await _armed(make_worker, db)
-    poll = (await _login(client, worker)).json()["poll_token"]
+    started = await _login(client, worker)
     await auth_bot.callback_home_login(
         _press(worker.tg_chat_id, home_login.CALLBACK_OK + _confirm_token(outbox))
     )
 
-    first = await client.post(STATUS.format(poll), headers={"user-agent": UA})
-    second = await client.post(STATUS.format(poll), headers={"user-agent": UA})
+    first = await _poll(client, started)
+    second = await _poll(client, started)
 
     assert first.json()["status"] == "success"
     assert hs.HOME_COOKIE in first.cookies
@@ -632,7 +641,7 @@ async def test_two_polls_mint_one_cookie(client, db, make_worker, switch_on, out
 async def test_no_burns_the_password(client, db, make_worker, switch_on, outbox, fake_bot):
     worker = await _armed(make_worker, db)
     standing = await _home_cookie(db, worker)
-    poll = (await _login(client, worker)).json()["poll_token"]
+    started = await _login(client, worker)
 
     await auth_bot.callback_home_login(
         _press(worker.tg_chat_id, home_login.CALLBACK_NO + _confirm_token(outbox))
@@ -644,7 +653,7 @@ async def test_no_burns_the_password(client, db, make_worker, switch_on, outbox,
         None,
         None,
     )
-    assert (await client.post(STATUS.format(poll))).json()["status"] == "denied"
+    assert (await _poll(client, started)).json()["status"] == "denied"
     assert (await client.get(CHECK, headers=standing)).status_code == 401
     assert all(r.revoked_at is not None for r in await _rows(db, worker.id))
     assert (worker.tg_chat_id, home_login.BURNED_NOTICE) in fake_bot.sent
@@ -662,14 +671,93 @@ async def test_no_burns_the_password(client, db, make_worker, switch_on, outbox,
     assert any("«Ні, це не я»" in line for line in lines)
 
 
-async def test_a_second_right_password_reuses_the_live_request(
+async def test_a_second_right_password_gets_its_own_request_and_prompt(
+    client, db, make_worker, switch_on, outbox, fake_bot
+):
+    """The 2FA bypass of 16.11.2026: the password alone must never be enough.
+
+    A second caller who knows the password gets a poll of its own and a prompt
+    of its own; the owner's «Так» under the first prompt admits only the first.
+    """
+    worker = await _armed(make_worker, db)
+    owner = await _login(client, worker)
+    owner_confirm = _confirm_token(outbox)
+    intruder = await _login(client, worker, ip="203.0.113.99")
+    intruder_confirm = _confirm_token(outbox)
+
+    assert owner.json()["poll_token"] != intruder.json()["poll_token"]
+    assert owner_confirm != intruder_confirm
+    assert len(outbox.sent) == 2
+    for _chat_id, text_, _markup in outbox.sent:
+        assert re.search(r"\d{2}:\d{2}:\d{2}", text_), "the prompt names the time of the request"
+
+    await auth_bot.callback_home_login(
+        _press(worker.tg_chat_id, home_login.CALLBACK_OK + owner_confirm)
+    )
+
+    assert (await _poll(client, intruder)).json()["status"] == "pending"
+    assert (await _poll(client, owner)).json()["status"] == "success"
+    assert (await _poll(client, intruder)).json()["status"] == "pending"
+    assert len(await _rows(db, worker.id)) == 1
+
+
+async def test_the_poll_answers_only_the_browser_that_typed_the_password(
+    client, db, make_worker, switch_on, outbox, fake_bot
+):
+    worker = await _armed(make_worker, db)
+    owner = await _login(client, worker)
+    other = await _login(client, worker)
+    await auth_bot.callback_home_login(
+        _press(worker.tg_chat_id, home_login.CALLBACK_OK + _confirm_token(outbox))
+    )
+    approved = other  # the second prompt was the one pressed
+    poll = STATUS.format(approved.json()["poll_token"])
+    unknown = await client.post(STATUS.format("no-such-token"), headers={"user-agent": UA})
+
+    without = await client.post(poll, headers={"user-agent": UA})
+    stranger = await client.post(
+        poll, headers={"user-agent": UA, "Cookie": f"{hs.HOME_NONCE_COOKIE}=forged"}
+    )
+    another_browser = await _poll(client, approved, nonce_of=owner)
+
+    for refused in (without, stranger, another_browser):
+        assert (refused.status_code, refused.json()) == (unknown.status_code, unknown.json())
+        assert hs.HOME_COOKIE not in refused.cookies
+    assert await _rows(db, worker.id) == []
+
+    done = await _poll(client, approved)
+    assert done.json()["status"] == "success"
+    assert hs.HOME_COOKIE in done.cookies
+    assert f'{hs.HOME_NONCE_COOKIE}=""' in done.headers.get("set-cookie", "") or (
+        f"{hs.HOME_NONCE_COOKIE}=;" in done.headers.get("set-cookie", "")
+    ), "the nonce is cleared with the session cookie"
+
+    replay = await _poll(client, approved)
+    assert replay.json()["status"] == "expired"
+    assert hs.HOME_COOKIE not in replay.cookies
+    assert len(await _rows(db, worker.id)) == 1
+
+
+def test_the_nonce_cookie_is_strict_http_only_and_scoped_to_the_home_door(monkeypatch):
+    from starlette.responses import Response as StarletteResponse
+
+    monkeypatch.setattr(hs.security, "COOKIE_SECURE", True)
+    response = StarletteResponse()
+    hs.set_login_nonce_cookie(response, "n", 300)
+    header = response.headers["set-cookie"]
+    for part in ("HttpOnly", "SameSite=strict", "Secure", "Path=/api/v1/home", "Max-Age=300"):
+        assert part.lower() in header.lower(), part
+
+
+async def test_the_record_keeps_the_nonce_hash_never_the_nonce(
     client, db, make_worker, switch_on, outbox
 ):
     worker = await _armed(make_worker, db)
-    first = (await _login(client, worker)).json()["poll_token"]
-    second = (await _login(client, worker)).json()["poll_token"]
-    assert first == second
-    assert len(outbox.sent) == 1
+    started = await _login(client, worker)
+    nonce = started.cookies[hs.HOME_NONCE_COOKIE]
+    raw = await redis_client.get(f"home:poll:{started.json()['poll_token']}")
+    assert nonce not in raw
+    assert home_login.nonce_hash(nonce) in raw
 
 
 async def test_a_failed_send_answers_502_and_burns_both_tokens(

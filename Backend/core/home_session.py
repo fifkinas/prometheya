@@ -45,6 +45,8 @@ MAX_LIVE_HOME_SESSIONS = 3
 
 HOME_COOKIE = "home_code"
 HOME_COOKIE_PATH = "/api/v1/home"
+# The single-use nonce that binds a pending login's poll to the browser that typed the password.
+HOME_NONCE_COOKIE = "home_login_nonce"
 HOME_TOKEN_TYPE = security.HOME_TOKEN_TYPE
 # The label the home key is derived under. A new label is a new key: every home
 # cookie in the world dies at once, and no worker cookie is touched.
@@ -232,6 +234,30 @@ def set_home_cookie(response: Response, token: str) -> None:
         httponly=True,
         secure=security.COOKIE_SECURE,
         samesite="lax",
+        path=HOME_COOKIE_PATH,
+    )
+
+
+def set_login_nonce_cookie(response: Response, nonce: str, max_age: int) -> None:
+    """The browser's half of a pending login: the poll answers only the browser
+    holding it. Strict, because nothing but this page's own poll ever needs it."""
+    response.set_cookie(
+        key=HOME_NONCE_COOKIE,
+        value=nonce,
+        max_age=max_age,
+        httponly=True,
+        secure=security.COOKIE_SECURE,
+        samesite="strict",
+        path=HOME_COOKIE_PATH,
+    )
+
+
+def clear_login_nonce_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=HOME_NONCE_COOKIE,
+        httponly=True,
+        secure=security.COOKIE_SECURE,
+        samesite="strict",
         path=HOME_COOKIE_PATH,
     )
 

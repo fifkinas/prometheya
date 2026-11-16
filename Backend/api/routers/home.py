@@ -20,8 +20,10 @@ from core.home_session import (
     HOME_COOKIE,
     HomeUser,
     clear_home_cookie,
+    clear_login_nonce_cookie,
     get_home_user,
     set_home_cookie,
+    set_login_nonce_cookie,
     verify_home_token,
 )
 from core.ratelimit import RateLimit, client_ip
@@ -54,11 +56,18 @@ class HomeLoginBody(BaseModel):
     dependencies=[Depends(RateLimit("home_login", limit=20, window=600))],
 )
 async def home_login_route(
-    data: HomeLoginBody, request: Request, db: AsyncSession = Depends(get_db)
+    data: HomeLoginBody,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """The number and the home password; the press in Telegram follows (D6). Public."""
-    poll_token = await home_login.login(db, data.contact, data.password, request)
-    return {"status": "pending", "poll_token": poll_token}
+    """The number and the home password; the press in Telegram follows (D6). Public.
+
+    The answer carries this browser's nonce cookie: the poll is refused without it.
+    """
+    started = await home_login.login(db, data.contact, data.password, request)
+    set_login_nonce_cookie(response, started.nonce, home_login.TOKEN_TTL_SECONDS)
+    return {"status": "pending", "poll_token": started.poll_token}
 
 
 @router.post(
@@ -73,9 +82,16 @@ async def home_login_status(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
+    home_login_nonce: str | None = Cookie(None),
 ) -> dict[str, Any]:
-    """`pending`, `denied`, `expired` or `success`; success sets the cookie once."""
-    answer = await home_login.login_status(db, poll_token, request)
+    """`pending`, `denied`, `expired` or `success`; success sets the cookie once.
+
+    Only for the browser that started the login (its nonce cookie); the nonce is
+    spent and cleared with every final answer.
+    """
+    answer = await home_login.login_status(db, poll_token, request, home_login_nonce)
+    if answer.status != "pending":
+        clear_login_nonce_cookie(response)
     if answer.status == "success" and answer.opened is not None:
         set_home_cookie(response, answer.opened.token)
         return {

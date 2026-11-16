@@ -4,9 +4,10 @@ P-125 D5-D7 with P-151 A1. The cookie, the session rows and the one test of
 «open» live in `core/home_session.py`; this module is everything that moves.
 
 Redis keys, all under `home:`:
-- `home:poll:{t}`     the browser's half of a login (JSON, 300 s);
+- `home:poll:{t}`     the browser's half of a login (JSON, 300 s): the account,
+                      the password's date, the SHA-256 of the browser's nonce;
 - `home:confirm:{t}`  the chat's half, naming the poll token (300 s, single use);
-- `home:live:{id}`    the one live request of an account (300 s);
+                      every right password gets its own pair and its own prompt;
 - `home:prompts:{id}` prompts sent to the chat this hour (at most six);
 - `home:day:{id}`     wrong passwords today from every address, to 00:00 Kyiv;
 - `home:off:{t}`      the «Вимкнути» button under the switch-on notice (24 h).
@@ -21,12 +22,14 @@ for a password door on the internet. Nobody's shift depends on this door.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from fastapi import HTTPException, Request
 from redis.exceptions import RedisError
@@ -394,12 +397,13 @@ async def _refuse(subject: str, password: str, address: str, *, burn: bool) -> H
     return HTTPException(status_code=404, detail=REFUSED)
 
 
-async def _send_prompt(chat: str, confirm_token: str, device: str) -> bool:
+async def _send_prompt(chat: str, confirm_token: str, device: str, asked_at: datetime) -> bool:
     if e2e_two_factor.enabled():
         return e2e_two_factor.deliver(chat, confirm_token)
     return await telegram_service.send_message(
         chat,
-        LOGIN_PROMPT.format(device=device, time=now_kyiv().strftime("%H:%M")),
+        # To the second: two prompts in a row read as two attempts, not one.
+        LOGIN_PROMPT.format(device=device, time=asked_at.strftime("%H:%M:%S")),
         reply_markup={
             "inline_keyboard": [
                 [{"text": "Так, це я", "callback_data": f"{CALLBACK_OK}{confirm_token}"}],
@@ -411,22 +415,29 @@ async def _send_prompt(chat: str, confirm_token: str, device: str) -> bool:
     )
 
 
-async def _live_request(worker_id: int) -> str | None:
-    poll = await redis_get_str(f"home:live:{worker_id}")
-    if poll is None:
+def nonce_hash(nonce: str | None) -> str | None:
+    """What the request record keeps of the browser's nonce: its SHA-256, never the value."""
+    if not nonce:
         return None
-    raw = await redis_get_str(f"home:poll:{poll}")
-    if raw is None or json.loads(raw).get("status") != "pending":
-        return None
-    return poll
+    return hashlib.sha256(nonce.encode("utf-8")).hexdigest()
 
 
-async def _start_confirmation(worker: Worker, request: Request) -> str:
+class StartedLogin(NamedTuple):
+    poll_token: str
+    nonce: str
+
+
+async def _start_confirmation(worker: Worker, request: Request) -> StartedLogin:
+    """One right password, one request: its own poll token, its own prompt, its own nonce.
+
+    Never an existing request handed back: a second caller who knows the
+    password would get the first caller's poll, and the owner's «Так» would
+    admit both (the security review of 16.11.2026, amending P-125). The nonce
+    binds the poll to the browser that typed the password; the router sets it
+    as a cookie and the poll is refused without it.
+    """
     chat = worker.tg_chat_id
     assert chat  # noqa: S101 — home_door_open asked for the chat
-    reuse = await _live_request(worker.id)
-    if reuse is not None:
-        return reuse
     prompts_key = f"home:prompts:{worker.id}"
     prompts = await redis_client.incr(prompts_key)
     if prompts == 1:
@@ -436,28 +447,30 @@ async def _start_confirmation(worker: Worker, request: Request) -> str:
 
     poll_token = secrets.token_urlsafe(_TOKEN_BYTES)
     confirm_token = secrets.token_urlsafe(_TOKEN_BYTES)
+    nonce = secrets.token_urlsafe(_TOKEN_BYTES)
     device = device_label_from(request.headers.get("user-agent"))
+    asked_at = now_kyiv()
     set_at = worker.home_password_set_at
     data = {
         "worker_id": worker.id,
         "status": "pending",
         "set_at": set_at.isoformat() if set_at else None,
+        "nonce": nonce_hash(nonce),
+        "asked_at": asked_at.isoformat(),
     }
     await redis_client.set(f"home:poll:{poll_token}", json.dumps(data), ex=TOKEN_TTL_SECONDS)
     await redis_client.set(f"home:confirm:{confirm_token}", poll_token, ex=TOKEN_TTL_SECONDS)
-    await redis_client.set(f"home:live:{worker.id}", poll_token, ex=TOKEN_TTL_SECONDS)
 
     # Awaited: the browser is not told «натисніть у Telegram» over an empty chat.
-    if not await _send_prompt(chat, confirm_token, device):
-        await redis_client.delete(
-            f"home:poll:{poll_token}", f"home:confirm:{confirm_token}", f"home:live:{worker.id}"
-        )
+    if not await _send_prompt(chat, confirm_token, device, asked_at):
+        await redis_client.delete(f"home:poll:{poll_token}", f"home:confirm:{confirm_token}")
         raise HTTPException(status_code=502, detail=SEND_FAILED)
-    return poll_token
+    return StartedLogin(poll_token, nonce)
 
 
-async def login(db: AsyncSession, contact: str, password: str, request: Request) -> str:
-    """`POST /home/login`: the poll token, or one refusal for every closed reason (D6)."""
+async def login(db: AsyncSession, contact: str, password: str, request: Request) -> StartedLogin:
+    """`POST /home/login`: the poll token and the browser's nonce, or one refusal for
+    every closed reason (D6)."""
     address = client_ip(request)
     try:
         # Before the account is read: without the counters a right password
@@ -497,11 +510,24 @@ class PollAnswer:
     opened: OpenedHomeSession | None = None
 
 
-async def login_status(db: AsyncSession, poll_token: str, request: Request) -> PollAnswer:
-    """`POST /home/login-status/{t}`; success is one GETDEL, the row before the cookie."""
+def _same_browser(data: dict[str, Any], nonce: str | None) -> bool:
+    kept, shown = data.get("nonce"), nonce_hash(nonce)
+    return bool(kept and shown and hmac.compare_digest(str(kept), shown))
+
+
+async def login_status(
+    db: AsyncSession, poll_token: str, request: Request, nonce: str | None
+) -> PollAnswer:
+    """`POST /home/login-status/{t}`; success is one GETDEL, the row before the cookie.
+
+    The poll answers only the browser whose nonce cookie the request was
+    started with; any other reads exactly like an unknown token («expired»).
+    The GETDEL spends the record, so the nonce cannot be replayed after the
+    session cookie is issued.
+    """
     try:
         raw = await redis_get_str(f"home:poll:{poll_token}")
-        if raw is None:
+        if raw is None or not _same_browser(json.loads(raw), nonce):
             return PollAnswer("expired")
         status = json.loads(raw).get("status")
         if status in ("pending", "denied"):
@@ -512,7 +538,7 @@ async def login_status(db: AsyncSession, poll_token: str, request: Request) -> P
     if not claimed:
         return PollAnswer("expired")
     data = json.loads(claimed)
-    if data.get("status") != "approved":
+    if data.get("status") != "approved" or not _same_browser(data, nonce):
         return PollAnswer("expired")
     worker = await db.get(Worker, int(data["worker_id"]))
     if worker is None:
@@ -564,7 +590,6 @@ async def answer_home_press(
     if approve:
         return "approved"
 
-    await redis_client.delete(f"home:live:{worker.id}")
     if worker.home_password_hash is not None:
         await switch_off(
             db,

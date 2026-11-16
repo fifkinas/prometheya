@@ -514,10 +514,26 @@ an unknown one) with the address: 3 misses lock 15 min, 5 attempts per 30 min,
 429 «Забагато невдалих спроб…». Ten misses in a day from any addresses close the
 account until Kyiv midnight (`home:day:{id}`) and tell the chat once. A right
 password sends one press to the bound chat — «Так, це я» / «Ні, це не я»
-(`home_ok_` / `home_no_`), five minutes, at most six an hour, one live request
-reused — and the browser polls `POST /home/login-status/{poll_token}`; the poll
-is a `GETDEL`, so two polls mint one cookie, and it re-checks that the password
-and the door did not change while it waited. A press from another chat, or by
+(`home_ok_` / `home_no_`), five minutes, at most six an hour per person on top
+of the per-address limiter — and the browser polls
+`POST /home/login-status/{poll_token}`; the poll is a `GETDEL`, so two polls
+mint one cookie, and it re-checks that the password and the door did not change
+while it waited.
+
+**Every right password is its own request, bound to its own browser** (the
+security review of 16.11.2026, amending P-125 D6). The first build handed a
+second right password the request already pending, so anybody who knew the
+password and logged in while the worker was confirming his own login got the
+same poll token, and the worker's «Так» admitted both: the password alone was
+enough. Now each right password gets a fresh poll token, a fresh confirm token
+and a prompt of its own, which names the request's Kyiv time to the second, so
+two prompts in a row read as two attempts; a «Так» admits only the request it
+was sent for. `POST /home/login` also sets `home_login_nonce` — random,
+HttpOnly, SameSite=Strict, `Secure` by `COOKIE_SECURE`, `Path=/api/v1/home`,
+five minutes — and the request record keeps only its SHA-256. The poll without
+that cookie, or with another browser's, answers exactly what an unknown token
+answers («expired»). Every final answer clears the cookie, and the `GETDEL`
+that issues the session spends the record, so the nonce cannot be replayed. A press from another chat, or by
 another person inside the owner's chat, confirms nothing. «Ні» burns the
 password and ends every home session. `POST /home/logout` ends this session
 only. The e2e stack delivers the press to its log (`core/e2e_two_factor.py`);
