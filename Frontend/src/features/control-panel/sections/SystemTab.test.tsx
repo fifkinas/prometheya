@@ -36,6 +36,9 @@ vi.mock('@/features/control-panel/sections/system/PartNamesCard', () => ({
 vi.mock('@/features/control-panel/sections/system/BackupPanel', () => ({
     default: () => <p>картка копій</p>,
 }));
+vi.mock('@/features/control-panel/sections/system/HomeLoginSwitchCard', () => ({
+    default: () => <p>картка входу з дому</p>,
+}));
 
 vi.mock('@/api/staff.api', () => ({
     staffApi: {
