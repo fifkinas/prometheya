@@ -26,9 +26,10 @@ from core.role_registry import ensure_roles_fresh, password_2fa_roles, role_labe
 from core.schemas import post_label
 from core.security import permissions_for
 from core.spec_registry import ensure_specs_fresh
+from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
-from services import telegram_binding, worker_devices
+from services import home_login, telegram_binding, worker_devices
 from services.announce_service import speak_text
 from services.auth_service import resolve_telegram_ticket
 from services.foreman_service import confirm_session, deny_session, undo_promotion_password
@@ -638,6 +639,69 @@ async def callback_undo_promotion_password(call):
         await bot.answer_callback_query(call.id, "⚠️ Виникла помилка.", show_alert=True)
 
 
+# «СК-45»: the door from home. The bot only draws; what a press means is
+# `services/home_login.py`, which also checks the press against `tg_chat_id`.
+HOME_STALE = "Запит застарів — нічого не змінилося."
+
+
+def _home_presser(call) -> str | None:
+    """The chat that holds the message, when the presser is that same chat; else None."""
+    chat = str(call.message.chat.id)
+    return chat if str(call.from_user.id) == chat else None
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data.startswith((home_login.CALLBACK_OK, home_login.CALLBACK_NO))
+)
+async def callback_home_login(call):
+    """«Так, це я» / «Ні, це не я» under a login from home («СК-45», D6)."""
+    try:
+        approve = call.data.startswith(home_login.CALLBACK_OK)
+        token = call.data.removeprefix(
+            home_login.CALLBACK_OK if approve else home_login.CALLBACK_NO
+        )
+        async with AsyncSessionLocal() as db:
+            outcome = await home_login.answer_home_press(db, token, _home_presser(call), approve)
+        if outcome == "not_yours":
+            logger.warning("[BOT] a home login button pressed from chat %s", call.message.chat.id)
+            await bot.answer_callback_query(call.id, CONFIRM_NOT_YOURS, show_alert=True)
+            return
+        if outcome == "stale":
+            await bot.answer_callback_query(call.id, HOME_STALE, show_alert=True)
+            return
+        if outcome == "approved":
+            await _stamp_the_message(call, "<b>ВХІД ПІДТВЕРДЖЕНО</b>")
+            await bot.answer_callback_query(call.id, "Вхід підтверджено. Поверніться на сайт.")
+            return
+        await _stamp_the_message(call, "<b>ВХІД ВІДХИЛЕНО, ПАРОЛЬ СКИНУТО</b>")
+        await bot.answer_callback_query(call.id, "Спробу входу відхилено.")
+        await bot.send_message(call.message.chat.id, home_login.BURNED_NOTICE)
+    except Exception as e:
+        logger.error("[BOT] home login press failed: %s", e)
+        await bot.answer_callback_query(call.id, "Виникла помилка.", show_alert=True)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith(home_login.CALLBACK_OFF))
+async def callback_home_off(call):
+    """«Вимкнути» under the notice that the door from home was switched on («СК-45», D5)."""
+    try:
+        token = call.data.removeprefix(home_login.CALLBACK_OFF)
+        async with AsyncSessionLocal() as db:
+            outcome = await home_login.switch_off_from_chat(db, token, _home_presser(call))
+        if outcome == "not_yours":
+            logger.warning("[BOT] a home switch-off pressed from chat %s", call.message.chat.id)
+            await bot.answer_callback_query(call.id, CONFIRM_NOT_YOURS, show_alert=True)
+            return
+        if outcome == "stale":
+            await bot.answer_callback_query(call.id, HOME_STALE, show_alert=True)
+            return
+        await _stamp_the_message(call, "<b>ВХІД З ДОМУ ВИМКНЕНО</b>")
+        await bot.answer_callback_query(call.id, home_login.SWITCHED_OFF_NOTICE)
+    except Exception as e:
+        logger.error("[BOT] home switch-off press failed: %s", e)
+        await bot.answer_callback_query(call.id, "Виникла помилка.", show_alert=True)
+
+
 # The two sentences a press on a warehouse confirmation can be refused with.
 # The stamp itself is `foreman_warehouse.CONFIRMED_STAMP`, which «Мої рухи» reads.
 CONFIRM_NOT_YOURS = "Це підтвердження не для вас"
@@ -1110,6 +1174,10 @@ async def _bind_chat(db, worker, chat_id, device_id: int | None = None) -> bool:
         .where(Worker.tg_chat_id == str(chat_id), Worker.id != worker.id)
         .values(tg_chat_id=None, tg_bound_device_id=None)
     )
+    if worker.tg_chat_id != str(chat_id):
+        # A chat that becomes this account's ends every older home password
+        # and session, even when the same id comes back after a clear.
+        worker.tg_bound_at = now_kyiv()
     worker.tg_chat_id = str(chat_id)
     worker.tg_bound_device_id = device_id
     await db.commit()

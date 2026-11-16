@@ -238,6 +238,8 @@ export const staffKeys = {
     /** Whether the wall tablets have a password, and when it last moved. */
     kioskPassword: () => ['staff', 'kiosk-password'] as const,
     shiftSchedule: () => ['staff', 'shift-schedule'] as const,
+    /** «Вхід з дому для працівників» («СК-45»): the plant's switch. */
+    homeLoginSwitch: () => ['staff', 'home-login-switch'] as const,
     /**
      * «До заповнення»: the cards still short of something (GET
      * /admin/workers/incomplete).

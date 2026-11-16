@@ -1,5 +1,6 @@
 import { CardBoundary } from '@/TabletApp/components/CardBoundary';
 import BackupPanel from '@/features/control-panel/sections/system/BackupPanel';
+import HomeLoginSwitchCard from '@/features/control-panel/sections/system/HomeLoginSwitchCard';
 import HostLoadPanel from '@/features/control-panel/sections/system/HostLoadPanel';
 import KioskPasswordCard from '@/features/control-panel/sections/system/KioskPasswordCard';
 import MergeRulesPanel from '@/features/control-panel/sections/system/MergeRulesPanel';
@@ -47,6 +48,10 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
  * them. `manage_system`, the right its routes check; it stands after the
  * breaks, before the tablet password.
  *
+ * «Вхід з дому для працівників» («СК-45», 16.11.2026) closes «Робочий день»:
+ * the plant's switch for the door from home, `manage_system`, the right its
+ * route checks.
+ *
  * Every card sits in its own `CardBoundary`: one card that throws says so and
  * the rest of the tab keeps working.
  */
@@ -56,8 +61,8 @@ interface SystemTabProps {
     /**
      * «Р-27d» 3d-3: which cards this mount draws — «Стан» (load, backup,
      * retention), «Робочий день» (the merge rules, the shift's start, the
-     * breaks), «Пароль планшетів» for «Пристрої», «Назви деталей» for
-     * «Каталог». Absent — all eight, as before.
+     * breaks, the door from home), «Пароль планшетів» for «Пристрої»,
+     * «Назви деталей» for «Каталог». Absent — all nine.
      */
     part?: SystemPart | undefined;
 }
@@ -102,6 +107,9 @@ export default function SystemTab({ viewerRole, viewerRank, part }: SystemTabPro
                     </CardBoundary>
                     <CardBoundary name="Перерви на заводі">
                         <WorkBreaksCard />
+                    </CardBoundary>
+                    <CardBoundary name="Вхід з дому для працівників">
+                        <HomeLoginSwitchCard />
                     </CardBoundary>
                 </>
             )}

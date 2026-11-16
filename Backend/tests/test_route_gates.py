@@ -18,6 +18,7 @@ from api.routers import door_events
 from api.routers.instructions import instruction_reader
 from api.routers.print_agent import agent_transport_gate, authenticated_agent
 from api.routers.production import bind_gate, station_gate, station_lan_gate
+from core.home_session import get_home_user
 from core.netpolicy import require_factory_lan
 from core.security import (
     RequireAnyPermission,
@@ -38,6 +39,8 @@ GATES: set[Callable[..., Any]] = {
     authenticated_agent,
     instruction_reader,
     require_factory_lan,
+    # «СК-45»: the home cookie under its own key; it opens the home router's reads only.
+    get_home_user,
 }
 
 # The checklist's table, method by method. `WS` is the socket: its handshake
@@ -57,6 +60,11 @@ PUBLIC = {
     ("GET", "/api/v1/foreman/check-session"),
     ("POST", "/api/v1/foreman/confirm-auth/{confirm_token}"),
     ("POST", "/api/v1/foreman/deny-auth/{confirm_token}"),
+    # «СК-45»: the door from home -- number + home password, then the press in the
+    # bound chat; the poll that sets the cookie once; the logout that ends it.
+    ("POST", "/api/v1/home/login"),
+    ("POST", "/api/v1/home/login-status/{poll_token}"),
+    ("POST", "/api/v1/home/logout"),
     # «ХК-6»: the portal cannot carry a cookie -- the HMAC of the body is the door.
     ("GET", "/api/v1/hik/events/webhook"),
     ("POST", "/api/v1/hik/events/webhook"),
