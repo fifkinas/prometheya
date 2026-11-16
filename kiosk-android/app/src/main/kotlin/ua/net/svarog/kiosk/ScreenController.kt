@@ -32,7 +32,7 @@ object ScreenController {
         val power = context.getSystemService(PowerManager::class.java)
         if (target.want) {
             if (!power.isInteractive) wake(context)
-        } else if (power.isInteractive && !Kiosk.unlocked && Policies.isOwner(context)) {
+        } else if (power.isInteractive && !Kiosk.windowOpen &&Policies.isOwner(context)) {
             Policies.step("lockNow") { Policies.dpm(context).lockNow() }
         }
         arm(context, target.until)

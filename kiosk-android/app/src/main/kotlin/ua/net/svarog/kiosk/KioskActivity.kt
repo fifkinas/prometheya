@@ -12,6 +12,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -215,9 +216,11 @@ class KioskActivity : Activity() {
             return
         }
         WebViewCompat.addWebMessageListener(view, BRIDGE_NAME, setOf(Kiosk.origin.text)) {
-                _: WebView, message: WebMessageCompat, sourceOrigin: Uri, isMainFrame: Boolean, reply: JavaScriptReplyProxy ->
-            // Our page has no frames; a frame of our own origin gets no bridge either.
+                source: WebView, message: WebMessageCompat, sourceOrigin: Uri, isMainFrame: Boolean, reply: JavaScriptReplyProxy ->
+            // Our page has no frames; a frame of our own origin gets no bridge either. The origin
+            // also serves the vault's web app and uploaded media: only `/station` and below may call.
             if (!isMainFrame || !Kiosk.origin.owns(sourceOrigin.toString())) return@addWebMessageListener
+            if (!Kiosk.origin.ownsPath(source.url, STATION_PATH)) return@addWebMessageListener
             proxy = reply
             val text = message.data ?: return@addWebMessageListener
             val answer = when (val decoded = Messages.decode(text)) {
@@ -378,13 +381,30 @@ class KioskActivity : Activity() {
                 loadStart()
             }
             if (Kiosk.lastAliveMs == 0L) Kiosk.lastAliveMs = now
+            guardLock()
             Kiosk.main.postDelayed(this, WATCHDOG_MS)
+        }
+    }
+
+    /**
+     * Every 30 s: a door past its time (its alarm lost or late) closes, and a
+     * tablet out of the lock task with no door open goes back into it -- whatever
+     * let it out.
+     */
+    private fun guardLock() {
+        if (Kiosk.store.window.isStale(SystemClock.elapsedRealtime(), Kiosk.boot)) {
+            Log.w(TAG, "a door outlived its window: relocking")
+            Doors.relock(this)
+        } else if (!Kiosk.unlocked && !inLockTask() && Policies.isOwner(this)) {
+            Log.w(TAG, "out of the lock task with no door open: relocking")
+            Doors.relock(this)
         }
     }
 
     companion object {
         private const val TAG = "PrometheyaKiosk"
         const val BRIDGE_NAME = "PrometheyaKiosk"
+        const val STATION_PATH = "/station"
         private val RETRY_MS = longArrayOf(5_000, 15_000, 60_000)
         private const val SILENT_PAGE_MS = 5 * 60_000L
         private const val WATCHDOG_MS = 30_000L

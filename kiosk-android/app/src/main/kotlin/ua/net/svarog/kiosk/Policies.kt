@@ -10,8 +10,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.SystemClock
 import android.os.UserManager
+import android.provider.Settings
 import android.util.Log
+import ua.net.svarog.kiosk.core.UnlockWindow
 
 /**
  * The lock is Android's own (P-144 D2): the app is the Device Owner, the
@@ -44,7 +47,7 @@ object Policies {
         val dpm = dpm(context)
         val admin = admin(context)
         val pkg = context.packageName
-        step("lock task packages") { dpm.setLockTaskPackages(admin, arrayOf(pkg)) }
+        step("lock task packages") { dpm.setLockTaskPackages(admin, lockTaskPackages(context)) }
         // No home, no recents, no notifications, no power menu inside the lock.
         step("lock task features") { dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE) }
         step("persistent HOME") {
@@ -76,6 +79,16 @@ object Policies {
         }
     }
 
+    /** Ours alone -- and, while door 2's window is open, the Settings package beside it. */
+    fun lockTaskPackages(context: Context): Array<String> {
+        val settings = Kiosk.store.wifiPackage
+        return if (settings != null && Kiosk.openDoor() == UnlockWindow.Kind.WIFI) {
+            arrayOf(context.packageName, settings)
+        } else {
+            arrayOf(context.packageName)
+        }
+    }
+
     fun step(what: String, block: () -> Unit) {
         try {
             block()
@@ -92,34 +105,81 @@ object Policies {
  */
 object Doors {
     const val ACTION_RELOCK = "ua.net.svarog.kiosk.RELOCK"
-    const val MAX_UNLOCK_MINUTES = 10L
+    const val MAX_UNLOCK_MINUTES = UnlockWindow.MAX_MINUTES
+    private const val SETTINGS_FALLBACK = "com.android.settings"
 
-    /** Drops the lock for [minutes] (≤ 10) and relocks by itself. */
+    /**
+     * Door 1: drops the lock for [minutes] (≤ 10) and relocks by itself. The
+     * deadline is on the boot clock, so moving the date neither stretches nor
+     * cuts it, and a reboot inside the window ends it. Returns the end in wall
+     * time, for the page.
+     */
     fun unlock(context: Context, minutes: Long): Long {
-        val until = System.currentTimeMillis() + minutes.coerceIn(1, MAX_UNLOCK_MINUTES) * 60_000
-        Kiosk.store.unlockedUntilMs = until
+        val now = SystemClock.elapsedRealtime()
+        val window = UnlockWindow.open(UnlockWindow.Kind.SITE, minutes, now, Kiosk.boot)
+        Kiosk.store.window = window
         Kiosk.activity?.leaveLockTask()
         if (Policies.isOwner(context)) {
             Policies.step("status bar open") { Policies.dpm(context).setStatusBarDisabled(Policies.admin(context), false) }
         }
-        val am = context.getSystemService(AlarmManager::class.java)
-        exact(am, until, relockIntent(context))
-        return until
+        armRelock(context, window.deadlineElapsedMs)
+        return System.currentTimeMillis() + (window.deadlineElapsedMs - now)
     }
 
-    /** The second door: Wi-Fi settings for ten minutes after the PIN. */
+    /**
+     * Door 2, after the offline PIN: the Wi-Fi settings for ten minutes and
+     * nothing else of the tablet. The lock task stays; the Settings package
+     * joins it for the window, the status bar stays off (no shade, no way
+     * round the panel), and the relock takes Settings out again.
+     */
     fun openWifi(context: Context) {
-        unlock(context, MAX_UNLOCK_MINUTES)
-        context.startActivity(
-            Intent(android.provider.Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        val intent = wifiIntent()
+        val settings = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
+            ?: SETTINGS_FALLBACK
+        val now = SystemClock.elapsedRealtime()
+        val window = UnlockWindow.open(UnlockWindow.Kind.WIFI, MAX_UNLOCK_MINUTES, now, Kiosk.boot)
+        Kiosk.store.wifiPackage = settings
+        Kiosk.store.window = window
+        if (Policies.isOwner(context)) {
+            val dpm = Policies.dpm(context)
+            val admin = Policies.admin(context)
+            Policies.step("lock task packages + settings") {
+                dpm.setLockTaskPackages(admin, Policies.lockTaskPackages(context))
+            }
+            Policies.step("status bar stays closed") { dpm.setStatusBarDisabled(admin, true) }
+            // «Т-14b»: the panel's «more» still leads into the rest of Settings for the window --
+            // Reset, Accounts, Date & time, Accessibility. Closing them is DISALLOW_FACTORY_RESET,
+            // DISALLOW_CONFIG_DATE_TIME, DISALLOW_MODIFY_ACCOUNTS and an empty
+            // setPermittedAccessibilityServices: an amendment of D2's list, which is Fable's call.
+        }
+        armRelock(context, window.deadlineElapsedMs)
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** The Wi-Fi panel from Android 10; below it the plain Wi-Fi page, under the same allowlist. */
+    private fun wifiIntent(): Intent = if (Build.VERSION.SDK_INT >= 29) {
+        Intent(Settings.Panel.ACTION_WIFI)
+    } else {
+        Intent(Settings.ACTION_WIFI_SETTINGS)
+    }
+
+    /**
+     * Ends any window without bringing the page forward: the allowlist back to
+     * ours alone, the status bar off. A boot calls it before anything else.
+     */
+    fun closeWindow(context: Context) {
+        Kiosk.store.window = UnlockWindow.CLOSED
+        Kiosk.store.wifiPackage = null
+        if (Policies.isOwner(context)) {
+            val dpm = Policies.dpm(context)
+            val admin = Policies.admin(context)
+            Policies.step("lock task packages restored") { dpm.setLockTaskPackages(admin, arrayOf(context.packageName)) }
+            Policies.step("status bar closed") { dpm.setStatusBarDisabled(admin, true) }
+        }
     }
 
     fun relock(context: Context) {
-        Kiosk.store.unlockedUntilMs = 0
-        if (Policies.isOwner(context)) {
-            Policies.step("status bar closed") { Policies.dpm(context).setStatusBarDisabled(Policies.admin(context), true) }
-        }
+        closeWindow(context)
         context.startActivity(
             Intent(context, KioskActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
@@ -155,11 +215,17 @@ object Doors {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    fun exact(am: AlarmManager, atMs: Long, pi: PendingIntent) {
+    private fun armRelock(context: Context, atElapsedMs: Long) {
+        val am = context.getSystemService(AlarmManager::class.java)
+        exact(am, atElapsedMs, relockIntent(context), AlarmManager.ELAPSED_REALTIME_WAKEUP)
+    }
+
+    /** RTC for the screen plan's wall-clock boundaries; the boot clock for a door's relock. */
+    fun exact(am: AlarmManager, atMs: Long, pi: PendingIntent, type: Int = AlarmManager.RTC_WAKEUP) {
         if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi)
+            am.setExactAndAllowWhileIdle(type, atMs, pi)
         } else {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi)
+            am.setAndAllowWhileIdle(type, atMs, pi)
         }
     }
 }

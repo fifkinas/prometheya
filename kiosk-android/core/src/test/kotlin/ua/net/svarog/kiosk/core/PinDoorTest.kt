@@ -14,7 +14,7 @@ class PinDoorTest {
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 
     /** What the site does in Python: `hashlib.pbkdf2_hmac('sha256', pin, salt, n)`. */
-    private fun record(pin: String, iterations: Int = 10_000): PinRecord {
+    private fun record(pin: String, iterations: Int = PinRecord.MIN_ITERATIONS): PinRecord {
         val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, 256)
         val hash = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
         val decoded = PinRecord.decode(mapOf("salt" to hex(salt), "hash" to hex(hash), "iterations" to iterations.toLong()))
@@ -72,8 +72,12 @@ class PinDoorTest {
     @Test
     fun `a weak or malformed record is refused`() {
         assertNull(PinRecord.decode(mapOf("salt" to hex(salt), "hash" to "00".repeat(32), "iterations" to 1L)))
-        assertNull(PinRecord.decode(mapOf("salt" to "abc", "hash" to "00".repeat(32), "iterations" to 20_000L)))
-        assertNull(PinRecord.decode(mapOf("salt" to hex(salt), "hash" to "ZZ".repeat(32), "iterations" to 20_000L)))
-        assertNull(PinRecord.decode(mapOf("salt" to "00".repeat(8), "hash" to "00".repeat(32), "iterations" to 20_000L)))
+        // The floor is 600 000: the old 10 000 let a leaked 6-digit hash fall in about a second.
+        assertNull(PinRecord.decode(mapOf("salt" to hex(salt), "hash" to "00".repeat(32), "iterations" to 599_999L)))
+        assertNull(PinRecord.decode(mapOf("salt" to hex(salt), "hash" to "00".repeat(32), "iterations" to 10_000L)))
+        assertNotNull(PinRecord.decode(mapOf("salt" to hex(salt), "hash" to "00".repeat(32), "iterations" to 600_000L)))
+        assertNull(PinRecord.decode(mapOf("salt" to "abc", "hash" to "00".repeat(32), "iterations" to 600_000L)))
+        assertNull(PinRecord.decode(mapOf("salt" to hex(salt), "hash" to "ZZ".repeat(32), "iterations" to 600_000L)))
+        assertNull(PinRecord.decode(mapOf("salt" to "00".repeat(8), "hash" to "00".repeat(32), "iterations" to 600_000L)))
     }
 }

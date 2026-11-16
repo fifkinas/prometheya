@@ -75,6 +75,8 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Kiosk.init(context)
         Log.i("PrometheyaKiosk", "start after ${intent.action}")
+        // A door left open across a reboot or an update ends here: its alarm did not survive.
+        Doors.closeWindow(context)
         Policies.apply(context)
         ScreenController.evaluate(context)
         context.startActivity(Intent(context, KioskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

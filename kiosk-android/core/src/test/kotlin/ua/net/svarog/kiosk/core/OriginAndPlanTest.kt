@@ -14,6 +14,19 @@ class OriginAndPlanTest {
     private val origin = Origin.parse("https://svarog.net.ua")
 
     @Test
+    fun `only the station page may speak to the bridge`() {
+        assertTrue(origin.ownsPath("https://svarog.net.ua/station", "/station"))
+        assertTrue(origin.ownsPath("https://svarog.net.ua/station/w1_0?x=1#y", "/station"))
+        assertFalse(origin.ownsPath("https://svarog.net.ua/stationx", "/station"))
+        assertFalse(origin.ownsPath("https://svarog.net.ua/vault/", "/station"))
+        assertFalse(origin.ownsPath("https://svarog.net.ua/", "/station"))
+        assertFalse(origin.ownsPath("https://svarog.net.ua/station/../vault/", "/station"))
+        assertFalse(origin.ownsPath("https://svarog.net.ua/station/%2e%2e/vault/", "/station"))
+        assertFalse(origin.ownsPath("https://evil.com/station", "/station"))
+        assertFalse(origin.ownsPath(null, "/station"))
+    }
+
+    @Test
     fun `only our https origin is ours`() {
         assertTrue(origin.owns("https://svarog.net.ua/station"))
         assertTrue(origin.owns("https://SVAROG.net.ua:443/w/abc?x=1#y"))

@@ -6,6 +6,8 @@ import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import android.view.InputDevice
 import java.lang.ref.WeakReference
 import java.security.SecureRandom
@@ -18,6 +20,8 @@ import ua.net.svarog.kiosk.core.ScannerWatch
 import ua.net.svarog.kiosk.core.ScreenPlan
 import ua.net.svarog.kiosk.core.ShellOffer
 import ua.net.svarog.kiosk.core.Origin
+import ua.net.svarog.kiosk.core.UnlockWindow
+import ua.net.svarog.kiosk.core.UpdateBackoff
 
 /**
  * The shell's process-wide state: the origin, the kept settings, the scanner
@@ -35,6 +39,10 @@ object Kiosk {
         private set
 
     private var started = false
+
+    /** Which boot this is: a door's window from an earlier one is void (P-144 D9). -1 where unknown. */
+    var boot: Int = -1
+        private set
     private var activityRef: WeakReference<KioskActivity>? = null
     val main = Handler(Looper.getMainLooper())
 
@@ -63,6 +71,7 @@ object Kiosk {
         app = context.applicationContext
         origin = Origin.parse(BuildConfig.ORIGIN)
         store = Store(app)
+        boot = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1)
         lastActivityMs = store.lastActivityMs
         startScannerWatch()
         started = true
@@ -78,7 +87,22 @@ object Kiosk {
         if (!screenWanted) ScreenController.evaluate(app)
     }
 
-    val unlocked: Boolean get() = System.currentTimeMillis() < store.unlockedUntilMs
+    /** Door 1 is open: the lock task and the status bar are down. */
+    val unlocked: Boolean get() = openDoor() == UnlockWindow.Kind.SITE
+
+    /** Any door is open, door 2 included (the lock task stays, Settings joins it). */
+    val windowOpen: Boolean get() = openDoor() != UnlockWindow.Kind.NONE
+
+    fun openDoor(): UnlockWindow.Kind {
+        val w = store.window
+        return if (w.isOpen(SystemClock.elapsedRealtime(), boot)) w.kind else UnlockWindow.Kind.NONE
+    }
+
+    /** The open window's end in wall time, for the page only; the shell itself never reads it back. */
+    fun windowEndsAtMs(): Long? {
+        val left = store.window.remainingMs(SystemClock.elapsedRealtime(), boot)
+        return if (left > 0) System.currentTimeMillis() + left else null
+    }
 
     // -- the scanner (P-150 D1) ------------------------------------------------
 
@@ -187,10 +211,46 @@ class Store(context: Context) {
                 .commit()
         }
 
-    var unlockedUntilMs: Long
-        get() = prefs.getLong(K_UNLOCKED_UNTIL, 0)
+    /** The open door, on the boot clock (`elapsedRealtime`), never the wall clock. */
+    var window: UnlockWindow
+        get() {
+            val kind = prefs.getString(K_DOOR_KIND, null)
+                ?.let { name -> UnlockWindow.Kind.values().firstOrNull { it.name == name } }
+                ?: return UnlockWindow.CLOSED
+            return UnlockWindow(kind, prefs.getLong(K_DOOR_DEADLINE, 0), prefs.getInt(K_DOOR_BOOT, -1))
+        }
         set(value) {
-            prefs.edit().putLong(K_UNLOCKED_UNTIL, value).commit()
+            prefs.edit()
+                .putString(K_DOOR_KIND, value.kind.name)
+                .putLong(K_DOOR_DEADLINE, value.deadlineElapsedMs)
+                .putInt(K_DOOR_BOOT, value.boot)
+                .commit()
+        }
+
+    /** The Settings package door 2 let into the lock task, so a restart inside the window keeps it. */
+    var wifiPackage: String?
+        get() = prefs.getString(K_WIFI_PACKAGE, null)
+        set(value) {
+            prefs.edit().putString(K_WIFI_PACKAGE, value).commit()
+        }
+
+    /** The wait of the last refused update (P-144 D8); survives a restart, so a crash loop cannot skip it. */
+    var updateBackoff: UpdateBackoff?
+        get() {
+            val sha = prefs.getString(K_UPD_SHA, null) ?: return null
+            return UpdateBackoff(
+                prefs.getLong(K_UPD_VERSION, 0), sha, prefs.getInt(K_UPD_FAILURES, 0), prefs.getLong(K_UPD_NEXT, 0),
+            )
+        }
+        set(value) {
+            val edit = prefs.edit()
+            if (value == null) {
+                edit.remove(K_UPD_SHA).remove(K_UPD_VERSION).remove(K_UPD_FAILURES).remove(K_UPD_NEXT)
+            } else {
+                edit.putString(K_UPD_SHA, value.sha256).putLong(K_UPD_VERSION, value.versionCode)
+                    .putInt(K_UPD_FAILURES, value.failures).putLong(K_UPD_NEXT, value.nextTryMs)
+            }
+            edit.apply()
         }
 
     var lastActivityMs: Long
@@ -229,7 +289,14 @@ class Store(context: Context) {
         const val K_PIN_FAILURES = "pin_failures"
         const val K_PIN_LEVEL = "pin_level"
         const val K_PIN_LOCKED = "pin_locked_until"
-        const val K_UNLOCKED_UNTIL = "unlocked_until"
+        const val K_DOOR_KIND = "door_kind"
+        const val K_DOOR_DEADLINE = "door_deadline_elapsed"
+        const val K_DOOR_BOOT = "door_boot"
+        const val K_WIFI_PACKAGE = "door_wifi_package"
+        const val K_UPD_VERSION = "update_wait_version"
+        const val K_UPD_SHA = "update_wait_sha256"
+        const val K_UPD_FAILURES = "update_wait_failures"
+        const val K_UPD_NEXT = "update_wait_next"
         const val K_LAST_ACTIVITY = "last_activity"
         const val K_PAGE_ALIVE = "page_speaks_alive"
         const val K_UPDATE_NOTE = "update_note"

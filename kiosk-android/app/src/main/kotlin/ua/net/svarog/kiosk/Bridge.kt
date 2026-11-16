@@ -9,6 +9,7 @@ import android.os.PowerManager
 import java.time.Instant
 import ua.net.svarog.kiosk.core.KioskPlan
 import ua.net.svarog.kiosk.core.Messages
+import ua.net.svarog.kiosk.core.UnlockWindow
 import ua.net.svarog.kiosk.core.bool
 import ua.net.svarog.kiosk.core.long
 import ua.net.svarog.kiosk.core.obj
@@ -155,7 +156,12 @@ class Bridge(private val activity: KioskActivity) {
             ),
             "device_owner" to Policies.isOwner(context),
             "locked" to activity.inLockTask(),
-            "unlocked_until" to Kiosk.store.unlockedUntilMs.takeIf { it > now }?.let { Instant.ofEpochMilli(it).toString() },
+            "unlocked_until" to Kiosk.windowEndsAtMs()?.let { Instant.ofEpochMilli(it).toString() },
+            "door" to when (Kiosk.openDoor()) {
+                UnlockWindow.Kind.SITE -> "site"
+                UnlockWindow.Kind.WIFI -> "wifi"
+                UnlockWindow.Kind.NONE -> null
+            },
             "scanner" to linkedMapOf(
                 "present" to scan.present,
                 "name" to scan.name,

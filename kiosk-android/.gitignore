@@ -4,5 +4,10 @@ local.properties
 *.iml
 .idea/
 # The release keystore is the owner's alone and never lives in this tree.
-release.keystore
+# Any keystore the owner makes here (keytool -keystore <name>.keystore, a .p12, a .jks) stays
+# out of git; check_committed_secrets cannot see inside PKCS#12. The one exception is
+# the committed debug key, which signs nothing a release tablet accepts.
+*.keystore
+*.p12
 *.jks
+!app/debug.keystore

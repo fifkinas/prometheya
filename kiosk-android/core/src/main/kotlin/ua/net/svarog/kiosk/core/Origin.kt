@@ -26,6 +26,22 @@ class Origin private constructor(val scheme: String, val host: String, val port:
         return host.equals(this.host, ignoreCase = true) && port == this.port
     }
 
+    /**
+     * Ours, and at [prefix] or below it: `/station`, `/station/w1_0`, never
+     * `/stationx` or `/vault/`. The same origin also serves the password vault's
+     * web app and uploaded media; only the station page may speak to the bridge.
+     */
+    fun ownsPath(url: String?, prefix: String): Boolean {
+        if (!owns(url)) return false
+        val path = try {
+            URI(url).normalize().rawPath
+        } catch (e: Exception) {
+            return false
+        } ?: return false
+        if (path.contains("..") || path.contains("%2e", ignoreCase = true)) return false
+        return path == prefix || path.startsWith("$prefix/")
+    }
+
     /** An absolute https URL on this origin for a path the shell itself chose. */
     fun resolve(path: String): String {
         require(path.startsWith("/") && !path.startsWith("//")) { "path must be origin-relative" }

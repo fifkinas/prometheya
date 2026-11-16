@@ -19,11 +19,12 @@ import ua.net.svarog.kiosk.core.PinAttempt
 import ua.net.svarog.kiosk.core.PinDoor
 
 /**
- * The native card a failed load draws (P-144 D7): «Немає зв'язку із сервером.
- * Пробую ще раз о HH:MM:SS». Seven taps on its version line open the service
- * PIN -- the offline door of D9, for the day a changed Wi-Fi passphrase leaves
- * the server unreachable: the right PIN opens the Wi-Fi settings for ten
- * minutes; five wrong ones close the door for five minutes, doubling.
+ * The native card a failed load draws (P-144 D7):
+ * «Немає зв'язку із сервером» over «Пробую ще раз о HH:MM:SS».
+ * Seven taps on its version line open the service PIN -- the offline door of
+ * D9, for the day a changed Wi-Fi passphrase leaves the server unreachable: the
+ * right PIN opens the Wi-Fi panel for ten minutes, inside the lock task; five
+ * wrong ones close the door for five minutes, doubling.
  */
 class OfflineCard(private val activity: Activity, private val onRetry: () -> Unit) {
     val view: LinearLayout

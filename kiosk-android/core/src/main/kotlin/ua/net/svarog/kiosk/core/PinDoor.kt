@@ -11,7 +11,8 @@ import javax.crypto.spec.PBEKeySpec
  */
 data class PinRecord(val salt: ByteArray, val hash: ByteArray, val iterations: Int) {
     companion object {
-        const val MIN_ITERATIONS = 10_000
+        /** ≈ 1–2 s a try on the T618 (to be measured at the bench): a leaked hash of a long PIN stays costly offline. */
+        const val MIN_ITERATIONS = 600_000
         const val MAX_ITERATIONS = 2_000_000
 
         fun decode(pin: Map<String, Any?>): PinRecord? {

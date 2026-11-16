@@ -14,6 +14,7 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 import javax.net.ssl.HttpsURLConnection
 import ua.net.svarog.kiosk.core.ShellOffer
+import ua.net.svarog.kiosk.core.UpdateBackoff
 import ua.net.svarog.kiosk.core.Updates
 
 /**
@@ -24,7 +25,9 @@ import ua.net.svarog.kiosk.core.Updates
  * signed by the key this shell is signed with -- and installs it through
  * `PackageInstaller` only while the screen is dark or the table is free.
  * Silent because the app is the Device Owner; Android itself refuses an APK
- * signed by any other key.
+ * signed by any other key. A refused download or install waits before the next
+ * try ([UpdateBackoff]: an hour, doubling), so a bad offer costs one attempt an
+ * hour, not one a beat.
  */
 object Updater {
     const val ACTION_INSTALLED = "ua.net.svarog.kiosk.INSTALLED"
@@ -42,6 +45,7 @@ object Updater {
         val current = ready
         if (current != null && current.first == offer && current.second.isFile) return
         if (downloading) return
+        if (Kiosk.store.updateBackoff?.mayTry(offer, System.currentTimeMillis()) == false) return
         downloading = true
         val app = context.applicationContext
         worker.execute {
@@ -54,7 +58,10 @@ object Updater {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "update ${offer.versionCode} refused", e)
-                Kiosk.main.post { Kiosk.store.updateNote = "refused ${offer.versionCode}: ${e.message}" }
+                Kiosk.main.post {
+                    Kiosk.store.updateNote = "refused ${offer.versionCode}: ${e.message}"
+                    holdBack(offer)
+                }
             } finally {
                 downloading = false
             }
@@ -64,6 +71,7 @@ object Updater {
     fun maybeInstall(context: Context) {
         val (offer, file) = ready ?: return
         if (installing || !file.isFile || !Policies.isOwner(context)) return
+        if (Kiosk.store.updateBackoff?.mayTry(offer, System.currentTimeMillis()) == false) return
         val dark = !ScreenController.current().want
         if (!Updates.mayInstall(screenDark = dark, seated = Kiosk.seated)) return
         installing = true
@@ -76,6 +84,7 @@ object Updater {
                 Kiosk.main.post {
                     installing = false
                     Kiosk.store.updateNote = "install failed ${offer.versionCode}: ${e.message}"
+                    holdBack(offer)
                 }
             }
         }
@@ -84,7 +93,19 @@ object Updater {
     fun onInstallResult(context: Context, status: Int, message: String?) {
         installing = false
         Kiosk.store.updateNote = "installer status $status ${message.orEmpty()}".trim()
-        if (status == PackageInstaller.STATUS_SUCCESS) ready = null
+        if (status == PackageInstaller.STATUS_SUCCESS) {
+            ready = null
+            Kiosk.store.updateBackoff = null
+        } else {
+            ready?.first?.let { holdBack(it) }
+        }
+    }
+
+    /** The next try of this offer waits: an hour after the first refusal, doubling after each next one. */
+    private fun holdBack(offer: ShellOffer) {
+        val wait = UpdateBackoff.after(Kiosk.store.updateBackoff, offer, System.currentTimeMillis())
+        Kiosk.store.updateBackoff = wait
+        Log.w(TAG, "update ${offer.versionCode}: try ${wait.failures} refused, next in ${UpdateBackoff.waitMs(wait.failures) / 60_000} min")
     }
 
     val note: String? get() = Kiosk.store.updateNote
