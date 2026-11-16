@@ -22,9 +22,12 @@ export function Button({
     // This used to say `focus:outline-none focus:ring-0` -- the primitive
     // extinguished the focus indicator on every button in the application,
     // which made keyboard navigation invisible. Removed; the visible focus
-    // ring now comes from :focus-visible in index.css.
+    // ring now comes from :focus-visible in index.css. The press is not here
+    // («Р-27i» m6): index.css presses every touch target under a finger, and
+    // under a mouse a button changes colour and nothing else. `scale` stays
+    // in the transition so the release eases back.
     const baseStyles =
-        'inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:cursor-not-allowed disabled:active:scale-100';
+        'inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,scale,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:cursor-not-allowed';
 
     // Colours go through semantic tokens, so both themes work
     // without separate dark: classes. Disabled («Р-27f»): a fill fades to
@@ -32,15 +35,14 @@ export function Button({
     // the label still reads (6:1 and better) instead of fading to a ghost.
     const variants = {
         primary:
-            'bg-accent text-on-accent hover:bg-accent-hover active:scale-[0.98] disabled:opacity-50 disabled:hover:bg-accent',
-        success:
-            'bg-success text-on-status hover:opacity-90 active:scale-[0.98] disabled:opacity-50',
-        danger: 'bg-danger-solid text-white hover:opacity-90 active:scale-[0.98] disabled:opacity-50',
+            'bg-accent text-on-accent hover:bg-accent-hover disabled:opacity-50 disabled:hover:bg-accent',
+        success: 'bg-success text-on-status hover:opacity-90 disabled:opacity-50',
+        danger: 'bg-danger-solid text-white hover:opacity-90 disabled:opacity-50',
         secondary:
-            'bg-surface-hover text-ink border border-line hover:border-line-strong active:scale-[0.98] disabled:bg-transparent disabled:text-ink-muted disabled:hover:border-line',
+            'bg-surface-hover text-ink border border-line hover:border-line-strong disabled:bg-transparent disabled:text-ink-muted disabled:hover:border-line',
         outline:
-            'bg-transparent text-ink-muted border border-line hover:border-line-strong hover:text-ink active:scale-[0.98] disabled:text-ink-subtle disabled:hover:border-line disabled:hover:text-ink-subtle',
-        ghost: 'bg-transparent text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-[0.98] disabled:text-ink-subtle disabled:hover:bg-transparent disabled:hover:text-ink-subtle',
+            'bg-transparent text-ink-muted border border-line hover:border-line-strong hover:text-ink disabled:text-ink-subtle disabled:hover:border-line disabled:hover:text-ink-subtle',
+        ghost: 'bg-transparent text-ink-muted hover:text-ink hover:bg-surface-hover disabled:text-ink-subtle disabled:hover:bg-transparent disabled:hover:text-ink-subtle',
     };
 
     const sizes = {

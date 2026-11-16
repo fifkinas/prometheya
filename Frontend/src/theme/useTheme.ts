@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
+import { motionAllowedNow } from '@/hooks/useMotionAllowed';
+
 export type ThemeChoice = 'dark' | 'light' | 'system';
 export type ResolvedTheme = 'dark' | 'light';
 
@@ -51,11 +53,9 @@ export function applyTheme(choice: ThemeChoice, animate = false) {
     // otherwise the class would sit there permanently and slow every other
     // animation. Never under reduced motion («Р-27i» i-2): a transition
     // collapsed to 0.01 ms still paints one frame of the old colours, and the
-    // new theme should simply stand in the next frame.
-    const reduceMotion =
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (animate && !reduceMotion) {
+    // new theme should simply stand in the next frame. Nor on a station's
+    // screen (m8, `motionAllowedNow`).
+    if (animate && motionAllowedNow()) {
         root.classList.add('theme-transition');
         window.setTimeout(() => root.classList.remove('theme-transition'), 250);
     }

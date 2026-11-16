@@ -213,7 +213,7 @@ export default function WorkLogsTab() {
               : `Записуємо: ${pickedWorker.full_name} · ${pickedBattery.name} · ${taskType}`;
 
     return (
-        <div className="flex flex-col gap-5 w-full animate-fade-in pb-12">
+        <div className="flex flex-col gap-5 w-full pb-12">
             <WorkLogHistoryModal
                 aggLog={selectedAggLog}
                 onClose={() => setSelectedAggLog(null)}

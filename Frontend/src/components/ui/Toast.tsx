@@ -11,7 +11,7 @@ import React, {
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
-import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
+import { useMotionAllowed } from '@/hooks/useMotionAllowed';
 
 import { LAYER_EXIT_MS } from './layerMotion';
 
@@ -88,7 +88,8 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const [items, setItems] = useState<ToastItem[]>([]);
     const nextId = useRef(1);
     const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
-    const reduceMotion = usePrefersReducedMotion();
+    // m8: a station keeps no layer motion either (`useMotionAllowed`).
+    const reduceMotion = !useMotionAllowed();
     // Read by `dismiss`, which keeps one identity for the timers that call it.
     const reduceRef = useRef(reduceMotion);
     useEffect(() => {

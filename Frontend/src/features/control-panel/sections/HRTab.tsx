@@ -376,7 +376,7 @@ export default function HRTab({
     };
 
     return (
-        <div className="animate-fade-in flex min-w-0 flex-col gap-5">
+        <div className="flex min-w-0 flex-col gap-5">
             <Card padding="md">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
                     <label className="flex min-w-0 flex-col gap-2">

@@ -3,15 +3,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Eye, RotateCcw, Send } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
-import { Button, Card, CardHeader, useConfirm, useToast } from '@/components/ui';
+import { Button, Card, CardHeader, ChipSwap, useConfirm, useToast } from '@/components/ui';
+import { useEnteringRows } from '@/hooks/useEnteringRows';
 import { shortenName } from '../director.utils';
 import { directorApi } from '@/api/director.api';
 import type { ShiftLiveStatus } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 
-/* Entrance stagger runs 200 ms delay (item 8) + 200 ms animation; the guard
-   flips after both so removing .stagger-item is visually inert. */
-const ENTRANCE_MS = 500;
 /* Row flash is 600 ms; clear the attribute just after so a later change can
    retrigger the animation by re-adding it. */
 const FLASH_CLEAR_MS = 700;
@@ -19,6 +17,16 @@ const FLASH_CLEAR_MS = 700;
 /** A draft whose tablet has recorded at least one autosave. */
 const isInProgress = (shift: ShiftLiveStatus) =>
     shift.status === 'draft' && !!shift.last_activity && shift.last_activity !== '-';
+
+/** What the chip says, for `ChipSwap`: a new value cross-fades it. */
+const chipKey = (shift: ShiftLiveStatus): string =>
+    shift.status === 'closed' || shift.status === 'exported'
+        ? 'final'
+        : shift.status === 'draft'
+          ? isInProgress(shift)
+              ? 'filling'
+              : 'open'
+          : 'none';
 
 /** Status chip = dot + label; the dot carries the status token color. */
 function StatusChip({ shift }: { shift: ShiftLiveStatus }) {
@@ -127,14 +135,10 @@ export default function LiveShiftsPanel({
         reopenMutation.mutate(shift.shift_id);
     };
 
-    // First-mount gate for the entrance stagger. The flip must be async (the
-    // compiler lint rejects a bare setState in an effect body) and must land
-    // after the animation has finished, or removing the class cancels it.
-    const [entrance, setEntrance] = useState(true);
-    useEffect(() => {
-        const timer = setTimeout(() => setEntrance(false), ENTRANCE_MS);
-        return () => clearTimeout(timer);
-    }, []);
+    // «Р-27i» i-3: no entrance on mount — the screen enters as a whole, and a
+    // per-row stagger on every switch is what P-126 rules out. A foreman who
+    // appears while the list is open enters on his own, with the flash.
+    const entering = useEnteringRows(visibleLiveShifts.map((shift) => shift.foreman_id));
 
     // submitted_at + last_activity form the row's change marker; remember the
     // previous value and flash the rows where it moved. (last_activity is in
@@ -183,18 +187,11 @@ export default function LiveShiftsPanel({
             {/* No scrollbar-hide: the card is capped at 450px, and a hidden
                 scrollbar made a cut list look like a complete one. */}
             <div className="flex flex-col gap-2 overflow-y-auto pr-1">
-                {visibleLiveShifts.map((shift, index) => (
-                    // The inline delay leaves with the stagger class: kept
-                    // around, it would postpone the row-flash animation too.
+                {visibleLiveShifts.map((shift) => (
                     <div
                         key={shift.foreman_id}
                         data-flash={flashedIds.has(shift.foreman_id) || undefined}
-                        className={`${entrance ? 'stagger-item ' : ''}flex min-h-[56px] items-center justify-between gap-3 rounded-md border border-line bg-canvas px-4 py-2`}
-                        style={
-                            entrance
-                                ? { animationDelay: `${Math.min(index, 8) * 25}ms` }
-                                : undefined
-                        }
+                        className={`${entering.has(shift.foreman_id) ? 'row-enter ' : ''}flex min-h-[56px] items-center justify-between gap-3 rounded-md border border-line bg-canvas px-4 py-2`}
                     >
                         <div className="flex min-w-0 flex-col">
                             <span className="truncate text-sm font-semibold text-ink">
@@ -209,7 +206,9 @@ export default function LiveShiftsPanel({
                             </span>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
-                            <StatusChip shift={shift} />
+                            <ChipSwap swapKey={chipKey(shift)}>
+                                <StatusChip shift={shift} />
+                            </ChipSwap>
                             {/* Only a closed shift can be recalled from here: a
                                 draft has nothing to recall, and an exported one
                                 belongs to a file on Drive — unlocking a single

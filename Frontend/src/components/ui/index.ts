@@ -7,6 +7,7 @@ export { PhotoCropEditor, type PhotoCropEditorProps, type Crop } from './PhotoCr
 export { Badge, type BadgeProps, type BadgeTone } from './Badge';
 export { Button, type ButtonProps } from './Button';
 export { Card, CardHeader, type CardProps } from './Card';
+export { ChipSwap } from './ChipSwap';
 export { ConfirmProvider, useConfirm, type ConfirmOptions } from './ConfirmDialog';
 export { Collapsible, type CollapsibleProps } from './Collapsible';
 export { ConnectionBadge } from './ConnectionBadge';
@@ -24,6 +25,7 @@ export { LoadFailed } from './LoadFailed';
 export { Meter, type MeterProps, type MeterTone } from './Meter';
 export { Modal, type ModalProps } from './Modal';
 export { Pagination, type PaginationProps } from './Pagination';
+export { RollingFigure } from './RollingFigure';
 export { Select, type SelectOption, type SelectProps } from './Select';
 export { StatCard, type StatCardProps } from './StatCard';
 export { Switch, type SwitchProps } from './Switch';

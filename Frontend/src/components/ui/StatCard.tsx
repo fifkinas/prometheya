@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 
 import { Card } from './Card';
-import { useCountUp } from '@/hooks/useCountUp';
+import { RollingFigure } from './RollingFigure';
 
 export interface StatCardProps {
     label: string; // sentence case; .overline uppercases
-    value: number | string; // numbers animate; strings render as-is
+    value: number | string; // a number rolls its changed digits; a string renders as-is
     hint?: ReactNode; // plain text, or a trend Badge (worker cabinet)
     live?: boolean;
     tone?: 'default' | 'success' | 'danger';
@@ -40,9 +40,6 @@ export function StatCard({
     onClick,
     ariaLabel,
 }: StatCardProps) {
-    const numeric = typeof value === 'number';
-    const animated = useCountUp(numeric ? value : 0);
-
     const body = (
         <>
             <div className="flex items-center justify-between gap-2">
@@ -55,7 +52,10 @@ export function StatCard({
             <span
                 className={`${size === 'lg' ? 'text-5xl' : 'text-3xl'} font-semibold tracking-tight tnum ${toneClass[tone]}`}
             >
-                {numeric ? animated.toLocaleString('uk-UA') : value}
+                {/* «Р-27i» i-3: a figure that changed on screen rolls its digits
+                    (320 ms) — it no longer counts up for 600 ms, and a figure
+                    that arrives after «…» stands at its value at once. */}
+                {typeof value === 'number' ? <RollingFigure value={value} /> : value}
             </span>
             {hint && <span className="text-sm text-ink-muted">{hint}</span>}
         </>
@@ -77,7 +77,7 @@ export function StatCard({
             type="button"
             onClick={onClick}
             aria-label={ariaLabel}
-            className="flex cursor-pointer flex-col gap-1 rounded-lg border border-line bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:border-line-strong hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="flex cursor-pointer flex-col gap-1 rounded-lg border border-line bg-surface p-5 text-left transition-colors duration-100 ease-swift hover:border-line-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
             {body}
         </button>

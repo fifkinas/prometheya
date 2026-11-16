@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 
-import { Avatar, Badge, type BadgeTone } from '@/components/ui';
+import { Avatar, Badge, ChipSwap, type BadgeTone } from '@/components/ui';
+import { useEnteringRows } from '@/hooks/useEnteringRows';
 
 import type { ForemanRow, Tone } from './overviewMath';
 import { CardNote, OverviewCard } from './parts';
@@ -27,6 +28,9 @@ export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
     const listRef = useTightList(
         rows.map((row) => `${String(row.id)}:${row.detail ?? ''}`).join('|'),
     );
+    // «Р-27i» i-3: a foreman who opens his statement while the screen is open
+    // enters with the flash; a status that changes cross-fades its chip.
+    const entering = useEnteringRows(rows.map((row) => row.id));
     return (
         <OverviewCard
             id="foremen"
@@ -51,7 +55,7 @@ export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
                     {rows.map((row) => (
                         <li
                             key={row.id}
-                            className="flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0 [@media(max-height:820px)]:py-1"
+                            className={`${entering.has(row.id) ? 'row-enter ' : ''}flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0 [@media(max-height:820px)]:py-1`}
                         >
                             <Avatar
                                 name={row.name}
@@ -69,7 +73,9 @@ export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
                                 )}
                             </div>
                             <span className="shrink-0">
-                                <Badge tone={TONES[row.tone]}>{row.chip}</Badge>
+                                <ChipSwap swapKey={`${row.tone}:${row.chip}`}>
+                                    <Badge tone={TONES[row.tone]}>{row.chip}</Badge>
+                                </ChipSwap>
                             </span>
                         </li>
                     ))}

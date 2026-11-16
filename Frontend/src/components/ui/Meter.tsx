@@ -61,9 +61,13 @@ export function Meter({ label, value, min = 0, max = 100, valueText, tone, hint 
                 data-tone={tone}
                 className="h-2 w-full overflow-hidden rounded-full bg-surface-hover"
             >
+                {/* «Р-27i» i-3: grows by `scaleX` from the left edge (`meter-fill`,
+                    320 ms) — a transition, so the first paint stands at the
+                    value and never grows from 0. Square at its moving end: a
+                    scaled radius would squash; the track rounds the left. */}
                 <div
-                    className={`h-full rounded-full ${fillClass[tone]} transition-[width] duration-300 ease-swift motion-reduce:transition-none`}
-                    style={{ width: `${share}%` }}
+                    className={`meter-fill h-full w-full ${fillClass[tone]}`}
+                    style={{ transform: `scaleX(${String(share / 100)})` }}
                 />
             </div>
             {hint && <span className="text-sm text-ink-muted">{hint}</span>}

@@ -48,8 +48,10 @@ function UploadBar({
                 className="block h-2 w-full overflow-hidden rounded-full bg-surface-hover"
             >
                 <span
-                    className="block h-full rounded-full bg-success transition-[width] duration-300 ease-swift motion-reduce:transition-none"
-                    style={{ width: `${percent}%` }}
+                    className="meter-fill block h-full w-full bg-success"
+                    style={{
+                        transform: `scaleX(${String(Math.min(100, Math.max(0, percent)) / 100)})`,
+                    }}
                 />
             </span>
             <div>

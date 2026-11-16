@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
-import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
+import { useMotionAllowed } from '@/hooks/useMotionAllowed';
 
 import { Badge } from './Badge';
 
@@ -116,7 +116,7 @@ export function Tabs({
     onIntent,
 }: TabsProps) {
     const line = variant === 'line';
-    const reduced = usePrefersReducedMotion();
+    const reduced = !useMotionAllowed();
     // The underline travels only once the person has switched: its first
     // placement — the mount, a section switch (the caller keys the row by
     // its section) — stands still, so it never slides in from zero.

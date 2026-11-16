@@ -48,10 +48,11 @@ interface SelectionBarProps {
  * «Зберегти зміну» bar rather than replacing it, since a selection is not a
  * save and must not be mistaken for one.
  *
- * Portalled to `body`: the tab it belongs to enters with `animate-fade-in`,
- * whose kept `transform` makes that tab the containing block of anything
- * `fixed` inside it — the bar was pinned to the foot of the whole list, a
- * screen or more below the rows that raised it.
+ * Portalled to `body`: the tab it belongs to entered with `animate-fade-in`
+ * (dropped by «Р-27i» i-3), whose kept `transform` made that tab the
+ * containing block of anything `fixed` inside it — the bar was pinned to the
+ * foot of the whole list, a screen or more below the rows that raised it. The
+ * portal stays: the panel's own entry rides a transform for 220 ms too.
  */
 export function SelectionBar({ count, onClear, onOpen }: SelectionBarProps) {
     return createPortal(

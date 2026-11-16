@@ -3,7 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { UseQueryResult } from '@tanstack/react-query';
 
 import type { ProductionToday } from '@/api/overview.api';
-import { Skeleton } from '@/components/ui';
+import { RollingFigure, Skeleton } from '@/components/ui';
 import { STAGE_LOOK } from '@/features/production/stageColors';
 
 import { STAGES, count, readFailure } from './overviewWords';
@@ -129,7 +129,9 @@ export default function OutputCards({
                         icon={stage.icon}
                         iconClassName={STAGE_LOOK[stage.key].text}
                         word={stage.word}
-                        figure={count(data[stage.key])}
+                        // «Р-27i» i-3: a stage's count rolls its changed digits
+                        // when a scan lands while the screen is open.
+                        figure={<RollingFigure value={data[stage.key]} format={count} />}
                         sub={sub}
                         className="border-b border-line md:border-b-0 md:border-r"
                     />
