@@ -27,6 +27,7 @@ from api.routers import (
     foreman,
     foreman_warehouse,
     hik,
+    home,
     instructions,
     orders,
     people,
@@ -1302,6 +1303,8 @@ app.include_router(accesses.router)
 app.include_router(battery_colors.router)
 # «Р-27» pass 3: the person card — the drawer, the page and the phone's «Профіль».
 app.include_router(people.router)
+# «СК-45»: the door from home and its read-only cabinet, under /api/v1/home.
+app.include_router(home.router)
 
 
 @app.get("/")
