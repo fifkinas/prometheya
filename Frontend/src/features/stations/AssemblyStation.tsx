@@ -69,6 +69,8 @@ interface OrderFull {
     batteryId: number;
     article: string;
     quantity: number;
+    /** When the event was seen: only a poll answered after it may reopen the article. */
+    at: number;
 }
 
 interface AssemblyStationProps {
@@ -220,8 +222,24 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             batteryId: pickedItem.battery_id,
             article: pickedItem.battery?.name ?? pickedItem.article,
             quantity: pickedItem.quantity,
+            at: orders.dataUpdatedAt,
         });
     }
+
+    // «У-8»: a pack written off to «Брак» opens the article again. A poll
+    // answered after the event that reads something left drops the notice,
+    // so it never says «не друкуємо» beside a list that offers the article.
+    // A poll answered before it (one in flight while the labels printed)
+    // still carries the old count and is not believed.
+    const reopened =
+        orderFull !== null &&
+        orders.dataUpdatedAt > orderFull.at &&
+        placed.some(
+            (o) =>
+                o.id === orderFull.orderId &&
+                o.items.some((i) => i.battery_id === orderFull.batteryId && i.remaining > 0),
+        );
+    if (reopened) setOrderFull(null);
 
     // «У-8»: only an order with something left to print opens the station on its tab.
     const defaultPick: PickTab =
@@ -385,6 +403,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                           batteryId: result.battery.id,
                           article: result.battery.name,
                           quantity: vars.order.quantity,
+                          at: Date.now(),
                       }
                     : null;
             setBatchFull(full);
@@ -399,6 +418,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     batteryId: vars.batteryId,
                     article: vars.order.article,
                     quantity: vars.order.quantity,
+                    at: Date.now(),
                 });
             }
         },
@@ -463,7 +483,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
 
     // «У-8»: the notice in place of the card. Whether the whole order is
     // printed is read from the list as it stands, so a poll that brings the
-    // order's other articles to 0 turns one notice into the other.
+    // order's other articles to 0 turns one notice into the other. The
+    // closed article counts as printed: a newer poll that reads it open
+    // has already dropped the notice above.
     const fullOrder = orderFull ? placed.find((o) => o.id === orderFull.orderId) : undefined;
     const wholeOrderPrinted =
         orderFull !== null &&

@@ -639,10 +639,9 @@ describe('AssemblyStation', () => {
 
     it("leads to the plant's current product by one button that names it", async () => {
         vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 9));
-        vi.spyOn(productionApi, 'createUnits').mockResolvedValue({
-            ...run(['0000000017'], CARD),
-            order_id: 41,
-            order_left: 0,
+        vi.spyOn(productionApi, 'createUnits').mockImplementation(() => {
+            vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 10));
+            return Promise.resolve({ ...run(['0000000017'], CARD), order_id: 41, order_left: 0 });
         });
         const user = userEvent.setup();
         renderStation();
@@ -732,12 +731,16 @@ describe('AssemblyStation', () => {
 
     it("takes the server's refusal of a full order as the same event", async () => {
         vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 9));
-        vi.spyOn(productionApi, 'createUnits').mockRejectedValue(
-            new ApiError(409, {
-                detail: 'Замовлення № 41 закрито для друку: «PRO-3S4P-21700-EVE50E-01» надруковано повністю — 10 з 10. Потрібно більше — зверніться до керівника зміни або старшого.',
-                code: 'order_item_full',
-            }),
-        );
+        vi.spyOn(productionApi, 'createUnits').mockImplementation(() => {
+            // Another table printed the last one; the refetch after the refusal reads it.
+            vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 10));
+            return Promise.reject(
+                new ApiError(409, {
+                    detail: 'Замовлення № 41 закрито для друку: «PRO-3S4P-21700-EVE50E-01» надруковано повністю — 10 з 10. Потрібно більше — зверніться до керівника зміни або старшого.',
+                    code: 'order_item_full',
+                }),
+            );
+        });
         const user = userEvent.setup();
         renderStation();
 
@@ -751,6 +754,69 @@ describe('AssemblyStation', () => {
         // Refused, so nothing is reported as printed.
         expect(screen.queryByText(/Останні етикетки замовлення/)).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Передрукувати' })).not.toBeInTheDocument();
+    });
+
+    it('a poll that reopens the article clears the notice', async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 9));
+        vi.spyOn(productionApi, 'createUnits').mockImplementation(() => {
+            vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 10));
+            return Promise.resolve({ ...run(['0000000017'], CARD), order_id: 41, order_left: 0 });
+        });
+        const client = makeQueryClient();
+        const user = userEvent.setup();
+        render(
+            <QueryClientProvider client={client}>
+                <AssemblyStation code="asm_1" view={assemblyView()} />
+            </QueryClientProvider>,
+        );
+        await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
+        await screen.findByText(/Останні етикетки замовлення № 41/);
+        await user.click(screen.getByRole('button', { name: 'За замовленням' }));
+        await screen.findByRole('status', { name: 'Друк за замовленням закрито' });
+
+        // A pack went to «Брак»: the next poll reads one left again.
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 9));
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await client.refetchQueries({ queryKey: productionKeys.stationOrders('asm_1') });
+
+        await waitFor(() =>
+            expect(
+                screen.queryByRole('status', { name: 'Друк за замовленням закрито' }),
+            ).not.toBeInTheDocument(),
+        );
+        expect(screen.queryByText(/Більше за цим замовленням не друкуємо/)).not.toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }),
+        ).toBeInTheDocument();
+    });
+
+    it('a poll that finds the whole order printed raises the same notice', async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 8));
+        const client = makeQueryClient();
+        const user = userEvent.setup();
+        render(
+            <QueryClientProvider client={client}>
+                <AssemblyStation code="asm_1" view={assemblyView()} />
+            </QueryClientProvider>,
+        );
+        await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
+        expect(screen.getAllByRole('checkbox')).not.toHaveLength(0);
+
+        // The poll: another table printed the order's last labels.
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 10));
+        await client.refetchQueries({ queryKey: productionKeys.stationOrders('asm_1') });
+
+        const notice = await screen.findByRole('status', { name: 'Друк за замовленням закрито' });
+        expect(notice).toHaveTextContent('Замовлення № 41 закрито для друку');
+        expect(notice).toHaveTextContent(
+            '«PRO-3S4P-21700-EVE50E-01»: надруковано всі 10 шт. Більше за цим замовленням не друкуємо. Потрібно ще — зверніться до керівника зміни або старшого.',
+        );
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: 'Далі — поточний виріб заводу: «16S2P Scooter»' }),
+        ).toBeInTheDocument();
     });
 
     it('opens on the articles when every order is printed', async () => {
