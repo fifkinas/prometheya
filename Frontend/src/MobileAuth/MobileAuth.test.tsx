@@ -8,6 +8,7 @@ import MobileAuth from './MobileAuth';
 import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
 import { authApi } from '@/api/authService';
 import { foremanApi } from '@/api/foreman.api';
+import { homeApi } from '@/api/home.api';
 import { ToastProvider } from '@/components/ui';
 
 vi.mock('@/api/foreman.api', () => ({
@@ -16,6 +17,19 @@ vi.mock('@/api/foreman.api', () => ({
 
 vi.mock('@/api/authService', () => ({
     authApi: { identify: vi.fn() },
+}));
+
+// «СК-45», D9: with no floor session and no scanned code the screen asks
+// whether this browser holds a home session. None, unless a test says so.
+vi.mock('@/api/home.api', () => ({
+    homeApi: { session: vi.fn() },
+}));
+vi.mock('@/MobileAuth/components/HomeCabinet', () => ({
+    HomeCabinet: ({ check }: { check: { full_name: string; expires_at: string } }) => (
+        <div>
+            home-cabinet-stub {check.full_name} {check.expires_at}
+        </div>
+    ),
 }));
 
 /** What POST /auth/identify answers for the contact the person typed. */
@@ -149,6 +163,16 @@ function renderWithAuth(
             </ToastProvider>
         </QueryClientProvider>,
     );
+}
+
+/** The login screen, once the home question has been answered. */
+async function renderLogin(
+    auth: Partial<ReturnType<typeof useWorkerAuth>>,
+    entry: string | { pathname: string; state: unknown } = '/',
+) {
+    const view = renderWithAuth(auth, entry);
+    await screen.findByRole('heading', { name: 'Вхід у систему' });
+    return view;
 }
 
 function renderWithRole(role: string) {
@@ -422,18 +446,19 @@ describe('MobileAuth login screen', () => {
     beforeEach(() => {
         withSession(null);
         vi.mocked(authApi.identify).mockReset();
+        vi.mocked(homeApi.session).mockResolvedValue({ kind: 'none', notice: null });
     });
 
-    it('asks for a contact and nothing else, code or no code', () => {
-        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
+    it('asks for a contact and nothing else, code or no code', async () => {
+        await renderLogin({ status: 'needs_interaction', hasQrSession: false });
 
         expect(screen.getByLabelText('Номер телефону')).toBeInTheDocument();
         expect(screen.queryByText('Вхід для керівництва')).not.toBeInTheDocument();
         expect(screen.queryByText('Потрібен код з екрана стола')).not.toBeInTheDocument();
     });
 
-    it('says what the browser just did to itself, above the field and not as a refusal', () => {
-        renderWithAuth(
+    it('says what the browser just did to itself, above the field and not as a refusal', async () => {
+        await renderLogin(
             { status: 'needs_interaction', hasQrSession: false },
             { pathname: '/', state: { notice: 'Цей телефон забуто — його сеанси завершено.' } },
         );
@@ -445,8 +470,8 @@ describe('MobileAuth login screen', () => {
         expect(screen.getByRole('heading', { name: 'Вхід у систему' })).toBeInTheDocument();
     });
 
-    it('with nothing carried there is nothing to say', () => {
-        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
+    it('with nothing carried there is nothing to say', async () => {
+        await renderLogin({ status: 'needs_interaction', hasQrSession: false });
 
         expect(screen.queryByRole('status')).not.toBeInTheDocument();
     });
@@ -454,7 +479,7 @@ describe('MobileAuth login screen', () => {
     it('opens the password step by itself for a management contact', async () => {
         const user = userEvent.setup();
         withIdentify('management');
-        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
+        await renderLogin({ status: 'needs_interaction', hasQrSession: false });
 
         await askAbout(user);
 
@@ -467,7 +492,7 @@ describe('MobileAuth login screen', () => {
     it('lets a promotion finish itself instead of refusing it', async () => {
         const user = userEvent.setup();
         withIdentify('promoted');
-        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
+        await renderLogin({ status: 'needs_interaction', hasQrSession: false });
 
         await askAbout(user);
 
@@ -480,7 +505,7 @@ describe('MobileAuth login screen', () => {
     it('sends a worker with no code to the table screen, and back', async () => {
         const user = userEvent.setup();
         withIdentify('telegram');
-        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
+        await renderLogin({ status: 'needs_interaction', hasQrSession: false });
 
         await askAbout(user);
 
@@ -497,7 +522,7 @@ describe('MobileAuth login screen', () => {
         const user = userEvent.setup();
         const login = vi.fn();
         withIdentify('telegram');
-        renderWithAuth({ status: 'needs_interaction', hasQrSession: true, login });
+        await renderLogin({ status: 'needs_interaction', hasQrSession: true, login });
 
         await askAbout(user);
 

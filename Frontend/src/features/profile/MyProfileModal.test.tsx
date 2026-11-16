@@ -30,6 +30,20 @@ vi.mock('@/api/authService', () => ({
 // here so opening that tab does not reach for the network — SettingsPanel's own
 // file is where the switch behaviour is pinned.
 vi.mock('@/api/foreman.api', () => ({ foremanApi: { checkSession: vi.fn() } }));
+// «Вхід з дому» («СК-45») sits under the Telegram block; its own file pins it.
+// Here it draws a sentence and nothing that could be mistaken for the modal's.
+vi.mock('@/api/home.api', () => ({
+    homeApi: {
+        blockState: vi.fn().mockResolvedValue({
+            status: 'success',
+            available: false,
+            enabled: false,
+            set_at: null,
+            reason: 'Вхід з дому зараз вимкнено на заводі',
+            sessions: [],
+        }),
+    },
+}));
 
 const PROFILE: MyProfile = {
     full_name: 'Погорєлов Сергій',
