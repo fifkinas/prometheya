@@ -16,6 +16,7 @@ import asyncio
 import uuid
 
 import pytest
+from fastapi import BackgroundTasks
 from sqlalchemy import delete, select
 from sqlalchemy import text as sa_text
 
@@ -26,15 +27,17 @@ from core.serials import mint_serial
 from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
+    AdminActionLog,
     BatteryCell,
     BatteryConfig,
     BatteryUnit,
     LabelRun,
     ProductionOrder,
     ProductionOrderItem,
+    Worker,
     Workplace,
 )
-from services import order_made, order_reads, unit_labels
+from services import order_made, order_reads, order_service, unit_labels
 from services.unit_labels import LabelRun as PrintedRun
 from services.ws_manager import manager
 
@@ -402,6 +405,110 @@ async def test_two_tables_cannot_print_the_same_last_labels(monkeypatch):
             await cleaner.execute(delete(ProductionOrder).where(ProductionOrder.id == order_id))
             await cleaner.execute(delete(BatteryConfig).where(BatteryConfig.id == card_id))
             await cleaner.execute(delete(Workplace).where(Workplace.id == table_id))
+            await cleaner.commit()
+
+
+async def test_a_mint_and_an_office_correction_of_the_same_article_do_not_deadlock(monkeypatch):
+    """The mint takes order then item, as a correction does (the review of «У-8»).
+
+    The correction holds the order row and is paused before it touches the
+    item; the mint is started and asserted to be waiting. With the item lock
+    taken first the mint would hold the item and wait for the order, the
+    correction would hold the order and wait for the item -- "deadlock
+    detected" and a 500 on one side. Here both finish, and the mint obeys the
+    quantity the correction wrote.
+    """
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+    counted = order_service.live_units
+
+    async def paused_count(db, order_id):
+        entered.set()
+        await gate.wait()
+        return await counted(db, order_id)
+
+    async def quick_printer(db, serials, battery, made_on, printer=None):
+        return PrintedRun("spec", "Принтер специфікацій", None, [], None)
+
+    monkeypatch.setattr(order_service, "live_units", paused_count)
+    monkeypatch.setattr(unit_labels, "queue_unit_labels", quick_printer)
+
+    tag = uuid.uuid4().hex[:6]
+    async with AsyncSessionLocal() as setup:
+        actor = Worker(
+            full_name=f"Коректор {tag}",
+            unique_code=f"K{tag}",
+            system_role="super_admin",
+            tg_chat_id="4500098",
+        )
+        table = Workplace(
+            code=f"o_{uuid.uuid4().hex[:10]}", station_kind="assembly", label_uk="Збирання"
+        )
+        card = BatteryConfig(name=f"PRO-ORD-{tag}", norm=1)
+        setup.add_all([actor, table, card])
+        await setup.flush()
+        order = ProductionOrder(customer="ТОВ «Дніпро»", placed_by_name="Партнер")
+        setup.add(order)
+        await setup.flush()
+        setup.add(
+            ProductionOrderItem(order_id=order.id, battery_id=card.id, quantity=3, position=0)
+        )
+        await setup.commit()
+        await setup.refresh(actor)
+        table_id, table_code, card_id, order_id = table.id, table.code, card.id, order.id
+        actor_id = actor.id
+
+    office_db = AsyncSessionLocal()
+    table_db = AsyncSessionLocal()
+    try:
+        correction = asyncio.create_task(
+            order_service.update_order(
+                office_db,
+                order_id,
+                actor,
+                customer="ТОВ «Дніпро»",
+                external_number=None,
+                due_date=None,
+                note=None,
+                items=[(card_id, 2)],
+                change_note=None,
+                background_tasks=BackgroundTasks(),
+            )
+        )
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        mint = asyncio.create_task(
+            production.create_units(table_db, table_code, card_id, 2, order_id=order_id)
+        )
+        await asyncio.sleep(BLOCKED)
+        assert not mint.done(), "the mint must wait for the order row the correction holds"
+
+        gate.set()
+        await asyncio.wait_for(correction, timeout=10)
+        assert (await asyncio.wait_for(mint, timeout=10))["order_left"] == 0
+
+        async with AsyncSessionLocal() as reader:
+            assert await order_made.made_of(reader, order_id, card_id) == 2
+            quantity = await reader.scalar(
+                select(ProductionOrderItem.quantity).where(ProductionOrderItem.order_id == order_id)
+            )
+        assert quantity == 2
+    finally:
+        gate.set()
+        await office_db.close()
+        await table_db.close()
+        async with AsyncSessionLocal() as cleaner:
+            await cleaner.execute(delete(BatteryUnit).where(BatteryUnit.order_id == order_id))
+            await cleaner.execute(delete(LabelRun).where(LabelRun.workplace_id == table_id))
+            await cleaner.execute(
+                delete(ProductionOrderItem).where(ProductionOrderItem.order_id == order_id)
+            )
+            await cleaner.execute(delete(ProductionOrder).where(ProductionOrder.id == order_id))
+            await cleaner.execute(delete(BatteryConfig).where(BatteryConfig.id == card_id))
+            await cleaner.execute(delete(Workplace).where(Workplace.id == table_id))
+            await cleaner.execute(
+                delete(AdminActionLog).where(AdminActionLog.admin_name == f"Коректор {tag}")
+            )
+            await cleaner.execute(delete(Worker).where(Worker.id == actor_id))
             await cleaner.commit()
 
 

@@ -329,7 +329,14 @@ of the run, not in the journal.
 
 **The print by an order stops at its quantity («У-8», 16.11.2026; the owner's
 note on card В-116, plan P-152).** `create_units` with an order takes the
-order's item row `FOR UPDATE`, counts `made` for that order and article
+order row `FOR KEY SHARE`, then the order's item row `FOR UPDATE` — order
+before item, the order `_locked_order` and every other order writer take, so a
+mint racing an office correction of the same article waits instead of
+deadlocking (`test_a_mint_and_an_office_correction_of_the_same_article_do_not_deadlock`;
+with the item taken first, the unit insert's key-share lock on `orders` met the
+correction's row lock and Postgres answered "deadlock detected", a 500 on one
+side). Key share still lets two tables mint one order side by side. It reads
+the order's status again under the lock, counts `made` for that order and article
 (`order_made.made_of`, the definition above) and then refuses, 409:
 
 - nothing left — `order_item_full`: «Замовлення № {n} закрито для друку:
@@ -385,7 +392,15 @@ production, the notice carries one button «Далі — поточний вир
 with every tick empty (card В-123 ★ a, so «СК-19» stands). Mode `order`:
 «Виберіть наступне замовлення.» over the list. No current product: «Поточний
 виріб заводу не вибрано — зверніться до керівника зміни або старшого.» and no
-button. In the list an article with nothing left is a line, not a button
+button. A current product that is set but out of production: D4 does not name
+this case, so no sentence of its own was invented (that would be the owner's) —
+the notice keeps its own «Потрібно ще — зверніться до керівника зміни або
+старшого.» and shows no button, because the button would lead to a product
+that is not running. A pack written off to «Брак» opens the article again: a
+poll answered after the event that reads something left drops the notice, so
+it never says «не друкуємо» beside a list that offers the article; a poll in
+flight while the labels printed is answered before the event and not believed.
+In the list an article with nothing left is a line, not a button
 (a tick and «надруковано все — {q} з {q}»), orders printed in full fold into
 one quiet line at the foot («Надруковано повністю, чекають наступних етапів:
 № 12, № 14»), and only an order with something left opens the station on its

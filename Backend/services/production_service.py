@@ -1867,8 +1867,9 @@ async def create_units(
     `ORDER_ITEM_FULL`, more than is left is `RUN_OVER_ORDER`, each with the
     number and whom to ask. «Made» is `order_made.made_of`, the definition the
     order page reads, so a pack written off leaves it and opens the order for
-    its replacement by itself. The order's item row is taken `FOR UPDATE`
-    before the count and held to the commit: two tables printing the same
+    its replacement by itself. The order row is taken `FOR KEY SHARE`, then
+    its item row `FOR UPDATE`, before the count and held to the commit --
+    order before item, as `order_service` takes them: two tables printing the same
     last labels wait for each other, one prints and the other is answered
     with the number. The answer carries `order_left` — what that order and
     article still need after this run — so the station need not wait for its
@@ -1886,14 +1887,25 @@ async def create_units(
     order: ProductionOrder | None = None
     order_left: int | None = None
     if order_id is not None:
-        order = await db.get(ProductionOrder, order_id)
+        # «У-8»: order first, then its item -- the order every order writer
+        # takes. A key-share lock still lets two tables mint one order, but
+        # waits for a correction holding the order row (`_locked_order`),
+        # and the status is read again under it.
+        order = (
+            await db.execute(
+                select(ProductionOrder)
+                .where(ProductionOrder.id == order_id)
+                .with_for_update(read=True, key_share=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
         if order is None:
             raise NotFoundError(NO_SUCH_ORDER)
         if order.status != "placed":
             raise ConflictError(ORDER_NOT_PLACED.format(n=order.id))
         if battery_id is None:
             raise ValidationError(NO_CURRENT_BATTERY)
-        # «У-8»: the lock comes before the count, so a second table printing
+        # The item lock comes before the count, so a second table printing
         # the same order's last labels counts after this run has committed.
         ordered = (
             await db.execute(
