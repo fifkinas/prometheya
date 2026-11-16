@@ -13,6 +13,7 @@ this file describes what is built and grows with each item.
 | У-6 | the components: totals from the bill of material, the stock answer, «Довеземо до», arrivals booked to an order | deployed 03.10.2026 |
 | У-3 (+У-3a, У-3b) | the bar by stage, the date by each article's tempo and the queue, the export, productivity per person × stage | deployed 03.10.2026 |
 | У-4 (+У-4a) | the pick by order at assembly, the confirmation card with ticks, the model after every scan | deployed 03.10.2026 |
+| У-8 | the print by an order stops at its quantity: the mint refuses a run over what is left, the table says whom to ask and leads to the plant's current product | on dev 16.11.2026 |
 | У-5 (+У-5a) | the norm as a clock for everybody who scans: what is left, the hour, the day in segments; the assembly and ВТК norms | deployed 03.10.2026 |
 | У-5b | the norm only at welding and soldering: the assembly and ВТК norms removed (migration `157880891d9a`) | on dev 13.11.2026 |
 | У-7 | the write-off by the assembly scan, behind a «Склад» switch (off until the owner switches it on after a stocktake) | deployed 03.10.2026 |
@@ -37,8 +38,10 @@ from `battery_units` by `order_id` at the moment of the request, so the number
 on the screen is the scan log and nobody types it.
 
 - **made** («live») — every unit of the order's article except `discarded`,
-  `scrapped` and `defect` (`order_reads.LIVE_EXCLUDED`). A spare printed over
-  the order is made too. This is the floor a correction cannot go below.
+  `scrapped` and `defect` (`order_made.LIVE_EXCLUDED`, the one definition; it
+  lives apart from `order_reads` so the mint in `production_service` can read
+  it too). This is the floor a correction cannot go below, and since «У-8» the
+  ceiling a run by order cannot print past (below).
 - **ready** — through ВТК (`current_stage = ready`) on the full route. Since «ЗВ-0a» (13.11.2026) a pack is ready for its order when its stage rank reaches the last ticked stage of «Етапи зі сканером» (`core/route.Route.done`: printed 0, assembled 1, welded 2, soldered 3, ready 4, packed 5 since «ЗВ-3») — with assembly alone ticked, every assembled, welded, soldered or ready pack counts. A shipped order is read by its own `shipped_stage` (`Route.through`, NULL — shipped before the setting — is ВТК), so a later route change never reopens it.
 
 `production_order_revisions` — revision 0 is the placement; every correction
@@ -313,18 +316,52 @@ close the cabinet and use «За замовленням» (E1 (c), 05.10.2026).
 **The station's orders.** `GET /production/station/{code}/orders` (the station
 gate) — `{mode, orders}`: the placed orders, due first, each with its stock
 word and its items as `{battery_id, article, quantity, made, remaining,
-battery}`. `made` is `order_reads.live_units` — the definition the order page
+battery}`. `made` is `order_made.live_units` — the definition the order page
 and a correction share — and `battery` is the card the confirmation needs (the
 cell, the scheme, the media digests). The station polls it every 30 s; there is
 no socket for it.
 
 **The run.** `POST /production/units` takes `order_id`; an order that is not
 `placed` is refused («Замовлення № {n} вже відвантажено або скасовано»), so is
-an article the order does not hold, and a run
-over what is left is allowed — spares are part of a run, and the card says what
-they are for («{n} понад замовлення — на брак»). The pick «За виробом» leaves
-`order_id` empty. The mint has no actor, so the order is named in the server's
-log line of the run, not in the journal.
+an article the order does not hold. The pick «За виробом» leaves `order_id`
+empty. The mint has no actor, so the order is named in the server's log line
+of the run, not in the journal.
+
+**The print by an order stops at its quantity («У-8», 16.11.2026; the owner's
+note on card В-116, plan P-152).** `create_units` with an order takes the
+order row `FOR KEY SHARE`, then the order's item row `FOR UPDATE` — order
+before item, the order `_locked_order` and every other order writer take, so a
+mint racing an office correction of the same article waits instead of
+deadlocking (`test_a_mint_and_an_office_correction_of_the_same_article_do_not_deadlock`;
+with the item taken first, the unit insert's key-share lock on `orders` met the
+correction's row lock and Postgres answered "deadlock detected", a 500 on one
+side). Key share still lets two tables mint one order side by side. It reads
+the order's status again under the lock, counts `made` for that order and article
+(`order_made.made_of`, the definition above) and then refuses, 409:
+
+- nothing left — `order_item_full`: «Замовлення № {n} закрито для друку:
+  «{name}» надруковано повністю — {q} з {q}. Потрібно більше — зверніться до
+  керівника зміни або старшого.»
+- the run is larger than what is left — `run_over_order`: «Замовленню № {n}
+  потрібно ще {r} шт. «{name}» — більше за ним не друкуємо. Надрукуйте {r} або
+  зверніться до керівника зміни чи старшого.»
+
+The lock is held to the commit, across the print: two tables printing the same
+last labels wait for each other, one prints and the other is answered with the
+number (`test_two_tables_cannot_print_the_same_last_labels`). The answer
+carries `order_left` — what the order still needs of the article after the run
+— so the station need not wait for its poll. A run by article, the phone's
+«Стіл» (it never carries an order), a reprint and «Надрукувати решту» mint
+nothing against an order and are not capped. A run is never trimmed to what is
+left without a word: a write the server changed is not the one that was asked.
+
+*What «зверніться» means in practice.* More labels for the same order come by
+themselves when a pack is written off — «Брак», or «Знищити етикетку» of
+«П-8»: the pack leaves `made`, `remaining` rises and the article is back in the
+list. More than was ordered means the order's quantity is raised by whoever
+keeps the orders (a correction, `MANAGE_ORDERS`). Nothing about the order is
+stored as «printed»: it is derived from the units, as «done» is, and no
+Telegram line or journal row says it.
 
 **The confirmation card.** One row to tick per fact the card has — «Комірки на
 столі — {cell}», «Холдер — {S}S{P}P, {S×P} комірок», «Виріб на вигляд як
@@ -332,7 +369,43 @@ log line of the run, not in the journal.
 the article itself. «Друкувати {N} етикеток» stays disabled, with «Підтвердіть
 {k} пункти вище» under it, until every row is ticked; the ticks reset each time
 the card opens, after every printed run too. The quantity opens on what the
-order still needs, at most 200. The model turns for twelve seconds and stops.
+order still needs, at most 200, and since «У-8» it is held there: the plus
+stops at `min(remaining, 200)`, and a larger number typed in draws
+«Замовленню потрібно ще {r} — більше за ним не друкуємо.» in the danger tone
+and holds the button. The model turns for twelve seconds and stops.
+
+**When the order fills («У-8»).** The station learns it from its own run's
+`order_left`, from the half-minute poll (another table printed the rest) or
+from the refusal `order_item_full` — one event for all three: the order's card
+closes with its ticks; after the page's own last run the printed-run pane heads
+with «Останні етикетки замовлення № {id}: «{article}» надруковано повністю —
+{q} з {q}.»; and the pick area «За замовленням» opens with a notice in place of
+the card, until the assembler picks something. No band over the screen, no
+tone, no modal. Every article printed: «Замовлення № {id} закрито для друку» —
+««{article}»: надруковано всі {q} шт. Більше за цим замовленням не друкуємо.
+Потрібно ще — зверніться до керівника зміни або старшого.» Other articles
+left: «Замовлення № {id}: «{article}» надруковано повністю» — «{q} з {q}. У
+цьому замовленні ще є що друкувати — виберіть виріб зі списку.» and the list
+under it. With the whole order printed, mode `both` and a current product in
+production, the notice carries one button «Далі — поточний виріб заводу:
+«{M}»»; the tap is the pick — the pane turns to «За виробом» and M's card opens
+with every tick empty (card В-123 ★ a, so «СК-19» stands). Mode `order`:
+«Виберіть наступне замовлення.» over the list. No current product: «Поточний
+виріб заводу не вибрано — зверніться до керівника зміни або старшого.» and no
+button. A current product that is set but out of production: D4 does not name
+this case, so no sentence of its own was invented (that would be the owner's) —
+the notice keeps its own «Потрібно ще — зверніться до керівника зміни або
+старшого.» and shows no button, because the button would lead to a product
+that is not running. A pack written off to «Брак» opens the article again: a
+poll answered after the event that reads something left drops the notice, so
+it never says «не друкуємо» beside a list that offers the article; a poll in
+flight while the labels printed is answered before the event and not believed.
+In the list an article with nothing left is a line, not a button
+(a tick and «надруковано все — {q} з {q}»), orders printed in full fold into
+one quiet line at the foot («Надруковано повністю, чекають наступних етапів:
+№ 12, № 14»), and only an order with something left opens the station on its
+tab — every placed order printed and mode `both`, the station opens on «За
+виробом».
 
 **After every scan.** The scan answer carries `battery` (the same card), and
 every station draws it under the result line: the model or the photo,

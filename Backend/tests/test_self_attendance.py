@@ -384,6 +384,10 @@ async def test_the_route_writes_for_the_cookie_and_for_today(client, make_worker
         "marked_at": None,
         "shift_status": None,
         "crew_count": 0,
+        # «ДФ-3»: a senior is below the supervisor rank — his own mark in the
+        # book still goes with the hand-in.
+        "own_never_waits": False,
+        "draft_others": 0,
     }
 
     wrote = await client.put(

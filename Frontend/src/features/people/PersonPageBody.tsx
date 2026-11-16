@@ -567,6 +567,7 @@ export default function PersonPageBody({
                         isResetting={d.isResetting}
                         draft={d.overrideData}
                         setDraft={d.setOverrideData}
+                        onSeedDraft={d.seedOverride}
                         onSubmitOverride={d.handleOverrideSubmit}
                         onPickVariant={d.handlePickVariant}
                         isSubmitting={d.isOverriding}

@@ -739,6 +739,12 @@ export const CreateUnitsResultSchema = z.object({
     battery: CurrentBatterySchema,
     /** The order the run was picked by («У-4»); null on «За виробом». */
     order_id: z.number().int().nullable().optional(),
+    /**
+     * «У-8»: what that order still needs of the article after this run; null
+     * on «За виробом». 0 is the moment the order's print closes, said without
+     * waiting for the half-minute poll. Optional so an older server parses.
+     */
+    order_left: z.number().int().nullable().optional(),
     ...RunOutcomeSchema,
 });
 export type CreateUnitsResult = z.infer<typeof CreateUnitsResultSchema>;
@@ -1543,9 +1549,10 @@ export type StationBattery = z.infer<typeof StationBatterySchema>;
 /**
  * The orders in work as an assembly table picks them («У-4»), due first.
  *
- * `remaining` is the quantity less what is made, never below zero; a run
- * over it is allowed and the card says what the spares are for. `mode` says
- * whether «За виробом» is offered at all.
+ * `remaining` is the quantity less what is made, never below zero; since
+ * «У-8» the server refuses a run over it, and an item at 0 is drawn as
+ * printed rather than offered. `mode` says whether «За виробом» is offered
+ * at all.
  */
 export const StationOrderItemSchema = z.object({
     battery_id: z.number().int(),

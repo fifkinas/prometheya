@@ -32,6 +32,11 @@ interface DossierAttendanceProps {
     /** The correction form, or null when there is no mark to start from. */
     draft: OverrideDraft | null;
     setDraft: (draft: OverrideDraft) => void;
+    /**
+     * «ДФ-3», D8: opens the form on a day nobody has marked, seeded present
+     * at 9 hours («Присутній»). Without it an empty day offers no form at all.
+     */
+    onSeedDraft?: () => void;
     onSubmitOverride: () => void;
     /** «Закріпити цей варіант»: the lock, written with that variant's values. */
     onPickVariant: (draft: OverrideDraft) => void;
@@ -58,6 +63,7 @@ export default function DossierAttendance({
     isResetting,
     draft,
     setDraft,
+    onSeedDraft,
     onSubmitOverride,
     onPickVariant,
     isSubmitting,
@@ -65,6 +71,9 @@ export default function DossierAttendance({
 }: DossierAttendanceProps) {
     const groups = groupMarks(record);
     const marked = groups.some((group) => group.wins);
+    // «ДФ-3», D8: nothing is being overwritten on a day nobody marked, so the
+    // form says it writes the day rather than rewrites every foreman's mark.
+    const emptyDay = groups.length === 0;
     // Offered only while the foremen still disagree: a locked day is already
     // settled (`has_conflict` is false under a lock), and one answer leaves
     // nothing to choose between.
@@ -210,8 +219,18 @@ export default function DossierAttendance({
                         })}
                     </div>
                 ) : (
-                    <div className="text-ink-subtle text-sm font-semibold italic text-center py-2">
-                        Ніхто з бригадирів ще не відмітив працівника.
+                    <div className="py-2 text-center">
+                        <div className="text-ink-subtle text-sm font-semibold italic">
+                            Ніхто з бригадирів ще не відмітив працівника.
+                        </div>
+                        {/* «ДФ-3», D8: one person can be counted without a hand-in —
+                            the route behind the form already writes a mark for a
+                            person no shift holds («Х-8»). */}
+                        {canOverride && !draft && onSeedDraft && (
+                            <Button size="sm" className="mt-3" onClick={onSeedDraft}>
+                                Поставити явку за {attDate}
+                            </Button>
+                        )}
                     </div>
                 )}
                 {/* Offered whether there are marks or none — even an unmarked
@@ -275,7 +294,9 @@ export default function DossierAttendance({
             {/* ATTENDANCE CORRECTION — writes into EVERY foreman's shift */}
             {canOverride && draft && (
                 <div className="bg-accent/5 p-5 rounded-lg border border-accent/30 mb-6">
-                    <span className="overline mb-4 block">Корекція явки (всі бригадири)</span>
+                    <span className="overline mb-4 block">
+                        {emptyDay ? `Явка за ${attDate}` : 'Корекція явки (всі бригадири)'}
+                    </span>
 
                     <div className="flex gap-3 mb-4">
                         <Button
@@ -346,7 +367,7 @@ export default function DossierAttendance({
                         onClick={onSubmitOverride}
                         isLoading={isSubmitting}
                     >
-                        Перезаписати явку в усіх бригадирів
+                        {emptyDay ? 'Записати явку' : 'Перезаписати явку в усіх бригадирів'}
                     </Button>
                 </div>
             )}

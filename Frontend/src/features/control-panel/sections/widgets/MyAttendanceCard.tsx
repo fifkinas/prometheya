@@ -5,6 +5,7 @@ import { Clock, Lock } from 'lucide-react';
 import { authApi } from '@/api/authService';
 import { authKeys, directorKeys } from '@/api/queryKeys';
 import { Button, Card, Input, Select, Switch, useToast } from '@/components/ui';
+import { plural } from '@/lib/plural';
 
 const MINUTE_OPTIONS = [
     { value: 0, label: '00' },
@@ -21,6 +22,19 @@ function crewSentence(count: number): string {
     return count > 0
         ? `Ви ведете зміну з бригадою (${count} відмічено): ваша явка піде разом із нею після «Зберегти зміну».`
         : 'Ви ведете зміну з бригадою: ваша явка піде разом із нею після «Зберегти зміну».';
+}
+
+/**
+ * «ДФ-3»: a supervisor's own mark is counted at once; the marks of other people
+ * he touched in his book are not, until he hands the book in.
+ */
+function draftOthersSentence(count: number): string {
+    const marks = plural(count, 'відмітка', 'відмітки', 'відміток');
+    return (
+        `У вашій чернетці «Зміна › Години» — ${count} ${marks} інших людей. ` +
+        'Вони не зараховані, доки ви не натиснете там «Зберегти зміну». ' +
+        'Одну людину можна зарахувати й без здачі — з її картки, блок «Явка».'
+    );
 }
 
 /**
@@ -123,6 +137,9 @@ export default function MyAttendanceCard() {
     // a locked day, or a card that is read-only because marking is not
     // allowed, is information rather than a task.
     const needsAnswer = !data.marked && !readOnly;
+    // «ДФ-3»: the server's answer, not the rank rule repeated here.
+    const neverWaits = data.own_never_waits === true;
+    const draftOthers = data.draft_others ?? 0;
 
     return (
         <Card padding="md" className={needsAnswer ? 'border-2 border-warning bg-warning/10' : ''}>
@@ -209,9 +226,24 @@ export default function MyAttendanceCard() {
                 that draft. A draft of untouched prefills is collapsed by the
                 server and reads as a plain saved mark; the sentence names the
                 crew and the act that hands it in. */}
-            {data.marked && data.shift_status === 'draft' && (
+            {!neverWaits && data.marked && data.shift_status === 'draft' && (
                 <p className="mt-3 mb-0 text-xs text-warning">
                     {crewSentence(data.crew_count ?? 0)}
+                </p>
+            )}
+
+            {/* «ДФ-3»: a supervisor's own mark never waits in a draft. A row
+                still in one was written under the old rule (the deploy day);
+                one more save moves it. */}
+            {neverWaits && data.marked && data.shift_status === 'draft' && (
+                <p className="mt-3 mb-0 text-xs text-warning">
+                    Ваша явка збережена в чернетці й ще не зарахована — натисніть «Зберегти» ще раз.
+                </p>
+            )}
+
+            {neverWaits && draftOthers > 0 && (
+                <p className="mt-3 mb-0 text-xs text-ink-muted">
+                    {draftOthersSentence(draftOthers)}
                 </p>
             )}
 

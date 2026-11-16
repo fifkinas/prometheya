@@ -27,7 +27,7 @@ from core.timeutils import EPOCH, as_aware, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, DayExport, ProductionOrder, Shift, Worker, WorkLog
 from services import export_settings, merge_settings, norm_balance
-from services.director_common import MANAGEMENT_SHIFT_LABEL
+from services.director_common import MANAGEMENT_SHIFT_LABEL, mark_source_label
 from services.employment_dates import had_left_before
 from services.excel_service import (
     ROW_WORKER_ID,
@@ -120,6 +120,7 @@ async def _consolidate_shift_attendance(db, shift_ids, work_date: date):
         )
         for s in closed_shifts
     }
+    management_ids = {s.id for s in closed_shifts if s.is_management}
 
     worker_attendances = {}
     for att, worker in attendances:
@@ -142,9 +143,15 @@ async def _consolidate_shift_attendance(db, shift_ids, work_date: date):
             }
         att_comment = getattr(att, "comment", None)
         if att_comment:
-            worker_attendances[wid]["comments"].append(
-                f"{shift_foreman_map.get(att.shift_id, 'Невідомо')}: {att_comment}"
+            # «ДФ-3»: a person's own mark in the management shift says so.
+            author = mark_source_label(
+                shift_foreman_map.get(att.shift_id, "Невідомо"),
+                is_management=att.shift_id in management_ids,
+                worker_id=att.worker_id,
+                edited_by_id=att.edited_by_id,
+                locked_at=att.locked_at,
             )
+            worker_attendances[wid]["comments"].append(f"{author}: {att_comment}")
         worker_attendances[wid]["records"].append(
             {
                 "is_present": att.is_present,

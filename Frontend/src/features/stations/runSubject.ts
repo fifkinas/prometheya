@@ -84,6 +84,15 @@ export function subjectOfOrderItem(order: StationOrder, item: StationOrderItem):
     };
 }
 
+/**
+ * «У-8»: an order with something left to print — the orders the picker offers
+ * and the station's default tab counts. One printed in full stays in work until
+ * its last truck, with nothing in it for an assembly table.
+ */
+export function hasPrintLeft(order: StationOrder): boolean {
+    return order.items.some((item) => item.remaining > 0);
+}
+
 /** The quantity a card opens with: what the order still needs, one roll at most. */
 export function defaultQuantity(subject: RunSubject): number {
     if (!subject.order) return 1;

@@ -303,6 +303,8 @@ async def test_the_units_route_answers_the_envelope(client, db, printer):
         "battery",
         # «У-4»: the order the run was picked by; null on «За виробом».
         "order_id",
+        # «У-8»: what the order still needs after the run; null here too.
+        "order_left",
         "run_id",
         "printer_label",
         "printed",

@@ -990,6 +990,14 @@ export function useWorkerDossier({
           })
         : null;
 
+    // «ДФ-3», D8: a day nobody marked opens the same form, seeded with the
+    // ordinary day. «Оновити» and a reset return the block to the button —
+    // both reseed from the marks, and an empty day has none.
+    const seedOverride = () => {
+        setModalError(null);
+        setOverrideData({ is_present: true, hours: 9, minutes: 0, absence_reason: '' });
+    };
+
     const handleOverrideSubmit = () => {
         if (!overrideData) return;
         setModalError(null);
@@ -1099,6 +1107,7 @@ export function useWorkerDossier({
         attHistory,
         overrideData,
         setOverrideData,
+        seedOverride,
         refreshMarks,
         handleResetAttendance,
         isResetting: resetMutation.isPending,

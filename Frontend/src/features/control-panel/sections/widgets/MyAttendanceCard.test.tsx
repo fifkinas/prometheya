@@ -206,4 +206,93 @@ describe('MyAttendanceCard', () => {
         expect(await screen.findByText(/день записав хтось інший/)).toBeInTheDocument();
         expect(screen.getByLabelText('Мої години')).toHaveValue('6');
     });
+
+    // «ДФ-3» (16.11.2026): a supervisor's own mark never waits in a draft, so
+    // the card stops promising it goes with the crew and names what still does.
+    describe('when the own mark never waits («ДФ-3»)', () => {
+        const OTHERS = (n: number, word: string) =>
+            `У вашій чернетці «Зміна › Години» — ${n} ${word} інших людей. ` +
+            'Вони не зараховані, доки ви не натиснете там «Зберегти зміну». ' +
+            'Одну людину можна зарахувати й без здачі — з її картки, блок «Явка».';
+
+        it.each([
+            [1, 'відмітка'],
+            [3, 'відмітки'],
+            [5, 'відміток'],
+            [12, 'відміток'],
+        ])('counts %i other marks in the draft as «%s»', async (count, word) => {
+            vi.mocked(authApi.getMyAttendance).mockResolvedValue(
+                state({
+                    marked: true,
+                    marked_at: '2026-11-16T09:00:00+02:00',
+                    shift_status: 'closed',
+                    own_never_waits: true,
+                    draft_others: count,
+                }),
+            );
+            renderCard();
+
+            expect(await screen.findByText(OTHERS(count, word))).toBeInTheDocument();
+            expect(screen.queryByText(/піде разом із нею/)).not.toBeInTheDocument();
+        });
+
+        it('says nothing about a draft that holds nobody else', async () => {
+            vi.mocked(authApi.getMyAttendance).mockResolvedValue(
+                state({
+                    marked: true,
+                    marked_at: '2026-11-16T09:00:00+02:00',
+                    shift_status: 'closed',
+                    own_never_waits: true,
+                    draft_others: 0,
+                }),
+            );
+            renderCard();
+
+            expect(await screen.findByText('Моя явка сьогодні')).toBeInTheDocument();
+            expect(screen.queryByText(/У вашій чернетці/)).not.toBeInTheDocument();
+            expect(screen.queryByText(/піде разом із нею/)).not.toBeInTheDocument();
+        });
+
+        it('asks for one more save when the row still sits in a draft', async () => {
+            vi.mocked(authApi.getMyAttendance).mockResolvedValue(
+                state({
+                    marked: true,
+                    marked_at: '2026-11-16T09:00:00+02:00',
+                    shift_status: 'draft',
+                    crew_count: 2,
+                    own_never_waits: true,
+                    draft_others: 2,
+                }),
+            );
+            renderCard();
+
+            expect(
+                await screen.findByText(
+                    'Ваша явка збережена в чернетці й ще не зарахована — натисніть «Зберегти» ще раз.',
+                ),
+            ).toBeInTheDocument();
+            expect(screen.queryByText(/піде разом із нею/)).not.toBeInTheDocument();
+        });
+
+        it("keeps today's card word for word without the flag", async () => {
+            vi.mocked(authApi.getMyAttendance).mockResolvedValue(
+                state({
+                    marked: true,
+                    marked_at: '2026-11-16T09:00:00+02:00',
+                    shift_status: 'draft',
+                    crew_count: 4,
+                    draft_others: 4,
+                }),
+            );
+            renderCard();
+
+            expect(
+                await screen.findByText(
+                    'Ви ведете зміну з бригадою (4 відмічено): ваша явка піде разом із нею після «Зберегти зміну».',
+                ),
+            ).toBeInTheDocument();
+            expect(screen.queryByText(/У вашій чернетці/)).not.toBeInTheDocument();
+            expect(screen.queryByText(/ще не зарахована/)).not.toBeInTheDocument();
+        });
+    });
 });

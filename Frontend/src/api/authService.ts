@@ -303,6 +303,14 @@ export const SelfAttendanceSchema = z.object({
      * it — a draft of untouched prefills is collapsed and closed instead.
      */
     crew_count: z.number().optional(),
+    /**
+     * «ДФ-3»: the server's answer that this person's own mark never waits in a
+     * draft (a supervisor who may mark himself) — the page does not repeat the
+     * rank rule. Optional so a server one release behind still parses.
+     */
+    own_never_waits: z.boolean().optional(),
+    /** «ДФ-3»: the marks of other people in the person's own draft of today. */
+    draft_others: z.number().optional(),
 });
 export type SelfAttendance = z.infer<typeof SelfAttendanceSchema>;
 

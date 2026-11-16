@@ -1,8 +1,10 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { LiveAttendanceMark, LiveAttendanceRow } from '@/api/director.api';
+import { markAuthor } from '@/features/control-panel/sections/director.utils';
 import DossierAttendance from './DossierAttendance';
 import { draftFromMark, groupMarks, type OverrideDraft } from './attendance.utils';
 
@@ -282,5 +284,128 @@ describe('DossierAttendance («Р-22»)', () => {
         expect(
             screen.getByText('Ніхто з бригадирів ще не відмітив працівника.'),
         ).toBeInTheDocument();
+    });
+});
+
+// «ДФ-3», D6: a supervisor's own mark lives in the management shift as well.
+describe('markAuthor for a mark in the management shift', () => {
+    it("reads «власна відмітка» for the person's own mark", () => {
+        expect(
+            markAuthor({
+                foreman: 'Корекція керівництва',
+                is_management: true,
+                corrected_by_name: 'Тестовий Програміст Іванович',
+                is_own: true,
+            }),
+        ).toBe('власна відмітка');
+    });
+
+    it('keeps «корекція керівництва» with its author for anything else', () => {
+        expect(
+            markAuthor({
+                foreman: 'Корекція керівництва',
+                is_management: true,
+                corrected_by_name: 'Тестовий Директор Петрович',
+                is_own: false,
+            }),
+        ).toBe('корекція керівництва (Тестовий Д. П.)');
+    });
+});
+
+/**
+ * The page's state around the block, the way `useWorkerDossier` holds it: the
+ * draft, the seed, and the submit that calls the override route.
+ */
+function Harness({
+    record,
+    onSubmit,
+}: {
+    record: LiveAttendanceRow | undefined;
+    onSubmit: (draft: OverrideDraft | null) => void;
+}) {
+    const [draft, setDraft] = useState<OverrideDraft | null>(null);
+    return (
+        <DossierAttendance
+            record={record}
+            history={[]}
+            attDate="16.11.2026"
+            canOverride
+            onRefresh={vi.fn()}
+            onReset={vi.fn()}
+            isResetting={false}
+            draft={draft}
+            setDraft={setDraft}
+            onSeedDraft={() =>
+                setDraft({ is_present: true, hours: 9, minutes: 0, absence_reason: '' })
+            }
+            onSubmitOverride={() => onSubmit(draft)}
+            onPickVariant={vi.fn()}
+            isSubmitting={false}
+        />
+    );
+}
+
+// «ДФ-3», D8: one person can be counted without a hand-in, from the card.
+describe('DossierAttendance on a day nobody marked («ДФ-3»)', () => {
+    it('opens a seeded form from the button and writes the day', async () => {
+        const user = userEvent.setup();
+        const onSubmit = vi.fn();
+        render(<Harness record={undefined} onSubmit={onSubmit} />);
+
+        expect(screen.queryByText('Явка за 16.11.2026')).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Поставити явку за 16.11.2026' }));
+
+        expect(screen.getByText('Явка за 16.11.2026')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Присутній' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        expect(screen.getByLabelText('Годин:')).toHaveValue(9);
+        expect(
+            screen.queryByRole('button', { name: 'Поставити явку за 16.11.2026' }),
+        ).not.toBeInTheDocument();
+        expect(screen.queryByText('Корекція явки (всі бригадири)')).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Записати явку' }));
+
+        expect(onSubmit).toHaveBeenCalledWith({
+            is_present: true,
+            hours: 9,
+            minutes: 0,
+            absence_reason: '',
+        });
+    });
+
+    it('offers no button to somebody who may not correct attendance', () => {
+        renderBlock(undefined, { canOverride: false });
+
+        expect(screen.queryByRole('button', { name: /Поставити явку/ })).not.toBeInTheDocument();
+    });
+
+    it("keeps today's labels when the day has marks", () => {
+        render(
+            <DossierAttendance
+                record={row([mark('Шпак Жанна Іванівна', {})], { has_conflict: false })}
+                history={[]}
+                attDate="16.11.2026"
+                canOverride
+                onRefresh={vi.fn()}
+                onReset={vi.fn()}
+                isResetting={false}
+                draft={draftFromMark(mark('Шпак Жанна Іванівна', {}))}
+                setDraft={vi.fn()}
+                onSeedDraft={vi.fn()}
+                onSubmitOverride={vi.fn()}
+                onPickVariant={vi.fn()}
+                isSubmitting={false}
+            />,
+        );
+
+        expect(screen.getByText('Корекція явки (всі бригадири)')).toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: 'Перезаписати явку в усіх бригадирів' }),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Поставити явку/ })).not.toBeInTheDocument();
+        expect(screen.queryByText('Явка за 16.11.2026')).not.toBeInTheDocument();
     });
 });
