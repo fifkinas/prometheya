@@ -48,7 +48,6 @@ from services import (
     director_cells,
     director_journal,
     director_service,
-    employment_exports,
     export_job,
     export_settings,
     exported_day,
@@ -1292,100 +1291,6 @@ async def export_output_only(
         buffer,
         media_type=_XLSX_MIME,
         headers=content_disposition(f"{prefix}_{target_date}.xlsx"),
-    )
-
-
-# «Ж-9»: «Явка» by «Оформлення». Both are GETs that write an `AdminActionLog`
-# line naming the actor, and the view-as mode lets every GET through as the
-# viewed person — so both refuse first, before any read, as the pay sheet does.
-EMPLOYMENT_DAY_VIEW_AS_REFUSAL = (
-    "Явку за оформленням не завантажують у режимі перегляду очима іншого. "
-    "Вийдіть із режиму і натисніть «Завантажити» ще раз."
-)
-EMPLOYMENT_PERIOD_VIEW_AS_REFUSAL = (
-    "Явку за оформленням не завантажують у режимі перегляду очима іншого. "
-    "Вийдіть із режиму і натисніть «Явка за період» ще раз."
-)
-
-
-def _log_employment_download(db: AsyncSession, actor: Worker, description: str) -> None:
-    db.add(
-        AdminActionLog(
-            admin_name=actor.full_name, action_type="Вивантаження", description=description
-        )
-    )
-
-
-@router.get("/export/attendance-by-employment")
-async def export_attendance_by_employment(
-    request: Request,
-    target_date: date = Query(alias="date"),
-    employment: list[str] = Query(default=[]),
-    mode: Literal["final", "preview"] = "final",
-    db: AsyncSession = Depends(get_db),
-    # «Оформлення» is office information behind EXPORT_SALARY everywhere; a
-    # foreman holds DOWNLOAD_EXCEL and keeps the plain «Явка» only.
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
-):
-    """One day's «Явка» of the chosen «Оформлення» lists (P-138 D4, P-138a).
-
-    `employment` is repeatable — `official`, `unofficial`, `trainee`, `none` —
-    one to four distinct values in any order; each person is filed by the kind
-    that held on that day. A 404 sentence when nobody of those kinds is in the
-    day's list; the download is journaled under «Вивантаження».
-    """
-    if viewing_as_of(request) is not None:
-        raise HTTPException(status_code=403, detail=EMPLOYMENT_DAY_VIEW_AS_REFUSAL)
-    kinds = employment_exports.chosen(employment)
-    buffer = await employment_exports.day_file(db, target_date, mode, kinds)
-    _log_employment_download(
-        db,
-        current_user,
-        f"Явка за {target_date:%d.%m.%Y}"
-        + (" (проміжна)" if mode == "preview" else "")
-        + f" за оформленням: {employment_exports.journal_part(kinds)}",
-    )
-    await db.commit()
-    return StreamingResponse(
-        buffer,
-        media_type=_XLSX_MIME,
-        headers=content_disposition(employment_exports.day_file_name(target_date, mode, kinds)),
-    )
-
-
-@router.get("/export/day-book-by-employment")
-async def export_day_book_by_employment(
-    request: Request,
-    start_date: date,
-    end_date: date,
-    employment: list[str] = Query(default=[]),
-    db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
-):
-    """The period's «Явка» of the chosen lists, ≤ 92 days (P-138 D4, P-138a).
-
-    The day-book's own read (`period_daybook.collect`), the «Явка» sheet only,
-    each (person, day) row filed by the kind on its own day; 413 / 422 as the
-    day-book; journaled under «Вивантаження».
-    """
-    if viewing_as_of(request) is not None:
-        raise HTTPException(status_code=403, detail=EMPLOYMENT_PERIOD_VIEW_AS_REFUSAL)
-    _bounded_period(start_date, end_date)
-    kinds = employment_exports.chosen(employment)
-    buffer = await employment_exports.period_file(db, start_date, end_date, kinds)
-    _log_employment_download(
-        db,
-        current_user,
-        f"Явка з {start_date:%d.%m.%Y} по {end_date:%d.%m.%Y} за оформленням: "
-        f"{employment_exports.journal_part(kinds)}",
-    )
-    await db.commit()
-    return StreamingResponse(
-        buffer,
-        media_type=_XLSX_MIME,
-        headers=content_disposition(
-            employment_exports.period_file_name(start_date, end_date, kinds)
-        ),
     )
 
 

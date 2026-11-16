@@ -12,7 +12,7 @@
  * three blocks of month-closing machinery.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,8 +31,6 @@ vi.mock('@/api/director.api', () => ({
         downloadAttendanceMerge: vi.fn(),
         downloadOutputMerge: vi.fn(),
         downloadDayBook: vi.fn(),
-        downloadAttendanceByEmployment: vi.fn(),
-        downloadDayBookByEmployment: vi.fn(),
         getExportSettings: vi.fn(),
         saveExportSettings: vi.fn(),
     },
@@ -108,15 +106,10 @@ function makeWrapper() {
     );
 }
 
-function renderPanel(canRunFinalMerge = true, canExportSalary = false) {
-    return render(
-        <ExportPanel
-            liveShifts={[]}
-            canRunFinalMerge={canRunFinalMerge}
-            canExportSalary={canExportSalary}
-        />,
-        { wrapper: makeWrapper() },
-    );
+function renderPanel(canRunFinalMerge = true) {
+    return render(<ExportPanel liveShifts={[]} canRunFinalMerge={canRunFinalMerge} />, {
+        wrapper: makeWrapper(),
+    });
 }
 
 beforeEach(() => {
@@ -571,112 +564,6 @@ describe('ExportPanel period day-book', () => {
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
             'Період не більше 92 днів — оберіть коротший проміжок або вивантажте кілька файлів',
-        );
-    });
-});
-
-/**
- * «Ж-9»: «Явка» by «Оформлення». Four toggles in each row, drawn only for an
- * `export_salary` holder; none ticked is the plain file by the plain route,
- * any ticked is one list (or one combined list) by the new route.
- */
-describe('ExportPanel employment toggles', () => {
-    it('draws no toggles for a reader without export_salary', async () => {
-        renderPanel(true, false);
-
-        await screen.findByRole('button', { name: 'Завантажити' });
-        expect(screen.queryByRole('group', { name: 'Оформлення за день' })).not.toBeInTheDocument();
-        expect(
-            screen.queryByRole('group', { name: 'Оформлення за період' }),
-        ).not.toBeInTheDocument();
-    });
-
-    it('keeps the plain file while nothing is ticked', async () => {
-        const user = userEvent.setup();
-        renderPanel(true, true);
-
-        await user.click(screen.getByRole('button', { name: 'Завантажити' }));
-
-        await waitFor(() =>
-            expect(directorApi.downloadAttendanceMerge).toHaveBeenCalledWith(todayISO(), 'final'),
-        );
-        expect(directorApi.downloadAttendanceByEmployment).not.toHaveBeenCalled();
-        expect(screen.queryByText(/^У файлі лише ті/)).not.toBeInTheDocument();
-    });
-
-    it('sends the ticked lists and says what the file holds', async () => {
-        const user = userEvent.setup();
-        vi.mocked(directorApi.downloadAttendanceByEmployment).mockResolvedValue(undefined);
-        renderPanel(true, true);
-        const day = screen.getByRole('group', { name: 'Оформлення за день' });
-
-        await user.click(within(day).getByRole('button', { name: 'Стажери' }));
-        await user.click(within(day).getByRole('button', { name: 'Офіційні' }));
-        await user.click(screen.getByRole('button', { name: 'Завантажити' }));
-
-        expect(within(day).getByRole('button', { name: 'Офіційні' })).toHaveAttribute(
-            'aria-pressed',
-            'true',
-        );
-        expect(within(day).getByRole('button', { name: 'Неофіційні' })).toHaveAttribute(
-            'aria-pressed',
-            'false',
-        );
-        await waitFor(() =>
-            expect(directorApi.downloadAttendanceByEmployment).toHaveBeenCalledWith(
-                todayISO(),
-                'final',
-                ['trainee', 'official'],
-            ),
-        );
-        expect(directorApi.downloadAttendanceMerge).not.toHaveBeenCalled();
-        expect(screen.getByText(/^У файлі лише ті, хто того дня/)).toBeInTheDocument();
-    });
-
-    it('hides the toggles for «Виробіток», which has no such column', async () => {
-        const user = userEvent.setup();
-        renderPanel(true, true);
-        await user.click(
-            within(screen.getByRole('group', { name: 'Оформлення за день' })).getByRole('button', {
-                name: 'Офіційні',
-            }),
-        );
-
-        await user.click(screen.getByRole('button', { name: 'Виробіток' }));
-        await user.click(screen.getByRole('button', { name: 'Завантажити' }));
-
-        expect(screen.queryByRole('group', { name: 'Оформлення за день' })).not.toBeInTheDocument();
-        await waitFor(() =>
-            expect(directorApi.downloadOutputMerge).toHaveBeenCalledWith(todayISO(), 'final'),
-        );
-    });
-
-    it('names the period file on its button and says a refusal in the server’s words', async () => {
-        const user = userEvent.setup();
-        vi.mocked(directorApi.downloadDayBookByEmployment).mockRejectedValue(
-            new ApiError(404, {
-                detail: 'З 01.07.2026 по 30.09.2026 у явці немає людей з оформленням «Офіційно» чи «Стажер» — оберіть інше оформлення або дату',
-            }),
-        );
-        renderPanel(true, true);
-        const period = screen.getByRole('group', { name: 'Оформлення за період' });
-        fireEvent.change(screen.getByLabelText('Від'), { target: { value: '2026-07-01' } });
-        fireEvent.change(screen.getByLabelText('До'), { target: { value: '2026-09-30' } });
-
-        await user.click(within(period).getByRole('button', { name: 'Офіційні' }));
-        await user.click(within(period).getByRole('button', { name: 'Стажери' }));
-        await user.click(
-            screen.getByRole('button', { name: 'Явка за період: офіційні + стажери' }),
-        );
-
-        expect(directorApi.downloadDayBookByEmployment).toHaveBeenCalledWith(
-            '2026-07-01',
-            '2026-09-30',
-            ['official', 'trainee'],
-        );
-        expect(directorApi.downloadDayBook).not.toHaveBeenCalled();
-        expect(await screen.findByRole('alert')).toHaveTextContent(
-            'у явці немає людей з оформленням «Офіційно» чи «Стажер»',
         );
     });
 });

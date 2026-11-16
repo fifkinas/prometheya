@@ -26,24 +26,11 @@ import { directorKeys } from '@/api/queryKeys';
 import DriveUploadSchedule from '@/features/control-panel/sections/widgets/DriveUploadSchedule';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import { todayLocalISO } from '@/lib/date';
-import {
-    EMPLOYMENT_FILTER_HINT,
-    EMPLOYMENT_FILTER_LABELS,
-    EMPLOYMENT_FILTERS,
-    periodButtonLabel,
-    type EmploymentFilter,
-} from '@/lib/employment';
 
 interface ExportPanelProps {
     liveShifts: ShiftLiveStatus[];
     /** Only a manage_system holder may run the final merge (Drive + status flip). */
     canRunFinalMerge: boolean;
-    /**
-     * export_salary («Ж-9») — the «Оформлення» toggles. «Оформлення» is
-     * office information behind that right everywhere; a foreman keeps the
-     * plain «Явка». Optional so an older caller draws no toggles.
-     */
-    canExportSalary?: boolean;
 }
 
 type ExportKind = 'attendance' | 'output';
@@ -52,53 +39,6 @@ const EXPORT_KINDS: readonly { id: ExportKind; label: string }[] = [
     { id: 'attendance', label: 'Явка' },
     { id: 'output', label: 'Виробіток' },
 ];
-
-/**
- * «Ж-9»: the four «Оформлення» toggles, the kind switch's own look. Several
- * may be on at once, so each is an `aria-pressed` button; none on is the plain
- * file by the plain route.
- */
-function EmploymentToggles({
-    label,
-    chosen,
-    onChange,
-}: {
-    /** Two groups on one panel, so each says which row it cuts. */
-    label: string;
-    chosen: readonly EmploymentFilter[];
-    onChange: (next: EmploymentFilter[]) => void;
-}) {
-    return (
-        <div
-            role="group"
-            aria-label={label}
-            className="flex shrink-0 flex-wrap gap-1 rounded-md border border-line bg-surface p-1"
-        >
-            {EMPLOYMENT_FILTERS.map((option) => {
-                const on = chosen.includes(option);
-                return (
-                    <button
-                        key={option}
-                        type="button"
-                        aria-pressed={on}
-                        onClick={() =>
-                            onChange(
-                                on ? chosen.filter((kind) => kind !== option) : [...chosen, option],
-                            )
-                        }
-                        className={`min-h-11 rounded-sm px-3 text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
-                            on
-                                ? 'bg-surface-raised text-ink shadow-1'
-                                : 'text-ink-muted hover:text-ink'
-                        }`}
-                    >
-                        {EMPLOYMENT_FILTER_LABELS[option]}
-                    </button>
-                );
-            })}
-        </div>
-    );
-}
 
 /** «25.09 о 17:22» from the Kyiv ISO stamp the server ships. */
 function mergeStamp(iso: string | null): string | null {
@@ -142,11 +82,7 @@ function mergeStateLine(state: DayExportState | undefined): string | null {
  * at a panel, and there is no panel here — the choice feeds the one button
  * beside it. Two buttons carrying `aria-pressed` say exactly that instead.
  */
-export default function ExportPanel({
-    liveShifts,
-    canRunFinalMerge,
-    canExportSalary = false,
-}: ExportPanelProps) {
+export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPanelProps) {
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
@@ -167,11 +103,6 @@ export default function ExportPanel({
     const [bookStart, setBookStart] = useState<string>(`${todayLocalISO().slice(0, 8)}01`);
     const [bookEnd, setBookEnd] = useState<string>(todayLocalISO());
     const [bookError, setBookError] = useState<string | null>(null);
-    // «Ж-9»: the ticked «Оформлення» lists, one set per row.
-    const [dayKinds, setDayKinds] = useState<EmploymentFilter[]>([]);
-    const [bookKinds, setBookKinds] = useState<EmploymentFilter[]>([]);
-    const byDayKind = canExportSalary && kind === 'attendance' && dayKinds.length > 0;
-    const byBookKind = canExportSalary && bookKinds.length > 0;
 
     const draftForemen = liveShifts
         .filter((s) => s.status === 'draft')
@@ -195,21 +126,16 @@ export default function ExportPanel({
 
     const downloadMutation = useMutation({
         mutationFn: ({ kind: which, mode }: { kind: ExportKind; mode: 'final' | 'preview' }) =>
-            which === 'output'
-                ? directorApi.downloadOutputMerge(exportDate, mode)
-                : byDayKind
-                  ? directorApi.downloadAttendanceByEmployment(exportDate, mode, dayKinds)
-                  : directorApi.downloadAttendanceMerge(exportDate, mode),
+            which === 'attendance'
+                ? directorApi.downloadAttendanceMerge(exportDate, mode)
+                : directorApi.downloadOutputMerge(exportDate, mode),
         onError: (error: Error) => toast.error(error.message || 'Помилка вивантаження', 6000),
     });
 
     // A read: nothing to undo. A refusal — past 92 days, or a period with no
     // handed-in statement — is said under the button, in the server's words.
     const dayBookMutation = useMutation({
-        mutationFn: () =>
-            byBookKind
-                ? directorApi.downloadDayBookByEmployment(bookStart, bookEnd, bookKinds)
-                : directorApi.downloadDayBook(bookStart, bookEnd),
+        mutationFn: () => directorApi.downloadDayBook(bookStart, bookEnd),
         onMutate: () => setBookError(null),
         onError: (error: Error) =>
             setBookError(error.message || 'Не вдалося вивантажити явку і виробіток.'),
@@ -365,14 +291,6 @@ export default function ExportPanel({
                         ))}
                     </div>
 
-                    {canExportSalary && kind === 'attendance' && (
-                        <EmploymentToggles
-                            label="Оформлення за день"
-                            chosen={dayKinds}
-                            onChange={setDayKinds}
-                        />
-                    )}
-
                     <Switch
                         checked={withDrafts}
                         onChange={setWithDrafts}
@@ -400,9 +318,6 @@ export default function ExportPanel({
                         ? 'Проміжний файл: у нього потраплять і незакриті зміни бригадирів.'
                         : 'У зведення потраплять лише здані зміни — незакриті ні.'}
                 </p>
-                {byDayKind && (
-                    <p className="-mt-3 text-xs text-ink-muted">{EMPLOYMENT_FILTER_HINT}</p>
-                )}
 
                 <div className="flex flex-col gap-2 border-t border-line pt-4">
                     <div className="flex flex-wrap items-end gap-3">
@@ -422,13 +337,6 @@ export default function ExportPanel({
                                 onChange={(e) => setBookEnd(e.target.value)}
                             />
                         </div>
-                        {canExportSalary && (
-                            <EmploymentToggles
-                                label="Оформлення за період"
-                                chosen={bookKinds}
-                                onChange={setBookKinds}
-                            />
-                        )}
                         <Button
                             variant="secondary"
                             disabled={dayBookMutation.isPending || !bookStart || !bookEnd}
@@ -436,17 +344,12 @@ export default function ExportPanel({
                             onClick={() => dayBookMutation.mutate()}
                         >
                             <Download size={16} aria-hidden="true" />
-                            {periodButtonLabel(byBookKind ? bookKinds : [])}
+                            Явка і виробіток за період
                         </Button>
                     </div>
                     <p className="text-xs text-ink-muted">
-                        {byBookKind
-                            ? 'До 92 днів, лише здані зміни: один аркуш «Явка», кожен день — під своєю датою.'
-                            : 'До 92 днів, лише здані зміни: два аркуші, кожен день — під своєю датою.'}
+                        До 92 днів, лише здані зміни: два аркуші, кожен день — під своєю датою.
                     </p>
-                    {byBookKind && (
-                        <p className="text-xs text-ink-muted">{EMPLOYMENT_FILTER_HINT}</p>
-                    )}
                     {bookError && (
                         <p role="alert" className="text-sm font-semibold text-danger">
                             {bookError}

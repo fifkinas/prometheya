@@ -6,7 +6,6 @@ import { DayRateSchema, PayDaySchema, WorkerRequestSchema } from '@/api/payments
 import { BatteryLabelKindSchema, type BatteryLabelKind } from '@/api/staff.api';
 import { validate, validateList, validateStrict } from '@/api/validate';
 import { BatteryColorSchema } from '@/lib/batteryColor';
-import { employmentFilePart, orderedFilters, type EmploymentFilter } from '@/lib/employment';
 
 // The two rows the worker's phone reads as well. Defined in their own module
 // and re-exported here so the existing imports keep working — see that file
@@ -2109,39 +2108,6 @@ export const directorApi = {
             '/api/v1/director/export/output',
             `${mode === 'preview' ? 'Виробіток_проміжний' : 'Виробіток'}_${dateStr}.xlsx`,
             { params: { date: dateStr, mode } },
-        ),
-
-    /**
-     * «Ж-9»: the day's «Явка» of the ticked «Оформлення» lists — one list, or
-     * one combined list with an «Оформлення» column. `EXPORT_SALARY` only.
-     */
-    downloadAttendanceByEmployment: (
-        dateStr: string,
-        mode: 'final' | 'preview',
-        kinds: readonly EmploymentFilter[],
-    ) =>
-        api.download(
-            '/api/v1/director/export/attendance-by-employment',
-            `${mode === 'preview' ? 'Явка_проміжна' : 'Явка'}_${dateStr}_${employmentFilePart(kinds)}.xlsx`,
-            { params: { date: dateStr, mode, employment: orderedFilters(kinds) } },
-        ),
-
-    /** «Ж-9»: the period's «Явка» of the ticked lists, each day by its own kind. */
-    downloadDayBookByEmployment: (
-        startDate: string,
-        endDate: string,
-        kinds: readonly EmploymentFilter[],
-    ) =>
-        api.download(
-            '/api/v1/director/export/day-book-by-employment',
-            `Явка_${startDate}_${endDate}_${employmentFilePart(kinds)}.xlsx`,
-            {
-                params: {
-                    start_date: startDate,
-                    end_date: endDate,
-                    employment: orderedFilters(kinds),
-                },
-            },
         ),
 
     /**

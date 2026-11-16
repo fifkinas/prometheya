@@ -265,11 +265,6 @@ export interface WorkerProfileUpdate {
      * form that does not show them must leave the keys out entirely.
      */
     employment_kind?: 'official' | 'unofficial' | 'trainee' | null;
-    /**
-     * «Діє з» («Ж-9b»): the day the kind counts from. Absent with a changed
-     * kind is today; alone, it corrects the date of the kind already filed.
-     */
-    employment_kind_since?: string;
     employed_since?: string | null;
     /**
      * The answer to «Змінити посаду?» («К-N6»). Sent only as `true` —

@@ -27,8 +27,6 @@ interface MainTabProps {
     live: boolean;
     /** manage_system — the final merge, stealth in the dossier. */
     canManageSystem: boolean;
-    /** export_salary — the «Оформлення» toggles on the export panel («Ж-9»). */
-    canExportSalary?: boolean;
     /**
      * view_action_logs — the «Останні зміни» feed, a slice of the plant-wide
      * journal. Its own right since 24.09.2026 («Р-16»), the same one the
@@ -149,7 +147,6 @@ export default function MainTab({
     data,
     live,
     canManageSystem,
-    canExportSalary = false,
     canViewActionLogs,
     canManagePosts = true,
     canAssignRoles = true,
@@ -365,11 +362,7 @@ export default function MainTab({
                         attDate={attDate}
                     />
 
-                    <ExportPanel
-                        liveShifts={liveShifts}
-                        canRunFinalMerge={canManageSystem}
-                        canExportSalary={canExportSalary}
-                    />
+                    <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canManageSystem} />
 
                     {rosterView === 'export' && roster}
                 </div>

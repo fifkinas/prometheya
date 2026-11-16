@@ -4,24 +4,11 @@ import { log } from '@/lib/log';
 // Exported for `upload.ts`, the one transport that cannot be a fetch.
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
-type QueryValue = string | number | boolean;
-
-/** The query string of `params`, a list value repeated under its key. */
-export function queryString(params: NonNullable<FetchOptions['params']>): string {
-    const urlParams = new URLSearchParams();
-    Object.entries(params).forEach(([key, value]) => {
-        const values: readonly QueryValue[] = Array.isArray(value) ? value : [value as QueryValue];
-        values.forEach((item) => urlParams.append(key, String(item)));
-    });
-    return urlParams.toString();
-}
-
 // `headers` is narrowed to a plain record: HeadersInit also admits arrays,
 // and spreading an array into an object yields numeric indices, not headers.
 export type FetchOptions = Omit<RequestInit, 'headers'> & {
     headers?: Record<string, string>;
-    /** A list value is sent as the key repeated, once per item (`employment=a&employment=b`). */
-    params?: Record<string, QueryValue | readonly QueryValue[]>;
+    params?: Record<string, string | number | boolean>;
     /**
      * Override the deadline for this one call. For a route that is genuinely
      * slower than the rest — raising the floor for everybody instead is how a
@@ -324,7 +311,9 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
 
     // Build the URL with its query parameters
     if (params) {
-        url += `?${queryString(params)}`;
+        const urlParams = new URLSearchParams();
+        Object.entries(params).forEach(([key, value]) => urlParams.append(key, String(value)));
+        url += `?${urlParams.toString()}`;
     }
 
     const deadline = withDeadline(timeoutMs ?? REQUEST_TIMEOUT_MS, signal);
@@ -390,7 +379,9 @@ async function downloadFile(
     let url = `${API_BASE_URL}${cleanEndpoint}`;
 
     if (params) {
-        url += `?${queryString(params)}`;
+        const urlParams = new URLSearchParams();
+        Object.entries(params).forEach(([key, value]) => urlParams.append(key, String(value)));
+        url += `?${urlParams.toString()}`;
     }
 
     // The transfer budget, not the JSON one — and it has to cover reading the

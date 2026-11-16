@@ -5682,52 +5682,6 @@ class WorkerPayRate(Base):
     )
 
 
-class WorkerEmploymentKind(Base):
-    """One person's «Оформлення» from a date («Ж-9», P-138 D1).
-
-    The shape of `worker_pay_rates` and its rule: the kind on a day is the row
-    with the greatest `valid_from` not after it, or the earliest row when the
-    day precedes them all; a person with no row is «не вказано». A NULL kind is
-    «не вказано» from that date. `workers.employment_kind` / `_since` stay what
-    every screen reads, and the newest row always equals the card.
-
-    `services/employment_history.py` is the one writer and the one reader —
-    `tests/test_employment_history.py` holds that. Rows are added, never
-    edited by hand or deleted: a second change on one date replaces the first
-    (`uq_worker_employment_kinds_from`), as the migration's fill does.
-    """
-
-    __tablename__ = "worker_employment_kinds"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # CASCADE for the reason `worker_pay_rates` gives: persons are archive-only.
-    worker_id: Mapped[int] = mapped_column(
-        Integer,
-        ForeignKey("workers.id", name="fk_worker_employment_kinds_worker_id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    valid_from: Mapped[date] = mapped_column(Date, nullable=False)
-    set_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-    set_by_id: Mapped[int | None] = mapped_column(
-        Integer,
-        ForeignKey("workers.id", name="fk_worker_employment_kinds_set_by_id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    set_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
-
-    __table_args__ = (
-        CheckConstraint(
-            "kind IS NULL OR kind IN ('official', 'unofficial', 'trainee')",
-            name="ck_worker_employment_kinds_kind",
-        ),
-        UniqueConstraint("worker_id", "valid_from", name="uq_worker_employment_kinds_from"),
-    )
-
-
 class WorkerUiSettings(Base):
     """How one person wants their own screens to look.
 

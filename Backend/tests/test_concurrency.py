@@ -28,7 +28,6 @@ second leg fails, a transfer racing its own reverse.
 """
 
 import asyncio
-import contextlib
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -39,7 +38,6 @@ from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
-from api.routers.admin import SpecUpdate
 from core.errors import InsufficientStockError
 from core.schemas import ForemanMoveCreate, MaterialTxCreate, TransferCreate
 from core.timeutils import now_kyiv, today_kyiv
@@ -55,13 +53,7 @@ from database.models import (
     Worker,
     WorkerDevice,
 )
-from services import (
-    admin_people,
-    employment_history,
-    foreman_warehouse,
-    warehouse_ledger,
-    worker_devices,
-)
+from services import foreman_warehouse, warehouse_ledger, worker_devices
 from services.admin_service import create_worker_manually
 from services.auth_service import get_next_worker_code_async
 from services.foreman_service import get_or_insert_shift
@@ -756,103 +748,3 @@ async def test_a_bind_that_goes_first_is_seen_by_the_forget(
         after = await session.get(Worker, committed_foreman.id)
         assert after.tg_chat_id is None
         assert after.tg_bound_device_id == committed_phone.id
-
-
-# --------------------------------------------------------------------------
-# «Оформлення» on the card («Ж-9»)
-# --------------------------------------------------------------------------
-
-
-async def test_two_saves_of_one_card_cannot_misfile_the_person(scratch):
-    """The second save waits on the card's row, then judges «Діє з» by the
-    rows the first one committed.
-
-    Unlocked, both read the history before either committed: the first filed
-    «Офіційно» from five days ago, the second «Стажер» from ten -- each valid
-    alone -- and the card said «Стажер» while the dated rows answered
-    «Офіційно» for today (review of «Ж-9», probe 5).
-    """
-    import uuid
-
-    t = today_kyiv()
-    async with AsyncSessionLocal() as session:
-        office = Worker(
-            full_name=f"Кадри {uuid.uuid4().hex[:6]}",
-            unique_code=f"C{uuid.uuid4().hex[:8]}",
-            system_role="hr",
-            tg_chat_id="1000000",
-        )
-        person = Worker(
-            full_name=f"Гонка Оформлення {uuid.uuid4().hex[:6]}",
-            unique_code=f"C{uuid.uuid4().hex[:8]}",
-            system_role="worker",
-            employment_kind="unofficial",
-            employment_kind_since=t - timedelta(days=30),
-        )
-        session.add_all([office, person])
-        await session.flush()
-        await employment_history.record(
-            session, person, "unofficial", person.employment_kind_since, office
-        )
-        await session.commit()
-        await session.refresh(office)
-        await session.refresh(person)
-    scratch.track(office, person)
-
-    racer = None
-    try:
-        first, second = scratch.session(), scratch.session()
-        # The first save in flight: the card's row locked, its change written, not committed.
-        held = (
-            await first.execute(select(Worker).where(Worker.id == person.id).with_for_update())
-        ).scalar_one()
-        await admin_people._employment_change(
-            first,
-            held,
-            SpecUpdate(employment_kind="official", employment_kind_since=t - timedelta(days=5)),
-            await first.get(Worker, office.id),
-            [],
-        )
-        await first.flush()
-
-        racer = asyncio.create_task(
-            admin_people.update_worker_profile(
-                second,
-                person.id,
-                SpecUpdate(employment_kind="trainee", employment_kind_since=t - timedelta(days=10)),
-                await second.get(Worker, office.id),
-            )
-        )
-        await asyncio.sleep(BLOCKED)
-        assert not racer.done(), "the second save never waited for the card's row lock"
-
-        await first.commit()
-
-        with pytest.raises(HTTPException) as refused:
-            await racer
-        assert refused.value.status_code == 422
-        assert f"{t - timedelta(days=5):%d.%m.%Y}" in refused.value.detail
-        await second.rollback()
-
-        async with AsyncSessionLocal() as session:
-            card = await session.get(Worker, person.id)
-            assert (card.employment_kind, card.employment_kind_since) == (
-                "official",
-                t - timedelta(days=5),
-            )
-            held_today = await employment_history.kinds_on(session, [person.id], [t])
-            assert held_today[(person.id, t)].kind == "official"
-    finally:
-        # A red run (the lock gone) lets the racer commit its save, and the
-        # plant-wide log line it writes is not a row `scratch` tracks.
-        if racer is not None and not racer.done():
-            await first.rollback()
-            with contextlib.suppress(Exception):
-                await racer
-        async with AsyncSessionLocal() as cleaner:
-            await cleaner.execute(
-                delete(AdminActionLog).where(
-                    AdminActionLog.description.like(f"%'{person.full_name}'%")
-                )
-            )
-            await cleaner.commit()
