@@ -435,6 +435,20 @@ export default function PersonPageBody({
                             />
                         )}
 
+                        {/* «Ж-9b»: the day the paper counts the kind from — a
+                        list by «Оформлення» for a past day reads it. */}
+                        {d.employmentKnown && d.editData.employment_kind && (
+                            <Input
+                                label="Діє з"
+                                type="date"
+                                inputSize="sm"
+                                max={d.kindSinceMax}
+                                value={d.kindSince}
+                                onChange={(e) => d.setKindSince(e.target.value)}
+                                hint="З якого дня діє оформлення за документами. Не пізніше сьогодні"
+                            />
+                        )}
+
                         {/* «Працює з»: the first day already worked — no future;
                         a first day still to come is «Дата виходу» below. */}
                         {d.sinceKnown && (

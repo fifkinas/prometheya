@@ -544,14 +544,25 @@ class TestBothExportsAgree:
     def test_neither_export_carries_its_own_copy_of_the_rule(self):
         import inspect
 
-        from services import admin_service, export_job
+        from services import admin_service, employment_exports, employment_history, export_job
 
-        for module in (admin_service, export_job):
+        for module in (admin_service, export_job, employment_exports, employment_history):
             source = inspect.getsource(module)
             assert 'key=lambda x: (x["hours"]' not in source, (
                 f"{module.__name__} has grown its own copy of the payroll rule "
                 "again -- it belongs in core.timesheet, used by both exports"
             )
+
+    def test_the_lists_by_employment_reread_no_mark(self):
+        """«Ж-9»: the by-kind files filter the plain merge's rows; they never merge."""
+        import inspect
+
+        from services import employment_exports, employment_history
+
+        for module in (employment_exports, employment_history):
+            source = inspect.getsource(module)
+            assert "consolidate_attendance" not in source
+            assert "Attendance" not in source.replace("get_attendance_rows", "")
 
     @pytest.mark.db
     async def test_both_exports_report_the_same_hours_for_a_disputed_day(
