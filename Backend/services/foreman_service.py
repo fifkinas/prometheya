@@ -71,7 +71,6 @@ from services.notification_prefs import filter_chat_ids, filter_workers
 from services.own_shift import (
     ATTENDANCE_LOCKED_REFUSAL,
     OwnRow,
-    decided_worker_ids,
     drop_untouched_prefills,
     management_row,
     move_own_row_on_reopen,
@@ -79,6 +78,7 @@ from services.own_shift import (
     own_mark_out_of_draft,
     own_row_home,
     take_own_rows_out,
+    undecided_default_lines,
 )
 from services.role_service import workers_with_permission
 from services.spec_order import sort_workers
@@ -1917,13 +1917,21 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
             if not by_worker:
                 return
     # «ДФ-3», D9: a supervisor's payload is the whole book, the untouched
-    # 9-hour prefills included, and stamping an author on each would turn them
-    # into answers. Decided from the server's rows BEFORE the write: a person
-    # whose row is already decided keeps the author stamp; everybody else is
-    # written author-less, the untouched ones are pruned by the one
-    # `_touched` test, and only the survivors (changed values) get the stamp.
-    never_waits = shift.status != "exported" and own_mark_never_waits(foreman)
-    decided = await decided_worker_ids(db, shift.id, set(by_worker)) if never_waits else set()
+    # 9-hour prefills included, and the upsert below stamps an author on every
+    # row it writes. So the lines nobody decided are taken out BEFORE the
+    # INSERT, on every status (`own_shift.undecided_default_lines` reads the
+    # server's rows): nothing of them is written, and they are spared from the
+    # removal below — a replay onto a closed or exported shift inserts and
+    # deletes nothing. In a draft the untouched prefills they stood for are
+    # then removed by the one `_others` / `_touched` test.
+    never_waits = own_mark_never_waits(foreman)
+    undecided: set[int] = set()
+    if never_waits:
+        undecided = await undecided_default_lines(db, shift, by_worker, foreman.id)
+        for worker_id in undecided:
+            by_worker.pop(worker_id)
+        if not by_worker:
+            return
     # The posts as they stand NOW, which for a replay is the closest honest
     # answer there is: the payload never carried one, and a queue drained a
     # day late is already stamping marked_at with its own clock (H-2).
@@ -1955,7 +1963,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
             "marked_at": now_kyiv(),
             # «Х-10»: a synced row is the foreman's answer, not a prefill — the
             # sign `services/own_shift.py` reads to leave a crew's draft alone.
-            "edited_by_id": (foreman.id if not never_waits or a.worker_id in decided else None),
+            "edited_by_id": foreman.id,
         }
         for a in by_worker.values()
     ]
@@ -1990,24 +1998,14 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
         )
     )
 
-    if never_waits:
+    if never_waits and shift.status == "draft":
         await drop_untouched_prefills(db, shift, foreman.id, foreman.full_name)
-        undecided = set(by_worker) - decided
-        if undecided:
-            await db.execute(
-                update(Attendance)
-                .where(
-                    Attendance.shift_id == shift.id,
-                    Attendance.worker_id.in_(undecided),
-                    Attendance.edited_by_id.is_(None),
-                    Attendance.locked_at.is_(None),
-                )
-                .values(edited_by_id=foreman.id)
-                .execution_options(synchronize_session=False)
-            )
 
     await _delete_rows_the_payload_left_out(
-        db, shift, foreman, spared=set(by_worker) | set(off_roster) | set(tombstoned)
+        db,
+        shift,
+        foreman,
+        spared=set(by_worker) | set(off_roster) | set(tombstoned) | undecided,
     )
 
 
@@ -2195,7 +2193,8 @@ async def process_offline_sync(
         await _upsert_attendance(db, shift, payload.attendances, foreman)
     # «ДФ-3», D9: also when the payload carried no attendance or every entry
     # was dropped before the write — a no-op after `_upsert_attendance` pruned.
-    if shift.status != "exported" and own_mark_never_waits(foreman):
+    # A draft only: a closed or exported shift loses nothing to a replay.
+    if shift.status == "draft" and own_mark_never_waits(foreman):
         await drop_untouched_prefills(db, shift, foreman.id, foreman.full_name)
 
     # Output is replaced only by a payload that actually carries some.

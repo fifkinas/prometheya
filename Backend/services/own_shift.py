@@ -42,8 +42,20 @@ their own mark in the book goes with the hand-in.
 
 from dataclasses import dataclass
 from datetime import date
+from typing import Any
 
-from sqlalchemy import ColumnElement, and_, case, delete, func, not_, or_, select, true, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    case,
+    delete,
+    func,
+    literal,
+    not_,
+    or_,
+    select,
+    true,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,6 +66,8 @@ from database.models import AdminActionLog, Attendance, Shift, Worker, WorkLog
 
 # The journal the «ДФ-1» repair writes to, so a reader finds both in one place.
 JOURNAL = "Зміна"
+# The hours the panel prefills on a look (`get_or_create_shift`).
+PREFILL_HOURS = 9
 
 # What every attendance door says about a day a manager settled — the shared
 # row writer (`foreman_service.write_attendance_row`) and the own-mark doors.
@@ -87,7 +101,7 @@ def _touched() -> ColumnElement[bool]:
         Attendance.locked_at.isnot(None),
         Attendance.is_auto_self.is_(True),
         Attendance.is_present.isnot(True),
-        Attendance.hours != 9,
+        Attendance.hours != PREFILL_HOURS,
         Attendance.minutes != 0,
         Attendance.absence_reason.isnot(None),
         Attendance.comment.isnot(None),
@@ -223,7 +237,12 @@ async def own_row_home(db: AsyncSession, person_id: int, work_date: date) -> Own
     `.one_or_none()`: an override writes a locked copy into every shift holding
     the person, so two rows of one person on one date are legal and must not
     raise.
+
+    Flushes first: the production session runs with `autoflush=False`, and the
+    `populate_existing` read below would otherwise overwrite a pending change
+    on a loaded row or shift (a `last_activity_at` stamp) with the stored one.
     """
+    await db.flush()
     res = await db.execute(
         select(Attendance, Shift)
         .join(Shift, Shift.id == Attendance.shift_id)
@@ -252,7 +271,11 @@ async def own_row_home(db: AsyncSession, person_id: int, work_date: date) -> Own
 
 
 async def management_row(db: AsyncSession, person_id: int, work_date: date) -> OwnRow | None:
-    """The person's row in the date's management shift, if it holds one. Reads only."""
+    """The person's row in the date's management shift, if it holds one. Reads only.
+
+    Flushes first, for the reason `own_row_home` gives.
+    """
+    await db.flush()
     res = await db.execute(
         select(Attendance, Shift)
         .join(Shift, Shift.id == Attendance.shift_id)
@@ -336,6 +359,8 @@ async def move_own_row_on_reopen(
     """
     if not own_mark_never_waits(holder):
         return False
+    # A pending change survives the reads below on the `autoflush=False` session.
+    await db.flush()
     res = await db.execute(
         select(Attendance.id).where(
             Attendance.shift_id == shift.id,
@@ -349,39 +374,85 @@ async def move_own_row_on_reopen(
     if own_id is None:
         return False
     target = await management_shift(db, shift.date)
-    if await management_row(db, holder.id, shift.date) is not None:
-        await db.execute(
-            delete(Attendance)
-            .where(Attendance.id == own_id)
-            .execution_options(synchronize_session=False)
+    # Copy, then delete — never re-point `shift_id` after reading the management
+    # shift (invariant 8): a card mark landing in the same second would hit
+    # `uq_attendances_shift_worker` and the recall would answer 500. Whoever is
+    # already there wins; the draft's copy goes either way.
+    copied = [
+        Attendance.worker_id,
+        Attendance.spec_code,
+        Attendance.is_present,
+        Attendance.hours,
+        Attendance.minutes,
+        Attendance.absence_reason,
+        Attendance.edited_by_id,
+        Attendance.is_auto_self,
+        Attendance.comment,
+        Attendance.marked_at,
+    ]
+    await db.execute(
+        pg_insert(Attendance)
+        .from_select(
+            ["shift_id", *[c.key for c in copied]],
+            select(literal(target.id), *copied).where(Attendance.id == own_id),
         )
-    else:
-        await db.execute(
-            update(Attendance).where(Attendance.id == own_id).values(shift_id=target.id)
-        )
+        .on_conflict_do_nothing(constraint="uq_attendances_shift_worker")
+    )
+    await db.execute(
+        delete(Attendance)
+        .where(Attendance.id == own_id)
+        .execution_options(synchronize_session=False)
+    )
     _journal_move(db, actor_name, holder.full_name, shift)
     return True
 
 
-async def decided_worker_ids(db: AsyncSession, shift_id: int, worker_ids: set[int]) -> set[int]:
-    """Which of these people already hold a decided row in the shift («ДФ-3», D9).
+def line_is_default(line: Any) -> bool:
+    """Whether a payload line says only what the panel's prefill says («ДФ-3», D9).
 
-    Read BEFORE a supervisor's hand-in writes its payload: the payload carries
-    every line of the book, the untouched 9-hour prefills included, and the
-    upsert would stamp an author on each. Only a row the server already counts
-    as decided (`_touched`) keeps that stamp; the rest are written author-less
-    and then judged by their values alone.
+    The payload-side mirror of the value tests in `_touched`: present, 9 hours,
+    0 minutes, no note. An absent line or one with other hours is an answer
+    whatever the server holds.
     """
-    if not worker_ids:
+    return (
+        bool(line.is_present)
+        and line.hours == PREFILL_HOURS
+        and (getattr(line, "minutes", 0) or 0) == 0
+        and not (getattr(line, "comment", None) or "").strip()
+    )
+
+
+async def undecided_default_lines(
+    db: AsyncSession, shift: Shift, lines: dict[int, Any], holder_id: int
+) -> set[int]:
+    """The payload lines of a supervisor's hand-in that nobody decided («ДФ-3», D9).
+
+    Decided from the server's rows BEFORE anything is written, on every status:
+    the tablet's payload is the whole book, prefills included, and the upsert
+    would stamp an author on each. A line drops out when it says only the
+    default AND
+    - the server's row for that person is an untouched prefill (`_touched`), or
+    - there is no server row and the shift is NOT a draft — a replay onto a
+      closed or exported shift whose prefills were already removed.
+    In a draft every roster person without a management post already holds a
+    prefill, so a line with no row there is a tap whose PUT failed (a manager
+    marked «Присутній 9 год»): it counts as decided. The holder's own line is
+    never this rule's — «ДФ-3» D2/D4 place it.
+    """
+    candidates = {wid for wid, line in lines.items() if wid != holder_id and line_is_default(line)}
+    if not candidates:
         return set()
     res = await db.execute(
-        select(Attendance.worker_id).where(
-            Attendance.shift_id == shift_id,
-            Attendance.worker_id.in_(worker_ids),
-            _touched(),
+        select(Attendance.worker_id, _touched()).where(
+            Attendance.shift_id == shift.id, Attendance.worker_id.in_(candidates)
         )
     )
-    return {wid for wid in res.scalars().all() if wid is not None}
+    held = {wid: bool(touched) for wid, touched in res.all()}
+    return {
+        wid
+        for wid in candidates
+        if (wid in held and not held[wid]) or (wid not in held and shift.status != "draft")
+    }
 
 
 async def drop_untouched_prefills(
