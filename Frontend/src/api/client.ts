@@ -208,6 +208,10 @@ export function setSessionExpiredHandler(handler: SessionExpiredHandler | null):
  */
 const PUBLIC_401_PREFIXES = [
     '/api/v1/auth/',
+    // «СК-45»: the door from home and its reads. A 401 there is a home session
+    // that ended, and the home cabinet answers it with the login form and the
+    // server's sentence; the floor's session-expired gate has nothing to end.
+    '/api/v1/home/',
     '/api/v1/foreman/auth',
     '/api/v1/production/workplace/',
     '/api/v1/production/bind',

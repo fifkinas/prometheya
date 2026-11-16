@@ -3,8 +3,8 @@ import { MyDayTimeline } from './MyDayTimeline';
 import { NormClockLines } from './NormClockLines';
 import { useQuery } from '@tanstack/react-query';
 
-import { authApi, type MyProduction } from '@/api/authService';
-import { authKeys } from '@/api/queryKeys';
+import type { MyProduction } from '@/api/authService';
+import { useCabinetReads } from '@/MobileAuth/cabinetReads';
 import { Card, Collapsible, StatCard } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { tempoText } from '@/features/production/tempo';
@@ -122,11 +122,9 @@ interface MyProductionBlockProps {
  * says which book it is reading.
  */
 export function MyProductionBlock({ day }: MyProductionBlockProps) {
-    const production = useQuery({
-        queryKey: authKeys.myProduction(day),
-        queryFn: () => authApi.getMyProduction(day),
-        staleTime: 30_000,
-    });
+    // The floor's `/profile/production` or, from home, `/home/production` («СК-45»).
+    const reads = useCabinetReads();
+    const production = useQuery({ ...reads.production(day), staleTime: 30_000 });
 
     if (production.isPending) return null;
 
@@ -154,9 +152,13 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                     books run in parallel until they agree, and a phone that
                     labelled neither would be the surest way to make a person
                     read one number twice. */}
-                <p className="text-xs text-ink-muted">
-                    Вище — за табелем бригадира, тут — за сканами.
-                </p>
+                {/* Home draws no foreman's book above it («СК-45»), so the
+                    line would point at nothing. */}
+                {!reads.home && (
+                    <p className="text-xs text-ink-muted">
+                        Вище — за табелем бригадира, тут — за сканами.
+                    </p>
+                )}
             </div>
 
             {/* «КЯ-5»: the balance over the month's unpaid days, one line, said
@@ -248,7 +250,12 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                                         </span>
                                         <span className="text-sm text-ink-muted">
                                             {[
-                                                `виявив ${defect.found_by_name ?? 'невідомо'}`,
+                                                // From home the finder's name is not
+                                                // sent («СК-45»): say nothing rather
+                                                // than «невідомо» about a known person.
+                                                reads.home && !defect.found_by_name
+                                                    ? null
+                                                    : `виявив ${defect.found_by_name ?? 'невідомо'}`,
                                                 defect.found_at &&
                                                     formatKyivMoment(defect.found_at),
                                             ]

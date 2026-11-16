@@ -9,6 +9,7 @@
  * with both answers — a ticket, and none.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,17 +23,21 @@ vi.mock('@/api/authService', () => ({
 }));
 
 function renderLogin(over: Partial<Parameters<typeof UnifiedLogin>[0]> = {}) {
+    // The door from home («СК-45») asks the query client on success.
+    const queryClient = new QueryClient();
     return render(
-        <ToastProvider>
-            <UnifiedLogin
-                hasQrSession={false}
-                sessionId={null}
-                onWorkerLogin={vi.fn()}
-                onManagementLogin={vi.fn()}
-                isSubmitting={false}
-                {...over}
-            />
-        </ToastProvider>,
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <UnifiedLogin
+                    hasQrSession={false}
+                    sessionId={null}
+                    onWorkerLogin={vi.fn()}
+                    onManagementLogin={vi.fn()}
+                    isSubmitting={false}
+                    {...over}
+                />
+            </ToastProvider>
+        </QueryClientProvider>,
     );
 }
 
@@ -276,5 +281,65 @@ describe('UnifiedLogin first password', () => {
 
         await screen.findByText('Вас підвищено');
         expect(screen.queryByText(/тимчасовий/i)).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «СК-45», D6: the `telegram` answer — the one a worker and a stranger share —
+ * gains the door from home only while the plant's switch is on, and the
+ * switch is all that decides it.
+ */
+describe('UnifiedLogin door from home', () => {
+    it('offers no door from home while the plant switch is off', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.identify).mockResolvedValue({
+            status: 'success',
+            outcome: 'telegram',
+            login_ticket: null,
+            telegram_ticket: null,
+            role_label: null,
+            password_reset: false,
+            home_login: false,
+        });
+        renderLogin();
+
+        await identify(user);
+
+        expect(await screen.findByText('Потрібен код з екрана стола')).toBeInTheDocument();
+        expect(screen.queryByText('Увійти з дому за паролем')).not.toBeInTheDocument();
+    });
+
+    it('with the switch on keeps the QR instruction and leads to the password form', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.identify).mockResolvedValue({
+            status: 'success',
+            outcome: 'telegram',
+            login_ticket: null,
+            telegram_ticket: null,
+            role_label: null,
+            password_reset: false,
+            home_login: true,
+        });
+        renderLogin();
+
+        await identify(user);
+        expect(await screen.findByText('Потрібен код з екрана стола')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Увійти з дому за паролем' }));
+
+        expect(screen.getByRole('heading', { name: 'Вхід з дому' })).toBeInTheDocument();
+        expect(screen.getByText('+380501112233')).toBeInTheDocument();
+        expect(screen.getByLabelText('Пароль для входу з дому')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Назад' }));
+        expect(screen.getByText('Потрібен код з екрана стола')).toBeInTheDocument();
+    });
+
+    it('says the server sentence about an ended home session above the field', () => {
+        renderLogin({ homeNotice: 'Вхід з дому закінчився. Увійдіть ще раз.' });
+
+        expect(screen.getByRole('status')).toHaveTextContent(
+            'Вхід з дому закінчився. Увійдіть ще раз.',
+        );
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 });

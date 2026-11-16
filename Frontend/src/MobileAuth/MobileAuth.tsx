@@ -13,7 +13,9 @@ import { Dashboard } from '@/MobileAuth/components/Dashboard';
 import { AdminDashboard } from '@/MobileAuth/components/AdminDashboard';
 import { PrintModal } from '@/MobileAuth/components/PrintModal';
 import { foremanApi } from '@/api/foreman.api';
-import { authKeys, foremanKeys } from '@/api/queryKeys';
+import { homeApi } from '@/api/home.api';
+import { authKeys, foremanKeys, homeKeys } from '@/api/queryKeys';
+import { HomeCabinet } from '@/MobileAuth/components/HomeCabinet';
 import TraineePrintForm from '@/features/staff/TraineePrintForm';
 import { useAuthStore } from '@/store/useAuthStore';
 import { todayKyivISO } from '@/lib/date';
@@ -156,6 +158,25 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
     const plantRoster = adminView && !cabinet;
     /** The bundle's own name, for the roster header's badge — see `bundleLabel`. */
     const roleLabel = session?.status === 'success' ? (session.role_label ?? null) : null;
+
+    /**
+     * «СК-45», D9: the home cabinet, for a browser with no floor session.
+     *
+     * Asked only once the floor has said «not signed in», so a phone holding
+     * both cookies always opens the floor cabinet, and never with a scanned
+     * code in the address: at a table the code is the door, exactly as before,
+     * and a home session neither helps nor hinders it. Kept until something
+     * asks again (a confirmed login, a read that answered 401, «Вийти»), so the
+     * sentence about a session that ended is read once and not refetched away.
+     */
+    const homeSession = useQuery({
+        queryKey: homeKeys.session(),
+        queryFn: homeApi.session,
+        enabled: status === 'needs_interaction' && !sessionId,
+        retry: false,
+        staleTime: Infinity,
+        refetchOnWindowFocus: false,
+    });
 
     const finishManagementLogin = async () => {
         // The 2FA poll has just set the cookie; ask the backend who it belongs
@@ -389,6 +410,17 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
         );
     }
 
+    if (!sessionId && homeSession.isPending) {
+        return <FullScreenLoader label="Перевіряємо сесію" />;
+    }
+    if (!sessionId && homeSession.data?.kind === 'home') {
+        return <HomeCabinet check={homeSession.data.check} />;
+    }
+    // A failure of the home question is not a failure of the login page: the
+    // door from the plant still works, so the form is drawn as before.
+    const homeNotice =
+        !sessionId && homeSession.data?.kind === 'none' ? homeSession.data.notice : null;
+
     // One screen for everybody who is not signed in — with a scanned code and
     // without one. The «Потрібен QR-код» dead end used to be reached before
     // anybody had typed anything, which is why a promoted manager standing at
@@ -413,6 +445,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                     isSubmitting={isSubmitting}
                     notice={qrRefusal}
                     leaveNotice={leaveNotice}
+                    homeNotice={homeNotice}
                 />
             )}
         </div>

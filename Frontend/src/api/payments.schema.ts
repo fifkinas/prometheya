@@ -85,7 +85,8 @@ export const PayDaySchema = z.object({
                 hours: z.number(),
                 amount: z.number(),
                 voided_at: z.string(),
-                voided_by_name: z.string().nullable(),
+                // Absent from home («СК-45»: `/home/pay` drops other people's names).
+                voided_by_name: z.string().nullable().default(null),
             }),
         )
         .optional(),

@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import type { ReactNode, SyntheticEvent } from 'react';
-import { ArrowLeft, KeyRound, QrCode, Send } from 'lucide-react';
+import { ArrowLeft, House, KeyRound, QrCode, Send } from 'lucide-react';
 
 import { authApi } from '@/api/authService';
 import type { IdentifyResult } from '@/api/authService';
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
+import { HomeLoginDoor } from '@/features/auth/HomeLoginDoor';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/features/profile/passwordRules';
 import { Button, Card, Input, useToast } from '@/components/ui';
 
@@ -27,7 +28,7 @@ import { Button, Card, Input, useToast } from '@/components/ui';
  * step is what both of them see.
  */
 
-type Step = 'CONTACT' | 'PASSWORD' | 'TELEGRAM' | 'PROMOTED' | 'TELEGRAM_BIND';
+type Step = 'CONTACT' | 'PASSWORD' | 'TELEGRAM' | 'PROMOTED' | 'TELEGRAM_BIND' | 'HOME';
 type ContactKind = 'phone' | 'email';
 
 interface UnifiedLoginProps {
@@ -51,6 +52,12 @@ interface UnifiedLoginProps {
      * refusal's colours.
      */
     leaveNotice?: string | null;
+    /**
+     * The server's sentence about a home session that just ended («СК-45»): on
+     * day 90 the A1 sentence, otherwise «Вхід з дому закінчився…». Said on the
+     * first screen and again on the door's form.
+     */
+    homeNotice?: string | null;
 }
 
 function formatPhoneNumber(value: string) {
@@ -71,6 +78,7 @@ export function UnifiedLogin({
     isSubmitting,
     notice = null,
     leaveNotice = null,
+    homeNotice = null,
 }: UnifiedLoginProps) {
     const toast = useToast();
     const [step, setStep] = useState<Step>('CONTACT');
@@ -198,6 +206,18 @@ export function UnifiedLogin({
         );
     }
 
+    if (step === 'HOME') {
+        return (
+            <Screen>
+                <HomeLoginDoor
+                    contact={contact.replace(/\s+/g, '')}
+                    onBack={() => setStep('TELEGRAM')}
+                    notice={homeNotice}
+                />
+            </Screen>
+        );
+    }
+
     if (step === 'TELEGRAM') {
         // The screen a worker and a stranger both land on, and it says the same
         // thing to both. It has no bot link since «СК-32»: a worker connects
@@ -223,6 +243,19 @@ export function UnifiedLogin({
                         Підійдіть до свого стола й наведіть камеру телефона на QR-код на його екрані
                         — ви увійдете в систему і сядете за цей стіл.
                     </p>
+                    {/* «СК-45», D6: only while the plant's switch is on. The
+                        flag is about the plant, not the person, so a stranger
+                        sees the same link a worker does. */}
+                    {answer?.home_login === true && (
+                        <Button
+                            variant="secondary"
+                            className="mb-3 w-full"
+                            onClick={() => setStep('HOME')}
+                        >
+                            <House size={16} aria-hidden="true" />
+                            Увійти з дому за паролем
+                        </Button>
+                    )}
                     <Button variant="ghost" className="w-full" onClick={backToContact}>
                         <ArrowLeft size={16} aria-hidden="true" />
                         Назад
@@ -258,6 +291,15 @@ export function UnifiedLogin({
                         className="mb-5 rounded-md border border-line bg-surface-raised p-3 text-sm font-semibold text-ink"
                     >
                         {leaveNotice}
+                    </p>
+                )}
+
+                {homeNotice && (
+                    <p
+                        role="status"
+                        className="mb-5 rounded-md border border-line bg-surface-raised p-3 text-sm font-semibold text-ink"
+                    >
+                        {homeNotice}
                     </p>
                 )}
 

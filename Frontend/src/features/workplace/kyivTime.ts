@@ -32,3 +32,14 @@ export function formatKyivMoment(iso: string, now: Date = new Date()): string {
     const [, month, date] = day.split('-');
     return month && date ? `${date}.${month}, ${time}` : time;
 }
+
+/**
+ * «16.02.2027» — the Kyiv calendar day of a moment, with the year: the day a
+ * home session ends («СК-45», A1) is up to ninety days off, so the year counts.
+ */
+export function formatKyivDate(iso: string): string {
+    const at = new Date(iso);
+    if (Number.isNaN(at.getTime())) return iso;
+    const [year, month, day] = DAY.format(at).split('-');
+    return year && month && day ? `${day}.${month}.${year}` : iso;
+}

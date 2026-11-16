@@ -25,6 +25,7 @@ import {
 } from '@/features/control-panel/sections/payments/payments.utils';
 import { money } from '@/lib/money';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
+import { useCabinetReads } from '@/MobileAuth/cabinetReads';
 
 /**
  * «Скільки я заробив, скільки мені винні, і як про це спитати».
@@ -45,6 +46,10 @@ import { formatFullDate, todayKyivISO } from '@/lib/date';
  * No socket. The dashboard channel refuses a subscription that is not
  * management, so the cabinet learns of an answer on its next focus — which for
  * a phone in a pocket is the moment its owner looks at it.
+ *
+ * From home («СК-45», D7) the same screen reads `/home/pay` and draws no ask at
+ * all: no buttons, no «Оскаржити день», no list of asks. Home is read-only by
+ * the owner's ★, and a button there would be a refusal waiting to happen.
  */
 
 interface WorkerPayTabProps {
@@ -113,14 +118,14 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
      */
     const [disputeNeedsDay, setDisputeNeedsDay] = useState(false);
 
-    const pay = useQuery({
-        queryKey: authKeys.myPay(month),
-        queryFn: () => authApi.getMyPay(month),
-    });
+    const reads = useCabinetReads();
+    const asks = !reads.home;
+    const pay = useQuery(reads.pay(month));
 
     const requests = useQuery({
         queryKey: authKeys.myRequests(),
         queryFn: () => authApi.getMyRequests(),
+        enabled: asks,
     });
 
     const ask = useMutation({
@@ -242,26 +247,28 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
             {/* THE TWO ASKS THAT NAME NO DAY. A third — «Оскаржити день» —
                 sits on the day it is about, because a dispute that does not
                 name its day gives the office nothing to check. */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Button
-                    variant="secondary"
-                    size="lg"
-                    isLoading={ask.isPending && ask.variables?.kind === 'payout'}
-                    onClick={() => ask.mutate({ kind: 'payout' })}
-                >
-                    <Banknote size={16} aria-hidden="true" />
-                    Попросити виплату
-                </Button>
-                <Button
-                    variant="secondary"
-                    size="lg"
-                    isLoading={ask.isPending && ask.variables?.kind === 'raise'}
-                    onClick={() => ask.mutate({ kind: 'raise' })}
-                >
-                    <TrendingUp size={16} aria-hidden="true" />
-                    Попросити підвищення
-                </Button>
-            </div>
+            {asks && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Button
+                        variant="secondary"
+                        size="lg"
+                        isLoading={ask.isPending && ask.variables?.kind === 'payout'}
+                        onClick={() => ask.mutate({ kind: 'payout' })}
+                    >
+                        <Banknote size={16} aria-hidden="true" />
+                        Попросити виплату
+                    </Button>
+                    <Button
+                        variant="secondary"
+                        size="lg"
+                        isLoading={ask.isPending && ask.variables?.kind === 'raise'}
+                        onClick={() => ask.mutate({ kind: 'raise' })}
+                    >
+                        <TrendingUp size={16} aria-hidden="true" />
+                        Попросити підвищення
+                    </Button>
+                </div>
+            )}
 
             {/* THE MONTH, DAY BY DAY */}
             <Card padding="none">
@@ -326,13 +333,15 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                                             </Badge>
                                         </div>
                                     )}
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => openDispute(entry.date)}
-                                    >
-                                        Оскаржити день
-                                    </Button>
+                                    {asks && (
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() => openDispute(entry.date)}
+                                        >
+                                            Оскаржити день
+                                        </Button>
+                                    )}
                                 </div>
                             </li>
                         ))}
@@ -341,101 +350,105 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
             </Card>
 
             {/* WHAT WAS ASKED, AND WHAT CAME OF IT */}
-            <Card padding="md">
-                <CardHeader
-                    title="Мої запити"
-                    subtitle="Відповідь контори приходить сюди, з іменем і датою"
-                    action={
-                        // The per-row «Оскаржити день» covers the days that ARE
-                        // in the list. The commonest complaint is about one that
-                        // is not — «мене взагалі не внесли» — and a day nobody
-                        // entered has no row to press. The backend takes a
-                        // dispute for any past date, so the affordance belongs
-                        // here, beside the asks, rather than nowhere.
-                        <Button variant="secondary" size="sm" onClick={openDisputeForAnyDay}>
-                            Оскаржити інший день
-                        </Button>
-                    }
-                />
-                {requests.isPending ? (
-                    // A fetch still in flight is not an empty list either, and
-                    // this one is in flight for longer than it looks: the two
-                    // queries on this tab are independent, «Оплата» renders as
-                    // soon as the pay half answers, and the asks have their own
-                    // rate limit — so a 429 on this one alone runs the default
-                    // three retries with their backoff. For those seconds a
-                    // person with two open asks was being told they had never
-                    // asked for anything.
-                    <div className="flex items-center gap-2 py-4 text-ink-muted">
-                        <Loader2 size={16} aria-hidden="true" className="animate-spin" />
-                        Завантажуємо ваші запити…
-                    </div>
-                ) : requests.isError ? (
-                    // Invariant 29: a fetch that failed is not an empty list.
-                    // The old branch drew «Ви ще нічого не просили» over a dead
-                    // request, telling somebody who had asked twice that they
-                    // had never asked at all.
-                    <div className="flex flex-col items-start gap-3">
-                        <p className="text-sm font-semibold text-danger">
-                            {requests.error.message}
-                        </p>
-                        <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => void requests.refetch()}
-                        >
-                            Спробувати ще раз
-                        </Button>
-                    </div>
-                ) : requests.data && requests.data.length > 0 ? (
-                    <ul className="flex flex-col gap-3">
-                        {requests.data.map((request) => (
-                            <li
-                                key={request.id}
-                                className="flex flex-col gap-1 border-b border-line pb-3 last:border-0 last:pb-0"
+            {asks && (
+                <Card padding="md">
+                    <CardHeader
+                        title="Мої запити"
+                        subtitle="Відповідь контори приходить сюди, з іменем і датою"
+                        action={
+                            // The per-row «Оскаржити день» covers the days that ARE
+                            // in the list. The commonest complaint is about one that
+                            // is not — «мене взагалі не внесли» — and a day nobody
+                            // entered has no row to press. The backend takes a
+                            // dispute for any past date, so the affordance belongs
+                            // here, beside the asks, rather than nowhere.
+                            <Button variant="secondary" size="sm" onClick={openDisputeForAnyDay}>
+                                Оскаржити інший день
+                            </Button>
+                        }
+                    />
+                    {requests.isPending ? (
+                        // A fetch still in flight is not an empty list either, and
+                        // this one is in flight for longer than it looks: the two
+                        // queries on this tab are independent, «Оплата» renders as
+                        // soon as the pay half answers, and the asks have their own
+                        // rate limit — so a 429 on this one alone runs the default
+                        // three retries with their backoff. For those seconds a
+                        // person with two open asks was being told they had never
+                        // asked for anything.
+                        <div className="flex items-center gap-2 py-4 text-ink-muted">
+                            <Loader2 size={16} aria-hidden="true" className="animate-spin" />
+                            Завантажуємо ваші запити…
+                        </div>
+                    ) : requests.isError ? (
+                        // Invariant 29: a fetch that failed is not an empty list.
+                        // The old branch drew «Ви ще нічого не просили» over a dead
+                        // request, telling somebody who had asked twice that they
+                        // had never asked at all.
+                        <div className="flex flex-col items-start gap-3">
+                            <p className="text-sm font-semibold text-danger">
+                                {requests.error.message}
+                            </p>
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => void requests.refetch()}
                             >
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="font-semibold text-ink">
-                                        {KIND_LABELS[request.kind]}
-                                        {request.work_date &&
-                                            ` — ${formatFullDate(request.work_date)}`}
-                                    </span>
-                                    <Badge tone={STATUS_LOOK[request.status].tone} size="sm">
-                                        {STATUS_LOOK[request.status].label}
-                                    </Badge>
-                                </div>
-                                <span className="text-xs text-ink-subtle tnum">
-                                    Надіслано {dateTime(request.created_at)}
-                                </span>
-                                {request.message && (
-                                    <p className="text-sm text-ink-muted">«{request.message}»</p>
-                                )}
-                                {request.status !== 'open' && (
-                                    <p className="text-sm text-ink-muted">
-                                        {request.resolution_comment && (
-                                            <span className="text-ink">
-                                                {request.resolution_comment}{' '}
-                                            </span>
-                                        )}
-                                        <span className="text-xs text-ink-subtle">
-                                            {request.resolved_by_name}
-                                            {request.resolved_at &&
-                                                `, ${dateTime(request.resolved_at)}`}
+                                Спробувати ще раз
+                            </Button>
+                        </div>
+                    ) : requests.data && requests.data.length > 0 ? (
+                        <ul className="flex flex-col gap-3">
+                            {requests.data.map((request) => (
+                                <li
+                                    key={request.id}
+                                    className="flex flex-col gap-1 border-b border-line pb-3 last:border-0 last:pb-0"
+                                >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="font-semibold text-ink">
+                                            {KIND_LABELS[request.kind]}
+                                            {request.work_date &&
+                                                ` — ${formatFullDate(request.work_date)}`}
                                         </span>
-                                    </p>
-                                )}
-                            </li>
-                        ))}
-                    </ul>
-                ) : (
-                    <p className="text-sm text-ink-muted">
-                        Ви ще нічого не просили. Кнопки вище надсилають запит у контору.
-                    </p>
-                )}
-            </Card>
+                                        <Badge tone={STATUS_LOOK[request.status].tone} size="sm">
+                                            {STATUS_LOOK[request.status].label}
+                                        </Badge>
+                                    </div>
+                                    <span className="text-xs text-ink-subtle tnum">
+                                        Надіслано {dateTime(request.created_at)}
+                                    </span>
+                                    {request.message && (
+                                        <p className="text-sm text-ink-muted">
+                                            «{request.message}»
+                                        </p>
+                                    )}
+                                    {request.status !== 'open' && (
+                                        <p className="text-sm text-ink-muted">
+                                            {request.resolution_comment && (
+                                                <span className="text-ink">
+                                                    {request.resolution_comment}{' '}
+                                                </span>
+                                            )}
+                                            <span className="text-xs text-ink-subtle">
+                                                {request.resolved_by_name}
+                                                {request.resolved_at &&
+                                                    `, ${dateTime(request.resolved_at)}`}
+                                            </span>
+                                        </p>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <p className="text-sm text-ink-muted">
+                            Ви ще нічого не просили. Кнопки вище надсилають запит у контору.
+                        </p>
+                    )}
+                </Card>
+            )}
 
             <Modal
-                isOpen={disputeDay !== null}
+                isOpen={asks && disputeDay !== null}
                 onClose={() => setDisputeDay(null)}
                 title="Оскарження дня"
                 description={disputeDay ? formatFullDate(disputeDay) : undefined}
