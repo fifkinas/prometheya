@@ -364,7 +364,7 @@ a touch monitor, or nothing but the worker's own phone. Two numbers answer it at
 
 ### The tablet's own shell («Т-14»)
 
-The owner, 16.11.2026: «Fully мы можем сами написать? это 50000 на 100 мест». Fully PLUS is
+The owner, 16.11.2026: «без фули мы не можем? Fully мы можем самим написать? потому что это 50000 на 100 мест». Fully PLUS is
 8,90 € a tablet, ≈ ₴49 600 for 110 (`docs/hardware-100.md`); the shell is ours instead (plan
 P-144, card В-120 «a»). Fully stays the fallback until the pilot has spoken: seven working
 days on one table beside a Fully tablet. Built as «Т-14a» on 16.11.2026 — **no tablet has run
@@ -384,8 +384,11 @@ it yet**; the bench «Т-14b» is the first.
   managed) and `ADMIN_POLICY_COMPLIANCE`, without which QR provisioning fails on Android 12+.
 - **The page.** One WebView on `<origin>/station`. The origin is a build field:
   `https://svarog.net.ua` in a release build, always, and in a debug build unless
-  `-PkioskOrigin=https://…` names another for a staging run. A navigation, a redirect or a
-  frame's load outside the origin is refused — not handed to a browser or an `intent:`.
+  `-PkioskOrigin=https://…` names another for a staging run. A link or a redirect of the main
+  frame outside the origin is refused (`shouldOverrideUrlLoading`) — not handed to a browser or
+  an `intent:`. WebView never offers an http(s) sub-frame navigation or a POST to that hook:
+  a foreign frame is stopped by the site's CSP (`default-src 'self'`), and a POST that leaves
+  the origin by the `onPageStarted` backstop, which stops the load and draws the card.
   Https only, system CAs only, no cleartext; cookies and storage persist (the kiosk cookie
   outlives an update of the app); media without a gesture; no camera, microphone or location
   permission in the manifest at all; `textZoom` 100; landscape; Safe Browsing and the
@@ -397,14 +400,18 @@ it yet**; the bench «Т-14b» is the first.
   раз о HH:MM:SS», retrying after 5 s, 15 s, then every 60 s; a tap on that line retries now.
   A renderer that dies is rebuilt. Five minutes without `alive` reload the page — armed only
   once the page has ever sent `alive`, so today's page, which does not know the shell, is
-  never reloaded by it. The app is HOME: a crash or a reboot comes back to it.
+  never reloaded by it. The same 30-second watchdog relocks a door past its window and a
+  tablet that is out of the lock task with no door open. The app is HOME: a crash or a
+  reboot comes back to it.
 - **The focus rule** (P-150 D1). The WebView takes the focus after every resume, every window
   focus and after the card closes, and a key that arrives while it is unfocused gives it the
   focus first.
 
 **The bridge.** The WebView injects `window.PrometheyaKiosk` into frames of the one origin
 only (`WebViewCompat.addWebMessageListener`, the allowed-origin rule set to the build's
-origin); the shell also drops a message from a sub-frame. The page posts a JSON string and
+origin); the shell also drops a message from a sub-frame, and one from any document whose
+path is not `/station` or below it — the same origin serves the password vault's web app and
+uploaded media, and neither may call `retire`. The page posts a JSON string and
 reads the answer from `PrometheyaKiosk.onmessage` (`event.data`, a JSON string):
 
     PrometheyaKiosk.postMessage(JSON.stringify({ id: 'b17', call: 'info', args: {} }))
@@ -418,7 +425,7 @@ one answer; error words: `malformed`, `unknown_call`, `bad_args`, `not_device_ow
 | Call | Args | Does / answers |
 |---|---|---|
 | `hello` | — | the `info` object, its scanner counters untouched |
-| `info` | — | `carrier: "prometheya"`, `app` («Прометея 1.0.0»), `version`, `version_code`, `debug`, `device_id` (32 hex, made once and kept by the app, so the tablet keeps its row on «Пристрої» across updates), `model`, `manufacturer`, `android`, `sdk`, `charge` (0–100), `cable`, `plugged` (`none`/`ac`/`usb`/`wireless`), `screen: {on, want, until, width, height}`, `device_owner`, `locked`, `unlocked_until`, `scanner: {present, name, lost_at, returned_at, losses, absent_ms}`, `usb_pulse` (`supported`/`unsupported`), `update`. **Each `info` takes the two counters** (`losses`, `absent_ms` — since the previous read) and starts them again; a beat that fails hands them to the next, as with the wedge bursts |
+| `info` | — | `carrier: "prometheya"`, `app` («Прометея 1.0.0»), `version`, `version_code`, `debug`, `device_id` (32 hex, made once and kept by the app, so the tablet keeps its row on «Пристрої» across updates), `model`, `manufacturer`, `android`, `sdk`, `charge` (0–100), `cable`, `plugged` (`none`/`ac`/`usb`/`wireless`), `screen: {on, want, until, width, height}`, `device_owner`, `locked`, `unlocked_until` (the open door's end, wall time, for display), `door` (`site`/`wifi`/null), `scanner: {present, name, lost_at, returned_at, losses, absent_ms}`, `usb_pulse` (`supported`/`unsupported`), `update`. **Each `info` takes the two counters** (`losses`, `absent_ms` — since the previous read) and starts them again; a beat that fails hands them to the next, as with the wedge bursts |
 | `reload` | — | answers, then loads `<origin>/station` |
 | `reboot` | — | answers, then reboots (Device Owner only, else `not_device_owner`) |
 | `setScreenPlan` | `{screen, shell?, pin?, usb?}` | keeps each part it can use (a missing or malformed part leaves the last one), flips the screen now, arms the next alarm; answers `{screen: {want, until}, accepted: {screen, pin, usb, shell}}` |
@@ -442,8 +449,12 @@ change of the scanner's presence. The parts of `setScreenPlan`:
 - `shell` — `{version_code, sha256, path?}`, `path` `/kiosk/<name>.apk` (default
   `/kiosk/prometheya-kiosk.apk`), only when the server's APK is newer.
 - `pin` — `{salt, hash, iterations}`, lowercase hex: `hashlib.pbkdf2_hmac('sha256',
-  pin.encode(), salt, iterations)` with a salt of ≥ 16 bytes, a 32-byte hash and 10 000 – 2 000 000
-  iterations. The PIN itself never leaves the server.
+  pin.encode(), salt, iterations)` with a salt of ≥ 16 bytes, a 32-byte hash and 600 000 –
+  2 000 000 iterations (≈ 1–2 s a try on the T618, to be measured at the bench). The PIN itself
+  never leaves the server, but its hash rides in a plan the page can read, so it must survive
+  an offline attack. **Required of the site (Brief 3S):** the service PIN is ≥ 12 digits, and
+  `pin` is sent on the tablet's own beat only — at 10 000 iterations a leaked 6-digit hash fell
+  in about a second on one GPU.
 - `usb` — `{ignore: ['vvvv:pppp', …]}`: a hub that shows up as a keyboard itself (P-150 D1).
 
 **The scanner** (P-150 D1). Android hides a wedge from `UsbManager`, so the shell watches the
@@ -469,13 +480,28 @@ key) can never replace a release one, nor the reverse.
 1. «Відкрити планшет на 10 хвилин» on the tablet's row → `unlock`: the lock task and the
    status bar open, and an exact alarm relocks after the minutes asked (≤ 10).
 2. With no server: seven taps on the version line of the «Немає зв'язку» card, then the
-   service PIN → the Wi-Fi settings for ten minutes, then the lock again. The PIN is checked
+   service PIN → the Wi-Fi panel for ten minutes (`Settings.Panel.ACTION_WIFI`; the Wi-Fi page
+   on Android 9), then the lock again. The tablet never leaves the lock task: Settings is added
+   to the lock-task packages for the window, the status bar stays off, and the relock puts
+   the list back to the shell alone. The panel still leads into the rest of Settings (Reset,
+   Accounts, Date & time, Accessibility) for those ten minutes; closing them needs four more
+   restrictions — an amendment of D2's list, left to «Т-14b» and Fable. The PIN is checked
    against the hash the last plan carried; five wrong tries close the door for five minutes,
    each next five double it (to ≈ 3½ days at most), the count survives a restart. No PIN ever
    set on the site — the door does not open.
 3. «Зняти кіоск» (asked twice on the site) → `retire {confirm: true}`: the shell clears its
    policies and gives up Device Owner, so a tablet can be retired — and the fleet rescued if
    the signing key is ever lost — without 110 factory resets.
+
+A window is timed on the boot clock (`elapsedRealtime`, `ELAPSED_REALTIME_WAKEUP`), never the
+wall clock, and remembers the boot it was opened in: setting the date back cannot stretch it,
+a reboot or an update of the shell ends it (`BootReceiver` closes it before anything else),
+and one that claims more than ten minutes ahead counts as closed. The logic is
+`core/UnlockWindow.kt`, tested on the JVM.
+
+A refused update — a download whose hash does not match, an archive that is not ours, an
+install Android refuses — waits before the same `(version_code, sha256)` is tried again: an
+hour, then two, four, to 32 hours at most (`core/UpdateBackoff.kt`). A new offer starts clean.
 
 **What is the owner's alone**, and nothing in the repository creates, reads or stores it: the
 release keystore (one `keytool` command, his password, two copies, one offline), the service
