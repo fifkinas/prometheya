@@ -420,6 +420,11 @@ CONSTRAINT_MESSAGES = {
     "uq_pay_rates_label": "Ставка з такою назвою вже є",
     "uq_pay_rate_amounts_from": "На цю дату сума для цієї ставки вже задана",
     "uq_worker_pay_rates_from": "На цю дату особиста ставка вже задана",
+    # «Ж-9»: «Оформлення» by date.
+    "ck_worker_employment_kinds_kind": (
+        "Оформлення буває лише «Офіційно», «Неофіційно» або «Стажер» — оберіть зі списку"
+    ),
+    "uq_worker_employment_kinds_from": "На цю дату оформлення вже записано",
     "fk_pay_rate_amounts_rate_id": "Ставку не знайдено — оновіть сторінку",
     "fk_payroll_settings_default_pay_rate_id": "Типова ставка має бути зі списку ставок",
     "fk_specializations_pay_rate_id": "Посада має стояти на ставці зі списку",
@@ -1102,6 +1107,12 @@ CONSTRAINT_MESSAGES = {
     ),
     "fk_worker_pay_rates_set_by_id": (
         "Вашу картку не знайдено — увійдіть ще раз і збережіть особисту ставку повторно"
+    ),
+    "fk_worker_employment_kinds_worker_id": (
+        "Картку людини, якій записується оформлення, не знайдено — оновіть сторінку і повторіть"
+    ),
+    "fk_worker_employment_kinds_set_by_id": (
+        "Вашу картку не знайдено — увійдіть ще раз і збережіть оформлення повторно"
     ),
     # Who stands at which table: a phone's own scan or a foreman's «Посадити».
     "fk_workplace_bindings_worker": (

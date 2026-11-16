@@ -3096,6 +3096,51 @@ Nothing to repair: both columns arrive with defaults that pass all three. `assig
 - **Down narrows, so it repairs first and counts each repair:** a `packed` pack back to `ready` (it was checked before it was packed), the `packed` scans deleted (calling them a verdict would invent a test), a packing table's kind cleared, an order shipped by `packed` read by `ready`, a route of packing alone given the four back — «[МІГРАЦІЯ] Пакування як етап прибрано: …» — then the CHECKs narrow and the column goes.
 - **The harness.** Stage [73/74]: at head plant a packed pack with its verdict and its packing scan, a packing table, an order shipped by `packed` and a route of packing alone; the CHECKs still refuse a stranger and a route with no tick; down (all five repairs counted, the verdict kept, the column gone, `packed` refused again), up again (the tick back, unticked), the planted rows removed.
 
+## «Оформлення» by date (`worker_employment_kinds`, `f1c7a3e9b258`)
+
+«Ж-9», 16.11.2026, P-138 D2/D3. One migration after `e3c9a5d1f742`. The card's
+`employment_kind` says what a person is filed as today; a list by kind for a
+past day needs what they were filed as THEN, so the kind gets a dated table in
+the shape of `worker_pay_rates`: `worker_id` (CASCADE), `kind` (NULL =
+«не вказано», else the three of `ck_worker_employment_kinds_kind`),
+`valid_from`, `set_at`, `set_by_id` (SET NULL) and `set_by_name`;
+`uq_worker_employment_kinds_from` keeps one row per person and date. The four
+constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
+
+- **The rule** (`services/employment_history.resolve`): the greatest
+  `valid_from` not after the day; a day before every row takes the earliest
+  row; no row is «не вказано». `1970-01-01` (`SINCE_BEFORE_RECORDS`) stands for
+  «before any record» and is never shown.
+- **One writer, one reader.** `employment_history.record` (an `ON CONFLICT`
+  upsert on the natural key, invariant 8; the caller commits) and
+  `kinds_on` / `history`; nothing else names the table
+  (`tests/test_employment_history.py`). `admin_people` writes at registration
+  (dated by `starts_on` or today) and at the card's save, in the same
+  transaction as the column. Rows are never edited by hand and never deleted:
+  a correction of «Діє з» adds a row.
+- **«Діє з» on the card** (`employment_kind_since` on the profile PUT): today
+  by default (a future hire: their first day); never later than that (««Діє з»
+  не може бути пізніше за сьогодні»); not before the previous change («Раніше,
+  dd.mm.yyyy, оформлення вже змінювали — дата має бути пізнішою»). A date sent
+  alone for an unchanged kind moves its start EARLIER only — a later start
+  would leave the older row saying the kind held all along — and is journaled
+  «оформлення 'K': діє з … (було з …)».
+- **Repair, then constrain.** Up reads `worker_journal` per person in order:
+  each «оформлення: 'X' на 'Y' [з dd.mm.yyyy]» line becomes a row (a same-day
+  pair keeps the later), the first change's «from» opens the history (dated by
+  the registration line when it names the same kind, else 1970), a correction
+  line becomes a row, an unknown label is skipped and counted, a line whose
+  person is gone is counted; a card whose newest row disagrees with it gets a
+  closing row, counted. Only then the CHECK. «[МІГРАЦІЯ] Оформлення за датами:
+  рядків заповнено N (людей M); … пропущено U; закривальних рядків … C; …
+  без працівника пропущено G». Down drops the table and counts the rows.
+- **The harness.** Stage [74/75] of `scripts/check_migration_repairs.py`:
+  down to `e3c9a5d1f742`, plant D2's six shapes (a chain of changes, a same-day
+  pair, a card that contradicts its journal, an undated kind, the unknown
+  label «Офіціально», a line with no worker), up (the counts, the expected
+  rows, the CHECK and the unique key bite), down (counted, the journal kept),
+  up again (the same), the planted rows removed.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.
