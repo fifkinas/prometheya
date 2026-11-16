@@ -347,6 +347,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 Copied to a table's PC alone; standard library only; never imported by the server.
 
 - `Backend/station_agent/agent.py` — the table PC's side: reports the PC and every USB device and display on it, prints the jobs by serial, runs the two acts the site may ask — `Inventory`, `Station.poll_once`, `Station.command`, `Device.write`
+- `kiosk-android/` — «Т-14»: the table tablet's own Android kiosk shell (Kotlin, built only by `.github/workflows/kiosk-android.yml`): `app/` the activity, the Device Owner policies, the bridge, the screen alarms, the updater, the three doors (`KioskActivity`, `Policies`, `Doors`, `Bridge`, `ScreenController`, `Updater`); `core/` the pure logic with JVM tests — the plan clock, the codec, the PIN door, the scanner watch (`ScreenClock.target`, `Messages.decode`, `PinDoor.attempt`, `ScannerWatch`); `docs/stations.md` «The tablet's own shell»
 
 ## The CI gates (`scripts/ci/`)
 

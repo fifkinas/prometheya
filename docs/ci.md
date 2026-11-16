@@ -43,6 +43,16 @@ An `if: always()` step then removes the run's containers by name and its network
 
 **Adding a gate:** a script in `scripts/ci/` (`set -euo pipefail`, run from the repo root, one `==> step` line per step) and one `include:` entry in `pr.yml`'s matrix with its image; a gate that needs a service starts it in the host step, on the run's network, without `-p`.
 
+## The tablet shell's job («Т-14a», 16.11.2026)
+
+`.github/workflows/kiosk-android.yml` («📱 Tablet shell») builds `kiosk-android/`, the tablet's own kiosk shell (`docs/stations.md`, «The tablet's own shell»). It is the one job of this repository that runs on a **GitHub-hosted runner** (`ubuntu-latest`), never the plant's: it needs a JDK and the Android SDK, which the hosted image carries and the plant runner's docker-only gates must never install. Its first run (16.11.2026, on `t14a-shell`) started on a hosted runner, so the billing stop of 16.10.2026 no longer blocks one; if hosted jobs stop starting again, this job waits in the queue and nothing else is affected.
+
+- **Trigger.** A push to `dev` or to a `t14a-*` task branch that touches `kiosk-android/**` or the workflow file itself; `workflow_dispatch`. No `pull_request`, as everywhere here. `permissions: contents: read`; a newer push cancels the older run (`kiosk-android-<ref>`).
+- **Steps.** `actions/checkout` (`persist-credentials: false`), `actions/setup-java` (Temurin 17), `actions/upload-artifact` — each pinned to a full commit sha with its tag in a comment, the way certbot's image is pinned by digest. **Gradle is not committed** (no wrapper jar — no binary in the tree): the job downloads one pinned version (`GRADLE_VERSION`, today 8.10.2), refuses it unless its sha256 matches `GRADLE_SHA256` (the value services.gradle.org publishes beside the zip), and calls `gradle` directly. A local build uses the same version. Then the Android platform 34 and build-tools 34.0.0 through the image's `sdkmanager`, `gradle :core:test` (the JVM tests; a `::notice` and the step summary give the count), `gradle :app:assembleDebug`.
+- **The artifact.** `prometheya-kiosk-debug` — `app-debug.apk`, signed with the committed debug key (`kiosk-android/app/debug.keystore`, not a secret), kept 30 days. A failed run keeps the test report for 7.
+- **No secret is read.** The release keystore is the owner's and is not part of any CI run; a release APK is built and signed by hand on his machine (P-144 D11).
+- **Raising Gradle or AGP.** AGP 8.7 needs Gradle 8.9 or newer and JDK 17. Change `GRADLE_VERSION` and `GRADLE_SHA256` together (the sha from `https://services.gradle.org/distributions/gradle-<v>-bin.zip.sha256`), and the plugin versions in `kiosk-android/build.gradle.kts`.
+
 ## The site's version («Ю», 17.10.2026)
 
 Every deploy is a release number `1.MM.NN`, two digits each, as the owner writes it (`1.02.07`, `1.02.52`, `1.03.01`). `NN` counts deploys by itself; `MM` is the line, raised **by hand** when a letter batch is closed and the owner says so; `1` stays until the redesign.
