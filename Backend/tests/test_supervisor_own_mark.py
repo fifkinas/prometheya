@@ -25,7 +25,7 @@ from core.errors import AttendanceLockedError, ShiftStateError
 from core.schemas import AttendanceItem, AttendanceUpdate, SyncShiftRequest
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import AdminActionLog, Attendance, Shift
-from services import director_service, self_attendance
+from services import director_service, own_shift, self_attendance
 from services.admin_reports import _gather_consolidated_attendance
 from services.export_job import _consolidate_shift_attendance
 from services.foreman_service import (
@@ -754,3 +754,128 @@ async def test_d9_the_days_export_pays_nobody_nine_hours_from_the_supervisors_bo
     evening, _ = await _consolidate_shift_attendance(db, [shift.id], today_kyiv())
     assert not set(prefill_ids) & set(evening)
     assert tapped[0] in evening
+
+
+async def _prune_lines(db, shift: Shift) -> int:
+    return len(
+        (
+            await db.execute(
+                select(AdminActionLog.id).where(
+                    AdminActionLog.description.like(f"Здача зміни #{shift.id} %")
+                )
+            )
+        ).all()
+    )
+
+
+@pytest.mark.parametrize("after", ["closed", "exported"])
+async def test_d9_a_replay_after_the_hand_in_adds_no_row_and_no_second_journal_line(
+    db, make_worker, make_shift, after
+):
+    """The review's probe: the shift closes with 2 rows, then (17:40) may be
+    exported, and the tablet's queue replays the same 110-line payload after a
+    lost response. A line with no server row on a closed or exported shift is a
+    prefill; nothing is inserted, nothing deleted, nothing journalled again."""
+    programmer = await make_worker("programmer", can_mark_self=True)
+    shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, programmer)
+    book = _whole_book(prefill_ids, tapped)
+    await process_offline_sync(_payload(programmer, book), db, BackgroundTasks(), programmer)
+    before = {wid: row.id for wid, row in (await _others_in(db, shift, programmer)).items()}
+    if after == "exported":
+        shift.status = "exported"
+        await db.flush()
+
+    await process_offline_sync(_payload(programmer, book), db, BackgroundTasks(), programmer)
+
+    rows = await _others_in(db, shift, programmer)
+    assert {wid: row.id for wid, row in rows.items()} == before, "same rows, none re-inserted"
+    assert sorted(rows) == sorted(tapped)
+    assert await _prune_lines(db, shift) == 1
+    days = await load_worked_days(db, today_kyiv(), today_kyiv(), worker_ids=prefill_ids)
+    assert days == []
+
+
+async def test_d9_a_tap_whose_put_failed_is_a_decision_in_a_draft(db, make_worker, make_shift):
+    """The review's probe: a manager gets no prefill row, a tap marks him
+    «Присутній 9 год», and a failed PUT is silent on the tablet. In a draft a
+    line with no server row can only be such a tap — it is kept."""
+    director = await make_worker("super_admin", can_mark_self=True)
+    shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, director)
+    lead = await make_worker("shift_lead")
+    book = [*_whole_book(prefill_ids, tapped), _item(lead.id, 9)]
+
+    await process_offline_sync(_payload(director, book), db, BackgroundTasks(), director)
+
+    rows = await _others_in(db, shift, director)
+    assert sorted(rows) == sorted([*tapped, lead.id])
+    assert rows[lead.id].hours == 9 and rows[lead.id].edited_by_id == director.id
+
+
+async def test_the_hand_in_keeps_the_management_stamp_without_autoflush(
+    db, make_worker, make_shift
+):
+    """Production runs `autoflush=False`: the reads that refresh the holder's
+    management row must flush first, or the `last_activity_at` stamp the hand-in
+    put on the management shift is overwritten by the stored value."""
+    director, welder, _draft, own = await _held_in_management(db, make_worker, make_shift)
+    management = (await db.execute(select(Shift).where(Shift.id == own.shift_id))).scalar_one()
+    stale = now_kyiv() - timedelta(days=2)
+    management.last_activity_at = stale
+    await db.flush()
+
+    db.sync_session.autoflush = False
+    try:
+        await process_offline_sync(
+            _payload(director, [_item(director.id, 6), _item(welder.id, 8)]),
+            db,
+            BackgroundTasks(),
+            director,
+        )
+    finally:
+        db.sync_session.autoflush = True
+
+    await db.refresh(management)
+    assert management.last_activity_at is not None and management.last_activity_at > stale
+
+
+async def test_a_recall_racing_a_card_mark_keeps_one_row_and_answers(
+    db, make_worker, make_shift, monkeypatch
+):
+    """Invariant 8: the card mark lands in the management shift while the
+    recall runs. The recall copies with ON CONFLICT DO NOTHING and deletes the
+    draft's copy — no unique-key error, the card's row stands."""
+    lead = await make_worker("shift_lead", can_mark_self=True)
+    closed = await make_shift(lead, status="closed")
+    db.add(
+        Attendance(
+            shift_id=closed.id, worker_id=lead.id, is_present=True, hours=9, edited_by_id=lead.id
+        )
+    )
+    await db.flush()
+    real = own_shift.management_shift
+
+    async def racing(session, work_date):
+        target = await real(session, work_date)
+        session.add(
+            Attendance(
+                shift_id=target.id,
+                worker_id=lead.id,
+                is_present=True,
+                hours=6,
+                edited_by_id=lead.id,
+            )
+        )
+        await session.flush()
+        return target
+
+    async def read_before_the_mark(session, person_id, work_date):
+        # Any read of the management row made before the card's mark landed.
+        return None
+
+    monkeypatch.setattr(own_shift, "management_shift", racing)
+    monkeypatch.setattr(own_shift, "management_row", read_before_the_mark)
+
+    await reopen_shift(db, closed.id, lead, BackgroundTasks())
+
+    rows = await _rows_of(db, lead.id)
+    assert [(row.hours, shift.is_management) for row, shift in rows] == [(6, True)]
