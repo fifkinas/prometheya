@@ -795,6 +795,14 @@ export const ShiftScheduleSchema = z.object({
 });
 export type ShiftSchedule = z.infer<typeof ShiftScheduleSchema>;
 
+/** «Вхід з дому для працівників» on «Система» («СК-45»): the plant's switch and who moved it. */
+export const HomeLoginSwitchSchema = z.object({
+    enabled: z.boolean(),
+    updated_at: z.string().nullable(),
+    updated_by: z.string().nullable(),
+});
+export type HomeLoginSwitch = z.infer<typeof HomeLoginSwitchSchema>;
+
 export const KioskPasswordStatusSchema = z.object({
     configured: z.boolean(),
     updated_at: z.string().nullable(),
@@ -1325,6 +1333,18 @@ export const staffApi = {
             { shift_start: shiftStart, seat_notice_minutes: minutes },
         );
         return validate(ShiftScheduleSchema, res.data, 'admin/shift-schedule');
+    },
+
+    getHomeLoginSwitch: async (): Promise<HomeLoginSwitch> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/admin/home-login');
+        return validate(HomeLoginSwitchSchema, res.data, 'admin/home-login');
+    },
+
+    setHomeLoginSwitch: async (enabled: boolean): Promise<HomeLoginSwitch> => {
+        const res = await api.put<{ status: string; data: unknown }>('/api/v1/admin/home-login', {
+            enabled,
+        });
+        return validate(HomeLoginSwitchSchema, res.data, 'admin/home-login');
     },
 
     getKioskPassword: async (): Promise<KioskPasswordStatus> => {

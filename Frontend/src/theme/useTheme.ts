@@ -47,9 +47,15 @@ export function applyTheme(choice: ThemeChoice, animate = false) {
     const resolved = resolveTheme(choice);
     const root = document.documentElement;
 
-    if (animate) {
-        // The smooth transition is enabled only for the duration of the change itself;
-        // otherwise the class would sit there permanently and slow every other animation.
+    // The cross-fade is enabled only for the duration of the change itself;
+    // otherwise the class would sit there permanently and slow every other
+    // animation. Never under reduced motion («Р-27i» i-2): a transition
+    // collapsed to 0.01 ms still paints one frame of the old colours, and the
+    // new theme should simply stand in the next frame.
+    const reduceMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (animate && !reduceMotion) {
         root.classList.add('theme-transition');
         window.setTimeout(() => root.classList.remove('theme-transition'), 250);
     }

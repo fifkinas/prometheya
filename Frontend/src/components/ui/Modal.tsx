@@ -1,7 +1,11 @@
-import React, { useCallback, useEffect, useId, useRef } from 'react';
+import React, { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
+
 import { dialogStack } from './dialogStack';
+import { LAYER_EXIT_MS } from './layerMotion';
 
 export interface ModalProps {
     isOpen: boolean;
@@ -49,6 +53,12 @@ export interface ModalProps {
      */
     chrome?: boolean;
     className?: string;
+    /**
+     * Called once the dialog has left the screen after `isOpen` went false:
+     * when its exit ends, or at once under reduced motion. For a parent that
+     * keeps the dialog mounted only to let it leave (the person drawer).
+     */
+    onExited?: () => void;
 }
 
 const sizes = {
@@ -59,6 +69,21 @@ const sizes = {
 };
 
 // The open dialogs live in `dialogStack.ts` — the rule for their order is there.
+
+/**
+ * What a closing dialog shows: the content of its last open render, held.
+ *
+ * A caller often closes by clearing what the dialog shows — `isOpen={rack !==
+ * null}` with `rack` read inside — so re-rendering the content while it leaves
+ * would draw an empty or broken card for 140 ms, or throw. While `held` is
+ * true the comparator answers «unchanged» and React keeps the previous output.
+ */
+const HeldContent = memo(
+    function HeldContent({ children }: { children: React.ReactNode; held: boolean }) {
+        return <>{children}</>;
+    },
+    (_previous, next) => next.held,
+);
 
 /** Elements reachable with the Tab key. */
 const FOCUSABLE =
@@ -93,7 +118,40 @@ export const Modal: React.FC<ModalProps> = ({
     chrome = true,
     ariaLabel,
     className = '',
+    onExited,
 }) => {
+    const reduceMotion = usePrefersReducedMotion();
+    const exitMs = placement === 'side' ? LAYER_EXIT_MS.drawer : LAYER_EXIT_MS.dialog;
+
+    // «Р-27i» i-2: the closing state. When `isOpen` turns false the dialog
+    // stays drawn for its exit (140 ms, the drawer 200) — `inert`, hidden from
+    // the accessibility tree and out of `dialogStack`, because the effect below
+    // is keyed on `isOpen` and its cleanup has already handed back the keyboard,
+    // the scroll, the page and the focus. Closing is closed; only the picture
+    // lingers. Under reduced motion there is no closing state at all.
+    const [closing, setClosing] = useState(false);
+    const [wasOpen, setWasOpen] = useState(isOpen);
+    if (wasOpen !== isOpen) {
+        setWasOpen(isOpen);
+        setClosing(!isOpen && !reduceMotion);
+    }
+    useEffect(() => {
+        if (!closing) return;
+        const timer = window.setTimeout(() => setClosing(false), exitMs);
+        return () => window.clearTimeout(timer);
+    }, [closing, exitMs]);
+
+    const shown = isOpen || closing;
+    const onExitedRef = useRef(onExited);
+    useEffect(() => {
+        onExitedRef.current = onExited;
+    }, [onExited]);
+    const wasShown = useRef(shown);
+    useEffect(() => {
+        if (wasShown.current && !shown) onExitedRef.current?.();
+        wasShown.current = shown;
+    }, [shown]);
+
     const panelRef = useRef<HTMLDivElement>(null);
     const previouslyFocused = useRef<HTMLElement | null>(null);
     /** This instance's entry in `dialogStack`; set while the dialog is open. */
@@ -207,7 +265,27 @@ export const Modal: React.FC<ModalProps> = ({
         };
     }, [isOpen]);
 
-    if (!isOpen) return null;
+    if (!shown) return null;
+
+    // The entry plays once, on the mount of an open dialog — a re-render keeps
+    // the same class and replays nothing. No class at all under reduced motion:
+    // neither the from-state nor the closing frames are ever painted there.
+    const backdropMotion = reduceMotion
+        ? ''
+        : closing
+          ? placement === 'side'
+              ? 'backdrop-out-drawer'
+              : 'backdrop-out'
+          : 'backdrop-in';
+    const panelMotion = reduceMotion
+        ? ''
+        : placement === 'side'
+          ? closing
+              ? 'drawer-out'
+              : 'animate-drawer-in'
+          : closing
+            ? 'dialog-out'
+            : 'dialog-in';
 
     return createPortal(
         // The backdrop is deliberately left non-interactive for the keyboard:
@@ -216,6 +294,10 @@ export const Modal: React.FC<ModalProps> = ({
         // that nothing could announce.
         // eslint-disable-next-line jsx-a11y/no-static-element-interactions
         <div
+            // A closing dialog is closed for everything but the eye.
+            inert={closing || undefined}
+            aria-hidden={closing || undefined}
+            data-closing={closing || undefined}
             // The backdrop is described here rather than by a .modal-overlay class in
             // index.css. That class was declared twice -- cleanly in index.css and
             // again in DirectorDashboard.scss with eleven !important declarations --
@@ -239,6 +321,8 @@ export const Modal: React.FC<ModalProps> = ({
                     ? 'fixed inset-x-0 top-0 bottom-[calc(var(--panel-dock-h)+env(safe-area-inset-bottom))]'
                     : 'fixed inset-0',
                 'z-[999999] flex justify-center bg-[var(--p-overlay)]',
+                backdropMotion,
+                closing ? 'pointer-events-none' : '',
                 placement === 'bottom'
                     ? 'items-end p-4 pb-8'
                     : placement === 'dock'
@@ -248,12 +332,14 @@ export const Modal: React.FC<ModalProps> = ({
                         : placement === 'side'
                           ? 'items-stretch justify-end'
                           : 'items-center p-3 sm:p-5',
-            ].join(' ')}
+            ]
+                .filter(Boolean)
+                .join(' ')}
             onMouseDown={(e) => {
                 // mousedown specifically, and on the backdrop specifically: otherwise the dialog
                 // would close when the user started selecting text inside it and released the
                 // button outside the panel.
-                if (dismissible && e.target === e.currentTarget) onClose();
+                if (dismissible && !closing && e.target === e.currentTarget) onClose();
             }}
         >
             <div
@@ -265,7 +351,7 @@ export const Modal: React.FC<ModalProps> = ({
                 aria-describedby={description ? descId : undefined}
                 tabIndex={-1}
                 className={[
-                    placement === 'side' ? 'animate-drawer-in' : 'animate-fade-in-up',
+                    panelMotion,
                     'w-full outline-none',
                     placement === 'fullscreen'
                         ? 'h-dvh overflow-y-auto'
@@ -283,55 +369,57 @@ export const Modal: React.FC<ModalProps> = ({
                     .filter(Boolean)
                     .join(' ')}
             >
-                {!chrome ? (
-                    children
-                ) : (
-                    <>
-                        {(title || dismissible) && (
-                            <div className="flex items-start justify-between gap-4 border-b border-line px-4 py-5 sm:px-6">
-                                <div className="min-w-0">
-                                    {title && (
-                                        <h2
-                                            id={titleId}
-                                            className="text-lg font-semibold tracking-tight text-ink"
+                <HeldContent held={closing}>
+                    {!chrome ? (
+                        children
+                    ) : (
+                        <>
+                            {(title || dismissible) && (
+                                <div className="flex items-start justify-between gap-4 border-b border-line px-4 py-5 sm:px-6">
+                                    <div className="min-w-0">
+                                        {title && (
+                                            <h2
+                                                id={titleId}
+                                                className="text-lg font-semibold tracking-tight text-ink"
+                                            >
+                                                {title}
+                                            </h2>
+                                        )}
+                                        {description && (
+                                            <p id={descId} className="mt-1 text-sm text-ink-muted">
+                                                {description}
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    {dismissible && (
+                                        <button
+                                            type="button"
+                                            onClick={onClose}
+                                            aria-label={closeLabel}
+                                            // 44px, the touch minimum Button's
+                                            // `icon` size already uses. This one
+                                            // was 36 — and it is the close button
+                                            // of every modal in the app, tapped on
+                                            // a wall tablet with gloves on.
+                                            className="-mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
                                         >
-                                            {title}
-                                        </h2>
-                                    )}
-                                    {description && (
-                                        <p id={descId} className="mt-1 text-sm text-ink-muted">
-                                            {description}
-                                        </p>
+                                            <X size={18} aria-hidden="true" />
+                                        </button>
                                     )}
                                 </div>
+                            )}
 
-                                {dismissible && (
-                                    <button
-                                        type="button"
-                                        onClick={onClose}
-                                        aria-label={closeLabel}
-                                        // 44px, the touch minimum Button's
-                                        // `icon` size already uses. This one
-                                        // was 36 — and it is the close button
-                                        // of every modal in the app, tapped on
-                                        // a wall tablet with gloves on.
-                                        className="-mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
-                                    >
-                                        <X size={18} aria-hidden="true" />
-                                    </button>
-                                )}
-                            </div>
-                        )}
+                            <div className="px-4 py-5 text-ink sm:px-6">{children}</div>
 
-                        <div className="px-4 py-5 text-ink sm:px-6">{children}</div>
-
-                        {footer && (
-                            <div className="flex flex-wrap justify-end gap-3 border-t border-line px-4 py-4 sm:px-6">
-                                {footer}
-                            </div>
-                        )}
-                    </>
-                )}
+                            {footer && (
+                                <div className="flex flex-wrap justify-end gap-3 border-t border-line px-4 py-4 sm:px-6">
+                                    {footer}
+                                </div>
+                            )}
+                        </>
+                    )}
+                </HeldContent>
             </div>
         </div>,
         document.body,

@@ -1,7 +1,7 @@
 """«Оформлення» by date: `worker_employment_kinds` («Ж-9»)
 
 Revision ID: f1c7a3e9b258
-Revises: e3c9a5d1f742
+Revises: a4d8f2c6e913
 Create Date: 2026-11-16
 
 The owner, 16.11.2026: the attendance of a past day split by «Оформлення» —
@@ -53,7 +53,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "f1c7a3e9b258"
-down_revision: str | None = "e3c9a5d1f742"
+down_revision: str | None = "a4d8f2c6e913"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

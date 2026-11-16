@@ -27,6 +27,7 @@ from api.routers import (
     foreman,
     foreman_warehouse,
     hik,
+    home,
     instructions,
     orders,
     people,
@@ -650,6 +651,17 @@ CONSTRAINT_MESSAGES = {
     "ck_workers_station_pin_pair": (
         "Пароль для входу за столом збережено неповно. Задайте пароль заново у картці працівника."
     ),
+    # «СК-45», the door from home: the password, its date and its chat together;
+    # the session rows; the plant's one switch.
+    "ck_workers_home_password_whole": (
+        "Пароль для входу з дому збережено неповно. Задайте його ще раз у «Мій профіль» → "
+        "«Вхід з дому»."
+    ),
+    "ck_home_sessions_expires_after_birth": "Вхід з дому не може закінчитися раніше, ніж почався",
+    "ck_home_sessions_revoked_reason": "Завершений вхід з дому має назвати причину",
+    "uq_home_sessions_jti": "Такий вхід з дому вже записано — увійдіть ще раз",
+    "fk_home_sessions_worker_id": "Працівника вже видалено — вхід з дому не записано",
+    "ck_auth_settings_singleton": "Налаштування входу зберігаються одним записом",
     # Batch «М»: the printer that stands at a table instead of in the server
     # room, the PC that owns it, and the record of every print run. Two of
     # these are read by an installer standing at a station rather than by a
@@ -1302,6 +1314,8 @@ app.include_router(accesses.router)
 app.include_router(battery_colors.router)
 # «Р-27» pass 3: the person card — the drawer, the page and the phone's «Профіль».
 app.include_router(people.router)
+# «СК-45»: the door from home and its read-only cabinet, under /api/v1/home.
+app.include_router(home.router)
 
 
 @app.get("/")

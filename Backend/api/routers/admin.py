@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.home_session import read_auth_settings
 from core.permissions import Permission
 from core.post_groups import PICKER_HEADINGS, POST_GROUP_LABELS, picker_heading
 from core.ratelimit import RateLimit, client_ip
@@ -51,6 +52,7 @@ from services import (
     admin_service,
     device_admin,
     hik_sync,
+    home_login,
     kiosk_service,
     label_layout_admin,
     pay_rates,
@@ -1721,6 +1723,33 @@ async def put_shift_schedule(
             db, payload.shift_start, payload.seat_notice_minutes, current_user
         ),
     }
+
+
+class HomeLoginSwitchBody(BaseModel):
+    enabled: bool
+
+
+@router.get("/home-login")
+async def get_home_login_switch(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """«Вхід з дому для працівників» on «Система» («СК-45», D4): on or off, and who moved it."""
+    return {"status": "success", "data": home_login.switch_view(await read_auth_settings(db))}
+
+
+@router.put(
+    "/home-login",
+    dependencies=[Depends(RateLimit("home_login_switch", limit=30, window=600))],
+)
+async def put_home_login_switch(
+    payload: HomeLoginSwitchBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Turn the door from home on or off for the whole plant; journalled under «Доступ»."""
+    data = await home_login.set_switch(db, payload.enabled, current_user)
+    return {"status": "success", "data": data}
 
 
 class KioskPasswordChange(BaseModel):

@@ -59,6 +59,8 @@ if len(SECRET_KEY) < 32:
 logger = logging.getLogger("prometheya.security")
 
 ALGORITHM = "HS256"
+# The `typ` claim of a home cookie (core/home_session.py), refused by both verifiers here.
+HOME_TOKEN_TYPE = "home"  # noqa: S105 — a claim value, not a secret
 
 # Worker session lifetime. It was 30 days for everyone -- far too long for an
 # account that grants access to payroll data; a worker re-scans the QR anyway.
@@ -487,7 +489,9 @@ def verify_token(token: str) -> TokenClaims:
         raise HTTPException(status_code=401, detail="Недійсний токен")
 
     sub = payload.get("sub")
-    if not sub or not isinstance(sub, str):
+    # A home cookie is signed with another key and never decodes here; the
+    # `typ` test is the belt to that, should the keys ever be confused («СК-45»).
+    if not sub or not isinstance(sub, str) or payload.get("typ") == HOME_TOKEN_TYPE:
         raise HTTPException(status_code=401, detail="Недійсний токен")
     return TokenClaims(sub, int(payload.get("ver", 0) or 0), _session_claim(payload))
 
@@ -519,7 +523,7 @@ def verify_token_safe(token: str | None) -> TokenClaims | None:
     except jwt.PyJWTError:
         return None
     sub = payload.get("sub")
-    if not sub or not isinstance(sub, str):
+    if not sub or not isinstance(sub, str) or payload.get("typ") == HOME_TOKEN_TYPE:
         return None
     return TokenClaims(sub, int(payload.get("ver", 0) or 0), _session_claim(payload))
 

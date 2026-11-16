@@ -105,9 +105,17 @@ export interface TabPart {
     screens: readonly (string | ScreenUse)[];
 }
 
+/**
+ * The shape the content area holds while a tab's screen is on its way
+ * («Р-27i», m2): rows, a few cards over a block, or a form's fields.
+ */
+export type SkeletonShape = 'table' | 'cards' | 'form';
+
 export interface PanelTab {
     /** Stable English key: the address is `/panel/<section>/<key>`. */
     key: string;
+    /** What the screen looks like while it loads, so the page keeps its height. */
+    skeleton: SkeletonShape;
     label: string;
     icon: LucideIcon;
     parts: readonly TabPart[];
@@ -218,8 +226,20 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         label: 'Огляд',
         icon: LayoutDashboard,
         tabs: [
-            { key: 'today', label: 'Сьогодні', icon: Sun, parts: one('main', 'overview.today') },
-            { key: 'hall', label: 'Зал', icon: MapIcon, parts: one('main', 'overview.hall') },
+            {
+                key: 'today',
+                skeleton: 'cards',
+                label: 'Сьогодні',
+                icon: Sun,
+                parts: one('main', 'overview.today'),
+            },
+            {
+                key: 'hall',
+                skeleton: 'cards',
+                label: 'Зал',
+                icon: MapIcon,
+                parts: one('main', 'overview.hall'),
+            },
         ],
     },
     {
@@ -233,12 +253,14 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         tabs: [
             {
                 key: 'hours',
+                skeleton: 'table',
                 label: 'Люди і години',
                 icon: Timer,
                 parts: one('shift', 'shift.hours'),
             },
             {
                 key: 'output',
+                skeleton: 'table',
                 label: 'Виробіток',
                 icon: Hammer,
                 parts: one('shift', 'shift.output'),
@@ -246,6 +268,7 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
             // 3d-2: the defect form out of «Виробіток»'s history modal.
             {
                 key: 'defects',
+                skeleton: 'form',
                 label: 'Брак',
                 icon: ShieldAlert,
                 parts: one('shift', 'shift.defects'),
@@ -255,7 +278,13 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
             // closed → exported, for whoever closes the day: the rule of
             // «Огляд › Вивантаження й табель» they came from. The counters and
             // the roster are «Люди › Явка»'s (`people.roster`).
-            { key: 'day', label: 'День', icon: CalendarCheck, parts: one('main', 'shift.day') },
+            {
+                key: 'day',
+                skeleton: 'cards',
+                label: 'День',
+                icon: CalendarCheck,
+                parts: one('main', 'shift.day'),
+            },
         ],
     },
     {
@@ -266,6 +295,7 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         tabs: [
             {
                 key: 'list',
+                skeleton: 'table',
                 label: 'Список',
                 icon: Users,
                 parts: [
@@ -301,6 +331,7 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
             },
             {
                 key: 'attendance',
+                skeleton: 'table',
                 label: 'Явка',
                 icon: CalendarCheck,
                 parts: [
@@ -315,12 +346,14 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
             },
             {
                 key: 'board',
+                skeleton: 'cards',
                 label: 'Розподіл',
                 icon: LayoutGrid,
                 parts: one('personnel', 'people.board'),
             },
             {
                 key: 'trainees',
+                skeleton: 'table',
                 label: 'Стажування',
                 icon: GraduationCap,
                 parts: [
@@ -347,6 +380,7 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
             },
             {
                 key: 'payments',
+                skeleton: 'table',
                 label: 'Оплати',
                 icon: Wallet,
                 parts: [
@@ -362,6 +396,7 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
             {
                 // R7: the dictionary is the section's last tab.
                 key: 'posts',
+                skeleton: 'table',
                 label: 'Посади',
                 icon: Tags,
                 parts: [
@@ -387,22 +422,37 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         label: 'Виробництво',
         icon: Factory,
         tabs: [
-            { key: 'flow', label: 'Потік', icon: ScanLine, parts: floor('production.flow') },
-            { key: 'output', label: 'Виробіток', icon: Hammer, parts: floor('production.output') },
+            {
+                key: 'flow',
+                skeleton: 'cards',
+                label: 'Потік',
+                icon: ScanLine,
+                parts: floor('production.flow'),
+            },
+            {
+                key: 'output',
+                skeleton: 'table',
+                label: 'Виробіток',
+                icon: Hammer,
+                parts: floor('production.output'),
+            },
             {
                 key: 'orders',
+                skeleton: 'table',
                 label: 'Замовлення',
                 icon: ClipboardList,
                 parts: one('orders', 'production.orders'),
             },
             {
                 key: 'reconcile',
+                skeleton: 'table',
                 label: 'Звірка',
                 icon: GitCompare,
                 parts: floor('production.reconcile'),
             },
             {
                 key: 'charts',
+                skeleton: 'cards',
                 label: 'Графіки',
                 icon: LineChart,
                 parts: [
@@ -420,6 +470,7 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
             },
             {
                 key: 'tables',
+                skeleton: 'cards',
                 label: 'Столи',
                 icon: Table2,
                 parts: [
@@ -443,23 +494,32 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         tabs: [
             {
                 key: 'workers',
+                skeleton: 'form',
                 label: 'Працівники',
                 icon: UserRound,
                 parts: printForm('print.workers'),
             },
             {
                 key: 'trainees',
+                skeleton: 'form',
                 label: 'Стажери',
                 icon: GraduationCap,
                 parts: printForm('print.trainees', ['print_trainee_labels']),
             },
             {
                 key: 'batteries',
+                skeleton: 'form',
                 label: 'Батареї',
                 icon: BatteryCharging,
                 parts: printForm('print.batteries'),
             },
-            { key: 'boxes', label: 'Коробки', icon: Package, parts: printForm('print.boxes') },
+            {
+                key: 'boxes',
+                skeleton: 'form',
+                label: 'Коробки',
+                icon: Package,
+                parts: printForm('print.boxes'),
+            },
         ],
     },
     {
@@ -470,36 +530,42 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         tabs: [
             {
                 key: 'batteries',
+                skeleton: 'table',
                 label: 'Батареї',
                 icon: BatteryCharging,
                 parts: one('batteries', 'catalog.batteries'),
             },
             {
                 key: 'cells',
+                skeleton: 'table',
                 label: 'Елементи',
                 icon: Cpu,
                 parts: one('batteries', 'catalog.cells'),
             },
             {
                 key: 'colors',
+                skeleton: 'cards',
                 label: 'Кольори',
                 icon: Palette,
                 parts: one('batteries', 'catalog.colors'),
             },
             {
                 key: 'instructions',
+                skeleton: 'table',
                 label: 'Інструкції',
                 icon: BookOpen,
                 parts: one('instructions', 'catalog.instructions'),
             },
             {
                 key: 'parts',
+                skeleton: 'table',
                 label: 'Назви деталей',
                 icon: Puzzle,
                 parts: one('system', 'catalog.part_names'),
             },
             {
                 key: 'import',
+                skeleton: 'form',
                 label: 'Імпорт',
                 icon: FileSpreadsheet,
                 parts: one('batteries', 'catalog.import'),
@@ -514,12 +580,14 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         tabs: [
             {
                 key: 'figures',
+                skeleton: 'cards',
                 label: 'Показники',
                 icon: Gauge,
                 parts: one('quality', 'quality.figures'),
             },
             {
                 key: 'settings',
+                skeleton: 'form',
                 label: 'Налаштування',
                 icon: SlidersHorizontal,
                 parts: one('quality', 'quality.settings'),
@@ -534,12 +602,14 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         tabs: [
             {
                 key: 'stock',
+                skeleton: 'table',
                 label: 'Залишки',
                 icon: Package,
                 parts: one('warehouse', 'warehouse.stock'),
             },
             {
                 key: 'moves',
+                skeleton: 'table',
                 label: 'Рухи',
                 icon: Truck,
                 parts: [
@@ -550,12 +620,14 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
             },
             {
                 key: 'places',
+                skeleton: 'table',
                 label: 'Склади',
                 icon: Warehouse,
                 parts: one('warehouse', 'warehouse.places'),
             },
             {
                 key: 'auto',
+                skeleton: 'form',
                 label: 'Авто-списання',
                 icon: Archive,
                 parts: one('warehouse', 'warehouse.auto'),
@@ -568,15 +640,23 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         label: 'Система',
         icon: Settings,
         tabs: [
-            { key: 'state', label: 'Стан', icon: Gauge, parts: one('system', 'system.state') },
+            {
+                key: 'state',
+                skeleton: 'cards',
+                label: 'Стан',
+                icon: Gauge,
+                parts: one('system', 'system.state'),
+            },
             {
                 key: 'workday',
+                skeleton: 'form',
                 label: 'Робочий день',
                 icon: Timer,
                 parts: one('system', 'system.workday'),
             },
             {
                 key: 'devices',
+                skeleton: 'table',
                 label: 'Пристрої',
                 icon: Computer,
                 parts: [
@@ -587,6 +667,7 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
             },
             {
                 key: 'printers',
+                skeleton: 'cards',
                 label: 'Принтери',
                 icon: Printer,
                 parts: [
@@ -595,9 +676,16 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
                     { id: 'matrix', source: 'main', screens: ['system.print_matrix'] },
                 ],
             },
-            { key: 'sound', label: 'Звук', icon: Headphones, parts: one('audio', 'system.sound') },
+            {
+                key: 'sound',
+                skeleton: 'cards',
+                label: 'Звук',
+                icon: Headphones,
+                parts: one('audio', 'system.sound'),
+            },
             {
                 key: 'changes',
+                skeleton: 'table',
                 label: 'Нововведення',
                 icon: History,
                 parts: one('changes', 'system.changes'),
@@ -612,12 +700,14 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         tabs: [
             {
                 key: 'access',
+                skeleton: 'table',
                 label: 'Доступи й ключі',
                 icon: KeyRound,
                 parts: one('security', 'security.access'),
             },
             {
                 key: 'journal',
+                skeleton: 'table',
                 label: 'Журнал',
                 icon: ShieldCheck,
                 parts: one('audit', 'security.journal'),

@@ -71,7 +71,7 @@ cookie alone reads its owner's cabinet for ≤ 12 h and acts nowhere.
 | 17 | The order: isolate, revoke, restore, notify | Each tool exists alone: isolate = power off the primary (И-2's first step, so the bot never runs twice); revoke = sessions by `jti`, agent keys, the kiosk password, GitHub Secrets → redeploy; restore = the dump restores (`check_backup_restore.py`) | ~~The order and the list of credential holders are not written in one place~~ written in `docs/incident-runbook.md` (M2-20g, on dev 03.10.2026); the holders moved onto the site — «Система» → «Доступи та офбординг» («И-5b», on dev 23.10.2026), where a row without a named person responsible is refused by the schema; the registry is empty until the owner fills it | LOW → owner |
 | 18 | White hats — only with permission | The full `claude-security` scan runs by the owner's word only; any check on the plant server is read-only, in one SSH session | No external penetration test ordered | — |
 
-## The routes without a gate dependency (02.10.2026, 18 of 298; four fewer since «M2-31», 11.11.2026)
+## The routes without a gate dependency (02.10.2026, 18 of 298; four fewer since «M2-31», 11.11.2026; three more with «СК-45», 16.11.2026)
 
 Public by design. A route not in this list must carry a gate; `tests/test_route_gates.py`
 («M2-20a», 03.10.2026) holds this list as `PUBLIC` and fails in both directions — a new
@@ -98,6 +98,9 @@ developer's machine only, and production turns them off (M2-20l, `main.schema_pa
 | GET | `/api/v1/foreman/check-session` | Reads the caller's own cookie |
 | POST | `/api/v1/foreman/confirm-auth/{confirm_token}` | The Telegram confirmation, behind its token |
 | POST | `/api/v1/foreman/deny-auth/{confirm_token}` | The Telegram refusal, behind its token |
+| POST | `/api/v1/home/login` | The door from home («СК-45»): number + home password; one answer for every refusal, the budget, the day's ceiling of ten misses, 503 without Redis; a right password only sends the press to the bound chat (`docs/auth.md` «Вхід з дому») |
+| POST | `/api/v1/home/login-status/{poll_token}` | The browser polls its own token; `GETDEL` mints the home cookie once, after the press in the bound chat |
+| POST | `/api/v1/home/logout` | Ends the caller's own home session |
 | GET, POST | `/api/v1/hik/events/webhook` | The portal's event push («ХК-6»): no cookie can come from the cloud, so the door is the HMAC-SHA256 of `timestamp.body` under `HIK_WEBHOOK_SECRET` in constant time, the timestamp within ±5 min; the GET handshake signs under the derived key `HMAC(secret, "verify")` and only a digit timestamp with a plain batch id — 503 unset or `QUARANTINE=1`, 401 wrong or stale, 413 past 64 KB, 600 / min per address; writes `door_events` only (`docs/hik-connect.md`) |
 | GET | `/` | Liveness |
 | GET | `/health` | Database, Redis and scheduler state for the deploy gate |

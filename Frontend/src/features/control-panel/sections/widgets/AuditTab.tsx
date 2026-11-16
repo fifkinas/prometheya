@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { FileSpreadsheet, ShieldCheck, User } from 'lucide-react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { directorApi, type ActionLog, type ActionLogPeriod } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
+import { actionLogsQuery } from '@/features/panel/queries/director';
 import { Button, Card, EmptyState, Input, Pagination } from '@/components/ui';
 import { todayKyivISO } from '@/lib/date';
 import { serialNeedle } from '@/lib/serial';
@@ -149,16 +150,22 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
     const queryClient = useQueryClient();
     const today = todayKyivISO();
 
+    // Without a period: the read the panel prefetches as the tab is
+    // approached (`actionLogsQuery`), the same key and function.
     const journal = useQuery({
-        queryKey: period
-            ? directorKeys.actionLogs(period.from, period.to)
-            : directorKeys.actionLogs(),
-        queryFn: (): Promise<ActionLog[] | ActionLogPeriod> =>
-            period
-                ? directorApi.getActionLogsForPeriod(period.from, period.to)
-                : directorApi.getActionLogs(),
+        ...(period
+            ? {
+                  queryKey: directorKeys.actionLogs(period.from, period.to),
+                  queryFn: (): Promise<ActionLog[] | ActionLogPeriod> =>
+                      directorApi.getActionLogsForPeriod(period.from, period.to),
+              }
+            : actionLogsQuery()),
         select: asPage,
+        // «Р-27i»: another period keeps the lines of the last one on screen,
+        // dimmed, until its own land — never «Журнал порожній» for a second.
+        placeholderData: keepPreviousData,
     });
+    const stale = journal.isPlaceholderData;
     const logs = useMemo(() => journal.data?.rows ?? [], [journal.data]);
     const total = journal.data?.total ?? null;
 
@@ -390,7 +397,7 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
                 </div>
             </div>
 
-            <div>
+            <div className={stale ? 'is-stale' : undefined} aria-busy={stale || undefined}>
                 {visible.length === 0 ? (
                     <EmptyState
                         icon={<ShieldCheck size={20} aria-hidden="true" />}

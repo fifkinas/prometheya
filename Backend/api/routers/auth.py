@@ -19,6 +19,7 @@ from sqlalchemy.future import select
 
 from api.routers.production import bind_gate, count_refusals, station_gate
 from core import door_budget, geo_signal
+from core.home_session import home_login_enabled, read_auth_settings, set_home_cookie
 from core.netpolicy import KIOSK_UNSET_DETAIL, require_factory_lan
 from core.passwords import hash_secret, password_too_short
 from core.ratelimit import RateLimit, client_ip
@@ -37,6 +38,7 @@ from core.security import (
     cookie_session_subject,
     create_kiosk_token,
     create_session_token,
+    floor_proof_required,
     get_current_user,
     is_table_session,
     kiosk_device_id,
@@ -63,6 +65,7 @@ from core.sessions import (
     live_session,
     open_session,
     prove_device,
+    proved_today,
     revoke_by_jti,
     revoke_one,
     revoke_others,
@@ -73,6 +76,7 @@ from database.config import get_db
 from database.models import AdminActionLog, Worker, WorkerDevice, Workplace
 from services import (
     canvas_service,
+    home_login,
     notification_prefs,
     payments,
     phone_badges,
@@ -461,6 +465,9 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
     # bound chat or a keeper's stamp.
     at_screen = bool(data.session_id and await manager.get_valid_session(data.session_id))
     outcome, worker = await identify_contact(data.contact, db, at_screen=at_screen)
+    # «СК-45», D4: a fact about the plant, never about a person — the same
+    # value on all three answers, so it tells nobody what the contact is.
+    home_flag = home_login_enabled(await read_auth_settings(db))
 
     if worker is not None and outcome == "promoted_at_screen":
         # No ticket of either kind: the person goes through the worker door
@@ -473,6 +480,7 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
             "telegram_ticket": None,
             "role_label": role_label(worker.system_role),
             "password_reset": bool(worker.password_reset_required),
+            "home_login": home_flag,
         }
 
     if worker is not None and outcome in ("management", "promoted"):
@@ -502,6 +510,7 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
             # say «вас підвищено» to one and «ваш пароль скинуло керівництво»
             # to the other.
             "password_reset": outcome == "promoted" and bool(worker.password_reset_required),
+            "home_login": home_flag,
         }
 
     return {
@@ -511,6 +520,7 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
         "telegram_ticket": None,
         "role_label": None,
         "password_reset": False,
+        "home_login": home_flag,
     }
 
 
@@ -1462,6 +1472,106 @@ async def telegram_link(
         "status": "success",
         "ticket": await issue_telegram_ticket(current_user, from_cabinet=True, device_id=device.id),
     }
+
+
+# «СК-45», D5: the block «Вхід з дому» in «Мій профіль». The door itself and
+# what a home session reads live in api/routers/home.py.
+class HomePasswordBody(BaseModel):
+    # The rules are the service's, said in a sentence; a Field floor would
+    # answer with a 422 nobody reads.
+    password: str = Field(min_length=1, max_length=200)
+
+
+@router.get(
+    "/profile/home-login",
+    dependencies=[
+        Depends(RateLimit("home_login_state", limit=240, window=600, key_by=cookie_session_subject))
+    ],
+)
+async def home_login_state(
+    request: Request,
+    current_user: Worker = Depends(refuse_table_session_profile),
+    db: AsyncSession = Depends(get_db),
+):
+    """Whether the home door is on for this person, what to draw instead, and its phones."""
+    floor_proved = not floor_proof_required(current_user) or proved_today(
+        getattr(request.state, "proved_at", None)
+    )
+    data = await home_login.home_login_state(db, current_user, floor_proved)
+    return {"status": "success", **data}
+
+
+@router.put(
+    "/profile/home-login",
+    dependencies=[
+        Depends(RateLimit("home_login_set", limit=5, window=600, key_by=cookie_session_subject)),
+        # Never from a shared screen, exactly as «Підключити Telegram».
+        Depends(refuse_table_session_profile),
+    ],
+)
+async def set_home_login(
+    body: HomePasswordBody,
+    request: Request,
+    response: Response,
+    current_user: Worker = Depends(require_floor_proof),
+    db: AsyncSession = Depends(get_db),
+):
+    """Set or replace the home password, and sign THIS phone in from home (P-151 A1).
+
+    The gates of `POST /profile/telegram-link`, in its order: not a table
+    session, a table code today, a trusted phone past the 2 h belt; then the
+    plant's switch, the bundle, a bound chat and the password rules. The old
+    password is not asked: a proved trusted phone at the plant is the stronger
+    credential, and this is the forgot-password road. No Telegram press for
+    this device; the chat hears of it with a «Вимкнути» button.
+    """
+    if home_login.management_bundle(current_user):
+        raise HTTPException(status_code=403, detail=home_login.MANAGEMENT_DOOR)
+    jti = session_id_of(request)
+    if await worker_devices.trusted_device_of(db, jti, current_user.id) is None:
+        raise HTTPException(status_code=403, detail=worker_devices.NOT_A_KNOWN_PHONE)
+    await worker_devices.refuse_on_probation(db, jti, home_login.PROBATION_HOME)
+    home_login.refuse_unsettable(current_user, await read_auth_settings(db), body.password)
+    opened = await home_login.set_home_password(db, current_user, body.password, request)
+    set_home_cookie(response, opened.token)
+    data = await home_login.home_login_state(db, current_user, True)
+    return {"status": "success", **data, "expires_at": opened.row.expires_at.isoformat()}
+
+
+@router.delete(
+    "/profile/home-login",
+    dependencies=[
+        Depends(RateLimit("home_login_set", limit=5, window=600, key_by=cookie_session_subject))
+    ],
+)
+async def switch_off_home_login(
+    current_user: Worker = Depends(refuse_table_session_profile),
+    db: AsyncSession = Depends(get_db),
+):
+    """Switch the home door off: protective, so it asks no proof beyond «not a shared screen»."""
+    if current_user.home_password_hash is None:
+        raise HTTPException(status_code=409, detail=home_login.NOT_ENABLED)
+    await home_login.switch_off(
+        db, current_user, "Вимкнув вхід з дому", home_login.REASON_SWITCHED_OFF
+    )
+    await db.commit()
+    return {"status": "success", **await home_login.home_login_state(db, current_user, True)}
+
+
+@router.delete(
+    "/profile/home-login/sessions/{session_id}",
+    dependencies=[
+        Depends(RateLimit("home_login_set", limit=5, window=600, key_by=cookie_session_subject))
+    ],
+)
+async def end_home_session(
+    session_id: int,
+    current_user: Worker = Depends(refuse_table_session_profile),
+    db: AsyncSession = Depends(get_db),
+):
+    """End one home session from the phone's list."""
+    await home_login.end_one_session(db, current_user, session_id)
+    return {"status": "success"}
 
 
 @router.post(

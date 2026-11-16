@@ -3096,9 +3096,18 @@ Nothing to repair: both columns arrive with defaults that pass all three. `assig
 - **Down narrows, so it repairs first and counts each repair:** a `packed` pack back to `ready` (it was checked before it was packed), the `packed` scans deleted (calling them a verdict would invent a test), a packing table's kind cleared, an order shipped by `packed` read by `ready`, a route of packing alone given the four back — «[МІГРАЦІЯ] Пакування як етап прибрано: …» — then the CHECKs narrow and the column goes.
 - **The harness.** Stage [73/74]: at head plant a packed pack with its verdict and its packing scan, a packing table, an order shipped by `packed` and a route of packing alone; the CHECKs still refuse a stranger and a route with no tick; down (all five repairs counted, the verdict kept, the column gone, `packed` refused again), up again (the tick back, unticked), the planted rows removed.
 
+## The door from home (`home_sessions`, `auth_settings`, `a4d8f2c6e913`)
+
+«СК-45», 16.11.2026. One migration after `e3c9a5d1f742`. The rule and its surfaces: `docs/auth.md` «Вхід з дому».
+
+- **`workers.home_password_hash`, `home_password_set_at`, `home_password_chat_id`** — the bcrypt of the home password, when, and the chat bound at that moment; all three or none (`ck_workers_home_password_whole`). **`workers.tg_bound_at`** (nullable timestamptz) — when `tg_chat_id` last became a chat, stamped by both bind sites (`auth_bot._bind_chat` when the chat changes, `undo_promotion_password`); the door needs `home_password_set_at >= tg_bound_at`, because a private chat's id is the person's own and comes back unchanged after a clear. NULL (bound before the column) passes; a value is never repaired, a wrong one only shuts a door. **`home_sessions`** — one row per phone signed in from home; the cookie names its `jti` (`uq_home_sessions_jti`), `expires_at > created_at` and «a revoked row names why» are CHECKs, `fk_home_sessions_worker_id` cascades, `ix_home_sessions_worker_id(worker_id, created_at)`. **`auth_settings`** — one row (`ck_auth_settings_singleton`), `home_login_enabled` default false, written `ON CONFLICT DO NOTHING`. Every name has its sentence in `CONSTRAINT_MESSAGES`.
+- **Up repairs before it constrains:** the columns are adopted where somebody added them; a hash that is not bcrypt-shaped clears the whole triple (a hand-made value is most likely the password itself), types are normalised (a naive time read as Kyiv's), any incomplete triple is cleared, then the CHECK — each counted by id and payroll number, never by value. A hand-made `home_sessions` is dropped with its rows (no cookie can name them); a hand-made `auth_settings` keeps row 1's value and loses the rest.
+- **Down** drops both tables and the four columns: every home password and session goes, the door is shut; nothing on the floor reads them.
+- **The harness.** Stage [74/76]: down to `e3c9a5d1f742`, the four columns added by hand in the wrong types (a naive `tg_bound_at` among them) with a plain password, a whole bcrypt-shaped triple and one without its chat, a `home_sessions` with a row no server issued, an `auth_settings` turned on by hand with a second row; up (both repairs counted and the password never printed, the whole triple kept with its time read as Kyiv's, `tg_bound_at` timestamptz with its time read as Kyiv's, the session gone, the switch still on, the extra row gone, three constraints bite), the planted values cleared.
+
 ## «Оформлення» by date (`worker_employment_kinds`, `f1c7a3e9b258`)
 
-«Ж-9», 16.11.2026, P-138 D2/D3. One migration after `e3c9a5d1f742`. The card's
+«Ж-9», 16.11.2026, P-138 D2/D3. One migration after `a4d8f2c6e913` («СК-45»). The card's
 `employment_kind` says what a person is filed as today; a list by kind for a
 past day needs what they were filed as THEN, so the kind gets a dated table in
 the shape of `worker_pay_rates`: `worker_id` (CASCADE), `kind` (NULL =
@@ -3144,7 +3153,7 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
   closing row, counted. Only then the CHECK. «[МІГРАЦІЯ] Оформлення за датами:
   рядків заповнено N (людей M); … пропущено U; закривальних рядків … C; …
   без працівника пропущено G». Down drops the table and counts the rows.
-- **The harness.** Stage [74/75] of `scripts/check_migration_repairs.py`:
+- **The harness.** Stage [75/76] of `scripts/check_migration_repairs.py`:
   down to `e3c9a5d1f742`, plant D2's seven shapes (a chain of changes, a same-day
   pair, a card that contradicts its journal, an undated kind, the unknown
   label «Офіціально», a line with no worker, and the card's own dated lines —

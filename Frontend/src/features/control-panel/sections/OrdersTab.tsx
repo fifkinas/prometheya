@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { Download, Plus } from 'lucide-react';
 
 import { ordersApi, type Order, type OrderStatus, type StockAnswer } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
+import { ordersListQuery } from '@/features/panel/queries/orders';
 import { Button, Card, CardHeader, LoadFailed, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
@@ -167,8 +168,10 @@ export default function OrdersTab({ live }: { live: boolean }) {
     const today = todayKyivISO();
 
     const list = useQuery({
-        queryKey: orderKeys.list(status),
-        queryFn: () => ordersApi.list(status),
+        ...ordersListQuery(status),
+        // «Р-27i»: another status keeps the rows of the last one on screen,
+        // dimmed, until its own land — the list does not blank for a second.
+        placeholderData: keepPreviousData,
         refetchInterval: 30_000,
         refetchOnWindowFocus: true,
         enabled: view.kind === 'list',
@@ -218,6 +221,10 @@ export default function OrdersTab({ live }: { live: boolean }) {
     }
 
     const rows = list.data ?? [];
+    // The rows on screen belong to the previous status while this one loads.
+    // An empty previous answer is not shown for the new status: its «nothing
+    // here» sentence would name a status nobody has read yet.
+    const stale = list.isPlaceholderData;
     const retry = () => void list.refetch();
     return (
         <Card padding="lg" className="min-w-0">
@@ -259,8 +266,11 @@ export default function OrdersTab({ live }: { live: boolean }) {
                     </Button>
                 ))}
             </div>
-            {list.data ? (
-                <div className="flex flex-col gap-3">
+            {list.data && !(stale && rows.length === 0) ? (
+                <div
+                    className={`flex flex-col gap-3 ${stale ? 'is-stale' : ''}`}
+                    aria-busy={stale || undefined}
+                >
                     {list.isError && (
                         <LoadFailed
                             text={`Список замовлень не оновився, показано останній: ${stationErrorText(list.error)}`}

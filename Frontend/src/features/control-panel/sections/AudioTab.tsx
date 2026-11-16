@@ -23,6 +23,7 @@ import {
     type StationPayload,
 } from '@/api/audio.api';
 import { audioKeys } from '@/api/queryKeys';
+import { radioStatusQuery } from '@/features/panel/queries/audio';
 import {
     Badge,
     Button,
@@ -178,8 +179,7 @@ function RadioCard() {
     const [volumeDraft, setVolumeDraft] = useState<number | null>(null);
 
     const { data: radio, isLoading } = useQuery({
-        queryKey: audioKeys.radioStatus(),
-        queryFn: audioApi.getRadioStatus,
+        ...radioStatusQuery(),
         // The radio is a device other things also touch: a watchdog on the
         // server restarts the stream every minute, and the hourly cron
         // refreshes it. A screen that only refreshed on a click would show a

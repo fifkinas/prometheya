@@ -165,3 +165,34 @@ describe('TopBar', () => {
         await expectNoA11yViolations(container);
     });
 });
+
+describe('TopBar menu motion («Р-27i» i-2)', () => {
+    it('opens from its button: the corner under it is the origin, 120 ms', async () => {
+        const user = userEvent.setup();
+        renderTopBar();
+        await openMenu(user);
+
+        const menu = screen.getByRole('menu', { name: 'Меню' });
+        expect(menu).toHaveClass('menu-in');
+        expect(menu).toHaveClass('origin-top-right');
+    });
+
+    it('under reduced motion the first frame is the settled one', async () => {
+        const original = window.matchMedia;
+        window.matchMedia = (query: string) => {
+            const list = original(query);
+            Object.defineProperty(list, 'matches', {
+                value: query.includes('prefers-reduced-motion'),
+            });
+            return list;
+        };
+        try {
+            const user = userEvent.setup();
+            renderTopBar();
+            await openMenu(user);
+            expect(screen.getByRole('menu', { name: 'Меню' })).not.toHaveClass('menu-in');
+        } finally {
+            window.matchMedia = original;
+        }
+    });
+});

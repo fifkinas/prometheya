@@ -74,6 +74,7 @@ import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { usePersistentState } from '@/hooks/usePersistentState';
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import { todayKyivISO } from '@/lib/date';
 import { plural } from '@/lib/plural';
 import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
@@ -1712,6 +1713,8 @@ function PrintMenu({
     onPick: (choice: PrintChoice) => void;
 }) {
     const [open, setOpen] = useState(false);
+    // «Р-27i» i-2: opens from the button in 120 ms; nothing under reduced motion.
+    const menuMotion = usePrefersReducedMotion() ? '' : 'menu-in';
     const box = useRef<HTMLSpanElement>(null);
     const button = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLSpanElement>(null);
@@ -1781,7 +1784,7 @@ function PrintMenu({
                     aria-label="Що друкувати"
                     tabIndex={-1}
                     onKeyDown={onKeyDown}
-                    className="absolute left-0 top-full z-20 mt-1 flex w-64 flex-col rounded-md border border-line bg-surface p-1 shadow-2"
+                    className={`absolute left-0 top-full z-20 mt-1 flex w-64 origin-top-left flex-col rounded-md border border-line bg-surface p-1 shadow-2 ${menuMotion}`}
                 >
                     {PRINT_CHOICES.map(([choice, words]) => (
                         <button

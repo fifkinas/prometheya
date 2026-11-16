@@ -1,7 +1,7 @@
-import { lazy, Suspense, useMemo, type ReactNode } from 'react';
+import { lazy, useMemo, type ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
 
-import { Button, Card, EmptyState, Skeleton } from '@/components/ui';
+import { Button, Card, EmptyState } from '@/components/ui';
 import {
     useDirectorData,
     type DashboardData,
@@ -43,12 +43,14 @@ import ForemanWarehouseTab from '@/TabletApp/components/tabs/ForemanWarehouseTab
 import { usePersonOpener } from '@/features/people/usePersonOpener';
 import { todayLocalISO } from '@/lib/date';
 
-import type { SourceId } from './sections';
+import { loadPersonnelBoard } from './panelPrefetch';
+import { PanelSuspense, PanelWait } from './PanelSkeleton';
+import type { SkeletonShape, SourceId } from './sections';
 import type { PanelSession } from './usePanelSession';
 
 // Lazy, as on its own route: the canvas is the heaviest screen of the panel and
-// only rank 5 and up ever open it.
-const PersonnelBoard = lazy(() => import('@/features/personnel/PersonnelBoard'));
+// only rank 5 and up ever open it. The loader is the prefetch's own promise.
+const PersonnelBoard = lazy(loadPersonnelBoard);
 
 /** What the tabs of «Панель» are drawn from: the session and the shell's state. */
 export interface PanelItemContext {
@@ -87,19 +89,34 @@ export interface PanelItemContext {
     boardAsk: 'scheme' | null;
 }
 
-/** The tabs that read the director's dashboard wait for it, in words. */
+/**
+ * The tabs that read the director's dashboard wait for it: the tab's shaped
+ * skeleton («Р-27i», m2 — nothing under 180 ms, at least 320 ms once shown),
+ * and in words when the read failed.
+ */
 function NeedsDashboard({
     dashboard,
+    shape,
     children,
 }: {
     dashboard: PanelItemContext['dashboard'];
+    shape: SkeletonShape;
     children: (data: DashboardData) => ReactNode;
 }) {
-    if (dashboard.data) return <>{children(dashboard.data)}</>;
-    if (dashboard.isLoading) return <Skeleton lines={8} />;
-    // A failed FIRST read: the chrome stays, and the tab says what happened
-    // and offers the retry. Later failures keep the last data on screen and
-    // the connection badge says it is stale.
+    const { data } = dashboard;
+    return (
+        <PanelWait waiting={!data && dashboard.isLoading} shape={shape}>
+            {() => (data ? children(data) : <DashboardFailed reload={dashboard.reload} />)}
+        </PanelWait>
+    );
+}
+
+/**
+ * A failed FIRST read: the chrome stays, and the tab says what happened and
+ * offers the retry. Later failures keep the last data on screen and the
+ * connection badge says it is stale.
+ */
+function DashboardFailed({ reload }: { reload: () => void }) {
     return (
         <Card padding="md" className="w-full max-w-md">
             <EmptyState
@@ -107,7 +124,7 @@ function NeedsDashboard({
                 title="Не вдалося завантажити панель"
                 description="Немає зв'язку із сервером. Перевірте мережу та спробуйте ще раз."
                 action={
-                    <Button variant="primary" onClick={dashboard.reload}>
+                    <Button variant="primary" onClick={reload}>
                         Спробувати ще раз
                     </Button>
                 }
@@ -123,9 +140,11 @@ function NeedsDashboard({
  */
 function StaffRoster({
     ctx,
+    shape,
     children,
 }: {
     ctx: PanelItemContext;
+    shape: SkeletonShape;
     children: (workers: DashboardData['workers']) => ReactNode;
 }) {
     const { data, isLoading } = useDirectorData(ctx.workerId, todayLocalISO(), ctx.permissions);
@@ -133,8 +152,11 @@ function StaffRoster({
         () => (data?.workers ?? []).filter((w) => !w.is_hidden && !w.is_external),
         [data],
     );
-    if (isLoading && !data) return <Skeleton lines={8} />;
-    return <>{children(staff)}</>;
+    return (
+        <PanelWait waiting={isLoading && !data} shape={shape}>
+            {() => children(staff)}
+        </PanelWait>
+    );
 }
 
 /** Two blocks of one tab, one under the other (R1: a block lower on the same screen). */
@@ -187,11 +209,14 @@ export default function PanelItemBody({
     section,
     tab,
     open,
+    shape,
     ctx,
 }: {
     section: string;
     tab: string;
     open: readonly string[];
+    /** The tab's skeleton (`sections.ts`), for every wait inside it. */
+    shape: SkeletonShape;
     ctx: PanelItemContext;
 }) {
     const { permissions } = ctx;
@@ -202,7 +227,7 @@ export default function PanelItemBody({
     const has = (part: string) => open.includes(part);
 
     const overview = (view: OverviewView) => (
-        <NeedsDashboard dashboard={ctx.dashboard}>
+        <NeedsDashboard dashboard={ctx.dashboard} shape={shape}>
             {(data) => (
                 <MainTab
                     data={data}
@@ -268,7 +293,7 @@ export default function PanelItemBody({
     );
 
     const people = (only: readonly PeopleSectionId[]) => (
-        <NeedsDashboard dashboard={ctx.dashboard}>
+        <NeedsDashboard dashboard={ctx.dashboard} shape={shape}>
             {(data) => (
                 <PeopleTab
                     only={only}
@@ -350,12 +375,18 @@ export default function PanelItemBody({
                 case 'list':
                     if (has('panel')) {
                         return (
-                            <NeedsDashboard dashboard={ctx.dashboard}>
+                            <NeedsDashboard dashboard={ctx.dashboard} shape={shape}>
                                 {(data) => roster(data.workers)}
                             </NeedsDashboard>
                         );
                     }
-                    if (has('staff')) return <StaffRoster ctx={ctx}>{roster}</StaffRoster>;
+                    if (has('staff')) {
+                        return (
+                            <StaffRoster ctx={ctx} shape={shape}>
+                                {roster}
+                            </StaffRoster>
+                        );
+                    }
                     return roster(null);
                 case 'attendance':
                     return (
@@ -373,13 +404,13 @@ export default function PanelItemBody({
                 // so the hall stays where it was.
                 case 'board':
                     return (
-                        <Suspense fallback={<Skeleton lines={8} />}>
+                        <PanelSuspense shape={shape}>
                             <PersonnelBoard
                                 embedded
                                 onOpenCard={(workerId) => openPerson(workerId)}
                                 {...(ctx.boardAsk && { initialMode: ctx.boardAsk })}
                             />
-                        </Suspense>
+                        </PanelSuspense>
                     );
                 case 'trainees':
                     return (
@@ -420,7 +451,7 @@ export default function PanelItemBody({
                 return (
                     <Stack>
                         {has('main') && (
-                            <NeedsDashboard dashboard={ctx.dashboard}>
+                            <NeedsDashboard dashboard={ctx.dashboard} shape={shape}>
                                 {(data) => <PhaseDynamics data={data} />}
                             </NeedsDashboard>
                         )}
@@ -463,7 +494,7 @@ export default function PanelItemBody({
             return (
                 <Stack>
                     {plant && (
-                        <NeedsDashboard dashboard={ctx.dashboard}>
+                        <NeedsDashboard dashboard={ctx.dashboard} shape={shape}>
                             {(data) => (
                                 <WarehouseTab
                                     section={WAREHOUSE_TAB[tab] ?? 'wh-stock'}
@@ -511,7 +542,7 @@ export default function PanelItemBody({
                         <Stack>
                             {has('printers') && <PrintersTab />}
                             {has('matrix') && (
-                                <NeedsDashboard dashboard={ctx.dashboard}>
+                                <NeedsDashboard dashboard={ctx.dashboard} shape={shape}>
                                     {(data) => <PrintMatrixPanel analytics={data.analytics} />}
                                 </NeedsDashboard>
                             )}

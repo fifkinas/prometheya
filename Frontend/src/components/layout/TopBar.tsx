@@ -3,6 +3,7 @@ import { LogOut, Menu, UserRound } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { Tabs, ThemeToggleButton } from '@/components/ui';
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import { panelLinksFor } from './panelLinks';
 import type { NavItem } from './types';
 
@@ -64,6 +65,9 @@ export default function TopBar({
     // and the bar scrolled sideways (390px pass, 27.08.2026). One button, and
     // the four get their names back on the way in.
     const [menuOpen, setMenuOpen] = useState(false);
+    // «Р-27i» i-2: the menu opens from its button in 120 ms, and closes at
+    // once; nothing moves under reduced motion.
+    const menuMotion = usePrefersReducedMotion() ? '' : 'menu-in';
     const menuRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -124,7 +128,7 @@ export default function TopBar({
                             <div
                                 role="menu"
                                 aria-label="Меню"
-                                className="absolute right-0 z-20 mt-1 flex w-60 flex-col gap-1 rounded-md border border-line bg-surface p-2 shadow-3"
+                                className={`absolute right-0 z-20 mt-1 flex w-60 origin-top-right flex-col gap-1 rounded-md border border-line bg-surface p-2 shadow-3 ${menuMotion}`}
                             >
                                 {panelLinks.map(({ to, label, icon: LinkIcon }) => (
                                     <button

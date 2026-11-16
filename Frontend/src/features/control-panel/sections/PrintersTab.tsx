@@ -25,6 +25,7 @@ import {
 } from '@/components/ui';
 import { savedRollLayouts } from '@/api/labelLayouts.api';
 import { staffKeys } from '@/api/queryKeys';
+import { printersQuery } from '@/features/panel/queries/staff';
 import LabelLayoutsCard from './printers/LabelLayoutsCard';
 import NetworkPrinterDialog from './printers/NetworkPrinterDialog';
 import StationPrintersCard from './printers/StationPrintersCard';
@@ -157,8 +158,7 @@ export default function PrintersTab() {
     const [networkOpen, setNetworkOpen] = useState(false);
 
     const { data, isLoading } = useQuery({
-        queryKey: staffKeys.printers(),
-        queryFn: staffApi.getPrinters,
+        ...printersQuery(),
         // Plugging a printer in produces no event this application can hear:
         // the kernel tells the server, and nothing tells the browser. Fifteen
         // seconds is how long a ghost card takes to appear after somebody in

@@ -6,6 +6,7 @@ import { directorApi } from '@/api/director.api';
 import { instructionsApi, type InstructionSummary } from '@/api/instructions.api';
 import { directorKeys, instructionKeys, staffKeys } from '@/api/queryKeys';
 import { staffApi } from '@/api/staff.api';
+import { instructionsListQuery } from '@/features/panel/queries/instructions';
 import {
     Button,
     Card,
@@ -63,10 +64,7 @@ export default function InstructionsTab() {
     // null: no editor; `{ id: null }`: a new instruction; `{ id }`: that one.
     const [editing, setEditing] = useState<{ id: number | null } | null>(null);
 
-    const list = useQuery({
-        queryKey: instructionKeys.list(),
-        queryFn: () => instructionsApi.list(),
-    });
+    const list = useQuery(instructionsListQuery());
     // The names to file under. Both lists are behind rights a director holds;
     // a reader missing one still gets a working editor — the shipped post map
     // and card numbers — rather than an empty select.

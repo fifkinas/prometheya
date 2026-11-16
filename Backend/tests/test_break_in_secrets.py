@@ -45,6 +45,9 @@ OWN_KEY_FILE = "vault_sign.key"  # the sidecar's named volume, made on this box 
 ENV_SIGNING = {"JWT_SECRET_KEY", "HIK_WEBHOOK_SECRET"}
 SIGNERS = {
     "core/security.py": "JWT_SECRET_KEY",
+    # «СК-45»: the home cookie's key is HMAC(JWT_SECRET_KEY, "home-session-v1"),
+    # so the house key's rotation ends every home session with it.
+    "core/home_session.py": "JWT_SECRET_KEY",
     "core/door_events.py": "HIK_WEBHOOK_SECRET",
     "core/vault_seal.py": OWN_KEY_FILE,
 }

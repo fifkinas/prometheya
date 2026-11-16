@@ -15,6 +15,13 @@
  * self-update (`lib/appUpdate.ts`) never reloads a page while a dialog is
  * open, so it reads the count and hears every change, and a component file
  * exporting plain functions would break Fast Refresh for the Modal itself.
+ *
+ * Closing is closed («Р-27i» i-2). A Modal whose `isOpen` turned false stays
+ * drawn for its exit (140 ms, the drawer 200), but it leaves this stack the
+ * moment the close is asked for — its effect is keyed on `isOpen`, so the
+ * cleanup runs before the exit starts. The page is live again, the focus is
+ * back on the opener, the dialog beneath answers Escape, and the self-update
+ * does not wait for a picture that is only fading.
  */
 const stack: symbol[] = [];
 const listeners = new Set<() => void>();
