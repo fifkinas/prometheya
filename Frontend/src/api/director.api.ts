@@ -949,6 +949,9 @@ export const LiveAttendanceMarkSchema = z.object({
     // the author is `corrected_by_name`.
     is_management: z.boolean().optional(),
     corrected_by_name: z.string().nullable().optional(),
+    // «ДФ-3»: the person's own mark kept in the management shift — unlocked and
+    // written by the person themselves; printed «власна відмітка».
+    is_own: z.boolean().optional(),
 });
 export type LiveAttendanceMark = z.infer<typeof LiveAttendanceMarkSchema>;
 

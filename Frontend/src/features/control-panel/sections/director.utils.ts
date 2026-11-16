@@ -264,8 +264,11 @@ export const markAuthor = (mark: {
     foreman: string;
     is_management?: boolean | undefined;
     corrected_by_name?: string | null | undefined;
+    is_own?: boolean | undefined;
 }): string => {
     if (!mark.is_management) return shortenName(mark.foreman);
+    // «ДФ-3»: a supervisor's own mark lives in the management shift too.
+    if (mark.is_own) return 'власна відмітка';
     return mark.corrected_by_name
         ? `корекція керівництва (${shortenName(mark.corrected_by_name)})`
         : 'корекція керівництва';

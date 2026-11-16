@@ -29,7 +29,7 @@ from database.models import (
     Worker,
 )
 from services import merge_settings
-from services.director_common import MANAGEMENT_SHIFT_LABEL
+from services.director_common import MANAGEMENT_SHIFT_LABEL, mark_source_label
 from services.employment_dates import had_left_before, on_the_books, on_the_staff
 from services.excel_service import ROW_WORKER_ID
 
@@ -235,6 +235,7 @@ async def _gather_consolidated_attendance(
         )
         for s in shifts
     }
+    management_ids = {s.id for s in shifts if s.is_management}
 
     worker_attendances: dict[int | str, dict[str, Any]] = {}
     for att, worker in attendances:
@@ -254,9 +255,15 @@ async def _gather_consolidated_attendance(
             }
         comment = getattr(att, "comment", None)
         if comment:
-            worker_attendances[wid]["comments"].append(
-                f"{shift_foreman_map.get(att.shift_id, 'Невідомо')}: {comment}"
+            # «ДФ-3»: a person's own mark in the management shift says so.
+            author = mark_source_label(
+                shift_foreman_map.get(att.shift_id, "Невідомо"),
+                is_management=att.shift_id in management_ids,
+                worker_id=att.worker_id,
+                edited_by_id=att.edited_by_id,
+                locked_at=att.locked_at,
             )
+            worker_attendances[wid]["comments"].append(f"{author}: {comment}")
         worker_attendances[wid]["records"].append(
             {
                 "is_present": att.is_present,

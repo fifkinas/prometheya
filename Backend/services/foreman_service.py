@@ -43,7 +43,7 @@ from core.role_registry import (
     role_rank,
     supervisor_roles,
 )
-from core.schemas import SyncShiftRequest
+from core.schemas import AttendanceItem, SyncShiftRequest
 from core.security import permissions_for
 from core.sessions import revoke_all, revoke_others
 from core.spec_registry import read_spec_facts, spec_facts
@@ -65,8 +65,21 @@ from database.models import (
 # direct import would keep a private reference to the real sender.
 from services import director_batteries, scan_write_off, telegram_service, warehouse_ledger
 from services.auth_service import tell_the_keepers_of_a_password
+from services.director_common import mark_source_label
 from services.employment_dates import on_the_staff
 from services.notification_prefs import filter_chat_ids, filter_workers
+from services.own_shift import (
+    ATTENDANCE_LOCKED_REFUSAL,
+    OwnRow,
+    decided_worker_ids,
+    drop_untouched_prefills,
+    management_row,
+    move_own_row_on_reopen,
+    own_mark_never_waits,
+    own_mark_out_of_draft,
+    own_row_home,
+    take_own_rows_out,
+)
 from services.role_service import workers_with_permission
 from services.spec_order import sort_workers
 from services.telegram_binding import forget_previous_chat, previous_chat
@@ -862,6 +875,10 @@ async def _ensure_self_attendance(db: AsyncSession, shift: Shift) -> None:
     # quietly restore it; only a deliberate mark from someone else may.
     if await _reset_tombstones(db, shift.date, {shift.foreman_id}):
         return
+    # «ДФ-3», D4: his own mark already lives in the date's management shift —
+    # an automatic row here would be a second row of him on the date.
+    if await management_row(db, shift.foreman_id, shift.date) is not None:
+        return
     await db.execute(
         pg_insert(Attendance)
         .values(
@@ -925,6 +942,10 @@ async def _assert_marked_self(db: AsyncSession, shift: Shift, foreman: Worker) -
     )
     if own.scalar_one_or_none() is not None:
         return
+    # «ДФ-3», D4: a supervisor's own mark lives in the management shift, and
+    # that answers for his day as much as a row in this shift does.
+    if await management_row(db, foreman.id, shift.date) is not None:
+        return
     raise ShiftStateError(
         "Ви не відмітили себе — відмітьте, будь ласка, свою явку і здайте зміну ще раз"
     )
@@ -933,7 +954,22 @@ async def _assert_marked_self(db: AsyncSession, shift: Shift, foreman: Worker) -
 async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
     """The shift as the foreman panel renders it: attendance plus output."""
     res_all_atts = await db.execute(select(Attendance).where(Attendance.shift_id == shift.id))
-    attendances = res_all_atts.scalars().all()
+    attendances = list(res_all_atts.scalars().all())
+
+    # «ДФ-3», D5: the book shows the holder's own row from where it lives. When
+    # the date's management shift holds it, it comes back among this shift's
+    # rows, in their shape and with its lock — unless this shift holds a locked
+    # row of him, which wins (`own_shift.own_row_home`).
+    held: OwnRow | None = None
+    holder_id = shift.foreman_id
+    if holder_id is not None and not shift.is_management:
+        held = await management_row(db, holder_id, shift.date)
+        if held is not None and not any(
+            a.worker_id == holder_id and a.locked_at is not None for a in attendances
+        ):
+            attendances = [a for a in attendances if a.worker_id != holder_id] + [held.row]
+    # The holder's own management row is never read back as another person's mark.
+    held_id = held.row.id if held is not None else -1
 
     res_logs = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
     work_logs = res_logs.scalars().all()
@@ -944,19 +980,38 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
     # this foreman has not marked yet.
     foreman_worker = aliased(Worker)
     res_others = await db.execute(
-        select(Attendance.worker_id, Attendance.comment, foreman_worker.full_name)
+        select(
+            Attendance.worker_id,
+            Attendance.comment,
+            foreman_worker.full_name,
+            Shift.is_management,
+            Attendance.edited_by_id,
+            Attendance.locked_at,
+        )
         .join(Shift, Attendance.shift_id == Shift.id)
         # Outer join (invariant 3): a deleted foreman's note must still show.
         .outerjoin(foreman_worker, Shift.foreman_id == foreman_worker.id)
         .where(
             Shift.date == shift.date,
             Attendance.shift_id != shift.id,
+            Attendance.id != held_id,
             Attendance.comment.isnot(None),
         )
     )
     others_comments = [
-        {"worker_id": wid, "foreman_name": name or "Невідомо", "comment": comment}
-        for wid, comment, name in res_others.all()
+        {
+            "worker_id": wid,
+            # «ДФ-3», D6: a person's own mark in the management shift says so.
+            "foreman_name": mark_source_label(
+                name or "Невідомо",
+                is_management=is_management,
+                worker_id=wid,
+                edited_by_id=edited_by,
+                locked_at=locked_at,
+            ),
+            "comment": comment,
+        }
+        for wid, comment, name, is_management, edited_by, locked_at in res_others.all()
         if wid is not None
     ]
 
@@ -974,12 +1029,16 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
             Attendance.absence_reason,
             Shift.status,
             foreman_worker.full_name,
+            Shift.is_management,
+            Attendance.edited_by_id,
+            Attendance.locked_at,
         )
         .join(Shift, Attendance.shift_id == Shift.id)
         .outerjoin(foreman_worker, Shift.foreman_id == foreman_worker.id)
         .where(
             Shift.date == shift.date,
             Attendance.shift_id != shift.id,
+            Attendance.id != held_id,
             Shift.status.in_(("closed", "exported")),
             Attendance.is_auto_self.is_(False),
         )
@@ -987,14 +1046,31 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
     others_marks = [
         {
             "worker_id": wid,
-            "foreman_name": name or "Невідомо",
+            "foreman_name": mark_source_label(
+                name or "Невідомо",
+                is_management=is_management,
+                worker_id=wid,
+                edited_by_id=edited_by,
+                locked_at=locked_at,
+            ),
             "shift_status": status,
             "is_present": is_present,
             "hours": hours,
             "minutes": minutes,
             "absence_reason": reason,
         }
-        for wid, is_present, hours, minutes, reason, status, name in res_marks.all()
+        for (
+            wid,
+            is_present,
+            hours,
+            minutes,
+            reason,
+            status,
+            name,
+            is_management,
+            edited_by,
+            locked_at,
+        ) in res_marks.all()
         if wid is not None
     ]
 
@@ -1192,6 +1268,17 @@ async def close_shift_and_notify(
             )
         )
 
+    # «ДФ-3», D9: a supervisor's book hands in only the rows somebody decided.
+    # The panel prefilled every person at 9 hours on a look; handed in as they
+    # stood, those prefills paid the whole roster a full day from one tap.
+    if shift.status == "draft" and shift.foreman_id is not None:
+        res_h = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
+        holder = res_h.scalar_one_or_none()
+        if holder is not None and own_mark_never_waits(holder):
+            await drop_untouched_prefills(
+                db, shift, holder.id, actor.full_name if actor is not None else holder.full_name
+            )
+
     # Same rule as /sync-shift: submitting is the foreman's attendance.
     await _ensure_self_attendance(db, shift)
 
@@ -1293,6 +1380,11 @@ async def reopen_shift(
     # submitted, so «Відкликано звіт» would name a report nobody wrote. This is
     # the door a crew takes into a day the holder has already marked himself.
     self_marked_only = not was_exported and shift.submitted_at is None
+    # «ДФ-3», D3: read before the status moves — once the shift is a draft the
+    # question would no longer see the export this very shift belonged to.
+    from services.exported_day import day_is_exported
+
+    day_exported = await day_is_exported(db, shift.date)
     shift.status = "draft"
     if was_exported:
         shift.reopened_at = now_kyiv()
@@ -1312,6 +1404,16 @@ async def reopen_shift(
             description=description,
         )
     )
+    # «ДФ-3», D2 (4): a supervisor's own manual row leaves the shift that has
+    # just become a draft, so his day stays counted while the crew's marks wait.
+    # Never on an exported day (D3): the recall of an exported shift moves
+    # nothing, its rows wait for the deliberate re-export together.
+    if shift.foreman_id is not None and not day_exported:
+        holder = (
+            await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
+        ).scalar_one_or_none()
+        if holder is not None:
+            await move_own_row_on_reopen(db, holder, shift, current_user.full_name)
     await db.commit()
 
     # The owner recalling his own shift is looking at the panel; a reopen by
@@ -1683,6 +1785,49 @@ def _output_key(row) -> tuple:
     )
 
 
+async def _own_entry_into_management(
+    db: AsyncSession, shift: Shift, held: OwnRow, entry: AttendanceItem, foreman: Worker
+) -> None:
+    """The hand-in's entry for the holder, when the management shift holds his row.
+
+    `closed` and unlocked: the entry updates THAT row — the replay stays
+    authoritative for his own mark, as it is for the rest of the payload.
+    `exported` or locked: dropped with a log line, the way a tombstoned id is
+    dropped. Either way an unlocked copy of him in this shift goes, so the
+    hand-in ends with exactly one row of the holder on the date. No commit.
+    """
+    if held.shift.status == "closed" and held.row.locked_at is None:
+        spec = (
+            await db.execute(select(Worker.specialization).where(Worker.id == foreman.id))
+        ).scalar_one_or_none()
+        await db.execute(
+            update(Attendance)
+            .where(Attendance.id == held.row.id, Attendance.locked_at.is_(None))
+            .values(
+                spec_code=spec,
+                is_present=entry.is_present,
+                hours=entry.hours if entry.is_present else 0,
+                minutes=getattr(entry, "minutes", 0) if entry.is_present else 0,
+                absence_reason=None if entry.is_present else getattr(entry, "absence_reason", None),
+                is_auto_self=False,
+                comment=(getattr(entry, "comment", None) or "").strip() or None,
+                marked_at=now_kyiv(),
+                edited_by_id=foreman.id,
+            )
+        )
+        held.shift.last_activity_at = now_kyiv()
+    else:
+        logger.warning(
+            "[SYNC] Shift %s: dropped the holder's own replayed mark — his row %s in the "
+            "management shift %s is %s",
+            shift.id,
+            held.row.id,
+            held.shift.id,
+            "locked" if held.row.locked_at is not None else held.shift.status,
+        )
+    await take_own_rows_out(db, foreman, shift, foreman.full_name)
+
+
 async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, foreman: Worker) -> None:
     """Write the payload's attendance over whatever the shift already holds.
 
@@ -1762,6 +1907,23 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
         by_worker.pop(worker_id, None)
     if not by_worker:
         return
+    # «ДФ-3», D4: the hand-in never forks a second row of the holder. When the
+    # date's management shift holds his own row, his entry goes there or
+    # nowhere — the payload carries every entry of the book, his own included.
+    if foreman.id in by_worker:
+        held = await management_row(db, foreman.id, shift.date)
+        if held is not None:
+            await _own_entry_into_management(db, shift, held, by_worker.pop(foreman.id), foreman)
+            if not by_worker:
+                return
+    # «ДФ-3», D9: a supervisor's payload is the whole book, the untouched
+    # 9-hour prefills included, and stamping an author on each would turn them
+    # into answers. Decided from the server's rows BEFORE the write: a person
+    # whose row is already decided keeps the author stamp; everybody else is
+    # written author-less, the untouched ones are pruned by the one
+    # `_touched` test, and only the survivors (changed values) get the stamp.
+    never_waits = shift.status != "exported" and own_mark_never_waits(foreman)
+    decided = await decided_worker_ids(db, shift.id, set(by_worker)) if never_waits else set()
     # The posts as they stand NOW, which for a replay is the closest honest
     # answer there is: the payload never carried one, and a queue drained a
     # day late is already stamping marked_at with its own clock (H-2).
@@ -1793,7 +1955,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
             "marked_at": now_kyiv(),
             # «Х-10»: a synced row is the foreman's answer, not a prefill — the
             # sign `services/own_shift.py` reads to leave a crew's draft alone.
-            "edited_by_id": foreman.id,
+            "edited_by_id": (foreman.id if not never_waits or a.worker_id in decided else None),
         }
         for a in by_worker.values()
     ]
@@ -1827,6 +1989,22 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
             where=Attendance.locked_at.is_(None),
         )
     )
+
+    if never_waits:
+        await drop_untouched_prefills(db, shift, foreman.id, foreman.full_name)
+        undecided = set(by_worker) - decided
+        if undecided:
+            await db.execute(
+                update(Attendance)
+                .where(
+                    Attendance.shift_id == shift.id,
+                    Attendance.worker_id.in_(undecided),
+                    Attendance.edited_by_id.is_(None),
+                    Attendance.locked_at.is_(None),
+                )
+                .values(edited_by_id=foreman.id)
+                .execution_options(synchronize_session=False)
+            )
 
     await _delete_rows_the_payload_left_out(
         db, shift, foreman, spared=set(by_worker) | set(off_roster) | set(tombstoned)
@@ -2015,6 +2193,10 @@ async def process_offline_sync(
 
     if payload.attendances:
         await _upsert_attendance(db, shift, payload.attendances, foreman)
+    # «ДФ-3», D9: also when the payload carried no attendance or every entry
+    # was dropped before the write — a no-op after `_upsert_attendance` pruned.
+    if shift.status != "exported" and own_mark_never_waits(foreman):
+        await drop_untouched_prefills(db, shift, foreman.id, foreman.full_name)
 
     # Output is replaced only by a payload that actually carries some.
     #
@@ -2152,8 +2334,39 @@ async def _touch_shift_activity(db: AsyncSession, shift_id: int) -> None:
     await db.execute(update(Shift).where(Shift.id == shift_id).values(last_activity_at=now_kyiv()))
 
 
+async def _own_mark_target(db: AsyncSession, shift: Shift, actor: Worker) -> int:
+    """Which shift the holder's own mark from his book goes to («ДФ-3», D5).
+
+    D2 (1) and (2) for everybody: a locked row anywhere refuses with the lock's
+    sentence; a row in the date's management shift is where the mark goes — and
+    once the day is exported that is refused with the shared sentence (D3).
+    D2 (4) for a supervisor on a draft: the management shift, his copy out of
+    the draft. Everybody else, and a day already exported, keep the old rule.
+    """
+    home = await own_row_home(db, actor.id, shift.date)
+    if home is not None and home.row.locked_at is not None:
+        raise AttendanceLockedError(ATTENDANCE_LOCKED_REFUSAL)
+    if home is not None and home.shift.is_management:
+        from services.exported_day import refuse_exported_day
+
+        await refuse_exported_day(db, shift.date, actor)
+        home.shift.last_activity_at = now_kyiv()
+        return home.shift.id
+    if shift.status == "draft":
+        moved = await own_mark_out_of_draft(db, actor, shift, actor.full_name)
+        if moved is not None:
+            return moved.id
+    return shift.id
+
+
 async def upsert_attendance(
-    db: AsyncSession, shift_id: int, worker_id: int, data, *, edited_by_id: int | None = None
+    db: AsyncSession,
+    shift_id: int,
+    worker_id: int,
+    data,
+    *,
+    edited_by_id: int | None = None,
+    actor: Worker | None = None,
 ) -> None:
     """Writes one worker's mark for one shift, idempotently, and commits.
 
@@ -2166,8 +2379,17 @@ async def upsert_attendance(
     what tells a crew the foreman is actually marking from the nine-hour rows
     the panel prefills on a look (`services/own_shift.py`): a self-mark may
     collapse a shift of untouched prefills, never one somebody worked in.
+
+    `actor` is whoever pressed the switch. When it is the holder marking
+    himself in his own book, the row goes where his own mark lives
+    (`_own_mark_target`, «ДФ-3»), which for a supervisor is never a draft.
     """
-    await write_attendance_row(db, shift_id, worker_id, data, edited_by_id=edited_by_id)
+    target_id = shift_id
+    if actor is not None and worker_id == actor.id:
+        shift = (await db.execute(select(Shift).where(Shift.id == shift_id))).scalar_one()
+        if shift.foreman_id == actor.id:
+            target_id = await _own_mark_target(db, shift, actor)
+    await write_attendance_row(db, target_id, worker_id, data, edited_by_id=edited_by_id)
     await _touch_shift_activity(db, shift_id)
     await db.commit()
 
@@ -2416,9 +2638,7 @@ async def write_attendance_row(
     # race-free: a director locking the day between a check and an update would
     # otherwise slip through in the opposite direction.
     if res.first() is None:
-        raise AttendanceLockedError(
-            "Явку цього працівника закріпив керівник — змінити її може лише він"
-        )
+        raise AttendanceLockedError(ATTENDANCE_LOCKED_REFUSAL)
 
 
 async def create_work_log(db: AsyncSession, shift_id: int, data) -> int:
