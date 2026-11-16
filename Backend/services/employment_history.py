@@ -6,9 +6,9 @@ row per change, the shape of `worker_pay_rates` and its rule: the greatest
 `valid_from` not after the day; the earliest row when the day precedes them
 all; «не вказано» for a person with no row.
 
-- `record` is the only write: `admin_people` calls it at registration and at
-  the card's save, in the transaction that writes the column and the journal
-  line. A second write on one date replaces the first (`INSERT … ON CONFLICT`,
+- `record` and `record_change` are the only writes: `admin_people` calls
+  them at registration and at the card's save, in the transaction that
+  writes the column and the journal line. A second write on one date replaces the first (`INSERT … ON CONFLICT`,
   invariant 8) — the same-day rule of the migration's fill.
 - `kinds_on` is the only answer to «яке оформлення було того дня»: one query
   for all rows of those people, resolved in memory, with the next change after
@@ -24,7 +24,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -83,6 +83,38 @@ async def record(
         },
     )
     await db.execute(stmt)
+
+
+async def record_change(
+    db: AsyncSession,
+    worker: Worker,
+    kind: str | None,
+    valid_from: date,
+    actor: Worker | None,
+) -> None:
+    """A change of the kind from `valid_from` on: its row, and every later row taking it.
+
+    The card dates a change no earlier than the start of the run it ends, so a
+    later row can only be a repeat of that run -- the old start a correction
+    moved earlier («діє з … (було з …)»). Left as it is, the repeat would hand
+    the old kind back from its own day. The migration's fill replays a change
+    line by the same rule, so the journal still rebuilds these rows.
+    """
+    await record(db, worker, kind, valid_from, actor)
+    await db.execute(
+        update(WorkerEmploymentKind)
+        .where(
+            WorkerEmploymentKind.worker_id == worker.id,
+            WorkerEmploymentKind.valid_from > valid_from,
+        )
+        .values(
+            kind=kind,
+            set_at=func.now(),
+            set_by_id=actor.id if actor is not None else None,
+            set_by_name=actor.full_name if actor is not None else None,
+        )
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def history(db: AsyncSession, worker_id: int) -> list[Entry]:

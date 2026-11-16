@@ -9,16 +9,18 @@ two writers in `admin_people`, the card's «Діє з» with its refusals, and t
 nothing else reads or writes the table.
 """
 
+import importlib.util
 import re
 from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from core.timeutils import today_kyiv
 from database.models import Worker, WorkerEmploymentKind, WorkerJournalEntry
 from services import employment_history
+from services.admin_people import EMPLOYMENT_KIND_REFUSAL
 from services.employment_history import Entry, KindOnDay, kinds_on, resolve
 
 pytestmark = pytest.mark.db
@@ -415,3 +417,267 @@ class TestTheDateItCountsFrom:
         await db.refresh(person)
         assert person.employment_kind_since == since
         assert await rows_of(db, person.id) == [(since, "official")]
+
+    async def test_a_change_after_a_correction_counts_from_the_corrected_start(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """Review probe 2: the correction leaves the old start behind as a repeat;
+        a change dated between the two is judged by the run's start, and the
+        repeat takes the new kind, so no day after it hands the old kind back."""
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await employment_history.record(db, person, "unofficial", t - timedelta(days=60), hr)
+        await employment_history.record(db, person, "official", t - timedelta(days=3), hr)
+        person.employment_kind = "official"
+        person.employment_kind_since = t - timedelta(days=3)
+        await db.commit()
+        headers = auth_cookie(hr)
+
+        corrected = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "solderer",
+                "employment_kind_since": (t - timedelta(days=20)).isoformat(),
+            },
+            headers=headers,
+        )
+        changed = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "solderer",
+                "employment_kind": "trainee",
+                "employment_kind_since": (t - timedelta(days=10)).isoformat(),
+            },
+            headers=headers,
+        )
+
+        assert corrected.status_code == 200, corrected.text
+        assert changed.status_code == 200, changed.text
+        await db.refresh(person)
+        assert (person.employment_kind, person.employment_kind_since) == (
+            "trainee",
+            t - timedelta(days=10),
+        )
+        assert await rows_of(db, person.id) == [
+            (t - timedelta(days=60), "unofficial"),
+            (t - timedelta(days=20), "official"),
+            (t - timedelta(days=10), "trainee"),
+            (t - timedelta(days=3), "trainee"),
+        ]
+        days = [t - timedelta(days=15), t - timedelta(days=3), t]
+        held = await kinds_on(db, [person.id], days)
+        assert [held[(person.id, when)].kind for when in days] == [
+            "official",
+            "trainee",
+            "trainee",
+        ]
+
+    async def test_a_change_before_the_corrected_start_is_refused(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await employment_history.record(db, person, "unofficial", t - timedelta(days=60), hr)
+        await employment_history.record(db, person, "official", t - timedelta(days=20), hr)
+        await employment_history.record(db, person, "official", t - timedelta(days=3), hr)
+        person.employment_kind = "official"
+        person.employment_kind_since = t - timedelta(days=20)
+        await db.commit()
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "solderer",
+                "employment_kind": "trainee",
+                "employment_kind_since": (t - timedelta(days=25)).isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 422
+        assert res.json()["detail"] == (
+            f"Раніше, {t - timedelta(days=20):%d.%m.%Y}, оформлення вже змінювали — "
+            "дата має бути пізнішою"
+        )
+        assert len(await rows_of(db, person.id)) == 3
+
+    async def test_a_hire_who_has_not_started_is_not_refiled_before_the_first_day(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """Review probe 2b: the first day is the run's start; today is before it,
+        and the sentence names the first day, not an «earlier change»."""
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        first_day = today_kyiv() + timedelta(days=4)
+        person.starts_on = first_day
+        await employment_history.record(db, person, "trainee", first_day, hr)
+        person.employment_kind = "trainee"
+        person.employment_kind_since = first_day
+        await db.commit()
+        headers = auth_cookie(hr)
+
+        today = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "solderer",
+                "employment_kind": "official",
+                "employment_kind_since": today_kyiv().isoformat(),
+            },
+            headers=headers,
+        )
+        undated = await client.put(
+            CARD.format(id=person.id),
+            json={"specialization": "solderer", "employment_kind": "official"},
+            headers=headers,
+        )
+
+        assert today.status_code == 422
+        assert today.json()["detail"] == (
+            f"Перший робочий день — {first_day:%d.%m.%Y}: оформлення не може змінитися раніше"
+        )
+        assert undated.status_code == 200, undated.text
+        assert await rows_of(db, person.id) == [(first_day, "official")]
+
+    async def test_the_journal_rebuilds_the_rows_the_card_wrote(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """Review probe 4: the card's own lines, re-read by the migration's fill,
+        give back the rows the card wrote -- the change inside a corrected run
+        included."""
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        await db.commit()
+        t = today_kyiv()
+        steps = [
+            {"employment_kind": "trainee", "employment_kind_since": t - timedelta(days=50)},
+            {"employment_kind": "unofficial", "employment_kind_since": t - timedelta(days=30)},
+            {"employment_kind_since": t - timedelta(days=35)},
+            {"employment_kind": "official", "employment_kind_since": t - timedelta(days=32)},
+            {"employment_kind": "trainee"},
+            {"employment_kind": None},
+            {"employment_kind": "official", "employment_kind_since": t - timedelta(days=1)},
+        ]
+        codes = []
+        for step in steps:
+            body = {
+                key: value.isoformat() if isinstance(value, date) else value
+                for key, value in step.items()
+            }
+            res = await client.put(
+                CARD.format(id=person.id),
+                json={"specialization": "solderer", **body},
+                headers=auth_cookie(hr),
+            )
+            codes.append(res.status_code)
+        live = await rows_of(db, person.id)
+        spec = importlib.util.spec_from_file_location(
+            "zh9_fill",
+            BACKEND / "alembic" / "versions" / "f1c7a3e9b258_employment_kinds_by_date.py",
+        )
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+
+        await db.execute(delete(WorkerEmploymentKind))
+        connection = await db.connection()
+        await connection.run_sync(migration._fill)
+
+        assert codes == [200, 200, 200, 200, 200, 200, 422]
+        assert live == [
+            (t - timedelta(days=50), "trainee"),
+            (t - timedelta(days=35), "unofficial"),
+            (t - timedelta(days=32), "official"),
+            (t - timedelta(days=30), "official"),
+            (t, None),
+        ]
+        assert await rows_of(db, person.id) == live
+
+
+# --- the office right -----------------------------------------------------------
+
+
+class TestOnlyTheOfficeFilesPeople:
+    """Review item 1: REGISTER_WORKERS without EXPORT_SALARY (a foreman) may not
+    write «Оформлення» or «Діє з», nor read either out of a refusal."""
+
+    async def filed_person(self, db, make_worker):
+        person = await make_worker("worker", specialization="solderer")
+        since = today_kyiv() - timedelta(days=10)
+        await employment_history.record(db, person, "unofficial", date(2026, 1, 5), None)
+        await employment_history.record(db, person, "official", since, None)
+        person.employment_kind = "official"
+        person.employment_kind_since = since
+        await db.commit()
+        return person, since
+
+    @pytest.mark.parametrize(
+        "sent",
+        [
+            {"employment_kind_since": 5},
+            {"employment_kind_since": 30},
+            {"employment_kind": "trainee"},
+            {"employment_kind": "trainee", "employment_kind_since": 2},
+            {"employment_kind": "official"},
+        ],
+    )
+    async def test_a_foreman_is_refused_before_anything_is_read_or_written(
+        self, client, db, make_worker, auth_cookie, sent
+    ):
+        foreman = await make_worker("sub_admin")
+        person, since = await self.filed_person(db, make_worker)
+        before = await rows_of(db, person.id)
+        body = {
+            key: (today_kyiv() - timedelta(days=value)).isoformat()
+            if key.endswith("since")
+            else value
+            for key, value in sent.items()
+        }
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={"specialization": "solderer", **body},
+            headers=auth_cookie(foreman),
+        )
+
+        assert res.status_code == 403
+        detail = res.json()["detail"]
+        assert detail == EMPLOYMENT_KIND_REFUSAL
+        for leak in ("Офіційно", "Неофіційно", f"{since:%d.%m.%Y}", "2026", "Раніше"):
+            assert leak not in detail
+        await db.refresh(person)
+        assert (person.employment_kind, person.employment_kind_since) == ("official", since)
+        assert await rows_of(db, person.id) == before
+        assert await office_lines(db, person.id) == []
+
+    async def test_a_foreman_still_saves_the_rest_of_the_card(
+        self, client, db, make_worker, auth_cookie
+    ):
+        foreman = await make_worker("sub_admin")
+        person, since = await self.filed_person(db, make_worker)
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={"specialization": "welder"},
+            headers=auth_cookie(foreman),
+        )
+
+        assert res.status_code == 200, res.text
+        await db.refresh(person)
+        assert person.specialization == "welder"
+        assert (person.employment_kind, person.employment_kind_since) == ("official", since)
+
+    async def test_hr_holds_the_right(self, client, db, make_worker, auth_cookie):
+        hr = await make_worker("hr")
+        person, since = await self.filed_person(db, make_worker)
+        earlier = since - timedelta(days=3)
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={"specialization": "solderer", "employment_kind_since": earlier.isoformat()},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        await db.refresh(person)
+        assert person.employment_kind_since == earlier

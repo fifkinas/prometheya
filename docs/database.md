@@ -3112,19 +3112,29 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
   row; no row is «не вказано». `1970-01-01` (`SINCE_BEFORE_RECORDS`) stands for
   «before any record» and is never shown.
 - **One writer, one reader.** `employment_history.record` (an `ON CONFLICT`
-  upsert on the natural key, invariant 8; the caller commits) and
-  `kinds_on` / `history`; nothing else names the table
-  (`tests/test_employment_history.py`). `admin_people` writes at registration
-  (dated by `starts_on` or today) and at the card's save, in the same
-  transaction as the column. Rows are never edited by hand and never deleted:
-  a correction of «Діє з» adds a row.
-- **«Діє з» on the card** (`employment_kind_since` on the profile PUT): today
-  by default (a future hire: their first day); never later than that (««Діє з»
-  не може бути пізніше за сьогодні»); not before the previous change («Раніше,
-  dd.mm.yyyy, оформлення вже змінювали — дата має бути пізнішою»). A date sent
-  alone for an unchanged kind moves its start EARLIER only — a later start
-  would leave the older row saying the kind held all along — and is journaled
-  «оформлення 'K': діє з … (було з …)».
+  upsert on the natural key, invariant 8; the caller commits), its
+  `record_change` for a change of the kind, and `kinds_on` / `history`;
+  nothing else names the table (`tests/test_employment_history.py`).
+  `admin_people` writes at registration (dated by `starts_on` or today) and at
+  the card's save, in the same transaction as the column. Rows are never
+  deleted: a correction of «Діє з» adds a row.
+- **«Діє з» on the card** (`employment_kind_since` on the profile PUT), behind
+  `EXPORT_SALARY` like the column on every screen: without it either key is a
+  403 that names neither the kind nor a date, raised before the history is
+  read (a foreman holds `REGISTER_WORKERS`; review of «Ж-9»). The save locks
+  the worker's row (`FOR UPDATE`) first, so two saves of one card are judged
+  one after the other (`tests/test_concurrency.py`). A change counts from
+  today by default (a future hire: their first day); never later than that
+  (««Діє з» не може бути пізніше за сьогодні»); not before the day the current
+  kind's run STARTED — the earliest of the trailing rows that carry it, not
+  the newest («Раніше, dd.mm.yyyy, оформлення вже змінювали — дата має бути
+  пізнішою»; for a hire who has not started, «Перший робочий день — …»). A
+  row of that run dated after the change — the old start a correction left
+  behind — takes the new kind (`record_change`), or it would hand the old kind
+  back from its day; the fill replays a change line by the same rule. A date
+  sent alone for an unchanged kind moves its start EARLIER only — a later
+  start would leave the older row saying the kind held all along — and is
+  journaled «оформлення 'K': діє з … (було з …)».
 - **Repair, then constrain.** Up reads `worker_journal` per person in order:
   each «оформлення: 'X' на 'Y' [з dd.mm.yyyy]» line becomes a row (a same-day
   pair keeps the later), the first change's «from» opens the history (dated by
@@ -3135,9 +3145,10 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
   рядків заповнено N (людей M); … пропущено U; закривальних рядків … C; …
   без працівника пропущено G». Down drops the table and counts the rows.
 - **The harness.** Stage [74/75] of `scripts/check_migration_repairs.py`:
-  down to `e3c9a5d1f742`, plant D2's six shapes (a chain of changes, a same-day
+  down to `e3c9a5d1f742`, plant D2's seven shapes (a chain of changes, a same-day
   pair, a card that contradicts its journal, an undated kind, the unknown
-  label «Офіціально», a line with no worker), up (the counts, the expected
+  label «Офіціально», a line with no worker, and the card's own dated lines —
+  «з dd.mm.yyyy», «діє з», a change inside the corrected run), up (the counts, the expected
   rows, the CHECK and the unique key bite), down (counted, the journal kept),
   up again (the same), the planted rows removed.
 

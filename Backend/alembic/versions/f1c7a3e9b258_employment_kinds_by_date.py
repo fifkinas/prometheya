@@ -20,7 +20,8 @@ and `ck_worker_employment_kinds_kind` (the card's vocabulary).
 
 - each change line «оформлення: 'X' на 'Y'» of `worker_journal` becomes a row
   (Y, the line's day — or the day the line names, «… з 01.11.2026»); a second
-  change on one day replaces the first;
+  change on one day replaces the first, and rows already dated later (the
+  old start a correction left behind) take Y too, as on the card;
 - before them one opening row with the first line's X, unless X is
   «не вказано» (a first filling is not a change); it is dated by the
   registration line when that line names the same kind, else 1970-01-01
@@ -151,7 +152,11 @@ def _fill(bind) -> tuple[int, int, int, int, int]:
                         else SINCE_BEFORE_RECORDS
                     )
                     person.rows.setdefault(since, (opening, None, None))
-            # A second change on one day replaces the first.
+            # A second change on one day replaces the first, and a change
+            # dated inside a corrected run takes that run's later repeat with
+            # it -- the card's rule (`employment_history.record_change`).
+            for later in [known for known in person.rows if known > day]:
+                person.rows[later] = (CHANGE_LABELS[after], *stamp)
             person.rows[day] = (CHANGE_LABELS[after], *stamp)
             continue
         correction = CORRECTION.search(details)

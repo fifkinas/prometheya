@@ -97,6 +97,13 @@ PHONE_DIGITS = 9
 # said one way, whichever of the two the person meets first.
 STEALTH_REFUSAL = "Стелс-режим змінюють лише керівник зміни, директор і програміст."
 
+# Why the card refuses «Оформлення» and «Діє з» to a caller without
+# EXPORT_SALARY. Names neither the person's kind nor a date: the refusal is
+# about the caller, and it is raised before the history is read.
+EMPLOYMENT_KIND_REFUSAL = (
+    "Оформлення та «Діє з» змінює лише той, хто завантажує зарплатну відомість."
+)
+
 
 def normalized_phone(raw: str | None) -> str | None:
     """A typed number as the database stores it: «+380XXXXXXXXX», or None.
@@ -527,6 +534,14 @@ def _since_refusal(previous: date) -> HTTPException:
     )
 
 
+def _run_start(rows: list[employment_history.Entry], kind: str | None) -> int:
+    """Where the current kind's run begins: the index of the first trailing row carrying it."""
+    run = len(rows)
+    while run > 0 and rows[run - 1].kind == kind:
+        run -= 1
+    return run
+
+
 async def _employment_change(
     db: AsyncSession, worker: Worker, data, current_user: Worker, office_changes: list[str]
 ) -> None:
@@ -534,8 +549,10 @@ async def _employment_change(
 
     Two acts, both additive. A change of the kind takes the day it counts from
     — today by default (a hire's first day while they wait in the archive),
-    never later, never before the row it follows — and becomes the card's
-    `employment_kind_since`, the dated row and a journal line «… з 01.11.2026».
+    never later, never before the day the current kind's run started — and
+    becomes the card's `employment_kind_since`, the dated row and a journal
+    line «… з 01.11.2026». Rows of that run dated after the change (the old
+    start a correction left behind) take the new kind with it.
     A correction of the date alone adds a row for the same kind from the new
     day and journals «… діє з 01.11.2026 (було з 14.11.2026)»: nothing is
     edited or deleted, so a date may only move earlier — a later one would
@@ -558,12 +575,28 @@ async def _employment_change(
         if valid_from > latest:
             raise HTTPException(status_code=422, detail="«Діє з» не може бути пізніше за сьогодні")
         rows = await employment_history.history(db, worker.id)
+        # The change follows the current kind's run, so it is judged against
+        # where that run STARTS -- not against its newest row, which after a
+        # correction is the old start left behind as a repeat.
+        run = _run_start(rows, worker.employment_kind)
+        started = rows[run].valid_from if run < len(rows) else None
+        if started is None and rows:
+            started = rows[-1].valid_from
         if (
-            rows
-            and rows[-1].valid_from != employment_history.SINCE_BEFORE_RECORDS
-            and valid_from < rows[-1].valid_from
+            started is not None
+            and started != employment_history.SINCE_BEFORE_RECORDS
+            and valid_from < started
         ):
-            raise _since_refusal(rows[-1].valid_from)
+            if started > today:
+                # Only a hire who waits in the archive is filed from a later day.
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Перший робочий день — {started:%d.%m.%Y}: "
+                        "оформлення не може змінитися раніше"
+                    ),
+                )
+            raise _since_refusal(started)
         office_changes.append(
             f"оформлення: '{_kind_label(worker.employment_kind)}' на "
             f"'{_kind_label(new_kind)}' з {valid_from:%d.%m.%Y}"
@@ -572,7 +605,7 @@ async def _employment_change(
         # A cleared kind clears the date with it: «не вказано з 12.09» is not a
         # sentence on the card; the dated row still says it from that day.
         worker.employment_kind_since = valid_from if new_kind else None
-        await employment_history.record(db, worker, new_kind, valid_from, current_user)
+        await employment_history.record_change(db, worker, new_kind, valid_from, current_user)
         return
 
     kind = worker.employment_kind
@@ -581,10 +614,7 @@ async def _employment_change(
     if asked_since > latest:
         raise HTTPException(status_code=422, detail="«Діє з» не може бути пізніше за сьогодні")
     rows = await employment_history.history(db, worker.id)
-    # The current kind's run: the trailing rows that carry it.
-    run = len(rows)
-    while run > 0 and rows[run - 1].kind == kind:
-        run -= 1
+    run = _run_start(rows, kind)
     started = rows[run].valid_from if run < len(rows) else worker.employment_kind_since
     if (
         started is not None
@@ -631,10 +661,31 @@ async def update_worker_profile(
     Returns the reset summary for the route's answer, or None when the post
     did not change or the move landed on the bundle already worn.
     """
-    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    # The row is locked for the whole save: «Діє з» is judged against the dated
+    # history, and two saves of one card that both read it before either
+    # committed would each pass and file the person under the loser's kind
+    # (review of «Ж-9», probe 5). The second save waits here and then reads the
+    # card and the rows the first one left.
+    res = await db.execute(
+        select(Worker)
+        .where(Worker.id == worker_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     worker = res.scalar_one_or_none()
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+
+    # «Оформлення» is the office's column, read behind EXPORT_SALARY on every
+    # screen; REGISTER_WORKERS alone (a foreman) does not see it on the card,
+    # and must not write it either -- nor learn it from a refusal: the dating
+    # rules below name the kind and its day, so the question is asked before
+    # a single row of the history is read.
+    sent_now = getattr(data, "model_fields_set", None) or set()
+    if {"employment_kind", "employment_kind_since"} & set(sent_now) and (
+        Permission.EXPORT_SALARY not in permissions_for(current_user)
+    ):
+        raise ForbiddenError(EMPLOYMENT_KIND_REFUSAL)
 
     # «БХ-1»: the office doors below read the post dictionary.
     await ensure_specs_fresh(db)
