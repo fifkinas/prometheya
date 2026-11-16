@@ -1571,6 +1571,35 @@ The server's half is `docs/auth.md` «A worker signs in from a known phone». Th
 - **A refetch that fails keeps the list.** The 30 s poll losing one answer draws «Список не оновився: {message}» and «Оновити» above the rows it had; only a list that never came is the empty-and-failed state. A refused forget reads the list again, as a refused answer does.
 - **Leaving says why.** `useLeaveSession(notice?)` carries one sentence in router state to `/`; `useLeaveNotice` reads it off the location for `UnifiedLogin`, which draws it above the field as a status, not a refusal. Derived and never copied, so the next navigation takes it; the browser's own `history.state.usr` is emptied by `replaceState` as soon as it is read, so a reload does not say it again.
 
+## «Вхід з дому» on three screens («СК-45», P-125, P-151 A1)
+
+The backend's half is `docs/auth.md` «Вхід з дому». Every call is in
+`src/api/home.api.ts`; the keys are `homeKeys` and `authKeys.myHomeLogin`.
+
+- **The block** — `features/profile/HomeLoginBlock.tsx`, in `MyProfileModal`
+  under «Підключити Telegram», hidden for a password post. It draws the
+  server's `reason` («Спочатку підключіть Telegram», «Відскануйте код зі столу»,
+  «Telegram змінився — задайте пароль ще раз», the switch off) instead of a
+  button, never its own guess. A refused PUT keeps the field and says
+  `error.message`; a taken one clears it and says «Вхід з дому увімкнено. Цей
+  телефон пам'ятає вас до {DD.MM.YYYY}.» from the answer's `expires_at`. No
+  modal for one field.
+- **The door** — `features/auth/HomeLoginDoor.tsx`, the step `HOME` of
+  `UnifiedLogin`, offered under the Telegram instruction only when
+  `/auth/identify` says `home_login`. One pending login per browser: the form
+  is gone while the wait screen polls, «Скасувати» and every final answer drop
+  the token, and a new password is a new token. Confirmed invalidates
+  `homeKeys.session()`, which opens the cabinet.
+- **The cabinet** — `MobileAuth/components/HomeCabinet.tsx`, rendered by
+  `MobileAuth` at `/` when the floor check said «no session» and `/home/check`
+  answered. Its three screens are the floor cabinet's own `WorkerPayTab` and
+  `MyProductionBlock`, read through `CabinetReadsContext` = `HOME_READS`
+  (`MobileAuth/cabinetReads.ts`) — the figures cannot drift from the phone at
+  the plant. What writes (asks, «Оскаржити день», «Мої запити») is not drawn
+  when `reads.home`. A 401 on any home read asks `/home/check` again; the
+  session query clears a dead cookie and hands the server's sentence to the
+  login page (`homeNotice`).
+
 ## A refusal the person can act on
 
 ### A screen that may print for nobody says so instead of offering names

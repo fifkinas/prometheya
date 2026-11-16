@@ -3,16 +3,29 @@ import { CalendarDays, House, Printer, UserRound, type LucideIcon } from 'lucide
 
 export type CabinetScreen = 'today' | 'print' | 'days' | 'profile';
 
-const CABINET_SCREENS: { id: CabinetScreen; label: string; icon: LucideIcon }[] = [
+/** One screen of a dock: its id (the `tab-{id}` / `panel-{id}` pair), its word, its icon. */
+export interface DockScreen<T extends string> {
+    id: T;
+    label: string;
+    icon: LucideIcon;
+}
+
+const CABINET_SCREENS: DockScreen<CabinetScreen>[] = [
     { id: 'today', label: 'Сьогодні', icon: House },
     { id: 'print', label: 'Друк', icon: Printer },
     { id: 'days', label: 'Табель', icon: CalendarDays },
     { id: 'profile', label: 'Профіль', icon: UserRound },
 ];
 
-interface CabinetDockProps {
-    active: CabinetScreen;
-    onChange: (screen: CabinetScreen) => void;
+interface CabinetDockProps<T extends string> {
+    active: T;
+    onChange: (screen: T) => void;
+    /**
+     * The screens, when they are not the floor cabinet's four — the home
+     * cabinet («СК-45») has three. Three or four: the dock is that many equal
+     * columns.
+     */
+    screens?: DockScreen<T>[];
 }
 
 /**
@@ -25,18 +38,23 @@ interface CabinetDockProps {
  * because the screen scrolls under it; the pill's tint fades in over
  * `--dur-2` and not at all under reduced motion.
  */
-export function CabinetDock({ active, onChange }: CabinetDockProps) {
+export function CabinetDock<T extends string = CabinetScreen>({
+    active,
+    onChange,
+    screens,
+}: CabinetDockProps<T>) {
     const listRef = useRef<HTMLDivElement>(null);
+    const items = screens ?? (CABINET_SCREENS as unknown as DockScreen<T>[]);
 
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-        const index = CABINET_SCREENS.findIndex((s) => s.id === active);
-        const last = CABINET_SCREENS.length - 1;
+        const index = items.findIndex((s) => s.id === active);
+        const last = items.length - 1;
         let next = -1;
         if (event.key === 'ArrowRight') next = index === last ? 0 : index + 1;
         else if (event.key === 'ArrowLeft') next = index === 0 ? last : index - 1;
         else if (event.key === 'Home') next = 0;
         else if (event.key === 'End') next = last;
-        const target = CABINET_SCREENS[next];
+        const target = items[next];
         if (!target) return;
         event.preventDefault();
         onChange(target.id);
@@ -56,9 +74,11 @@ export function CabinetDock({ active, onChange }: CabinetDockProps) {
                 role="tablist"
                 aria-label="Розділи кабінету"
                 onKeyDown={onKeyDown}
-                className="mx-auto grid max-w-3xl grid-cols-4 px-1.5 pt-1.5"
+                className={`mx-auto grid max-w-3xl px-1.5 pt-1.5 ${
+                    items.length === 3 ? 'grid-cols-3' : 'grid-cols-4'
+                }`}
             >
-                {CABINET_SCREENS.map(({ id, label, icon: Icon }) => {
+                {items.map(({ id, label, icon: Icon }) => {
                     const selected = id === active;
                     return (
                         <button

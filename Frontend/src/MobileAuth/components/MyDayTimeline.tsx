@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { authApi } from '@/api/authService';
-import { authKeys } from '@/api/queryKeys';
+import { useCabinetReads } from '@/MobileAuth/cabinetReads';
 import DayPicker from '@/features/production/DayPicker';
 import { daysWindow } from '@/features/production/dayStrip';
 import DayTimeline from '@/features/production/DayTimeline';
@@ -25,16 +24,10 @@ export function MyDayTimeline({ day: base }: MyDayTimelineProps) {
     const day = picked?.base === base ? picked.day : base;
     const range = daysWindow(day);
 
-    const production = useQuery({
-        queryKey: authKeys.myProduction(day),
-        queryFn: () => authApi.getMyProduction(day),
-        staleTime: 30_000,
-    });
-    const days = useQuery({
-        queryKey: authKeys.myScanDays(range.from, range.to),
-        queryFn: () => authApi.getMyScanDays(range.from, range.to),
-        staleTime: 60_000,
-    });
+    // The floor's `/profile/*` or, in the home cabinet, `/home/*` («СК-45»).
+    const reads = useCabinetReads();
+    const production = useQuery({ ...reads.production(day), staleTime: 30_000 });
+    const days = useQuery({ ...reads.scanDays(range.from, range.to), staleTime: 60_000 });
 
     return (
         <div className="flex flex-col gap-3">

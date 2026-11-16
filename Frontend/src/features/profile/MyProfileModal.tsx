@@ -9,6 +9,7 @@ import { getRoleLabel } from '@/lib/roles';
 import DevicesPanel from './DevicesPanel';
 import NotificationsPanel from './NotificationsPanel';
 import SettingsPanel from './SettingsPanel';
+import HomeLoginBlock from './HomeLoginBlock';
 import TelegramLinkBlock from './TelegramLinkBlock';
 
 /**
@@ -238,6 +239,9 @@ export default function MyProfileModal({ onClose }: MyProfileModalProps) {
                                     lostWithPhone={profile.telegram_lost_with_phone === true}
                                 />
                             )}
+                            {/* «СК-45», D5: under the Telegram it hangs on. A
+                                password post has its own door from home. */}
+                            {profile.password_login !== true && <HomeLoginBlock />}
                         </div>
                     )}
                 </TabPanel>

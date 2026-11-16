@@ -177,6 +177,12 @@ export const IdentifySchema = z.object({
      * and «ваш пароль скинуло керівництво».
      */
     password_reset: z.boolean(),
+    /**
+     * The plant's switch «Вхід з дому для працівників» («СК-45», D4): a fact
+     * about the plant, the same on all three answers, so it tells nobody what
+     * the contact is. Optional for a server from before the door.
+     */
+    home_login: z.boolean().optional(),
 });
 export type IdentifyResult = z.infer<typeof IdentifySchema>;
 
@@ -516,7 +522,9 @@ export const MyProductionSchema = z.object({
                 defect_stage: z.string().nullable(),
                 pass_no: z.number().int(),
                 found_at: z.string().nullable(),
-                found_by_name: z.string().nullable(),
+                // Absent from home (`/home/production` drops the names of other
+                // people, «СК-45»): read as unknown, never as a contract break.
+                found_by_name: z.string().nullable().default(null),
             }),
         )
         .optional(),

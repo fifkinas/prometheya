@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import {
-    CalendarDays,
     LogOut,
     Printer,
     QrCode,
@@ -46,6 +45,8 @@ import { TodayCard } from './TodayCard';
 import { TableCard } from './TableCard';
 import { SelfProfile } from '@/features/people/SelfProfile';
 import { PayCard } from './PayCard';
+import { CabinetIdentity } from './CabinetIdentity';
+import { CabinetDayField } from './CabinetDayField';
 
 /**
  * The chat went with the phone that bound it («СК-35»): told on the next open of the
@@ -254,7 +255,6 @@ export function Dashboard({
         });
 
     const pickDay = (picked: string) => {
-        if (!picked) return;
         onDayChange(picked);
         setPayMonth(monthStart(picked));
     };
@@ -430,24 +430,7 @@ export function Dashboard({
 
             <TabPanel id="days" active={screen}>
                 <div className="flex flex-col gap-4">
-                    {/* `max` is today IN KYIV — a day that has not happened is
-                        refused by the server anyway, and a picker that offers
-                        one invites the refusal. */}
-                    <Card padding="md">
-                        <label className="flex max-w-full min-w-0 flex-col gap-2 sm:max-w-[280px]">
-                            <span className="flex items-center gap-2 text-sm font-semibold text-ink">
-                                <CalendarDays size={16} aria-hidden="true" />
-                                Дані за день
-                            </span>
-                            <input
-                                type="date"
-                                value={day}
-                                max={todayKyivISO()}
-                                onChange={(e) => pickDay(e.target.value)}
-                                className="max-w-full min-w-0 rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
-                            />
-                        </label>
-                    </Card>
+                    <CabinetDayField day={day} onChange={pickDay} />
 
                     {/* The refusal, before anything that would be drawn empty
                         because of it — the server's sentence word for word
@@ -480,19 +463,12 @@ export function Dashboard({
                         same card a foreman opens, read from the same route. */}
                     <SelfProfile
                         fallback={
-                            <div className="flex min-w-0 items-center gap-3">
-                                <Avatar name={workerName} src={ownPhoto('thumb')} size="lg" />
-                                <div className="min-w-0 flex-1">
-                                    <p className="m-0 text-[17px] leading-tight font-bold break-words text-ink">
-                                        {workerName}
-                                    </p>
-                                    <p className="m-0 text-[13px] text-ink-muted tabular-nums">
-                                        {[post, `табельний № ${workerNumber}`]
-                                            .filter(Boolean)
-                                            .join(' · ')}
-                                    </p>
-                                </div>
-                            </div>
+                            <CabinetIdentity
+                                name={workerName}
+                                post={post}
+                                workerNumber={workerNumber}
+                                photoSrc={ownPhoto('thumb')}
+                            />
                         }
                     />
                     <Card padding="md" className="flex flex-col gap-3">

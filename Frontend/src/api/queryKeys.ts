@@ -135,6 +135,11 @@ export const authKeys = {
      * by an overlay that never unmounts.
      */
     viewingAs: () => ['auth', 'viewing-as'] as const,
+    /**
+     * The block «Вхід з дому» in «Мій профіль» (GET /auth/profile/home-login,
+     * «СК-45»). No id, like every key here: the floor cookie is the identity.
+     */
+    myHomeLogin: () => ['auth', 'my-home-login'] as const,
 };
 
 export const foremanKeys = {
@@ -832,4 +837,18 @@ export const peopleKeys = {
     all: ['people'] as const,
     profile: (workerId: number) => ['people', 'profile', workerId] as const,
     me: () => ['people', 'profile', 'me'] as const,
+};
+
+/* «СК-45»: what a home session reads (`/api/v1/home/*`, cookie `home_code`). A
+   namespace of its own, never under `auth`: the floor cabinet and the home
+   cabinet read the same shapes from two doors, and one cache entry for both
+   would draw a floor answer on the home screen or the other way round. */
+export const homeKeys = {
+    all: ['home'] as const,
+    /** Whether this browser holds a live home session (GET /home/check). */
+    session: () => ['home', 'session'] as const,
+    profile: () => ['home', 'profile'] as const,
+    pay: (month: string) => ['home', 'pay', month] as const,
+    production: (day: string) => ['home', 'production', day] as const,
+    scanDays: (from: string, to: string) => ['home', 'scan-days', from, to] as const,
 };

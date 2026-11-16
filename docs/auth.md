@@ -564,6 +564,20 @@ password and ends every home session. `POST /home/logout` ends this session
 only. The e2e stack delivers the press to its log (`core/e2e_two_factor.py`);
 no test reaches Telegram.
 
+**The screens** (the frontend half). «Мій профіль» draws the block «Вхід з
+дому» under «Підключити Telegram» (`features/profile/HomeLoginBlock.tsx`): the
+server's `reason` instead of a button that would fail, one field and one button
+that names its act, the live sessions with «Вийти», and after a PUT the server
+took the A1 sentence with the date from its `expires_at`. The login page offers
+«Увійти з дому за паролем» under the Telegram instruction only when `/auth/identify`
+says `home_login` (`features/auth/HomeLoginDoor.tsx`); the wait screen polls
+every 2 s, drops its token on «Скасувати» and on every final answer, and says
+each refusal in the server's words with the password cleared and the number
+kept. The home cabinet (`MobileAuth/components/HomeCabinet.tsx`) is asked only
+when the floor session answered «no session» — the floor wins (D9) — and a dead
+home cookie is cleared through `POST /home/logout` so the login page shows the
+server's sentence once, the day-90 one included.
+
 **What remains** (P-125 residuals). A phone left signed in at home is a pay slip
 readable for up to 90 days by whoever holds it; «Вимкнути», the list of
 sessions, a new password or the switch end it. Whether Safari keeps a
