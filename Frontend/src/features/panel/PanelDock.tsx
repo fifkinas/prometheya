@@ -1,9 +1,11 @@
-import { useState, type MouseEvent } from 'react';
+import { useRef, useState, type MouseEvent } from 'react';
 import { Ellipsis } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import { Modal } from '@/components/ui';
 import type { NavItem } from '@/components/layout/types';
+
+import { useTravellingMark } from './useTravellingMark';
 
 /** A section as the dock and the sheet draw it: the nav entry and its whole address. */
 export type DockSection = NavItem & { to: string };
@@ -90,6 +92,8 @@ interface PanelDockProps {
     sections: readonly DockSection[];
     /** The id of the open section, or '' on the door. */
     active: string;
+    /** A section is about to be opened («Р-27i»): the shell starts its chunk and its read. */
+    onIntent?: ((id: string) => void) | undefined;
 }
 
 /**
@@ -108,12 +112,28 @@ interface PanelDockProps {
  * and the inert page come with it; it stands on the dock and leaves it in
  * view, «Ще» lit, as the picture draws it.
  */
-export default function PanelDock({ sections, active }: PanelDockProps) {
+export default function PanelDock({ sections, active, onIntent }: PanelDockProps) {
     const [sheetOpen, setSheetOpen] = useState(false);
     const crowded = sections.length > DOCK_SLOTS;
     const docked = crowded ? sections.slice(0, DOCK_SLOTS) : sections;
     const rest = crowded ? sections.slice(DOCK_SLOTS) : [];
     const restActive = rest.some((section) => section.id === active);
+    // «Р-27i», m3: the open section's pill is one mark that travels along the
+    // dock — to «Ще» when the open section lives in the sheet. «Ще» lit by
+    // its open sheet alone is a pressed button, not the mark, and keeps its
+    // own fill. Until the mark is measured each pill draws its own.
+    const dockRef = useRef<HTMLElement>(null);
+    const { box, travels } = useTravellingMark(
+        dockRef,
+        active ? '[data-dock-mark="true"]' : null,
+        active,
+    );
+    const intent = (id: string) =>
+        onIntent && {
+            onPointerEnter: () => onIntent(id),
+            onFocus: () => onIntent(id),
+            onTouchStart: () => onIntent(id),
+        };
     const restBadge = rest.reduce((sum, section) => sum + (section.badge ?? 0), 0);
     const restDot = rest.some((section) => section.dot);
     if (sections.length === 0) return null;
@@ -124,10 +144,26 @@ export default function PanelDock({ sections, active }: PanelDockProps) {
     return (
         <>
             <nav
+                ref={dockRef}
                 aria-label="Розділи"
                 data-testid="panel-dock"
                 className={`glass fixed inset-x-0 bottom-0 z-30 grid h-[calc(var(--panel-dock-h)+env(safe-area-inset-bottom))] items-start border-t border-glass-edge px-0.5 pt-1.5 pb-[env(safe-area-inset-bottom)] shadow-3 md:hidden ${columns}`}
             >
+                {/* Under the pills (each pill is `relative`, so it paints over it). */}
+                {box && (
+                    <span
+                        aria-hidden="true"
+                        data-testid="panel-dock-mark"
+                        className={`pointer-events-none absolute top-0 left-0 rounded-full bg-accent/[0.18] ${
+                            travels ? 'mark-travel' : ''
+                        }`}
+                        style={{
+                            width: box.width,
+                            height: box.height,
+                            transform: `translate(${box.left}px, ${box.top}px)`,
+                        }}
+                    />
+                )}
                 {docked.map((section) => {
                     const { id, to, label, icon: Icon, badge, dot } = section;
                     const selected = id === active;
@@ -136,12 +172,18 @@ export default function PanelDock({ sections, active }: PanelDockProps) {
                             key={id}
                             to={to}
                             onClick={stayIfOpen(selected)}
+                            {...intent(id)}
                             aria-current={selected ? 'page' : undefined}
                             aria-label={entryLabel(section)}
                             className={`${ENTRY} ${selected ? 'text-ink' : 'text-ink-subtle'}`}
                         >
                             <span
-                                className={`${PILL} ${selected ? 'bg-accent/[0.18] text-accent-text' : ''}`}
+                                data-dock-mark={selected ? 'true' : undefined}
+                                className={`${PILL} ${
+                                    selected
+                                        ? `text-accent-text ${box ? '' : 'bg-accent/[0.18]'}`
+                                        : ''
+                                }`}
                             >
                                 <Icon aria-hidden="true" className="size-[22px]" />
                                 <Mark badge={badge} dot={dot} />
@@ -165,7 +207,12 @@ export default function PanelDock({ sections, active }: PanelDockProps) {
                         className={`${ENTRY} ${moreOn ? 'text-ink' : 'text-ink-subtle'}`}
                     >
                         <span
-                            className={`${PILL} ${moreOn ? 'bg-accent/[0.18] text-accent-text' : ''}`}
+                            data-dock-mark={restActive ? 'true' : undefined}
+                            className={`${PILL} ${moreOn ? 'text-accent-text' : ''} ${
+                                (sheetOpen && !restActive) || (restActive && !box)
+                                    ? 'bg-accent/[0.18]'
+                                    : ''
+                            }`}
                         >
                             <Ellipsis aria-hidden="true" className="size-[22px]" />
                             <Mark badge={restBadge} dot={restDot} />
@@ -208,6 +255,7 @@ export default function PanelDock({ sections, active }: PanelDockProps) {
                                                 stayIfOpen(selected)(event);
                                                 setSheetOpen(false);
                                             }}
+                                            {...intent(id)}
                                             aria-current={selected ? 'page' : undefined}
                                             aria-label={entryLabel(section)}
                                             className={`flex min-h-12 items-center gap-3.5 rounded-md px-3 text-base font-semibold text-ink transition-colors duration-100 hover:bg-surface-hover ${

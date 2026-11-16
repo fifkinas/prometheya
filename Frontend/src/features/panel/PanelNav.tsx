@@ -1,10 +1,11 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import type { NavItem } from '@/components/layout/types';
 
 import PanelMark from './PanelMark';
+import { useTravellingMark } from './useTravellingMark';
 
 interface PanelNavProps {
     /**
@@ -21,6 +22,11 @@ interface PanelNavProps {
      * was down.
      */
     footer?: ReactNode;
+    /**
+     * A section is about to be opened — the pointer is over it, it has focus,
+     * a finger touched it («Р-27i»): the shell starts its chunk and its read.
+     */
+    onIntent?: ((id: string) => void) | undefined;
 }
 
 /**
@@ -52,7 +58,16 @@ interface PanelNavProps {
  * Pinned to the viewport (`sticky top-0 h-dvh`), its own scroll box: a long
  * section never pushes the list off the screen.
  */
-export default function PanelNav({ sections, active, onSearch, footer }: PanelNavProps) {
+export default function PanelNav({ sections, active, onSearch, footer, onIntent }: PanelNavProps) {
+    // «Р-27i», m3: the open section's highlight is one mark that travels down
+    // or up the list, instead of one row's background going out and
+    // another's coming on. Until it is measured the open row draws its own.
+    const listRef = useRef<HTMLElement>(null);
+    const { box, travels } = useTravellingMark(
+        listRef,
+        active ? '[aria-current="page"]' : null,
+        active,
+    );
     return (
         <aside
             data-testid="panel-nav"
@@ -82,9 +97,26 @@ export default function PanelNav({ sections, active, onSearch, footer }: PanelNa
                 </button>
             )}
             <nav
+                ref={listRef}
                 aria-label="Розділи панелі"
-                className="flex min-h-0 flex-col gap-0.5 overflow-y-auto rail:gap-1.5"
+                className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto rail:gap-1.5"
             >
+                {/* Behind the rows (each row is `relative`, so it paints over
+                    it), inside the scroller, so it scrolls with them. */}
+                {box && (
+                    <span
+                        aria-hidden="true"
+                        data-testid="panel-nav-mark"
+                        className={`pointer-events-none absolute top-0 left-0 rounded-md bg-surface-hover ${
+                            travels ? 'mark-travel' : ''
+                        }`}
+                        style={{
+                            width: box.width,
+                            height: box.height,
+                            transform: `translate(${box.left}px, ${box.top}px)`,
+                        }}
+                    />
+                )}
                 {sections.map(({ id, to, label, icon: Icon, badge, dot }) => {
                     const selected = id === active;
                     const fresh = !badge && Boolean(dot);
@@ -105,12 +137,17 @@ export default function PanelNav({ sections, active, onSearch, footer }: PanelNa
                                 event.preventDefault();
                             }}
                             aria-current={selected ? 'page' : undefined}
+                            {...(onIntent && {
+                                onPointerEnter: () => onIntent(id),
+                                onFocus: () => onIntent(id),
+                                onTouchStart: () => onIntent(id),
+                            })}
                             aria-label={
                                 badge ? `${label}: ${badge}` : fresh ? `${label}: нове` : label
                             }
                             className={`relative flex min-h-10 items-center gap-3 rounded-md px-3 text-[14.5px] font-[550] transition-colors duration-100 rail:min-h-[68px] rail:flex-col rail:justify-center rail:gap-[5px] rail:px-1 rail:py-1.5 rail:text-center rail:text-xs rail:font-semibold rail:tracking-tight ${
                                 selected
-                                    ? 'bg-surface-hover text-ink'
+                                    ? `text-ink ${box ? '' : 'bg-surface-hover'}`
                                     : 'text-ink-muted hover:bg-surface-hover hover:text-ink'
                             }`}
                         >

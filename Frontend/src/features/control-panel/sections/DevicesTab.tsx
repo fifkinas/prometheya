@@ -11,6 +11,7 @@ import {
     type TableRef,
 } from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
+import { devicesQuery } from '@/features/panel/queries/devices';
 import { Badge, Button, Card, CardHeader, LoadFailed, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { kioskIdLine } from '@/features/stations/kioskIdentity';
@@ -191,8 +192,7 @@ export default function DevicesTab({
     const [attaching, setAttaching] = useState<{ device: StationDevice; pc: string } | null>(null);
 
     const page = useQuery({
-        queryKey: staffKeys.devices(),
-        queryFn: devicesApi.getDevices,
+        ...devicesQuery(),
         // «О-4b»: every ten seconds while a move is on its way, so the line
         // turns from «надіслано» to the new table within the page's minute.
         refetchInterval: (query) => (hasPendingMove(query.state.data) ? 10_000 : 30_000),

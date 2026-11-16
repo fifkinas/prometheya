@@ -219,7 +219,14 @@ export default function MovesPanel({ materials, warehouses }: MovesPanelProps) {
                 </p>
             ) : (
                 rows.length > 0 && (
-                    <div className="overflow-x-auto rounded-lg border border-line">
+                    // «Р-27i»: the kept rows of the last filter are dimmed
+                    // until the new ones land.
+                    <div
+                        className={`overflow-x-auto rounded-lg border border-line ${
+                            moves.isPlaceholderData ? 'is-stale' : ''
+                        }`}
+                        aria-busy={moves.isPlaceholderData || undefined}
+                    >
                         <table className="w-full min-w-[880px] border-collapse text-sm">
                             <thead className="bg-surface text-left text-xs text-ink-muted">
                                 <tr>
