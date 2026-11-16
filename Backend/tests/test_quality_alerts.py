@@ -12,6 +12,7 @@ they run detached in a session of their own, which the autouse
 """
 
 import contextlib
+import sys
 import uuid
 from datetime import timedelta
 
@@ -231,8 +232,16 @@ async def test_below_the_percent_nothing_is_said(db, make_worker, thresholds, to
     assert to(told, "7810003") == []
 
 
-async def test_a_scan_outside_the_window_is_not_counted(db, make_worker, thresholds, told):
+async def test_a_scan_outside_the_window_is_not_counted(
+    db, make_worker, thresholds, told, monkeypatch
+):
     """A one-day window: yesterday's welds do not make today's twenty."""
+    # A one-day window is one calendar day, and the helpers place the fresh
+    # welds an hour back: between 00:00 and 01:00 Kyiv they fell into
+    # yesterday and the test failed (deploy run 426, 17.11.2026 00:19). The
+    # whole case runs at a fixed noon of a past day instead of the real clock.
+    moment = (now_kyiv() - timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0)
+    monkeypatch.setattr(sys.modules[__name__], "now_kyiv", lambda: moment)
     thresholds.defect_alert_window_days = 1
     await db.flush()
     await make_worker("sub_admin", tg_chat_id="7810004")
@@ -247,11 +256,11 @@ async def test_a_scan_outside_the_window_is_not_counted(db, make_worker, thresho
     event = await defect(db, fresh[1], testing)
 
     defects, total, share = await quality_alerts.person_share(
-        db, welder.id, *quality_alerts._window(now_kyiv(), 1)[1:]
+        db, welder.id, *quality_alerts._window(moment, 1)[1:]
     )
     assert (defects, total) == (2, 4)
     assert share == 50.0
-    assert await quality_alerts.check_defect(event.id, db=db) == 0
+    assert await quality_alerts.check_defect(event.id, db=db, now=moment) == 0
     assert old
 
 
