@@ -39,6 +39,32 @@ describe('ForemenCard', () => {
         expect(screen.getByRole('list')).not.toHaveAttribute('data-tight');
     });
 
+    it('a foreman who appears while the card is open enters with the flash; one already there does not', () => {
+        const rows = foremanRows(fx.liveShifts(), fx.liveAttendance(DAY), fx.staff());
+        const [first, ...rest] = rows;
+        const { rerender } = render(<ForemenCard rows={rest} />);
+        expect(document.querySelector('.row-enter')).toBeNull();
+
+        rerender(<ForemenCard rows={rows} />);
+        const entered = document.querySelectorAll('.row-enter');
+        expect(entered).toHaveLength(1);
+        expect(entered[0]).toHaveTextContent(first!.name);
+    });
+
+    it('a status that changes on screen cross-fades its chip', () => {
+        const rows = foremanRows(fx.liveShifts(), fx.liveAttendance(DAY), fx.staff());
+        const { rerender } = render(<ForemenCard rows={rows} />);
+        expect(document.querySelector('.chip-in')).toBeNull();
+
+        const changed = rows.map((row, index) =>
+            index === 0 ? { ...row, chip: 'Закрита', tone: 'ok' as const } : row,
+        );
+        rerender(<ForemenCard rows={changed} />);
+        expect(document.querySelectorAll('.chip-in')).toHaveLength(1);
+        expect(document.querySelectorAll('.chip-out')).toHaveLength(1);
+        expect(document.querySelector('.row-enter')).toBeNull();
+    });
+
     it('says nobody has opened a statement on an empty board', () => {
         render(<ForemenCard rows={[]} />);
         expect(

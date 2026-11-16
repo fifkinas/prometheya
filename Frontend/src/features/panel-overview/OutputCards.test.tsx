@@ -71,4 +71,23 @@ describe('OutputCards', () => {
         expect(within(box).getByText('Зібрано')).toBeInTheDocument();
         expect(box).not.toHaveTextContent('214');
     });
+    it('rolls a stage’s changed digits when a scan lands on screen, and nothing on load or on a same refetch', () => {
+        const { container, rerender } = render(
+            <OutputCards floor={answered(fx.productionToday())} seatedByKind={null} />,
+        );
+        expect(container.querySelector('.figure-roll-cell')).toBeNull();
+
+        rerender(<OutputCards floor={answered(fx.productionToday())} seatedByKind={null} />);
+        expect(container.querySelector('.figure-roll-cell')).toBeNull();
+
+        rerender(
+            <OutputCards
+                floor={answered({ ...fx.productionToday(), assembled: 215 })}
+                seatedByKind={null}
+            />,
+        );
+        const rolling = container.querySelectorAll('.figure-roll-cell');
+        expect(rolling).toHaveLength(1);
+        expect(rolling[0]).toHaveTextContent('5');
+    });
 });
