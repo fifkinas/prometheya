@@ -4,19 +4,19 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { peopleApi } from '@/api/people.api';
 import { peopleKeys } from '@/api/queryKeys';
-import { Button, Card, FullScreenLoader } from '@/components/ui';
+import { Card, FullScreenLoader } from '@/components/ui';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { usePanelSession } from '@/features/panel/usePanelSession';
 import { todayLocalISO } from '@/lib/date';
 
-import { PersonProfile } from './PersonProfile';
+import { PersonProfile, ProfileLoadError } from './PersonProfile';
 import PersonPageBody from './PersonPageBody';
 import type { PersonPageState } from './usePersonOpener';
 
 /** The list the page goes back to. */
 const PEOPLE_LIST = '/panel/people/list';
 
-/** The person's card, or the server's refusal in its own words. */
+/** The person's card, or the server's refusal in its own words (no retry: «Р-27k»). */
 function CardBlock({ workerId }: { workerId: number }) {
     const profile = useQuery({
         queryKey: peopleKeys.profile(workerId),
@@ -25,19 +25,11 @@ function CardBlock({ workerId }: { workerId: number }) {
     if (profile.data) return <PersonProfile data={profile.data} mode="page" />;
     if (profile.isError) {
         return (
-            <div className="flex flex-col items-start gap-3">
-                <p role="alert" className="m-0 text-[15px] font-semibold text-danger">
-                    {profile.error.message}
-                </p>
-                <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void profile.refetch()}
-                    isLoading={profile.isFetching}
-                >
-                    Спробувати ще раз
-                </Button>
-            </div>
+            <ProfileLoadError
+                error={profile.error}
+                onRetry={() => void profile.refetch()}
+                retrying={profile.isFetching}
+            />
         );
     }
     return <p className="m-0 text-[15px] text-ink-muted">Читаємо картку людини…</p>;

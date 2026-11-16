@@ -3,9 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { peopleApi } from '@/api/people.api';
 import { peopleKeys } from '@/api/queryKeys';
-import { Button } from '@/components/ui';
-
-import { PersonProfile } from './PersonProfile';
+import { PersonProfile, ProfileLoadError } from './PersonProfile';
 
 interface SelfProfileProps {
     /**
@@ -32,19 +30,12 @@ export function SelfProfile({ fallback }: SelfProfileProps) {
         <div className="flex flex-col gap-3">
             {fallback}
             {profile.isError ? (
-                <div className="flex flex-col items-start gap-2">
-                    <p role="alert" className="m-0 text-sm font-semibold text-danger">
-                        {profile.error.message}
-                    </p>
-                    <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => void profile.refetch()}
-                        isLoading={profile.isFetching}
-                    >
-                        Спробувати ще раз
-                    </Button>
-                </div>
+                <ProfileLoadError
+                    error={profile.error}
+                    onRetry={() => void profile.refetch()}
+                    retrying={profile.isFetching}
+                    compact
+                />
             ) : (
                 <p className="m-0 text-sm text-ink-muted">Читаємо ваш день і ставки…</p>
             )}

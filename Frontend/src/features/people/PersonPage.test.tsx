@@ -83,6 +83,7 @@ const card: PersonProfileData = {
     },
     badge: { available: false },
     page: true,
+    off_roster: null,
     today: null,
     rates: [{ post: 'Зварювальник', grade: 'Стандарт', hourly: 150 }],
     month: null,
@@ -131,7 +132,7 @@ describe('PersonPage', () => {
 
     it('asks no card for a reader the server reads none for, and still draws the tabs', () => {
         // HR: no submit_reports, so `person_profile.subject_for` would answer
-        // «Ця людина не у вашому списку» at the top of every page.
+        // its refusal at the top of every page.
         session.permissions = ['view_all_logs', 'register_workers'];
         renderPage();
 

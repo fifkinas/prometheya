@@ -28,6 +28,17 @@ export const PersonProfileSchema = z.object({
     badge: z.object({ available: z.boolean() }),
     /** Whether the viewer may open the card's page (`/panel/people/:id`). */
     page: z.boolean(),
+    /**
+     * Why the person is on nobody's roster today («Р-27k»), and since when
+     * (`YYYY-MM-DD`, or null for «hidden» and «partner»); null on one's own
+     * card and on a person from the viewer's roster. Such a card has no `today`.
+     */
+    off_roster: z
+        .object({
+            reason: z.enum(['archived', 'hidden', 'not_started', 'partner']),
+            since: z.string().nullable(),
+        })
+        .nullable(),
     today: z
         .object({
             date: z.string(),

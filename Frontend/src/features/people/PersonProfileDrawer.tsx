@@ -6,7 +6,7 @@ import { peopleApi } from '@/api/people.api';
 import { peopleKeys } from '@/api/queryKeys';
 import { Button, Modal } from '@/components/ui';
 
-import { PersonProfile } from './PersonProfile';
+import { PersonProfile, ProfileLoadError } from './PersonProfile';
 import { personPagePath, usePersonPageOpens } from './personPageLink';
 import { useFooterAction } from './profileFooter';
 
@@ -27,10 +27,12 @@ interface PersonProfileDrawerProps {
  * so a reload, the back button and a pasted link all keep it.
  *
  * The four states each say what they are: the card is being read, the server
- * refused it (its own sentence — «Ця людина не у вашому списку»), the
- * network failed, or the card. «Відкрити сторінку» is offered only to a
- * viewer the server says may open the page, or whom the panel underneath
- * says its «Люди» opens it for (`personPageLink.ts`).
+ * refused it (its own sentence, and only «Закрити» below it — asking again
+ * would get the same answer), the network failed (with «Спробувати ще раз»),
+ * or the card. «Відкрити сторінку» is offered only to a viewer the server
+ * says may open the page, or whom the panel underneath says its «Люди» opens
+ * it for (`personPageLink.ts`), and never for an archived person, whose page
+ * has no tabs to add to this card.
  */
 export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerProps) {
     const profile = useQuery({
@@ -42,26 +44,23 @@ export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerPr
     // The server's `page` flag, or the panel's word that its «Люди» opens the
     // page for this session (`personPageLink.ts`, «Р-27d» 3d-1).
     const panelOpensPage = usePersonPageOpens();
-    const offersPage = Boolean(profile.data?.page) || (Boolean(profile.data) && panelOpensPage);
+    // An archived person is not in the floor read the page builds its tabs
+    // from (`useDirectorData` → the leaderboard, `on_the_books`), so the page
+    // would show this same card and nothing more: it is not offered («Р-27k»).
+    const pageDraws = profile.data?.off_roster?.reason !== 'archived';
+    const offersPage =
+        pageDraws && (Boolean(profile.data?.page) || (Boolean(profile.data) && panelOpensPage));
 
     let body;
     if (profile.data) {
         body = <PersonProfile data={profile.data} mode="drawer" />;
     } else if (profile.isError) {
         body = (
-            <div className="flex flex-col items-start gap-3">
-                <p role="alert" className="m-0 text-[15px] font-semibold text-danger">
-                    {profile.error.message}
-                </p>
-                <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void profile.refetch()}
-                    isLoading={profile.isFetching}
-                >
-                    Спробувати ще раз
-                </Button>
-            </div>
+            <ProfileLoadError
+                error={profile.error}
+                onRetry={() => void profile.refetch()}
+                retrying={profile.isFetching}
+            />
         );
     } else {
         body = <p className="m-0 text-[15px] text-ink-muted">Читаємо картку людини…</p>;

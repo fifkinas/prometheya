@@ -15,7 +15,7 @@ export interface PersonPageState {
  * The drawer (`PersonProfile`) for a viewer the server reads cards for: the
  * roster rule in `services/person_profile.py` refuses every card but one's own
  * to a session without `submit_reports`, so for that viewer (HR) the drawer
- * would only say «Ця людина не у вашому списку». She goes to the person page
+ * would only say the refusal. She goes to the person page
  * instead, which draws the same acts her HR card had, from the roster row her
  * rights already bring. A row of «До заповнення» goes to the page as well,
  * with the blanks it named ringed: the fields to fill are there.
