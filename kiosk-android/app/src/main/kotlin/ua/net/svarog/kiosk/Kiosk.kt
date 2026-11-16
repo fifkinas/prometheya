@@ -85,7 +85,7 @@ object Kiosk {
     private fun startScannerWatch() {
         val input = app.getSystemService(InputManager::class.java)
         val now = System.currentTimeMillis()
-        val initial = input.inputDeviceIds.mapNotNull { id -> input.getInputDevice(id)?.let { facts(it) } }
+        val initial = input.inputDeviceIds.toList().mapNotNull { id -> input.getInputDevice(id)?.let { facts(it) } }
         scanner = ScannerWatch(now, initial, store.usbIgnore)
         input.registerInputDeviceListener(object : InputManager.InputDeviceListener {
             override fun onInputDeviceAdded(deviceId: Int) {
