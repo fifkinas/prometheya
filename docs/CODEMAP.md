@@ -69,6 +69,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Frontend/src/api/director.api.ts` — materials, battery cards, label lines, payments, the retention windows («Ш-5») — `directorApi`, `MaterialSchema`, `BatterySpecSchema`, `RetentionWindowsSchema`
 - `Frontend/src/api/foreman.api.ts` — the shift, the roster, the batteries, the defect reasons and the phone's takes and returns («Ж-4b») — `foremanApi`, `CurrentShiftSchema`, `WorkerInfoSchema`, `ForemanMoveSchema`
 - `Frontend/src/api/home.api.ts` — «СК-45»: the door from home — the login and its poll, the home session the cabinet asks first, the five reads, and the block «Вхід з дому» of «Мій профіль» — `homeApi`, `HomeCheckSchema`, `HomeLoginStateSchema`, `HomeLoginPollSchema`
+- `Frontend/src/api/homeCache.ts` — «СК-45»: a home read names no person in its key, so leaving the cabinet or confirming a login drops every home read but the session question — `dropHomeReads`
 - `Frontend/src/api/instructions.api.ts` — the instruction base and its attachments — `instructionsApi`, `InstructionSummarySchema`, `InstructionMediaSchema`
 - `Frontend/src/api/notificationPrefs.schema.ts` — what a person may mute and what always reaches them — `NotificationPrefsSchema`, `NotificationModeSchema`
 - `Frontend/src/api/permissions.schema.ts` — one right as every rights matrix reads it: its group, what it needs, its rank floor («Ч-2», «Ч-3») — `PermissionInfoSchema`, `PermissionGroupSchema`
