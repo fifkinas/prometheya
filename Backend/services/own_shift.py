@@ -220,6 +220,44 @@ def own_mark_never_waits(person: Worker) -> bool:
     return may_mark_self(person) and role_rank(person.system_role) >= SUPERVISOR_RANK
 
 
+def book_hands_in_decided_only(person: Worker) -> bool:
+    """Whether this person's book hands in only the rows somebody decided («ДФ-3», D9; P-154 C1).
+
+    The rank alone. D9 is about what a supervisor's press means for OTHER
+    people's rows; whether he may mark HIMSELF (`may_mark_self`: the per-person
+    switch, the HR and accountant exclusion) decides only where his own row
+    lives — that is `own_mark_never_waits`, the gate of D1–D5 and D7 and of
+    nothing else. A director who switched self-marking off, or an office
+    bundle raised to rank 5, would otherwise hand in the whole prefilled roster.
+    """
+    return role_rank(person.system_role) >= SUPERVISOR_RANK
+
+
+async def undecided_prefill_count(db: AsyncSession, shift: Shift, holder_id: int) -> int:
+    """The other people's untouched prefills in a draft («ДФ-3», P-154 C2).
+
+    What a supervisor's hand-in would leave out right now — the same `_others`
+    / `_touched` pair `drop_untouched_prefills` deletes by. 0 outside a draft:
+    a closed or exported book has nothing left to leave out.
+    """
+    if shift.status != "draft":
+        return 0
+    res = await db.execute(
+        select(func.count())
+        .select_from(Attendance)
+        .where(_others(shift.id, [holder_id]), not_(_touched()))
+    )
+    return int(res.scalar_one())
+
+
+async def others_rows_count(db: AsyncSession, shift_id: int, holder_id: int) -> int:
+    """How many rows of other people a book holds — what its hand-in put in («ДФ-3», C2)."""
+    res = await db.execute(
+        select(func.count()).select_from(Attendance).where(_others(shift_id, [holder_id]))
+    )
+    return int(res.scalar_one())
+
+
 @dataclass
 class OwnRow:
     """A person's own row and the shift that holds it."""

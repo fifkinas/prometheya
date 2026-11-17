@@ -590,6 +590,23 @@ export default function ForemanDashboard({
                         submit landed, in the band the confirmation modal had just
                         been tapped in. It now lives in the status strip at the
                         top; see ShiftStatusBar. */}
+                        {/* «ДФ-3» C2: a supervisor's press hands in only the people
+                        he marked. Said before the press, not after it, and only
+                        while there is somebody it would leave out. */}
+                        {state.decidedOnly && !isSubmitted && (state.undecidedCount ?? 0) > 0 && (
+                            <p className="w-full text-right text-sm text-ink-muted">
+                                У звіт підуть лише люди, яких ви відмітили. Ще{' '}
+                                {state.undecidedCount} ви не чіпали — їх здають їхні бригадири; щоб
+                                здати людину самому, відмітьте її.
+                            </p>
+                        )}
+                        {/* The press's answer, kept while the shift stays handed in:
+                        the strip at the top says «здана», this says what went. */}
+                        {isSubmitted && state.handInSummary && (
+                            <p role="status" className="w-full text-right text-sm text-ink">
+                                {state.handInSummary}
+                            </p>
+                        )}
                         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
                             <Button
                                 variant={isSubmitted ? 'danger' : 'primary'}

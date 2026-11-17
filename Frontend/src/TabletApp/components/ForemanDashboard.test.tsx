@@ -22,9 +22,22 @@ let submittedAt: string | null | undefined = undefined;
 // he is in nobody's list, his own included.
 let me: WorkerInfo | null = null;
 let attendance: Record<number, AttendanceRecord> = {};
+// «ДФ-3» C2: what the server says about a supervisor's book, and the answer
+// of its own press. A foreman's book: false, 0, null.
+let decidedOnly = false;
+let undecidedCount = 0;
+let handInSummary: string | null = null;
 vi.mock('@/TabletApp/components/useForemanDashboard', () => ({
     useForemanDashboard: () => ({
-        state: { shiftStatus, submittedAt, attendance, currentShiftId: 1 },
+        state: {
+            shiftStatus,
+            submittedAt,
+            attendance,
+            currentShiftId: 1,
+            decidedOnly,
+            undecidedCount,
+            handInSummary,
+        },
         actions: {},
         computed: {
             me,
@@ -130,6 +143,9 @@ beforeEach(() => {
     submittedAt = undefined;
     me = null;
     attendance = {};
+    decidedOnly = false;
+    undecidedCount = 0;
+    handInSummary = null;
     lastModal = null;
     trialQuestions = [];
     askedForTrials.mockClear();
@@ -437,5 +453,57 @@ describe('the offline reports this device holds («СК-43»)', () => {
         expect(
             screen.getByText(/Звіт за 11\.11 збережено на цьому пристрої й ще не надіслано/),
         ).toBeInTheDocument();
+    });
+});
+
+// «ДФ-3» C2 (P-154): a supervisor's press hands in only the people he marked —
+// said above the button before it, and with numbers after it.
+describe('a book that hands in only decided rows', () => {
+    const LINE = /У звіт підуть лише люди, яких ви відмітили\. Ще 108 ви не чіпали/;
+
+    it('says above the button how many untouched people stay out', () => {
+        decidedOnly = true;
+        undecidedCount = 108;
+        renderDashboard(['submit_reports']);
+        expect(screen.getByText(LINE)).toBeInTheDocument();
+        expect(screen.getByText(/щоб здати людину самому, відмітьте її\./)).toBeInTheDocument();
+    });
+
+    it('says nothing when every person in the book was decided', () => {
+        decidedOnly = true;
+        undecidedCount = 0;
+        renderDashboard(['submit_reports']);
+        expect(screen.queryByText(/У звіт підуть лише люди/)).not.toBeInTheDocument();
+    });
+
+    it('says nothing on a book already handed in', () => {
+        decidedOnly = true;
+        undecidedCount = 108;
+        shiftStatus = 'closed';
+        submittedAt = '2026-11-17T09:00:00+02:00';
+        renderDashboard(['submit_reports']);
+        expect(screen.queryByText(/У звіт підуть лише люди/)).not.toBeInTheDocument();
+    });
+
+    it('keeps the press’s answer in the bar while the shift stays handed in', () => {
+        decidedOnly = true;
+        shiftStatus = 'closed';
+        submittedAt = '2026-11-17T09:00:00+02:00';
+        handInSummary = 'Зміну здано: відміток — 2. Типових рядків, які не пішли у звіт, — 108.';
+        renderDashboard(['submit_reports']);
+        expect(
+            screen.getByText(
+                'Зміну здано: відміток — 2. Типових рядків, які не пішли у звіт, — 108.',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('leaves a foreman’s bar exactly as it was', () => {
+        // A foreman's book: the server sends neither key, whatever the rows.
+        undecidedCount = 0;
+        renderDashboard(['submit_reports']);
+        expect(screen.queryByText(/У звіт підуть лише люди/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/Зміну здано: відміток/)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Зберегти зміну/ })).toBeInTheDocument();
     });
 });

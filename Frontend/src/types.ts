@@ -199,6 +199,10 @@ export interface CurrentShift {
     /** What the other foremen of the date handed in («Р-23»). */
     others_marks?: OtherForemanMark[];
     work_logs?: WorkLogItem[];
+    /** «ДФ-3» C2: a supervisor's book hands in only the people somebody marked. */
+    decided_only?: boolean;
+    /** How many untouched default rows that hand-in would leave out right now. */
+    undecided_count?: number;
 }
 
 /**

@@ -23,11 +23,14 @@ import * as idb from 'idb-keyval';
 import { useForemanDashboard } from './useForemanDashboard';
 
 const syncShift = vi.fn();
+// What the server's book says right now; a press that the server took turns
+// it to «closed» on the next read.
+let shiftStatus: 'draft' | 'closed' = 'draft';
 
 function currentShift() {
     return {
         shift_id: 42,
-        shift_status: 'draft',
+        shift_status: shiftStatus,
         attendances: [
             { worker_id: 5, is_present: true, hours: 9, minutes: 0, absence_reason: null },
         ],
@@ -77,6 +80,7 @@ const cachedStatus = (queryClient: QueryClient) =>
 beforeEach(() => {
     vi.clearAllMocks();
     idbStore.clear();
+    shiftStatus = 'draft';
     syncShift.mockResolvedValue({ status: 'success' });
 });
 
@@ -162,5 +166,48 @@ describe('a report the server took', () => {
             type: 'success',
         });
         expect(queued()).toBeUndefined();
+    });
+});
+
+// «ДФ-3» C2 (P-154): a supervisor's book is told what went in and what did not.
+describe('a book that hands in only decided rows', () => {
+    const SENTENCE = 'Зміну здано: відміток — 2. Типових рядків, які не пішли у звіт, — 108.';
+
+    it('says the server’s two numbers, and keeps them while the shift is handed in', async () => {
+        syncShift.mockResolvedValue({ status: 'success', handed_in: 2, left_out: 108 });
+        const { result, rerender } = renderDashboardHook();
+
+        await act(() => result.current.actions.executeCloseShift());
+
+        expect(result.current.state.statusMsg).toEqual({ text: SENTENCE, type: 'success' });
+        shiftStatus = 'closed';
+        rerender();
+        expect(result.current.state.handInSummary).toBe(SENTENCE);
+        // Recalled into a draft: the answer belonged to the press, not the day.
+        shiftStatus = 'draft';
+        rerender();
+        expect(result.current.state.handInSummary).toBeNull();
+    });
+
+    it('says the usual sentence and keeps nothing for a foreman’s book', async () => {
+        const { result, rerender } = renderDashboardHook();
+
+        await act(() => result.current.actions.executeCloseShift());
+
+        expect(result.current.state.statusMsg.text).toBe('Успішно збережено!');
+        shiftStatus = 'closed';
+        rerender();
+        expect(result.current.state.handInSummary).toBeNull();
+    });
+
+    it('keeps nothing when the press only reached the device', async () => {
+        syncShift.mockRejectedValue(new TypeError('Failed to fetch'));
+        const { result, rerender } = renderDashboardHook();
+
+        await act(() => result.current.actions.executeCloseShift());
+
+        shiftStatus = 'closed';
+        rerender();
+        expect(result.current.state.handInSummary).toBeNull();
     });
 });
