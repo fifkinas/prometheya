@@ -977,6 +977,36 @@ describe('The panel on a phone and on a wall tablet', () => {
         expect(label.className).not.toMatch(/break-(words|all)/);
     });
 
+    // «Р-27l» (E1): below 780 px of height the section title gives way to the
+    // cards, but only to the eye — it stays the page's one h1 at every size.
+    // jsdom draws no CSS, so the classes are the contract; the fit run
+    // (e2e/p27-overview.spec.ts) measures the drawn box.
+    it.each([
+        [390, 844],
+        [1024, 768],
+        [1280, 800],
+        [1440, 900],
+    ])('keeps the section title as an h1 in the document at %i×%i', (width, height) => {
+        const before = { width: window.innerWidth, height: window.innerHeight };
+        Object.assign(window, { innerWidth: width, innerHeight: height });
+        try {
+            withSession(everything, { rank: 6 });
+            renderAt('/panel/overview/today');
+
+            const shell = screen
+                .getAllByRole('heading', { level: 1, name: 'Огляд' })
+                .find((h) => h.className.includes('md:block'));
+            expect(shell).toBeDefined();
+            const classes = shell?.className.split(/\s+/) ?? [];
+            // Visually hidden below 780 px of height, never `display: none`
+            // from the tablet up.
+            expect(classes).toContain('[@media(max-height:779px)]:md:sr-only');
+            expect(classes.filter((c) => /^(md:|\[@media[^\]]*\]:)+hidden$/.test(c))).toEqual([]);
+        } finally {
+            Object.assign(window, { innerWidth: before.width, innerHeight: before.height });
+        }
+    });
+
     it('says a lost link at the foot of the rail, which used to hide it', () => {
         vi.mocked(useDirectorData).mockReturnValue({
             data: { workers: [], materials: [] },

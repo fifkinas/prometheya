@@ -162,8 +162,9 @@ async function openPanel(
     const unanswered = await mockPanel(page, options);
     page.on('pageerror', (error) => note(`  page error: ${error.message}`));
     await page.goto('/control-panel');
-    // The first case compiles the panel's chunk on the dev server.
-    await expect(page.getByRole('tab', { name: 'Огляд', exact: true }).first()).toBeVisible({
+    // The first case compiles the panel's chunk on the dev server. Since the
+    // ten sections («Р-27d») the overview's first tab is «Сьогодні».
+    await expect(page.getByRole('tab', { name: 'Сьогодні', exact: true }).first()).toBeVisible({
         timeout: 80_000,
     });
     return unanswered;
@@ -300,12 +301,24 @@ if (MODE === 'before') {
             note(
                 `  foremen rows ${String(foremen?.scroll)} px in ${String(foremen?.client)} px; changes: whole list, «ще N» hidden`,
             );
-            // «Р-27f» correction: below 800 px of height the cards grow and the
-            // page scrolls rather than slice a chip or an order at a card's
-            // edge (1024×768 scrolls about 40 px); at 1280×800 and up it stays
-            // one screen.
-            if (size.height >= 800) {
+            // «Р-27l» (E3): one screen from 768 px of height. Below 800 px the
+            // cards still grow rather than slice a chip or an order («Р-27f»);
+            // the section title giving way below 780 px (E1) pays for it.
+            if (size.height >= 768) {
                 expect(m.doc, 'the overview scrolls').toBeLessThanOrEqual(m.view);
+            }
+            // E1: the title is the page's one h1 at every size; below 780 px of
+            // height it is visually hidden, never removed.
+            const title = page.getByRole('heading', { level: 1, name: 'Огляд' });
+            await expect(title).toHaveCount(1);
+            const titleBox = await title.boundingBox();
+            note(
+                `  title: ${titleBox ? `${String(Math.round(titleBox.width))}×${String(Math.round(titleBox.height))} at y ${String(Math.round(titleBox.y))}` : 'no box'}`,
+            );
+            if (size.height < 780) {
+                expect(titleBox?.height ?? 0, 'the title is drawn').toBeLessThanOrEqual(1);
+            } else {
+                expect(titleBox?.height ?? 0, 'the title is not drawn').toBeGreaterThan(20);
             }
             const sliced = await page.evaluate(() =>
                 ['people', 'orders']
@@ -371,7 +384,7 @@ if (MODE === 'before') {
             page,
         }) => {
             const unanswered = await openPanel(page, size, 'light');
-            await page.getByRole('tab', { name: 'Хто де сидить' }).click();
+            await page.getByRole('tab', { name: 'Зал', exact: true }).click();
             const hall = page.getByTestId('who-sits-where');
             await expect(hall.getByText('Савчук А.')).toBeVisible();
             const figures = hall.getByTestId('hall-figures');
@@ -448,7 +461,7 @@ if (MODE === 'before') {
 
     test('«Хто де сидить» with the door silent: «Прохідна не підключена»', async ({ page }) => {
         await openPanel(page, { width: 1440, height: 900 }, 'light', { door: 'empty' });
-        await page.getByRole('tab', { name: 'Хто де сидить' }).click();
+        await page.getByRole('tab', { name: 'Зал', exact: true }).click();
         await expect(page.getByText('Прохідна не підключена')).toBeVisible();
         await page.screenshot({ path: path.join(SHOTS, 'hall-empty-door-1440x900.png') });
     });

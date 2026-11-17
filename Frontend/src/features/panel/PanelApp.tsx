@@ -468,7 +468,13 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                 {changes.data?.entries[0] && freshHere && (
                     <ChangesStrip entries={freshHere} upTo={changes.data.entries[0].at} />
                 )}
-                <h1 className="hidden text-2xl leading-tight font-bold tracking-tight text-ink md:block">
+                {/* «Р-27l» (E1): below 780 px of height the title is not drawn
+                    on any tab — the lit section in the rail and the tab row
+                    name the place — but it stays the page's one h1, visually
+                    hidden and never `display: none`. Below 768 px of width
+                    the phone bar's own h1 says the title, so this one is not
+                    rendered there and a screen reader meets one heading. */}
+                <h1 className="hidden text-2xl leading-tight font-bold tracking-tight text-ink md:block [@media(max-height:779px)]:md:sr-only">
                     {title}
                 </h1>
                 {tabs.length > 1 ? (
