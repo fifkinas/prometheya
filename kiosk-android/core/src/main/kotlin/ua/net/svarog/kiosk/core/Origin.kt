@@ -33,11 +33,14 @@ class Origin private constructor(val scheme: String, val host: String, val port:
      */
     fun ownsPath(url: String?, prefix: String): Boolean {
         if (!owns(url)) return false
-        val path = try {
-            URI(url).normalize().rawPath
+        val raw = try {
+            URI(url)
         } catch (e: Exception) {
             return false
-        } ?: return false
+        }
+        // `normalize()` folds `//` into `/`; a path the shell never builds is refused before it can.
+        if (raw.rawPath?.contains("//") != false) return false
+        val path = raw.normalize().rawPath ?: return false
         if (path.contains("..") || path.contains("%2e", ignoreCase = true)) return false
         return path == prefix || path.startsWith("$prefix/")
     }

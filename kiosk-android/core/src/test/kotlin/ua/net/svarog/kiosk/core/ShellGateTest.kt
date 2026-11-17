@@ -179,7 +179,7 @@ class ShellGateTest {
         assertFalse(WifiCard.canConnect("", "12345678"))
         assertFalse(WifiCard.canConnect("   ", "12345678"))
         assertFalse(WifiCard.canConnect("x", "1234567"))
-        assertFalse(WifiCard.canConnect("x", "a".repeat(64)), "64 characters must be the hex key")
+        assertFalse(WifiCard.canConnect("x", "g".repeat(64)), "64 characters must be the hex key")
         assertFalse(WifiCard.canConnect("x", "пароль-123"), "a WPA2 passphrase is printable ASCII")
         assertFalse(WifiCard.canConnect("ж".repeat(17), "12345678"), "34 bytes is past the 32 an SSID holds")
         assertTrue(WifiCard.canConnect("ж".repeat(16), "12345678"))
