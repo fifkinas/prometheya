@@ -13,10 +13,11 @@ import { titleWords, useTitleFit } from '@/features/control-panel/sections/batte
  * words are chips because the break is a word, not a character count: a
  * click on «PRO-6S3P-21700-EVE50E-01» puts «(стрлк)» on line 2, and the
  * preview above redraws with it before anything is saved. The narrower face
- * stays disabled, with its reason on screen, until a «лінійка шрифтів» has
- * been printed and read into the code (`label_render.MEASURED_FONTS`) — the
- * server would refuse it anyway, and a choice that can only be refused is not
- * offered.
+ * («Ж-1g», 17.11.2026) means «one line, in the widest narrower face that holds
+ * it on each sticker»: the server tries C, then B, laid out by an upper bound
+ * on each face's width, so the paper is never wider than the preview. It is
+ * offered whenever the server lists a face (`measured_fonts`, C and B), and
+ * the card stores the widest one.
  *
  * Whether a break fits a sticker is the server's answer (the notes under the
  * article and the save's refusal), never a count made here.
@@ -127,12 +128,12 @@ export default function TitleSettingField({
                     disabled={!canManage || (!narrower && mode !== 'font')}
                     onChange={() => choose('font')}
                 />
-                Дрібніший шрифт{narrower ? ` (${narrower}), в один рядок` : ''}
+                Дрібніший шрифт, в один рядок
             </label>
-            {!narrower && (
+            {mode === 'font' && (
                 <span className="pl-6 text-xs text-ink-subtle">
-                    Недоступно: шрифти B і C ще не виміряно на принтері. Надрукуйте «лінійку
-                    шрифтів» у «Принтери та формати» → «Тестовий друк».
+                    На екрані дрібніший шрифт показано з запасом ширини: на папері рядок вийде не
+                    довшим.
                 </span>
             )}
             {data?.auto_split && appliedAuto && (

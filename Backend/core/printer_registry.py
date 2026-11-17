@@ -85,7 +85,7 @@ class PrinterRecord:
         self.darkness = darkness
         self.speed = speed
         self.is_active = is_active
-        # Whether this machine reads a set bit in a `GW` bitmap as white rather
+        # Whether this machine reads a set bit in a `Q` picture as white rather
         # than black. Nobody can answer that from here: it is one checkbox on
         # the printer card so a first test print that comes out as a black
         # rectangle costs one label instead of a deploy.

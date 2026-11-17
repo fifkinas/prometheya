@@ -14,7 +14,9 @@ import { Button, Select } from '@/components/ui';
  *
  * «Лінійка шрифтів» («Ж-1f», 30.10.2026) is offered only on the two battery
  * rolls (58 × 40, 65 × 20) — the server refuses it elsewhere — and only where
- * the caller knows the roll (`roll`).
+ * the caller knows the roll (`roll`). Since «Ж-1g» nothing waits on it: the
+ * card's narrower face is fitted by an upper bound, and the ruler only shows
+ * how each face looks on that roll.
  */
 
 type Choice = '' | TestPrintMode;
@@ -36,7 +38,7 @@ const RULER_OPTION: { value: Choice; label: string } = {
 };
 
 const HINT: Record<TestPrintMode, string> = {
-    ruler: 'Одна етикетка: цифри й літери шрифтами B, C і D. Сфотографуйте її рівно, з лінійкою поруч, і надішліть програмісту — після цього стане доступним «Дрібніший шрифт» артикула.',
+    ruler: 'Одна етикетка: цифри й літери шрифтами B, C і D — як кожен шрифт виглядає на цьому рулоні.',
     native: 'Три етикетки з серійним 0000000000 — режими 1, 3 і 5 по черзі. Такого виробу немає, у базу нічого не пишеться. Скануйте сканером столу, не телефоном.',
     bitmap: 'Одна етикетка «Тест QR: РАСТР» з серійним 0000000000. Такого виробу немає, у базу нічого не пишеться. Скануйте сканером столу, не телефоном.',
 };

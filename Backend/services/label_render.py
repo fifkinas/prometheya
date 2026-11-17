@@ -7,9 +7,13 @@ sticker and the worker sticker, printed the same afternoon on the other two
 machines, were fine.
 
 That narrows it to one thing. Blank is not a polarity mistake: with the bits
-the wrong way round a `GW` bitmap prints a solid black rectangle with white
-letters in it, not a clean label. Blank means the machine never rendered the
-bitmap at all and `^P` ejected the labels anyway.
+the wrong way round a bitmap prints a solid black rectangle with white letters
+in it, not a clean label. Blank means the machine never rendered the bitmap at
+all and `^P` ejected the labels anyway. The likely reason surfaced on
+17.11.2026 («Ж-1g»): the picture went out as `GW`, which is EPL2's «direct
+graphic write», and the generic GoDEX EZPL manual names the picture command
+`Q` instead — `GW` is on none of its pages read. So it was most likely the
+wrong command, not heads that cannot draw.
 
 So the big labels are now built the way the two working machines have been fed
 for years: `ezpl_setup` from the printer card, `^P1`, one `^L…E` block per
@@ -33,13 +37,13 @@ browser preview shows, and it draws in a **monospaced** face at the cell the
 printer will use, so the preview is the same grid of characters that reaches
 the head. `ezpl_graphic` also still exists, and has exactly one caller left:
 the diagnostic test print, which sends a text label and a bitmap label back to
-back so that one press of «Тестовий друк» settles whether these machines
-understand `GW` at all.
+back so that one press of «Тестовий друк» settles whether these machines draw
+a picture at all — since «Ж-1g» spelled as the manual's `Q`.
 
 **The unit label («З-2», 11.09.2026) carries the one thing that cannot be
 spelled in font D: a QR.** `unit_qr_items` lays it out as `TextItem`s plus one
 `QrItem`, through the same `ezpl_items` envelope. The QR goes out as the native
-EZPL `W` command by default and as a `GW` bitmap of just the symbol when
+EZPL `W` command by default and as a `Q` picture of just the symbol when
 `UNIT_QR_RENDER=bitmap` — the text beside it stays `A` commands either way, so
 the fallback risks only the symbol and never the serial a person can read. Which
 of the two the plant runs is the «З-0» printer day's verdict (docs/printing.md).
@@ -49,7 +53,7 @@ from __future__ import annotations
 
 import io
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -103,21 +107,45 @@ MAX_MULTIPLIER = 4
 # wrong cell shows the code a little larger or smaller on screen than it comes
 # off the roll; it cannot change what is printed. One sticker held next to the
 # screen settles it, and until somebody does that this is the honest number.
+#
+# `C` and `B` are neither measured nor reconstructed: they are UPPER BOUNDS
+# («Ж-1g», 17.11.2026). The GoDEX EZPL manual lists the resident faces by size
+# -- A 6, B 8, C 10, D 12 points -- and D's cell is known from years of labels:
+# 16 dots. A face smaller than D is narrower than D, so C is at most 15 dots a
+# character; B, at 8/12 of D, comes to 10.7, and 13 is two dots over it. A
+# line laid out by an upper bound can come off the roll shorter than planned,
+# never longer. Fitting needs only a bound; centring and right-alignment would
+# need the exact cell, and a title is neither -- `_search` sets it flush left
+# with the rows, so the worst case is the block a few millimetres left of
+# centre. The heights are D's: no smaller face is taller than D.
 EZPL_CELLS: dict[str, tuple[int, int]] = {
     "D": (CELL_W, CELL_H),
     "G": (38, 57),
+    "C": (15, 24),
+    "B": (13, 24),
 }
 
 # The faces whose cell is a measurement off a printed label rather than a
-# reconstruction, and so the only ones anything here may lay out or refuse by.
-# `D` alone today: `G` is the reconstruction above, and `B` / `C` -- the head's
-# narrower internal faces, the «Ж-1f» candidates for a long article on one
-# line -- have never been printed here at all. The «лінійка шрифтів» test
-# label (`printer_service.ruler_items`) is how they get measured; the reading
-# lands as two lines: the cell in `EZPL_CELLS`, the letter here. Read at call
-# time everywhere (never bound by `from … import`), so that a test can
-# monkeypatch a measurement in.
+# reconstruction or a bound. `D` alone: `G` is the reconstruction above, and
+# `C` / `B` are bounds (`BOUNDED_FONTS`). The saved-layout editor offers only
+# these (`label_layouts`), because a layout places text by exact position.
+# Read at call time everywhere (never bound by `from … import`), so that a
+# test can monkeypatch a measurement in.
 MEASURED_FONTS: tuple[str, ...] = ("D",)
+
+# The faces whose cell in `EZPL_CELLS` is an upper bound on the true width (see
+# above), and so safe to FIT a line by: the line on paper is never longer than
+# laid out. Not safe to centre or right-align by, and nothing here does.
+# Read at call time, like `MEASURED_FONTS`.
+BOUNDED_FONTS: tuple[str, ...] = ("C", "B")
+
+# Whether the AUTOMATIC fit order tries a narrower face on one line before the
+# «Ж-1e» two-line split (step 3 of `fit_title` and `plan_label`). Off in the
+# first build: the first print of a face nobody here has seen is the owner's,
+# chosen on one card, not every long article on the floor. When his print
+# reads right -- one line, «(стрлк)» readable, the end not cut -- this becomes
+# True in a one-line commit (`docs/printing.md`, «Ж-1f»). Read at call time.
+AUTO_NARROWER = False
 
 # «Ж-1f» (the owner, 30.10.2026): the narrower faces a battery card may ask its
 # article to print in, the schema's `ck_battery_configs_label_title_font`.
@@ -190,23 +218,19 @@ def assert_items_fit(items: Sequence[LabelItem], printer: PrinterRecord, repair:
     name longer than the roll takes, and a label kind pointed at a machine with
     a narrower roll than the layout was written for.
 
-    Measured fonts only (`MEASURED_FONTS`, D today). D's cell is measured off
-    two labels the plant has printed for years; font G's is a reconstruction
-    (see `EZPL_CELLS`), and a guard built on a reconstruction would start
-    refusing the worker badges the plant prints every morning. An unmeasured
-    item -- G, and B or C until the «лінійка шрифтів» is read -- is skipped,
-    and so is anything at a negative x; neither is a shape this system emits. A QR is not text and is not measured
-    here: a saved layout's symbol was placed inside the roll when it was saved
+    Measured and bounded fonts only (`font_usable`: D, C and B). D's cell is
+    measured off two labels the plant has printed for years; C's and B's are
+    upper bounds (see `EZPL_CELLS`), so a line they pass is never longer on
+    paper. Font G's is a reconstruction, and a guard built on a reconstruction
+    would start refusing the worker badges the plant prints every morning, so
+    G is skipped, and so is anything at a negative x; neither is a shape this
+    system lays out by a cell. A QR is not text and is not measured here: a
+    saved layout's symbol was placed inside the roll when it was saved
     («П-9», `label_layouts.validate_layout`).
     """
     limit = printer.width_mm * DOTS_PER_MM
     for item in items:
-        if (
-            not isinstance(item, TextItem)
-            or item.font not in MEASURED_FONTS
-            or item.font not in EZPL_CELLS
-            or item.x < 0
-        ):
+        if not isinstance(item, TextItem) or not font_usable(item.font) or item.x < 0:
             continue
         cell = EZPL_CELLS[item.font][0]
         width = len(item.text) * cell * item.mult
@@ -280,12 +304,12 @@ def title_lines(text: str, chars: int) -> tuple[str, ...] | None:
     «Ж-1e» (the owner, 28.10.2026): a free-text article can be longer than the
     27 characters one line of the 58 x 40 roll holds — the owner's
     «PRO-6S3P-21700-EVE50E-01 (стрлк)» is 32 — and the label is to make it
-    fit rather than refuse it. The way it fits is a
-    second line of the same font D at multiplier 1, not a smaller face: a
-    smaller face on these heads means either an internal font nobody has
-    measured or a `GW` bitmap, and `GW` drew on none of the three Godex asked
-    (`docs/printing.md`, 10.10.2026). Two lines of the cell the plant has
-    printed for years is the shrink that is known to come out of the printer.
+    fit rather than refuse it. The automatic way it fits is a second line of
+    the same font D at multiplier 1: two lines of the cell the plant has
+    printed for years is the shrink known to come out of the printer. A
+    narrower resident face on one line («Ж-1g», by an upper bound on its cell)
+    is the card's own choice, and joins the automatic order only once
+    `AUTO_NARROWER` is switched on (`fit_title`).
 
     Broken at the last space that leaves the first line within `chars`, so
     «… (стрлк)» keeps its suffix whole; a title with no such space is cut at
@@ -330,10 +354,12 @@ def title_note(text: str, chars: int) -> str:
 # the article should go on one line, with a custom setting right on the card
 # to shrink it or to carry a few words over to the next line.
 # So a card may say where its article breaks, or that it prints in a narrower
-# measured face, and every sticker the name lands on asks `fit_title` in one
-# order: the card's setting, then font D on one line (every name of up to
-# 27 / 30 characters, byte for byte as before), then a measured narrower face
-# on one line, then the «Ж-1e» split, then the refusal.
+# face, and every sticker the name lands on asks `fit_title` in one order: the
+# card's setting, then font D on one line (every name of up to 27 / 30
+# characters, byte for byte as before), then -- only while `AUTO_NARROWER` is
+# on -- a narrower face on one line, then the «Ж-1e» split, then the refusal.
+# Since «Ж-1g» the card's narrower face is a ladder: from the stored letter
+# down (C → C, B; B → B), the first face whose line fits the sticker wins.
 
 
 @dataclass(frozen=True)
@@ -360,37 +386,53 @@ class TitleSettingError(LabelOverflowError):
     """
 
 
-def font_measured(font: str) -> bool:
-    """Whether a face's cell is a measurement this code may lay out by."""
-    return font in MEASURED_FONTS and font in EZPL_CELLS
+def font_usable(font: str) -> bool:
+    """Whether a face's cell is one this code may fit a line by: measured, or an upper bound."""
+    return font in EZPL_CELLS and (font in MEASURED_FONTS or font in BOUNDED_FONTS)
 
 
 def narrower_fonts() -> list[str]:
-    """The measured faces narrower than D, widest first — none until a ruler is read."""
+    """The usable faces narrower than D, widest first — C, then B."""
+    candidates = dict.fromkeys((*MEASURED_FONTS, *BOUNDED_FONTS))
     faces = [
         font
-        for font in MEASURED_FONTS
-        if font in EZPL_CELLS and EZPL_CELLS[font][0] < EZPL_CELLS[EZPL_FONT][0]
+        for font in candidates
+        if font_usable(font) and EZPL_CELLS[font][0] < EZPL_CELLS[EZPL_FONT][0]
     ]
     return sorted(faces, key=lambda font: -EZPL_CELLS[font][0])
+
+
+def font_ladder(font: str) -> list[str]:
+    """The faces a card's choice may print in, widest first: the stored one, then narrower.
+
+    «Ж-1g»: C → C, B; B → B; D (a break alone) → D. The first face whose line
+    fits the sticker wins, so «Дрібніший шрифт» means «one line, in the widest
+    narrower face that holds it on each sticker».
+    """
+    if font == EZPL_FONT or not font_usable(font):
+        return [font]
+    width = EZPL_CELLS[font][0]
+    return [font] + [
+        face for face in narrower_fonts() if face != font and EZPL_CELLS[face][0] <= width
+    ]
 
 
 def effective_title(text: str, setting: TitleSetting) -> TitleSetting:
     """The setting as it applies to this text: what cannot apply reads as automatic.
 
     A break at or past the last word has nothing to put on the second line, so
-    it is automatic (the card editor then shows its amber note); a face that
-    is not measured is automatic too, because laying text out by a cell nobody
-    measured is the reconstruction this module refuses to print by. The save
-    and the preview refuse an unmeasured face outright; this is the floor for
-    a card stored before a measurement was withdrawn.
+    it is automatic (the card editor then shows its amber note); a face with
+    no usable cell is automatic too, because laying text out by a cell that is
+    neither measured nor a bound is the guess this module refuses to print by.
+    The save and the preview refuse such a face outright; this is the floor
+    for a card stored before a cell was withdrawn.
     """
     words = text.split()
     brk = setting.break_after
     if brk is None or not 1 <= brk < len(words):
         brk = None
     font = setting.font
-    if font is None or font == EZPL_FONT or not font_measured(font):
+    if font is None or font == EZPL_FONT or not font_usable(font):
         font = None
     return TitleSetting(brk, font)
 
@@ -430,6 +472,24 @@ def setting_overflow(
     return None
 
 
+def ladder_face(stored: str, lines: tuple[str, ...], chars: Callable[[str], int], roll: str) -> str:
+    """The first face of `font_ladder(stored)` whose `lines` fit, or the refusal («Ж-1g»).
+
+    `chars(face)` is how many characters of that face a line holds here. When
+    no face fits, the sentence names the narrowest face tried — the last one
+    the card's choice could have printed in.
+    """
+    ladder = font_ladder(stored)
+    for face in ladder[:-1]:
+        if setting_overflow(face, lines, chars(face), roll) is None:
+            return face
+    last = ladder[-1]
+    refusal = setting_overflow(last, lines, chars(last), roll)
+    if refusal is not None:
+        raise refusal
+    return last
+
+
 def fit_title(
     text: str,
     room: int,
@@ -440,13 +500,16 @@ def fit_title(
 ) -> tuple[str, tuple[str, ...]] | None:
     """The face and the lines a title prints in within `room` dots, in the «Ж-1f» order.
 
-    1. The card's own setting, when it applies; one that does not fit raises
-       `TitleSettingError` naming the line and the count — the caller decides
-       whether that refuses (the battery stickers) or falls back (the unit
-       label, whose article is a courtesy).
+    1. The card's own setting, when it applies. Its face is a ladder
+       (`font_ladder`): the first face whose lines fit `room` wins. When none
+       does it raises `TitleSettingError` naming the line, the narrowest face
+       tried and the count — the caller decides whether that refuses (the
+       battery stickers) or falls back (the unit label, whose article is a
+       courtesy).
     2. `base_font` on one line — every title the plant printed before «Ж-1e»
        comes out of this step exactly as it always did.
-    3. A measured narrower face on one line (`narrower_fonts`; none today).
+    3. A narrower face on one line (`narrower_fonts`), only while
+       `AUTO_NARROWER` is on.
     4. The «Ж-1e» two-line split in `base_font` (`title_lines`).
     5. None: two lines cannot hold it either, and the caller refuses or drops.
 
@@ -458,14 +521,11 @@ def fit_title(
 
     forced = setting_lines(text, setting)
     if forced is not None:
-        font, lines = forced
-        refusal = setting_overflow(font, lines, chars(font), roll)
-        if refusal is not None:
-            raise refusal
-        return forced
+        stored, lines = forced
+        return ladder_face(stored, lines, chars, roll), lines
     if len(text) <= chars(base_font):
         return base_font, (text,)
-    if base_font == EZPL_FONT:
+    if base_font == EZPL_FONT and AUTO_NARROWER:
         for font in narrower_fonts():
             if len(text) <= chars(font):
                 return font, (text,)
@@ -494,8 +554,8 @@ class LabelPlan:
     # at `title_x`, one title line step under `title_y`, in the same font and
     # multiplier as the first.
     title_cont: str = ""
-    # «Ж-1f»: the face the title is set in — D, or a measured narrower one the
-    # card chose or the fit order reached. The rows stay in D.
+    # «Ж-1f»: the face the title is set in — D, or a narrower one the card
+    # chose or the fit order reached. The rows stay in D.
     title_font: str = EZPL_FONT
 
 
@@ -547,8 +607,9 @@ def plan_label(
     The title is allowed one step above them, which is what makes the model
     name the thing read from across the room.
 
-    The title follows `fit_title`'s order («Ж-1f»): the card's `setting`, one
-    line of D, one line of a measured narrower face, two lines of D, refusal.
+    The title follows `fit_title`'s order («Ж-1f»): the card's `setting` (its
+    face a ladder, «Ж-1g»), one line of D, one line of a narrower face while
+    `AUTO_NARROWER` is on, two lines of D, refusal.
     """
     width = printer.width_mm * DOTS_PER_MM
     height = printer.height_mm * DOTS_PER_MM
@@ -563,20 +624,19 @@ def plan_label(
     heading = ezpl_field(title)
     lines = _body_lines(rows)
 
-    # The card's own setting first («Ж-1f»). A line it puts past the roll is
-    # refused in its own sentence; one that fits but leaves no room for the
-    # rows falls to the general refusal at the bottom.
+    # The card's own setting first («Ж-1f»). Its face is a ladder («Ж-1g»): the
+    # first face whose lines fit the roll's width wins. When none does, the
+    # narrowest face tried is refused in its own sentence; a face that fits
+    # but leaves no room for the rows falls to the general refusal below.
     forced = setting_lines(heading, setting)
     if forced is not None:
-        font, parts = forced
-        refusal = setting_overflow(
-            font,
+        stored, parts = forced
+        font = ladder_face(
+            stored,
             parts,
-            avail_width // EZPL_CELLS[font][0],
+            lambda face: avail_width // EZPL_CELLS[face][0],
             f"{printer.width_mm}×{printer.height_mm}",
         )
-        if refusal is not None:
-            raise refusal
         plan = _search(heading, parts, lines, margin, avail_width, avail_height, font)
         if plan is not None:
             return plan
@@ -586,14 +646,14 @@ def plan_label(
 
     # One title line first, exactly the search this function always ran, so a
     # title that fits one line comes out byte for byte as before «Ж-1e». Only a
-    # title too wide for one line at multiplier 1 is tried in a narrower
-    # measured face, and then on two.
+    # title too wide for one line at multiplier 1 is tried in a narrower face
+    # (while `AUTO_NARROWER` is on), and then on two.
     plan = _search(heading, (heading,), lines, margin, avail_width, avail_height)
     if plan is not None:
         return plan
     chars = avail_width // CELL_W
     if len(heading) > chars:
-        for font in narrower_fonts():
+        for font in narrower_fonts() if AUTO_NARROWER else ():
             if len(heading) * EZPL_CELLS[font][0] <= avail_width:
                 plan = _search(heading, (heading,), lines, margin, avail_width, avail_height, font)
                 if plan is not None:
@@ -713,7 +773,7 @@ class QrItem:
     `data` is what the symbol encodes and nothing else — for the unit label the
     bare ten digits, because a wedge scanner types exactly what it reads into
     whatever field has the focus. `bitmap` is how it reaches the head: False is
-    the native EZPL `W` command, True a `GW` picture of the symbol drawn here.
+    the native EZPL `W` command, True a `Q` picture of the symbol drawn here.
     The preview draws both the same way, from the same matrix.
 
     `input_mode` is the `W` command's data-mode field; None is `QR_MODE`. Only
@@ -751,7 +811,7 @@ def _qr_command(item: QrItem, printer: PrinterRecord) -> bytes:
         raise ValueError("QR data may not contain a line break")
     if item.bitmap:
         symbol = qr_image(item.data, item.mul)
-        # `GW` rows are whole bytes, and Pillow pads a row with CLEAR bits —
+        # Picture rows are whole bytes, and Pillow pads a row with CLEAR bits —
         # which `mono_rows` inverts into black for a machine that reads a set
         # bit as ink. Padding with white here keeps a 126-dot symbol from
         # growing a two-dot black stripe down its right edge.
@@ -794,8 +854,8 @@ def ezpl_items(
     `trailer=False` is what the unit label and its own diagnostic pass, and the
     four older kinds keep it: they are byte-pinned on three plant machines and
     nothing in this repository says what the trailer was for. (The one run that
-    «deviated from the envelope and printed nothing» was the GW bitmap bug of
-    21.08.2026, not a missing trailer.)
+    «deviated from the envelope and printed nothing» was the bitmap of
+    21.08.2026, sent as EPL2's `GW` — not a missing trailer.)
 
     A list per label rather than one block and a copy count, because the worker
     sticker's labels are not identical: each one carries its own number.
@@ -992,11 +1052,14 @@ def label_png(image: Image.Image, scale: int = 3) -> bytes:
 
 
 def mono_rows(image: Image.Image, set_bit_is_black: bool) -> tuple[bytes, int]:
-    """Pack the bitmap the way `GW` wants it, and say how wide a row is in bytes.
+    """Pack the bitmap as the `Q` command's raw rows, and say how wide a row is in bytes.
 
     Pillow packs mode «1» eight pixels to a byte, most significant bit first,
-    with a **set bit meaning white**. Which way round the printer wants it is
-    what `printers.graphic_invert` decides.
+    with a **set bit meaning white**. The GoDEX EZPL manual gives `Q`'s width
+    in bytes and its height in dots, with the rows straight after the command
+    line; it does not say which bit is ink, so which way round the printer
+    wants it is still what `printers.graphic_invert` decides — a black
+    rectangle on the first print answers it.
     """
     packed = image.convert("1")
     raw = packed.tobytes()
@@ -1009,10 +1072,12 @@ def ezpl_graphic(image: Image.Image, printer: PrinterRecord) -> bytes:
     """One bitmap label — the diagnostic half of «Тестовий друк», and nothing else.
 
     Real runs go through `ezpl_text_label`, because a run built this way printed
-    blank on the shop floor. This is kept, in the proven envelope and at one
-    copy, so that a single test print says whether the machine renders `GW` at
-    all: if it does, the drawn label can come back; if it does not, this
-    function and `printers.graphic_invert` go together.
+    blank on the shop floor — sent then as EPL2's `GW`, which the GoDEX EZPL
+    manual does not list («Ж-1g», 17.11.2026). This is kept, in the proven
+    envelope and at one copy, spelled now as the manual's `Q`
+    (`_graphic_command`), so that a single test print says whether the machine
+    draws a picture at all: a label that is not blank means it does, and a
+    black rectangle means `printers.graphic_invert` on the card.
     """
     job = bytearray(ezpl_setup(printer).encode("ascii"))
     job.extend(b"^L\r\n")
@@ -1023,13 +1088,27 @@ def ezpl_graphic(image: Image.Image, printer: PrinterRecord) -> bytes:
 
 
 def _graphic_command(image: Image.Image, x: int, y: int, printer: PrinterRecord) -> bytes:
-    """One `GW` command: the bitmap at (x, y), packed the way the card says.
+    """One `Q` command: the bitmap at (x, y), packed the way the card says.
+
+    `Q{x},{y},{bytes_per_row},{height}` and a CR, the raw rows, then CRLF —
+    the form the generic GoDEX EZPL manual gives (its example is `Q40,10,2,8`
+    and sixteen bytes). Until «Ж-1g» this sent `GW…,`, EPL2's «direct graphic
+    write», which is on none of the manual's pages read; that is the likely
+    reason it drew on none of the three Godex (21.08 and 10.10.2026).
+
+    CR alone before the rows: the manual ends every command with CR, and an LF
+    there could be read as the first data byte. The first byte of a label
+    picture is white margin, and of a QR symbol a dark module, never `0x0A`,
+    so either reading of the firmware prints it. Still unknown, and settled
+    only by paper: which bit is black (`graphic_invert`), and whether (x, y)
+    is the top-left corner — the manual says «left-bottom» of every object.
 
     Shared by the diagnostic label above and the bitmap unit QR, so the two
-    spell `GW` identically and one printer-day answer covers both.
+    spell `Q` identically and one printer-day answer covers both.
     """
     raw, bytes_per_row = mono_rows(image, set_bit_is_black=not printer.graphic_invert)
-    return f"GW{x},{y},{bytes_per_row},{image.height},".encode("ascii") + raw + b"\r\n"
+    header = f"Q{x},{y},{bytes_per_row},{image.height}".encode("ascii")
+    return header + b"\r" + raw + b"\r\n"
 
 
 # ==========================================

@@ -552,7 +552,7 @@ class PrinterCreate(BaseModel):
     darkness: int = Field(ge=0, le=20)
     speed: int = Field(ge=1, le=10)
     is_active: bool = True
-    # Whether this machine reads a set bit in a `GW` bitmap as white. One
+    # Whether this machine reads a set bit in a `Q` picture as white. One
     # checkbox, so a first test print that comes out a black rectangle costs a
     # label rather than a deploy.
     graphic_invert: bool = False

@@ -1,4 +1,4 @@
-"""«Ж-1f»: a battery card's own layout for its article, and the «лінійка шрифтів».
+"""«Ж-1f» / «Ж-1g»: a battery card's own layout for its article, and the «лінійка шрифтів».
 
 The owner, 30.10.2026, about «PRO-6S3P-21700-EVE50E-01 (стрлк)» split in two by
 «Ж-1e»: the article should go on one line, with a custom setting right on the
@@ -11,16 +11,19 @@ What has to hold:
 - a card's break puts its first N words on line 1 on the spec label, both
   65 x 20 stickers and the unit label;
 - a break whose line is too long for a sticker that refuses is refused at
-  the card's save with the count; a narrower face nobody has measured is
-  refused at the save and at the preview;
-- once a face IS measured (here monkeypatched: C at 12 x 20), a long article
-  prints on one line of it and the preview draws it at that cell;
+  the card's save with the count;
+- «Ж-1g»: the card's narrower face is a ladder by an upper bound on each
+  cell -- C (15 dots), then B (13) -- and the first face whose line fits each
+  sticker wins; past B it is refused at the save with the count;
+- the automatic order tries C and B only while `AUTO_NARROWER` is on;
+- a letter with no cell is refused at the save and at the preview;
 - the unit label still drops an article nothing can hold;
 - the ruler label carries the B, C and D commands and the trailer.
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 from types import SimpleNamespace
 
@@ -83,11 +86,13 @@ def _title_fonts(items) -> set[str]:
     return {item.font for item in items if isinstance(item, TextItem) and item.role}
 
 
+NARROWER = TitleSetting(None, "C")
+
+
 @pytest.fixture
-def measured_c(monkeypatch):
-    """Font C as if the ruler had been read: 12 x 20 dots, and measured."""
-    monkeypatch.setitem(label_render.EZPL_CELLS, "C", (12, 20))
-    monkeypatch.setattr(label_render, "MEASURED_FONTS", ("D", "C"))
+def no_cell_for_c(monkeypatch):
+    """Font C as if its bound had been withdrawn: no cell at all."""
+    monkeypatch.delitem(label_render.EZPL_CELLS, "C")
 
 
 def test_the_lengths_are_what_the_tests_need():
@@ -109,9 +114,13 @@ def test_automatic_is_the_default_and_moves_no_byte(name):
     )
 
 
-def test_a_break_past_the_last_word_and_an_unmeasured_face_read_as_automatic():
+def test_a_break_past_the_last_word_reads_as_automatic_and_the_bounded_face_stays():
     applied = label_render.effective_title(STARLINK, TitleSetting(2, "C"))
-    assert applied == AUTO_TITLE
+    assert applied == TitleSetting(None, "C")
+
+
+def test_a_face_with_no_cell_reads_as_automatic(no_cell_for_c):
+    assert label_render.effective_title(STARLINK, NARROWER) == AUTO_TITLE
 
 
 # ---------------------------------------------------------------------------
@@ -189,45 +198,148 @@ def test_the_unit_label_falls_back_and_then_drops_what_nothing_holds():
 
 
 # ---------------------------------------------------------------------------
-# The narrower face
+# The narrower face («Ж-1g»): a ladder by an upper bound
 # ---------------------------------------------------------------------------
 
 
-def test_an_unmeasured_face_is_refused_at_the_save():
-    assert title_setting_refusal(STARLINK, TitleSetting(None, "C")) == (
-        "Шрифт C ще не виміряно на принтері — надрукуйте «лінійку шрифтів» на принтері етикеток"
+def test_the_bounds_and_the_ladder():
+    assert (label_render.EZPL_CELLS["C"], label_render.EZPL_CELLS["B"]) == ((15, 24), (13, 24))
+    assert label_render.MEASURED_FONTS == ("D",)
+    assert label_render.narrower_fonts() == ["C", "B"]
+    assert label_render.font_ladder("C") == ["C", "B"]
+    assert label_render.font_ladder("B") == ["B"]
+    assert label_render.font_ladder("D") == ["D"]
+    assert label_render.AUTO_NARROWER is False
+
+
+@pytest.mark.parametrize(
+    ("room", "roll", "length", "face"),
+    [
+        (432, "58×40", 28, "C"),
+        (432, "58×40", 29, "B"),
+        (432, "58×40", 33, "B"),
+        (480, "65×20", 32, "C"),
+        (480, "65×20", 33, "B"),
+        (480, "65×20", 36, "B"),
+    ],
+)
+def test_the_ladder_takes_the_widest_face_that_holds_the_line(room, roll, length, face):
+    text = "X" * length
+    assert label_render.fit_title(text, room, NARROWER, roll) == (face, (text,))
+
+
+@pytest.mark.parametrize(
+    ("room", "roll", "length", "fits"),
+    [(432, "58×40", 34, 33), (480, "65×20", 37, 36)],
+)
+def test_past_the_last_face_the_refusal_names_it(room, roll, length, fits):
+    with pytest.raises(TitleSettingError) as refused:
+        label_render.fit_title("X" * length, room, NARROWER, roll)
+    assert str(refused.value) == (
+        f"Артикул шрифтом B — {length} символів, на наклейці {roll} входить {fits}. "
+        "Оберіть перенесення на другий рядок."
     )
 
 
-@pytest.mark.asyncio
-async def test_an_unmeasured_face_is_refused_at_the_preview():
-    request = LabelPreviewRequest(kind="battery_spec", title=STARLINK, lines=[], title_font="C")
-    with pytest.raises(HTTPException) as refused:
-        await printer_service.render_label_preview(None, request)
-    assert refused.value.status_code == 422
-    assert "ще не виміряно" in refused.value.detail
+def test_a_card_storing_b_never_climbs_back_to_c():
+    assert label_render.fit_title("X" * 28, 432, TitleSetting(None, "B"), "58×40") == (
+        "B",
+        ("X" * 28,),
+    )
 
 
-def test_nothing_narrower_is_offered_until_a_ruler_is_read():
-    assert printer_service.measured_title_fonts() == []
-    assert title_fit_report(STARLINK)["measured_fonts"] == []
+# The plant's article, chosen «Дрібніший шрифт» on its card: one line of B on
+# the 58 x 40 spec roll (32 x 13 = 416 of 432 dots), at the flush-left x the
+# rows start at.
+STARLINK_SPEC_TITLE = b"AB,24,99,1,1,0,0," + label_render.to_cp1251(STARLINK)
 
 
-def test_a_measured_face_prints_the_long_article_on_one_line(measured_c):
+def test_the_plant_article_prints_on_one_line_on_every_sticker():
+    spec = ezpl_text_label(STARLINK, ROWS, SPEC, setting=NARROWER)
+    commands = spec.split(b"\r\n")
+    assert [line for line in commands if line.startswith((b"AB,", b"AC,"))] == [STARLINK_SPEC_TITLE]
+    # No second title line: every other text command is a row in D.
+    assert not any(b"(" in line for line in commands if line.startswith(b"AD,"))
+    assert plan_label(STARLINK, ROWS, SPEC, NARROWER).title_cont == ""
+
+    for items in (
+        battery_small_items(STARLINK, "1,95", "08.2026", "кг", NARROWER),
+        box_items(STARLINK, 9, "08.2026", NARROWER),
+    ):
+        assert (_titles(items), _title_fonts(items)) == ([STARLINK], {"C"})
+        job = label_render.ezpl_items([items], BATTERIES)
+        assert b"AC,40," in job and label_render.to_cp1251(STARLINK) in job
+        label_render.assert_items_fit(items, BATTERIES, "")
+
+    unit = unit_qr_items("0000000018", STARLINK, "11.09.2026", SPEC, UNIT_QR_NATIVE, None, NARROWER)
+    assert (_titles(unit), _title_fonts(unit)) == ([STARLINK], {"B"})
+
+
+def test_thirty_four_characters_with_the_choice_are_refused_at_the_save():
+    name = "PRO-6S3P-21700-EVE50E-01 (стрлк)XX"
+    assert len(name) == 34
+    assert title_setting_refusal(name, NARROWER) == (
+        "Артикул шрифтом B — 34 символів, на наклейці 58×40 входить 33. "
+        "Оберіть перенесення на другий рядок."
+    )
+
+
+def test_automatic_stays_two_lines_of_d_while_the_switch_is_off():
     plan = plan_label(STARLINK, ROWS, SPEC)
-    assert (plan.title_font, plan.title, plan.title_cont) == ("C", STARLINK, "")
-    job = ezpl_text_label(STARLINK, ROWS, SPEC)
-    assert b"AC," in job
-    assert label_render.to_cp1251(STARLINK) in job
-    # The card's own choice lands in the same place.
-    chosen = plan_label(STARLINK, ROWS, SPEC, TitleSetting(None, "C"))
-    assert (chosen.title_font, chosen.title_cont) == ("C", "")
-    assert printer_service.measured_title_fonts() == ["C"]
+    assert (plan.title_font, plan.title, plan.title_cont) == (
+        "D",
+        "PRO-6S3P-21700-EVE50E-01",
+        "(стрлк)",
+    )
+    assert _title_fonts(battery_small_items(STARLINK, "1,95", "08.2026", "кг")) == {"D"}
+    assert len(_titles(box_items(STARLINK, 9, "08.2026"))) == 2
+
+
+def test_with_the_switch_on_automatic_picks_the_faces_the_card_would(monkeypatch):
+    monkeypatch.setattr(label_render, "AUTO_NARROWER", True)
+    plan = plan_label(STARLINK, ROWS, SPEC)
+    assert plan == plan_label(STARLINK, ROWS, SPEC, NARROWER)
+    assert (plan.title_font, plan.title_cont) == ("B", "")
+    assert ezpl_text_label(STARLINK, ROWS, SPEC) == ezpl_text_label(
+        STARLINK, ROWS, SPEC, setting=NARROWER
+    )
+    assert _title_fonts(battery_small_items(STARLINK, "1,95", "08.2026", "кг")) == {"C"}
+    assert _title_fonts(box_items(STARLINK, 9, "08.2026")) == {"C"}
+    unit = unit_qr_items("0000000018", STARLINK, "11.09.2026", SPEC, UNIT_QR_NATIVE)
+    assert (_titles(unit), _title_fonts(unit)) == ([STARLINK], {"B"})
     # A name D holds keeps D: the narrower face is only for what D cannot hold.
     assert plan_label(TWENTY_SEVEN, ROWS, SPEC).title_font == "D"
 
 
-def test_the_preview_draws_a_measured_face_at_its_own_cell(measured_c, monkeypatch):
+def test_the_guard_refuses_a_b_line_past_the_roll():
+    label_render.assert_items_fit([TextItem("B", 40, 20, 1, "X" * 36)], BATTERIES, "")
+    with pytest.raises(LabelOverflowError) as refused:
+        label_render.assert_items_fit([TextItem("B", 40, 20, 1, "X" * 37)], BATTERIES, "Ремонт.")
+    assert "37 символів, а входить 36. Ремонт." in str(refused.value)
+
+
+def test_a_letter_with_no_cell_is_refused_at_the_save(no_cell_for_c):
+    assert title_setting_refusal(STARLINK, NARROWER) == (
+        "Шрифт C для артикула не підтримується — оберіть «Автоматично» або перенесення "
+        "на другий рядок."
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_letter_with_no_cell_is_refused_at_the_preview(no_cell_for_c):
+    request = LabelPreviewRequest(kind="battery_spec", title=STARLINK, lines=[], title_font="C")
+    with pytest.raises(HTTPException) as refused:
+        await printer_service.render_label_preview(None, request)
+    assert refused.value.status_code == 422
+    assert "не підтримується" in refused.value.detail
+
+
+def test_the_card_is_offered_c_and_b():
+    assert printer_service.measured_title_fonts() == ["C", "B"]
+    assert title_fit_report(STARLINK)["measured_fonts"] == ["C", "B"]
+
+
+def test_the_preview_draws_the_bounded_face_at_its_own_cell(monkeypatch):
     asked: list[tuple[bool, int]] = []
 
     def fake_font(bold: bool, cell_width: int):
@@ -235,16 +347,16 @@ def test_the_preview_draws_a_measured_face_at_its_own_cell(measured_c, monkeypat
         return ImageFont.load_default()
 
     monkeypatch.setattr(label_render, "_font_for_cell", fake_font)
-    render_items(plan_items(plan_label(STARLINK, ROWS, SPEC)), SPEC)
-    assert (True, 12) in asked
+    render_items(plan_items(plan_label(STARLINK, ROWS, SPEC, NARROWER)), SPEC)
+    assert (True, 13) in asked
     assert (False, 16) in asked
 
 
-def test_the_small_sticker_takes_a_measured_face_on_one_line(measured_c):
-    items = battery_small_items(STARLINK, "1,95", "08.2026", "кг")
-    assert _titles(items) == [STARLINK]
-    assert _title_fonts(items) == {"C"}
-    label_render.assert_items_fit(items, BATTERIES, "")
+def test_the_journal_says_the_choice():
+    note = director_batteries._title_note(
+        SimpleNamespace(label_title_break=None, label_title_font="C")
+    )
+    assert note == "артикул дрібнішим шрифтом в один рядок"
 
 
 # ---------------------------------------------------------------------------
@@ -262,9 +374,14 @@ def test_the_report_names_the_word_the_article_breaks_after():
     assert automatic["setting"] == {"break": None, "font": None}
 
 
-def test_the_report_says_a_measured_face(measured_c):
-    report = title_fit_report(STARLINK, TitleSetting(None, "C"))
-    assert report["labels"][0]["note"].startswith("Характеристики 58×40: 1 рядок, шрифт C")
+def test_the_report_says_the_narrower_face():
+    report = title_fit_report(STARLINK, NARROWER)
+    assert report["labels"][0]["note"] == (
+        "Характеристики 58×40: 1 рядок дрібнішим шрифтом, рядків характеристик уміщається 8"
+    )
+    assert report["labels"][0]["font"] == "B"
+    assert report["labels"][2]["font"] == "C"
+    assert report["setting"] == {"break": None, "font": "C"}
 
 
 def test_the_report_carries_the_refusal_of_a_setting():
@@ -309,7 +426,7 @@ def test_the_ruler_carries_the_three_faces_and_the_trailer():
     assert job.endswith(EZPL_TRAILER)
     # One label and the trailer — not the spelled + drawn pair.
     assert job.count(b"^L\r\n") == 2
-    assert b"GW" not in job
+    assert not re.search(rb"\r\nQ\d+,\d+,\d+,\d+\r", job)
     rows = ruler_items(SPEC)
     assert [item.text for item in rows].count(RULER_DIGITS) == 3
     assert [item.text for item in rows].count(RULER_CYRILLIC) == 3
@@ -395,7 +512,9 @@ async def test_the_schema_refuses_a_setting_outside_its_range(db, column, value,
 
 
 @pytest.mark.db
-async def test_the_save_keeps_a_break_and_refuses_a_first_line_too_long(db, make_worker):
+async def test_the_save_keeps_a_break_and_a_narrower_face_and_refuses_what_no_face_holds(
+    db, make_worker
+):
     director = await make_worker(role="super_admin")
     name = _unique("ZH1F-") + " (стрлк)"
 
@@ -411,14 +530,25 @@ async def test_the_save_keeps_a_break_and_refuses_a_first_line_too_long(db, make
         )
     assert str(refused.value).startswith("Перший рядок 28 символів, на наклейці 58×40 входить 27")
 
-    with pytest.raises(ValidationError) as unmeasured:
-        await director_batteries.update_battery_config(
-            db,
-            created["id"],
-            BatteryConfigPayload(name=name, label_title_font="C"),
-            director,
+    await director_batteries.update_battery_config(
+        db,
+        created["id"],
+        BatteryConfigPayload(name=name, label_title_font="C"),
+        director,
+    )
+    stored = await db.get(BatteryConfig, created["id"])
+    await db.refresh(stored)
+    assert (stored.label_title_font, stored.label_title_break) == ("C", None)
+
+    past_b = "B" + uuid.uuid4().hex[:6].upper() + "-" + "X" * 26
+    assert len(past_b) == 34
+    with pytest.raises(ValidationError) as refused_b:
+        await director_batteries.create_battery_config(
+            db, BatteryConfigPayload(name=past_b, label_title_font="C"), director
         )
-    assert "ще не виміряно" in str(unmeasured.value)
+    assert str(refused_b.value).startswith(
+        "Артикул шрифтом B — 34 символів, на наклейці 58×40 входить 33"
+    )
 
 
 @pytest.mark.db

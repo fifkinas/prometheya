@@ -74,11 +74,13 @@ EDITABLE_KINDS = (UNIT_QR_KIND, BATTERY_SMALL_KIND, BOX_KIND)
 # Font G's cell is a reconstruction (`label_render.EZPL_CELLS`), so a layout in G
 # would be measured against a guess. Until somebody holds a caliper to a printed
 # worker sticker the editor offers D alone. The list itself lives in
-# `label_render.MEASURED_FONTS` since «Ж-1f» -- the stickers' fit order reads it
-# too -- and is read from there at call time; this name is the editor's view
-# of it at import, kept for the routes that list it.
+# `label_render.MEASURED_FONTS` since «Ж-1f» and is read from there at call
+# time; this name is the editor's view of it at import, kept for the routes
+# that list it. C and B carry only an upper bound on their cell («Ж-1g») --
+# enough to fit a card's article on one line, not to place text at an exact
+# position -- so a layout knows neither of them.
 MEASURED_FONTS = label_render.MEASURED_FONTS
-KNOWN_FONTS = tuple(EZPL_CELLS)
+KNOWN_FONTS = tuple(font for font in EZPL_CELLS if font not in label_render.BOUNDED_FONTS)
 
 # A line the person types beside the fields, the owner's
 # «добавлять помимо QR-кода что-то ещё».
