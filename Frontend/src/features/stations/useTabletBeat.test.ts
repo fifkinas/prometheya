@@ -114,6 +114,7 @@ describe('readTablet', () => {
             battery: 82,
             plugged: true,
             screen_on: null,
+            dark_proven: false,
         });
     });
 

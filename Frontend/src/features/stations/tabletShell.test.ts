@@ -11,13 +11,18 @@ import {
     BROWSER_CANNOT_REBOOT,
     DARK_PROOF_BEATS,
     DARK_PROOF_KEY,
+    LAST_REBOOT_KEY,
     NOT_DEVICE_OWNER,
+    REBOOT_FLOOR_MS,
     REBOOT_TOO_SOON,
+    ShellSilentError,
     WAKE_HOLD_MS,
+    epochMs,
     fullyMayDarken,
     fullyProven,
     resetActivity,
     runsOnTablet,
+    shellRefusal,
     tabletCarrier,
 } from './tabletShell';
 import { runTabletCommand } from './useTabletBeat';
@@ -69,8 +74,11 @@ const SHELL_INFO = {
     cable: true,
     screen: { on: false, want: 'off', until: null },
     screen_lock: 'cleared',
-    screen_lock_cleared_at: 1_763_380_320_000,
+    // `Bridge.kt` says the moment as ISO.
+    screen_lock_cleared_at: '2025-11-17T11:52:00Z',
+    device_owner: true,
 };
+const CLEARED_MS = Date.parse('2025-11-17T11:52:00Z');
 
 function plan(over: Partial<ScreenPlan> = {}): ScreenPlan {
     return {
@@ -128,8 +136,16 @@ describe('our shell', () => {
             plugged: true,
             screen_on: false,
             screen_lock: 'cleared',
-            screen_lock_cleared_at: 1_763_380_320_000,
+            screen_lock_cleared_at: CLEARED_MS,
         });
+    });
+
+    it('reads the lock moment as ISO or as epoch ms, and nothing else', () => {
+        expect(epochMs('2025-11-17T11:52:00Z')).toBe(CLEARED_MS);
+        expect(epochMs(CLEARED_MS + 0.4)).toBe(CLEARED_MS);
+        expect(epochMs('учора')).toBeNull();
+        expect(epochMs('')).toBeNull();
+        expect(epochMs(null)).toBeNull();
     });
 
     it('hands every plan and the orders mark to the bridge, and nothing when there is neither', () => {
@@ -144,11 +160,36 @@ describe('our shell', () => {
         ]);
     });
 
-    it('a reboot within ten minutes is refused with the reason, and the page answers «failed»', async () => {
-        fakeShell({ reboot: () => ({ ok: false, error: 'too_soon' }) });
+    it('a reboot is answered «done» before the bridge is asked: the shell reboots half a second later', async () => {
+        const order: string[] = [];
+        fakeShell({
+            reboot: () => {
+                order.push('reboot');
+                return { ok: true, value: null };
+            },
+        });
+        vi.mocked(productionApi.ackTabletCommand).mockImplementation(() => {
+            order.push('answer');
+            return Promise.resolve();
+        });
+
+        await runTabletCommand('1_1', SHELL_ID, { id: 'c6', kind: 'reboot_tablet' }, vi.fn());
+
+        expect(order).toEqual(['answer', 'reboot']);
+        expect(productionApi.ackTabletCommand).toHaveBeenCalledWith('1_1', 'c6', {
+            device_id: SHELL_ID,
+            status: 'done',
+        });
+        expect(Number(localStorage.getItem(LAST_REBOOT_KEY))).toBeGreaterThan(0);
+    });
+
+    it('a second reboot within ten minutes is refused by the page, and the bridge is not asked', async () => {
+        const calls = fakeShell({ reboot: () => ({ ok: true, value: null }) });
+        localStorage.setItem(LAST_REBOOT_KEY, String(Date.now() - REBOOT_FLOOR_MS + 60_000));
 
         await runTabletCommand('1_1', SHELL_ID, { id: 'c5', kind: 'reboot_tablet' }, vi.fn());
 
+        expect(calls).toEqual([]);
         expect(productionApi.ackTabletCommand).toHaveBeenCalledWith('1_1', 'c5', {
             device_id: SHELL_ID,
             status: 'failed',
@@ -156,38 +197,67 @@ describe('our shell', () => {
         });
     });
 
-    it('a shell that is not the device owner says so', async () => {
-        fakeShell({ reboot: () => ({ ok: false, error: 'not_device_owner' }) });
-        expect(await tabletCarrier().reboot()).toEqual({ ok: false, error: NOT_DEVICE_OWNER });
-    });
-
-    it('a reboot the shell accepted is answered «done»: the shell reboots by itself', async () => {
-        const calls = fakeShell({ reboot: () => ({ ok: true, value: null }) });
-
-        await runTabletCommand('1_1', SHELL_ID, { id: 'c6', kind: 'reboot_tablet' }, vi.fn());
-
-        expect(calls.map((c) => c.call)).toEqual(['reboot']);
-        expect(productionApi.ackTabletCommand).toHaveBeenCalledWith('1_1', 'c6', {
-            device_id: SHELL_ID,
-            status: 'done',
+    it('a shell that said it is not the device owner is refused before the bridge', async () => {
+        const calls = fakeShell({
+            hello: () => ({ ok: true, value: { ...SHELL_INFO, device_owner: false } }),
+            alive: () => ({ ok: true, value: null }),
         });
+        const carrier = tabletCarrier();
+        await carrier.read();
+
+        expect(await carrier.reboot()).toEqual({ ok: false, error: NOT_DEVICE_OWNER });
+        expect(calls.map((c) => c.call)).not.toContain('reboot');
     });
 
-    it('a silent bridge gives an empty reading, never a guess, and keeps its own id', async () => {
+    it('every bridge code becomes a Ukrainian sentence, never the raw code', () => {
+        expect(shellRefusal('too_soon')).toBe(REBOOT_TOO_SOON);
+        expect(shellRefusal('not_device_owner')).toBe(NOT_DEVICE_OWNER);
+        for (const code of [
+            'unsupported',
+            'unknown_call',
+            'bad_args',
+            'malformed',
+            'failed',
+            'what',
+        ]) {
+            expect(shellRefusal(code)).toMatch(/^Оболонка|^Ця версія/);
+            expect(shellRefusal(code)).not.toContain(code);
+        }
+    });
+
+    it("a shell that never answered is not beaten for: no row under the page's own id", async () => {
         vi.useFakeTimers();
         fakeShell({});
         const reading = tabletCarrier().read();
+        const refused = expect(reading).rejects.toBeInstanceOf(ShellSilentError);
+        await vi.advanceTimersByTimeAsync(5_000);
+        await refused;
+    });
+
+    it("a failed info after a good one keeps the shell's id and says nothing else", async () => {
+        vi.useFakeTimers();
+        let answering = true;
+        fakeShell({
+            hello: () => ({ ok: true, value: SHELL_INFO }),
+            info: () => (answering ? { ok: true, value: SHELL_INFO } : null),
+            alive: () => ({ ok: true, value: null }),
+        });
+        const carrier = tabletCarrier();
+        await carrier.read();
+        answering = false;
+        const reading = carrier.read();
         await vi.advanceTimersByTimeAsync(5_000);
 
-        expect(await reading).toMatchObject({
+        expect(await reading).toEqual({
+            device_id: SHELL_ID,
             model: null,
-            app: 'Прометея',
+            app: 'Прометея 1.0.0',
             battery: null,
             plugged: null,
             screen_on: null,
             screen_lock: null,
+            screen_lock_cleared_at: null,
         });
-        expect((await reading).device_id).toMatch(/^[0-9a-f]{32}$/);
     });
 });
 
@@ -211,10 +281,12 @@ describe('Fully (P-143a)', () => {
             battery: 55,
             plugged: true,
             screen_on: false,
+            dark_proven: false,
         });
         expect(fullyProven()).toBe(false);
-        await carrier.read();
-        await carrier.read();
+        expect((await carrier.read()).dark_proven).toBe(false);
+        // The third beat in a row in the dark is the proof the server may stamp.
+        expect((await carrier.read()).dark_proven).toBe(true);
         expect(localStorage.getItem(DARK_PROOF_KEY)).toBe(String(DARK_PROOF_BEATS));
         expect(fullyProven()).toBe(true);
     });

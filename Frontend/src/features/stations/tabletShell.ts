@@ -64,6 +64,33 @@ export const REBOOT_TOO_SOON =
     'Планшет перезавантажувався менше ніж 10 хвилин тому — спробуйте пізніше.';
 export const NOT_DEVICE_OWNER =
     'Оболонка «Прометея» не має прав власника пристрою — перезавантажити планшет вона не може.';
+/** When the page last asked our shell to reboot: the shell's own ten-minute floor (D2.5). */
+export const LAST_REBOOT_KEY = 'prometheya.tablet.last_reboot';
+export const REBOOT_FLOOR_MS = 10 * 60_000;
+
+/** Every code the bridge refuses with (`Messages.kt`), as the panel's sentence. */
+const SHELL_REFUSALS: Record<string, string> = {
+    too_soon: REBOOT_TOO_SOON,
+    not_device_owner: NOT_DEVICE_OWNER,
+    unsupported: 'Ця версія оболонки «Прометея» такого не вміє — оновіть оболонку.',
+    unknown_call: 'Ця версія оболонки «Прометея» такого не вміє — оновіть оболонку.',
+    bad_args: 'Оболонка «Прометея» не зрозуміла команду — перезапустіть сторінку стола.',
+    malformed: 'Оболонка «Прометея» не зрозуміла команду — перезапустіть сторінку стола.',
+    failed: 'Оболонка «Прометея» не відповіла — спробуйте ще раз за хвилину.',
+};
+
+/** The bridge's refusal code as a sentence; a code this page does not know is never shown raw. */
+export function shellRefusal(code: string): string {
+    return SHELL_REFUSALS[code] ?? 'Оболонка «Прометея» відмовила — спробуйте ще раз за хвилину.';
+}
+
+/** Our shell did not answer `info` and has never named the tablet: this beat is skipped. */
+export class ShellSilentError extends Error {
+    constructor() {
+        super('the shell has not named the tablet yet');
+        this.name = 'ShellSilentError';
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Shared reads
@@ -243,6 +270,17 @@ interface ShellInfo {
     screen?: { on?: unknown } | null;
     screen_lock?: unknown;
     screen_lock_cleared_at?: unknown;
+    device_owner?: unknown;
+}
+
+/** The shell says the moment as ISO (`Bridge.kt`); the server reads epoch ms. Either is taken. */
+export function epochMs(raw: unknown): number | null {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? Math.round(raw) : null;
+    if (typeof raw === 'string' && raw) {
+        const ms = Date.parse(raw);
+        return Number.isFinite(ms) ? ms : null;
+    }
+    return null;
 }
 
 /** The beat's body from the shell's `info`; a field it does not give is sent empty. */
@@ -260,26 +298,52 @@ export function readingFromInfo(info: ShellInfo, fallbackId: () => string): Tabl
         plugged: typeof info.cable === 'boolean' ? info.cable : null,
         screen_on: typeof info.screen?.on === 'boolean' ? info.screen.on : null,
         screen_lock: lock === 'none' || lock === 'cleared' || lock === 'stuck' ? lock : null,
-        screen_lock_cleared_at:
-            typeof info.screen_lock_cleared_at === 'number'
-                ? Math.round(info.screen_lock_cleared_at)
-                : null,
+        screen_lock_cleared_at: epochMs(info.screen_lock_cleared_at),
     };
+}
+
+function readStamp(key: string): number {
+    try {
+        const n = Number(localStorage.getItem(key) ?? '0');
+        return Number.isFinite(n) ? n : 0;
+    } catch {
+        return 0;
+    }
+}
+
+function writeStamp(key: string, value: number): void {
+    try {
+        localStorage.setItem(key, String(value));
+    } catch {
+        // Without storage the shell's own floor still holds; the page only refuses less.
+    }
 }
 
 function shellCarrier(port: KioskPort): TabletCarrier {
     const ask = makeBridge(port);
     let greeted = false;
+    // What the shell last said of itself: a failed `info` reuses the id rather
+    // than beat under the page's own one, which would be a second, phantom row.
+    let lastId: string | null = null;
+    let lastApp: string | null = null;
+    let owner: boolean | null = null;
     return {
         kind: 'shell',
         read: async () => {
             const answer = await ask(greeted ? 'info' : 'hello');
-            greeted = true;
             // «I am alive» with every beat: five minutes without it reload the page.
             void ask('alive');
-            const info =
-                answer.ok && answer.value && typeof answer.value === 'object' ? answer.value : {};
-            return readingFromInfo(info, keptId);
+            if (!answer.ok || !answer.value || typeof answer.value !== 'object') {
+                if (lastId === null) throw new ShellSilentError();
+                return readingFromInfo({ device_id: lastId, app: lastApp }, () => lastId ?? '');
+            }
+            greeted = true;
+            const info = answer.value as ShellInfo;
+            const reading = readingFromInfo(info, keptId);
+            lastId = reading.device_id;
+            lastApp = reading.app ?? null;
+            if (typeof info.device_owner === 'boolean') owner = info.device_owner;
+            return reading;
         },
         follow: (screen, shellMark) => {
             const args: Record<string, unknown> = {};
@@ -290,12 +354,29 @@ function shellCarrier(port: KioskPort): TabletCarrier {
         reload: () => {
             void ask('reload');
         },
-        reboot: async () => {
-            const answer = await ask('reboot');
-            if (answer.ok) return { ok: true };
-            if (answer.error === 'too_soon') return { ok: false, error: REBOOT_TOO_SOON };
-            if (answer.error === 'not_device_owner') return { ok: false, error: NOT_DEVICE_OWNER };
-            return { ok: false, error: `Оболонка відмовила: ${answer.error}` };
+        // The shell reboots half a second after it answers, which may take the
+        // page's own answer down with it. So the page refuses first what the
+        // shell would refuse, answers «done», and only then asks the bridge.
+        reboot: () => {
+            if (owner === false) {
+                return Promise.resolve<RebootOutcome>({
+                    ok: false,
+                    error: shellRefusal('not_device_owner'),
+                });
+            }
+            if (Date.now() - readStamp(LAST_REBOOT_KEY) < REBOOT_FLOOR_MS) {
+                return Promise.resolve<RebootOutcome>({
+                    ok: false,
+                    error: shellRefusal('too_soon'),
+                });
+            }
+            return Promise.resolve<RebootOutcome>({
+                ok: true,
+                act: () => {
+                    writeStamp(LAST_REBOOT_KEY, Date.now());
+                    void ask('reboot');
+                },
+            });
         },
     };
 }
@@ -382,6 +463,8 @@ function fullyCarrier(fully: FullyBridge): TabletCarrier {
                 battery,
                 plugged,
                 screen_on: screenOn,
+                // P-143a: the site may light this tablet only after three dark beats in a row.
+                dark_proven: fullyProven(),
             });
         },
         follow: (screen) => {

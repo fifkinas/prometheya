@@ -6,7 +6,7 @@ import { productionApi } from '@/api/production.api';
 
 import { stationErrorText } from './stationErrors';
 import { readHomedCode, recordTabletMove, writeHomedCode } from './stationHoming';
-import { tabletCarrier } from './tabletShell';
+import { ShellSilentError, tabletCarrier } from './tabletShell';
 import { readTablet, runTabletCommand, TABLET_BEAT_MS } from './useTabletBeat';
 
 /**
@@ -93,7 +93,8 @@ export function useTabletHome(): { home: TabletHome; askAgain: () => void } {
                     kioskId: answer.kiosk_id ?? null,
                 });
             } catch (error) {
-                if (stopped) return;
+                // The shell has not named the tablet yet: the next beat asks again.
+                if (stopped || error instanceof ShellSilentError) return;
                 if (error instanceof ApiError && error.status === 401) {
                     setHome({ state: 'locked', sentence: stationErrorText(error) });
                 } else if (error instanceof ApiError && error.status < 500) {

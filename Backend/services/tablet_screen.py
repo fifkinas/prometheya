@@ -16,7 +16,8 @@ clock change moves the boundary in UTC and not on the wall.
 
 Who carries it out: our own shell natively (`setScreenPlan`); a page under
 Fully darkens its tablet and lights it only once it has proven that it beats
-in the dark (`station_tablets.dark_beat_at`, P-143a); a bare browser cannot
+in the dark -- three beats in a row, the page's own count, sent as
+`dark_proven` (`station_tablets.dark_beat_at`, P-143a); a bare browser cannot
 touch its screen at all. `reach()` counts them, so a result line never claims
 a tablet the site cannot light.
 
@@ -484,7 +485,8 @@ def result_line(action: str, state: dict, now: datetime) -> str:
         when = f" до {when_words(until, now)}" if until is not None else " до ручного ввімкнення"
         return f"Екрани гаснуть на {counts['can_darken']} з {counts['seated']} столів{when}."
     lit, seated = counts["can_light"], counts["seated"]
-    rest = seated - lit
+    # Only a tablet that hears the press lights by its own clock; a silent one is not counted.
+    rest = counts["online"] - lit
     line = f"Увімкнено {lit} з {seated}."
     if rest > 0:
         line += f" Решта {rest} увімкнуться самі за годинником планшета."
@@ -506,3 +508,12 @@ async def told_dark(db: AsyncSession, now: datetime) -> bool:
     """
     settings = await load(db)
     return target(settings, now)[0] == WANT_OFF or target(settings, now - WAKE_GRACE)[0] == WANT_OFF
+
+
+async def schedule_dark(db: AsyncSession, now: datetime) -> bool:
+    """Whether the schedule alone, without a manual press, says «off» now (P-143a).
+
+    A tablet the site cannot light (`can_light` false) keeps the schedule's dark
+    whatever was pressed, so the watch leaves it alone then.
+    """
+    return by_schedule(await load(db), now)[0] == WANT_OFF

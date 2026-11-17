@@ -656,8 +656,10 @@ were Fully's «Scheduled sleep / wake» typed on each tablet — 110 visits for 
   by_schedule, on_at, off_at, weekdays, server_now, manual}` — nothing to acknowledge, a missed
   minute heals at the next beat, and the shell keeps the last plan and flips by its own clock
   with the network down. `manual` is the page's (P-143a below); the shell ignores it. The beat
-  body gains `screen_on` (what the page read, null when it cannot tell); a beat that says
-  `false` stamps `station_tablets.dark_beat_at`, which later lit beats do not clear.
+  body gains `screen_on` (what the page read, null when it cannot tell) and `dark_proven`
+  (the Fully page's own count, below): `true` stamps `station_tablets.dark_beat_at`, which
+  later lit beats do not clear; `false` clears it; a page that says nothing keeps it. One
+  dark beat proves nothing.
 - **A press reaches the floor in seconds.** Every write changes `tablet_screen.mark()`; the
   station view carries it as `tablet_screen_mark` and every seated tablet's topic is nudged,
   so each page refetches its view, sees a new mark and beats at once. An unbound tablet
@@ -675,11 +677,14 @@ were Fully's «Scheduled sleep / wake» typed on each tablet — 110 visits for 
   tablets at tables: `seated`, `online`, `can_darken` (ours or Fully, on the line) and
   `can_light` (ours, a Fully that has beaten in the dark, or a bare browser, which never goes
   dark). A press answers `result`: «Екрани гаснуть на N з M столів до вт 07:00.» or «Увімкнено
-  N з M. Решта K увімкнуться самі за годинником планшета.» — never a tablet it cannot reach.
+  N з M. Решта K увімкнуться самі за годинником планшета.» — never a tablet it cannot reach;
+  K counts only the tablets on the line (`online - can_light`), a silent one lights nothing.
 - **The watch** (P-143 D8). `station_watch` calls no tablet silent while the plan says «off»
   or said «off» five minutes ago (`tablet_screen.told_dark`), and stamps nothing then: a
-  tablet still silent five minutes after its screen lit is told. `STATION_WATCH_HOURS` stays
-  the watch's own rule. A Fully tablet whose own clock wakes it later than a moved «Вмикати о»
+  tablet still silent five minutes after its screen lit is told. While the schedule alone
+  says «off» (`tablet_screen.schedule_dark`) — a manual «Увімкнути» before «Вмикати о» — it
+  skips every tablet the site cannot light (`can_light` false): it stays dark until its own
+  clock. `STATION_WATCH_HOURS` stays the watch's own rule. A Fully tablet whose own clock wakes it later than a moved «Вмикати о»
   can be called silent in that gap — the recipe sets Fully's wake to the plan's «Вмикати о»
   of the day it was installed (P-143a).
 - **The page's side («Т-13b»).** `features/stations/tabletShell.ts` is the one interface the
@@ -690,12 +695,18 @@ were Fully's «Scheduled sleep / wake» typed on each tablet — 110 visits for 
   `useTabletHome` hand every answer's `screen` and `shell_mark` to the carrier, and a new
   `tablet_screen_mark` in the station view makes the page beat at once. Under Fully, P-143a to
   the letter: the page counts its dark beats in its own storage (`prometheya.tablet.dark_beats`,
-  three in a row while `getScreenOn()` was false prove it); until proven it calls
+  three in a row while `getScreenOn()` was false prove it, and only then does the beat say
+  `dark_proven: true`); until proven it calls
   `turnScreenOff(true)` only on a manual «off» or after «Вимикати о», so a screen Fully lit
   early stays lit; a key or a touch keeps it lit 30 minutes (P-143 D5); it lights with
-  `turnScreenOn()` when the plan says «on». A reboot is the carrier's: Fully answers then
-  reboots, our shell reboots on its own after its answer and refuses `too_soon` /
-  `not_device_owner` with a sentence the page sends back as `failed`; a bare browser refuses.
+  `turnScreenOn()` when the plan says «on». A reboot is the carrier's and is always answered
+  before it happens: Fully answers then reboots; for our shell the page refuses first what
+  the shell would refuse — not the device owner (from the last `info`), or a reboot asked
+  less than ten minutes after the last (kept in `prometheya.tablet.last_reboot`) — answers
+  `done`, and only then calls `reboot`; any other bridge code reaches the panel as a
+  Ukrainian sentence. A failed `info` reuses the last device id the shell named, and before
+  the shell has named one the beat is skipped — never a phantom row under the page's own id.
+  `info.screen_lock_cleared_at` arrives as an ISO moment and is sent on as epoch ms.
 - **The block** above the tablets' list: the state line, «Увімкнути всі екрани» / «Вимкнути
   всі екрани» (the second asks «Зараз робочий час: екрани згаснуть на N столах. Вимкнути?»
   only when `working_now`, N = `can_darken`), the result line kept on the block, then

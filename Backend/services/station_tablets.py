@@ -129,7 +129,10 @@ TABLET_NOT_FULLY = (
     "неможливо. Перезапустити сторінку можна."
 )
 SHELL_ONLY = "Планшет «{name}» показує стіл не в оболонці «Прометея» — «{what}» уміє лише вона."
-TABLET_BUSY = "Попередню команду для планшета «{name}» ще не виконано — зачекайте хвилину."
+TABLET_BUSY = (
+    "Попередню команду для планшета «{name}» ще не виконано — вона чекає відповіді "
+    "до {until}, тоді можна надіслати нову."
+)
 FORGET_ONLINE = "Планшет «{name}» на зв'язку — забути можна лише той, що мовчить."
 # The PC page's three refusals (`station_pages`), in the tablet's words.
 MOVE_OCCUPIED = "Спершу звільніть стіл «{label}», потім переносьте планшет."
@@ -258,6 +261,17 @@ def _fetch_window(command: _Command) -> timedelta:
 
 def _answer_window(command: _Command) -> timedelta:
     return timedelta(seconds=SHELL_ANSWER_WITHIN_SECONDS.get(command.kind, ANSWER_WITHIN_SECONDS))
+
+
+def busy_until(command: _Command) -> datetime:
+    """The latest moment a waiting command stops holding the box: fetch, then answer.
+
+    A shell act may hold it about twenty-one minutes (ten to be fetched, eleven
+    to be answered); the refusal names that moment, not «a minute».
+    """
+    if command.status == "fetched" and command.fetched_at is not None:
+        return command.fetched_at + _answer_window(command)
+    return command.sent_at + _fetch_window(command) + _answer_window(command)
 
 
 def _settle(command: _Command, now: datetime) -> _Command:
@@ -438,8 +452,10 @@ def refuse_unless_ready(tablet: StationTablet, now: datetime | None = None) -> N
     now = now or _now()
     if tablet_state(tablet, now) != STATE_ONLINE:
         raise ConflictError(TABLET_NOT_ONLINE.format(name=name))
-    if _pending(tablet.id, now) is not None:
-        raise ConflictError(TABLET_BUSY.format(name=name))
+    waiting = _pending(tablet.id, now)
+    if waiting is not None:
+        until = busy_until(waiting).astimezone(KYIV_TZ).strftime("%H:%M")
+        raise ConflictError(TABLET_BUSY.format(name=name, until=until))
 
 
 async def send(db: AsyncSession, tablet_id: int, kind: str, actor: Worker) -> dict:
@@ -640,6 +656,7 @@ async def record_beat(
     screen_on: bool | None = None,
     screen_lock: str | None = None,
     screen_lock_cleared_at: int | None = None,
+    dark_proven: bool | None = None,
 ) -> dict:
     """The beat of a page at a table. `kid` is the kiosk identity it came under («СК-38»)."""
     if not DEVICE_ID_RE.match(device_id or ""):
@@ -661,6 +678,7 @@ async def record_beat(
         screen_on=screen_on,
         screen_lock=screen_lock,
         screen_lock_cleared_at=screen_lock_cleared_at,
+        dark_proven=dark_proven,
     )
 
 
@@ -678,6 +696,7 @@ async def record_home_beat(
     screen_on: bool | None = None,
     screen_lock: str | None = None,
     screen_lock_cleared_at: int | None = None,
+    dark_proven: bool | None = None,
 ) -> dict:
     """The beat of a page on the bare `/station`: the page asks where it belongs («СК-38»).
 
@@ -706,6 +725,7 @@ async def record_home_beat(
         screen_on=screen_on,
         screen_lock=screen_lock,
         screen_lock_cleared_at=screen_lock_cleared_at,
+        dark_proven=dark_proven,
     )
     return {**result, "bound": table.code if table is not None else None}
 
@@ -725,6 +745,7 @@ async def _record(
     screen_on: bool | None = None,
     screen_lock: str | None = None,
     screen_lock_cleared_at: int | None = None,
+    dark_proven: bool | None = None,
 ) -> dict:
     """Write the tablet's row and hand it its command. One UPDATE on a quiet beat.
 
@@ -733,8 +754,10 @@ async def _record(
     Redis hiccup never costs the tablet its row.
 
     «Т-13a»: `screen_on` is what the page read of its screen (NULL: it cannot
-    tell); a beat that says «off» stamps `dark_beat_at` -- the proof that the
-    page beats in the dark (P-143a). The answer carries the screen plan.
+    tell). `dark_proven` is the page's own count (P-143a): true once it has
+    beaten three times in a row in the dark, which stamps `dark_beat_at`; false
+    (its storage lost the count) clears the stamp; nothing keeps it. One dark
+    beat proves nothing. The answer carries the screen plan.
     """
     before = (
         await db.execute(select(StationTablet).where(StationTablet.device_id == device_id))
@@ -766,8 +789,15 @@ async def _record(
         battery_min_today=lowest,
         beats_missed_today=missed,
         screen_on=screen_on,
-        dark_beat_at=now if screen_on is False else None,
+        dark_beat_at=now if dark_proven is True else None,
     )
+    # The first proven beat is the moment; the page's «not proven» takes it back;
+    # a page that says nothing (our shell, a browser) leaves it as it was.
+    proof: object = StationTablet.dark_beat_at
+    if dark_proven is True:
+        proof = func.coalesce(StationTablet.dark_beat_at, insert.excluded.dark_beat_at)
+    elif dark_proven is False:
+        proof = None
     stmt = insert.on_conflict_do_update(
         constraint="uq_station_tablets_device",
         set_={
@@ -790,8 +820,7 @@ async def _record(
             "battery_min_today": insert.excluded.battery_min_today,
             "beats_missed_today": insert.excluded.beats_missed_today,
             "screen_on": insert.excluded.screen_on,
-            # The last dark beat is kept until the next one: the proof does not fade.
-            "dark_beat_at": func.coalesce(insert.excluded.dark_beat_at, StationTablet.dark_beat_at),
+            "dark_beat_at": proof,
         },
     ).returning(StationTablet.id, StationTablet.label_uk, StationTablet.model)
     tablet_id, label, written_model = (await db.execute(stmt)).one()

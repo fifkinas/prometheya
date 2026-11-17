@@ -222,6 +222,8 @@ async def test_a_station_with_a_valid_cookie_reads_its_screen(client, db, monkey
         "batch",
         "next_break",
         "cells_from",
+        # «Т-13a»: the screens' plan changed; the tablet's page beats at once.
+        "tablet_screen_mark",
     }
     # «П-1»: the fifth count is the assembly scan — what the wall means by
     # «зібрано» is packs read on filled holders, not labels the mint made.

@@ -3603,9 +3603,9 @@ class StationTablet(Base):
     battery_min_today: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     beats_missed_today: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     # «Т-13a»: what the last beat said about the screen; NULL when the page
-    # cannot tell (a bare browser). `dark_beat_at` is the last beat that said
-    # «off» -- a page under Fully that beat in the dark proves it lives there
-    # (P-143a), and only then is its screen turned on from the site.
+    # cannot tell (a bare browser). `dark_beat_at` is the first beat on which
+    # a page under Fully said `dark_proven` -- three beats in a row in the dark
+    # (P-143a) -- and only then is its screen turned on from the site.
     screen_on: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     dark_beat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

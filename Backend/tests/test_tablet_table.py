@@ -26,7 +26,7 @@ from sqlalchemy import select, update
 from core.permissions import Permission
 from core.redis_client import redis_client
 from core.security import create_kiosk_token, kiosk_device_id, kiosk_table
-from core.timeutils import now_kyiv
+from core.timeutils import KYIV_TZ, now_kyiv
 from database.models import AdminActionLog, StationTablet, Workplace, WorkplaceBinding
 from services import device_admin
 from services import station_tablets as tablets
@@ -404,7 +404,8 @@ async def test_a_second_command_waits_for_the_first(db, client, make_worker, aut
     assert (await press(client, row.id, "a1_0", boss)).status_code == 200
     busy = await press(client, row.id, "a1_0", boss)
     assert busy.status_code == 409
-    assert busy.json()["detail"] == tablets.TABLET_BUSY.format(name="SM-X230")
+    until = tablets.busy_until(tablets._latest[row.id]).astimezone(KYIV_TZ).strftime("%H:%M")
+    assert busy.json()["detail"] == tablets.TABLET_BUSY.format(name="SM-X230", until=until)
 
 
 # --------------------------------------------------------------------------

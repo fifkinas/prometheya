@@ -129,13 +129,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         version = check(args.apk, args.cert_file, args.aapt2)
+        # Both files or neither: `write_manifests` refuses a bad name before writing anything.
+        write_manifests(version, args.apk.name, args.version_json, args.shell_json)
     except (Refused, OSError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
-    args.version_json.parent.mkdir(parents=True, exist_ok=True)
-    args.version_json.write_text(json.dumps(version, indent=2) + "\n", encoding="utf-8")
     print(f"accepted: version {version['version_code']}, sha256 {version['sha256']}")
     print(f"written: {args.version_json}")
+    print(f"written: {args.shell_json}")
     return 0
 
 

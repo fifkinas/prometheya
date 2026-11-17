@@ -88,6 +88,10 @@ async def watch_stations(now: datetime | None = None) -> int:
                 ).scalars()
             )
         )
+        # P-143a: a manual «on» outside the hours reaches no unproven Fully
+        # tablet -- it stays dark until its own clock and is not silent.
+        if tablets and await tablet_screen.schedule_dark(db, now):
+            tablets = [t for t in tablets if tablet_screen.can_light(t)]
         silent = list(
             (
                 await db.execute(

@@ -7795,8 +7795,9 @@ def verify_tablet_screens(backend, env, scratch_url: str) -> bool:
 
     Down to a4d8f2c6e913, then what somebody reading the plan could have made by
     hand: `screen_on` as TEXT and a naive `dark_beat_at` on a tablet; a
-    `tablet_screen_settings` with a second row, hours backwards, an override
-    that is not a word of the two and days past the mask; a
+    `tablet_screen_settings` with no primary key, `weekdays` as TEXT and a naive
+    `override_until`, a second row, hours backwards, an override that is not a
+    word of the two and days past the mask; a
     `tablet_shell_settings` whose PIN record has a hash one byte short. Up: the
     columns get their types (the naive time read as Kyiv's), the extra row goes,
     each broken value falls back to its default and is counted, the short record
@@ -7821,12 +7822,13 @@ def verify_tablet_screens(backend, env, scratch_url: str) -> bool:
             "VALUES ('harness-screen-01', 'off', '2026-11-10 21:00')"
         )
         conn.execute(
-            "CREATE TABLE tablet_screen_settings (id INTEGER PRIMARY KEY, on_at TIME, "
-            "off_at TIME, weekdays SMALLINT, override VARCHAR(3), override_until TIMESTAMPTZ)"
+            "CREATE TABLE tablet_screen_settings (id INTEGER, on_at TIME, off_at TIME, "
+            "weekdays TEXT, override VARCHAR(3), override_until TIMESTAMP WITHOUT TIME ZONE)"
         )
         conn.execute(
             "INSERT INTO tablet_screen_settings VALUES "
-            "(1, '19:00', '07:00', 300, 'yes', now()), (2, '07:00', '19:00', 63, NULL, NULL)"
+            "(1, '19:00', '07:00', '300', 'yes', now()), "
+            "(2, '07:00', '19:00', '63', NULL, NULL)"
         )
         conn.execute(
             "CREATE TABLE tablet_shell_settings (id INTEGER PRIMARY KEY, pin_salt BYTEA, "
@@ -7852,6 +7854,12 @@ def verify_tablet_screens(backend, env, scratch_url: str) -> bool:
     check(
         "tablet_screen_settings: прибрано зайві записи: 1" in out,
         "up: the second row of the plan goes",
+    )
+    check(
+        "tablet_screen_settings.weekdays: стовпчик іншого типу замінено" in out
+        and "tablet_screen_settings.override_until: час без поясу прочитано як київський" in out
+        and "tablet_screen_settings: первинний ключ додано" in out,
+        "up: the hand-made plan gets its column types and its primary key",
     )
     check(
         "години за замовчуванням 1; ручне слово прибрано 1; кінець без ручного прибрано 0; "
@@ -7885,6 +7893,19 @@ def verify_tablet_screens(backend, env, scratch_url: str) -> bool:
             ).fetchall()
             == [(None, None, None, None)],
             "up: the shell's row stays, its record cleared whole",
+        )
+        check(
+            conn.execute(
+                "SELECT data_type FROM information_schema.columns WHERE table_name = "
+                "'tablet_screen_settings' AND column_name IN ('weekdays', 'override_until') "
+                "ORDER BY column_name"
+            ).fetchall()
+            == [("timestamp with time zone",), ("smallint",)],
+            "up: weekdays is a smallint again, the override's end a moment with its zone",
+        )
+        check(
+            refused(conn, "INSERT INTO tablet_screen_settings (id) VALUES (1)"),
+            "head: the plan's primary key refuses a second copy of row 1",
         )
         check(
             refused(conn, "UPDATE tablet_screen_settings SET on_at = '20:00'"),

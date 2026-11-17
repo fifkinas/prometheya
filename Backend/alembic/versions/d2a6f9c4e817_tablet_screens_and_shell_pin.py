@@ -29,7 +29,9 @@ hours are set from the site. Designed on P-143 (D1), P-143a and P-154 D5.
 
 **Repair, then constrain (invariant 10).** The plan was readable before the
 deploy, so each table and column is adopted where somebody made it by hand:
-extra rows beyond `id = 1` go; hours that are not a working day, an override
+`id` becomes an integer under a primary key (a row with no number or a second
+copy goes); a plan column of another type is replaced empty, a naive moment
+read as Kyiv's; extra rows beyond `id = 1` go; hours that are not a working day, an override
 that is not one of the two words, an end without an override and days outside
 the mask fall back to the defaults, each counted; a PIN record that is
 incomplete, of the wrong lengths or rounds is cleared whole -- the shell
@@ -136,6 +138,81 @@ def _count(conn, statement: str) -> int:
     return conn.exec_driver_sql(statement).rowcount or 0
 
 
+# The plan's columns as `information_schema` names their types, and how each is made.
+SCREENS_TYPES = (
+    ("by_schedule", "boolean", "BOOLEAN"),
+    ("on_at", "time without time zone", "TIME WITHOUT TIME ZONE"),
+    ("off_at", "time without time zone", "TIME WITHOUT TIME ZONE"),
+    ("weekdays", "smallint", "SMALLINT"),
+    ("override", "character varying", "VARCHAR(3)"),
+    ("override_until", "timestamp with time zone", "TIMESTAMP WITH TIME ZONE"),
+    ("updated_by_id", "integer", "INTEGER"),
+    ("updated_by_name", "character varying", "VARCHAR(120)"),
+    ("updated_at", "timestamp with time zone", "TIMESTAMP WITH TIME ZONE"),
+)
+
+
+def _screens_types(conn) -> None:
+    """A hand-made column of another type: a naive moment is read as Kyiv's; anything
+    else is replaced empty, and the repairs below give it its default."""
+    for column, kind, ddl in SCREENS_TYPES:
+        found = _column_type(conn, SCREENS, column)
+        if found == kind:
+            continue
+        if found == "timestamp without time zone" and kind == "timestamp with time zone":
+            conn.exec_driver_sql(
+                f"ALTER TABLE {SCREENS} ALTER COLUMN {column} TYPE TIMESTAMP WITH TIME ZONE "
+                f"USING {column} AT TIME ZONE 'Europe/Kyiv'"
+            )
+            print(f"[МІГРАЦІЯ] {SCREENS}.{column}: час без поясу прочитано як київський")
+            continue
+        conn.exec_driver_sql(f"ALTER TABLE {SCREENS} DROP COLUMN {column}")
+        conn.exec_driver_sql(f"ALTER TABLE {SCREENS} ADD COLUMN {column} {ddl}")
+        print(f"[МІГРАЦІЯ] {SCREENS}.{column}: стовпчик іншого типу замінено")
+
+
+def _adopt_key(conn, table: str) -> None:
+    """The one row is `id = 1` under a primary key, however the table was made by hand.
+
+    An `id` of another type keeps the rows whose value reads as a number; a row
+    with no number, or a second copy of a number, goes before the key is added.
+    """
+    id_type = _column_type(conn, table, "id")
+    if id_type is None:
+        conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN id INTEGER")
+        conn.exec_driver_sql(
+            f"UPDATE {table} SET id = 1 WHERE ctid = (SELECT min(ctid) FROM {table})"
+        )
+        print(f"[МІГРАЦІЯ] {table}.id: стовпчик додано")
+    elif id_type != "integer":
+        conn.exec_driver_sql(
+            f"ALTER TABLE {table} ALTER COLUMN id TYPE INTEGER USING "
+            "CASE WHEN id::text ~ '^[0-9]{1,9}$' THEN id::text::integer END"
+        )
+        print(f"[МІГРАЦІЯ] {table}.id: тип виправлено на INTEGER")
+    gone = _count(conn, f"DELETE FROM {table} WHERE id IS NULL OR id <> 1")
+    twins = _count(
+        conn,
+        f"DELETE FROM {table} a USING {table} b WHERE a.id = b.id AND a.ctid > b.ctid",
+    )
+    if gone or twins:
+        print(f"[МІГРАЦІЯ] {table}: прибрано зайві записи: {gone + twins}")
+    key = conn.execute(
+        sa.text(
+            "SELECT c.conname, array_agg(a.attname::text) FROM pg_constraint c "
+            "JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey) "
+            "WHERE c.conrelid = to_regclass(:t) AND c.contype = 'p' GROUP BY c.conname"
+        ),
+        {"t": f"public.{table}"},
+    ).first()
+    if key is not None and list(key[1]) == ["id"]:
+        return
+    if key is not None:
+        conn.exec_driver_sql(f'ALTER TABLE {table} DROP CONSTRAINT "{key[0]}"')
+    conn.exec_driver_sql(f"ALTER TABLE {table} ADD PRIMARY KEY (id)")
+    print(f"[МІГРАЦІЯ] {table}: первинний ключ додано")
+
+
 def _tablet_columns(conn) -> None:
     screen_type = _column_type(conn, TABLETS, "screen_on")
     if screen_type is None:
@@ -173,9 +250,8 @@ def _screens_table(conn) -> None:
         print(f"[МІГРАЦІЯ] Таблиця {SCREENS} вже є")
         for statement in SCREENS_ADD_COLUMNS:
             conn.exec_driver_sql(statement)
-        extra = _count(conn, f"DELETE FROM {SCREENS} WHERE id <> 1")
-        if extra:
-            print(f"[МІГРАЦІЯ] {SCREENS}: прибрано зайві записи: {extra}")
+        _screens_types(conn)
+        _adopt_key(conn, SCREENS)
         hours = _count(
             conn,
             f"UPDATE {SCREENS} SET on_at = '07:00', off_at = '19:00' "
@@ -272,9 +348,7 @@ def _shell_table(conn) -> None:
         print(f"[МІГРАЦІЯ] Таблиця {SHELL} вже є")
         for statement in SHELL_ADD_COLUMNS:
             conn.exec_driver_sql(statement)
-        extra = _count(conn, f"DELETE FROM {SHELL} WHERE id <> 1")
-        if extra:
-            print(f"[МІГРАЦІЯ] {SHELL}: прибрано зайві записи: {extra}")
+        _adopt_key(conn, SHELL)
         # A record of the wrong kind cannot be checked by the shell at all. Its
         # columns are cleared before their types are fixed, so nothing is cast.
         wrong = 0

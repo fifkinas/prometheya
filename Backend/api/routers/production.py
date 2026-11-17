@@ -664,6 +664,8 @@ class TabletBeat(BaseModel):
     # (epoch ms). A word the shell does not say is read as nothing, never refused.
     screen_lock: str | None = Field(default=None, max_length=16)
     screen_lock_cleared_at: int | None = None
+    # P-143a: the page under Fully beat three times in a row in the dark.
+    dark_proven: bool | None = None
 
 
 class TabletAck(BaseModel):
@@ -718,6 +720,7 @@ async def tablet_beat(
         screen_on=data.screen_on,
         screen_lock=data.screen_lock,
         screen_lock_cleared_at=data.screen_lock_cleared_at,
+        dark_proven=data.dark_proven,
     )
     _follow_tablet_move(response, identity, result["commands"])
     # After the row: `record_beat` has proved the table exists («Т-6a»).
@@ -756,6 +759,7 @@ async def tablet_home_beat(
         screen_on=data.screen_on,
         screen_lock=data.screen_lock,
         screen_lock_cleared_at=data.screen_lock_cleared_at,
+        dark_proven=data.dark_proven,
     )
     _follow_tablet_move(response, identity, result["commands"])
     return _ok(result)

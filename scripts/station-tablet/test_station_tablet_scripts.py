@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -183,6 +184,28 @@ class CheckReleaseTest(unittest.TestCase):
                 json.loads(back.read_text(encoding="utf-8")),
                 {**version, "path": "/kiosk/prometheya-kiosk.apk"},
             )
+
+    def test_main_writes_both_manifests(self):
+        version = {"version_code": 5, "sha256": "cd" * 32}
+        with tempfile.TemporaryDirectory() as tmp:
+            front, back = Path(tmp) / "version.json", Path(tmp) / "kiosk_shell.json"
+            argv = ["prometheya-kiosk.apk", "--version-json", str(front), "--shell-json", str(back)]
+            with mock.patch.object(check_release, "check", return_value=version):
+                self.assertEqual(check_release.main(argv), 0)
+            self.assertEqual(json.loads(front.read_text(encoding="utf-8")), version)
+            self.assertEqual(
+                json.loads(back.read_text(encoding="utf-8")),
+                {**version, "path": "/kiosk/prometheya-kiosk.apk"},
+            )
+
+    def test_main_writes_neither_manifest_for_a_bad_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            front, back = Path(tmp) / "version.json", Path(tmp) / "kiosk_shell.json"
+            argv = ["кіоск 1.apk", "--version-json", str(front), "--shell-json", str(back)]
+            with mock.patch.object(check_release, "check", return_value={"version_code": 1, "sha256": "0" * 64}):
+                self.assertEqual(check_release.main(argv), 1)
+            self.assertFalse(front.exists())
+            self.assertFalse(back.exists())
 
     def test_refuses_an_apk_name_the_shell_would_not_fetch(self):
         with tempfile.TemporaryDirectory() as tmp:

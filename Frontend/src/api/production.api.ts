@@ -533,6 +533,8 @@ export interface TabletBeatBody {
     screen_lock?: 'none' | 'cleared' | 'stuck' | null;
     /** P-154 D1.3: when the shell cleared it, ms since the epoch. */
     screen_lock_cleared_at?: number | null;
+    /** P-143a: the page under Fully has beaten three times in a row in the dark. */
+    dark_proven?: boolean | null;
 }
 
 /**

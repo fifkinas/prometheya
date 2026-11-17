@@ -366,8 +366,9 @@ async def test_on_outside_the_hours_lives_two_hours_and_names_who_it_reached(
 ):
     keeper = auth_cookie(await make_worker(role="programmer", tg_chat_id="3430005"))
     await a_table(db)
-    await beat(client)
     clock["now"] = monday(20)
+    # On the line at 20:00: only a tablet that hears the press is counted.
+    await beat(client)
 
     on = await client.post(f"{SCREENS}/override", json={"action": "on"}, headers=keeper)
     data = on.json()["data"]
@@ -379,9 +380,25 @@ async def test_on_outside_the_hours_lives_two_hours_and_names_who_it_reached(
     )
     assert (await journal(db))[-1] == "Увімкнув екрани всіх планшетів до 22:00"
 
+    # One dark beat proves nothing; the page's own count of three does (P-143a).
     await beat(client, screen_on=False)
+    still = await client.post(f"{SCREENS}/override", json={"action": "on"}, headers=keeper)
+    assert still.json()["data"]["result"].startswith("Увімкнено 0 з 1.")
+    await beat(client, screen_on=False, dark_proven=True)
     proven = await client.post(f"{SCREENS}/override", json={"action": "on"}, headers=keeper)
     assert proven.json()["data"]["result"].startswith("Увімкнено 1 з 1.")
+
+
+def test_the_rest_that_light_by_their_own_clock_leaves_out_the_silent_ones():
+    state = {
+        "reach": {"seated": 4, "online": 3, "can_light": 1, "can_darken": 3},
+        "override": None,
+        "until": None,
+    }
+    line = tablet_screen.result_line("on", state, monday(10))
+    assert line == "Увімкнено 1 з 4. Решта 2 увімкнуться самі за годинником планшета."
+    everyone = {**state, "reach": {**state["reach"], "can_light": 3}}
+    assert tablet_screen.result_line("on", everyone, monday(10)) == "Увімкнено 3 з 4."
 
 
 @pytest.mark.asyncio
@@ -403,12 +420,20 @@ async def test_the_beat_carries_the_plan_and_keeps_the_dark_beat(db, client):
     assert (row.screen_on, row.dark_beat_at) == (True, None)
 
     await beat(client, screen_on=False)
+    assert (await the_row(db)).dark_beat_at is None, "one dark beat proves nothing"
+    await beat(client, screen_on=False, dark_proven=False)
+    assert (await the_row(db)).dark_beat_at is None
+    await beat(client, screen_on=False, dark_proven=True)
     dark = (await the_row(db)).dark_beat_at
     assert dark is not None
-    await beat(client, screen_on=True)
+    await beat(client, screen_on=True, dark_proven=True)
     row = await the_row(db)
     assert row.screen_on is True
     assert row.dark_beat_at == dark, "the proof does not fade with the next lit beat"
+    await beat(client, app=SHELL, screen_on=True)
+    assert (await the_row(db)).dark_beat_at == dark, "a page that says nothing keeps it"
+    await beat(client, screen_on=True, dark_proven=False)
+    assert (await the_row(db)).dark_beat_at is None, "the page's lost count takes it back"
     await beat(client)
     assert (await the_row(db)).screen_on is None, "a page that cannot tell says nothing"
 
@@ -511,3 +536,65 @@ async def test_the_watch_morning_grace_after_the_plan_lights_the_floor(db, monke
     assert await station_watch.watch_stations(monday(6, 30)) == 0
     assert await station_watch.watch_stations(monday(7, 4)) == 0
     assert await station_watch.watch_stations(monday(7, 6)) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_watch_leaves_an_unproven_fully_dark_under_a_manual_on(db, monkeypatch):
+    sent: list = []
+
+    async def capture(_db, notices):
+        sent.extend(notices)
+
+    monkeypatch.setattr(station_watch, "AsyncSessionLocal", lambda: _Handle(db))
+    monkeypatch.setattr(station_watch, "deliver", capture)
+    tables = [
+        await a_table(db, "sc_1", "Збирання 1"),
+        await a_table(db, "sc_2", "Збирання 2"),
+        await a_table(db, "sc_3", "Збирання 3"),
+    ]
+    quiet = monday(5, 50)
+    db.add_all(
+        [
+            StationTablet(
+                device_id="f0f0f0f0unproven",
+                workplace_id=tables[0].id,
+                app=FULLY,
+                last_seen_at=quiet,
+            ),
+            StationTablet(
+                device_id="f0f0f0f0proven00",
+                workplace_id=tables[1].id,
+                app=FULLY,
+                dark_beat_at=monday(5),
+                last_seen_at=quiet,
+            ),
+            StationTablet(
+                device_id="f0f0f0f0shell000",
+                workplace_id=tables[2].id,
+                app=SHELL,
+                last_seen_at=quiet,
+            ),
+        ]
+    )
+    # «Увімкнути всі екрани» at 06:00, before the schedule's 07:00.
+    await db.execute(
+        text(
+            "INSERT INTO tablet_screen_settings (id, override, override_until) "
+            "VALUES (1, 'on', :until) ON CONFLICT (id) DO UPDATE "
+            "SET override = 'on', override_until = :until"
+        ),
+        {"until": monday(8)},
+    )
+    await db.flush()
+
+    # The proven Fully and the shell were lit and did not answer; the unproven one could not be.
+    assert await station_watch.watch_stations(monday(6, 40)) == 2
+    assert len(sent) == 2
+    assert not any("Збирання 1" in notice.text for notice in sent)
+    unproven = (
+        await db.execute(select(StationTablet).where(StationTablet.device_id == "f0f0f0f0unproven"))
+    ).scalar_one()
+    assert unproven.offline_notified_at is None
+    # Inside the hours the schedule lights it by Fully's own clock: silent then is silent.
+    assert await station_watch.watch_stations(monday(7, 6)) == 1
+    assert "Збирання 1" in sent[-1].text
