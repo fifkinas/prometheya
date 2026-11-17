@@ -399,8 +399,10 @@ second pass «Т-14a-2» (P-154 block D, 17.11.2026) — **no tablet has run it 
 - **A screen lock nobody may keep** (P-154 D1.3). Door 1 leads into Settings, and no
   restriction stops a hand setting a PIN there, which would strand the tablet at its next
   reboot. At the first start as the owner the shell makes a reset token (32 random bytes, in
-  the app's private storage only); when a door closes and at every start a secure lock is
-  cleared with `resetPasswordWithToken(admin, "", token, 0)` and the keyguard disabled again.
+  the app's device-protected storage only, so it is readable before the first unlock); when a
+  door closes, at every start and on a locked boot (`BootReceiver` is direct-boot aware and
+  answers `LOCKED_BOOT_COMPLETED` with this alone, touching no credential-encrypted storage) a
+  secure lock is cleared with `resetPasswordWithToken(admin, "", token, 0)` and the keyguard disabled again.
   `info.screen_lock` says what the last check found: `none`, `cleared` (with
   `screen_lock_cleared_at`) or `stuck` (no token yet, or Android refused). `ProvisioningActivity` answers `GET_PROVISIONING_MODE` (fully
   managed) and `ADMIN_POLICY_COMPLIANCE`, without which QR provisioning fails on Android 12+.
@@ -541,7 +543,9 @@ key) can never replace a release one, nor the reverse.
    «{назва}»…», then the page loads and the card closes; or, after 30 s, «Не вдалося
    підключитися до «{назва}» за 30 секунд. Перевірте назву й пароль.»; or «Планшет не прийняв
    цю мережу (код {код}). Покличте програміста.» The tablet never leaves the lock task. The
-   state machine is `core/WifiCard.kt`, tested on the JVM. The PIN is checked against the
+   state machine is `core/WifiCard.kt`, tested on the JVM. Android keys a saved network by
+   its name: the plant's own name typed with a wrong password overwrites the working entry,
+   and typing the right password again is the repair. The PIN is checked against the
    record the shell's own route last delivered; five wrong tries close the door for five
    minutes, each next five double it (to ≈ 3½ days at most), the count survives a restart. No
    PIN ever set on the site — the door does not open. A found PIN can take one tablet off the
@@ -588,7 +592,9 @@ flipping at two typed boundaries and lit within two minutes from the site; the p
 through a dark night; what wakes a dark A8 in its box; reboot, charger, Wi-Fi and a deploy
 each coming back unlocked; one update from the site (and whether
 `DISALLOW_INSTALL_UNKNOWN_SOURCES` lets the Device Owner's own install through); ten hub
-re-plugs counted; whether the hub is a keyboard itself; the word `usb_pulse` says on the A8.
+re-plugs counted; whether the hub is a keyboard itself; the word `usb_pulse` says on the A8;
+a PIN set in door 1, then a restart from the power menu inside the window — the locked boot's
+`resetPasswordWithToken` clears it before the first unlock.
 
 ## Every device on the site («С»)
 

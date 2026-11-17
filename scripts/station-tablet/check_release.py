@@ -1,6 +1,6 @@
 """Check a signed shell APK before it is committed, and write its version.json (P-154 D4).
 
-    python scripts/station-tablet/check_release.py D:/prometheya-keys/out/prometheya-kiosk.apk
+    python scripts/station-tablet/check_release.py D:/prometheya-release/prometheya-kiosk.apk
 
 Refuses an APK whose signing certificate's SHA-256 differs from
 `kiosk-android/release-cert.sha256` -- an APK signed by any other key would be

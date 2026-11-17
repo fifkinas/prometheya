@@ -102,6 +102,10 @@ object Policies {
  * when a door closes and at every start, a secure lock is cleared with
  * `resetPasswordWithToken(admin, "", token, 0)` and the keyguard disabled again.
  * `info` says what the last check found: `screen_lock: none | cleared | stuck`.
+ *
+ * Everything here reads device-protected storage only ([LockedStore]), so the
+ * locked boot runs it before the first unlock: a PIN set in door 1 followed by a
+ * restart from the power menu would otherwise leave the tablet at the keyguard.
  */
 object ScreenLock {
     const val NONE = "none"
@@ -113,7 +117,7 @@ object ScreenLock {
         val dpm = Policies.dpm(context)
         val admin = Policies.admin(context)
         val secure = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
-        val store = Kiosk.store
+        val store = LockedStore(context)
         if (!secure) {
             // No lock now: the moment a token becomes active at once. Made once and kept.
             val active = try {
@@ -217,7 +221,10 @@ object Doors {
             Policies.step("clear $r") { dpm.clearUserRestriction(admin, r) }
         }
         Policies.step("accessibility services") { dpm.setPermittedAccessibilityServices(admin, null) }
-        Policies.step("reset token") { dpm.clearResetPasswordToken(admin) }
+        Policies.step("reset token") {
+            dpm.clearResetPasswordToken(admin)
+            LockedStore(context).resetToken = null
+        }
         Policies.step("system updates") { dpm.setSystemUpdatePolicy(admin, null) }
         @Suppress("DEPRECATION")
         Policies.step("device owner") { dpm.clearDeviceOwnerApp(context.packageName) }

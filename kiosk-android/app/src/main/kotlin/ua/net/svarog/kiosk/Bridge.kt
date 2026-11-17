@@ -168,8 +168,8 @@ class Bridge(private val activity: KioskActivity) {
                 UnlockWindow.Kind.NONE -> null
             },
             // P-154 D1.3: what the last screen-lock check found, and when the shell cleared one.
-            "screen_lock" to Kiosk.store.screenLock,
-            "screen_lock_cleared_at" to Kiosk.store.screenLockClearedAtMs.takeIf { it > 0 }
+            "screen_lock" to LockedStore(context).screenLock,
+            "screen_lock_cleared_at" to LockedStore(context).screenLockClearedAtMs.takeIf { it > 0 }
                 ?.let { Instant.ofEpochMilli(it).toString() },
             "scanner" to linkedMapOf(
                 "present" to scan.present,

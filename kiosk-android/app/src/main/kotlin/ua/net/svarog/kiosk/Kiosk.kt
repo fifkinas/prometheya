@@ -238,28 +238,6 @@ class Store(context: Context) {
                 .commit()
         }
 
-    /**
-     * P-154 D1.3: the screen-lock reset token, 32 random bytes made at the first
-     * start as the owner. In the app's private storage, never in a log or the bridge.
-     */
-    var resetToken: ByteArray?
-        get() = prefs.getString(K_RESET_TOKEN, null)?.let { PinRecord.hex(it) }?.takeIf { it.size == 32 }
-        set(value) {
-            val edit = prefs.edit()
-            if (value == null) edit.remove(K_RESET_TOKEN) else edit.putString(K_RESET_TOKEN, value.joinToString("") { "%02x".format(it) })
-            edit.commit()
-        }
-
-    /** What the last screen-lock check found (`none` / `cleared` / `stuck`), and when it was cleared. */
-    val screenLock: String get() = prefs.getString(K_SCREEN_LOCK, "none") ?: "none"
-    val screenLockClearedAtMs: Long get() = prefs.getLong(K_SCREEN_LOCK_AT, 0)
-
-    fun noteScreenLock(state: String, nowMs: Long) {
-        val edit = prefs.edit().putString(K_SCREEN_LOCK, state)
-        if (state == "cleared") edit.putLong(K_SCREEN_LOCK_AT, nowMs)
-        edit.apply()
-    }
-
     /** P-154 D2.5: the wall time of the last reboot the page ordered, kept across that reboot. */
     var lastPageRebootMs: Long
         get() = prefs.getLong(K_PAGE_REBOOT, 0)
@@ -325,9 +303,6 @@ class Store(context: Context) {
         const val K_DOOR_KIND = "door_kind"
         const val K_DOOR_DEADLINE = "door_deadline_elapsed"
         const val K_DOOR_BOOT = "door_boot"
-        const val K_RESET_TOKEN = "reset_token"
-        const val K_SCREEN_LOCK = "screen_lock"
-        const val K_SCREEN_LOCK_AT = "screen_lock_cleared_at"
         const val K_PAGE_REBOOT = "page_reboot_at"
         const val K_UPD_VERSION = "update_wait_version"
         const val K_UPD_SHA = "update_wait_sha256"
@@ -336,5 +311,41 @@ class Store(context: Context) {
         const val K_LAST_ACTIVITY = "last_activity"
         const val K_PAGE_ALIVE = "page_speaks_alive"
         const val K_UPDATE_NOTE = "update_note"
+    }
+}
+
+/**
+ * P-154 D1.3 -- what the screen-lock clear needs, in device-protected storage, so
+ * it is readable on a locked boot, before anybody has unlocked the tablet: the
+ * reset token (32 random bytes made at the first start as the owner; never in a
+ * log or the bridge) and what the last check found. Nothing else lives here; the
+ * rest of the shell's state stays in credential-encrypted storage ([Store]).
+ */
+class LockedStore(context: Context) {
+    private val prefs: SharedPreferences =
+        context.createDeviceProtectedStorageContext().getSharedPreferences("kiosk_device", Context.MODE_PRIVATE)
+
+    var resetToken: ByteArray?
+        get() = prefs.getString(K_RESET_TOKEN, null)?.let { PinRecord.hex(it) }?.takeIf { it.size == 32 }
+        set(value) {
+            val edit = prefs.edit()
+            if (value == null) edit.remove(K_RESET_TOKEN) else edit.putString(K_RESET_TOKEN, value.joinToString("") { "%02x".format(it) })
+            edit.commit()
+        }
+
+    /** What the last screen-lock check found (`none` / `cleared` / `stuck`), and when it was cleared. */
+    val screenLock: String get() = prefs.getString(K_SCREEN_LOCK, "none") ?: "none"
+    val screenLockClearedAtMs: Long get() = prefs.getLong(K_SCREEN_LOCK_AT, 0)
+
+    fun noteScreenLock(state: String, nowMs: Long) {
+        val edit = prefs.edit().putString(K_SCREEN_LOCK, state)
+        if (state == "cleared") edit.putLong(K_SCREEN_LOCK_AT, nowMs)
+        edit.commit()
+    }
+
+    private companion object {
+        const val K_RESET_TOKEN = "reset_token"
+        const val K_SCREEN_LOCK = "screen_lock"
+        const val K_SCREEN_LOCK_AT = "screen_lock_cleared_at"
     }
 }

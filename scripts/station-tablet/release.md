@@ -17,14 +17,16 @@ reads the folder, and no password is written anywhere in this repository.
    way; nothing is installed system-wide and `PATH` is not touched.
 2. The key:
    `D:\android-tools\jdk-17\bin\keytool -genkeypair -v -keystore D:\prometheya-keys\prometheya-kiosk.jks -storetype PKCS12 -alias kiosk -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=Prometheya Kiosk, O=Svarog, C=UA"`.
-   The folder is outside the repository and outside every synced folder. The
+   `D:\prometheya-keys\` holds the `.jks` and nothing else; the APKs pass through
+   `D:\prometheya-release\`, the one folder the session touches. Both are outside
+   the repository and outside every synced folder. The
    password goes into his own password manager on the spot: a lost password is
    a lost key.
 3. The second copy of the `.jks` on a stick that leaves the laptop's bag.
 4. A release:
-   `D:\android-tools\build-tools\<версія>\apksigner sign --ks D:\prometheya-keys\prometheya-kiosk.jks --ks-key-alias kiosk --out D:\prometheya-keys\out\prometheya-kiosk.apk D:\prometheya-keys\out\prometheya-kiosk-unsigned.apk`,
-   then `apksigner verify --print-certs D:\prometheya-keys\out\prometheya-kiosk.apk`.
-   The session puts the unsigned file into `out\` before and takes the signed
+   `D:\android-tools\build-tools\<версія>\apksigner sign --ks D:\prometheya-keys\prometheya-kiosk.jks --ks-key-alias kiosk --out D:\prometheya-release\prometheya-kiosk.apk D:\prometheya-release\prometheya-kiosk-unsigned.apk`,
+   then `apksigner verify --print-certs D:\prometheya-release\prometheya-kiosk.apk`.
+   The session puts the unsigned file into `D:\prometheya-release\` before and takes the signed
    one after.
 5. Once: he compares the SHA-256 line that `verify` printed with the one the
    session reads from the signed file; from then on it lives in
@@ -35,8 +37,8 @@ reads the folder, and no password is written anywhere in this repository.
 
 The session's half of a release, after step 4:
 
-    python scripts/station-tablet/apk_signing.py D:/prometheya-keys/out/prometheya-kiosk.apk
-    python scripts/station-tablet/check_release.py D:/prometheya-keys/out/prometheya-kiosk.apk
+    python scripts/station-tablet/apk_signing.py D:/prometheya-release/prometheya-kiosk.apk
+    python scripts/station-tablet/check_release.py D:/prometheya-release/prometheya-kiosk.apk
     # then commit Frontend/public/kiosk/prometheya-kiosk.apk and version.json together
 
 Until `kiosk-android/release-cert.sha256` exists, `check_release.py` refuses

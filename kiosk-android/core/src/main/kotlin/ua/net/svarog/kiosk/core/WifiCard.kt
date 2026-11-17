@@ -8,7 +8,10 @@ package ua.net.svarog.kiosk.core
  *
  * «Підключити» adds the network as WPA2-PSK and enables it; it never removes a
  * network the tablet already knows, so if the new one fails and the old one
- * comes back the tablet goes back by itself. Success is not read from Wi-Fi at
+ * comes back the tablet goes back by itself. One exception: Android keys a saved
+ * network by its name, so the plant's own name typed with a wrong password
+ * overwrites the working entry -- the right password typed again repairs it.
+ * Success is not read from Wi-Fi at
  * all: the offline card's own retry loads the station page, and the page closes
  * every card. This is the pure part -- the form's rule and the result lines.
  */
