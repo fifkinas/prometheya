@@ -281,6 +281,34 @@ export default function ForemanDashboard({
     // refetched shift comes back as a draft with the roster at nine hours.
     const selfMarkedOnly = state.shiftStatus === 'closed' && state.submittedAt === null;
 
+    // «ДФ-3» C2: the two lines a supervisor's book puts in the save bar — what
+    // the press will leave out, and what the last press did.
+    const showUndecidedLine = state.decidedOnly && !isSubmitted && (state.undecidedCount ?? 0) > 0;
+    const showHandIn = isSubmitted && Boolean(state.handInSummary);
+    // The line is about three rows at 375 px, and the bar is fixed over the
+    // column: the column's bottom room grows by what the bar grew past its
+    // one-row floor (64 px), measured, so the last roster row stays reachable.
+    // A foreman's bar never carries a line, so his column keeps its room.
+    const barRef = useRef<HTMLDivElement>(null);
+    const [barExtra, setBarExtra] = useState(0);
+    const barNote = showUndecidedLine || showHandIn;
+    useLayoutEffect(() => {
+        const el = barRef.current;
+        if (!el || !barNote) {
+            setBarExtra(0);
+            return;
+        }
+        const read = () => {
+            const h = el.offsetHeight - (parseFloat(getComputedStyle(el).paddingBottom) || 0);
+            const extra = Math.max(0, Math.round(h - 64));
+            setBarExtra((prev) => (prev === extra ? prev : extra));
+        };
+        read();
+        const ro = new ResizeObserver(read);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [barNote]);
+
     const handleReopenShift = async () => {
         if (!state.currentShiftId) return;
         const ok = selfMarkedOnly
@@ -347,8 +375,11 @@ export default function ForemanDashboard({
             <div
                 className={
                     embedded
-                        ? 'box-border flex w-full min-w-0 flex-col gap-4 pb-[calc(var(--dock-h)+6rem)] md:pb-4'
-                        : 'box-border flex w-full max-w-[900px] lg:max-w-[1200px] flex-col gap-4 px-3 pt-4 pb-[calc(var(--dock-h)+6rem)] sm:px-6 sm:pt-6 md:pb-24'
+                        ? 'box-border flex w-full min-w-0 flex-col gap-4 pb-[calc(var(--dock-h)+6rem+var(--bar-extra,0px))] md:pb-4'
+                        : 'box-border flex w-full max-w-[900px] lg:max-w-[1200px] flex-col gap-4 px-3 pt-4 pb-[calc(var(--dock-h)+6rem+var(--bar-extra,0px))] sm:px-6 sm:pt-6 md:pb-[calc(6rem+var(--bar-extra,0px))]'
+                }
+                style={
+                    barExtra > 0 ? ({ '--bar-extra': `${barExtra}px` } as CSSProperties) : undefined
                 }
             >
                 <ConfirmModal
@@ -574,6 +605,7 @@ export default function ForemanDashboard({
                 the floor from `md` up where the strip is an ordinary row. */}
             {canSubmit && (
                 <div
+                    ref={barRef}
                     className={`fixed inset-x-0 bottom-[calc(var(--dock-h)+env(safe-area-inset-bottom))] z-20 border-t border-line bg-surface md:bottom-0 md:pb-[env(safe-area-inset-bottom)] ${embedded ? 'md:sticky md:rounded-md md:border' : ''} ${shiftChrome}`}
                 >
                     {/* h-auto with a floor, not a fixed h-16: a closed shift puts three
@@ -590,6 +622,23 @@ export default function ForemanDashboard({
                         submit landed, in the band the confirmation modal had just
                         been tapped in. It now lives in the status strip at the
                         top; see ShiftStatusBar. */}
+                        {/* «ДФ-3» C2: a supervisor's press hands in only the people
+                        he marked. Said before the press, not after it, and only
+                        while there is somebody it would leave out. */}
+                        {showUndecidedLine && (
+                            <p className="w-full text-right text-sm text-ink-muted">
+                                У звіт підуть лише люди, яких ви відмітили. Ще{' '}
+                                {state.undecidedCount} ви не чіпали — їх здають їхні бригадири; щоб
+                                здати людину самому, відмітьте її.
+                            </p>
+                        )}
+                        {/* The press's answer, kept while the shift stays handed in:
+                        the strip at the top says «здана», this says what went. */}
+                        {showHandIn && (
+                            <p role="status" className="w-full text-right text-sm text-ink">
+                                {state.handInSummary}
+                            </p>
+                        )}
                         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
                             <Button
                                 variant={isSubmitted ? 'danger' : 'primary'}

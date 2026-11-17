@@ -50,6 +50,21 @@ export const isPostVisible = (
  */
 export const LINGER_MS = 1200;
 
+/**
+ * What a supervisor's book says after its own press («ДФ-3» C2, P-154): how
+ * many marks went into the report and how many untouched default rows did
+ * not. Both numbers are the server's answer, never counted here.
+ */
+export const handInSentence = (handedIn: number, leftOut: number): string =>
+    `Зміну здано: відміток — ${handedIn}. Типових рядків, які не пішли у звіт, — ${leftOut}.`;
+
+/**
+ * How long a supervisor's book waits after the last settled mark before it
+ * asks the server again for `undecided_count` («ДФ-3» C2). A run of taps is
+ * one refetch, not one per tap.
+ */
+export const UNDECIDED_REFRESH_MS = 600;
+
 export function useForemanDashboard({
     foremanCode,
     enabled = true,
@@ -135,6 +150,33 @@ export function useForemanDashboard({
     const shiftStatus = shiftData?.shift_status || 'draft';
     const currentShiftId = shiftData?.shift_id || null;
     const submittedAt = shiftData?.submitted_at ?? null;
+    // «ДФ-3» C2: a supervisor's book — only the people he marked go in, and
+    // the bar above the button says how many he has not touched.
+    const decidedOnly = shiftData?.decided_only === true;
+    const undecidedCount = shiftData?.undecided_count ?? 0;
+    // What the server said this book's own press put in and left out. State,
+    // not a toast: the bar keeps saying it while the shift stays handed in.
+    // Only the press sets it — a replay drained later says nothing new.
+    const [handIn, setHandIn] = useState<{
+        shiftId: number | null;
+        handedIn: number;
+        leftOut: number;
+    } | null>(null);
+    // A book that went back to a draft was recalled: the last press's numbers
+    // are gone. Cleared during render on the move into «draft» (React's «adjust
+    // state on a prop change») — not on every draft render, because right
+    // after a press the cached book still says draft until its refetch lands.
+    // The press itself clears it first, so a later press — offline above all —
+    // never shows an older press's numbers.
+    const [seenStatus, setSeenStatus] = useState(shiftStatus);
+    if (seenStatus !== shiftStatus) {
+        setSeenStatus(shiftStatus);
+        if (shiftStatus === 'draft') setHandIn(null);
+    }
+    const handInSummary =
+        handIn?.shiftId === currentShiftId && shiftStatus !== 'draft'
+            ? handInSentence(handIn.handedIn, handIn.leftOut)
+            : null;
 
     // Read attendance STRAIGHT from the React Query cache
     const attendance = useMemo(() => {
@@ -377,10 +419,36 @@ export function useForemanDashboard({
         })();
     }, [allPresentMut, confirm, currentShiftId, reportMarkError, shiftStatus, showStatus]);
 
+    // «ДФ-3» C2: «Ще K ви не чіпали» is the server's count and arrives only
+    // with the shift's GET, which a settled mark does not refetch. For a
+    // supervisor's book alone, ask again once the taps go quiet; a foreman's
+    // marks keep their exact path.
+    const undecidedRefresh = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(
+        () => () => {
+            if (undecidedRefresh.current) clearTimeout(undecidedRefresh.current);
+        },
+        [],
+    );
+    const refreshUndecidedCount = useCallback(() => {
+        if (undecidedRefresh.current) clearTimeout(undecidedRefresh.current);
+        undecidedRefresh.current = setTimeout(() => {
+            undecidedRefresh.current = null;
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+        }, UNDECIDED_REFRESH_MS);
+    }, [queryClient]);
+    const markOptions = useMemo(
+        () =>
+            decidedOnly
+                ? { onError: reportMarkError, onSettled: refreshUndecidedCount }
+                : { onError: reportMarkError },
+        [decidedOnly, refreshUndecidedCount, reportMarkError],
+    );
+
     const sendMark = useCallback(
         (payload: ReturnType<typeof toMarkPayload> & { comment?: string }) => {
             if (shiftStatus !== 'closed' && shiftStatus !== 'exported') {
-                updateAttMut.mutate(payload, { onError: reportMarkError });
+                updateAttMut.mutate(payload, markOptions);
                 return;
             }
             // Restores the server's truth over the optimistic edit: nothing else
@@ -403,7 +471,7 @@ export function useForemanDashboard({
                 }
                 try {
                     await reopenShiftMut.mutateAsync(payload.shiftId);
-                    updateAttMut.mutate(payload, { onError: reportMarkError });
+                    updateAttMut.mutate(payload, markOptions);
                     showStatus('Звіт відкликано — не забудьте здати його знову', 'warning');
                 } catch (e) {
                     showStatus(
@@ -414,15 +482,7 @@ export function useForemanDashboard({
                 }
             })();
         },
-        [
-            confirm,
-            queryClient,
-            reopenShiftMut,
-            reportMarkError,
-            shiftStatus,
-            showStatus,
-            updateAttMut,
-        ],
+        [confirm, markOptions, queryClient, reopenShiftMut, shiftStatus, showStatus, updateAttMut],
     );
 
     /**
@@ -734,6 +794,8 @@ export function useForemanDashboard({
 
     const executeCloseShift = useCallback(async () => {
         if (!foremanCode) return;
+        // Whatever an earlier press said belongs to that press (invariant 29).
+        setHandIn(null);
         setModalConfig({ show: false, type: null });
         showStatus('Збереження…', 'warning');
 
@@ -756,7 +818,7 @@ export function useForemanDashboard({
         };
 
         try {
-            await syncShiftMut.mutateAsync(payload);
+            const answer = await syncShiftMut.mutateAsync(payload);
             // The offline branch below marked the shift closed and the success
             // branch did not, so the one case that actually reached the server
             // was the one where the panel kept saying «Зберегти зміну» until a
@@ -772,7 +834,19 @@ export function useForemanDashboard({
                     : old,
             );
             useForemanStore.getState().setSearchQuery('');
-            showStatus('Успішно збережено!', 'success');
+            // «ДФ-3» C2: a supervisor's book is told what went in and what did
+            // not — a press that handed nobody in must not read as the usual
+            // success. A foreman's answer carries neither number.
+            if (typeof answer?.handed_in === 'number' && typeof answer.left_out === 'number') {
+                setHandIn({
+                    shiftId: currentShiftId,
+                    handedIn: answer.handed_in,
+                    leftOut: answer.left_out,
+                });
+                showStatus(handInSentence(answer.handed_in, answer.left_out), 'success');
+            } else {
+                showStatus('Успішно збережено!', 'success');
+            }
         } catch (error) {
             // An ApiError means the server ANSWERED: 409 «зміну вже здано», a
             // 422, a 500. None of those is «немає мережі», and none of them may
@@ -811,7 +885,15 @@ export function useForemanDashboard({
                 showStatus('Критична помилка', 'error');
             }
         }
-    }, [attendance, foremanCode, setModalConfig, showStatus, syncShiftMut, queryClient]);
+    }, [
+        attendance,
+        currentShiftId,
+        foremanCode,
+        setModalConfig,
+        showStatus,
+        syncShiftMut,
+        queryClient,
+    ]);
 
     /**
      * Takes somebody off the crew — into the archive, with the reason the
@@ -998,7 +1080,16 @@ export function useForemanDashboard({
     );
 
     return {
-        state: { shiftStatus, submittedAt, statusMsg: visibleStatus, attendance, currentShiftId },
+        state: {
+            shiftStatus,
+            submittedAt,
+            statusMsg: visibleStatus,
+            attendance,
+            currentShiftId,
+            decidedOnly,
+            undecidedCount,
+            handInSummary,
+        },
         actions: {
             toggleAttendance,
             clearAttendance,

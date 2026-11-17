@@ -1940,8 +1940,12 @@ export const directorApi = {
      * supervisor through for any shift, and the server records who submitted
      * for whom and tells the foreman in Telegram.
      */
+    // `handed_in` / `left_out` come only for a book that hands in its decided
+    // rows alone — a supervisor's («ДФ-3» C2); a foreman's answer has neither.
     closeShift: (shiftId: number) =>
-        api.post<{ status: string; detail?: string }>(`/api/v1/foreman/shift/${shiftId}/close`),
+        api.post<{ status: string; detail?: string; handed_in?: number; left_out?: number }>(
+            `/api/v1/foreman/shift/${shiftId}/close`,
+        ),
 
     /**
      * `message` names the channel it actually went out on: «надіслано в Telegram»

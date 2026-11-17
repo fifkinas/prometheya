@@ -71,14 +71,16 @@ from services.notification_prefs import filter_chat_ids, filter_workers
 from services.own_shift import (
     ATTENDANCE_LOCKED_REFUSAL,
     OwnRow,
+    book_hands_in_decided_only,
     drop_untouched_prefills,
     management_row,
     move_own_row_on_reopen,
-    own_mark_never_waits,
+    others_rows_count,
     own_mark_out_of_draft,
     own_row_home,
     take_own_rows_out,
     undecided_default_lines,
+    undecided_prefill_count,
 )
 from services.role_service import workers_with_permission
 from services.spec_order import sort_workers
@@ -1076,6 +1078,21 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
         if wid is not None
     ]
 
+    # «ДФ-3» C2 (P-154): a book under D9 says so, and how many untouched
+    # prefills its hand-in would leave out — the tablet draws one line above the
+    # button from these. A foreman's book carries neither key: its payload stays
+    # exactly what it was.
+    decided: dict[str, bool | int] = {}
+    if holder_id is not None and not shift.is_management:
+        holder = (
+            await db.execute(select(Worker).where(Worker.id == holder_id))
+        ).scalar_one_or_none()
+        if holder is not None and book_hands_in_decided_only(holder):
+            decided = {
+                "decided_only": True,
+                "undecided_count": await undecided_prefill_count(db, shift, holder_id),
+            }
+
     return {
         "status": "success",
         "shift_id": shift.id,
@@ -1121,6 +1138,7 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
             }
             for log in work_logs
         ],
+        **decided,
     }
 
 
@@ -1214,9 +1232,14 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
 
 async def close_shift_and_notify(
     shift_id: int, db: AsyncSession, background_tasks, actor: Worker | None = None
-) -> None:
+) -> dict[str, int] | None:
     """
     Submits a shift: draft -> closed, then tells everyone who needs to know.
+
+    Returns `{"handed_in", "left_out"}` for a book that hands in only decided
+    rows («ДФ-3» D9, P-154 C2) — how many rows of other people went in and how
+    many untouched prefills did not — and None for every other book, whose
+    answer stays what it was.
 
     `actor` is whoever pressed the button. It is None on the foreman's own
     path (the tablet submits its own day), and the supervisor's Worker row
@@ -1251,7 +1274,7 @@ async def close_shift_and_notify(
         if (now - local_sub).total_seconds() < 30:
             shift.submitted_at = now
             await db.commit()
-            return
+            return None
 
     # Placed after the 30-second guard above on purpose: a double tap is one
     # submission and must not become two lines in the journal.
@@ -1273,13 +1296,19 @@ async def close_shift_and_notify(
     # «ДФ-3», D9: a supervisor's book hands in only the rows somebody decided.
     # The panel prefilled every person at 9 hours on a look; handed in as they
     # stood, those prefills paid the whole roster a full day from one tap.
+    # The gate is the rank alone (P-154 C1), not `own_mark_never_waits`.
+    summary: dict[str, int] | None = None
     if shift.status == "draft" and shift.foreman_id is not None:
         res_h = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
         holder = res_h.scalar_one_or_none()
-        if holder is not None and own_mark_never_waits(holder):
-            await drop_untouched_prefills(
+        if holder is not None and book_hands_in_decided_only(holder):
+            left_out = await drop_untouched_prefills(
                 db, shift, holder.id, actor.full_name if actor is not None else holder.full_name
             )
+            summary = {
+                "handed_in": await others_rows_count(db, shift.id, holder.id),
+                "left_out": left_out,
+            }
 
     # Same rule as /sync-shift: submitting is the foreman's attendance.
     await _ensure_self_attendance(db, shift)
@@ -1297,7 +1326,7 @@ async def close_shift_and_notify(
         logger.warning(
             f"[ЗМІНА] Зміну {shift.id} закрито, але бригадира {shift.foreman_id} не знайдено — сповіщення пропущено"
         )
-        return
+        return summary
 
     # The foreman pressed nothing: his day has just gone into the timesheet
     # without him, and he is the only person who can tell whether it is right.
@@ -1333,6 +1362,7 @@ async def close_shift_and_notify(
             shift.submitted_at,
             list(other_admins),
         )
+    return summary
 
 
 async def reopen_shift(
@@ -1830,8 +1860,13 @@ async def _own_entry_into_management(
     await take_own_rows_out(db, foreman, shift, foreman.full_name)
 
 
-async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, foreman: Worker) -> None:
+async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, foreman: Worker) -> int:
     """Write the payload's attendance over whatever the shift already holds.
+
+    Returns how many default lines a book under «ДФ-3» D9 left out of the
+    report (P-154 C2): in a draft, the untouched prefills removed here; on a
+    closed or exported shift, the payload lines that were not written. 0 for
+    every other book.
 
     **A submit is the whole book («Р-5», owner 20.09.2026).** It used not to be:
     the rows were upserted by `(shift_id, worker_id)` and nothing ever removed
@@ -1868,7 +1903,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
     # it would fail the whole sync, which is the shift's payroll.
     by_worker = {a.worker_id: a for a in attendances}
     if not by_worker:
-        return
+        return 0
     # The same roster the two live write routes gate on through
     # assert_worker_on_roster, applied to the replay path -- which used to skip
     # it entirely. So a payload could write attendance, the thing payroll is
@@ -1900,7 +1935,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
         for worker_id in off_roster:
             by_worker.pop(worker_id, None)
         if not by_worker:
-            return
+            return 0
     # An offline tablet cannot out-vote the director: replayed marks for a
     # worker whose day was reset are dropped, not applied. Only a live PUT
     # (upsert_attendance) clears the tombstone.
@@ -1908,7 +1943,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
     for worker_id in tombstoned:
         by_worker.pop(worker_id, None)
     if not by_worker:
-        return
+        return 0
     # «ДФ-3», D4: the hand-in never forks a second row of the holder. When the
     # date's management shift holds his own row, his entry goes there or
     # nowhere — the payload carries every entry of the book, his own included.
@@ -1917,7 +1952,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
         if held is not None:
             await _own_entry_into_management(db, shift, held, by_worker.pop(foreman.id), foreman)
             if not by_worker:
-                return
+                return 0
     # «ДФ-3», D9: a supervisor's payload is the whole book, the untouched
     # 9-hour prefills included, and the upsert below stamps an author on every
     # row it writes. So the lines nobody decided are taken out BEFORE the
@@ -1925,15 +1960,17 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
     # server's rows): nothing of them is written, and they are spared from the
     # removal below — a replay onto a closed or exported shift inserts and
     # deletes nothing. In a draft the untouched prefills they stood for are
-    # then removed by the one `_others` / `_touched` test.
-    never_waits = own_mark_never_waits(foreman)
+    # then removed by the one `_others` / `_touched` test. The gate is the
+    # rank alone (P-154 C1), not `own_mark_never_waits`.
+    decided_only = book_hands_in_decided_only(foreman)
     undecided: set[int] = set()
-    if never_waits:
+    if decided_only:
         undecided = await undecided_default_lines(db, shift, by_worker, foreman.id)
         for worker_id in undecided:
             by_worker.pop(worker_id)
         if not by_worker:
-            return
+            # In a draft the caller's own drop removes the prefills and counts them.
+            return 0 if shift.status == "draft" else len(undecided)
     # The posts as they stand NOW, which for a replay is the closest honest
     # answer there is: the payload never carried one, and a queue drained a
     # day late is already stamping marked_at with its own clock (H-2).
@@ -2000,8 +2037,9 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
         )
     )
 
-    if never_waits and shift.status == "draft":
-        await drop_untouched_prefills(db, shift, foreman.id, foreman.full_name)
+    left_out = len(undecided) if shift.status != "draft" else 0
+    if decided_only and shift.status == "draft":
+        left_out = await drop_untouched_prefills(db, shift, foreman.id, foreman.full_name)
 
     await _delete_rows_the_payload_left_out(
         db,
@@ -2009,6 +2047,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
         foreman,
         spared=set(by_worker) | set(off_roster) | set(tombstoned) | undecided,
     )
+    return left_out
 
 
 async def _delete_rows_the_payload_left_out(
@@ -2191,13 +2230,16 @@ async def process_offline_sync(
 
     shift = await get_or_insert_shift(db, foreman.id, payload.shift_date)
 
+    left_out = 0
     if payload.attendances:
-        await _upsert_attendance(db, shift, payload.attendances, foreman)
+        left_out = await _upsert_attendance(db, shift, payload.attendances, foreman)
     # «ДФ-3», D9: also when the payload carried no attendance or every entry
     # was dropped before the write — a no-op after `_upsert_attendance` pruned.
     # A draft only: a closed or exported shift loses nothing to a replay.
-    if shift.status == "draft" and own_mark_never_waits(foreman):
-        await drop_untouched_prefills(db, shift, foreman.id, foreman.full_name)
+    # The gate is the rank alone (P-154 C1).
+    decided_only = book_hands_in_decided_only(foreman)
+    if shift.status == "draft" and decided_only:
+        left_out += await drop_untouched_prefills(db, shift, foreman.id, foreman.full_name)
 
     # Output is replaced only by a payload that actually carries some.
     #
@@ -2232,6 +2274,14 @@ async def process_offline_sync(
     # 17:40 export used to demote the shift -- so the next catch-up exported the
     # date a second time. The data updates above still apply (the replay may
     # carry a correction, and the material charge is idempotent either way).
+    # «ДФ-3» C2: what this book put in and what it left out, read before the
+    # commit — for a book under D9 only; every other answer stays as it was.
+    summary: dict[str, int] = {}
+    if decided_only:
+        summary = {
+            "handed_in": await others_rows_count(db, shift.id, foreman.id),
+            "left_out": left_out,
+        }
     if shift.status != "exported":
         shift.status = "closed"
         shift.submitted_at = datetime.now(KYIV_TZ)
@@ -2242,7 +2292,7 @@ async def process_offline_sync(
 
     await _notify_other_admins(db, foreman, shift, background_tasks)
 
-    return {"status": "success", "message": "Звіт та склад успішно синхронізовано"}
+    return {"status": "success", "message": "Звіт та склад успішно синхронізовано", **summary}
 
 
 # ---------------------------------------------------------------------------

@@ -114,8 +114,15 @@ export default function LiveShiftsPanel({
         });
         if (!ok) return;
         try {
-            await closeMutation.mutateAsync(shift.shift_id);
-            toast.success(`Зміну здано за ${shortenName(shift.foreman_name)}`);
+            const answer = await closeMutation.mutateAsync(shift.shift_id);
+            // A supervisor's book names what went in and what did not, in the
+            // words his own tablet uses («ДФ-3» C2); a foreman's answer has no
+            // numbers, and the line stays as it was.
+            const counts =
+                answer.handed_in !== undefined && answer.left_out !== undefined
+                    ? `: відміток — ${answer.handed_in}. Типових рядків, які не пішли у звіт, — ${answer.left_out}.`
+                    : '';
+            toast.success(`Зміну здано за ${shortenName(shift.foreman_name)}${counts}`);
         } catch {
             // onError already said what the server refused, in its own words.
         }

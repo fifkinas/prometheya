@@ -22,9 +22,11 @@ from fastapi import BackgroundTasks
 from sqlalchemy import select
 
 from core.errors import AttendanceLockedError, ShiftStateError
+from core.permissions import Permission
+from core.role_registry import SUPERVISOR_RANK, refresh_roles
 from core.schemas import AttendanceItem, AttendanceUpdate, SyncShiftRequest
 from core.timeutils import now_kyiv, today_kyiv
-from database.models import AdminActionLog, Attendance, Shift
+from database.models import AdminActionLog, Attendance, Role, RolePermission, Shift
 from services import director_service, own_shift, self_attendance
 from services.admin_reports import _gather_consolidated_attendance
 from services.export_job import _consolidate_shift_attendance
@@ -602,10 +604,11 @@ PREFILLS = 108
 
 
 async def _prefilled_book(
-    db, make_worker, make_shift, holder
+    db, make_worker, make_shift, holder, own_mark: bool = True
 ) -> tuple[Shift, list[int], list[int]]:
     """The holder's draft: PREFILLS untouched 9-hour rows and two people he tapped
-    in «Години» (one present at the default, one absent), then his own card mark."""
+    in «Години» (one present at the default, one absent), then his own card mark
+    (skipped with `own_mark=False`, for a holder who may not mark himself)."""
     shift = await make_shift(holder)
     crew = [await make_worker("worker", specialization="welder") for _ in range(PREFILLS + 2)]
     db.add_all(
@@ -632,7 +635,8 @@ async def _prefilled_book(
         edited_by_id=holder.id,
         actor=holder,
     )
-    await self_attendance.mark_own_attendance(db, holder, _mark(9, 0))
+    if own_mark:
+        await self_attendance.mark_own_attendance(db, holder, _mark(9, 0))
     return shift, [w.id for w in crew[2:]], tapped
 
 
@@ -785,14 +789,44 @@ async def test_d9_a_replay_after_the_hand_in_adds_no_row_and_no_second_journal_l
         shift.status = "exported"
         await db.flush()
 
-    await process_offline_sync(_payload(programmer, book), db, BackgroundTasks(), programmer)
+    replay = await process_offline_sync(
+        _payload(programmer, book), db, BackgroundTasks(), programmer
+    )
 
+    # The replay's answer names the shift as it was handed in, not a new count.
+    assert replay["handed_in"] == 2 and replay["left_out"] == PREFILLS
     rows = await _others_in(db, shift, programmer)
     assert {wid: row.id for wid, row in rows.items()} == before, "same rows, none re-inserted"
     assert sorted(rows) == sorted(tapped)
     assert await _prune_lines(db, shift) == 1
     days = await load_worked_days(db, today_kyiv(), today_kyiv(), worker_ids=prefill_ids)
     assert days == []
+
+
+async def test_d9_a_replay_of_only_untouched_lines_answers_the_same_counts(
+    db, make_worker, make_shift
+):
+    """The early return: a replayed payload whose every line is an untouched
+    default (no tapped line at all) still answers what the hand-in did, and
+    changes nothing."""
+    programmer = await make_worker("programmer", can_mark_self=True)
+    shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, programmer)
+    await process_offline_sync(
+        _payload(programmer, _whole_book(prefill_ids, tapped)), db, BackgroundTasks(), programmer
+    )
+    before = {wid: row.id for wid, row in (await _others_in(db, shift, programmer)).items()}
+
+    replay = await process_offline_sync(
+        _payload(programmer, [_item(wid, 9) for wid in prefill_ids]),
+        db,
+        BackgroundTasks(),
+        programmer,
+    )
+
+    assert replay["handed_in"] == 2 and replay["left_out"] == PREFILLS
+    rows = await _others_in(db, shift, programmer)
+    assert {wid: row.id for wid, row in rows.items()} == before
+    assert await _prune_lines(db, shift) == 1
 
 
 async def test_d9_a_tap_whose_put_failed_is_a_decision_in_a_draft(db, make_worker, make_shift):
@@ -879,3 +913,219 @@ async def test_a_recall_racing_a_card_mark_keeps_one_row_and_answers(
 
     rows = await _rows_of(db, lead.id)
     assert [(row.hours, shift.is_management) for row, shift in rows] == [(6, True)]
+
+
+# ------------------------------------------------------- P-154 C: the gate and what is said
+
+# The keys `_shift_state` shipped before «ДФ-3» C2 — a foreman's book carries
+# exactly these, no more.
+FOREMAN_STATE_KEYS = {
+    "status",
+    "shift_id",
+    "shift_status",
+    "submitted_at",
+    "others_comments",
+    "others_marks",
+    "attendances",
+    "work_logs",
+}
+
+
+async def _rank5_bundle(db, make_worker, code: str, **worker):
+    """A custom bundle a director could raise to rank 5 this morning («post_30»)."""
+    db.add(
+        Role(
+            code=code,
+            label_uk="Тестова посада",
+            rank=SUPERVISOR_RANK,
+            display_order=97,
+            is_builtin=False,
+            is_management=True,
+            long_session=False,
+        )
+    )
+    db.add(RolePermission(role_code=code, permission_code=Permission.SUBMIT_REPORTS.value))
+    await db.flush()
+    await refresh_roles(db)
+    return await make_worker(code, **worker)
+
+
+async def _no_row_moved(db, holder) -> None:
+    """D1–D5 did not apply: nothing of the holder sits in the management shift."""
+    rows = await _rows_of(db, holder.id)
+    assert all(not shift.is_management for _row, shift in rows)
+
+
+async def test_c1_a_rank5_holder_with_self_marking_off_hands_in_only_the_tapped_rows(
+    db, make_worker, make_shift
+):
+    """C1: the gate is the rank alone — the self-mark column decides only where
+    his own row lives, never what his press means for other people."""
+    programmer = await make_worker("programmer", can_mark_self=False)
+    assert not own_shift.own_mark_never_waits(programmer)
+    assert own_shift.book_hands_in_decided_only(programmer)
+    shift, prefill_ids, tapped = await _prefilled_book(
+        db, make_worker, make_shift, programmer, own_mark=False
+    )
+
+    summary = await close_shift_and_notify(shift.id, db, BackgroundTasks())
+
+    await db.refresh(shift)
+    assert shift.status == "closed"
+    rows = await _others_in(db, shift, programmer)
+    assert sorted(rows) == sorted(tapped)
+    assert summary == {"handed_in": 2, "left_out": PREFILLS}
+    assert f"знято {PREFILLS} типових рядків" in await _prune_line(db, shift)
+    await _no_row_moved(db, programmer)
+    days = await load_worked_days(db, today_kyiv(), today_kyiv(), worker_ids=prefill_ids)
+    assert days == []
+
+
+async def test_c1_a_custom_rank5_bundle_hands_in_only_the_tapped_rows(db, make_worker, make_shift):
+    holder = await _rank5_bundle(db, make_worker, "post_9301", can_mark_self=False)
+    shift, prefill_ids, tapped = await _prefilled_book(
+        db, make_worker, make_shift, holder, own_mark=False
+    )
+
+    result = await process_offline_sync(
+        _payload(holder, _whole_book(prefill_ids, tapped)), db, BackgroundTasks(), holder
+    )
+
+    await db.refresh(shift)
+    assert shift.status == "closed"
+    assert sorted(await _others_in(db, shift, holder)) == sorted(tapped)
+    assert result["handed_in"] == 2 and result["left_out"] == PREFILLS
+    await _no_row_moved(db, holder)
+
+
+def _normalised(rows: dict[int, Attendance], crew: list[int], holder_id: int) -> list[tuple]:
+    """A book's closed rows with the people replaced by their place in the book."""
+    return sorted(
+        (
+            crew.index(wid),
+            row.is_present,
+            row.hours,
+            row.minutes,
+            row.absence_reason,
+            row.comment,
+            row.edited_by_id == holder_id,
+            row.is_auto_self,
+            row.locked_at is not None,
+        )
+        for wid, row in rows.items()
+    )
+
+
+@pytest.mark.parametrize("road", ["button", "sync"])
+async def test_c_a_foremans_closed_rows_are_what_they_were_before_d9(
+    db, make_worker, make_shift, road
+):
+    """Payroll: a foreman's hand-in is what it was before D9. The closed rows
+    are pinned to the base behaviour (cffdf3b2^): every one of the 108
+    prefills goes in present at 9 hours — untouched by the button, written
+    under the foreman's name by the sync, which upserts every line — and the
+    two tapped rows go in as he tapped them. His own row and the answer carry
+    nothing new."""
+    foreman = await make_worker("sub_admin", can_mark_self=True, specialization="foreman")
+    assert not own_shift.book_hands_in_decided_only(foreman)
+    shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, foreman)
+    if road == "button":
+        answer = await close_shift_and_notify(shift.id, db, BackgroundTasks())
+    else:
+        answer = await process_offline_sync(
+            _payload(foreman, _whole_book(prefill_ids, tapped)), db, BackgroundTasks(), foreman
+        )
+    await db.refresh(shift)
+    assert shift.status == "closed"
+
+    crew = [*tapped, *prefill_ids]
+    rows = _normalised(await _others_in(db, shift, foreman), crew, foreman.id)
+    assert len(rows) == PREFILLS + 2
+    # (place, present, hours, minutes, reason, comment, by him, auto-self, locked)
+    by_foreman = road == "sync"
+    assert rows == [
+        (0, True, 9, 0, None, None, True, False, False),
+        (1, False, 0, 0, "Лікарняний", None, True, False, False),
+        *[(i, True, 9, 0, None, None, by_foreman, False, False) for i in range(2, PREFILLS + 2)],
+    ]
+    own = sorted(
+        (s.id == shift.id, s.is_management, r.hours, r.is_auto_self, r.locked_at is not None)
+        for r, s in await _rows_of(db, foreman.id)
+    )
+    assert own == [(True, False, 9, False, False)]
+    if road == "button":
+        assert answer is None
+    else:
+        assert answer == {"status": "success", "message": "Звіт та склад успішно синхронізовано"}
+
+
+async def test_c2_the_book_state_says_decided_only_for_a_supervisor_and_nothing_for_a_foreman(
+    db, make_worker, make_shift
+):
+    lead = await make_worker("shift_lead", can_mark_self=True)
+    shift, prefill_ids, _tapped = await _prefilled_book(db, make_worker, make_shift, lead)
+
+    state = await _shift_state(db, shift)
+    assert state["decided_only"] is True
+    assert state["undecided_count"] == PREFILLS
+    assert set(state) == FOREMAN_STATE_KEYS | {"decided_only", "undecided_count"}
+
+    # One more person tapped: one fewer left out.
+    await upsert_attendance(
+        db, shift.id, prefill_ids[0], _mark(9, 0), edited_by_id=lead.id, actor=lead
+    )
+    assert (await _shift_state(db, shift))["undecided_count"] == PREFILLS - 1
+
+    # Handed in: nothing is left to leave out.
+    await close_shift_and_notify(shift.id, db, BackgroundTasks())
+    await db.refresh(shift)
+    assert (await _shift_state(db, shift))["undecided_count"] == 0
+
+    foreman = await make_worker("sub_admin", can_mark_self=True, specialization="foreman")
+    book, _p, _t = await _prefilled_book(db, make_worker, make_shift, foreman)
+    assert set(await _shift_state(db, book)) == FOREMAN_STATE_KEYS
+
+
+async def test_c2_a_rank5_holder_with_self_marking_off_still_reads_decided_only(
+    db, make_worker, make_shift
+):
+    programmer = await make_worker("programmer", can_mark_self=False)
+    shift, _p, _t = await _prefilled_book(db, make_worker, make_shift, programmer, own_mark=False)
+    state = await _shift_state(db, shift)
+    assert state["decided_only"] is True and state["undecided_count"] == PREFILLS
+
+
+async def test_c2_the_answers_name_what_went_in_and_what_did_not(
+    db, client, make_worker, make_shift, auth_cookie
+):
+    """`/sync-shift` and `/close` answer `handed_in` / `left_out` for a book under
+    D9; a foreman's answer is the bare status it always was."""
+    director = await make_worker("super_admin", can_mark_self=True)
+    _shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, director)
+    body = {
+        "shift_date": today_kyiv().isoformat(),
+        "foreman_code": "ignored",
+        "attendances": [item.model_dump(mode="json") for item in _whole_book(prefill_ids, tapped)],
+        "work_logs": [],
+    }
+
+    synced = await client.post(
+        "/api/v1/foreman/sync-shift", headers=auth_cookie(director), json=body
+    )
+    assert synced.status_code == 200, synced.text
+    assert synced.json() == {"status": "success", "handed_in": 2, "left_out": PREFILLS}
+
+    lead = await make_worker("shift_lead", can_mark_self=True)
+    book, _p, _t = await _prefilled_book(db, make_worker, make_shift, lead)
+    closed = await client.post(f"/api/v1/foreman/shift/{book.id}/close", headers=auth_cookie(lead))
+    assert closed.status_code == 200, closed.text
+    assert closed.json() == {"status": "success", "handed_in": 2, "left_out": PREFILLS}
+
+    foreman = await make_worker("sub_admin", can_mark_self=True, specialization="foreman")
+    _fbook, f_prefills, f_tapped = await _prefilled_book(db, make_worker, make_shift, foreman)
+    body["attendances"] = [
+        item.model_dump(mode="json") for item in _whole_book(f_prefills, f_tapped)
+    ]
+    plain = await client.post("/api/v1/foreman/sync-shift", headers=auth_cookie(foreman), json=body)
+    assert plain.status_code == 200, plain.text
+    assert plain.json() == {"status": "success"}

@@ -124,6 +124,34 @@ describe('submitting a shift for its foreman', () => {
         await waitFor(() => expect(directorApi.closeShift).toHaveBeenCalledWith(491));
     });
 
+    it("names what a supervisor's book handed in and what it left out", async () => {
+        vi.mocked(directorApi.closeShift).mockResolvedValue({
+            status: 'success',
+            handed_in: 2,
+            left_out: 108,
+        });
+        const user = userEvent.setup();
+        renderPanel([DRAFT]);
+
+        await clickSubmit(user);
+        await user.click(await screen.findByRole('button', { name: 'Здати' }));
+
+        expect(
+            await screen.findByText(/відміток — 2\. Типових рядків, які не пішли у звіт, — 108\./),
+        ).toBeInTheDocument();
+    });
+
+    it("keeps a foreman's line bare when the answer carries no numbers", async () => {
+        const user = userEvent.setup();
+        renderPanel([DRAFT]);
+
+        await clickSubmit(user);
+        await user.click(await screen.findByRole('button', { name: 'Здати' }));
+
+        expect(await screen.findByText(/^Зміну здано за /)).toBeInTheDocument();
+        expect(screen.queryByText(/Типових рядків/)).not.toBeInTheDocument();
+    });
+
     it('says whose day is about to go into the timesheet before it does', async () => {
         const user = userEvent.setup();
         renderPanel([DRAFT]);

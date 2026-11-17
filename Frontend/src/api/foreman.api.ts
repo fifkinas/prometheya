@@ -233,6 +233,11 @@ export const CurrentShiftSchema = z.object({
     // drafts already sitting in IndexedDB, carry no such list.
     others_marks: z.array(OtherForemanMarkSchema).optional(),
     work_logs: z.array(ServerWorkLogSchema),
+    // «ДФ-3» C2: only a supervisor's book carries these — it hands in only the
+    // people somebody marked, and `undecided_count` is how many untouched
+    // prefills the hand-in would leave out. A foreman's book has neither.
+    decided_only: z.boolean().optional(),
+    undecided_count: z.number().int().optional(),
 });
 
 /** One row of `assignable_posts` — a post code under its Ukrainian name. */
@@ -677,8 +682,14 @@ export const foremanApi = {
         ),
 
     // ADDED: shift sync/close (IDOR fixed)
+    // `handed_in` / `left_out` come back for a supervisor's book only («ДФ-3»
+    // C2): how many marks went into the report, and how many untouched
+    // default rows did not.
     syncShift: (payload: SyncShiftPayload) =>
-        api.post<{ status: string; detail?: string }>('/api/v1/foreman/sync-shift', payload),
+        api.post<{ status: string; detail?: string; handed_in?: number; left_out?: number }>(
+            '/api/v1/foreman/sync-shift',
+            payload,
+        ),
 
     /**
      * Takes a person off the roster — into the archive, the only way left

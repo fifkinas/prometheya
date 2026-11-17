@@ -15,23 +15,34 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { act } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
 import { foremanKeys } from '@/api/queryKeys';
 import * as idb from 'idb-keyval';
-import { useForemanDashboard } from './useForemanDashboard';
+import { UNDECIDED_REFRESH_MS, useForemanDashboard } from './useForemanDashboard';
 
 const syncShift = vi.fn();
+// A mark the server took: the hook's own `onSettled` is what is under test.
+const updateAttendance = vi.fn((_payload: unknown, options?: { onSettled?: () => void }) =>
+    options?.onSettled?.(),
+);
+// Whether the server's book says it hands in only decided rows, and its count.
+let decidedOnly = false;
+let undecidedCount = 108;
+// What the server's book says right now; a press that the server took turns
+// it to «closed» on the next read.
+let shiftStatus: 'draft' | 'closed' = 'draft';
 
 function currentShift() {
     return {
         shift_id: 42,
-        shift_status: 'draft',
+        shift_status: shiftStatus,
         attendances: [
             { worker_id: 5, is_present: true, hours: 9, minutes: 0, absence_reason: null },
         ],
         others_comments: [],
+        ...(decidedOnly ? { decided_only: true, undecided_count: undecidedCount } : {}),
     };
 }
 
@@ -42,7 +53,7 @@ vi.mock('@/features/foreman/api/foremanQueries', () => ({
 }));
 
 vi.mock('@/features/foreman/api/foremanMutations', () => ({
-    useUpdateAttendanceMutation: () => ({ mutate: vi.fn() }),
+    useUpdateAttendanceMutation: () => ({ mutate: updateAttendance }),
     useClearAttendanceMutation: () => ({ mutate: vi.fn() }),
     useMarkEverybodyPresentMutation: () => ({ mutate: vi.fn() }),
     useSyncShiftMutation: () => ({ mutateAsync: syncShift }),
@@ -77,6 +88,9 @@ const cachedStatus = (queryClient: QueryClient) =>
 beforeEach(() => {
     vi.clearAllMocks();
     idbStore.clear();
+    shiftStatus = 'draft';
+    decidedOnly = false;
+    undecidedCount = 108;
     syncShift.mockResolvedValue({ status: 'success' });
 });
 
@@ -162,5 +176,110 @@ describe('a report the server took', () => {
             type: 'success',
         });
         expect(queued()).toBeUndefined();
+    });
+});
+
+// «ДФ-3» C2 (P-154): a supervisor's book is told what went in and what did not.
+describe('a book that hands in only decided rows', () => {
+    const SENTENCE = 'Зміну здано: відміток — 2. Типових рядків, які не пішли у звіт, — 108.';
+
+    it('says the server’s two numbers, and keeps them while the shift is handed in', async () => {
+        syncShift.mockResolvedValue({ status: 'success', handed_in: 2, left_out: 108 });
+        const { result, rerender } = renderDashboardHook();
+
+        await act(() => result.current.actions.executeCloseShift());
+
+        expect(result.current.state.statusMsg).toEqual({ text: SENTENCE, type: 'success' });
+        shiftStatus = 'closed';
+        rerender();
+        expect(result.current.state.handInSummary).toBe(SENTENCE);
+        // Recalled into a draft: the answer belonged to the press, not the day.
+        shiftStatus = 'draft';
+        rerender();
+        expect(result.current.state.handInSummary).toBeNull();
+    });
+
+    it('says the usual sentence and keeps nothing for a foreman’s book', async () => {
+        const { result, rerender } = renderDashboardHook();
+
+        await act(() => result.current.actions.executeCloseShift());
+
+        expect(result.current.state.statusMsg.text).toBe('Успішно збережено!');
+        shiftStatus = 'closed';
+        rerender();
+        expect(result.current.state.handInSummary).toBeNull();
+    });
+
+    it('keeps nothing when the press only reached the device', async () => {
+        syncShift.mockRejectedValue(new TypeError('Failed to fetch'));
+        const { result, rerender } = renderDashboardHook();
+
+        await act(() => result.current.actions.executeCloseShift());
+
+        shiftStatus = 'closed';
+        rerender();
+        expect(result.current.state.handInSummary).toBeNull();
+    });
+
+    it('drops the last answer once the book is recalled, so an offline press shows no numbers', async () => {
+        syncShift.mockResolvedValue({ status: 'success', handed_in: 2, left_out: 108 });
+        const { result, rerender } = renderDashboardHook();
+        await act(() => result.current.actions.executeCloseShift());
+        shiftStatus = 'closed';
+        rerender();
+        expect(result.current.state.handInSummary).toBe(SENTENCE);
+
+        shiftStatus = 'draft';
+        rerender();
+        syncShift.mockRejectedValue(new TypeError('Failed to fetch'));
+        await act(() => result.current.actions.executeCloseShift());
+        shiftStatus = 'closed';
+        rerender();
+
+        expect(result.current.state.handInSummary).toBeNull();
+    });
+});
+
+describe('the count of untouched people follows the marks', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('asks the server again once the taps on a supervisor’s book go quiet', () => {
+        decidedOnly = true;
+        const { result, rerender, queryClient } = renderDashboardHook();
+        expect(result.current.state.undecidedCount).toBe(108);
+        const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+        vi.useFakeTimers();
+
+        act(() => result.current.actions.toggleAttendance(5));
+        act(() => result.current.actions.toggleAttendance(5));
+        act(() => {
+            vi.advanceTimersByTime(UNDECIDED_REFRESH_MS - 1);
+        });
+        expect(invalidate).not.toHaveBeenCalled();
+        act(() => {
+            vi.advanceTimersByTime(1);
+        });
+
+        // One refetch for the run of taps, and the new count is what is read.
+        expect(invalidate).toHaveBeenCalledTimes(1);
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: foremanKeys.currentShift() });
+        undecidedCount = 107;
+        rerender();
+        expect(result.current.state.undecidedCount).toBe(107);
+    });
+
+    it('leaves a foreman’s marks on their old path', () => {
+        const { result, queryClient } = renderDashboardHook();
+        const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+        vi.useFakeTimers();
+
+        act(() => result.current.actions.toggleAttendance(5));
+        act(() => {
+            vi.advanceTimersByTime(UNDECIDED_REFRESH_MS * 3);
+        });
+
+        expect(updateAttendance).toHaveBeenCalledTimes(1);
+        expect(updateAttendance.mock.calls[0]?.[1]).not.toHaveProperty('onSettled');
+        expect(invalidate).not.toHaveBeenCalled();
     });
 });

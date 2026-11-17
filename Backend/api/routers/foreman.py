@@ -809,9 +809,13 @@ async def close_shift(
         and Permission.OVERRIDE_ATTENDANCE not in permissions_for(current_user)
     ):
         raise HTTPException(status_code=403, detail="Немає права здавати зміну за іншого бригадира")
-    await foreman_service.close_shift_and_notify(shift_id, db, background_tasks, actor=current_user)
+    summary = await foreman_service.close_shift_and_notify(
+        shift_id, db, background_tasks, actor=current_user
+    )
     await manager.notify_dashboard("shift_closed")
-    return {"status": "success"}
+    # «ДФ-3» C2: `handed_in` / `left_out` for a book under D9 only; every
+    # other answer is the bare status it always was.
+    return {"status": "success", **(summary or {})}
 
 
 @router.post("/shift/{shift_id}/reopen")
@@ -902,11 +906,17 @@ async def sync_offline_shift(
     # Identity comes from the signed cookie, NOT from the request body.
     # foreman_code used to arrive in the payload, so anyone unauthenticated could
     # rewrite the timesheet, erase a shift's output and zero out the warehouse.
-    await foreman_service.process_offline_sync(payload, db, background_tasks, current_user)
+    result = await foreman_service.process_offline_sync(payload, db, background_tasks, current_user)
     await manager.notify_dashboard("shift_synced")
     # «Ж-4a»: the book's write-off moved a shelf — an open «Склад» refetches.
     await warehouse_ledger.announce(db)
-    return {"status": "success"}
+    # «ДФ-3» C2: a book under D9 answers what went in and what did not, so the
+    # tablet's success line can say it; every other answer stays bare.
+    answer: dict[str, object] = {"status": "success"}
+    for key in ("handed_in", "left_out"):
+        if key in result:
+            answer[key] = result[key]
+    return answer
 
 
 @router.get("/batteries/active")
