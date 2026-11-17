@@ -58,6 +58,13 @@ export const LINGER_MS = 1200;
 export const handInSentence = (handedIn: number, leftOut: number): string =>
     `Зміну здано: відміток — ${handedIn}. Типових рядків, які не пішли у звіт, — ${leftOut}.`;
 
+/**
+ * How long a supervisor's book waits after the last settled mark before it
+ * asks the server again for `undecided_count` («ДФ-3» C2). A run of taps is
+ * one refetch, not one per tap.
+ */
+export const UNDECIDED_REFRESH_MS = 600;
+
 export function useForemanDashboard({
     foremanCode,
     enabled = true,
@@ -155,6 +162,17 @@ export function useForemanDashboard({
         handedIn: number;
         leftOut: number;
     } | null>(null);
+    // A book that went back to a draft was recalled: the last press's numbers
+    // are gone. Cleared during render on the move into «draft» (React's «adjust
+    // state on a prop change») — not on every draft render, because right
+    // after a press the cached book still says draft until its refetch lands.
+    // The press itself clears it first, so a later press — offline above all —
+    // never shows an older press's numbers.
+    const [seenStatus, setSeenStatus] = useState(shiftStatus);
+    if (seenStatus !== shiftStatus) {
+        setSeenStatus(shiftStatus);
+        if (shiftStatus === 'draft') setHandIn(null);
+    }
     const handInSummary =
         handIn?.shiftId === currentShiftId && shiftStatus !== 'draft'
             ? handInSentence(handIn.handedIn, handIn.leftOut)
@@ -401,10 +419,36 @@ export function useForemanDashboard({
         })();
     }, [allPresentMut, confirm, currentShiftId, reportMarkError, shiftStatus, showStatus]);
 
+    // «ДФ-3» C2: «Ще K ви не чіпали» is the server's count and arrives only
+    // with the shift's GET, which a settled mark does not refetch. For a
+    // supervisor's book alone, ask again once the taps go quiet; a foreman's
+    // marks keep their exact path.
+    const undecidedRefresh = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(
+        () => () => {
+            if (undecidedRefresh.current) clearTimeout(undecidedRefresh.current);
+        },
+        [],
+    );
+    const refreshUndecidedCount = useCallback(() => {
+        if (undecidedRefresh.current) clearTimeout(undecidedRefresh.current);
+        undecidedRefresh.current = setTimeout(() => {
+            undecidedRefresh.current = null;
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+        }, UNDECIDED_REFRESH_MS);
+    }, [queryClient]);
+    const markOptions = useMemo(
+        () =>
+            decidedOnly
+                ? { onError: reportMarkError, onSettled: refreshUndecidedCount }
+                : { onError: reportMarkError },
+        [decidedOnly, refreshUndecidedCount, reportMarkError],
+    );
+
     const sendMark = useCallback(
         (payload: ReturnType<typeof toMarkPayload> & { comment?: string }) => {
             if (shiftStatus !== 'closed' && shiftStatus !== 'exported') {
-                updateAttMut.mutate(payload, { onError: reportMarkError });
+                updateAttMut.mutate(payload, markOptions);
                 return;
             }
             // Restores the server's truth over the optimistic edit: nothing else
@@ -427,7 +471,7 @@ export function useForemanDashboard({
                 }
                 try {
                     await reopenShiftMut.mutateAsync(payload.shiftId);
-                    updateAttMut.mutate(payload, { onError: reportMarkError });
+                    updateAttMut.mutate(payload, markOptions);
                     showStatus('Звіт відкликано — не забудьте здати його знову', 'warning');
                 } catch (e) {
                     showStatus(
@@ -438,15 +482,7 @@ export function useForemanDashboard({
                 }
             })();
         },
-        [
-            confirm,
-            queryClient,
-            reopenShiftMut,
-            reportMarkError,
-            shiftStatus,
-            showStatus,
-            updateAttMut,
-        ],
+        [confirm, markOptions, queryClient, reopenShiftMut, shiftStatus, showStatus, updateAttMut],
     );
 
     /**
@@ -758,6 +794,8 @@ export function useForemanDashboard({
 
     const executeCloseShift = useCallback(async () => {
         if (!foremanCode) return;
+        // Whatever an earlier press said belongs to that press (invariant 29).
+        setHandIn(null);
         setModalConfig({ show: false, type: null });
         showStatus('Збереження…', 'warning');
 

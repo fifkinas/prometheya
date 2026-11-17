@@ -789,14 +789,44 @@ async def test_d9_a_replay_after_the_hand_in_adds_no_row_and_no_second_journal_l
         shift.status = "exported"
         await db.flush()
 
-    await process_offline_sync(_payload(programmer, book), db, BackgroundTasks(), programmer)
+    replay = await process_offline_sync(
+        _payload(programmer, book), db, BackgroundTasks(), programmer
+    )
 
+    # The replay's answer names the shift as it was handed in, not a new count.
+    assert replay["handed_in"] == 2 and replay["left_out"] == PREFILLS
     rows = await _others_in(db, shift, programmer)
     assert {wid: row.id for wid, row in rows.items()} == before, "same rows, none re-inserted"
     assert sorted(rows) == sorted(tapped)
     assert await _prune_lines(db, shift) == 1
     days = await load_worked_days(db, today_kyiv(), today_kyiv(), worker_ids=prefill_ids)
     assert days == []
+
+
+async def test_d9_a_replay_of_only_untouched_lines_answers_the_same_counts(
+    db, make_worker, make_shift
+):
+    """The early return: a replayed payload whose every line is an untouched
+    default (no tapped line at all) still answers what the hand-in did, and
+    changes nothing."""
+    programmer = await make_worker("programmer", can_mark_self=True)
+    shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, programmer)
+    await process_offline_sync(
+        _payload(programmer, _whole_book(prefill_ids, tapped)), db, BackgroundTasks(), programmer
+    )
+    before = {wid: row.id for wid, row in (await _others_in(db, shift, programmer)).items()}
+
+    replay = await process_offline_sync(
+        _payload(programmer, [_item(wid, 9) for wid in prefill_ids]),
+        db,
+        BackgroundTasks(),
+        programmer,
+    )
+
+    assert replay["handed_in"] == 2 and replay["left_out"] == PREFILLS
+    rows = await _others_in(db, shift, programmer)
+    assert {wid: row.id for wid, row in rows.items()} == before
+    assert await _prune_lines(db, shift) == 1
 
 
 async def test_d9_a_tap_whose_put_failed_is_a_decision_in_a_draft(db, make_worker, make_shift):
@@ -988,44 +1018,45 @@ def _normalised(rows: dict[int, Attendance], crew: list[int], holder_id: int) ->
 
 @pytest.mark.parametrize("road", ["button", "sync"])
 async def test_c_a_foremans_closed_rows_are_what_they_were_before_d9(
-    db, make_worker, make_shift, monkeypatch, road
+    db, make_worker, make_shift, road
 ):
-    """Payroll: a foreman's hand-in is byte-for-byte today's. Two foremen hand
-    in books of one shape — one through the code as it stands, one with the
-    D9 gate forced shut, which is the code before D9 existed — and the closed
-    rows, the holder's own and the answer agree."""
-    from services import foreman_service
-
-    async def hand_in(foreman) -> tuple[list[tuple], list[tuple], dict | None]:
-        shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, foreman)
-        if road == "button":
-            answer = await close_shift_and_notify(shift.id, db, BackgroundTasks())
-        else:
-            answer = await process_offline_sync(
-                _payload(foreman, _whole_book(prefill_ids, tapped)), db, BackgroundTasks(), foreman
-            )
-        await db.refresh(shift)
-        assert shift.status == "closed"
-        crew = [*tapped, *prefill_ids]
-        others = _normalised(await _others_in(db, shift, foreman), crew, foreman.id)
-        own = sorted(
-            (s.id == shift.id, s.is_management, r.hours, r.is_auto_self, r.locked_at is not None)
-            for r, s in await _rows_of(db, foreman.id)
+    """Payroll: a foreman's hand-in is what it was before D9. The closed rows
+    are pinned to the base behaviour (cffdf3b2^): every one of the 108
+    prefills goes in present at 9 hours — untouched by the button, written
+    under the foreman's name by the sync, which upserts every line — and the
+    two tapped rows go in as he tapped them. His own row and the answer carry
+    nothing new."""
+    foreman = await make_worker("sub_admin", can_mark_self=True, specialization="foreman")
+    assert not own_shift.book_hands_in_decided_only(foreman)
+    shift, prefill_ids, tapped = await _prefilled_book(db, make_worker, make_shift, foreman)
+    if road == "button":
+        answer = await close_shift_and_notify(shift.id, db, BackgroundTasks())
+    else:
+        answer = await process_offline_sync(
+            _payload(foreman, _whole_book(prefill_ids, tapped)), db, BackgroundTasks(), foreman
         )
-        return others, own, answer
+    await db.refresh(shift)
+    assert shift.status == "closed"
 
-    today = await make_worker("sub_admin", can_mark_self=True, specialization="foreman")
-    now_rows, now_own, now_answer = await hand_in(today)
-
-    monkeypatch.setattr(foreman_service, "book_hands_in_decided_only", lambda person: False)
-    before = await make_worker("sub_admin", can_mark_self=True, specialization="foreman")
-    then_rows, then_own, then_answer = await hand_in(before)
-
-    assert len(now_rows) == PREFILLS + 2
-    assert now_rows == then_rows
-    assert now_own == then_own
-    assert now_answer == then_answer
-    assert now_answer is None or "handed_in" not in now_answer
+    crew = [*tapped, *prefill_ids]
+    rows = _normalised(await _others_in(db, shift, foreman), crew, foreman.id)
+    assert len(rows) == PREFILLS + 2
+    # (place, present, hours, minutes, reason, comment, by him, auto-self, locked)
+    by_foreman = road == "sync"
+    assert rows == [
+        (0, True, 9, 0, None, None, True, False, False),
+        (1, False, 0, 0, "Лікарняний", None, True, False, False),
+        *[(i, True, 9, 0, None, None, by_foreman, False, False) for i in range(2, PREFILLS + 2)],
+    ]
+    own = sorted(
+        (s.id == shift.id, s.is_management, r.hours, r.is_auto_self, r.locked_at is not None)
+        for r, s in await _rows_of(db, foreman.id)
+    )
+    assert own == [(True, False, 9, False, False)]
+    if road == "button":
+        assert answer is None
+    else:
+        assert answer == {"status": "success", "message": "Звіт та склад успішно синхронізовано"}
 
 
 async def test_c2_the_book_state_says_decided_only_for_a_supervisor_and_nothing_for_a_foreman(
