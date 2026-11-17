@@ -703,6 +703,28 @@ CONSTRAINT_MESSAGES = {
     # «СК-4»: the pilot's two numbers kept in the tablet's row.
     "ck_station_tablets_battery_min": "Найменший заряд за день — від 0 до 100 відсотків",
     "ck_station_tablets_beats_missed": "Пропущених сигналів планшета не може бути менше нуля",
+    # «Т-13a»: when the tablets' screens are on, one row for all of them.
+    "ck_tablet_screen_settings_singleton": "Розклад екранів планшетів зберігається одним записом",
+    "ck_tablet_screen_settings_hours": (
+        "Екрани вмикаються раніше, ніж вимикаються, в межах одного дня — нічної зміни немає"
+    ),
+    "ck_tablet_screen_settings_override": "Вручну екрани можна лише ввімкнути або вимкнути",
+    "ck_tablet_screen_settings_until": "Час «до» буває лише в ручного ввімкнення чи вимкнення",
+    "ck_tablet_screen_settings_weekdays": "Робочі дні екранів — лише дні від понеділка до неділі",
+    "fk_tablet_screen_settings_updated_by": (
+        "Людини, яка змінила розклад екранів, уже немає — оновіть сторінку «Пристрої»"
+    ),
+    # «Т-14», P-154 D5: the shell's service PIN, its record only.
+    "ck_tablet_shell_settings_singleton": "Сервісний PIN планшетів зберігається одним записом",
+    "ck_tablet_shell_settings_pin_whole": (
+        "Запис сервісного PIN буває лише цілим: сіль, відбиток, кількість кроків і час разом"
+    ),
+    "ck_tablet_shell_settings_pin_rounds": (
+        "Кількість кроків сервісного PIN — від 600 000 до 2 000 000"
+    ),
+    "fk_tablet_shell_settings_pin_set_by": (
+        "Людини, яка встановила сервісний PIN, уже немає — оновіть сторінку «Пристрої»"
+    ),
     "uq_print_agents_key_hash": "Такий ключ агента вже зареєстровано",
     "ck_print_agents_key_hash_len": "Ключ агента зберігається як хеш із 64 символів",
     "ck_print_agents_enrolled_pair": (

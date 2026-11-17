@@ -29,6 +29,8 @@ from services import (
     station_commands,
     station_tablets,
     station_touches,
+    tablet_screen,
+    tablet_shell,
     worker_devices,
 )
 from services.admin_authority import assert_can_manage
@@ -74,9 +76,14 @@ def _command_subject(request: Request) -> str:
 
 
 class TabletCommandDraft(BaseModel):
-    """«Перезапустити сторінку» or «Перезавантажити планшет» («Т-2b»); a move has its own route."""
+    """«Перезапустити сторінку» or «Перезавантажити планшет» («Т-2b»); a move has its own route.
 
-    kind: Literal["reload_page", "reboot_tablet"]
+    «Т-14», P-154 D2.2: «Відкрити планшет на 10 хвилин» and «Зняти кіоск» come
+    the same way, and like a move they name the kiosk identity the row showed.
+    """
+
+    kind: Literal["reload_page", "reboot_tablet", "open_tablet", "retire_kiosk"]
+    kiosk_id: str | None = Field(default=None, max_length=64)
 
 
 def _tablet_command_subject(request: Request) -> str:
@@ -186,6 +193,98 @@ async def list_touches(
     return {"status": "success", "data": await device_admin.touch_days(db, days)}
 
 
+class ScreenPlanDraft(BaseModel):
+    """«Екрани планшетів» («Т-13a»): the switch, the two times, the days.
+
+    Loose on purpose: the service refuses in Ukrainian, a pydantic range error
+    would reach the block as an English list.
+    """
+
+    by_schedule: bool
+    on_at: str = Field(max_length=8)
+    off_at: str = Field(max_length=8)
+    weekdays: int
+
+
+class ScreenPress(BaseModel):
+    """«Увімкнути всі екрани» or «Вимкнути всі екрани»."""
+
+    action: str = Field(max_length=8)
+
+
+# Declared before `/devices/tablets/{tablet_id}`: a PUT to «screens» must not be
+# read as a tablet id.
+@router.get("/devices/tablets/screens", dependencies=[_devices_read])
+async def get_tablet_screens(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """The block «Екрани планшетів»: the plan, the state in words, who can be reached."""
+    return {"status": "success", "data": await tablet_screen.read(db)}
+
+
+@router.put("/devices/tablets/screens", dependencies=[_devices_write])
+async def put_tablet_screens(
+    data: ScreenPlanDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Зберегти розклад»: one journal line, and every seated tablet takes it in seconds."""
+    return {
+        "status": "success",
+        "data": await tablet_screen.write(
+            db,
+            by_schedule_on=data.by_schedule,
+            on_at=data.on_at,
+            off_at=data.off_at,
+            weekdays=data.weekdays,
+            actor=current_user,
+        ),
+    }
+
+
+@router.post("/devices/tablets/screens/override", dependencies=[_devices_write])
+async def press_tablet_screens(
+    data: ScreenPress,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Увімкнути всі екрани» / «Вимкнути всі екрани», with a result line that names the reach."""
+    return {
+        "status": "success",
+        "data": await tablet_screen.press(db, data.action, current_user),
+    }
+
+
+class PinDraft(BaseModel):
+    """«Новий PIN (щонайменше 12 цифр)» and «Ще раз»; the rules are `tablet_shell.refuse_pin`'s."""
+
+    pin: str = Field(max_length=64)
+    again: str = Field(max_length=64)
+
+
+@router.get("/devices/tablets/pin", dependencies=[_devices_read])
+async def get_tablet_pin(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict:
+    """«Сервісний PIN планшетів» (P-154 D5): when it was set and by whom -- never the record."""
+    return {"status": "success", "data": await tablet_shell.pin_state(db)}
+
+
+@router.put("/devices/tablets/pin", dependencies=[_devices_write])
+async def put_tablet_pin(
+    data: PinDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict:
+    """«Зберегти PIN»: kept as its PBKDF2 record, journaled; the shells take it on their next ask."""
+    return {
+        "status": "success",
+        "data": await tablet_shell.set_pin(db, data.pin, data.again, current_user),
+    }
+
+
 @router.put("/devices/tablets/{tablet_id}", dependencies=[_devices_write])
 async def rename_tablet(
     tablet_id: int,
@@ -227,11 +326,18 @@ async def command_tablet(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
 ) -> dict:
-    """Reload the station page or reboot the tablet; the page takes it on its next beat."""
-    return {
-        "status": "success",
-        "data": await station_tablets.send(db, tablet_id, data.kind, current_user),
-    }
+    """Reload the station page or reboot the tablet; the page takes it on its next beat.
+
+    The two shell acts are refused unless the tablet runs our shell, is on the
+    line, and still shows the kiosk identity the row did; the shell fetches them.
+    """
+    if data.kind in station_tablets.SHELL_KINDS:
+        result = await device_admin.shell_act(
+            db, tablet_id, data.kind, current_user, _said_kiosk(data)
+        )
+    else:
+        result = await station_tablets.send(db, tablet_id, data.kind, current_user)
+    return {"status": "success", "data": result}
 
 
 @router.delete("/devices/tablets/{tablet_id}", dependencies=[_devices_write])
@@ -309,7 +415,9 @@ class BindDraft(BaseModel):
     code: str | None = Field(default=None, max_length=16)
 
 
-def _said_kiosk(data: MoveDraft | BindDraft | None) -> str | device_admin.Unsaid | None:
+def _said_kiosk(
+    data: MoveDraft | BindDraft | TabletCommandDraft | None,
+) -> str | device_admin.Unsaid | None:
     """The identity the press named: an explicit null counts, a missing field does not."""
     if data is None or "kiosk_id" not in data.model_fields_set:
         return device_admin.UNSAID

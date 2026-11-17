@@ -52,7 +52,13 @@ from database.models import (
     Workplace,
     WorkplaceBinding,
 )
-from services import station_commands, station_pages, station_tablets, station_touches
+from services import (
+    station_commands,
+    station_pages,
+    station_tablets,
+    station_touches,
+    tablet_screen,
+)
 from services.device_inventory import device_label
 from services.print_agent_service import (
     ENROLL_TTL_SECONDS,
@@ -787,6 +793,37 @@ async def move_tablet(
         db, shown.code if shown is not None else None, to_code, _TABLET_WORDS
     )
     return await station_tablets.send_move(db, tablet, source, target, actor)
+
+
+async def shell_act(
+    db: AsyncSession,
+    tablet_id: int,
+    kind: str,
+    actor: Worker,
+    kiosk_id: str | Unsaid | None = UNSAID,
+) -> dict:
+    """«Відкрити планшет на 10 хвилин» / «Зняти кіоск» on the tablet's row (P-154 D2.2).
+
+    Refused for a carrier that is not our shell (no page can open a tablet),
+    for a tablet not on the line or with a command on its way, and for a kiosk
+    identity other than the one the row showed («СК-29», as a move is): the
+    order is addressed to that identity, and only the shell's own request
+    under it takes the order.
+    """
+    tablet = await station_tablets.load_tablet(db, tablet_id)
+    if tablet_screen.carrier_of(tablet.app) != tablet_screen.CARRIER_SHELL:
+        raise ConflictError(
+            station_tablets.SHELL_ONLY.format(
+                name=station_tablets.tablet_name(tablet), what=station_tablets.what_of(kind)
+            )
+        )
+    station_tablets.refuse_unless_ready(tablet)
+    known, kid = station_tablets.known_kiosk(tablet.id)
+    if isinstance(kiosk_id, Unsaid) or not known:
+        raise ValidationError(PAGE_STALE)
+    if kiosk_id != kid:
+        raise ValidationError(TABLET_CHANGED)
+    return await station_tablets.send_shell(db, tablet, kind, actor)
 
 
 async def bind_page(

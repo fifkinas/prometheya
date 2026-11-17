@@ -505,12 +505,51 @@ the site's `{"status": "success", "data": …}`:
   the native card below. An unknown kind is acked `failed`.
 - **When it asks:** at start; on a new `shell_mark`; every five minutes while the screen is
   lit; at each screen boundary. A 404 means «no orders» — quietly, one log line when the
-  outcome changes, never a crash loop. Until the server's half (Brief 3S) exists, that is
-  every answer.
+  outcome changes, never a crash loop.
 - **The ack** goes back natively by the beat's existing route,
   `POST …/station/tablet-beat/commands/{id}/ack` with `{device_id, status, error}`; `status` is
-  `done`, `failed`, `declined` or `expired` (the server's `TabletAck` must accept the last two
-  — Brief 3S).
+  `done`, `failed`, `declined` or `expired`.
+
+**The site's half** (Brief 3S, `services/tablet_shell.py`, `station_tablets`):
+
+- **The route** `POST /api/v1/production/station/tablet-shell` sits behind `station_gate` (the
+  kiosk cookie) and its own bucket, `tablet_shell`, 30 in ten minutes per tablet. A device the
+  site has no row for answers 404. The answer is the three parts above in the `{status, data}`
+  envelope; `shell` is read from `Backend/data/kiosk_shell.json` (cached by its mtime), which
+  `check_release.py` writes beside `Frontend/public/kiosk/version.json` with the path nginx
+  serves — the backend image holds no `Frontend/`. No file, or a malformed one, means no offer.
+  nginx serves `/kiosk/` from the built `public/kiosk/` with `try_files $uri =404`, never the
+  SPA's `index.html`.
+- **The two acts** `open_tablet` and `retire_kiosk` go through the row's command route
+  (`MANAGE_DEVICES`, the `tablet_command` limit) with the kiosk identity the row showed, and
+  are refused for a carrier that is not our shell («…уміє лише вона»), for a tablet not on the
+  line or with a command on its way, and for another identity (`PAGE_STALE`, `TABLET_CHANGED`,
+  as a move is). They are addressed to that identity and live ten minutes unfetched. **The
+  page's beat never hands them and never marks them fetched** (`take` returns nothing for
+  them); only `take_shell`, under the addressed identity, does — once. `command_waiting` still
+  counts them, so the page beats and carries the new `shell_mark` to the bridge. A fetched
+  `retire_kiosk` waits eleven minutes for its answer (the card's ten and the trip), and the
+  row's card carries `deadline` for «Підтвердьте на самому планшеті до 14:10: тримайте кнопку
+  3 секунди». The answers read «Кіоск знято о 14:07» · «На планшеті відмовилися» · «Час вийшов
+  — кіоск не знято».
+- **`shell_mark`** rides the beat's answer for a tablet whose `app` says «Прометея…»: the first
+  16 hex of a sha256 over the waiting shell act's id, the PIN's `pin_set_at` and the offer's
+  `version_code`. It says nothing itself.
+- **The service PIN** («Сервісний PIN планшетів» on «Пристрої» → «Планшети столів»; `GET`/`PUT
+  /api/v1/admin/devices/tablets/pin`, `MANAGE_SYSTEM`, refused under view-as, journaled
+  «Змінив сервісний PIN планшетів»): 12–32 digits, not one digit over and over, not a run up or
+  down (`0123…`, `9876…`, wrapping through 0), typed twice. Kept as PBKDF2-HMAC-SHA256, 600 000
+  rounds, a 16-byte salt and a 32-byte hash, derived in `asyncio.to_thread`. The record leaves
+  the server only in the shell's own answer; `test_tablet_shell.py` walks every beat answer
+  for the key `pin`. The page reads only when it was set and by whom.
+- **A reboot** is offered for our shell as for Fully (P-154 D2.5); only a bare browser is
+  refused («…показує стіл у звичайному браузері…»). The shell answers `too_soon` within ten
+  minutes of the last one, and the page acks that as `failed` with the word.
+- **The screen lock** (P-154 D1.3): the page passes `info.screen_lock` and
+  `screen_lock_cleared_at` on its beat; the row carries `screen_lock: {state, cleared_at}`
+  (kept in process memory like the kiosk identity) and reads «На планшеті було встановлено
+  блокування екрана — оболонка зняла його о 14:12» or, for `stuck`, «…після перезавантаження
+  планшет не відкриється. Зніміть блокування на самому планшеті.»
 
 **The scanner** (P-150 D1). Android hides a wedge from `UsbManager`, so the shell watches the
 input layer (`InputManager.registerInputDeviceListener`): «the scanner» is an external device
@@ -577,7 +616,8 @@ own signing block in plain Python, the name and passphrase asked on the keyboard
 printed, the picture refused inside a git work tree, destroyed after the rollout).
 `check_release.py` refuses an APK signed by any key but the one in
 `kiosk-android/release-cert.sha256` — a file that does not exist until his key does — and
-writes `version.json` beside the committed APK. The committed `kiosk-android/app/debug.keystore`
+writes `version.json` beside the committed APK and the backend's offer
+`Backend/data/kiosk_shell.json`; the two are committed together. The committed `kiosk-android/app/debug.keystore`
 (PKCS#12, alias `androiddebugkey`, the stock password `android`) signs only the bench's debug
 builds and is not a secret.
 
@@ -595,6 +635,85 @@ each coming back unlocked; one update from the site (and whether
 re-plugs counted; whether the hub is a keyboard itself; the word `usb_pulse` says on the A8;
 a PIN set in door 1, then a restart from the power menu inside the window — the locked boot's
 `resetPasswordWithToken` clears it before the first unlock.
+
+### The tablets' screens («Т-13»)
+
+The owner, 16.11.2026: every tablet lights at 7 and goes dark at 19, the hours are set from
+the site, and one button lights or darkens them all (plan P-143, P-143a). Before, the hours
+were Fully's «Scheduled sleep / wake» typed on each tablet — 110 visits for one change.
+
+- **One plan, one row.** `tablet_screen_settings` (`id = 1`): `by_schedule`, `on_at` 07:00,
+  `off_at` 19:00, `weekdays` (bit 0 = Monday, Mon–Sat = 63), the manual `override`
+  (`on`/`off`) with `override_until`, who changed it. `on_at < off_at` is a CHECK — the plant
+  has no night shift; the day one appears the rule is redesigned, not bent.
+- **One rule.** `services/tablet_screen.py: target(settings, now) → (want, until)`, pure, Kyiv
+  time: the override while it lasts (no end = until the next press); the schedule off →
+  «on»; no working day chosen → «off»; else the hours, `until` the next boundary. The shell's
+  `ScreenClock.kt` is its copy and both are tested on the same table of moments (the boundary
+  minute, Saturday 19:00 → Monday 07:00, an override across midnight, both clock changes of
+  2027 — 35 and 37 hours from Saturday evening to Monday morning).
+- **The wire is a target, not a command.** Both beat answers carry `screen: {want, until,
+  by_schedule, on_at, off_at, weekdays, server_now, manual}` — nothing to acknowledge, a missed
+  minute heals at the next beat, and the shell keeps the last plan and flips by its own clock
+  with the network down. `manual` is the page's (P-143a below); the shell ignores it. The beat
+  body gains `screen_on` (what the page read, null when it cannot tell) and `dark_proven`
+  (the Fully page's own count, below): `true` stamps `station_tablets.dark_beat_at`, which
+  later lit beats do not clear; `false` clears it; a page that says nothing keeps it. One
+  dark beat proves nothing.
+- **A press reaches the floor in seconds.** Every write changes `tablet_screen.mark()`; the
+  station view carries it as `tablet_screen_mark` and every seated tablet's topic is nudged,
+  so each page refetches its view, sees a new mark and beats at once. An unbound tablet
+  follows within its minute. The mark is process memory, like the command box.
+- **«Пристрої» → «Планшети столів» → «Екрани планшетів»** (`GET`/`PUT
+  /api/v1/admin/devices/tablets/screens`, `POST …/screens/override` with `{action: on|off}`;
+  `MANAGE_DEVICES`, the `printer_admin` write bucket, refused under view-as, journaled under
+  «Пристрої»: «Змінив розклад екранів планшетів: 07:00–19:00, пн–сб» · «Вимкнув екрани всіх
+  планшетів до пн 07:00» · «Увімкнув екрани всіх планшетів до 21:10» · «Скасував ручне
+  вимкнення екранів планшетів — далі за розкладом»). «Вимкнути» holds until the next «Вмикати
+  о» (with the schedule off, until somebody lights them). «Увімкнути» outside the hours holds
+  two hours; inside them it only cancels a manual «off». The answer's `line` is the state in
+  words («Увімкнені до 19:00» · «Вимкнені до пн 07:00» · «Увімкнені вручну до 21:10, далі за
+  розкладом»), `working_now` says whether «Вимкнути» must ask first, and `reach` counts the
+  tablets at tables: `seated`, `online`, `can_darken` (ours or Fully, on the line) and
+  `can_light` (ours, a Fully that has beaten in the dark, or a bare browser, which never goes
+  dark). A press answers `result`: «Екрани гаснуть на N з M столів до вт 07:00.» or «Увімкнено
+  N з M. Решта K увімкнуться самі за годинником планшета.» — never a tablet it cannot reach;
+  K counts only the tablets on the line (`online - can_light`), a silent one lights nothing.
+- **The watch** (P-143 D8). `station_watch` calls no tablet silent while the plan says «off»
+  or said «off» five minutes ago (`tablet_screen.told_dark`), and stamps nothing then: a
+  tablet still silent five minutes after its screen lit is told. While the schedule alone
+  says «off» (`tablet_screen.schedule_dark`) — a manual «Увімкнути» before «Вмикати о» — it
+  skips every tablet the site cannot light (`can_light` false): it stays dark until its own
+  clock. `STATION_WATCH_HOURS` stays the watch's own rule. A Fully tablet whose own clock wakes it later than a moved «Вмикати о»
+  can be called silent in that gap — the recipe sets Fully's wake to the plan's «Вмикати о»
+  of the day it was installed (P-143a).
+- **The page's side («Т-13b»).** `features/stations/tabletShell.ts` is the one interface the
+  beat reads the tablet through, with three carriers, chosen afresh each beat: our shell
+  (`window.PrometheyaKiosk`; `hello` on the first read of a load, `info` after, `alive` with
+  every read, every plan and `shell_mark` handed to `setScreenPlan`), Fully (`fully.*`), and a
+  bare browser, which reads the battery and never touches the screen. `useTabletBeat` and
+  `useTabletHome` hand every answer's `screen` and `shell_mark` to the carrier, and a new
+  `tablet_screen_mark` in the station view makes the page beat at once. Under Fully, P-143a to
+  the letter: the page counts its dark beats in its own storage (`prometheya.tablet.dark_beats`,
+  three in a row while `getScreenOn()` was false prove it, and only then does the beat say
+  `dark_proven: true`); until proven it calls
+  `turnScreenOff(true)` only on a manual «off» or after «Вимикати о», so a screen Fully lit
+  early stays lit; a key or a touch keeps it lit 30 minutes (P-143 D5); it lights with
+  `turnScreenOn()` when the plan says «on». A reboot is the carrier's and is always answered
+  before it happens: Fully answers then reboots; for our shell the page refuses first what
+  the shell would refuse — not the device owner (from the last `info`), or a reboot asked
+  less than ten minutes after the last (kept in `prometheya.tablet.last_reboot`) — answers
+  `done`, and only then calls `reboot`; any other bridge code reaches the panel as a
+  Ukrainian sentence. A failed `info` reuses the last device id the shell named, and before
+  the shell has named one the beat is skipped — never a phantom row under the page's own id.
+  `info.screen_lock_cleared_at` arrives as an ISO moment and is sent on as epoch ms.
+- **The block** above the tablets' list: the state line, «Увімкнути всі екрани» / «Вимкнути
+  всі екрани» (the second asks «Зараз робочий час: екрани згаснуть на N столах. Вимкнути?»
+  only when `working_now`, N = `can_darken`), the result line kept on the block, then
+  «За розкладом», «Вмикати о», «Вимикати о», the days and «Зберегти розклад» (enabled only on a
+  change; a refusal under the form). Each row: «екран увімкнено» / «екран вимкнено», nothing
+  when unknown, and «ранкове ввімкнення — за годинником самого планшета» for a Fully tablet
+  with no `dark_beat_at`.
 
 ## Every device on the site («С»)
 

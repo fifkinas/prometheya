@@ -55,7 +55,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.timeutils import KYIV_TZ
 from database.models import AdminActionLog, StationTablet, Worker, Workplace
-from services import pilot_meter
+from services import pilot_meter, tablet_screen, tablet_shell
 
 JOURNAL = "Пристрої"
 
@@ -86,9 +86,24 @@ BEATS_MISSED_MAX = 32_767
 RELOAD_PAGE = "reload_page"
 REBOOT_TABLET = "reboot_tablet"
 MOVE_TABLE = "move_table"
-KINDS = (RELOAD_PAGE, REBOOT_TABLET, MOVE_TABLE)
-# What `send` queues; the move names a table and comes through `send_move`.
+# «Т-14», P-154 D2.2: the two acts only our shell carries out, fetched by its own
+# native request (`take_shell`) and never by the page's beat (`take`).
+OPEN_TABLET = "open_tablet"
+RETIRE_KIOSK = "retire_kiosk"
+SHELL_KINDS = (OPEN_TABLET, RETIRE_KIOSK)
+KINDS = (RELOAD_PAGE, REBOOT_TABLET, MOVE_TABLE, OPEN_TABLET, RETIRE_KIOSK)
+# What `send` queues; the move names a table and comes through `send_move`,
+# the two shell acts through `send_shell`.
 ACTS = (RELOAD_PAGE, REBOOT_TABLET)
+# Door 1 opens for this long (P-144 D9); the shell caps it at ten as well.
+OPEN_MINUTES = 10
+# The shell asks every five minutes while lit and at once on a new `shell_mark`;
+# a command of the two kinds lives ten (P-154 D2.2).
+SHELL_FETCH_WITHIN_SECONDS = 600
+# The shell answers «Відкрити» before it opens; «Зняти кіоск» waits up to ten
+# minutes for a hand on the tablet, and a minute more for the answer to travel.
+SHELL_ANSWER_WITHIN_SECONDS = {OPEN_TABLET: 60, RETIRE_KIOSK: 660}
+RETIRE_CARD_SECONDS = 600
 # A beat comes every minute and the page beats at once on the station view's
 # flag: a command nobody fetched in two and a half minutes is a tablet that
 # went quiet after the send.
@@ -108,11 +123,16 @@ UNKNOWN_KIND = "Невідома команда для планшета."
 TABLET_NOT_ONLINE = (
     "Планшет «{name}» не на зв'язку — команду нікому забрати. Перевірте живлення і Wi-Fi."
 )
+# D2.5: a reboot is offered for our shell as for Fully; only a bare browser has no way.
 TABLET_NOT_FULLY = (
-    "Планшет «{name}» показує стіл не у Fully Kiosk — перезавантажити його з сайту неможливо. "
-    "Перезапустити сторінку можна."
+    "Планшет «{name}» показує стіл у звичайному браузері — перезавантажити його з сайту "
+    "неможливо. Перезапустити сторінку можна."
 )
-TABLET_BUSY = "Попередню команду для планшета «{name}» ще не виконано — зачекайте хвилину."
+SHELL_ONLY = "Планшет «{name}» показує стіл не в оболонці «Прометея» — «{what}» уміє лише вона."
+TABLET_BUSY = (
+    "Попередню команду для планшета «{name}» ще не виконано — вона чекає відповіді "
+    "до {until}, тоді можна надіслати нову."
+)
 FORGET_ONLINE = "Планшет «{name}» на зв'язку — забути можна лише той, що мовчить."
 # The PC page's three refusals (`station_pages`), in the tablet's words.
 MOVE_OCCUPIED = "Спершу звільніть стіл «{label}», потім переносьте планшет."
@@ -123,7 +143,16 @@ _WHAT = {
     RELOAD_PAGE: "Перезапустити сторінку",
     REBOOT_TABLET: "Перезавантажити планшет",
     MOVE_TABLE: "Перенести на стіл",
+    OPEN_TABLET: "Відкрити планшет на 10 хвилин",
+    RETIRE_KIOSK: "Зняти кіоск",
 }
+# What `info.screen_lock` may say (P-154 D1.3).
+SCREEN_LOCK_STATES = ("none", "cleared", "stuck")
+
+
+def what_of(kind: str) -> str:
+    """The button's words for a kind, for a refusal that names it."""
+    return _WHAT.get(kind, kind)
 
 
 def _now() -> datetime:
@@ -199,7 +228,9 @@ class _Command:
     sent_by: str
     fetched_at: datetime | None = None
     answered_at: datetime | None = None
-    status: str = "sent"  # sent → fetched → done | failed; expired / lost read lazily
+    # sent → fetched → done | failed | declined | expired; expired and lost are
+    # also read lazily, when nothing came in time.
+    status: str = "sent"
     error: str = ""
     # «СК-38», the move only: where it goes, where it leaves, and the kiosk
     # identity it is addressed to («СК-29»).
@@ -216,16 +247,41 @@ _issued: dict[str, int] = {}
 # tablet id -> the kiosk identity of its last beat, None for a beat with no
 # cookie identity at all («СК-38»). Absent: no beat since this process started.
 _kids: dict[int, str | None] = {}
+# tablet id -> what the shell's last beat said about a screen lock (P-154 D1.3):
+# the state and when it was cleared. Kept in memory like `_kids`: the next beat
+# says it again, and a restart costs one minute of the line on the row.
+_locks: dict[int, tuple[str, datetime | None]] = {}
+
+
+def _fetch_window(command: _Command) -> timedelta:
+    if command.kind in SHELL_KINDS:
+        return timedelta(seconds=SHELL_FETCH_WITHIN_SECONDS)
+    return timedelta(seconds=FETCH_WITHIN_SECONDS)
+
+
+def _answer_window(command: _Command) -> timedelta:
+    return timedelta(seconds=SHELL_ANSWER_WITHIN_SECONDS.get(command.kind, ANSWER_WITHIN_SECONDS))
+
+
+def busy_until(command: _Command) -> datetime:
+    """The latest moment a waiting command stops holding the box: fetch, then answer.
+
+    A shell act may hold it about twenty-one minutes (ten to be fetched, eleven
+    to be answered); the refusal names that moment, not «a minute».
+    """
+    if command.status == "fetched" and command.fetched_at is not None:
+        return command.fetched_at + _answer_window(command)
+    return command.sent_at + _fetch_window(command) + _answer_window(command)
 
 
 def _settle(command: _Command, now: datetime) -> _Command:
-    if command.status == "sent" and now - command.sent_at > timedelta(seconds=FETCH_WITHIN_SECONDS):
+    if command.status == "sent" and now - command.sent_at > _fetch_window(command):
         command.status = "expired"
         _issued.pop(command.id, None)
     elif (
         command.status == "fetched"
         and command.fetched_at is not None
-        and now - command.fetched_at > timedelta(seconds=ANSWER_WITHIN_SECONDS)
+        and now - command.fetched_at > _answer_window(command)
     ):
         command.status = "lost"
         _issued.pop(command.id, None)
@@ -246,11 +302,23 @@ def status_of(tablet_id: int, now: datetime | None = None) -> dict | None:
         "answered_at": command.answered_at,
         "error": command.error,
         "to_label": command.to_label,
+        # D2.3: «Підтвердьте на самому планшеті до 14:10» -- the card lives ten
+        # minutes from the moment the shell fetched the order.
+        "deadline": (
+            command.fetched_at + timedelta(seconds=RETIRE_CARD_SECONDS)
+            if command.kind == RETIRE_KIOSK and command.fetched_at is not None
+            else None
+        ),
     }
 
 
 def command_waiting(workplace_code: str, now: datetime | None = None) -> bool:
-    """Whether a tablet at this table has a command it has not fetched yet."""
+    """Whether a tablet at this table has a command it has not fetched yet.
+
+    A shell act counts too, though the beat never hands it: the beat this makes
+    the page send carries the new `shell_mark`, and the mark is what makes the
+    shell ask for its orders at once.
+    """
     now = now or _now()
     return any(
         _settle(c, now).status == "sent"
@@ -277,6 +345,10 @@ def take(tablet_id: int, kid: str | None = None) -> list[dict]:
     command = _latest.get(tablet_id)
     if command is None:
         return []
+    # P-154 D2.2: the page's beat never hands a shell act and never marks it
+    # fetched -- only the shell's own request does (`take_shell`).
+    if command.kind in SHELL_KINDS:
+        return []
     now = _now()
     _settle(command, now)
     if command.status != "sent":
@@ -295,11 +367,50 @@ def take(tablet_id: int, kid: str | None = None) -> list[dict]:
     return [{**handed, "to_code": command.to_code} if command.kind == MOVE_TABLE else handed]
 
 
+def take_shell(tablet_id: int, kid: str | None) -> list[dict]:
+    """What the shell's own request hands it: a shell act, once, under its kiosk identity.
+
+    Addressed like a move («СК-29»): another identity's request leaves it in the box.
+    """
+    command = _latest.get(tablet_id)
+    if command is None or command.kind not in SHELL_KINDS:
+        return []
+    now = _now()
+    _settle(command, now)
+    if command.status != "sent":
+        return []
+    if command.kid != kid:
+        logger.warning(
+            "[ПРИСТРОЇ] %s of tablet %s is addressed to kiosk %s, the shell asked as %s",
+            command.kind,
+            tablet_id,
+            (command.kid or "none")[:6],
+            (kid or "none")[:6],
+        )
+        return []
+    command.status = "fetched"
+    command.fetched_at = now
+    handed: dict = {"id": command.id, "kind": command.kind}
+    if command.kind == OPEN_TABLET:
+        handed["minutes"] = OPEN_MINUTES
+    return [handed]
+
+
+def shell_command_waiting(tablet_id: int) -> str | None:
+    """The id of a shell act the shell has not fetched yet, for the `shell_mark`."""
+    command = _latest.get(tablet_id)
+    if command is None or command.kind not in SHELL_KINDS:
+        return None
+    _settle(command, _now())
+    return command.id if command.status == "sent" else None
+
+
 def reset() -> None:
     """For the tests: the box as a fresh process has it."""
     _latest.clear()
     _issued.clear()
     _kids.clear()
+    _locks.clear()
 
 
 async def _repaint() -> None:
@@ -341,8 +452,10 @@ def refuse_unless_ready(tablet: StationTablet, now: datetime | None = None) -> N
     now = now or _now()
     if tablet_state(tablet, now) != STATE_ONLINE:
         raise ConflictError(TABLET_NOT_ONLINE.format(name=name))
-    if _pending(tablet.id, now) is not None:
-        raise ConflictError(TABLET_BUSY.format(name=name))
+    waiting = _pending(tablet.id, now)
+    if waiting is not None:
+        until = busy_until(waiting).astimezone(KYIV_TZ).strftime("%H:%M")
+        raise ConflictError(TABLET_BUSY.format(name=name, until=until))
 
 
 async def send(db: AsyncSession, tablet_id: int, kind: str, actor: Worker) -> dict:
@@ -354,7 +467,10 @@ async def send(db: AsyncSession, tablet_id: int, kind: str, actor: Worker) -> di
     now = _now()
     if tablet_state(tablet, now) != STATE_ONLINE:
         raise ConflictError(TABLET_NOT_ONLINE.format(name=name))
-    if kind == REBOOT_TABLET and not tablet.app.startswith("Fully"):
+    if (
+        kind == REBOOT_TABLET
+        and tablet_screen.carrier_of(tablet.app) == tablet_screen.CARRIER_BROWSER
+    ):
         raise ConflictError(TABLET_NOT_FULLY.format(name=name))
     refuse_unless_ready(tablet, now)
 
@@ -379,6 +495,40 @@ async def send(db: AsyncSession, tablet_id: int, kind: str, actor: Worker) -> di
     )
     await db.commit()
     logger.info(f"[ПРИСТРОЇ] {actor.full_name}: {_WHAT[kind]} — планшет «{name}»")
+    await _nudge(command.workplace_code)
+    await _repaint()
+    return {"status": "sent", "kind": kind}
+
+
+async def send_shell(db: AsyncSession, tablet: StationTablet, kind: str, actor: Worker) -> dict:
+    """Queue «Відкрити планшет на 10 хвилин» or «Зняти кіоск» (P-154 D2.2, D2.3).
+
+    The refusals and the kiosk identity are `device_admin.shell_act`'s; this
+    puts the order in the box, addressed to the identity of the last beat.
+    """
+    if kind not in SHELL_KINDS:
+        raise ValidationError(UNKNOWN_KIND)
+    name = tablet_name(tablet)
+    table = await _workplace_of(db, tablet)
+    command = _Command(
+        id=secrets.token_urlsafe(12),
+        tablet_id=tablet.id,
+        workplace_code=table.code if table is not None else "",
+        kind=kind,
+        sent_at=_now(),
+        sent_by=actor.full_name,
+        kid=_kids.get(tablet.id),
+    )
+    _put_in_box(command)
+    description = (
+        f"Відкрив планшет «{name}»{_where(table)} на {OPEN_MINUTES} хвилин"
+        if kind == OPEN_TABLET
+        else f"Надіслав «Зняти кіоск» на планшет «{name}»{_where(table)} — "
+        "чекає підтвердження на самому планшеті"
+    )
+    db.add(AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL, description=description))
+    await db.commit()
+    logger.info(f"[ПРИСТРОЇ] {actor.full_name}: {kind} — планшет {tablet.id}")
     await _nudge(command.workplace_code)
     await _repaint()
     return {"status": "sent", "kind": kind}
@@ -447,7 +597,7 @@ async def answer(
     command = _latest.get(tablet.id)
     if command is None or command.id != command_id:
         return True
-    command.status = "done" if status == "done" else "failed"
+    command.status = status if status in ("done", "declined", "expired") else "failed"
     command.answered_at = _now()
     command.error = _printable(error, 300)
     name = tablet_name(tablet)
@@ -456,8 +606,18 @@ async def answer(
             text = _move_line(name, command.from_label, command.to_label)
         elif command.kind == RELOAD_PAGE:
             text = f"Планшет «{name}»: сторінку перезапущено"
+        elif command.kind == OPEN_TABLET:
+            text = f"Планшет «{name}» відкрито на {OPEN_MINUTES} хвилин"
+        elif command.kind == RETIRE_KIOSK:
+            text = f"З планшета «{name}» знято кіоск"
+        elif tablet_screen.carrier_of(tablet.app) == tablet_screen.CARRIER_SHELL:
+            text = f"Планшет «{name}» перезавантажується"
         else:
             text = f"Планшет «{name}» передав команду на перезавантаження у Fully"
+    elif command.status == "declined":
+        text = f"На планшеті «{name}» відмовилися: «{_WHAT[command.kind]}» не виконано"
+    elif command.status == "expired":
+        text = f"Планшет «{name}»: час вийшов — «{_WHAT[command.kind]}» не виконано"
     else:
         text = (
             f"Планшет «{name}» не виконав «{_WHAT[command.kind]}»: "
@@ -493,6 +653,10 @@ async def record_beat(
     address: str | None,
     bursts: object = None,
     kid: str | None = None,
+    screen_on: bool | None = None,
+    screen_lock: str | None = None,
+    screen_lock_cleared_at: int | None = None,
+    dark_proven: bool | None = None,
 ) -> dict:
     """The beat of a page at a table. `kid` is the kiosk identity it came under («СК-38»)."""
     if not DEVICE_ID_RE.match(device_id or ""):
@@ -511,6 +675,10 @@ async def record_beat(
         address=address,
         bursts=bursts,
         kid=kid,
+        screen_on=screen_on,
+        screen_lock=screen_lock,
+        screen_lock_cleared_at=screen_lock_cleared_at,
+        dark_proven=dark_proven,
     )
 
 
@@ -525,6 +693,10 @@ async def record_home_beat(
     plugged: bool | None,
     address: str | None,
     kid: str | None = None,
+    screen_on: bool | None = None,
+    screen_lock: str | None = None,
+    screen_lock_cleared_at: int | None = None,
+    dark_proven: bool | None = None,
 ) -> dict:
     """The beat of a page on the bare `/station`: the page asks where it belongs («СК-38»).
 
@@ -550,6 +722,10 @@ async def record_home_beat(
         address=address,
         bursts=None,
         kid=kid,
+        screen_on=screen_on,
+        screen_lock=screen_lock,
+        screen_lock_cleared_at=screen_lock_cleared_at,
+        dark_proven=dark_proven,
     )
     return {**result, "bound": table.code if table is not None else None}
 
@@ -566,12 +742,22 @@ async def _record(
     address: str | None,
     bursts: object,
     kid: str | None,
+    screen_on: bool | None = None,
+    screen_lock: str | None = None,
+    screen_lock_cleared_at: int | None = None,
+    dark_proven: bool | None = None,
 ) -> dict:
     """Write the tablet's row and hand it its command. One UPDATE on a quiet beat.
 
     `bursts` is what the page's wedge meter heard since the last beat; it goes
     to the pilot's measure (`pilot_meter`) after the row is committed, so a
     Redis hiccup never costs the tablet its row.
+
+    «Т-13a»: `screen_on` is what the page read of its screen (NULL: it cannot
+    tell). `dark_proven` is the page's own count (P-143a): true once it has
+    beaten three times in a row in the dark, which stamps `dark_beat_at`; false
+    (its storage lost the count) clears the stamp; nothing keeps it. One dark
+    beat proves nothing. The answer carries the screen plan.
     """
     before = (
         await db.execute(select(StationTablet).where(StationTablet.device_id == device_id))
@@ -602,7 +788,16 @@ async def _record(
         last_seen_at=now,
         battery_min_today=lowest,
         beats_missed_today=missed,
+        screen_on=screen_on,
+        dark_beat_at=now if dark_proven is True else None,
     )
+    # The first proven beat is the moment; the page's «not proven» takes it back;
+    # a page that says nothing (our shell, a browser) leaves it as it was.
+    proof: object = StationTablet.dark_beat_at
+    if dark_proven is True:
+        proof = func.coalesce(StationTablet.dark_beat_at, insert.excluded.dark_beat_at)
+    elif dark_proven is False:
+        proof = None
     stmt = insert.on_conflict_do_update(
         constraint="uq_station_tablets_device",
         set_={
@@ -624,12 +819,15 @@ async def _record(
             "offline_notified_at": None,
             "battery_min_today": insert.excluded.battery_min_today,
             "beats_missed_today": insert.excluded.beats_missed_today,
+            "screen_on": insert.excluded.screen_on,
+            "dark_beat_at": proof,
         },
     ).returning(StationTablet.id, StationTablet.label_uk, StationTablet.model)
     tablet_id, label, written_model = (await db.execute(stmt)).one()
     await db.commit()
     kid_was = _kids.get(tablet_id, "")
     _kids[tablet_id] = kid
+    lock_moved = _note_lock(tablet_id, screen_lock, screen_lock_cleared_at)
     await pilot_meter.record(
         tablet_id,
         battery=charge,
@@ -643,14 +841,48 @@ async def _record(
         logger.info(f"[ПРИСТРОЇ] Новий планшет{_where(table)}: {device_id[:12]}")
     # The panel polls every 30 s; a push is for what changes a line on it.
     now_state = (STATE_ONLINE, plugged, table_id, charge)
-    if was is None or was[:3] != now_state[:3] or kid_was != kid:
+    if was is None or was[:3] != now_state[:3] or kid_was != kid or lock_moved:
         await _repaint()
-    return {
+    answer = {
         "tablet_id": tablet_id,
         "name": _name_of(label, written_model, device_id),
         "commands": take(tablet_id, kid),
         "kiosk_id": kid,
+        "screen": tablet_screen.wire(await tablet_screen.load(db), now),
     }
+    # «Т-14», P-154 D2.2: our shell is told that its orders changed, never what
+    # they are -- the page carries the mark to the bridge, the shell asks itself.
+    if tablet_screen.carrier_of(_printable(app, APP_LEN)) == tablet_screen.CARRIER_SHELL:
+        answer["shell_mark"] = await tablet_shell.shell_mark(db, tablet_id)
+    return answer
+
+
+def _note_lock(tablet_id: int, state: str | None, cleared_ms: int | None) -> bool:
+    """Keep what the shell's `info.screen_lock` said (P-154 D1.3). Returns whether it moved.
+
+    `none`, a word the shell does not say, or no word at all (a page outside
+    the shell) clears the line; `cleared_at` is read from epoch milliseconds
+    and dropped when it is not a plausible moment.
+    """
+    was = _locks.get(tablet_id)
+    if state in ("cleared", "stuck"):
+        cleared_at = None
+        if (
+            state == "cleared"
+            and isinstance(cleared_ms, int)
+            and 0 < cleared_ms < 4_102_444_800_000
+        ):
+            cleared_at = datetime.fromtimestamp(cleared_ms / 1000, tz=UTC)
+        _locks[tablet_id] = (state, cleared_at)
+    else:
+        _locks.pop(tablet_id, None)
+    return _locks.get(tablet_id) != was
+
+
+def lock_of(tablet_id: int) -> dict | None:
+    """The row's `screen_lock`: `{state, cleared_at}` or None."""
+    kept = _locks.get(tablet_id)
+    return None if kept is None else {"state": kept[0], "cleared_at": kept[1]}
 
 
 async def load_by_device(db: AsyncSession, device_id: str) -> StationTablet | None:
@@ -721,6 +953,13 @@ async def list_tablets(db: AsyncSession) -> list[dict]:
             "beats_missed_today": (
                 t.beats_missed_today if _kyiv_day(t.last_seen_at) == today else None
             ),
+            # «Т-13a»: «екран увімкнено» / «екран вимкнено», nothing when unknown;
+            # the carrier and the dark beat say whether the site can light it.
+            "screen_on": t.screen_on,
+            "carrier": tablet_screen.carrier_of(t.app),
+            "dark_beat_at": t.dark_beat_at,
+            # P-154 D1.3: what the shell found of a screen lock, None when nothing.
+            "screen_lock": lock_of(t.id),
         }
         for t in sorted(rows, key=order)
     ]

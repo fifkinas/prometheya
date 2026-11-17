@@ -216,16 +216,29 @@ const ServerPrinterSchema = z.object({
 });
 export type ServerPrinter = z.infer<typeof ServerPrinterSchema>;
 
-export const TabletCommandKindSchema = z.enum(['reload_page', 'reboot_tablet', 'move_table']);
+export const TabletCommandKindSchema = z.enum([
+    'reload_page',
+    'reboot_tablet',
+    'move_table',
+    'open_tablet',
+    'retire_kiosk',
+]);
 export type TabletCommandKind = z.infer<typeof TabletCommandKindSchema>;
-/** The two acts a press sends by name; the move names a table too («СК-38»). */
+/** The acts a press sends by name; the move names a table too («СК-38»). */
 export type TabletAct = Exclude<TabletCommandKind, 'move_table'>;
+/** «Т-14», P-154 D2.2: the two acts only our shell fetches, by its own request. */
+export type ShellAct = Extract<TabletAct, 'open_tablet' | 'retire_kiosk'>;
+export const SHELL_ACTS: readonly TabletAct[] = ['open_tablet', 'retire_kiosk'];
 
 /** The tablet's latest command («Т-2b»): the PC's states, taken by the page's beat. */
 export const TabletCommandStatusSchema = PcCommandSchema.extend({
     kind: TabletCommandKindSchema,
+    /** P-154 D2.3: the shell answers «Зняти кіоск» `declined` when the person said no. */
+    status: z.enum(['sent', 'fetched', 'done', 'failed', 'declined', 'expired', 'lost']),
     /** «СК-38»: the table a move goes to; null for the two acts. */
     to_label: z.string().nullish(),
+    /** P-154 D2.3: until when the tablet's own card waits for the hand; «Зняти кіоск» only. */
+    deadline: z.string().nullish(),
 });
 export type TabletCommandStatus = z.infer<typeof TabletCommandStatusSchema>;
 
@@ -301,8 +314,57 @@ export const StationTabletSchema = z.object({
      * a beat since the server's start has named it. A move names what the row showed.
      */
     kiosk_id: z.string().nullish(),
+    /** «Т-13a»: what the last beat said of the screen; null when its carrier cannot tell. */
+    screen_on: z.boolean().nullish(),
+    /** «Т-13a»: which program shows the page, from its `app`. */
+    carrier: z.enum(['shell', 'fully', 'browser']).nullish(),
+    /** P-143a: the last beat that came while the screen was dark; null until one did. */
+    dark_beat_at: z.string().nullish(),
+    /** P-154 D1.3: what our shell found of a screen lock; null when nothing. */
+    screen_lock: z
+        .object({ state: z.enum(['cleared', 'stuck']), cleared_at: z.string().nullable() })
+        .nullish(),
 });
 export type StationTablet = z.infer<typeof StationTabletSchema>;
+
+/** «Екрани планшетів» («Т-13a», `tablet_screen.read`): the plan, the state in words, the reach. */
+export const TabletScreensSchema = z.object({
+    by_schedule: z.boolean(),
+    on_at: z.string(),
+    off_at: z.string(),
+    /** Bit 0 is Monday. */
+    weekdays: z.number().int(),
+    override: z.enum(['on', 'off']).nullable(),
+    override_until: z.string().nullable(),
+    want: z.enum(['on', 'off']),
+    until: z.string().nullable(),
+    line: z.string(),
+    /** The question before «Вимкнути всі екрани» is asked only then. */
+    working_now: z.boolean(),
+    updated_by_name: z.string().nullable(),
+    updated_at: z.string().nullable(),
+    reach: z.object({
+        seated: z.number().int(),
+        online: z.number().int(),
+        can_light: z.number().int(),
+        can_darken: z.number().int(),
+    }),
+    /** A press's line: what it did, never more («Увімкнено 3 з 5. …»). */
+    result: z.string().optional(),
+});
+export type TabletScreens = z.infer<typeof TabletScreensSchema>;
+export type TabletScreensPlan = Pick<
+    TabletScreens,
+    'by_schedule' | 'on_at' | 'off_at' | 'weekdays'
+>;
+
+/** «Сервісний PIN планшетів» (P-154 D5): when and by whom — never the record. */
+export const TabletPinSchema = z.object({
+    set: z.boolean(),
+    set_at: z.string().nullable(),
+    set_by_name: z.string().nullable(),
+});
+export type TabletPin = z.infer<typeof TabletPinSchema>;
 
 /**
  * «Дотики за 14 днів» («Т-6a»): per table a device stands at, newest day
@@ -525,9 +587,48 @@ export const devicesApi = {
             scanner_label: scannerLabel,
         }),
 
-    /** «Перезапустити сторінку» / «Перезавантажити планшет»: taken by the page's next beat. */
-    sendTabletCommand: (tabletId: number, kind: TabletAct) =>
-        api.post<Envelope>(`/api/v1/admin/devices/tablets/${tabletId}/command`, { kind }),
+    /**
+     * «Перезапустити сторінку» / «Перезавантажити планшет»: taken by the page's next beat.
+     * «Відкрити планшет на 10 хвилин» / «Зняти кіоск» («Т-14») name the kiosk identity the
+     * row showed, as a move does; the server refuses them when the tablet shows another.
+     */
+    sendTabletCommand: (tabletId: number, kind: TabletAct, kioskId: string | null = null) =>
+        api.post<Envelope>(
+            `/api/v1/admin/devices/tablets/${tabletId}/command`,
+            SHELL_ACTS.includes(kind) ? { kind, kiosk_id: kioskId } : { kind },
+        ),
+
+    /** «Екрани планшетів» («Т-13a», MANAGE_DEVICES). */
+    getTabletScreens: async (): Promise<TabletScreens> => {
+        const data = await api.get<Envelope>('/api/v1/admin/devices/tablets/screens');
+        return validate(TabletScreensSchema, data.data, 'admin/devices/tablets/screens');
+    },
+
+    /** «Зберегти розклад»: one journal line; every seated tablet takes it in seconds. */
+    saveTabletScreens: async (plan: TabletScreensPlan): Promise<TabletScreens> => {
+        const data = await api.put<Envelope>('/api/v1/admin/devices/tablets/screens', plan);
+        return validate(TabletScreensSchema, data.data, 'admin/devices/tablets/screens (save)');
+    },
+
+    /** «Увімкнути всі екрани» / «Вимкнути всі екрани», with the result line. */
+    pressTabletScreens: async (action: 'on' | 'off'): Promise<TabletScreens> => {
+        const data = await api.post<Envelope>('/api/v1/admin/devices/tablets/screens/override', {
+            action,
+        });
+        return validate(TabletScreensSchema, data.data, 'admin/devices/tablets/screens/override');
+    },
+
+    /** «Сервісний PIN планшетів» (P-154 D5, MANAGE_SYSTEM): the state line only. */
+    getTabletPin: async (): Promise<TabletPin> => {
+        const data = await api.get<Envelope>('/api/v1/admin/devices/tablets/pin');
+        return validate(TabletPinSchema, data.data, 'admin/devices/tablets/pin');
+    },
+
+    /** «Зберегти PIN»: the server checks the two fields and refuses in Ukrainian. */
+    saveTabletPin: async (pin: string, again: string): Promise<TabletPin> => {
+        const data = await api.put<Envelope>('/api/v1/admin/devices/tablets/pin', { pin, again });
+        return validate(TabletPinSchema, data.data, 'admin/devices/tablets/pin (save)');
+    },
 
     /** «Поставити на стіл…» («СК-38»): the tablet goes on its next beat, its cookie bound there. */
     moveTablet: (tabletId: number, toCode: string, kioskId: string | null) =>

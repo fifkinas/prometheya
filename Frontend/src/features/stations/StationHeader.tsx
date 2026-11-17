@@ -139,7 +139,12 @@ export default function StationHeader({
     // «Т-2b»: on a tablet, the page is also the tablet's row on «Пристрої»;
     // «О-4b»: on a PC, it is the PC's table there, and «Перенести» lands here.
     // «СК-29»: the identity the beat came under, for the corner below.
-    const kioskId = useStationBeat(stationBeatKind(), code, view.tablet_command_waiting);
+    const kioskId = useStationBeat(
+        stationBeatKind(),
+        code,
+        view.tablet_command_waiting,
+        view.tablet_screen_mark ?? null,
+    );
     const kiosk = kioskIdText(kioskId);
     // «СК-20»: the scans this device still holds, and since when the server
     // has not answered — said beside the connection dot, never as a toast.

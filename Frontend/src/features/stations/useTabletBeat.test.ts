@@ -7,9 +7,9 @@ vi.mock('@/api/production.api', () => ({
 
 import { productionApi } from '@/api/production.api';
 
+import { BROWSER_CANNOT_REBOOT } from './tabletShell';
 import {
     DEVICE_ID_KEY,
-    NOT_IN_FULLY,
     TABLET_BEAT_MS,
     modelFromUserAgent,
     readTablet,
@@ -113,6 +113,8 @@ describe('readTablet', () => {
             app: 'Fully 1.56',
             battery: 82,
             plugged: true,
+            screen_on: null,
+            dark_proven: false,
         });
     });
 
@@ -200,12 +202,12 @@ describe('runTabletCommand', () => {
         expect(order).toEqual(['answer', 'reboot']);
     });
 
-    it('refuses a reboot outside Fully with the reason', async () => {
+    it('refuses a reboot in a bare browser with the reason', async () => {
         await runTabletCommand('1_1', FULLY_ID, { id: 'c3', kind: 'reboot_tablet' }, vi.fn());
         expect(productionApi.ackTabletCommand).toHaveBeenCalledWith('1_1', 'c3', {
             device_id: FULLY_ID,
             status: 'failed',
-            error: NOT_IN_FULLY,
+            error: BROWSER_CANNOT_REBOOT,
         });
     });
 
@@ -360,6 +362,49 @@ describe('useTabletBeat', () => {
             '1_1',
             expect.objectContaining({ touches: 1 }),
         );
+    });
+
+    it('hands the answer’s screens plan to the carrier («Т-13b»)', async () => {
+        setUserAgent(TABLET_UA);
+        const turnScreenOn = vi.fn();
+        setFully({ getDeviceId: () => FULLY_ID, getScreenOn: () => false, turnScreenOn });
+        vi.mocked(productionApi.tabletBeat).mockResolvedValue({
+            tablet_id: 7,
+            commands: [],
+            screen: {
+                want: 'on',
+                until: '2026-11-18T19:00:00+02:00',
+                by_schedule: true,
+                on_at: '07:00',
+                off_at: '19:00',
+                weekdays: 63,
+                server_now: '2026-11-18T07:00:05+02:00',
+                manual: null,
+            },
+        });
+
+        renderHook(() => useTabletBeat('1_1', false));
+        await waitFor(() => expect(turnScreenOn).toHaveBeenCalledTimes(1));
+        expect(productionApi.tabletBeat).toHaveBeenCalledWith(
+            '1_1',
+            expect.objectContaining({ app: 'Fully', screen_on: false }),
+        );
+    });
+
+    it('beats at once when the screens plan’s mark changes, not on the first one', async () => {
+        setUserAgent(TABLET_UA);
+        const { rerender } = renderHook(
+            ({ mark }) => useTabletBeat('1_1', false, true, undefined, mark),
+            { initialProps: { mark: 'a' } },
+        );
+        await waitFor(() => expect(productionApi.tabletBeat).toHaveBeenCalledTimes(1));
+
+        rerender({ mark: 'a' });
+        await act(async () => {});
+        expect(productionApi.tabletBeat).toHaveBeenCalledTimes(1);
+
+        rerender({ mark: 'b' });
+        await waitFor(() => expect(productionApi.tabletBeat).toHaveBeenCalledTimes(2));
     });
 
     it('beats at once when the station view says a command waits', async () => {

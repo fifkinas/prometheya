@@ -9,7 +9,9 @@ poll, and the return is not a message, the panel shows it.
 
 A table tablet («Т-2b») is watched by the same rule against its last beat, and
 told by the same kind with «планшет» in the sentence: the person who goes to
-look is the same, and so is the mute.
+look is the same, and so is the mute. Not while the screens' plan says «off»,
+nor in the five minutes after it lit them («Т-13a», P-143 D8): a tablet under
+Fully may not beat in the dark, and that is not a fault.
 
 Only inside `STATION_WATCH_HOURS`, Monday to Saturday. A PC switched off at the
 end of the day is not a fault, and the plant has no setting for when the last
@@ -28,6 +30,7 @@ from core.permissions import Permission
 from core.timeutils import KYIV_TZ
 from database.config import AsyncSessionLocal
 from database.models import PrintAgent, StationTablet, Workplace
+from services import tablet_screen
 from services.device_inventory import Notice, deliver, tables_of
 from services.print_agent_service import pc_name
 from services.station_tablets import tablet_name
@@ -68,16 +71,27 @@ async def watch_stations(now: datetime | None = None) -> int:
         return 0
     cutoff = now - timedelta(seconds=STATION_OFFLINE_AFTER_SECONDS)
     async with AsyncSessionLocal() as db:
-        tablets = list(
-            (
-                await db.execute(
-                    select(StationTablet).where(
-                        StationTablet.offline_notified_at.is_(None),
-                        StationTablet.last_seen_at < cutoff,
+        # «Т-13a», P-143 D8: a tablet told to be dark is not «не на зв'язку».
+        # Nothing is stamped while the floor is dark, so a tablet still silent
+        # five minutes after its screen lit is told then.
+        tablets = (
+            []
+            if await tablet_screen.told_dark(db, now)
+            else list(
+                (
+                    await db.execute(
+                        select(StationTablet).where(
+                            StationTablet.offline_notified_at.is_(None),
+                            StationTablet.last_seen_at < cutoff,
+                        )
                     )
-                )
-            ).scalars()
+                ).scalars()
+            )
         )
+        # P-143a: a manual «on» outside the hours reaches no unproven Fully
+        # tablet -- it stays dark until its own clock and is not silent.
+        if tablets and await tablet_screen.schedule_dark(db, now):
+            tablets = [t for t in tablets if tablet_screen.can_light(t)]
         silent = list(
             (
                 await db.execute(

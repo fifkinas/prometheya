@@ -496,6 +496,8 @@ export const StationViewSchema = z.object({
     printer: TablePrinterSchema.nullable(),
     /** «Т-2b»: «Пристрої» sent a command to a tablet at this table; beat now. */
     tablet_command_waiting: z.boolean().default(false),
+    /** «Т-13a»: the screens plan's mark; a new one makes a tablet page beat now. */
+    tablet_screen_mark: z.string().nullish(),
     /** «И-6d»: who today's plan puts at this table. */
     plan: TablePlanSchema.nullish(),
     /** «Р-27»: the seated person's day; null with nobody at the table. */
@@ -525,7 +527,32 @@ export interface TabletBeatBody {
     }[];
     /** «Т-6a»: `pointerdown` on the page since the last beat. */
     touches?: number;
+    /** «Т-13a»: whether the screen is lit, as the carrier read it; null when it cannot. */
+    screen_on?: boolean | null;
+    /** P-154 D1.3: what our shell found of a screen lock — `none`, `cleared`, `stuck`. */
+    screen_lock?: 'none' | 'cleared' | 'stuck' | null;
+    /** P-154 D1.3: when the shell cleared it, ms since the epoch. */
+    screen_lock_cleared_at?: number | null;
+    /** P-143a: the page under Fully has beaten three times in a row in the dark. */
+    dark_proven?: boolean | null;
 }
+
+/**
+ * The screens plan both beat answers carry («Т-13a», `tablet_screen.wire`):
+ * the shell keeps it and flips the screen by its own alarm; the page under
+ * Fully follows it while it runs. `manual` is the press in force, if any.
+ */
+export const ScreenPlanSchema = z.object({
+    want: z.enum(['on', 'off']),
+    until: z.string().nullable(),
+    by_schedule: z.boolean(),
+    on_at: z.string(),
+    off_at: z.string(),
+    weekdays: z.number().int(),
+    server_now: z.string().nullish(),
+    manual: z.enum(['on', 'off']).nullish(),
+});
+export type ScreenPlan = z.infer<typeof ScreenPlanSchema>;
 
 export const TabletCommandSchema = z.discriminatedUnion('kind', [
     z.object({ id: z.string(), kind: z.enum(['reload_page', 'reboot_tablet']) }),
@@ -539,6 +566,10 @@ const TabletBeatResultSchema = z.object({
     commands: z.array(TabletCommandSchema),
     /** «СК-29»: the kiosk identity the beat came under, for the screen's corner. */
     kiosk_id: z.string().nullish(),
+    /** «Т-13a»: the screens plan; absent from an older server. */
+    screen: ScreenPlanSchema.nullish(),
+    /** «Т-14»: our shell's orders mark; only for a tablet whose `app` says «Прометея…». */
+    shell_mark: z.string().nullish(),
 });
 export type TabletBeatResult = z.infer<typeof TabletBeatResultSchema>;
 
@@ -2037,7 +2068,11 @@ export const productionApi = {
     ackTabletCommand: async (
         code: string | null,
         commandId: string,
-        body: { device_id: string; status: 'done' | 'failed'; error?: string },
+        body: {
+            device_id: string;
+            status: 'done' | 'failed' | 'declined' | 'expired';
+            error?: string;
+        },
     ): Promise<void> => {
         const page = code === null ? 'tablet-beat' : `${encodeURIComponent(code)}/tablet`;
         await api.post(

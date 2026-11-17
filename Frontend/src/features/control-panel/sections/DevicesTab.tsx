@@ -184,8 +184,11 @@ function PagesWithoutPc({ pages, tables }: { pages: StationPage[]; tables: Table
  */
 export default function DevicesTab({
     onOpenPrinters,
+    canManageSystem = false,
 }: {
     onOpenPrinters?: (() => void) | undefined;
+    /** P-154 D5: «Сервісний PIN планшетів» is MANAGE_SYSTEM's, as the server's route is. */
+    canManageSystem?: boolean;
 } = {}) {
     const toast = useToast();
     const actions = usePcActions();
@@ -270,7 +273,11 @@ export default function DevicesTab({
                         <PagesWithoutPc pages={data.pages.without_pc} tables={data.tables ?? []} />
                     )}
 
-                    <TabletGroup tablets={data.tablets} tables={data.tables ?? []} />
+                    <TabletGroup
+                        tablets={data.tablets}
+                        tables={data.tables ?? []}
+                        canManageSystem={canManageSystem}
+                    />
 
                     <TouchesTable />
 
