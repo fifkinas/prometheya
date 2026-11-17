@@ -25,7 +25,9 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
+from starlette.responses import Response
 
+import api.routers.auth as auth_router_module
 import api.routers.home as home_router_module
 from core import e2e_two_factor
 from core import home_session as hs
@@ -37,6 +39,7 @@ from core.security import (
     TABLE_SESSION_NO_PROFILE,
     create_session_token,
     get_current_user,
+    promotion_step,
     verify_token,
     verify_token_safe,
 )
@@ -833,6 +836,66 @@ async def test_the_poll_answers_only_the_browser_that_typed_the_password(
     assert len(await _rows(db, worker.id)) == 1
 
 
+class _Browser:
+    """One browser's `home_login_nonce`: what every answer's Set-Cookie leaves in its jar."""
+
+    def __init__(self) -> None:
+        self.nonce: str | None = None
+
+    def take(self, resp):
+        for header in resp.headers.get_list("set-cookie"):
+            name, _, rest = header.partition("=")
+            if name.strip() != hs.HOME_NONCE_COOKIE:
+                continue
+            value = rest.split(";", 1)[0].strip().strip('"')
+            self.nonce = None if not value or "max-age=0" in rest.lower() else value
+        return resp
+
+    async def poll(self, client, started):
+        headers = {"user-agent": UA}
+        if self.nonce:
+            headers["Cookie"] = f"{hs.HOME_NONCE_COOKIE}={self.nonce}"
+        url = STATUS.format(started.json()["poll_token"])
+        return self.take(await client.post(url, headers=headers))
+
+
+async def test_a_stale_poll_leaves_the_newer_logins_nonce_alone(
+    client, db, make_worker, switch_on, outbox, fake_bot
+):
+    """P-154 A1: only `success` and `denied` clear the cookie; `expired` proves nothing."""
+    worker = await _armed(make_worker, db)
+    browser = _Browser()
+    older = browser.take(await _login(client, worker))
+    newer = browser.take(await _login(client, worker))
+    newer_nonce = newer.cookies[hs.HOME_NONCE_COOKIE]
+    assert browser.nonce == newer_nonce
+
+    stale = await browser.poll(client, older)
+    assert stale.json()["status"] == "expired"
+    assert hs.HOME_NONCE_COOKIE not in stale.headers.get("set-cookie", "")
+    assert browser.nonce == newer_nonce, "an expired answer clears nothing"
+
+    await auth_bot.callback_home_login(
+        _press(worker.tg_chat_id, home_login.CALLBACK_OK + _confirm_token(outbox))
+    )
+    done = await browser.poll(client, newer)
+    assert done.json()["status"] == "success"
+    assert hs.HOME_COOKIE in done.cookies
+    assert browser.nonce is None, "success clears the nonce"
+    assert len(await _rows(db, worker.id)) == 1
+
+
+async def test_a_denied_poll_clears_the_nonce(client, db, make_worker, switch_on, outbox, fake_bot):
+    worker = await _armed(make_worker, db)
+    browser = _Browser()
+    started = browser.take(await _login(client, worker))
+    await auth_bot.callback_home_login(
+        _press(worker.tg_chat_id, home_login.CALLBACK_NO + _confirm_token(outbox))
+    )
+    assert (await browser.poll(client, started)).json()["status"] == "denied"
+    assert browser.nonce is None
+
+
 def test_the_nonce_cookie_is_strict_http_only_and_scoped_to_the_home_door(monkeypatch):
     from starlette.responses import Response as StarletteResponse
 
@@ -1279,6 +1342,63 @@ async def test_the_block_says_why_instead_of_a_button(
     await db.flush()
     state = (await client.get(PROFILE_BLOCK, headers=await known_phone_cookie(moved))).json()
     assert (state["enabled"], state["reason"]) == (False, home_login.CHAT_CHANGED)
+
+
+async def test_a_pending_promotion_reads_the_promotion_sentence_then_the_management_one(
+    client, db, make_worker, auth_cookie, device_cookie, switch_on, outbox
+):
+    """P-154 A3: the promotion is asked before the bundle, in the state read and the PUT.
+
+    Over HTTP `get_current_user` answers `promotion_pending` in front of both
+    routes, so their handlers are called with the person directly; the login
+    from home keeps its one refusal for every reason.
+    """
+    worker = await _armed(make_worker, db)
+    unknown = await _login(client, SimpleNamespace(phone=_phone()), ip="198.51.100.9")
+    director = await make_worker("super_admin")
+    moved = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/role",
+        json={"system_role": "senior"},
+        headers=auth_cookie(director),
+    )
+    assert moved.status_code == 200, moved.text
+    worker = await _reload(db, worker.id)
+    assert promotion_step(worker) == "password"
+    assert hs.home_door_open(worker, await hs.read_auth_settings(db)) == "promotion"
+    notices = len(outbox.sent)  # the role notice; no login prompt may follow it
+
+    state = await auth_router_module.home_login_state(_request(), current_user=worker, db=db)
+    assert (state["available"], state["reason"]) == (False, home_login.PROMOTION_FIRST)
+    with pytest.raises(HTTPException) as put:
+        await auth_router_module.set_home_login(
+            auth_router_module.HomePasswordBody(password="новий-пароль-вдома-7"),
+            _request(),
+            Response(),
+            current_user=worker,
+            db=db,
+        )
+    assert (put.value.status_code, put.value.detail) == (403, home_login.PROMOTION_FIRST)
+    assert (await client.get(PROFILE_BLOCK, headers=await device_cookie(worker))).json()[
+        "code"
+    ] == "promotion_pending"
+    refused = await _login(client, worker)
+    assert (refused.status_code, refused.content) == (unknown.status_code, unknown.content)
+
+    worker.password_hash = hash_secret("пароль-керівника-42")
+    worker.tg_chat_id = worker.tg_chat_id or _chat()
+    await db.flush()
+    assert promotion_step(worker) is None
+    headers = await device_cookie(worker)
+    state = (await client.get(PROFILE_BLOCK, headers=headers)).json()
+    assert (state["available"], state["reason"]) == (False, home_login.MANAGEMENT_DOOR)
+    resp = await client.put(
+        PROFILE_BLOCK, json={"password": "новий-пароль-вдома-7"}, headers=headers
+    )
+    assert (resp.status_code, resp.json()["detail"]) == (403, home_login.MANAGEMENT_DOOR)
+    refused = await _login(client, worker)
+    assert (refused.status_code, refused.content) == (unknown.status_code, unknown.content)
+    assert len(outbox.sent) == notices
+    assert await _rows(db, worker.id) == []
 
 
 async def test_switching_off_and_ending_one_session(

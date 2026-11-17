@@ -1525,8 +1525,9 @@ async def set_home_login(
     credential, and this is the forgot-password road. No Telegram press for
     this device; the chat hears of it with a «Вимкнути» button.
     """
-    if home_login.management_bundle(current_user):
-        raise HTTPException(status_code=403, detail=home_login.MANAGEMENT_DOOR)
+    refused = home_login.bundle_refusal(current_user)
+    if refused is not None:
+        raise HTTPException(status_code=403, detail=refused)
     jti = session_id_of(request)
     if await worker_devices.trusted_device_of(db, jti, current_user.id) is None:
         raise HTTPException(status_code=403, detail=worker_devices.NOT_A_KNOWN_PHONE)

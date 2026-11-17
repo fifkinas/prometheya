@@ -61,6 +61,7 @@ from core.ratelimit import client_ip
 from core.redis_client import redis_client, redis_get_str
 from core.role_registry import password_2fa_roles
 from core.schemas import post_label
+from core.security import promotion_step
 from core.sessions import device_label_from
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, AuthSettings, HomeSession, Worker
@@ -85,7 +86,10 @@ NEEDS_FLOOR_PROOF = "Відскануйте код зі столу"
 CHAT_CHANGED = "Telegram змінився — задайте пароль ще раз"
 SWITCH_OFF = "Вхід з дому зараз вимкнено на заводі"
 MANAGEMENT_DOOR = "Для керівників вхід з дому — це звичайний вхід за паролем і Telegram"
-PROMOTION_FIRST = "Спершу завершіть підвищення — потім можна вмикати вхід з дому"
+PROMOTION_FIRST = (
+    "Вас підвищено — спершу завершіть підвищення: пароль і Telegram. Після цього "
+    "входитимете з дому звичайним входом керівника."
+)
 ARCHIVED = "Обліковий запис переведено в архів"
 PROBATION_HOME = (
     "Цей телефон довірений лише сьогодні — увімкнути вхід з дому можна через 2 години після входу"
@@ -695,6 +699,19 @@ async def logout(db: AsyncSession, home_code: str | None) -> None:
 
 def management_bundle(worker: Worker) -> bool:
     return worker.system_role in password_2fa_roles()
+
+
+def bundle_refusal(worker: Worker) -> str | None:
+    """The PUT's first refusal for a password post: a pending promotion before the bundle.
+
+    The order of `home_door_open` (P-154 A3): somebody promoted a moment ago
+    has no password yet, so «use the ordinary login» would send them nowhere.
+    """
+    if promotion_step(worker) is not None:
+        return PROMOTION_FIRST
+    if management_bundle(worker):
+        return MANAGEMENT_DOOR
+    return None
 
 
 # --- The plant's switch on «Система» (D4) -----------------------------------------

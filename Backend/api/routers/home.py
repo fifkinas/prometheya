@@ -86,11 +86,13 @@ async def home_login_status(
 ) -> dict[str, Any]:
     """`pending`, `denied`, `expired` or `success`; success sets the cookie once.
 
-    Only for the browser that started the login (its nonce cookie); the nonce is
-    spent and cleared with every final answer.
+    Only for the browser that started the login (its nonce cookie). The cookie
+    is cleared only by `success` and `denied`, the two answers reached after the
+    nonce matched this poll: an `expired` answer (a stale tab, a record past its
+    300 s, another browser's nonce) leaves it to the newer login it may belong to.
     """
     answer = await home_login.login_status(db, poll_token, request, home_login_nonce)
-    if answer.status != "pending":
+    if answer.status in ("success", "denied"):
         clear_login_nonce_cookie(response)
     if answer.status == "success" and answer.opened is not None:
         set_home_cookie(response, answer.opened.token)
