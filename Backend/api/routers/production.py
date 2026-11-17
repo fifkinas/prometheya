@@ -657,6 +657,8 @@ class TabletBeat(BaseModel):
     # «Т-6a»: `pointerdown` on the page since the last beat; clamped by the
     # service, never refused -- a strange count must not cost the beat.
     touches: int = 0
+    # «Т-13a»: the screen as the page reads it; None when it cannot tell.
+    screen_on: bool | None = None
 
 
 class TabletAck(BaseModel):
@@ -707,6 +709,7 @@ async def tablet_beat(
         address=client_ip(request),
         bursts=data.bursts,
         kid=identity,
+        screen_on=data.screen_on,
     )
     _follow_tablet_move(response, identity, result["commands"])
     # After the row: `record_beat` has proved the table exists («Т-6a»).
@@ -742,6 +745,7 @@ async def tablet_home_beat(
         plugged=data.plugged,
         address=client_ip(request),
         kid=identity,
+        screen_on=data.screen_on,
     )
     _follow_tablet_move(response, identity, result["commands"])
     return _ok(result)

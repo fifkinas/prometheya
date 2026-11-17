@@ -3602,6 +3602,12 @@ class StationTablet(Base):
     scanner_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
     battery_min_today: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     beats_missed_today: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    # «Т-13a»: what the last beat said about the screen; NULL when the page
+    # cannot tell (a bare browser). `dark_beat_at` is the last beat that said
+    # «off» -- a page under Fully that beat in the dark proves it lives there
+    # (P-143a), and only then is its screen turned on from the site.
+    screen_on: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    dark_beat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("device_id", name="uq_station_tablets_device"),
@@ -5500,6 +5506,96 @@ class KioskSettings(Base):
     )
 
     __table_args__ = (CheckConstraint("id = 1", name="ck_kiosk_settings_singleton"),)
+
+
+class TabletScreenSettings(Base):
+    """When the table tablets' screens are on, for all of them at once («Т-13a», P-143 D1).
+
+    One row (`id = 1`). The plant has no night shift, so the hours are one
+    working day -- `on_at < off_at` is a CHECK; the day a night shift appears
+    the rule is redesigned, not bent. `weekdays` is a bitmask, bit 0 = Monday
+    (Mon-Sat = 63). `override` is the manual «Увімкнути» / «Вимкнути» pressed on
+    «Пристрої»: it holds until `override_until`, or with a NULL end until the
+    next press when the schedule is off. The target a tablet follows is
+    `services/tablet_screen.target`, the server's copy of the shell's clock.
+    """
+
+    __tablename__ = "tablet_screen_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    by_schedule: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    on_at: Mapped[time] = mapped_column(Time, nullable=False, server_default=sa_text("'07:00'"))
+    off_at: Mapped[time] = mapped_column(Time, nullable=False, server_default=sa_text("'19:00'"))
+    weekdays: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default=sa_text("63")
+    )
+    override: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    override_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_tablet_screen_settings_updated_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+    updated_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_tablet_screen_settings_singleton"),
+        CheckConstraint("on_at < off_at", name="ck_tablet_screen_settings_hours"),
+        CheckConstraint(
+            "override IS NULL OR override IN ('on', 'off')",
+            name="ck_tablet_screen_settings_override",
+        ),
+        CheckConstraint(
+            "override_until IS NULL OR override IS NOT NULL",
+            name="ck_tablet_screen_settings_until",
+        ),
+        CheckConstraint("weekdays BETWEEN 0 AND 127", name="ck_tablet_screen_settings_weekdays"),
+    )
+
+
+class TabletShellSettings(Base):
+    """The tablets' service PIN, as its record only («Т-14», P-154 D5).
+
+    One row (`id = 1`). The PIN itself is never stored: PBKDF2-HMAC-SHA256 at
+    `pin_iterations` rounds (600 000 when written) over 16 random bytes of
+    `pin_salt` gives the 32 bytes of `pin_hash`, exactly what the shell's
+    `PBEKeySpec(pin, salt, iterations, 256)` recomputes on the tablet. The record
+    leaves the server only in the shell's own orders answer (D2.2), never in a
+    beat. The four of the record are all there or none; `pin_set_by_id` stays
+    outside that rule, because its key sets NULL when the person is removed.
+    """
+
+    __tablename__ = "tablet_shell_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pin_salt: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    pin_hash: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    pin_iterations: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pin_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pin_set_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_tablet_shell_settings_pin_set_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_tablet_shell_settings_singleton"),
+        CheckConstraint(
+            "(pin_salt IS NULL AND pin_hash IS NULL AND pin_iterations IS NULL "
+            "AND pin_set_at IS NULL) "
+            "OR (pin_salt IS NOT NULL AND pin_hash IS NOT NULL AND pin_iterations IS NOT NULL "
+            "AND pin_set_at IS NOT NULL AND octet_length(pin_salt) >= 16 "
+            "AND octet_length(pin_hash) = 32)",
+            name="ck_tablet_shell_settings_pin_whole",
+        ),
+        CheckConstraint(
+            "pin_iterations IS NULL OR pin_iterations BETWEEN 600000 AND 2000000",
+            name="ck_tablet_shell_settings_pin_rounds",
+        ),
+    )
 
 
 class PayrollSettings(Base):

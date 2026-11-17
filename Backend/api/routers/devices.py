@@ -29,6 +29,7 @@ from services import (
     station_commands,
     station_tablets,
     station_touches,
+    tablet_screen,
     worker_devices,
 )
 from services.admin_authority import assert_can_manage
@@ -184,6 +185,69 @@ async def list_touches(
 ) -> dict:
     """«Дотики за 14 днів» («Т-6a»): touches and phone opens per table, per Kyiv day."""
     return {"status": "success", "data": await device_admin.touch_days(db, days)}
+
+
+class ScreenPlanDraft(BaseModel):
+    """«Екрани планшетів» («Т-13a»): the switch, the two times, the days.
+
+    Loose on purpose: the service refuses in Ukrainian, a pydantic range error
+    would reach the block as an English list.
+    """
+
+    by_schedule: bool
+    on_at: str = Field(max_length=8)
+    off_at: str = Field(max_length=8)
+    weekdays: int
+
+
+class ScreenPress(BaseModel):
+    """«Увімкнути всі екрани» or «Вимкнути всі екрани»."""
+
+    action: str = Field(max_length=8)
+
+
+# Declared before `/devices/tablets/{tablet_id}`: a PUT to «screens» must not be
+# read as a tablet id.
+@router.get("/devices/tablets/screens", dependencies=[_devices_read])
+async def get_tablet_screens(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """The block «Екрани планшетів»: the plan, the state in words, who can be reached."""
+    return {"status": "success", "data": await tablet_screen.read(db)}
+
+
+@router.put("/devices/tablets/screens", dependencies=[_devices_write])
+async def put_tablet_screens(
+    data: ScreenPlanDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Зберегти розклад»: one journal line, and every seated tablet takes it in seconds."""
+    return {
+        "status": "success",
+        "data": await tablet_screen.write(
+            db,
+            by_schedule_on=data.by_schedule,
+            on_at=data.on_at,
+            off_at=data.off_at,
+            weekdays=data.weekdays,
+            actor=current_user,
+        ),
+    }
+
+
+@router.post("/devices/tablets/screens/override", dependencies=[_devices_write])
+async def press_tablet_screens(
+    data: ScreenPress,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Увімкнути всі екрани» / «Вимкнути всі екрани», with a result line that names the reach."""
+    return {
+        "status": "success",
+        "data": await tablet_screen.press(db, data.action, current_user),
+    }
 
 
 @router.put("/devices/tablets/{tablet_id}", dependencies=[_devices_write])

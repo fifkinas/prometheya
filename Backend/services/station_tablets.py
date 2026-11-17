@@ -55,7 +55,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.timeutils import KYIV_TZ
 from database.models import AdminActionLog, StationTablet, Worker, Workplace
-from services import pilot_meter
+from services import pilot_meter, tablet_screen
 
 JOURNAL = "Пристрої"
 
@@ -493,6 +493,7 @@ async def record_beat(
     address: str | None,
     bursts: object = None,
     kid: str | None = None,
+    screen_on: bool | None = None,
 ) -> dict:
     """The beat of a page at a table. `kid` is the kiosk identity it came under («СК-38»)."""
     if not DEVICE_ID_RE.match(device_id or ""):
@@ -511,6 +512,7 @@ async def record_beat(
         address=address,
         bursts=bursts,
         kid=kid,
+        screen_on=screen_on,
     )
 
 
@@ -525,6 +527,7 @@ async def record_home_beat(
     plugged: bool | None,
     address: str | None,
     kid: str | None = None,
+    screen_on: bool | None = None,
 ) -> dict:
     """The beat of a page on the bare `/station`: the page asks where it belongs («СК-38»).
 
@@ -550,6 +553,7 @@ async def record_home_beat(
         address=address,
         bursts=None,
         kid=kid,
+        screen_on=screen_on,
     )
     return {**result, "bound": table.code if table is not None else None}
 
@@ -566,12 +570,17 @@ async def _record(
     address: str | None,
     bursts: object,
     kid: str | None,
+    screen_on: bool | None = None,
 ) -> dict:
     """Write the tablet's row and hand it its command. One UPDATE on a quiet beat.
 
     `bursts` is what the page's wedge meter heard since the last beat; it goes
     to the pilot's measure (`pilot_meter`) after the row is committed, so a
     Redis hiccup never costs the tablet its row.
+
+    «Т-13a»: `screen_on` is what the page read of its screen (NULL: it cannot
+    tell); a beat that says «off» stamps `dark_beat_at` -- the proof that the
+    page beats in the dark (P-143a). The answer carries the screen plan.
     """
     before = (
         await db.execute(select(StationTablet).where(StationTablet.device_id == device_id))
@@ -602,6 +611,8 @@ async def _record(
         last_seen_at=now,
         battery_min_today=lowest,
         beats_missed_today=missed,
+        screen_on=screen_on,
+        dark_beat_at=now if screen_on is False else None,
     )
     stmt = insert.on_conflict_do_update(
         constraint="uq_station_tablets_device",
@@ -624,6 +635,9 @@ async def _record(
             "offline_notified_at": None,
             "battery_min_today": insert.excluded.battery_min_today,
             "beats_missed_today": insert.excluded.beats_missed_today,
+            "screen_on": insert.excluded.screen_on,
+            # The last dark beat is kept until the next one: the proof does not fade.
+            "dark_beat_at": func.coalesce(insert.excluded.dark_beat_at, StationTablet.dark_beat_at),
         },
     ).returning(StationTablet.id, StationTablet.label_uk, StationTablet.model)
     tablet_id, label, written_model = (await db.execute(stmt)).one()
@@ -650,6 +664,7 @@ async def _record(
         "name": _name_of(label, written_model, device_id),
         "commands": take(tablet_id, kid),
         "kiosk_id": kid,
+        "screen": tablet_screen.wire(await tablet_screen.load(db), now),
     }
 
 
@@ -721,6 +736,11 @@ async def list_tablets(db: AsyncSession) -> list[dict]:
             "beats_missed_today": (
                 t.beats_missed_today if _kyiv_day(t.last_seen_at) == today else None
             ),
+            # «Т-13a»: «екран увімкнено» / «екран вимкнено», nothing when unknown;
+            # the carrier and the dark beat say whether the site can light it.
+            "screen_on": t.screen_on,
+            "carrier": tablet_screen.carrier_of(t.app),
+            "dark_beat_at": t.dark_beat_at,
         }
         for t in sorted(rows, key=order)
     ]

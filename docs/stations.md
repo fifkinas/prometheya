@@ -596,6 +596,53 @@ re-plugs counted; whether the hub is a keyboard itself; the word `usb_pulse` say
 a PIN set in door 1, then a restart from the power menu inside the window — the locked boot's
 `resetPasswordWithToken` clears it before the first unlock.
 
+### The tablets' screens («Т-13»)
+
+The owner, 16.11.2026: every tablet lights at 7 and goes dark at 19, the hours are set from
+the site, and one button lights or darkens them all (plan P-143, P-143a). Before, the hours
+were Fully's «Scheduled sleep / wake» typed on each tablet — 110 visits for one change.
+
+- **One plan, one row.** `tablet_screen_settings` (`id = 1`): `by_schedule`, `on_at` 07:00,
+  `off_at` 19:00, `weekdays` (bit 0 = Monday, Mon–Sat = 63), the manual `override`
+  (`on`/`off`) with `override_until`, who changed it. `on_at < off_at` is a CHECK — the plant
+  has no night shift; the day one appears the rule is redesigned, not bent.
+- **One rule.** `services/tablet_screen.py: target(settings, now) → (want, until)`, pure, Kyiv
+  time: the override while it lasts (no end = until the next press); the schedule off →
+  «on»; no working day chosen → «off»; else the hours, `until` the next boundary. The shell's
+  `ScreenClock.kt` is its copy and both are tested on the same table of moments (the boundary
+  minute, Saturday 19:00 → Monday 07:00, an override across midnight, both clock changes of
+  2027 — 35 and 37 hours from Saturday evening to Monday morning).
+- **The wire is a target, not a command.** Both beat answers carry `screen: {want, until,
+  by_schedule, on_at, off_at, weekdays, server_now, manual}` — nothing to acknowledge, a missed
+  minute heals at the next beat, and the shell keeps the last plan and flips by its own clock
+  with the network down. `manual` is the page's (P-143a below); the shell ignores it. The beat
+  body gains `screen_on` (what the page read, null when it cannot tell); a beat that says
+  `false` stamps `station_tablets.dark_beat_at`, which later lit beats do not clear.
+- **A press reaches the floor in seconds.** Every write changes `tablet_screen.mark()`; the
+  station view carries it as `tablet_screen_mark` and every seated tablet's topic is nudged,
+  so each page refetches its view, sees a new mark and beats at once. An unbound tablet
+  follows within its minute. The mark is process memory, like the command box.
+- **«Пристрої» → «Планшети столів» → «Екрани планшетів»** (`GET`/`PUT
+  /api/v1/admin/devices/tablets/screens`, `POST …/screens/override` with `{action: on|off}`;
+  `MANAGE_DEVICES`, the `printer_admin` write bucket, refused under view-as, journaled under
+  «Пристрої»: «Змінив розклад екранів планшетів: 07:00–19:00, пн–сб» · «Вимкнув екрани всіх
+  планшетів до пн 07:00» · «Увімкнув екрани всіх планшетів до 21:10» · «Скасував ручне
+  вимкнення екранів планшетів — далі за розкладом»). «Вимкнути» holds until the next «Вмикати
+  о» (with the schedule off, until somebody lights them). «Увімкнути» outside the hours holds
+  two hours; inside them it only cancels a manual «off». The answer's `line` is the state in
+  words («Увімкнені до 19:00» · «Вимкнені до пн 07:00» · «Увімкнені вручну до 21:10, далі за
+  розкладом»), `working_now` says whether «Вимкнути» must ask first, and `reach` counts the
+  tablets at tables: `seated`, `online`, `can_darken` (ours or Fully, on the line) and
+  `can_light` (ours, a Fully that has beaten in the dark, or a bare browser, which never goes
+  dark). A press answers `result`: «Екрани гаснуть на N з M столів до вт 07:00.» or «Увімкнено
+  N з M. Решта K увімкнуться самі за годинником планшета.» — never a tablet it cannot reach.
+- **The watch** (P-143 D8). `station_watch` calls no tablet silent while the plan says «off»
+  or said «off» five minutes ago (`tablet_screen.told_dark`), and stamps nothing then: a
+  tablet still silent five minutes after its screen lit is told. `STATION_WATCH_HOURS` stays
+  the watch's own rule. A Fully tablet whose own clock wakes it later than a moved «Вмикати о»
+  can be called silent in that gap — the recipe sets Fully's wake to the plan's «Вмикати о»
+  of the day it was installed (P-143a).
+
 ## Every device on the site («С»)
 
 Batch «С» (designed 27.09.2026; «С-2» is the server half) answers the owner's two asks of 19.09.2026: a new printer finds itself and tells everybody, and every PC, printer, scanner and monitor is on one page, renamed on the site.

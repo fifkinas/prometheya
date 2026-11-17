@@ -117,6 +117,7 @@ from services import (
     scan_write_off,
     station_day,
     station_tablets,
+    tablet_screen,
     unit_labels,
     warehouse_ledger,
     worker_journal,
@@ -4864,6 +4865,9 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         # The page refetches this view on every push of its topic and beats
         # at once when this is true, so the command does not wait a minute.
         "tablet_command_waiting": station_tablets.command_waiting(workplace.code),
+        # «Т-13a»: changes on every change of the screens' plan; a tablet page
+        # that sees it change beats at once and takes the new plan.
+        "tablet_screen_mark": tablet_screen.mark(),
         # «И-6d»: who today's plan puts here, or null for a table anyone may take.
         "plan": await day_plan.plan_block(db, workplace.id, today_kyiv()),
         # The seated person's day: the percent, the runs, the remainder.
