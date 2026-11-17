@@ -490,8 +490,9 @@ sentence, which tells somebody with no password yet to use the ordinary login.
 The order matters only to the two reads a signed-in person makes about their
 own account — `GET` and `PUT /auth/profile/home-login`, through
 `closed_sentence` and `home_login.bundle_refusal` — where `promotion` reads
-«Вас підвищено — спершу завершіть підвищення: пароль і Telegram. Після цього
-входитимете з дому звичайним входом керівника.» and `management` reads «Для
+«Спершу завершіть налаштування входу керівника: пароль і Telegram. Після цього
+входитимете з дому звичайним входом керівника.» — worded for a manager who
+unlinked the bot as well, whom `promotion_step` also answers — and `management` reads «Для
 керівників вхід з дому — це звичайний вхід за паролем і Telegram». (Over HTTP
 `get_current_user` answers `promotion_pending` in front of both routes while
 the promotion waits, so the promotion screen is what the person actually sees;

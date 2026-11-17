@@ -1400,6 +1400,15 @@ async def test_a_pending_promotion_reads_the_promotion_sentence_then_the_managem
     assert len(outbox.sent) == notices
     assert await _rows(db, worker.id) == []
 
+    # A manager of long standing who unlinked the bot reads the same sentence,
+    # so it may not say «you were promoted».
+    worker.tg_chat_id = None
+    await db.flush()
+    assert promotion_step(worker) == "telegram"
+    state = await auth_router_module.home_login_state(_request(), current_user=worker, db=db)
+    assert state["reason"] == home_login.PROMOTION_FIRST
+    assert "підвищено" not in home_login.PROMOTION_FIRST
+
 
 async def test_switching_off_and_ending_one_session(
     client, db, make_worker, known_phone_cookie, switch_on

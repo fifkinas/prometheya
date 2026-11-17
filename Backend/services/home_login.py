@@ -86,8 +86,11 @@ NEEDS_FLOOR_PROOF = "Відскануйте код зі столу"
 CHAT_CHANGED = "Telegram змінився — задайте пароль ще раз"
 SWITCH_OFF = "Вхід з дому зараз вимкнено на заводі"
 MANAGEMENT_DOOR = "Для керівників вхід з дому — це звичайний вхід за паролем і Telegram"
+# Also read by a long-standing manager who unlinked the bot (`promotion_step`
+# answers "telegram" for them too), so it names the unfinished sign-in, not a
+# promotion.
 PROMOTION_FIRST = (
-    "Вас підвищено — спершу завершіть підвищення: пароль і Telegram. Після цього "
+    "Спершу завершіть налаштування входу керівника: пароль і Telegram. Після цього "
     "входитимете з дому звичайним входом керівника."
 )
 ARCHIVED = "Обліковий запис переведено в архів"
