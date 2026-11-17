@@ -165,10 +165,12 @@ def home_door_open(worker: Worker, settings: AuthSettings | None) -> ClosedReaso
         return "switch_off"
     if worker.archived_at is not None:
         return "archived"
-    if worker.system_role in password_2fa_roles():
-        return "management"
+    # The promotion before the bundle (P-154 A3): `promotion_step` answers only
+    # inside the bundle, so asked second it could never be reached.
     if promotion_step(worker) is not None:
         return "promotion"
+    if worker.system_role in password_2fa_roles():
+        return "management"
     if not worker.home_password_hash:
         return "no_password"
     if not worker.tg_chat_id:

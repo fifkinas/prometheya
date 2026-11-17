@@ -476,14 +476,28 @@ with a stale cookie needs.
 **Five conditions, asked at every request** (`home_door_open`, D3), in order:
 the plant's switch «Вхід з дому для працівників» on «Система»
 (`auth_settings.home_login_enabled`, one row, off by default, `MANAGE_SYSTEM`,
-journalled under «Доступ»); the account is not archived; it is not a password
-post (`password_2fa_roles()`) and no promotion is pending; a home password is
-set; and the chat bound now is the chat the password was set from
+journalled under «Доступ»); the account is not archived; no promotion is
+pending (`promotion_step`), and then it is not a password post
+(`password_2fa_roles()`); a home password is set; and the chat bound now is the chat the password was set from
 (`home_password_chat_id`) **and** the password is no older than that binding
 (`home_password_set_at >= workers.tg_bound_at`). `get_home_user` adds the cookie checks in D8's order:
 the verifier → the worker → `ver` equals `token_version` → a live row of that
 worker by `jti` → not past `expires_at` → the row is not older than
-`home_password_set_at`. Because all of it is asked per request, the seven
+`home_password_set_at`. The promotion is asked before the bundle (P-154 A3):
+`promotion_step` answers only inside `password_2fa_roles()`, so asked second it
+could never be reached and a person promoted a moment ago read the management
+sentence, which tells somebody with no password yet to use the ordinary login.
+The order matters only to the two reads a signed-in person makes about their
+own account — `GET` and `PUT /auth/profile/home-login`, through
+`closed_sentence` and `home_login.bundle_refusal` — where `promotion` reads
+«Спершу завершіть налаштування входу керівника: пароль і Telegram. Після цього
+входитимете з дому звичайним входом керівника.» — worded for a manager who
+unlinked the bot as well, whom `promotion_step` also answers — and `management` reads «Для
+керівників вхід з дому — це звичайний вхід за паролем і Telegram». (Over HTTP
+`get_current_user` answers `promotion_pending` in front of both routes while
+the promotion waits, so the promotion screen is what the person actually sees;
+the sentence is the service's answer behind it.) `/home/login` gives its one
+refusal for every reason, in any order. Because all of it is asked per request, the seven
 paths that empty or move `tg_chat_id` (forgetting the phone the chat stands on,
 the keepers' clear, the first-password and promotion routes, a Telegram 403, a
 neighbour binding the same chat, the promotion undo) need no hook: the next home
@@ -501,7 +515,14 @@ differs from the one the account holds (a re-bind to the same held chat is no
 new binding), and `foreman_service.undo_promotion_password`. A binding newer
 than the password reads as «changed chat»: every older session and the old
 password are dead until a new password is set after it. NULL — a chat bound
-before the column existed — passes.
+before the column existed — passes. Nothing but habit would keep a third bind
+site from forgetting the stamp, so `tests/test_chat_bind_stamp.py` holds it
+over the AST: every write of a value other than None to `tg_chat_id` under
+`Backend/` (outside `tests/` and `alembic/`) — an attribute assignment, a
+`.values(...)` or constructor keyword, a dict key, a `setattr` — needs a write
+to `tg_bound_at` in the same function. A clear (`= None`) needs none. It also
+checks that the scan still sees today's two sites, and runs itself on a
+synthetic snippet to prove that it fails.
 
 **Setting it.** `PUT /auth/profile/home-login` from «Мій профіль», with the same
 gates as the Telegram link: not a table session, the floor proof, not a password
@@ -557,8 +578,15 @@ was sent for. `POST /home/login` also sets `home_login_nonce` — random,
 HttpOnly, SameSite=Strict, `Secure` by `COOKIE_SECURE`, `Path=/api/v1/home`,
 five minutes — and the request record keeps only its SHA-256. The poll without
 that cookie, or with another browser's, answers exactly what an unknown token
-answers («expired»). Every final answer clears the cookie, and the `GETDEL`
-that issues the session spends the record, so the nonce cannot be replayed. A press from another chat, or by
+answers («expired»). Only `success` and `denied` clear the cookie (P-154 A1):
+those two are reached only after the nonce matched the poll, so they prove the
+cookie was that login's own. An «expired» answer proves nothing about it. A
+stale tab, a record past its 300 s or another login's poll would otherwise
+clear the one cookie a browser has. A newer login in the same browser would
+then lose its nonce and read «expired» too. So an «expired» answer leaves the
+cookie to its own five minutes. Nothing is weakened: a nonce is worthless
+without its poll record, and the `GETDEL` that issues the session spends the
+record, so the nonce cannot be replayed. A press from another chat, or by
 another person inside the owner's chat, confirms nothing. «Ні» burns the
 password and ends every home session. `POST /home/logout` ends this session
 only. The e2e stack delivers the press to its log (`core/e2e_two_factor.py`);
