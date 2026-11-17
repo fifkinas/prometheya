@@ -466,6 +466,17 @@ them («… немає людей з оформленням «Офіційно»
   присутні», «Відсутні», «Усього у списку», and a line per kind when two or
   more are ticked). The 17:40 file, Drive and the plain downloads pass neither,
   and a test compares the plain download with the builder part for part.
+- **The period file has no count line per kind** (P-154 B5, kept on purpose):
+  a person is a row per day there, so «Офіційні: N чол.» over a period would
+  add up person-days and read as people
+  (`test_the_period_file_has_no_count_line_per_kind`).
+- **A correction is not held back by an earlier export** (P-154 B4). A file
+  already downloaded is not a lock: «Діє з» moved or a change cancelled after
+  it re-files the days, and the next download of the same day or period
+  follows the base (`test_a_correction_is_not_held_back_by_a_list_already_taken`
+  downloads «Офіційні», moves «Діє з» past that day, and the second download
+  is the 404 sentence). The journal keeps who changed what after which
+  download.
 - **Names:** `Явка_{date}_офіційні_стажери.xlsx`, `Явка_проміжна_…` in preview,
   `Явка_{date}_за_оформленням.xlsx` for all four, `Явка_{start}_{end}_…` for a
   period, through `content_disposition()` (invariant 13).

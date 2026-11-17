@@ -1800,9 +1800,26 @@ and its `delete_workers` reading left every host.
   the stored date, or today once the kind is changed; never later than today
   (a hire entered ahead: their first day). Only a date somebody typed is sent
   (`employment_kind_since`) — untouched, the server counts a change from today.
-  A date typed for an unchanged kind is a correction of the date alone; the
-  server adds a row and a journal line and refuses a date before the previous
-  change in its own words.
+  A date typed for an unchanged kind is a correction of the date alone,
+  earlier or later; the server refuses a date that reaches the previous run in
+  its own words. While the typed date differs from the saved one, the hint
+  under the field says how far it moves (`sinceShiftHint`: «Було з … — стане
+  з …: на N днів раніше/пізніше»).
+- **The quiet line and «Скасувати останню зміну»** (P-154 B3), only for an
+  `export_salary` holder: under the two fields one muted line says what the
+  base holds — «Офіційно з 07.10.2026 · до того Неофіційно з 17.09.2026»
+  (`employmentHistoryLine`, from `employment_previous` in the staff payload;
+  no «до того» for a first run, no date for a run before the records). Beside
+  it a ghost text button cancels the last change by `POST
+  …/employment-kind/undo` with no confirmation — the cancel is itself
+  reversible by a change back, and the journal keeps both. The answer is the
+  card's block (`EmploymentBlockSchema`): the fields and the line are redrawn
+  from it, never from what the client guessed, and the toast names what holds
+  again (`undoneLine`: «Зміну скасовано: знову «Неофіційно» з 17.09.2026»). A
+  refusal (409 for a first run) is the server's sentence in a toast and
+  nothing moves (invariant 29). The profile save answers the same block under
+  `employment` for an office reader, so the line follows a save too; a block
+  that does not parse is dropped and the next load redraws it.
 
 ## A month is for reading; the debt is not a month
 

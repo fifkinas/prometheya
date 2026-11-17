@@ -3120,35 +3120,58 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
   `valid_from` not after the day; a day before every row takes the earliest
   row; no row is «не вказано». `1970-01-01` (`SINCE_BEFORE_RECORDS`) stands for
   «before any record» and is never shown.
-- **One writer, one reader.** `employment_history.record` (an `ON CONFLICT`
-  upsert on the natural key, invariant 8; the caller commits), its
-  `record_change` for a change of the kind, and `kinds_on` / `history`;
-  nothing else names the table (`tests/test_employment_history.py`).
-  `admin_people` writes at registration (dated by `starts_on` or today) and at
-  the card's save, in the same transaction as the column. Rows are never
-  deleted: a correction of «Діє з» adds a row.
-- **«Діє з» on the card** (`employment_kind_since` on the profile PUT), behind
-  `EXPORT_SALARY` like the column on every screen: without it either key is a
-  403 that names neither the kind nor a date, raised before the history is
-  read (a foreman holds `REGISTER_WORKERS`; review of «Ж-9»). The save locks
-  the worker's row (`FOR UPDATE`) first, so two saves of one card are judged
-  one after the other (`tests/test_concurrency.py`). A change counts from
-  today by default (a future hire: their first day); never later than that
-  (««Діє з» не може бути пізніше за сьогодні»); not before the day the current
-  kind's run STARTED — the earliest of the trailing rows that carry it, not
-  the newest («Раніше, dd.mm.yyyy, оформлення вже змінювали — дата має бути
-  пізнішою»; for a hire who has not started, «Перший робочий день — …»). A
-  row of that run dated after the change — the old start a correction left
-  behind — takes the new kind (`record_change`), or it would hand the old kind
-  back from its day; the fill replays a change line by the same rule. A date
-  sent alone for an unchanged kind moves its start EARLIER only — a later
-  start would leave the older row saying the kind held all along — and is
-  journaled «оформлення 'K': діє з … (було з …)».
+- **The table is the office's current statement** (P-154 B1, wave 2 of
+  17.11.2026), not an append-only log: who filed what and when lives in
+  `worker_journal` / `admin_action_logs`. It has exactly two moves, both in
+  `employment_history`: `record` (an `ON CONFLICT` upsert on the natural key,
+  invariant 8; the caller commits) and `refile` (re-file the rows of a span to
+  another kind, one `UPDATE … synchronize_session=False`). Nothing deletes a
+  row and nothing edits a `valid_from`. The readers are `kinds_on`, `history`,
+  `previous_runs` (one query for a list) and `card_block` (the card's three
+  keys); `run_start` / `previous_run` name the runs. Nothing else names the
+  table (`tests/test_employment_history.py`). `admin_people` writes at
+  registration (dated by `starts_on` or today) and at the card's acts, in the
+  same transaction as the column, after `FOR UPDATE` on the worker's row
+  (`tests/test_concurrency.py`).
+- **Terms.** The current run: the trailing rows that carry the card's kind. S:
+  the card's «Діє з» (else the run's first row; never `1970-01-01`). The
+  previous run: the block before it — kind prevK, first row P. L: today, or a
+  waiting hire's first day.
+- **The three acts on the card** (B2), all behind `EXPORT_SALARY` like the
+  column on every screen (without it either key is a 403 that names neither
+  the kind nor a date, raised before the history is read; a foreman holds
+  `REGISTER_WORKERS`):
+  1. *A change to K from D*, S ≤ D ≤ L: upsert (D, K), then `refile(K,
+     first=D)` so no later row of the old run hands the old kind back. D > L —
+     ««Діє з» не може бути пізніше за сьогодні»; D < S — «Нинішнє оформлення
+     діє з S — зміна не може бути раніше…» (a hire who has not started:
+     «Перший робочий день — …»). D = S with K = prevK is act 3.
+  2. *«Діє з» moved to D′* for an unchanged kind, P < D′ ≤ L (else «Раніше,
+     P, оформлення вже змінювали — дата має бути пізнішою»): moved later, the
+     run's days before D′ go back to prevK (`refile(prevK, first=run_first,
+     until=D′)`); then upsert (D′, K) and `refile(K, first=D′)` — the last
+     step keeps a repeat of the previous run after D′ (the leftover of an
+     earlier correction) from leaking prevK back into the run. Journaled
+     «оформлення 'K': діє з … (було з …)».
+  3. *Cancel the last change*: `POST
+     /api/v1/admin/workers/{id}/employment-kind/undo` (rate-limited, refused
+     under view-as by `core/security.py`) re-files the whole current run to
+     prevK; the card says prevK from P (no date when P is before the
+     records). No previous run — 409 «Скасовувати нічого: це перше оформлення
+     в історії…». Journaled «оформлення: скасовано зміну на 'K' з S — знову
+     'prevK'[ з P]» in both journals. The answer is the card's block, the
+     same three keys the save returns (the save adds them under `employment`
+     for an office reader).
+  A change, a correction and a cancel each leave the rows the journal replay
+  would build (the property test: 200 seeded sequences of the three acts,
+  rebuilt through the migration's `_apply_line` and compared row by row).
 - **Repair, then constrain.** Up reads `worker_journal` per person in order:
-  each «оформлення: 'X' на 'Y' [з dd.mm.yyyy]» line becomes a row (a same-day
-  pair keeps the later), the first change's «from» opens the history (dated by
-  the registration line when it names the same kind, else 1970), a correction
-  line becomes a row, an unknown label is skipped and counted, a line whose
+  each line is applied by the acts' own rules (`_apply_line`): «оформлення: 'X'
+  на 'Y' [з dd.mm.yyyy]» is act 1 (a same-day pair keeps the later), a
+  correction «діє з … (було з …)» is act 2, «скасовано зміну … — знову …» is
+  act 3; the first change's «from» opens the history (dated by
+  the registration line when it names the same kind, else 1970; a correction
+  with no rows yet seeds from «було з»), an unknown label is skipped and counted, a line whose
   person is gone is counted; a card whose newest row disagrees with it gets a
   closing row, counted. Only then the CHECK. «[МІГРАЦІЯ] Оформлення за датами:
   рядків заповнено N (людей M); … пропущено U; закривальних рядків … C; …
@@ -3157,7 +3180,9 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
   down to `e3c9a5d1f742`, plant D2's seven shapes (a chain of changes, a same-day
   pair, a card that contradicts its journal, an undated kind, the unknown
   label «Офіціально», a line with no worker, and the card's own dated lines —
-  «з dd.mm.yyyy», «діє з», a change inside the corrected run), up (the counts, the expected
+  «з dd.mm.yyyy», «діє з», a change inside the corrected run — and since
+  wave 2 a date moved later, a cancelled change and a change cancelled the
+  same day; people 9281–9289), up (the counts, the expected
   rows, the CHECK and the unique key bite), down (counted, the journal kept),
   up again (the same), the planted rows removed.
 
