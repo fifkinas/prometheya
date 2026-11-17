@@ -176,9 +176,30 @@ def attendance_order(rows: list[dict], role_priority: dict | None = None) -> lis
     return sorted(rows, key=attendance_sort_key(role_priority))
 
 
+# «Ж-9»: the note column only the by-«Оформлення» files carry.
+NOTE_HEADER = "Примітка"
+
+
 def generate_shift_report_buffer(
-    att_data, log_data, target_date=None, role_priority=None, revision: int = 1
+    att_data,
+    log_data,
+    target_date=None,
+    role_priority=None,
+    revision: int = 1,
+    *,
+    title_suffix: str | None = None,
+    list_totals: list[tuple[str, str]] | None = None,
 ):
+    """The «Явка» / «Виробіток» workbook of one day.
+
+    The two keywords are «Ж-9»'s and additive: `title_suffix` names the list
+    after the date («ЯВКА ЗА 02.11.2026 · ОФІЦІЙНІ»), `list_totals` adds bold
+    lines under the per-post block. Neither is passed by the 17:40 file, Drive
+    or the plain downloads, and with both absent the workbook is the one it
+    was (`tests/test_attendance_by_employment.py`). A «Примітка» column, which
+    only `services/employment_exports.py` puts in, takes the hours warning's
+    soft yellow.
+    """
     if not target_date:
         # today_kyiv() rather than date.today(): the container may start with a different
         # TZ, and then after 22:00 the report was dated tomorrow.
@@ -242,9 +263,10 @@ def generate_shift_report_buffer(
 
             max_col_idx = len(df_att.columns) - 1
             last_col_letter = xl_col_to_name(max_col_idx)
-            ws_att.merge_range(
-                f"A1:{last_col_letter}1", f"ЯВКА ЗА {date_str}{correction_mark}", title_format
-            )
+            title = f"ЯВКА ЗА {date_str}{correction_mark}"
+            if title_suffix:
+                title += f" · {title_suffix}"
+            ws_att.merge_range(f"A1:{last_col_letter}1", title, title_format)
 
             ws_att.set_column("A:A", 35, cell_left)
             ws_att.set_column(f"B:{last_col_letter}", 20, cell_center)
@@ -298,6 +320,24 @@ def generate_shift_report_buffer(
                 ws_att.write(current_row - 1, 0, sp, cell_left)
                 ws_att.write(current_row - 1, 1, f"{count} чол.", cell_center)
                 current_row += 1
+
+            # «Ж-9»: the formats are made only when used, so a plain file's
+            # styles stay what they were.
+            if NOTE_HEADER in df_att.columns:
+                note_col = xl_col_to_name(list(df_att.columns).index(NOTE_HEADER))
+                ws_att.set_column(f"{note_col}:{note_col}", 26, cell_center)
+                ws_att.conditional_format(
+                    f"{note_col}3:{note_col}{last_row_idx}",
+                    {"type": "no_blanks", "format": format_warn_time},
+                )
+            if list_totals:
+                total_left = _bordered(workbook, bold=True, align="left")
+                total_center = _bordered(workbook, bold=True)
+                current_row += 1
+                for label, value in list_totals:
+                    ws_att.write(current_row - 1, 0, label, total_left)
+                    ws_att.write(current_row - 1, 1, value, total_center)
+                    current_row += 1
 
             _finish_print_layout(ws_att, current_row - 1, max_col_idx)
 

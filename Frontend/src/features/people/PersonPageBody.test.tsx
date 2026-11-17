@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import PersonPageBody from './PersonPageBody';
 import { adminApi, type StaffMember, type WorkerRights } from '@/api/admin.api';
+import { ApiError } from '@/api/client';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi, type SystemRolesPayload } from '@/api/staff.api';
@@ -2300,5 +2301,90 @@ describe('the person page save waits for a change', () => {
         );
         expect(saveButton()).toBeEnabled();
         expect(screen.getByLabelText('ID-код')).toHaveValue('042');
+    });
+});
+
+/**
+ * «Діє з» («Ж-9b», P-138 D6): the day the paper counts «Оформлення» from. A
+ * list by kind for a past day reads it, so a correction of the date alone is
+ * a save of its own; an untouched field sends nothing and a changed kind then
+ * counts from today on the server.
+ */
+describe('PersonPageBody «Діє з»', () => {
+    const filed = {
+        ...worker,
+        employment_kind: 'unofficial',
+        employment_kind_since: '2026-09-01',
+    } as StaffMember;
+
+    it('shows the date the kind counts from and sends a corrected one alone', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        const since = await screen.findByLabelText('Діє з');
+        expect(since).toHaveValue('2026-09-01');
+        fireEvent.change(since, { target: { value: '2026-08-20' } });
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).toMatchObject({ employment_kind_since: '2026-08-20' });
+        expect(payload).not.toHaveProperty('employment_kind');
+    });
+
+    it('sends no date for a save that did not touch it', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        await changeCode('042');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).not.toHaveProperty('employment_kind_since');
+    });
+
+    it('sends a changed kind together with the date typed for it', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'official');
+        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-10-05' } });
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).toMatchObject({
+            employment_kind: 'official',
+            employment_kind_since: '2026-10-05',
+        });
+    });
+
+    it('says the refusal in the server words and keeps what was typed', async () => {
+        // Invariant 29: a write the server refused is never reported as done.
+        const refusal = 'Раніше, 01.09.2026, оформлення вже змінювали — дата має бути пізнішою';
+        vi.mocked(adminApi.updateWorkerProfile).mockRejectedValue(
+            new ApiError(422, { detail: refusal }),
+        );
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'official');
+        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-08-20' } });
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(await screen.findByText(refusal)).toBeInTheDocument();
+        expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
+        expect(screen.getByLabelText('Діє з')).toHaveValue('2026-08-20');
+        expect(screen.getByRole('button', { name: 'Зберегти' })).toBeEnabled();
+    });
+
+    it('is not drawn where «Оформлення» never arrived', async () => {
+        // A foreman's copy of the roster: neither field, so neither can be sent
+        // (the server refuses both to anyone without EXPORT_SALARY as well).
+        renderDossier({ canEditContacts: true });
+
+        await screen.findByLabelText('ID-код');
+        expect(screen.queryByLabelText('Діє з')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Оформлення')).not.toBeInTheDocument();
     });
 });

@@ -1778,6 +1778,32 @@ button went and nothing replaced it; `removeForeverDialog.ts` went with them. Th
 `foremanApi.archiveWorker(id, reason)`, which sends `mode=archive` explicitly; the `canDelete` prop
 and its `delete_workers` reading left every host.
 
+## «Оформлення» on the export panel and «Діє з» on the card («Ж-9», 16.11.2026)
+
+- **Four toggles, twice.** `ExportPanel` draws «Офіційні», «Неофіційні»,
+  «Стажери», «Не вказано» in the day row (only while «Явка» is the chosen kind
+  — «Виробіток» has no such column) and in the period row, each group its own
+  `aria-label`. They are the kind switch's own look, `aria-pressed` buttons,
+  because several may be on at once; drawn only for an `export_salary` holder
+  (`canExportSalary`, passed down from `PanelItemBody` through `MainTab`).
+  None on is the plain file by the plain route; any on calls
+  `directorApi.downloadAttendanceByEmployment` /
+  `downloadDayBookByEmployment`. The period button names its file («Явка за
+  період: офіційні + стажери»), and once a toggle is on the hint says what the
+  file holds. A refusal is the server's sentence — a toast for the day, the
+  line under the button for the period.
+- **The words live in `lib/employment.ts`**: `EMPLOYMENT_FILTERS` (the card's
+  order), the plural `EMPLOYMENT_FILTER_LABELS`, `employmentFilePart`,
+  `periodButtonLabel`, `EMPLOYMENT_FILTER_HINT`. A repeatable query parameter is
+  an array in `params` — `api/client.ts`'s `queryString` repeats the key.
+- **«Діє з»** sits under «Оформлення» on the person card while a kind is filed:
+  the stored date, or today once the kind is changed; never later than today
+  (a hire entered ahead: their first day). Only a date somebody typed is sent
+  (`employment_kind_since`) — untouched, the server counts a change from today.
+  A date typed for an unchanged kind is a correction of the date alone; the
+  server adds a row and a journal line and refuses a date before the previous
+  change in its own words.
+
 ## A month is for reading; the debt is not a month
 
 «Оплати» is drawn twice from one component — `WorkerPaymentsPanel`, as a tab of

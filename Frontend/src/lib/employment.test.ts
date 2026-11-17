@@ -1,6 +1,45 @@
 import { describe, expect, it } from 'vitest';
 
-import { employmentAfterPost, isTraineePost, traineePostHint } from './employment';
+import {
+    employmentAfterPost,
+    employmentFilePart,
+    isTraineePost,
+    orderedFilters,
+    periodButtonLabel,
+    traineePostHint,
+} from './employment';
+
+/**
+ * «Ж-9»: the four lists' names, file tails and the period button, matching
+ * what the server writes (`services/employment_exports.py`).
+ */
+describe('employment filters', () => {
+    it('keeps the card order whatever the ticking order', () => {
+        expect(orderedFilters(['none', 'trainee', 'official'])).toEqual([
+            'official',
+            'trainee',
+            'none',
+        ]);
+    });
+
+    it('names the file tail as the server does', () => {
+        expect(employmentFilePart(['trainee', 'official'])).toBe('офіційні_стажери');
+        expect(employmentFilePart(['none'])).toBe('без_оформлення');
+        expect(employmentFilePart(['none', 'trainee', 'unofficial', 'official'])).toBe(
+            'за_оформленням',
+        );
+    });
+
+    it('names the period button after the file it gives', () => {
+        expect(periodButtonLabel([])).toBe('Явка і виробіток за період');
+        expect(periodButtonLabel(['trainee', 'official'])).toBe(
+            'Явка за період: офіційні + стажери',
+        );
+        expect(periodButtonLabel(['official', 'unofficial', 'trainee', 'none'])).toBe(
+            'Явка за період: за оформленням',
+        );
+    });
+});
 
 /**
  * The trainee-post suggestion (owner, 11.09.2026) is one rule shared by three
