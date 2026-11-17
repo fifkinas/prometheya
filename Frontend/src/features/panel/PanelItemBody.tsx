@@ -520,6 +520,7 @@ export default function PanelItemBody({
                                 «Принтери» (R3); «Пристрої» links there. */}
                             {has('devices') && (
                                 <DevicesTab
+                                    canManageSystem={can('manage_system')}
                                     onOpenPrinters={
                                         ctx.opens('printers')
                                             ? () => ctx.goToTab('system', 'printers')

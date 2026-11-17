@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import { devicesApi, type StationTablet, type TableRef, type TabletAct } from '@/api/devices.api';
+import {
+    SHELL_ACTS,
+    devicesApi,
+    type StationTablet,
+    type TableRef,
+    type TabletAct,
+} from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
 import { Badge, Button, Card, CardHeader, Select, useConfirm, useToast } from '@/components/ui';
 import { kioskIdLine } from '@/features/stations/kioskIdentity';
@@ -9,10 +15,14 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 
 import InlineName from './InlineName';
 import RefusalLines from './RefusalLines';
+import TabletPinBlock from './TabletPin';
+import TabletScreensBlock from './TabletScreens';
 import {
     TABLET_COMMAND_WORD,
     chargeLine,
     pilotLines,
+    screenLines,
+    screenLockLine,
     tabletCommandLine,
     tabletStateLine,
     touchesLine,
@@ -24,6 +34,16 @@ const COMMAND_TONE = {
     bad: 'text-sm font-semibold text-danger',
 } as const;
 
+type Carrier = NonNullable<StationTablet['carrier']>;
+
+/** The row's carrier: the server's word, or read off `app` for an older server. */
+function carrierOf(tablet: StationTablet): Carrier {
+    if (tablet.carrier) return tablet.carrier;
+    if (tablet.app.startsWith('Прометея')) return 'shell';
+    if (tablet.app.startsWith('Fully')) return 'fully';
+    return 'browser';
+}
+
 /** «стіл «Збирання 1»», the subject of the confirms. */
 function tableOf(tablet: StationTablet): string {
     return tablet.workplace ? `стіл «${tablet.workplace.label_uk}»` : 'стіл цього планшета';
@@ -32,7 +52,7 @@ function tableOf(tablet: StationTablet): string {
 function commandConfirm(
     tablet: StationTablet,
     kind: TabletAct,
-): { title: string; message: string } {
+): { title: string; message: string; requireText?: string } {
     const table = tableOf(tablet);
     if (kind === 'reload_page') {
         return {
@@ -40,9 +60,26 @@ function commandConfirm(
             message: `Сторінка відкриється заново — ${table} не відповідатиме близько десяти секунд. Хто сидить за столом, той і сидить.`,
         };
     }
+    if (kind === 'open_tablet') {
+        return {
+            title: `Відкрити планшет «${tablet.name}» на 10 хвилин?`,
+            message: `Оболонка зніме блокування кіоску: на планшеті можна буде вийти зі сторінки стола. Через 10 хвилин кіоск повернеться сам. Поки планшет відкритий, ${table} може не сканувати.`,
+        };
+    }
+    if (kind === 'retire_kiosk') {
+        // P-154 D2.3: the site asks, and the tablet asks again for a held hand.
+        return {
+            title: `Зняти кіоск із планшета «${tablet.name}»?`,
+            message: `Планшет покаже картку на 10 хвилин, і кіоск знімуть, лише якщо хтось на місці триматиме кнопку 3 секунди. Після цього планшет стане звичайним Android і перестане бути столом; повернути кіоск можна лише скиданням планшета.`,
+            requireText: tablet.name,
+        };
+    }
     return {
         title: `Перезавантажити планшет «${tablet.name}»?`,
-        message: `Планшет вимкнеться і ввімкнеться знову — ${table} не скануватиме близько двох хвилин. Без прав Device Owner у Fully Kiosk планшет команду проігнорує і залишиться на зв'язку.`,
+        message:
+            carrierOf(tablet) === 'shell'
+                ? `Планшет вимкнеться і ввімкнеться знову — ${table} не скануватиме близько двох хвилин. Оболонка відмовить, якщо планшет перезавантажувався менше ніж 10 хвилин тому.`
+                : `Планшет вимкнеться і ввімкнеться знову — ${table} не скануватиме близько двох хвилин. Без прав Device Owner у Fully Kiosk планшет команду проігнорує і залишиться на зв'язку.`,
     };
 }
 
@@ -119,7 +156,11 @@ function TabletRow({ tablet, tables }: { tablet: StationTablet; tables: readonly
     // No toast on success: the line under the tablet turns to «надіслано»
     // and then to the page's own answer.
     const send = useMutation({
-        mutationFn: (kind: TabletAct) => devicesApi.sendTabletCommand(tablet.id, kind),
+        // «Т-14»: the two shell acts name the kiosk identity the row showed, as a move does.
+        mutationFn: (kind: TabletAct) =>
+            SHELL_ACTS.includes(kind)
+                ? devicesApi.sendTabletCommand(tablet.id, kind, tablet.kiosk_id ?? null)
+                : devicesApi.sendTabletCommand(tablet.id, kind),
         onSuccess: refresh,
         onError: fail,
     });
@@ -150,9 +191,11 @@ function TabletRow({ tablet, tables }: { tablet: StationTablet; tables: readonly
     };
 
     const online = tablet.state === 'online';
-    const inFully = tablet.app.startsWith('Fully');
+    const carrier = carrierOf(tablet);
     const waiting = tablet.command?.status === 'sent' || tablet.command?.status === 'fetched';
-    const command = tablet.command ? tabletCommandLine(tablet.command) : null;
+    const command = tablet.command ? tabletCommandLine(tablet.command, carrier) : null;
+    const screen = screenLines(tablet);
+    const lock = screenLockLine(tablet);
     const charge = chargeLine(tablet);
     const pilot = pilotLines(tablet.pilot, tablet);
     const scanner = tablet.scanner_label ?? '';
@@ -250,6 +293,23 @@ function TabletRow({ tablet, tables }: { tablet: StationTablet; tables: readonly
                         стола.
                     </span>
                 )}
+                {screen.map((line) => (
+                    <span key={line} className="text-sm text-ink-muted">
+                        {line}
+                    </span>
+                ))}
+                {lock && (
+                    <span
+                        role={lock.alarm ? 'alert' : undefined}
+                        className={
+                            lock.alarm
+                                ? 'text-sm font-semibold text-danger'
+                                : 'text-sm text-ink-muted'
+                        }
+                    >
+                        {lock.text}
+                    </span>
+                )}
                 <span className="text-xs text-ink-subtle">{tech}</span>
                 {command && (
                     <span role="status" className={COMMAND_TONE[command.tone]}>
@@ -270,7 +330,8 @@ function TabletRow({ tablet, tables }: { tablet: StationTablet; tables: readonly
                         {TABLET_COMMAND_WORD.reload_page}
                     </Button>
                 )}
-                {online && inFully && (
+                {/* P-154 D2.5: a reboot for our shell as for Fully; a bare browser cannot. */}
+                {online && carrier !== 'browser' && (
                     <Button
                         variant="outline"
                         size="sm"
@@ -281,6 +342,20 @@ function TabletRow({ tablet, tables }: { tablet: StationTablet; tables: readonly
                         {TABLET_COMMAND_WORD.reboot_tablet}
                     </Button>
                 )}
+                {online &&
+                    carrier === 'shell' &&
+                    SHELL_ACTS.map((kind) => (
+                        <Button
+                            key={kind}
+                            variant={kind === 'retire_kiosk' ? 'ghost' : 'outline'}
+                            size="sm"
+                            disabled={waiting}
+                            isLoading={send.isPending && send.variables === kind}
+                            onClick={() => void askCommand(kind)}
+                        >
+                            {TABLET_COMMAND_WORD[kind]}
+                        </Button>
+                    ))}
                 {!online && (
                     <Button
                         variant="ghost"
@@ -308,13 +383,20 @@ function TabletRow({ tablet, tables }: { tablet: StationTablet; tables: readonly
  *
  * «СК-38»: the table is given here. A tablet whose kiosk cookie is bound to no
  * table reads «ще не закріплений за столом» and offers every active table.
+ *
+ * «Т-13»: «Екрани планшетів» sits above the list; each row says its screen.
+ * «Т-14»: a tablet in our shell is also offered
+ * «Відкрити планшет на 10 хвилин» and «Зняти кіоск», and the service PIN of
+ * the offline door closes the card for a session with MANAGE_SYSTEM (P-154 D5).
  */
 export default function TabletGroup({
     tablets,
     tables,
+    canManageSystem = false,
 }: {
     tablets: readonly StationTablet[];
     tables: readonly TableRef[];
+    canManageSystem?: boolean;
 }) {
     return (
         <Card padding="md" className="min-w-0">
@@ -322,6 +404,7 @@ export default function TabletGroup({
                 title="Планшети столів"
                 subtitle="Планшет з’являється тут сам, щойно на ньому відкривається сторінка стола, і повідомляє про себе щохвилини."
             />
+            <TabletScreensBlock />
             {tablets.length === 0 ? (
                 <p className="m-0 text-sm text-ink-muted">
                     Жоден планшет ще не відкривав сторінку стола.
@@ -333,6 +416,7 @@ export default function TabletGroup({
                     ))}
                 </ul>
             )}
+            {canManageSystem && <TabletPinBlock />}
         </Card>
     );
 }

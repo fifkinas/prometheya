@@ -682,6 +682,27 @@ were Fully's «Scheduled sleep / wake» typed on each tablet — 110 visits for 
   the watch's own rule. A Fully tablet whose own clock wakes it later than a moved «Вмикати о»
   can be called silent in that gap — the recipe sets Fully's wake to the plan's «Вмикати о»
   of the day it was installed (P-143a).
+- **The page's side («Т-13b»).** `features/stations/tabletShell.ts` is the one interface the
+  beat reads the tablet through, with three carriers, chosen afresh each beat: our shell
+  (`window.PrometheyaKiosk`; `hello` on the first read of a load, `info` after, `alive` with
+  every read, every plan and `shell_mark` handed to `setScreenPlan`), Fully (`fully.*`), and a
+  bare browser, which reads the battery and never touches the screen. `useTabletBeat` and
+  `useTabletHome` hand every answer's `screen` and `shell_mark` to the carrier, and a new
+  `tablet_screen_mark` in the station view makes the page beat at once. Under Fully, P-143a to
+  the letter: the page counts its dark beats in its own storage (`prometheya.tablet.dark_beats`,
+  three in a row while `getScreenOn()` was false prove it); until proven it calls
+  `turnScreenOff(true)` only on a manual «off» or after «Вимикати о», so a screen Fully lit
+  early stays lit; a key or a touch keeps it lit 30 minutes (P-143 D5); it lights with
+  `turnScreenOn()` when the plan says «on». A reboot is the carrier's: Fully answers then
+  reboots, our shell reboots on its own after its answer and refuses `too_soon` /
+  `not_device_owner` with a sentence the page sends back as `failed`; a bare browser refuses.
+- **The block** above the tablets' list: the state line, «Увімкнути всі екрани» / «Вимкнути
+  всі екрани» (the second asks «Зараз робочий час: екрани згаснуть на N столах. Вимкнути?»
+  only when `working_now`, N = `can_darken`), the result line kept on the block, then
+  «За розкладом», «Вмикати о», «Вимикати о», the days and «Зберегти розклад» (enabled only on a
+  change; a refusal under the form). Each row: «екран увімкнено» / «екран вимкнено», nothing
+  when unknown, and «ранкове ввімкнення — за годинником самого планшета» for a Fully tablet
+  with no `dark_beat_at`.
 
 ## Every device on the site («С»)
 

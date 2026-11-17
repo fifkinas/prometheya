@@ -11,12 +11,13 @@ import type {
     TabletCommandKind,
     TabletCommandStatus,
     TabletPilot,
+    TabletPin,
     TouchesToday,
 } from '@/api/devices.api';
 import type { BadgeTone, SelectOption } from '@/components/ui';
 import { plural } from '@/lib/plural';
 
-import { kyivClock, kyivDayClock } from '../production/kyivClock';
+import { kyivClock, kyivDate, kyivDayClock } from '../production/kyivClock';
 
 /**
  * The words «Пристрої» and «Принтери столів» both say («С-3», 27.09.2026).
@@ -176,18 +177,62 @@ export const TABLET_COMMAND_WORD: Record<TabletCommandKind, string> = {
     reload_page: 'Перезапустити сторінку',
     reboot_tablet: 'Перезавантажити планшет',
     move_table: 'Перенести на стіл',
+    // «Т-14», P-154 D2.2: only our shell fetches these two.
+    open_tablet: 'Відкрити планшет на 10 хвилин',
+    retire_kiosk: 'Зняти кіоск',
 };
 
-/** The tablet's latest command, said the way a PC's is. */
-export function tabletCommandLine(command: TabletCommandStatus): {
+interface CommandTone {
     text: string;
     tone: 'muted' | 'good' | 'bad';
-} {
+}
+
+/**
+ * «Зняти кіоск» (P-154 D2.3): the shell draws its own card for ten minutes and
+ * waits for a hand held on it, so the row says what the tablet is waiting for
+ * and then the answer the person on the floor gave, in D2.3's own sentences.
+ */
+function retireLine(command: TabletCommandStatus): CommandTone | null {
+    switch (command.status) {
+        case 'fetched':
+            return command.deadline
+                ? {
+                      text: `Підтвердьте на самому планшеті до ${kyivClock(command.deadline)}: тримайте кнопку 3 секунди`,
+                      tone: 'muted',
+                  }
+                : null;
+        case 'done':
+            return { text: `Кіоск знято о ${kyivClock(command.answered_at)}`, tone: 'good' };
+        case 'declined':
+            return { text: 'На планшеті відмовилися', tone: 'bad' };
+        case 'expired':
+            // Answered: the card's ten minutes ran out. Not answered: never fetched.
+            return command.answered_at
+                ? { text: 'Час вийшов — кіоск не знято', tone: 'bad' }
+                : null;
+        default:
+            return null;
+    }
+}
+
+/**
+ * The tablet's latest command, said the way a PC's is. `carrier` names who
+ * took a reboot: Fully without Device Owner ignores it, our shell refuses
+ * with a reason the page sends back.
+ */
+export function tabletCommandLine(
+    command: TabletCommandStatus,
+    carrier: StationTablet['carrier'] = null,
+): CommandTone {
     const what =
         command.kind === 'move_table' && command.to_label
             ? `«${TABLET_COMMAND_WORD.move_table} «${command.to_label}»»`
             : `«${TABLET_COMMAND_WORD[command.kind]}»`;
     const who = `${command.sent_by}, ${kyivDayClock(command.sent_at)}`;
+    if (command.kind === 'retire_kiosk') {
+        const line = retireLine(command);
+        if (line) return line;
+    }
     switch (command.status) {
         case 'sent':
             return {
@@ -200,18 +245,14 @@ export function tabletCommandLine(command: TabletCommandStatus): {
                 tone: 'muted',
             };
         case 'done':
-            return {
-                text:
-                    command.kind === 'reboot_tablet'
-                        ? `${what} (${who}): передано у Fully ${kyivDayClock(command.answered_at)} — якщо планшет не зникне зі зв'язку на хвилину, у Fully немає прав Device Owner`
-                        : `${what} (${who}): виконано ${kyivDayClock(command.answered_at)}`,
-                tone: 'good',
-            };
+            return { text: `${what} (${who}): ${doneWords(command, carrier)}`, tone: 'good' };
         case 'failed':
             return {
                 text: `${what} (${who}): планшет відмовив — ${command.error || 'без пояснення'}`,
                 tone: 'bad',
             };
+        case 'declined':
+            return { text: `${what} (${who}): на планшеті відмовилися`, tone: 'bad' };
         case 'expired':
             return {
                 text: `${what} (${who}): планшет не забрав команду — перевірте, чи він на зв'язку, і надішліть знову`,
@@ -223,6 +264,57 @@ export function tabletCommandLine(command: TabletCommandStatus): {
                 tone: 'bad',
             };
     }
+}
+
+function doneWords(command: TabletCommandStatus, carrier: StationTablet['carrier']): string {
+    const at = kyivDayClock(command.answered_at);
+    if (command.kind === 'reboot_tablet') {
+        return carrier === 'shell'
+            ? `оболонка прийняла команду ${at} — планшет зникне зі зв'язку приблизно на хвилину`
+            : `передано у Fully ${at} — якщо планшет не зникне зі зв'язку на хвилину, у Fully немає прав Device Owner`;
+    }
+    if (command.kind === 'open_tablet') {
+        return `планшет відкрито ${at}, кіоск повернеться сам через 10 хвилин`;
+    }
+    return `виконано ${at}`;
+}
+
+/**
+ * The row's screen line («Т-13»): «екран увімкнено» / «екран вимкнено», nothing
+ * when unknown. A Fully tablet that has not proven it beats in the dark
+ * (P-143a) is lit in the morning by its own clock, and the row says so.
+ */
+export function screenLines(tablet: StationTablet): string[] {
+    const lines: string[] = [];
+    if (tablet.screen_on === true) lines.push('екран увімкнено');
+    if (tablet.screen_on === false) lines.push('екран вимкнено');
+    if (tablet.carrier === 'fully' && !tablet.dark_beat_at) {
+        lines.push('ранкове ввімкнення — за годинником самого планшета');
+    }
+    return lines;
+}
+
+/** P-154 D1.3: a screen lock somebody set, and whether our shell could clear it. */
+export function screenLockLine(tablet: StationTablet): { text: string; alarm: boolean } | null {
+    const lock = tablet.screen_lock;
+    if (!lock) return null;
+    if (lock.state === 'cleared') {
+        return {
+            text: `На планшеті було встановлено блокування екрана — оболонка зняла його о ${kyivClock(lock.cleared_at)}`,
+            alarm: false,
+        };
+    }
+    return {
+        text: 'На планшеті встановлено блокування екрана, і оболонка не змогла його зняти: після перезавантаження планшет не відкриється. Зніміть блокування на самому планшеті.',
+        alarm: true,
+    };
+}
+
+/** «Встановлено 17.11.2026 14:02 — {хто}», or why the door is shut (P-154 D5). */
+export function pinStateLine(pin: TabletPin): string {
+    if (!pin.set) return 'Не встановлено: аварійні двері на планшетах зачинені';
+    const when = `${kyivDate(pin.set_at)} ${kyivClock(pin.set_at)}`;
+    return pin.set_by_name ? `Встановлено ${when} — ${pin.set_by_name}` : `Встановлено ${when}`;
 }
 
 /** «заряд 34 %, заряджається» / «… не заряджається з 14:32» / «заряд невідомий». */

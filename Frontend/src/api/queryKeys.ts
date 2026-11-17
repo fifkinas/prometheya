@@ -218,6 +218,10 @@ export const staffKeys = {
      * made on either screen changes both.
      */
     devices: () => ['staff', 'printers', 'devices'] as const,
+    /** «Екрани планшетів» («Т-13a»): under `devices`, so a device push refetches it. */
+    tabletScreens: () => ['staff', 'printers', 'devices', 'tablet-screens'] as const,
+    /** «Сервісний PIN планшетів» (P-154 D5): the state line, refetched with `devices`. */
+    tabletPin: () => ['staff', 'printers', 'devices', 'tablet-pin'] as const,
     /**
      * «Телефони людей» on «Пристрої» («СК-30»). Not under `devices`: a phone has
      * nothing to do with what hangs on a PC, and a device push must not refetch it.

@@ -82,11 +82,13 @@ export function pcDeviceId(): string {
  * «Перенести на стіл…». A tablet with no table does not beat here: the bare
  * `/station` beats through `useTabletHome` («СК-38»), and a table that has
  * disappeared under an old address stays silent, as it always was.
+ * `screenMark` is the view's `tablet_screen_mark` («Т-13a»), for the tablet.
  */
 export function useStationBeat(
     kind: StationBeatKind,
     code: string | null,
     commandWaiting: boolean,
+    screenMark: string | null = null,
 ): string | null {
     const navigate = useNavigate();
     const [kioskId, setKioskId] = useState<string | null>(null);
@@ -103,6 +105,7 @@ export function useStationBeat(
         commandWaiting,
         kind === 'tablet' && code !== null,
         moveTablet,
+        screenMark,
     );
 
     useEffect(() => {

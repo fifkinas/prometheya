@@ -56,6 +56,8 @@ vi.mock('@/api/devices.api', async (importOriginal) => {
             forgetTablet: vi.fn(),
             getTouches: vi.fn(),
             bindPage: vi.fn(),
+            getTabletScreens: vi.fn(),
+            getTabletPin: vi.fn(),
         },
     };
 });
@@ -152,6 +154,26 @@ beforeEach(() => {
     vi.mocked(devicesApi.moveTablet).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.forgetTablet).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.getTouches).mockResolvedValue([]);
+    vi.mocked(devicesApi.getTabletScreens).mockResolvedValue({
+        by_schedule: true,
+        on_at: '07:00',
+        off_at: '19:00',
+        weekdays: 63,
+        override: null,
+        override_until: null,
+        want: 'on',
+        until: '2026-10-03T19:00:00+03:00',
+        line: 'Увімкнені до 19:00',
+        working_now: true,
+        updated_by_name: null,
+        updated_at: null,
+        reach: { seated: 0, online: 0, can_light: 0, can_darken: 0 },
+    });
+    vi.mocked(devicesApi.getTabletPin).mockResolvedValue({
+        set: false,
+        set_at: null,
+        set_by_name: null,
+    });
 });
 
 /** The assembly tablet of the pilot, in Fully, charging. */
