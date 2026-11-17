@@ -10,22 +10,36 @@ nothing else reads or writes the table.
 """
 
 import importlib.util
+import random
 import re
+from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
+from fastapi import HTTPException
 from sqlalchemy import delete, select
 
-from core.timeutils import today_kyiv
-from database.models import Worker, WorkerEmploymentKind, WorkerJournalEntry
-from services import employment_history
+from api.routers.admin import SpecUpdate
+from core.security import VIEW_AS_WRITE_REFUSAL
+from core.timeutils import now_kyiv, to_kyiv, today_kyiv
+from database.models import (
+    AdminActionLog,
+    Attendance,
+    Shift,
+    Worker,
+    WorkerEmploymentKind,
+    WorkerJournalEntry,
+)
+from services import admin_service, employment_history
 from services.admin_people import EMPLOYMENT_KIND_REFUSAL
 from services.employment_history import Entry, KindOnDay, kinds_on, resolve
 
 pytestmark = pytest.mark.db
 
 REGISTER = "/api/v1/admin/workers"
+EXPORT_DAY = "/api/v1/director/export/attendance-by-employment"
 CARD = "/api/v1/admin/worker/{id}/specialization"
 BACKEND = Path(__file__).resolve().parents[1]
 TABLE = re.compile(r"WorkerEmploymentKind|(?<![a-z_])worker_employment_kinds(?![a-z_])")
@@ -40,6 +54,17 @@ async def rows_of(db, worker_id: int) -> list[tuple[date, str | None]]:
     return [tuple(row) for row in found.all()]
 
 
+@pytest_asyncio.fixture
+async def fresh_redis_connections():
+    """The session and the view-as mode live in Redis; a pooled connection must
+    not outlive this test's event loop (`test_view_as.py`)."""
+    from core.redis_client import redis_client
+
+    await redis_client.connection_pool.disconnect()
+    yield
+    await redis_client.connection_pool.disconnect()
+
+
 async def office_lines(db, worker_id: int) -> list[str]:
     found = await db.execute(
         select(WorkerJournalEntry.details)
@@ -49,6 +74,14 @@ async def office_lines(db, worker_id: int) -> list[str]:
         .order_by(WorkerJournalEntry.id)
     )
     return list(found.scalars().all())
+
+
+def before_the_run(started: date) -> str:
+    """P-154 B2 act 1, D < S, word for word."""
+    return (
+        f"Нинішнє оформлення діє з {started:%d.%m.%Y} — зміна не може бути раніше. "
+        "Якщо помилкова сама ця дата, спершу виправте «Діє з» або скасуйте останню зміну."
+    )
 
 
 # --- the rule -----------------------------------------------------------------
@@ -281,8 +314,8 @@ class TestTheDateItCountsFrom:
         assert res.json()["detail"] == "«Діє з» не може бути пізніше за сьогодні"
         assert await rows_of(db, person.id) == []
 
-    async def test_not_before_the_previous_change(self, client, db, make_worker, auth_cookie):
-        """D6's sentence, word for word, with the previous change's date in it."""
+    async def test_not_before_the_current_run_starts(self, client, db, make_worker, auth_cookie):
+        """P-154 B2 act 1: S ≤ D — the sentence names S and both ways out."""
         hr = await make_worker("hr")
         person = await make_worker("worker", specialization="solderer")
         previous = today_kyiv() - timedelta(days=11)
@@ -302,9 +335,7 @@ class TestTheDateItCountsFrom:
         )
 
         assert res.status_code == 422
-        assert res.json()["detail"] == (
-            f"Раніше, {previous:%d.%m.%Y}, оформлення вже змінювали — дата має бути пізнішою"
-        )
+        assert res.json()["detail"] == before_the_run(previous)
         await db.refresh(person)
         assert person.employment_kind == "unofficial"
         assert await rows_of(db, person.id) == [(previous, "unofficial")]
@@ -343,8 +374,11 @@ class TestTheDateItCountsFrom:
         held = await kinds_on(db, [person.id], [paperwork])
         assert held[(person.id, paperwork)].kind == "official"
 
-    async def test_a_date_may_not_move_later(self, client, db, make_worker, auth_cookie):
-        """A later day would leave the older row saying the kind held all along."""
+    async def test_a_date_moves_later_with_no_run_before(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """Act 2 with no previous run: the earlier rows stay, because every earlier
+        day already resolves to the kind; the built refusal is gone."""
         hr = await make_worker("hr")
         person = await make_worker("worker", specialization="solderer")
         since = today_kyiv() - timedelta(days=15)
@@ -362,12 +396,15 @@ class TestTheDateItCountsFrom:
             headers=auth_cookie(hr),
         )
 
-        assert res.status_code == 422
-        assert res.json()["detail"] == (
-            f"Оформлення «Офіційно» уже діє з {since:%d.%m.%Y} — "
-            "дату можна перенести лише на раніше"
+        assert res.status_code == 200, res.text
+        later = since + timedelta(days=3)
+        await db.refresh(person)
+        assert person.employment_kind_since == later
+        assert await rows_of(db, person.id) == [(since, "official"), (later, "official")]
+        assert (
+            f"оформлення 'Офіційно': діє з {later:%d.%m.%Y} (було з {since:%d.%m.%Y})"
+            in (await office_lines(db, person.id))[-1]
         )
-        assert await rows_of(db, person.id) == [(since, "official")]
 
     async def test_a_corrected_date_may_not_cross_the_change_before(
         self, client, db, make_worker, auth_cookie
@@ -497,10 +534,7 @@ class TestTheDateItCountsFrom:
         )
 
         assert res.status_code == 422
-        assert res.json()["detail"] == (
-            f"Раніше, {t - timedelta(days=20):%d.%m.%Y}, оформлення вже змінювали — "
-            "дата має бути пізнішою"
-        )
+        assert res.json()["detail"] == before_the_run(t - timedelta(days=20))
         assert len(await rows_of(db, person.id)) == 3
 
     async def test_a_hire_who_has_not_started_is_not_refiled_before_the_first_day(
@@ -681,3 +715,509 @@ class TestOnlyTheOfficeFilesPeople:
         assert res.status_code == 200, res.text
         await db.refresh(person)
         assert person.employment_kind_since == earlier
+
+
+# --- the three acts of P-154 B2 ---------------------------------------------------
+
+UNDO = "/api/v1/admin/workers/{id}/employment-kind/undo"
+
+
+async def filed(db, person, *rows: tuple[date, str | None], since: date | None = None) -> None:
+    """Rows as given, oldest first; the card carries the newest, from `since` or its date."""
+    for valid_from, kind in rows:
+        await employment_history.record(db, person, kind, valid_from, None)
+    person.employment_kind = rows[-1][1]
+    person.employment_kind_since = (since or rows[-1][0]) if rows[-1][1] else None
+    await db.commit()
+
+
+class TestTheThreeActs:
+    async def test_the_same_date_with_another_kind_names_the_right_kind(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """Act 1 with D = S: «the last change named the wrong kind»."""
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await filed(
+            db, person, (t - timedelta(days=30), "unofficial"), (t - timedelta(days=10), "official")
+        )
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "solderer",
+                "employment_kind": "trainee",
+                "employment_kind_since": (t - timedelta(days=10)).isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        await db.refresh(person)
+        assert (person.employment_kind, person.employment_kind_since) == (
+            "trainee",
+            t - timedelta(days=10),
+        )
+        assert await rows_of(db, person.id) == [
+            (t - timedelta(days=30), "unofficial"),
+            (t - timedelta(days=10), "trainee"),
+        ]
+        assert res.json()["data"]["employment"] == {
+            "employment_kind": "trainee",
+            "employment_kind_since": (t - timedelta(days=10)).isoformat(),
+            "employment_previous": {
+                "kind": "unofficial",
+                "since": (t - timedelta(days=30)).isoformat(),
+            },
+        }
+
+    async def test_the_previous_kind_on_the_same_date_is_a_cancel(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """K = prevK and D = S runs act 3, so the card's date comes out right."""
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await filed(db, person, (t - timedelta(days=30), "unofficial"), (t, "official"))
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={"specialization": "solderer", "employment_kind": "unofficial"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        await db.refresh(person)
+        assert (person.employment_kind, person.employment_kind_since) == (
+            "unofficial",
+            t - timedelta(days=30),
+        )
+        assert await rows_of(db, person.id) == [
+            (t - timedelta(days=30), "unofficial"),
+            (t, "unofficial"),
+        ]
+        assert (await office_lines(db, person.id))[-1].endswith(
+            f"оформлення: скасовано зміну на 'Офіційно' з {t:%d.%m.%Y} — "
+            f"знову 'Неофіційно' з {t - timedelta(days=30):%d.%m.%Y}"
+        )
+
+    async def test_a_date_typed_too_early_is_moved_later(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """Review probe 1, repaired: 07.10 typed for 06.11 — act 2 hands the days
+        in between back to the previous kind."""
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        typo, meant = t - timedelta(days=40), t - timedelta(days=10)
+        await filed(db, person, (t - timedelta(days=60), "unofficial"), (typo, "official"))
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={"specialization": "solderer", "employment_kind_since": meant.isoformat()},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        await db.refresh(person)
+        assert person.employment_kind_since == meant
+        assert await rows_of(db, person.id) == [
+            (t - timedelta(days=60), "unofficial"),
+            (typo, "unofficial"),
+            (meant, "official"),
+        ]
+        assert (
+            f"оформлення 'Офіційно': діє з {meant:%d.%m.%Y} (було з {typo:%d.%m.%Y})"
+            in (await office_lines(db, person.id))[-1]
+        )
+        days = [typo, meant - timedelta(days=1), meant]
+        held = await kinds_on(db, [person.id], days)
+        assert [held[(person.id, when)].kind for when in days] == [
+            "unofficial",
+            "unofficial",
+            "official",
+        ]
+
+    async def test_an_earlier_date_takes_the_previous_runs_repeat_with_it(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """A previous run with a repeat (left by an earlier move later): moving
+        «Діє з» before the repeat must not let the repeat hand the old kind back."""
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await filed(
+            db,
+            person,
+            (t - timedelta(days=60), "unofficial"),
+            (t - timedelta(days=40), "unofficial"),
+            (t - timedelta(days=10), "official"),
+        )
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "solderer",
+                "employment_kind_since": (t - timedelta(days=50)).isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        assert await rows_of(db, person.id) == [
+            (t - timedelta(days=60), "unofficial"),
+            (t - timedelta(days=50), "official"),
+            (t - timedelta(days=40), "official"),
+            (t - timedelta(days=10), "official"),
+        ]
+        held = await kinds_on(db, [person.id], [t - timedelta(days=45)])
+        assert held[(person.id, t - timedelta(days=45))].kind == "official"
+
+    async def test_a_date_may_not_reach_the_previous_run(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """P < D′: the previous run's own first day is refused too."""
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await filed(
+            db, person, (t - timedelta(days=20), "trainee"), (t - timedelta(days=5), "official")
+        )
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "solderer",
+                "employment_kind_since": (t - timedelta(days=20)).isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 422
+        assert res.json()["detail"] == (
+            f"Раніше, {t - timedelta(days=20):%d.%m.%Y}, оформлення вже змінювали — "
+            "дата має бути пізнішою"
+        )
+
+    async def test_a_correction_is_not_held_back_by_a_list_already_taken(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """P-154 B4: the day's list was downloaded; the correction still lands, and
+        the next download files the person by it."""
+        hr = await make_worker("hr")
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        when = t - timedelta(days=20)
+        await filed(
+            db, person, (t - timedelta(days=60), "unofficial"), (t - timedelta(days=30), "official")
+        )
+        shift = Shift(foreman_id=foreman.id, date=when, status="closed", submitted_at=now_kyiv())
+        db.add(shift)
+        await db.flush()
+        db.add(
+            Attendance(shift_id=shift.id, worker_id=person.id, is_present=True, hours=9, minutes=0)
+        )
+        await db.commit()
+        headers = auth_cookie(hr)
+        params = [("date", str(when)), ("mode", "final"), ("employment", "official")]
+
+        taken = await client.get(EXPORT_DAY, params=params, headers=headers)
+        corrected = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "solderer",
+                "employment_kind_since": (t - timedelta(days=10)).isoformat(),
+            },
+            headers=headers,
+        )
+        again = await client.get(EXPORT_DAY, params=params, headers=headers)
+
+        assert taken.status_code == 200, taken.text
+        assert corrected.status_code == 200, corrected.text
+        assert again.status_code == 404
+
+
+class TestCancelTheLastChange:
+    async def test_the_run_goes_back_and_the_card_is_answered(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await filed(
+            db,
+            person,
+            (t - timedelta(days=60), "unofficial"),
+            (t - timedelta(days=40), "official"),
+            (t - timedelta(days=12), "official"),
+            since=t - timedelta(days=40),
+        )
+
+        res = await client.post(UNDO.format(id=person.id), headers=auth_cookie(hr))
+
+        assert res.status_code == 200, res.text
+        assert res.json()["data"] == {
+            "employment_kind": "unofficial",
+            "employment_kind_since": (t - timedelta(days=60)).isoformat(),
+            "employment_previous": None,
+        }
+        await db.refresh(person)
+        assert (person.employment_kind, person.employment_kind_since) == (
+            "unofficial",
+            t - timedelta(days=60),
+        )
+        assert await rows_of(db, person.id) == [
+            (t - timedelta(days=60), "unofficial"),
+            (t - timedelta(days=40), "unofficial"),
+            (t - timedelta(days=12), "unofficial"),
+        ]
+        line = (await office_lines(db, person.id))[-1]
+        assert line == (
+            f"Змінено профіль '{person.full_name}': оформлення: скасовано зміну на "
+            f"'Офіційно' з {t - timedelta(days=40):%d.%m.%Y} — знову 'Неофіційно' з "
+            f"{t - timedelta(days=60):%d.%m.%Y}"
+        )
+        logged = (
+            await db.execute(
+                select(AdminActionLog.description).where(AdminActionLog.description == line)
+            )
+        ).scalar_one_or_none()
+        assert logged == line
+
+    async def test_a_previous_run_before_the_records_is_named_without_a_date(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await filed(
+            db,
+            person,
+            (employment_history.SINCE_BEFORE_RECORDS, "trainee"),
+            (t - timedelta(days=3), "official"),
+        )
+
+        res = await client.post(UNDO.format(id=person.id), headers=auth_cookie(hr))
+
+        assert res.status_code == 200, res.text
+        assert res.json()["data"]["employment_kind_since"] is None
+        assert (await office_lines(db, person.id))[-1].endswith(
+            f"скасовано зміну на 'Офіційно' з {t - timedelta(days=3):%d.%m.%Y} — знову 'Стажер'"
+        )
+
+    async def test_the_first_kind_in_the_history_has_nothing_to_cancel(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        await filed(db, person, (today_kyiv() - timedelta(days=9), "official"))
+
+        res = await client.post(UNDO.format(id=person.id), headers=auth_cookie(hr))
+
+        assert res.status_code == 409
+        assert res.json()["detail"] == (
+            "Скасовувати нічого: це перше оформлення в історії. "
+            "Щоб прибрати його, оберіть «не вказано»."
+        )
+        assert await office_lines(db, person.id) == []
+
+    async def test_undo_then_redo_comes_back_to_the_same_rows(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker("hr")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await filed(
+            db, person, (t - timedelta(days=30), "unofficial"), (t - timedelta(days=8), "official")
+        )
+        before = await rows_of(db, person.id)
+
+        undone = await client.post(UNDO.format(id=person.id), headers=auth_cookie(hr))
+        redone = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "solderer",
+                "employment_kind": "official",
+                "employment_kind_since": (t - timedelta(days=8)).isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert undone.status_code == 200, undone.text
+        assert redone.status_code == 200, redone.text
+        assert await rows_of(db, person.id) == before
+
+    async def test_only_the_office_may_cancel(self, client, db, make_worker, auth_cookie):
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await filed(
+            db, person, (t - timedelta(days=30), "unofficial"), (t - timedelta(days=8), "official")
+        )
+
+        res = await client.post(UNDO.format(id=person.id), headers=auth_cookie(foreman))
+
+        assert res.status_code == 403
+        await db.refresh(person)
+        assert person.employment_kind == "official"
+        assert len(await rows_of(db, person.id)) == 2
+
+    async def test_a_stranger_is_404(self, client, db, make_worker, auth_cookie):
+        hr = await make_worker("hr")
+        await db.commit()
+
+        res = await client.post(UNDO.format(id=987654321), headers=auth_cookie(hr))
+
+        assert res.status_code == 404
+
+    async def test_refused_under_view_as(
+        self, client, db, make_worker, device_cookie, fresh_redis_connections
+    ):
+        """A POST: the view-as mode refuses it before the route, so a cancel never
+        names the viewed person as its author."""
+        actor = await make_worker("programmer", full_name="Петренко Петро")
+        hr = await make_worker("hr", full_name="Кадри Чужі")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await filed(
+            db, person, (t - timedelta(days=30), "unofficial"), (t - timedelta(days=8), "official")
+        )
+        headers = await device_cookie(actor)
+        entered = await client.post(f"/api/v1/admin/view-as/{hr.id}", headers=headers)
+        assert entered.status_code == 200, entered.text
+        worn = {"Cookie": f"{headers['Cookie']}; view_as={entered.cookies.get('view_as')}"}
+
+        res = await client.post(UNDO.format(id=person.id), headers=worn)
+
+        assert res.status_code == 403
+        assert res.json()["detail"] == VIEW_AS_WRITE_REFUSAL
+        await db.refresh(person)
+        assert person.employment_kind == "official"
+
+
+class TestTheCardSaysWhatTheBaseHolds:
+    async def test_the_roster_carries_the_previous_run_for_the_office_only(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker("hr")
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="solderer")
+        t = today_kyiv()
+        await filed(
+            db, person, (t - timedelta(days=30), "unofficial"), (t - timedelta(days=8), "official")
+        )
+
+        office = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(hr))
+        floor = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(foreman))
+
+        assert office.status_code == 200 and floor.status_code == 200
+        mine = next(row for row in office.json()["data"] if row["id"] == person.id)
+        assert mine["employment_previous"] == {
+            "kind": "unofficial",
+            "since": (t - timedelta(days=30)).isoformat(),
+        }
+        theirs = next(row for row in floor.json()["data"] if row["id"] == person.id)
+        assert "employment_previous" not in theirs
+
+    async def test_a_foremans_save_answers_no_office_block(
+        self, client, db, make_worker, auth_cookie
+    ):
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="solderer")
+        await filed(db, person, (today_kyiv() - timedelta(days=8), "official"))
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={"specialization": "welder"},
+            headers=auth_cookie(foreman),
+        )
+
+        assert res.status_code == 200, res.text
+        assert "employment" not in res.json()["data"]
+
+
+# --- the journal rebuilds the rows: generated sequences (P-154 B6) -----------------
+
+
+def _the_fill():
+    spec = importlib.util.spec_from_file_location(
+        "zh9_fill_replay",
+        BACKEND / "alembic" / "versions" / "f1c7a3e9b258_employment_kinds_by_date.py",
+    )
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    return migration
+
+
+async def test_generated_sequences_of_the_three_acts_rebuild_from_the_journal(db, make_worker):
+    """For 200 sequences of the card's three acts on one person each (a fixed
+    seed), the rows the migration's fill rebuilds from that person's journal
+    lines equal the live rows as (valid_from, kind), and `kinds_on` agrees with
+    them on every day from the first row to today. Refusals are part of the
+    sequences: they write nothing, journal nothing, and must leave both alike."""
+    migration = _the_fill()
+    hr = await make_worker("hr")
+    await db.commit()
+    rng = random.Random(154)  # noqa: S311 -- a fixed seed for a test, not a secret
+    t = today_kyiv()
+    choices = [t - timedelta(days=k) for k in (0, 1, 3, 7, 10, 14, 20, 30)]
+    kinds = ["official", "unofficial", "trainee", None]
+    outcomes: Counter[str] = Counter()
+
+    for _ in range(200):
+        person = await make_worker("worker", specialization="solderer")
+        await db.commit()
+        # A refusal rolls back and expires `person`; its id must not be lazy-loaded.
+        person_id = person.id
+        for _ in range(rng.randint(3, 7)):
+            act = rng.choice(["change", "change", "move", "undo"])
+            try:
+                if act == "undo":
+                    await admin_service.undo_employment_change(db, person_id, hr)
+                else:
+                    body: dict = {"specialization": "solderer"}
+                    if act == "change":
+                        body["employment_kind"] = rng.choice(kinds)
+                    if act == "move" or rng.random() < 0.7:
+                        body["employment_kind_since"] = rng.choice(choices)
+                    await admin_service.update_worker_profile(db, person_id, SpecUpdate(**body), hr)
+                outcomes[f"{act} ok"] += 1
+            except HTTPException as refused:
+                await db.rollback()
+                await db.refresh(hr)
+                outcomes[f"{act} {refused.status_code}"] += 1
+        await db.refresh(person)
+
+        live = await rows_of(db, person.id)
+        lines = (
+            await db.execute(
+                select(
+                    WorkerJournalEntry.action_type,
+                    WorkerJournalEntry.details,
+                    WorkerJournalEntry.created_at,
+                    WorkerJournalEntry.actor_name,
+                )
+                .where(WorkerJournalEntry.worker_id == person.id)
+                .order_by(WorkerJournalEntry.created_at, WorkerJournalEntry.id)
+            )
+        ).all()
+        rebuilt = migration._Person()
+        for action_type, details, created_at, actor in lines:
+            day = to_kyiv(created_at).date()
+            assert migration._apply_line(rebuilt, action_type, details, day, (created_at, actor))
+        replayed = [(valid_from, kind) for valid_from, (kind, *_) in sorted(rebuilt.rows.items())]
+        assert replayed == live, (lines, live)
+        if live:
+            assert live[-1][1] == person.employment_kind
+            entries = [Entry(valid_from, kind) for valid_from, kind in replayed]
+            days = [live[0][0] + timedelta(days=n) for n in range((t - live[0][0]).days + 1)]
+            held = await kinds_on(db, [person.id], days)
+            assert [held[(person.id, when)].kind for when in days] == [
+                resolve(entries, when).kind for when in days
+            ]
+
+    # The sequences reach every act and every refusal, not only the easy path.
+    for seen in ("change ok", "move ok", "undo ok", "change 422", "move 422", "undo 409"):
+        assert outcomes[seen] > 0, outcomes

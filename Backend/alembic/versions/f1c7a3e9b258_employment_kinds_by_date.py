@@ -20,8 +20,8 @@ and `ck_worker_employment_kinds_kind` (the card's vocabulary).
 
 - each change line «оформлення: 'X' на 'Y'» of `worker_journal` becomes a row
   (Y, the line's day — or the day the line names, «… з 01.11.2026»); a second
-  change on one day replaces the first, and rows already dated later (the
-  old start a correction left behind) take Y too, as on the card;
+  change on one day replaces the first, and rows already dated later take Y
+  too — the card's act 1 (P-154 B2);
 - before them one opening row with the first line's X, unless X is
   «не вказано» (a first filling is not a change); it is dated by the
   registration line when that line names the same kind, else 1970-01-01
@@ -29,8 +29,18 @@ and `ck_worker_employment_kinds_kind` (the card's vocabulary).
   answers the earlier days);
 - a person with a kind and no change line gets one row: the kind,
   `employment_kind_since`, or 1970-01-01 when the office never dated it;
-- the date-only correction of «Ж-9b» («оформлення 'Y': діє з 01.11.2026»)
-  becomes a row too, so a downgrade and an upgrade lose nothing.
+- the date-only correction «оформлення 'Y': діє з 01.11.2026 (було з …)»,
+  in either direction, is the card's act 2: the row (date, Y); a later date
+  hands the run's rows before it back to the previous kind, an earlier one
+  takes the previous run's repeats after it to Y;
+- «оформлення: скасовано зміну на 'Y' з … — знову 'X' …» is act 3: every row
+  of the current run takes the previous run's kind.
+
+The table is the office's current statement and the journal is the trail
+(P-154 B1): rows are only upserted or re-filed, never deleted, never
+re-dated, so the lines rebuild the card's rows (`_apply_line`;
+`tests/test_employment_history.py` replays generated sequences), and a
+downgrade and an upgrade lose nothing.
 
 **Repair, then constrain (invariant 10).** A line whose label is outside the
 vocabulary is skipped and counted; a person whose newest row differs from the
@@ -79,6 +89,11 @@ REGISTRATION_LABELS = {"офіційно": "official", "неофіційно": "
 
 CHANGE = re.compile(r"оформлення: '([^']*)' на '([^']*)'(?: з (\d\d\.\d\d\.\d{4}))?")
 CORRECTION = re.compile(r"оформлення '([^']*)': діє з (\d\d\.\d\d\.\d{4})")
+BEFORE = re.compile(r"\(було з (\d\d\.\d\d\.\d{4})\)")
+# «Скасувати останню зміну» (P-154 B2, act 3).
+CANCEL = re.compile(
+    r"оформлення: скасовано зміну на '([^']*)' з \d\d\.\d\d\.\d{4} — знову '([^']*)'"
+)
 REGISTRATION = re.compile(r", оформлення: ([^,']+)$")
 
 LINES_SQL = (
@@ -113,6 +128,110 @@ class _Person:
         self.registered: tuple[date, str] | None = None
         self.changed = False
 
+    def refile(
+        self, kind: str | None, stamp: tuple, first: date, until: date | None = None
+    ) -> None:
+        """The card's second move: rows dated `first` ≤ day < `until` take `kind`."""
+        for known in list(self.rows):
+            if known >= first and (until is None or known < until):
+                self.rows[known] = (kind, *stamp)
+
+    def runs(self) -> tuple[date | None, tuple[date, str | None] | None]:
+        """The current run's first row and the previous run (its first row's date, kind)."""
+        ordered = sorted(self.rows.items())
+        if not ordered:
+            return None, None
+        start = len(ordered) - 1
+        while start > 0 and ordered[start - 1][1][0] == ordered[-1][1][0]:
+            start -= 1
+        if start == 0:
+            return ordered[0][0], None
+        before = ordered[start - 1][1][0]
+        first = start - 1
+        while first > 0 and ordered[first - 1][1][0] == before:
+            first -= 1
+        return ordered[start][0], (ordered[first][0], before)
+
+
+def _apply_line(person: _Person, action_type: str, details: str, day: date, stamp: tuple) -> bool:
+    """One journal line replayed onto a person's rows by the card's rules (P-154 B2).
+
+    False when the line names a label outside the vocabulary (skipped, counted).
+    Lines that are none of the four are left alone.
+    """
+    if action_type == "registration":
+        found = REGISTRATION.search(details)
+        if found is None:
+            return True
+        kind = REGISTRATION_LABELS.get(found.group(1).strip())
+        if kind is None:
+            return False
+        if person.registered is None:
+            person.registered = (day, kind)
+        return True
+    cancel = CANCEL.search(details)
+    if cancel is not None:
+        if cancel.group(1) not in CHANGE_LABELS or cancel.group(2) not in CHANGE_LABELS:
+            return False
+        # Act 3: every row of the current run takes the previous kind.
+        person.changed = True
+        first, previous = person.runs()
+        if first is not None and previous is not None:
+            person.refile(previous[1], stamp, first)
+        return True
+    change = CHANGE.search(details)
+    if change is not None:
+        before, after = change.group(1), change.group(2)
+        if before not in CHANGE_LABELS or after not in CHANGE_LABELS:
+            return False
+        when = _day(change.group(3)) if change.group(3) else day
+        if not person.changed:
+            person.changed = True
+            opening = CHANGE_LABELS[before]
+            if opening is not None and not person.rows:
+                registered = person.registered
+                since = (
+                    registered[0]
+                    if registered is not None and registered[1] == opening and registered[0] <= when
+                    else SINCE_BEFORE_RECORDS
+                )
+                person.rows[since] = (opening, None, None)
+        # Act 1: a second change on one day replaces the first, and every row
+        # dated after the change takes its kind.
+        person.rows[when] = (CHANGE_LABELS[after], *stamp)
+        person.refile(CHANGE_LABELS[after], stamp, when)
+        return True
+    correction = CORRECTION.search(details)
+    if correction is not None:
+        label = correction.group(1)
+        if label not in CHANGE_LABELS:
+            return False
+        kind = CHANGE_LABELS[label]
+        moved = _day(correction.group(2))
+        if not person.changed and not person.rows:
+            # The row the card held before its first dated act: the
+            # registration's, else the one this fill writes for a card with no
+            # change line («було з …», or before the records).
+            was = BEFORE.search(details)
+            if person.registered is not None and person.registered[1] == kind:
+                person.rows[person.registered[0]] = (kind, None, None)
+            else:
+                person.rows[_day(was.group(1)) if was else SINCE_BEFORE_RECORDS] = (
+                    kind,
+                    None,
+                    None,
+                )
+        person.changed = True
+        # Act 2: a later «Діє з» hands the run's rows before it back to the
+        # previous kind; an earlier one takes the repeats after it.
+        first, previous = person.runs()
+        if previous is not None and first is not None and first < moved:
+            person.refile(previous[1], stamp, first, moved)
+        person.rows[moved] = (kind, *stamp)
+        person.refile(kind, stamp, moved)
+        return True
+    return True
+
 
 def _fill(bind) -> tuple[int, int, int, int, int]:
     """The rows of D2, inserted. Returns (rows, people, unknown, closing, gone)."""
@@ -120,53 +239,9 @@ def _fill(bind) -> tuple[int, int, int, int, int]:
     unknown = 0
     for line in bind.execute(sa.text(LINES_SQL)).mappings():
         person = people.setdefault(line["worker_id"], _Person())
-        details: str = line["details"]
         stamp = (line["created_at"], line["actor_name"])
-        if line["action_type"] == "registration":
-            found = REGISTRATION.search(details)
-            if found is None:
-                continue
-            kind = REGISTRATION_LABELS.get(found.group(1).strip())
-            if kind is None:
-                unknown += 1
-            elif person.registered is None:
-                person.registered = (line["day"], kind)
-            continue
-        change = CHANGE.search(details)
-        if change is not None:
-            before, after = change.group(1), change.group(2)
-            if before not in CHANGE_LABELS or after not in CHANGE_LABELS:
-                unknown += 1
-                continue
-            day = _day(change.group(3)) if change.group(3) else line["day"]
-            if not person.changed:
-                person.changed = True
-                opening = CHANGE_LABELS[before]
-                if opening is not None:
-                    registered = person.registered
-                    since = (
-                        registered[0]
-                        if registered is not None
-                        and registered[1] == opening
-                        and registered[0] <= day
-                        else SINCE_BEFORE_RECORDS
-                    )
-                    person.rows.setdefault(since, (opening, None, None))
-            # A second change on one day replaces the first, and a change
-            # dated inside a corrected run takes that run's later repeat with
-            # it -- the card's rule (`employment_history.record_change`).
-            for later in [known for known in person.rows if known > day]:
-                person.rows[later] = (CHANGE_LABELS[after], *stamp)
-            person.rows[day] = (CHANGE_LABELS[after], *stamp)
-            continue
-        correction = CORRECTION.search(details)
-        if correction is not None:
-            label = correction.group(1)
-            if label not in CHANGE_LABELS:
-                unknown += 1
-                continue
-            person.changed = True
-            person.rows[_day(correction.group(2))] = (CHANGE_LABELS[label], *stamp)
+        if not _apply_line(person, line["action_type"], line["details"], line["day"], stamp):
+            unknown += 1
 
     today = bind.execute(sa.text(TODAY_SQL)).scalar_one()
     closing = 0

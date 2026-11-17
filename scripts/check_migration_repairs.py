@@ -7789,11 +7789,13 @@ def verify_home_login(backend, env, scratch_url: str) -> bool:
     return True
 
 
-# D2's seven shapes, one person each (9281-9286) and a line whose person is gone:
+# D2's seven shapes, one person each (9281-9289) and a line whose person is gone:
 # a chain from a registration, a same-day pair, a card that contradicts its
 # journal, a kind with no date, an unknown label, a deleted worker's line, and
 # the card's own dated lines: a change «з DD.MM.YYYY», a correction «діє з»
-# that moves it earlier, and a change dated inside the corrected run.
+# that moves it earlier, and a change dated inside the corrected run; then the
+# acts of P-154 B2: a date moved later (9287), a cancelled change (9288) and a
+# same-day change back, which the card journals as a cancel (9289).
 EMPLOYMENT_KINDS_PLANT = """
 INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden,
                      employment_kind, employment_kind_since) VALUES
@@ -7802,7 +7804,10 @@ INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden,
     (9283, 'Картка Проти Журналу', 'EK283', 'worker', false, 'official', DATE '2026-11-01'),
     (9284, 'Без Дати', 'EK284', 'worker', false, 'trainee', NULL),
     (9285, 'Чужа Мітка', 'EK285', 'worker', false, 'official', DATE '2026-10-31'),
-    (9286, 'Дата У Рядку', 'EK286', 'worker', false, 'trainee', DATE '2026-10-10');
+    (9286, 'Дата У Рядку', 'EK286', 'worker', false, 'trainee', DATE '2026-10-10'),
+    (9287, 'Пізніша Дата', 'EK287', 'worker', false, 'official', DATE '2026-10-20'),
+    (9288, 'Скасована Зміна', 'EK288', 'worker', false, 'unofficial', DATE '2026-09-15'),
+    (9289, 'Назад Того Ж Дня', 'EK289', 'worker', false, 'trainee', DATE '2026-10-01');
 INSERT INTO worker_journal (worker_id, actor_name, action_type, details, created_at) VALUES
     (9281, 'Кадри', 'registration',
      'Додано працівника ''Ланцюг Оформлення'' (№EK281), посада: Паяльщик, права: «Працівник», '
@@ -7834,20 +7839,44 @@ INSERT INTO worker_journal (worker_id, actor_name, action_type, details, created
     (9286, 'Кадри', 'profile',
      'Змінено профіль ''Дата У Рядку'': оформлення: ''Офіційно'' на ''Стажер'' '
      'з 10.10.2026', TIMESTAMPTZ '2026-10-26 10:00+03'),
+    (9287, 'Кадри', 'profile',
+     'Змінено профіль ''Пізніша Дата'': оформлення: ''Неофіційно'' на ''Офіційно'' '
+     'з 10.10.2026', TIMESTAMPTZ '2026-10-12 10:00+03'),
+    (9287, 'Кадри', 'profile',
+     'Змінено профіль ''Пізніша Дата'': оформлення ''Офіційно'': діє з 20.10.2026 '
+     '(було з 10.10.2026)', TIMESTAMPTZ '2026-10-22 10:00+03'),
+    (9288, 'Кадри', 'profile',
+     'Змінено профіль ''Скасована Зміна'': оформлення: ''не вказано'' на ''Неофіційно'' '
+     'з 15.09.2026', TIMESTAMPTZ '2026-09-15 10:00+03'),
+    (9288, 'Кадри', 'profile',
+     'Змінено профіль ''Скасована Зміна'': оформлення: ''Неофіційно'' на ''Офіційно'' '
+     'з 06.11.2026', TIMESTAMPTZ '2026-11-06 10:00+02'),
+    (9288, 'Кадри', 'profile',
+     'Змінено профіль ''Скасована Зміна'': оформлення: скасовано зміну на ''Офіційно'' '
+     'з 06.11.2026 — знову ''Неофіційно'' з 15.09.2026', TIMESTAMPTZ '2026-11-07 10:00+02'),
+    (9289, 'Кадри', 'registration',
+     'Додано працівника ''Назад Того Ж Дня'' (№EK289), посада: Паяльщик, права: «Працівник», '
+     'оформлення: стажер', TIMESTAMPTZ '2026-10-01 09:00+03'),
+    (9289, 'Кадри', 'profile',
+     'Змінено профіль ''Назад Того Ж Дня'': оформлення: ''Стажер'' на ''Офіційно'' '
+     'з 03.11.2026', TIMESTAMPTZ '2026-11-03 10:00+02'),
+    (9289, 'Кадри', 'profile',
+     'Змінено профіль ''Назад Того Ж Дня'': оформлення: скасовано зміну на ''Офіційно'' '
+     'з 03.11.2026 — знову ''Стажер'' з 01.10.2026', TIMESTAMPTZ '2026-11-03 10:05+02'),
     (NULL, 'Кадри', 'profile',
      'Змінено профіль ''Звільнений'': оформлення: ''Стажер'' на ''Офіційно''',
      TIMESTAMPTZ '2026-10-01 10:00+03');
 """
 
 FORGET_EMPLOYMENT_KINDS_PLANT = """
-DELETE FROM worker_journal WHERE worker_id BETWEEN 9281 AND 9286
+DELETE FROM worker_journal WHERE worker_id BETWEEN 9281 AND 9289
     OR (worker_id IS NULL AND details LIKE 'Змінено профіль ''Звільнений''%');
-DELETE FROM workers WHERE id BETWEEN 9281 AND 9286;
+DELETE FROM workers WHERE id BETWEEN 9281 AND 9289;
 """
 
 EMPLOYMENT_ROWS_SQL = (
     "SELECT worker_id, kind, valid_from::text FROM worker_employment_kinds "
-    "WHERE worker_id BETWEEN 9281 AND 9286 ORDER BY worker_id, valid_from"
+    "WHERE worker_id BETWEEN 9281 AND 9289 ORDER BY worker_id, valid_from"
 )
 
 
@@ -7861,9 +7890,10 @@ def verify_employment_kinds(backend, env, scratch_url: str) -> bool:
     undated kind one row from 1970-01-01, the unknown label is skipped and the
     card's kind stands; the gone person's line is skipped; the card's own
     dated lines give their dates, and the change inside the corrected run
-    takes the run's old start with it, so no closing row is needed; each
-    repair is
-    counted and the CHECK and the key bite. Down: the table is gone and its
+    takes the run's old start with it, so no closing row is needed; a date
+    moved later hands the run's start back to the previous kind, a cancel and a
+    same-day change back re-file the run to the kind before (P-154 B2); each
+    repair is counted and the CHECK and the key bite. Down: the table is gone and its
     rows counted. Up again: the same rows. The planted rows are removed at the
     end so [76/76]'s long way down meets the database it knew.
     False when alembic itself fails.
@@ -7890,6 +7920,13 @@ def verify_employment_kinds(backend, env, scratch_url: str) -> bool:
         (9286, "official", "2026-10-05"),
         (9286, "trainee", "2026-10-10"),
         (9286, "trainee", "2026-10-15"),
+        (9287, "unofficial", "1970-01-01"),
+        (9287, "unofficial", "2026-10-10"),
+        (9287, "official", "2026-10-20"),
+        (9288, "unofficial", "2026-09-15"),
+        (9288, "unofficial", "2026-11-06"),
+        (9289, "trainee", "2026-10-01"),
+        (9289, "trainee", "2026-11-03"),
     ]
     for attempt in ("up", "up again"):
         result = _alembic(backend, env, "upgrade", "head")

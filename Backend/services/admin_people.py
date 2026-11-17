@@ -9,6 +9,7 @@ number or the contact, because a clash is almost always a typo on the wrong
 card rather than something invented.
 """
 
+from dataclasses import dataclass
 from datetime import date
 
 from fastapi import HTTPException
@@ -527,36 +528,105 @@ def _kind_label(kind: str | None) -> str:
 
 
 def _since_refusal(previous: date) -> HTTPException:
-    """D6's sentence: a change may not be dated before the one it follows."""
+    """D6's sentence: «Діє з» may not reach back to the run before the current one."""
     return HTTPException(
         status_code=422,
         detail=(f"Раніше, {previous:%d.%m.%Y}, оформлення вже змінювали — дата має бути пізнішою"),
     )
 
 
-def _run_start(rows: list[employment_history.Entry], kind: str | None) -> int:
-    """Where the current kind's run begins: the index of the first trailing row carrying it."""
-    run = len(rows)
-    while run > 0 and rows[run - 1].kind == kind:
-        run -= 1
-    return run
+LATER_THAN_TODAY = "«Діє з» не може бути пізніше за сьогодні"
+
+# P-154 B2, act 3 with nothing before the current run.
+NOTHING_TO_UNDO = (
+    "Скасовувати нічого: це перше оформлення в історії. Щоб прибрати його, оберіть «не вказано»."
+)
+
+
+@dataclass(frozen=True)
+class _Runs:
+    """The words of P-154 B2 for one person, read under the row lock.
+
+    `start` is the index of the current run's first row; `since` is **S** (the
+    card's «Діє з», else the run's first row; None when it is before the
+    records or nothing dates it); `previous` is the previous run (**prevK**,
+    **P**); `latest` is **L** (today, or a waiting hire's first day).
+    """
+
+    rows: list[employment_history.Entry]
+    start: int
+    since: date | None
+    previous: employment_history.Entry | None
+    latest: date
+
+    @property
+    def run_first(self) -> date | None:
+        return self.rows[self.start].valid_from if self.start < len(self.rows) else None
+
+
+async def _runs(db: AsyncSession, worker: Worker) -> _Runs:
+    rows = await employment_history.history(db, worker.id)
+    kind = worker.employment_kind
+    start = employment_history.run_start(rows, kind)
+    card_since = worker.employment_kind_since if kind is not None else None
+    since = card_since or (rows[start].valid_from if start < len(rows) else None)
+    today = today_kyiv()
+    # A hire who waits in the archive is filed from the first day (registration's rule).
+    first_day = worker.starts_on if worker.starts_on and worker.starts_on > today else None
+    return _Runs(
+        rows=rows,
+        start=start,
+        since=employment_history.shown_since(since),
+        previous=employment_history.previous_run(rows, kind),
+        latest=first_day or today,
+    )
+
+
+async def _cancel_last_change(
+    db: AsyncSession, worker: Worker, runs: _Runs, current_user: Worker
+) -> str:
+    """Act 3 of P-154 B2: every row of the current run takes the previous kind.
+
+    Returns the journal sentence; the caller writes it. 409 when there is no
+    previous run to return to.
+    """
+    previous = runs.previous
+    first = runs.run_first
+    if previous is None or first is None:
+        raise HTTPException(status_code=409, detail=NOTHING_TO_UNDO)
+    cancelled_since = runs.since or first
+    back_since = employment_history.shown_since(previous.valid_from)
+    sentence = (
+        f"оформлення: скасовано зміну на '{_kind_label(worker.employment_kind)}' "
+        f"з {cancelled_since:%d.%m.%Y} — знову '{_kind_label(previous.kind)}'"
+        + (f" з {back_since:%d.%m.%Y}" if back_since else "")
+    )
+    await employment_history.refile(db, worker, previous.kind, current_user, first=first)
+    worker.employment_kind = previous.kind
+    worker.employment_kind_since = back_since if previous.kind else None
+    return sentence
 
 
 async def _employment_change(
     db: AsyncSession, worker: Worker, data, current_user: Worker, office_changes: list[str]
 ) -> None:
-    """«Оформлення» and its «Діє з» («Ж-9b», P-138 D6; card «В-119» = b).
+    """«Оформлення» and its «Діє з»: acts 1 and 2 of the card (P-154 B2).
 
-    Two acts, both additive. A change of the kind takes the day it counts from
-    — today by default (a hire's first day while they wait in the archive),
-    never later, never before the day the current kind's run started — and
-    becomes the card's `employment_kind_since`, the dated row and a journal
-    line «… з 01.11.2026». Rows of that run dated after the change (the old
-    start a correction left behind) take the new kind with it.
-    A correction of the date alone adds a row for the same kind from the new
-    day and journals «… діє з 01.11.2026 (було з 14.11.2026)»: nothing is
-    edited or deleted, so a date may only move earlier — a later one would
-    leave the older row saying the kind held all along.
+    Act 1, a change to K from D: S ≤ D ≤ L (D = S means «the last change named
+    the wrong kind»); the row (D, K) is upserted and every row dated after it
+    takes K. When K is the previous run's kind and D = S the change IS a
+    cancel and runs act 3, so the card's date comes out right.
+
+    Act 2, «Діє з» of the current kind moved to D′, earlier or later: P < D′
+    ≤ L. A later D′ hands the run's rows before it back to the previous kind
+    (with no previous run they stay: every earlier day already resolves to
+    K); an earlier D′ takes the previous run's repeats after it to K. The row
+    (D′, K) is upserted either way.
+
+    Rows are only upserted or re-filed (`employment_history`); the journal
+    line names the old and the new value. A correction is never held back by
+    a list somebody already downloaded (P-154 B4): the «Вивантаження» line
+    and this journal line are the trail.
 
     Omitted keys are «не чіпати» (`model_fields_set`), as everywhere on the card.
     """
@@ -565,28 +635,15 @@ async def _employment_change(
     since_sent = "employment_kind_since" in fields
     asked_since: date | None = getattr(data, "employment_kind_since", None) if since_sent else None
     today = today_kyiv()
-    # A hire who waits in the archive is filed from the first day (registration's rule).
-    first_day = worker.starts_on if worker.starts_on and worker.starts_on > today else None
-    latest = first_day or today
 
     if kind_sent and data.employment_kind != worker.employment_kind:
+        runs = await _runs(db, worker)
         new_kind = data.employment_kind
-        valid_from = asked_since or latest
-        if valid_from > latest:
-            raise HTTPException(status_code=422, detail="«Діє з» не може бути пізніше за сьогодні")
-        rows = await employment_history.history(db, worker.id)
-        # The change follows the current kind's run, so it is judged against
-        # where that run STARTS -- not against its newest row, which after a
-        # correction is the old start left behind as a repeat.
-        run = _run_start(rows, worker.employment_kind)
-        started = rows[run].valid_from if run < len(rows) else None
-        if started is None and rows:
-            started = rows[-1].valid_from
-        if (
-            started is not None
-            and started != employment_history.SINCE_BEFORE_RECORDS
-            and valid_from < started
-        ):
+        valid_from = asked_since or runs.latest
+        if valid_from > runs.latest:
+            raise HTTPException(status_code=422, detail=LATER_THAN_TODAY)
+        started = runs.since
+        if started is not None and valid_from < started:
             if started > today:
                 # Only a hire who waits in the archive is filed from a later day.
                 raise HTTPException(
@@ -596,7 +653,22 @@ async def _employment_change(
                         "оформлення не може змінитися раніше"
                     ),
                 )
-            raise _since_refusal(started)
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Нинішнє оформлення діє з {started:%d.%m.%Y} — зміна не може бути "
+                    "раніше. Якщо помилкова сама ця дата, спершу виправте «Діє з» або "
+                    "скасуйте останню зміну."
+                ),
+            )
+        if (
+            runs.previous is not None
+            and new_kind == runs.previous.kind
+            and started is not None
+            and valid_from == started
+        ):
+            office_changes.append(await _cancel_last_change(db, worker, runs, current_user))
+            return
         office_changes.append(
             f"оформлення: '{_kind_label(worker.employment_kind)}' на "
             f"'{_kind_label(new_kind)}' з {valid_from:%d.%m.%Y}"
@@ -605,35 +677,20 @@ async def _employment_change(
         # A cleared kind clears the date with it: «не вказано з 12.09» is not a
         # sentence on the card; the dated row still says it from that day.
         worker.employment_kind_since = valid_from if new_kind else None
-        await employment_history.record_change(db, worker, new_kind, valid_from, current_user)
+        await employment_history.record(db, worker, new_kind, valid_from, current_user)
+        await employment_history.refile(db, worker, new_kind, current_user, first=valid_from)
         return
 
     kind = worker.employment_kind
     if asked_since is None or kind is None or asked_since == worker.employment_kind_since:
         return
-    if asked_since > latest:
-        raise HTTPException(status_code=422, detail="«Діє з» не може бути пізніше за сьогодні")
-    rows = await employment_history.history(db, worker.id)
-    run = _run_start(rows, kind)
-    started = rows[run].valid_from if run < len(rows) else worker.employment_kind_since
-    if (
-        started is not None
-        and started != employment_history.SINCE_BEFORE_RECORDS
-        and asked_since > started
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Оформлення «{_kind_label(kind)}» уже діє з {started:%d.%m.%Y} — "
-                "дату можна перенести лише на раніше"
-            ),
-        )
-    if (
-        run > 0
-        and rows[run - 1].valid_from != employment_history.SINCE_BEFORE_RECORDS
-        and asked_since < rows[run - 1].valid_from
-    ):
-        raise _since_refusal(rows[run - 1].valid_from)
+    runs = await _runs(db, worker)
+    if asked_since > runs.latest:
+        raise HTTPException(status_code=422, detail=LATER_THAN_TODAY)
+    previous = runs.previous
+    previous_since = employment_history.shown_since(previous.valid_from) if previous else None
+    if previous_since is not None and asked_since <= previous_since:
+        raise _since_refusal(previous_since)
     before = (
         f"було з {worker.employment_kind_since:%d.%m.%Y}"
         if worker.employment_kind_since
@@ -642,8 +699,50 @@ async def _employment_change(
     office_changes.append(
         f"оформлення '{_kind_label(kind)}': діє з {asked_since:%d.%m.%Y} ({before})"
     )
-    worker.employment_kind_since = asked_since
+    first = runs.run_first
+    if previous is not None and first is not None and first < asked_since:
+        await employment_history.refile(
+            db, worker, previous.kind, current_user, first=first, until=asked_since
+        )
     await employment_history.record(db, worker, kind, asked_since, current_user)
+    await employment_history.refile(db, worker, kind, current_user, first=asked_since)
+    worker.employment_kind_since = asked_since
+
+
+async def undo_employment_change(db: AsyncSession, worker_id: int, current_user: Worker) -> dict:
+    """«Скасувати останню зміну» (P-154 B2, act 3): the card's block after it.
+
+    The route holds EXPORT_SALARY, as the card's save of these two fields does,
+    and the save's ladder (`assert_can_manage`) applies. The row is locked
+    before the history is read, so a save and a cancel cannot interleave.
+    """
+    res = await db.execute(
+        select(Worker)
+        .where(Worker.id == worker_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+    assert_can_manage(current_user, worker)
+    runs = await _runs(db, worker)
+    sentence = await _cancel_last_change(db, worker, runs, current_user)
+    details = f"Змінено профіль '{worker.full_name}': {sentence}"
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name, action_type="Профіль", description=details
+        )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=current_user.full_name,
+        action_type="profile",
+        details=details,
+    )
+    await db.commit()
+    return await employment_history.card_block(db, worker)
 
 
 async def update_worker_profile(

@@ -348,6 +348,26 @@ async def test_the_four_period_lists_add_up_to_the_plain_day_book(
     assert marta == {(first, "trainee"), (second, "official")}
 
 
+async def test_the_period_file_has_no_count_line_per_kind(client, db, make_worker, auth_cookie):
+    """P-154 B5: a day's combined file closes with a count per ticked kind, the
+    period's never does -- a person is a row per day there, so a line per kind
+    over a period would add up person-days and read as people."""
+    first, second = date(2018, 6, 18), date(2018, 6, 19)
+    people = await floor(db, make_worker, first)
+    await employment_history.record(db, people["trainee"], "official", second, None)
+    foreman = await make_worker("sub_admin")
+    await handed_in(db, foreman, second, [(person, True) for person in people.values()])
+    boss = auth_cookie(await make_worker("super_admin"))
+
+    res = await period(client, boss, first, second, *employment_exports.ORDER)
+
+    assert res.status_code == 200, res.text
+    sheet = Sheet(res.content)
+    assert sheet.rows
+    labels = {words[3] for words in employment_exports._WORDS.values()}
+    assert not labels & set(sheet.lines)
+
+
 async def test_a_reversed_or_too_long_period_is_refused_and_leaves_no_line(
     client, db, make_worker, auth_cookie
 ):
