@@ -1486,6 +1486,15 @@ date and «Моя явка сьогодні» draw only on sections that do not 
 before scrolling, or it would scroll to a roster that is not rendered. A card
 whose read the viewer may not make is absent (orders without `manage_orders`,
 the hall without `view_production`, «очікуються» below rank 5).
+Below 780 px of window height the section title gives way on every tab
+(«Р-27l», 17.11.2026): `[@media(max-height:779px)]:md:sr-only` on the shell's
+`h1` — the lit section in the rail and the tab row name the place, and the h1
+stays the page's one heading, visually hidden, never `display: none` (below
+768 px of width the phone bar's own h1 says the title). The 44 px it frees is
+what makes «Огляд» one screen at 1024×768; `e2e/p27-overview.spec.ts` asserts
+it from 768 px of height. Next to give way, if a card ever grows: the gap under
+the tab row, then the gap between the rows, each down to 8 px — never a chip,
+a font size, the tab row or a card's padding.
 
 «Показати чернетки» moved into the roster's own `CardHeader` action, beside
 «Показати всіх». It is a property of that list, and as a card of its own above
