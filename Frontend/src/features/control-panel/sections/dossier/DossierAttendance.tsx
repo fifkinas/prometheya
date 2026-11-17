@@ -300,8 +300,9 @@ export default function DossierAttendance({
 
             {/* «Х-9» on the card («Р-27m», D6): a write on a day already on
                 Drive comes back with its consequences, and this block is the
-                confirmation — the same one «Оплати» draws. */}
-            {corrected ? (
+                confirmation — the same one «Оплати» draws. Never over
+                another day's read: its button resends the refused write. */}
+            {marksPending ? null : corrected ? (
                 <p role="status" className="mb-6 text-sm font-semibold text-success">
                     {corrected}
                 </p>

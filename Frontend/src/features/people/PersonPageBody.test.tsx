@@ -11,6 +11,7 @@ import { ApiError } from '@/api/client';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi, type SystemRolesPayload } from '@/api/staff.api';
+import { PanelDayContext } from '@/features/panel/panelDay';
 import { formatFullDate, todayLocalISO } from '@/lib/date';
 
 // The module's own exports stay: `dayExportedFrom` reads a «Х-9» refusal.
@@ -112,39 +113,54 @@ function renderDossier(
         highlightFields?: string[];
         /** The panel's day («Р-27m»); today when absent. */
         attDate?: string;
+        /** The day the marks were read for; the panel's day when absent. */
+        attendanceDay?: string;
     } = {},
 ) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
+    // Today is the module's TODAY, held by the panel's context: the card's
+    // «сьогодні» never reads the wall clock again at render, so a run across
+    // midnight cannot split the two (run 426 died on that class of test).
     const wrapper = ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={queryClient}>
-            <ToastProvider>
-                <ConfirmProvider>{children}</ConfirmProvider>
-            </ToastProvider>
+            <PanelDayContext.Provider
+                value={{ day: TODAY, today: TODAY, isToday: true, setDay: vi.fn() }}
+            >
+                <ToastProvider>
+                    <ConfirmProvider>{children}</ConfirmProvider>
+                </ToastProvider>
+            </PanelDayContext.Provider>
         </QueryClientProvider>
     );
-    return render(
+    const element = (next: typeof overrides) => (
         <PersonPageBody
-            worker={overrides.worker ?? worker}
-            canManageSystem={overrides.canManageSystem ?? false}
-            canAssignRoles={overrides.canAssignRoles ?? overrides.canManageSystem ?? false}
-            canEditContacts={overrides.canEditContacts ?? false}
-            canOverrideAttendance={overrides.canOverrideAttendance ?? true}
-            canSeePay={overrides.canSeePay ?? false}
-            canViewProduction={overrides.canViewProduction ?? false}
-            canArchive={overrides.canArchive ?? true}
-            viewerCode={overrides.viewerCode ?? null}
-            viewerRole={overrides.viewerRole ?? 'super_admin'}
-            canViewActionLogs={overrides.canViewActionLogs ?? false}
-            onClosed={vi.fn()}
-            loadData={vi.fn()}
-            liveAttendance={overrides.liveAttendance ?? liveAttendance}
-            attDate={overrides.attDate ?? TODAY}
-            {...(overrides.highlightFields ? { highlightFields: overrides.highlightFields } : {})}
-        />,
-        { wrapper },
+            worker={next.worker ?? worker}
+            canManageSystem={next.canManageSystem ?? false}
+            canAssignRoles={next.canAssignRoles ?? next.canManageSystem ?? false}
+            canEditContacts={next.canEditContacts ?? false}
+            canOverrideAttendance={next.canOverrideAttendance ?? true}
+            canSeePay={next.canSeePay ?? false}
+            canViewProduction={next.canViewProduction ?? false}
+            canArchive={next.canArchive ?? true}
+            viewerCode={next.viewerCode ?? null}
+            viewerRole={next.viewerRole ?? 'super_admin'}
+            canViewActionLogs={next.canViewActionLogs ?? false}
+            onClosed={onClosed}
+            loadData={loadData}
+            liveAttendance={next.liveAttendance ?? liveAttendance}
+            attDate={next.attDate ?? TODAY}
+            {...(next.attendanceDay !== undefined ? { attendanceDay: next.attendanceDay } : {})}
+            {...(next.highlightFields ? { highlightFields: next.highlightFields } : {})}
+        />
     );
+    const onClosed = vi.fn();
+    const loadData = vi.fn();
+    const result = render(element(overrides), { wrapper });
+    /** The same card with some props moved, as the panel's day moves them. */
+    const moveTo = (next: typeof overrides) => result.rerender(element({ ...overrides, ...next }));
+    return { ...result, moveTo };
 }
 
 /**
@@ -1425,6 +1441,47 @@ describe('the person page override-all correction', () => {
         expect(
             await screen.findByText('Корекцію №1 записано — файл з’явиться на Drive за хвилину.'),
         ).toBeInTheDocument();
+    });
+
+    // Review 17.11: a refusal on 16.11, then ‹ to 15.11 before its read lands.
+    it('drops a refusal the moment the day moves, and resends nothing onto the new day', async () => {
+        vi.mocked(directorApi.overrideDayAttendance).mockRejectedValueOnce(
+            new ApiError(409, {
+                code: 'day_exported',
+                detail: 'Табель за цей день уже зведено.',
+                work_date: '2026-11-16',
+                exported_at: '2026-11-16T15:40:00+00:00',
+                triggered_by_name: null,
+                revision: null,
+                next_revision: 1,
+                files: [],
+            }),
+        );
+        const { moveTo } = renderDossier({ attDate: '2026-11-16', attendanceDay: '2026-11-16' });
+        await showTab('Явка');
+        await userEvent.click(
+            await screen.findByRole('button', {
+                name: 'Перезаписати явку за 16.11.2026 в усіх бригадирів',
+            }),
+        );
+        expect(await screen.findByRole('alert')).toHaveTextContent('Табель за 16.11.2026');
+
+        // The panel is on 15.11; its read has not landed, the marks are 16.11's.
+        moveTo({ attDate: '2026-11-15', attendanceDay: '2026-11-16' });
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: /сформувати корекцію/ }),
+        ).not.toBeInTheDocument();
+
+        // 15.11's read lands: still nothing of 16.11's refusal.
+        moveTo({ attDate: '2026-11-15', attendanceDay: '2026-11-15' });
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(directorApi.overrideDayAttendance).toHaveBeenCalledTimes(1);
+        expect(directorApi.overrideDayAttendance).toHaveBeenCalledWith(
+            7,
+            '2026-11-16',
+            expect.any(Object),
+        );
     });
 
     it('never reports a refused write as done', async () => {

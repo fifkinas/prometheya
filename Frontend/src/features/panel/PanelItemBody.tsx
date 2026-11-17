@@ -112,6 +112,39 @@ function NeedsDashboard({
 }
 
 /**
+ * «Огляд › Сьогодні» is today whatever day the panel shows («Р-27m», review
+ * 17.11.2026). Its floor, scrap and hall are today's reads already; the people
+ * and the foremen came from the panel's read, which follows the chosen day,
+ * so on 16.11 the screen said «сьогодні» over 16.11's marks. Mounted only
+ * while the panel is on another day: on today the panel's own read is today's,
+ * and a second hook on the same key would only open a second socket.
+ */
+function TodayDashboard({
+    ctx,
+    shape,
+    children,
+}: {
+    ctx: PanelItemContext;
+    shape: SkeletonShape;
+    children: (data: DashboardData, live: boolean) => ReactNode;
+}) {
+    const read = useDirectorData(ctx.workerId, todayLocalISO(), ctx.permissions, ctx.showDrafts);
+    return (
+        <NeedsDashboard
+            dashboard={{
+                data: read.data,
+                isLoading: read.isLoading,
+                isLive: read.isLive,
+                reload: () => void read.refetch(),
+            }}
+            shape={shape}
+        >
+            {(data) => children(data, read.isLive)}
+        </NeedsDashboard>
+    );
+}
+
+/**
  * A failed FIRST read: the chrome stays, and the tab says what happened and
  * offers the retry. Later failures keep the last data on screen and the
  * connection badge says it is stale.
@@ -226,45 +259,51 @@ export default function PanelItemBody({
     const can = (right: string) => permissions.includes(right);
     const has = (part: string) => open.includes(part);
 
-    const overview = (view: OverviewView) => (
-        <NeedsDashboard dashboard={ctx.dashboard} shape={shape}>
-            {(data) => (
-                <MainTab
-                    data={data}
-                    live={ctx.dashboard.isLive}
-                    canManageSystem={can('manage_system')}
-                    canViewActionLogs={can('view_action_logs')}
-                    canManagePosts={can('manage_posts')}
-                    canAssignRoles={can('assign_roles')}
-                    canOverrideAttendance={can('override_attendance')}
-                    canViewProduction={can('view_production')}
-                    canManageProduction={can('manage_production')}
-                    canCorrectProduction={can('correct_production')}
-                    canEraseLabels={can('erase_labels')}
-                    goToJournal={() => ctx.goTo('audit')}
-                    goToChanges={() => ctx.goTo('changes')}
-                    goToOrders={() => ctx.goTo('orders')}
-                    openPerson={openPerson}
-                    openScheme={ctx.openScheme}
-                    viewerRole={ctx.role || ''}
-                    viewerRank={ctx.rank}
-                    viewerCode={ctx.workerId}
-                    attDate={ctx.attDate}
-                    setAttDate={ctx.setAttDate}
-                    showDrafts={ctx.showDrafts}
-                    setShowDrafts={ctx.setShowDrafts}
-                    view={view}
-                    onView={(next) => {
-                        if (next === 'export') ctx.goToTab('shift', 'day');
-                        // The counters and «Персонал та явка» live on «Явка».
-                        else if (next === 'roster') ctx.goToTab('people', 'attendance');
-                        else if (next === 'hall') ctx.goToTab('overview', 'hall');
-                        else if (next === 'today') ctx.goToTab('overview', 'today');
-                    }}
-                />
-            )}
-        </NeedsDashboard>
+    const mainTab = (view: OverviewView, data: DashboardData, live: boolean) => (
+        <MainTab
+            data={data}
+            live={live}
+            canManageSystem={can('manage_system')}
+            canViewActionLogs={can('view_action_logs')}
+            canManagePosts={can('manage_posts')}
+            canAssignRoles={can('assign_roles')}
+            canOverrideAttendance={can('override_attendance')}
+            canViewProduction={can('view_production')}
+            canManageProduction={can('manage_production')}
+            canCorrectProduction={can('correct_production')}
+            canEraseLabels={can('erase_labels')}
+            goToJournal={() => ctx.goTo('audit')}
+            goToChanges={() => ctx.goTo('changes')}
+            goToOrders={() => ctx.goTo('orders')}
+            openPerson={openPerson}
+            openScheme={ctx.openScheme}
+            viewerRole={ctx.role || ''}
+            viewerRank={ctx.rank}
+            viewerCode={ctx.workerId}
+            attDate={ctx.attDate}
+            setAttDate={ctx.setAttDate}
+            showDrafts={ctx.showDrafts}
+            setShowDrafts={ctx.setShowDrafts}
+            view={view}
+            onView={(next) => {
+                if (next === 'export') ctx.goToTab('shift', 'day');
+                // The counters and «Персонал та явка» live on «Явка».
+                else if (next === 'roster') ctx.goToTab('people', 'attendance');
+                else if (next === 'hall') ctx.goToTab('overview', 'hall');
+                else if (next === 'today') ctx.goToTab('overview', 'today');
+            }}
+        />
     );
+    const overview = (view: OverviewView) =>
+        view === 'today' && ctx.attDate !== todayLocalISO() ? (
+            <TodayDashboard ctx={ctx} shape={shape}>
+                {(data, live) => mainTab(view, data, live)}
+            </TodayDashboard>
+        ) : (
+            <NeedsDashboard dashboard={ctx.dashboard} shape={shape}>
+                {(data) => mainTab(view, data, ctx.dashboard.isLive)}
+            </NeedsDashboard>
+        );
 
     const production = (which: ProductionTab) => (
         <ProductionSection
