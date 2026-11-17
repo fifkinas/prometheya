@@ -1897,10 +1897,17 @@ export const directorApi = {
             ...data,
         }),
 
-    /** The dossier's «Історія змін явки», newest first. */
-    getAttendanceHistory: async (workerId: number): Promise<AttendanceHistoryEntry[]> => {
+    /**
+     * The dossier's «Історія змін явки», newest first: the last 24 hours, or
+     * with `day` every change whose `work_date` is that day («Р-27m»).
+     */
+    getAttendanceHistory: async (
+        workerId: number,
+        day: string | null = null,
+    ): Promise<AttendanceHistoryEntry[]> => {
         const res = await api.get<{ status: string; data: unknown }>(
             `/api/v1/director/worker/${workerId}/attendance-history`,
+            day ? { params: { day } } : undefined,
         );
         return validateList(
             AttendanceHistoryEntrySchema,
@@ -1914,10 +1921,16 @@ export const directorApi = {
      * keeps the panels' auto-inserts from resurrecting it. The worker shows
      * as unmarked in every foreman's panel until someone marks them again.
      */
-    resetWorkerAttendance: (workerId: number, targetDate: string) =>
+    resetWorkerAttendance: (
+        workerId: number,
+        targetDate: string,
+        // «Х-9»: the answer to a `day_exported` refusal, as on the override.
+        correction?: { confirm_correction: true; reason: string },
+    ) =>
         api.post<{ status: string; message: string }>('/api/v1/director/attendance/reset', {
             worker_id: workerId,
             target_date: targetDate,
+            ...correction,
         }),
 
     /** «Скинути явку всім» for a date — MANAGE_SYSTEM only, the server enforces it. */

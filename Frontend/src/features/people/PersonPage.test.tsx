@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { peopleApi, type PersonProfileData } from '@/api/people.api';
+import { PanelDayContext, type PanelDay } from '@/features/panel/panelDay';
 
 import PersonPage from './PersonPage';
 
@@ -39,14 +40,19 @@ vi.mock('@/features/auth/hooks/useManagementSession', () => ({
 
 const floor = vi.hoisted(() => ({
     workers: [{ id: 17, full_name: 'Тарас Мельничук' }] as { id: number; full_name: string }[],
+    /** The day each read was asked for. */
+    days: [] as string[],
 }));
 
 vi.mock('@/features/control-panel/sections/useDirectorData', () => ({
-    useDirectorData: () => ({
-        data: { workers: floor.workers, liveAttendance: [], liveShifts: [] },
-        isLoading: false,
-        refetch: vi.fn(),
-    }),
+    useDirectorData: (_code: string, day: string) => {
+        floor.days.push(day);
+        return {
+            data: { workers: floor.workers, liveAttendance: [], liveShifts: [] },
+            isLoading: false,
+            refetch: vi.fn(),
+        };
+    },
 }));
 
 vi.mock('./PersonPageBody', () => ({
@@ -55,8 +61,10 @@ vi.mock('./PersonPageBody', () => ({
         profile,
         highlightFields,
         canSeePay,
+        attDate,
     }: {
         worker: { full_name: string };
+        attDate: string;
         profile?: unknown;
         highlightFields?: readonly string[];
         canSeePay: boolean;
@@ -64,6 +72,7 @@ vi.mock('./PersonPageBody', () => ({
         <div>
             <p>body-stub {worker.full_name}</p>
             <p>pay:{String(canSeePay)}</p>
+            <p>day:{attDate}</p>
             <p>highlight:{(highlightFields ?? []).join('+') || 'none'}</p>
             {profile ? <div>{profile as ReactNode}</div> : <p>no-card</p>}
         </div>
@@ -90,12 +99,17 @@ const card: PersonProfileData = {
     journal: [],
 };
 
-function renderPage(state?: unknown) {
+function renderPage(state?: unknown, panelDay?: PanelDay) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = <PersonPage workerId={17} inPanel />;
     return render(
         <QueryClientProvider client={client}>
             <MemoryRouter initialEntries={[{ pathname: '/panel/people/17', state }]}>
-                <PersonPage workerId={17} inPanel />
+                {panelDay ? (
+                    <PanelDayContext.Provider value={panelDay}>{page}</PanelDayContext.Provider>
+                ) : (
+                    page
+                )}
             </MemoryRouter>
         </QueryClientProvider>,
     );
@@ -105,6 +119,7 @@ beforeEach(() => {
     vi.mocked(peopleApi.profile).mockReset();
     vi.mocked(peopleApi.profile).mockResolvedValue(card);
     floor.workers = [{ id: 17, full_name: 'Тарас Мельничук' }];
+    floor.days = [];
     session.permissions = ['access_control_panel', 'submit_reports', 'export_salary'];
 });
 
@@ -163,5 +178,21 @@ describe('PersonPage', () => {
         ).toBeInTheDocument();
         // The card still answers for whoever the server reads cards for.
         expect(await screen.findByRole('region', { name: 'Ставки' })).toBeInTheDocument();
+    });
+
+    // «Р-27m» (P-156 D4): the card follows the panel's day, not today.
+    it('reads the panel’s day, and hands the body that day', () => {
+        renderPage(undefined, {
+            day: '2026-11-16',
+            today: '2026-11-17',
+            isToday: false,
+            setDay: vi.fn(),
+        });
+
+        expect(floor.days.at(-1)).toBe('2026-11-16');
+        expect(screen.getByText('day:2026-11-16')).toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: 'День панелі: понеділок, 16 листопада. Змінити' }),
+        ).toBeInTheDocument();
     });
 });

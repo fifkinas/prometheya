@@ -54,6 +54,13 @@ OVERRIDE_FUTURE_REFUSAL = (
     "Явку на майбутню дату перезаписати не можна — відмітьте її в той день, коли він настане"
 )
 
+# «Р-27m»: the card reads a day the panel chose, and a day still ahead has
+# nothing to read — the history and the journal refuse it in one sentence.
+DAY_AHEAD_REFUSAL = "Цей день ще не настав — оберіть сьогодні або раніший день."
+
+# A chosen day's changes are all of them, not the last twenty: a day is short.
+DAY_HISTORY_LIMIT = 50
+
 # What the dossier history calls each absence reason. The export builds its
 # own copy inside admin_service._attendance_sheet_rows; Phase 6 (comments)
 # touches both export sites and is the moment to consolidate.
@@ -393,9 +400,13 @@ async def override_day_attendance(
 
 
 async def get_worker_attendance_history(
-    db: AsyncSession, worker_id: int, limit: int = 20
+    db: AsyncSession, worker_id: int, limit: int = 20, day: date | None = None
 ) -> list[dict]:
     """The dossier's «Історія змін явки», newest first — the last day of it.
+
+    With `day` («Р-27m», the panel's chosen day): every change whose
+    `work_date` is that day, whenever it was made — a correction typed today
+    about last Thursday answers last Thursday, not today.
 
     One day on the card, the rest in the dossier's «Журнал» tab (owner,
     03.09.2026). The block sits under today's marks and answers one question,
@@ -408,10 +419,14 @@ async def get_worker_attendance_history(
     now_kyiv(), never datetime.now() (invariant 2): `created_at` is
     timestamptz, and a naive cutoff would compare wrong twice a year.
     """
-    since = now_kyiv() - timedelta(hours=24)
+    which: ColumnElement[bool] = (
+        AttendanceHistory.work_date == day
+        if day is not None
+        else AttendanceHistory.created_at >= now_kyiv() - timedelta(hours=24)
+    )
     res = await db.execute(
         select(AttendanceHistory)
-        .where(AttendanceHistory.worker_id == worker_id, AttendanceHistory.created_at >= since)
+        .where(AttendanceHistory.worker_id == worker_id, which)
         .order_by(desc(AttendanceHistory.created_at), desc(AttendanceHistory.id))
         .limit(limit)
     )

@@ -69,7 +69,11 @@ from services import (
 )
 from services.announce_service import speak_text
 from services.broadcast_service import audio_selfcheck, send_telegram_broadcast
-from services.director_attendance import OVERRIDE_FUTURE_REFUSAL
+from services.director_attendance import (
+    DAY_AHEAD_REFUSAL,
+    DAY_HISTORY_LIMIT,
+    OVERRIDE_FUTURE_REFUSAL,
+)
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.label_render import TitleSetting
 from services.scheduler_service import job_guard
@@ -1658,10 +1662,16 @@ async def override_day_attendance(
 async def get_worker_attendance_history(
     worker_id: int,
     limit: int = Query(20, ge=1, le=100),
+    day: date | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
-    data = await director_service.get_worker_attendance_history(db, worker_id, limit)
+    """The card's «Зміни явки»: the last 24 hours, or every change about `day`."""
+    if day is not None:
+        if day > today_kyiv():
+            raise HTTPException(status_code=422, detail=DAY_AHEAD_REFUSAL)
+        limit = DAY_HISTORY_LIMIT
+    data = await director_service.get_worker_attendance_history(db, worker_id, limit, day)
     return {"status": "success", "data": data}
 
 

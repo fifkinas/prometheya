@@ -6,26 +6,9 @@ import { Avatar, Button, ThemeToggleButton } from '@/components/ui';
 import { useMotionAllowed } from '@/hooks/useMotionAllowed';
 import type { PanelLink } from '@/components/layout/panelLinks';
 
+import PanelDayControl from './PanelDayControl';
 import { panelDateParts } from './panelDate';
-
-/** The wall clock, to the minute: wakes on the minute's turn, not on a poll. */
-function useMinuteClock(): Date {
-    const [now, setNow] = useState(() => new Date());
-    useEffect(() => {
-        let timer: ReturnType<typeof setTimeout>;
-        const arm = () => {
-            const current = new Date();
-            const wait = 60_000 - (current.getSeconds() * 1000 + current.getMilliseconds());
-            timer = setTimeout(() => {
-                setNow(new Date());
-                arm();
-            }, wait);
-        };
-        arm();
-        return () => clearTimeout(timer);
-    }, []);
-    return now;
-}
+import { usePanelDay } from './panelDay';
 
 /**
  * Whether the page has moved under the bar. The panel scrolls the window
@@ -43,6 +26,8 @@ function useScrolledUnder(): boolean {
 }
 
 interface PanelHeaderProps {
+    /** The minute clock, lifted into `PanelApp` with the panel's day («Р-27m»). */
+    now: Date;
     fullName: string;
     roleLabel: string;
     /** The other screens this session may open, for the viewer's own menu. */
@@ -56,7 +41,8 @@ const MENU_ROW =
 
 /**
  * The bar of S8 from 768 px up: «Прометея · цех батарей», the day and the
- * clock, then who is signed in and «Вийти».
+ * clock — the day a control since «Р-27m» (`PanelDayControl`) — then who is
+ * signed in and «Вийти».
  *
  * The face and the name are one control («A face is a control»): they open the
  * viewer's own menu — «Мій профіль», the theme, the other screens — which the
@@ -67,6 +53,7 @@ const MENU_ROW =
  * the canvas. The bar is the only glass on a desktop panel.
  */
 export default function PanelHeader({
+    now,
     fullName,
     roleLabel,
     links,
@@ -74,7 +61,8 @@ export default function PanelHeader({
     onLogout,
 }: PanelHeaderProps) {
     const navigate = useNavigate();
-    const { date, time } = panelDateParts(useMinuteClock());
+    const { time } = panelDateParts(now);
+    const { isToday } = usePanelDay();
     const under = useScrolledUnder();
     const [menuOpen, setMenuOpen] = useState(false);
     // «Р-27i» i-2: the menu opens from its button in 120 ms, and closes at
@@ -111,12 +99,14 @@ export default function PanelHeader({
         >
             <span className="shrink-0 whitespace-nowrap text-[15px] text-ink-muted">
                 <b className="font-bold text-ink">Прометея</b>
-                <span className="hidden lg:inline"> · цех батарей</span>
+                {/* Gives way to «не сьогодні» below 1280 px («Р-27m»). */}
+                <span className={isToday ? 'hidden lg:inline' : 'hidden xl:inline'}>
+                    {' '}
+                    · цех батарей
+                </span>
             </span>
-            <span className="tnum shrink-0 whitespace-nowrap text-sm text-ink-subtle">
-                <span className="hidden lg:inline">{date} · </span>
-                <time>{time}</time>
-            </span>
+            {/* «Р-27m»: the day is the panel's, and the bar is where it changes. */}
+            <PanelDayControl time={time} />
             <span className="flex-1" />
             <div ref={menuRef} className="relative min-w-0">
                 <button

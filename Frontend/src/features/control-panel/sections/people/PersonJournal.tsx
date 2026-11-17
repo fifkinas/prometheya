@@ -1,14 +1,21 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { adminApi, type WorkerJournalRow } from '@/api/admin.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Badge, EmptyState } from '@/components/ui';
+import { Badge, Button, EmptyState } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import { formatHistoryStamp } from '@/features/control-panel/sections/dossier/attendance.utils';
 import { formatFullDate } from '@/lib/date';
 
 interface PersonJournalProps {
     workerId: number;
+    /**
+     * «Р-27m»: the panel's chosen day, or null on today. A chosen day opens on
+     * that day's lines with «Показати весь журнал»; today opens the whole
+     * journal — «today's lines only» would open it almost empty every morning.
+     */
+    day?: string | null;
 }
 
 /**
@@ -59,19 +66,40 @@ function label(row: WorkerJournalRow): string {
  * rather than apologising — «нічого немає» and «уже не зберігається» are
  * different answers and the tab has to be able to give the second one.
  */
-export default function PersonJournal({ workerId }: PersonJournalProps) {
+export default function PersonJournal({ workerId, day = null }: PersonJournalProps) {
+    // «Показати весь журнал» on a chosen day; a new day opens on its lines again.
+    const [whole, setWhole] = useState<{ day: string | null } | null>(null);
+    const showWhole = whole !== null && whole.day === day;
+    const cut = day !== null && !showWhole ? day : null;
     const {
         data: rows = [],
         isLoading,
         isError,
         error,
     } = useQuery({
-        queryKey: staffKeys.workerJournal(workerId),
-        queryFn: () => adminApi.getWorkerJournal(workerId),
+        queryKey: staffKeys.workerJournal(workerId, cut),
+        queryFn: () => adminApi.getWorkerJournal(workerId, cut),
     });
 
+    // The chosen day's heading and the way between its lines and the whole.
+    const dayBar = day !== null && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="overline">
+                {cut ? `Записи за ${formatFullDate(day)}` : 'Увесь журнал'}
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => setWhole(cut ? { day } : null)}>
+                {cut ? 'Показати весь журнал' : `Показати лише ${formatFullDate(day)}`}
+            </Button>
+        </div>
+    );
+
     if (isLoading) {
-        return <p className="py-6 text-center text-sm text-ink-muted">Завантаження журналу…</p>;
+        return (
+            <>
+                {dayBar}
+                <p className="py-6 text-center text-sm text-ink-muted">Завантаження журналу…</p>
+            </>
+        );
     }
 
     if (isError) {
@@ -82,6 +110,17 @@ export default function PersonJournal({ workerId }: PersonJournalProps) {
                 title="Журнал не завантажився"
                 description={error instanceof Error ? error.message : "Немає зв'язку із сервером."}
             />
+        );
+    }
+
+    if (rows.length === 0 && cut) {
+        return (
+            <>
+                {dayBar}
+                <p className="py-6 text-center text-sm text-ink-muted">
+                    За {formatFullDate(cut)} записів у журналі немає.
+                </p>
+            </>
         );
     }
 
@@ -99,35 +138,38 @@ export default function PersonJournal({ workerId }: PersonJournalProps) {
     }
 
     return (
-        <div className="flex flex-col gap-2">
-            {rows.map((row, index) => (
-                <div
-                    // No id in the payload: the two tables number their rows
-                    // separately, so the position in the server's merged order
-                    // is the only key that is unique across both. The list is
-                    // never reordered or edited in place, so it is a stable one.
-                    key={`${row.kind}-${index}`}
-                    className="rounded-md border-l-4 border-accent/60 bg-canvas px-4 py-2.5"
-                >
-                    <div className="flex items-center justify-between gap-2">
-                        <span className="flex min-w-0 flex-wrap items-center gap-2">
-                            <Badge size="sm">{label(row)}</Badge>
-                            {row.kind === 'attendance' && row.work_date && (
-                                <span className="text-xs text-ink-subtle">
-                                    за {formatFullDate(row.work_date)}
-                                </span>
-                            )}
-                        </span>
-                        <span className="shrink-0 text-xs font-semibold text-ink-muted">
-                            {formatHistoryStamp(row.created_at)}
-                        </span>
+        <>
+            {dayBar}
+            <div className="flex flex-col gap-2">
+                {rows.map((row, index) => (
+                    <div
+                        // No id in the payload: the two tables number their rows
+                        // separately, so the position in the server's merged order
+                        // is the only key that is unique across both. The list is
+                        // never reordered or edited in place, so it is a stable one.
+                        key={`${row.kind}-${index}`}
+                        className="rounded-md border-l-4 border-accent/60 bg-canvas px-4 py-2.5"
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 flex-wrap items-center gap-2">
+                                <Badge size="sm">{label(row)}</Badge>
+                                {row.kind === 'attendance' && row.work_date && (
+                                    <span className="text-xs text-ink-subtle">
+                                        за {formatFullDate(row.work_date)}
+                                    </span>
+                                )}
+                            </span>
+                            <span className="shrink-0 text-xs font-semibold text-ink-muted">
+                                {formatHistoryStamp(row.created_at)}
+                            </span>
+                        </div>
+                        <p className="mt-1 text-sm text-ink-muted">{row.details}</p>
+                        <p className="mt-0.5 text-xs text-ink-subtle">
+                            Хто: {shortenName(row.actor_name)}
+                        </p>
                     </div>
-                    <p className="mt-1 text-sm text-ink-muted">{row.details}</p>
-                    <p className="mt-0.5 text-xs text-ink-subtle">
-                        Хто: {shortenName(row.actor_name)}
-                    </p>
-                </div>
-            ))}
-        </div>
+                ))}
+            </div>
+        </>
     );
 }

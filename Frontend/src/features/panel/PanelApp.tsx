@@ -26,7 +26,7 @@ import MyProfileModal from '@/features/profile/MyProfileModal';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import { noteServerBuild } from '@/lib/appUpdate';
-import { todayLocalISO } from '@/lib/date';
+import { toLocalISO } from '@/lib/date';
 import { CardBoundary } from '@/TabletApp/components/CardBoundary';
 import { bundleLabel, rankOf } from '@/lib/roles';
 
@@ -35,6 +35,14 @@ import { useLendPersonPage } from '@/features/people/personPageLink';
 import PanelDock from './PanelDock';
 import PanelItemBody, { type PanelItemContext } from './PanelItemBody';
 import PanelNav from './PanelNav';
+import {
+    PanelDayContext,
+    resolveDay,
+    storeDay,
+    useMinuteClock,
+    type ChosenDay,
+    type PanelDay,
+} from './panelDay';
 import { resolvePanelPlace, type PanelPlace } from './panelLanding';
 import { ENTRY_CLASS, entryDirection, type EntryDirection } from './panelMotion';
 import { usePanelPrefetch } from './panelPrefetch';
@@ -144,7 +152,21 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     // and the drawer above the router learns it from here.
     useLendPersonPage(open.some((section) => section.path === 'people'));
 
-    const [attDate, setAttDate] = useState<string>(todayLocalISO());
+    // «Р-27m» (P-156 D2): the panel's day. Nothing chosen is today, off the
+    // minute clock — a panel left open overnight is on the new day, where
+    // `useState(todayLocalISO())` stayed on the day it opened. A choice drops
+    // at the turn of the day; picking today stores nothing.
+    const now = useMinuteClock();
+    const today = toLocalISO(now);
+    const [chosenDay, setChosenDay] = useState<ChosenDay | null>(null);
+    const attDate = resolveDay(chosenDay, today);
+    const setAttDate = (picked: string) => setChosenDay(storeDay(picked, today));
+    const panelDay: PanelDay = {
+        day: attDate,
+        today,
+        isToday: attDate === today,
+        setDay: setAttDate,
+    };
     // Persisted: a standing preference about how this director reads the day.
     // Off by default — an unsubmitted shift is the foreman's, not the board's.
     const [showDrafts, setShowDrafts] = usePersistentState<boolean>('director_show_drafts', false);
@@ -530,78 +552,80 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     }
 
     return (
-        <div
-            data-testid="panel"
-            className={`flex min-h-screen w-full bg-canvas text-ink ${fill ? 'lg:h-dvh lg:min-h-0' : ''}`}
-        >
-            {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
-            {dashboardData && (
-                <GlobalSearch
-                    isOpen={searchOpen}
-                    onClose={() => setSearchOpen(false)}
-                    workers={dashboardData.workers}
-                    materials={dashboardData.materials}
-                    permissions={permissions}
-                    sections={NAV.map((entry) => entry.id).filter((id) => openIds.has(id))}
-                    onGo={goToHit}
-                />
-            )}
+        <PanelDayContext.Provider value={panelDay}>
+            <div
+                data-testid="panel"
+                className={`flex min-h-screen w-full bg-canvas text-ink ${fill ? 'lg:h-dvh lg:min-h-0' : ''}`}
+            >
+                {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
+                {dashboardData && (
+                    <GlobalSearch
+                        isOpen={searchOpen}
+                        onClose={() => setSearchOpen(false)}
+                        workers={dashboardData.workers}
+                        materials={dashboardData.materials}
+                        permissions={permissions}
+                        sections={NAV.map((entry) => entry.id).filter((id) => openIds.has(id))}
+                        onGo={goToHit}
+                    />
+                )}
 
-            <PanelNav
-                sections={sectionNav}
-                active={activeSection?.id ?? ''}
-                onIntent={prefetchSection}
-                onSearch={dashboardData ? openSearch : undefined}
-                footer={
-                    dashboardData ? (
-                        <ConnectionBadge
-                            isLive={isLive}
-                            isError={isError}
-                            updatedAt={dataUpdatedAt}
-                            rail
-                        />
-                    ) : undefined
-                }
-            />
-
-            <div className={`flex min-w-0 flex-1 flex-col ${fill ? 'lg:min-h-0' : ''}`}>
-                <PanelHeader
-                    fullName={fullName}
-                    roleLabel={userLabel}
-                    links={links}
-                    onOpenProfile={() => setProfileOpen(true)}
-                    onLogout={() => void logout()}
+                <PanelNav
+                    sections={sectionNav}
+                    active={activeSection?.id ?? ''}
+                    onIntent={prefetchSection}
+                    onSearch={dashboardData ? openSearch : undefined}
+                    footer={
+                        dashboardData ? (
+                            <ConnectionBadge
+                                isLive={isLive}
+                                isError={isError}
+                                updatedAt={dataUpdatedAt}
+                                rail
+                            />
+                        ) : undefined
+                    }
                 />
-                {/* Below 768: the phone's bar — the title, who is signed in,
+
+                <div className={`flex min-w-0 flex-1 flex-col ${fill ? 'lg:min-h-0' : ''}`}>
+                    <PanelHeader
+                        now={now}
+                        fullName={fullName}
+                        roleLabel={userLabel}
+                        links={links}
+                        onOpenProfile={() => setProfileOpen(true)}
+                        onLogout={() => void logout()}
+                    />
+                    {/* Below 768: the phone's bar — the title, who is signed in,
                     the bar's controls behind its «Меню». The sections are the
                     dock at the bottom (3d-5), never a strip up here. */}
-                <TopBar
-                    className="md:hidden"
-                    title={title}
-                    actions={actions}
-                    permissions={permissions}
-                    isExternal={isExternal}
-                    userName={fullName}
-                    roleLabel={userLabel}
-                    onLogout={() => void logout()}
-                    onOpenProfile={() => setProfileOpen(true)}
-                />
-                {/* A <div>, not <main>: App.tsx renders the one <main> around
+                    <TopBar
+                        className="md:hidden"
+                        title={title}
+                        actions={actions}
+                        permissions={permissions}
+                        isExternal={isExternal}
+                        userName={fullName}
+                        roleLabel={userLabel}
+                        onLogout={() => void logout()}
+                        onOpenProfile={() => setProfileOpen(true)}
+                    />
+                    {/* A <div>, not <main>: App.tsx renders the one <main> around
                     every route. Below 768 it leaves the dock's height free
                     under itself, so the last row is never under the glass. */}
-                <div
-                    className={`flex flex-1 flex-col gap-3.5 px-4 pt-4 md:px-6 md:pt-[18px] md:pb-6 ${
-                        open.length > 0
-                            ? 'pb-[calc(var(--panel-dock-h)+env(safe-area-inset-bottom)+16px)]'
-                            : 'pb-4'
-                    } ${fill ? 'lg:min-h-0' : ''}`}
-                >
-                    {/* The query travels along: `?model=` (the Telegram link to
+                    <div
+                        className={`flex flex-1 flex-col gap-3.5 px-4 pt-4 md:px-6 md:pt-[18px] md:pb-6 ${
+                            open.length > 0
+                                ? 'pb-[calc(var(--panel-dock-h)+env(safe-area-inset-bottom)+16px)]'
+                                : 'pb-4'
+                        } ${fill ? 'lg:min-h-0' : ''}`}
+                    >
+                        {/* The query travels along: `?model=` (the Telegram link to
                         «Налаштування моделі»), `?worker=`, `?mode=scheme`. */}
-                    {asked.kind === 'redirect' && (
-                        <Navigate to={`${asked.to}${location.search}`} replace />
-                    )}
-                    {/* «Р-27e»: the content area's own boundary. An item that
+                        {asked.kind === 'redirect' && (
+                            <Navigate to={`${asked.to}${location.search}`} replace />
+                        )}
+                        {/* «Р-27e»: the content area's own boundary. An item that
                         suspends — a lazy screen (the person page, «Розподіл»),
                         a chart's chunk without a nearer boundary — shows this
                         skeleton here, and the sidebar and the bar stay; without
@@ -610,27 +634,28 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                         item gets a fresh boundary: the router runs navigations
                         inside `startTransition`, which would otherwise keep the
                         previous item on screen with no sign that a click took. */}
-                    <PanelSuspense
-                        key={
-                            place.kind === 'tab'
-                                ? `section-${place.section.path}`
-                                : place.kind === 'person'
-                                  ? `person-${place.workerId}`
-                                  : place.kind
-                        }
-                        shape={place.kind === 'tab' ? place.tab.skeleton : 'cards'}
-                    >
-                        {body}
-                    </PanelSuspense>
+                        <PanelSuspense
+                            key={
+                                place.kind === 'tab'
+                                    ? `section-${place.section.path}`
+                                    : place.kind === 'person'
+                                      ? `person-${place.workerId}`
+                                      : place.kind
+                            }
+                            shape={place.kind === 'tab' ? place.tab.skeleton : 'cards'}
+                        >
+                            {body}
+                        </PanelSuspense>
+                    </div>
                 </div>
-            </div>
 
-            {/* Below 768: the sections under the thumb, «Ще» for the rest. */}
-            <PanelDock
-                sections={sectionNav}
-                active={activeSection?.id ?? ''}
-                onIntent={prefetchSection}
-            />
-        </div>
+                {/* Below 768: the sections under the thumb, «Ще» for the rest. */}
+                <PanelDock
+                    sections={sectionNav}
+                    active={activeSection?.id ?? ''}
+                    onIntent={prefetchSection}
+                />
+            </div>
+        </PanelDayContext.Provider>
     );
 }

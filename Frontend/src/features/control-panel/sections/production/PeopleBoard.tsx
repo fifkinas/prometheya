@@ -8,7 +8,7 @@ import { creditTitle, creditTotal, signed } from '@/features/production/credit';
 import { EVENT_STAGE_LABELS } from '@/features/production/stageLabels';
 import { balanceDays, balanceTone } from '@/features/production/normBalance';
 import { perPack, TEMPO_FAMILY_LABELS } from '@/features/production/tempo';
-import { formatFullDate } from '@/lib/date';
+import { formatFullDate, todayLocalISO } from '@/lib/date';
 import { plural } from '@/lib/plural';
 import { idleText } from './idle';
 import NormBar from './NormBar';
@@ -296,7 +296,9 @@ export default function PeopleBoard({
                                         title={
                                             person.norm.clock
                                                 ? clockLines(person.norm.clock, false).main
-                                                : 'Сьогодні ще не сканував'
+                                                : !day || day === todayLocalISO()
+                                                  ? 'Сьогодні ще не сканував'
+                                                  : 'Того дня не сканував'
                                         }
                                     >
                                         {boardCell(person.norm.clock)}

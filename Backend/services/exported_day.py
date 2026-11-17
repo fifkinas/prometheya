@@ -160,8 +160,14 @@ async def consequences(
     *,
     subject: Worker | None = None,
     after: Mark | None = None,
+    include_pay: bool = False,
 ) -> dict[str, Any]:
-    """What a confirmed press would do, as data for the confirmation."""
+    """What a confirmed press would do, as data for the confirmation.
+
+    `include_pay`: the day's pay before and after, for a caller who holds
+    `export_salary`. `correct_exported_day` does not imply it, and the rights
+    matrix can hand out the one without the other («Р-27m» review).
+    """
     state = await get_day_export_state(db, work_date)
     exports = state["exports"]
     latest = exports[0] if exports else None
@@ -193,6 +199,7 @@ async def consequences(
         facts["worker_name"] = subject.full_name
         facts["before"] = before.view() if before else None
         facts["after"] = after.view() if after else None
+    if subject is not None and include_pay:
         try:
             pay_before = await _pay(db, subject, work_date, before)
             pay_after = await _pay(db, subject, work_date, after)
@@ -241,7 +248,13 @@ async def pass_exported_day(
     if not may_correct(actor):
         raise ShiftStateError(no_right_refusal(work_date))
     if not confirm:
-        facts = await consequences(db, work_date, subject=subject, after=after)
+        facts = await consequences(
+            db,
+            work_date,
+            subject=subject,
+            after=after,
+            include_pay=Permission.EXPORT_SALARY in permissions_for(actor),
+        )
         raise DayExportedError(
             f"Табель за {work_date:%d.%m.%Y} вже зведено. Підтвердіть зміну: день "
             f"розблокується, явку буде перезаписано і сформовано корекцію "

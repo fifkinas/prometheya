@@ -36,6 +36,11 @@ interface WorkerPaymentsPanelProps {
     canPay: boolean;
     /** `override_attendance` — whether a day opens for correction from here. */
     canOverride: boolean;
+    /**
+     * «Р-27m»: the panel's day on a person's card — the calendar opens on its
+     * month with the day marked. Without it, this month and no mark.
+     */
+    day?: string | undefined;
 }
 
 /** One line of the pay panel: the days of one rate in the selection («Щ»). */
@@ -148,8 +153,15 @@ export default function WorkerPaymentsPanel({
     workerId,
     canPay: viewerMayPay,
     canOverride: viewerMayOverride,
+    day: shownDay,
 }: WorkerPaymentsPanelProps) {
-    const [month, setMonth] = useState<string>(monthStart(todayLocalISO()));
+    const [month, setMonth] = useState<string>(monthStart(shownDay ?? todayLocalISO()));
+    // A new panel day opens its own month again; the arrows still page freely.
+    const [monthFor, setMonthFor] = useState(shownDay);
+    if (shownDay !== monthFor) {
+        setMonthFor(shownDay);
+        setMonth(monthStart(shownDay ?? todayLocalISO()));
+    }
     const [showTally, setShowTally] = useState(false);
     // ISO dates ticked for a partial payment. Kept as a set of dates rather
     // than of list positions: the unpaid list is refetched under the ticks,
@@ -346,6 +358,9 @@ export default function WorkerPaymentsPanel({
                                 else if (reason) look = 'border-line bg-surface text-ink-subtle';
                                 if (cell.iso && selected.has(cell.iso))
                                     look += ' ring-2 ring-accent';
+                                // The panel's day, outlined — the selection keeps the ring.
+                                const panelDay = cell.iso !== null && cell.iso === shownDay;
+                                if (panelDay) look += ' outline-2 outline-offset-1 outline-ink';
 
                                 const body = cell.day !== null && (
                                     <>
@@ -386,6 +401,7 @@ export default function WorkerPaymentsPanel({
                                             className={classes}
                                             title={reason ? REASON_LABELS[reason] : undefined}
                                             aria-label={`Відкрити день ${formatFullDate(iso)}`}
+                                            aria-current={panelDay ? 'date' : undefined}
                                             onClick={() => setEditingDate(iso)}
                                         >
                                             {body}
@@ -397,6 +413,7 @@ export default function WorkerPaymentsPanel({
                                         key={cell.iso ?? `pad-${index}`}
                                         className={classes}
                                         title={reason ? REASON_LABELS[reason] : undefined}
+                                        aria-current={panelDay ? 'date' : undefined}
                                     >
                                         {body}
                                     </div>

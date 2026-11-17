@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,14 +28,14 @@ const ATTENDANCE_ROW: WorkerJournalRow = {
     created_at: '2026-08-14T14:00:00+03:00',
 };
 
-function renderJournal() {
+function renderJournal(day: string | null = null) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
     });
     const wrapper = ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     );
-    return render(<PersonJournal workerId={3} />, { wrapper });
+    return render(<PersonJournal workerId={3} day={day} />, { wrapper });
 }
 
 beforeEach(() => {
@@ -48,7 +49,7 @@ describe('PersonJournal', () => {
         renderJournal();
 
         expect(await screen.findByText(/Оплачено/)).toBeInTheDocument();
-        expect(adminApi.getWorkerJournal).toHaveBeenCalledWith(3);
+        expect(adminApi.getWorkerJournal).toHaveBeenCalledWith(3, null);
     });
 
     it('names each line by what kind of change it was, and who made it', async () => {
@@ -113,5 +114,43 @@ describe('PersonJournal', () => {
         renderJournal();
 
         expect(await screen.findByText('Недостатньо прав')).toBeInTheDocument();
+    });
+
+    // «Р-27m» (P-156 D5): today opens the whole journal; a chosen day its own lines.
+    it('opens the whole journal on today, with no day bar', async () => {
+        vi.mocked(adminApi.getWorkerJournal).mockResolvedValue([JOURNAL_ROW]);
+
+        renderJournal(null);
+
+        expect(await screen.findByText(/Оплачено/)).toBeInTheDocument();
+        expect(adminApi.getWorkerJournal).toHaveBeenCalledWith(3, null);
+        expect(screen.queryByRole('button', { name: 'Показати весь журнал' })).toBeNull();
+    });
+
+    it('cuts to a chosen day, and «Показати весь журнал» is the way back and forth', async () => {
+        const user = userEvent.setup();
+        vi.mocked(adminApi.getWorkerJournal).mockResolvedValue([ATTENDANCE_ROW]);
+
+        renderJournal('2026-08-14');
+
+        expect(await screen.findByText('Записи за 14.08.2026')).toBeInTheDocument();
+        expect(adminApi.getWorkerJournal).toHaveBeenLastCalledWith(3, '2026-08-14');
+
+        await user.click(screen.getByRole('button', { name: 'Показати весь журнал' }));
+        expect(await screen.findByText('Увесь журнал')).toBeInTheDocument();
+        expect(adminApi.getWorkerJournal).toHaveBeenLastCalledWith(3, null);
+
+        await user.click(screen.getByRole('button', { name: 'Показати лише 14.08.2026' }));
+        expect(await screen.findByText('Записи за 14.08.2026')).toBeInTheDocument();
+    });
+
+    it('says a chosen day with no lines in a sentence', async () => {
+        vi.mocked(adminApi.getWorkerJournal).mockResolvedValue([]);
+
+        renderJournal('2026-08-15');
+
+        expect(
+            await screen.findByText('За 15.08.2026 записів у журналі немає.'),
+        ).toBeInTheDocument();
     });
 });

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -5,9 +6,13 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { peopleApi } from '@/api/people.api';
 import { peopleKeys } from '@/api/queryKeys';
 import { Card, FullScreenLoader } from '@/components/ui';
-import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
+import {
+    useDirectorData,
+    type DashboardData,
+} from '@/features/control-panel/sections/useDirectorData';
+import PanelDayControl from '@/features/panel/PanelDayControl';
+import { usePanelDay } from '@/features/panel/panelDay';
 import { usePanelSession } from '@/features/panel/usePanelSession';
-import { todayLocalISO } from '@/lib/date';
 
 import { PersonProfile, ProfileLoadError } from './PersonProfile';
 import PersonPageBody from './PersonPageBody';
@@ -80,12 +85,23 @@ export default function PersonPage({ workerId }: PersonPageProps) {
         permissions,
         guards,
     } = usePanelSession();
-    const attDate = todayLocalISO();
+    // «Р-27m»: the panel's day, not today's — every tab below takes it.
+    const { day: attDate } = usePanelDay();
     const {
-        data,
+        data: dayData,
         isLoading: isDataLoading,
         refetch: loadData,
     } = useDirectorData(adminCode || '', attDate, permissions);
+    // While a newly chosen day is read, the page keeps the last day it had
+    // and says which day that was (`dataDay`): stepping a day must not blank
+    // the card. The dossier reseeds its marks when the new day's read lands.
+    // Held once per day: the hold only covers the moment a new day loads.
+    const [held, setHeld] = useState<{ day: string; data: DashboardData } | null>(null);
+    if (dayData && held?.day !== attDate) {
+        setHeld({ day: attDate, data: dayData });
+    }
+    const data = dayData ?? held?.data;
+    const dataDay = dayData ? attDate : (held?.day ?? attDate);
 
     if (isAuthChecking || !isReady) return <FullScreenLoader label="Відкриваємо картку" />;
 
@@ -104,6 +120,10 @@ export default function PersonPage({ workerId }: PersonPageProps) {
                 <ArrowLeft size={16} aria-hidden="true" />
                 Люди
             </Link>
+            {/* Below 768 px there is no bar: the panel's day is a row here. */}
+            <div className="md:hidden">
+                <PanelDayControl row />
+            </div>
 
             {worker ? (
                 <PersonPageBody
@@ -126,6 +146,7 @@ export default function PersonPage({ workerId }: PersonPageProps) {
                     viewerRank={viewerRank}
                     stealthGuard={guards?.stealth ?? null}
                     liveAttendance={data?.liveAttendance ?? []}
+                    attendanceDay={dataDay}
                     attDate={attDate}
                     loadData={() => void loadData()}
                     // Archived: the person has left the roster, and the list

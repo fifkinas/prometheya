@@ -110,7 +110,8 @@ export function daysInRange(start: string, end: string): number {
     return Number.isNaN(ms) ? 0 : Math.round(ms / 86_400_000) + 1;
 }
 
-function toLocalISO(day: Date): string {
+/** A moment's calendar day as YYYY-MM-DD in the device's timezone (see `todayLocalISO`). */
+export function toLocalISO(day: Date): string {
     const y = day.getFullYear();
     const m = String(day.getMonth() + 1).padStart(2, '0');
     const d = String(day.getDate()).padStart(2, '0');

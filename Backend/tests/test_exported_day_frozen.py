@@ -366,6 +366,48 @@ async def test_a_holder_without_confirmation_gets_the_consequences(
     assert shift.status == "exported"
 
 
+async def _pay_pair_for(db, client, make_worker, auth_cookie, **lead_kwargs):
+    """The 409 a «Керівник зміни» gets for a rated worker on a shipped day."""
+    foreman = await make_worker("sub_admin")
+    lead = await make_worker("shift_lead", **lead_kwargs)
+    worker = await make_worker("worker", hourly_rate=150)
+    state = await _open_panel(client, auth_cookie(foreman))
+    await _export_the_day(db, state["shift_id"])
+
+    resp = await client.put(
+        "/api/v1/director/attendance/override-day",
+        headers=auth_cookie(lead),
+        json=_day_override(worker.id),
+    )
+    assert resp.status_code == 409, resp.text
+    body = resp.json()
+    assert body["code"] == "day_exported"
+    return body
+
+
+async def test_the_pay_pair_reaches_a_holder_of_export_salary(
+    db, client, make_worker, auth_cookie, started
+):
+    body = await _pay_pair_for(db, client, make_worker, auth_cookie)
+
+    assert body["pay_before"] > body["pay_after"] > 0
+
+
+async def test_the_pay_pair_is_left_out_without_export_salary(
+    db, client, make_worker, auth_cookie, started
+):
+    """«Р-27m» review: `correct_exported_day` does not imply the payroll right."""
+    body = await _pay_pair_for(
+        db, client, make_worker, auth_cookie, revoked_permissions=["export_salary"]
+    )
+
+    assert "pay_before" not in body
+    assert "pay_after" not in body
+    # The marks themselves are the correction's subject, not the money.
+    assert body["before"] == {"is_present": True, "hours": 9, "minutes": 0}
+    assert body["after"] == {"is_present": True, "hours": 6, "minutes": 30}
+
+
 async def test_a_short_reason_is_refused_in_words(db, client, make_worker, auth_cookie, started):
     foreman = await make_worker("sub_admin")
     director = await make_worker("super_admin")

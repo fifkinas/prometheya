@@ -621,9 +621,14 @@ export const adminApi = {
      * answer — there is no paging, and an empty array is «нічого не робили»,
      * not a missing card.
      */
-    getWorkerJournal: async (workerId: number): Promise<WorkerJournalRow[]> => {
+    getWorkerJournal: async (
+        workerId: number,
+        day: string | null = null,
+    ): Promise<WorkerJournalRow[]> => {
+        // «Р-27m»: with `day`, the lines written within that Kyiv day.
         const res = await api.get<{ status: string; data: unknown }>(
             `/api/v1/admin/worker/${workerId}/journal`,
+            day ? { params: { day } } : undefined,
         );
         return validateList(WorkerJournalRowSchema, res.data ?? [], 'admin/worker/journal');
     },

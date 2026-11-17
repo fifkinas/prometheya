@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { directorApi } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { StatCard } from '@/components/ui';
+import { formatFullDate } from '@/lib/date';
 
 interface PersonOutputProps {
     workerId: number;
@@ -44,21 +45,26 @@ export default function PersonOutput({
     const good = row?.good ?? 0;
     const defect = row?.defect ?? 0;
 
+    // «Р-27m» (P-156 D7): a day with nothing says so, never a row of zeros.
+    const empty = !isLoading && !row;
+
     return (
         <div className="flex flex-col gap-4">
-            <div className="grid gap-3 sm:grid-cols-3">
-                <StatCard label="Придатних" value={isLoading ? '…' : good} />
-                <StatCard label="Браку" value={isLoading ? '…' : defect} />
-                <StatCard
-                    label="Частка браку"
-                    value={isLoading ? '…' : `${(row?.defect_rate ?? 0).toFixed(1)}%`}
-                />
-            </div>
+            {!empty && (
+                <div className="grid gap-3 sm:grid-cols-3">
+                    <StatCard label="Придатних" value={isLoading ? '…' : good} />
+                    <StatCard label="Браку" value={isLoading ? '…' : defect} />
+                    <StatCard
+                        label="Частка браку"
+                        value={isLoading ? '…' : `${(row?.defect_rate ?? 0).toFixed(1)}%`}
+                    />
+                </div>
+            )}
 
-            {!isLoading && !row && (
+            {empty && (
                 <p className="text-sm text-ink-muted">
-                    За {attDate} виробітку немає. Це не помилка: у звіт потрапляє лише те, що
-                    бригадир записав у зміну.
+                    За {formatFullDate(attDate)} виробітку не записано. Це не помилка: у звіт
+                    потрапляє лише те, що бригадир записав у зміну.
                 </p>
             )}
 

@@ -7,17 +7,25 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import PersonPageBody from './PersonPageBody';
 import { adminApi, type StaffMember, type WorkerRights } from '@/api/admin.api';
+import { ApiError } from '@/api/client';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi, type SystemRolesPayload } from '@/api/staff.api';
+import { PanelDayContext } from '@/features/panel/panelDay';
+import { formatFullDate, todayLocalISO } from '@/lib/date';
 
-vi.mock('@/api/director.api', () => ({
-    directorApi: {
-        getAttendanceHistory: vi.fn(),
-        overrideDayAttendance: vi.fn(),
-        resetWorkerAttendance: vi.fn(),
-    },
-}));
+// The module's own exports stay: `dayExportedFrom` reads a «Х-9» refusal.
+vi.mock('@/api/director.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/director.api')>();
+    return {
+        ...actual,
+        directorApi: {
+            getAttendanceHistory: vi.fn(),
+            overrideDayAttendance: vi.fn(),
+            resetWorkerAttendance: vi.fn(),
+        },
+    };
+});
 vi.mock('@/api/admin.api', () => ({
     adminApi: {
         getWorkerRights: vi.fn(),
@@ -103,39 +111,56 @@ function renderDossier(
         liveAttendance?: LiveAttendanceRow[];
         /** Field tags from «До заповнення», ringed on «Дані». */
         highlightFields?: string[];
+        /** The panel's day («Р-27m»); today when absent. */
+        attDate?: string;
+        /** The day the marks were read for; the panel's day when absent. */
+        attendanceDay?: string;
     } = {},
 ) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
+    // Today is the module's TODAY, held by the panel's context: the card's
+    // «сьогодні» never reads the wall clock again at render, so a run across
+    // midnight cannot split the two (run 426 died on that class of test).
     const wrapper = ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={queryClient}>
-            <ToastProvider>
-                <ConfirmProvider>{children}</ConfirmProvider>
-            </ToastProvider>
+            <PanelDayContext.Provider
+                value={{ day: TODAY, today: TODAY, isToday: true, setDay: vi.fn() }}
+            >
+                <ToastProvider>
+                    <ConfirmProvider>{children}</ConfirmProvider>
+                </ToastProvider>
+            </PanelDayContext.Provider>
         </QueryClientProvider>
     );
-    return render(
+    const element = (next: typeof overrides) => (
         <PersonPageBody
-            worker={overrides.worker ?? worker}
-            canManageSystem={overrides.canManageSystem ?? false}
-            canAssignRoles={overrides.canAssignRoles ?? overrides.canManageSystem ?? false}
-            canEditContacts={overrides.canEditContacts ?? false}
-            canOverrideAttendance={overrides.canOverrideAttendance ?? true}
-            canSeePay={overrides.canSeePay ?? false}
-            canViewProduction={overrides.canViewProduction ?? false}
-            canArchive={overrides.canArchive ?? true}
-            viewerCode={overrides.viewerCode ?? null}
-            viewerRole={overrides.viewerRole ?? 'super_admin'}
-            canViewActionLogs={overrides.canViewActionLogs ?? false}
-            onClosed={vi.fn()}
-            loadData={vi.fn()}
-            liveAttendance={overrides.liveAttendance ?? liveAttendance}
-            attDate="2026-08-14"
-            {...(overrides.highlightFields ? { highlightFields: overrides.highlightFields } : {})}
-        />,
-        { wrapper },
+            worker={next.worker ?? worker}
+            canManageSystem={next.canManageSystem ?? false}
+            canAssignRoles={next.canAssignRoles ?? next.canManageSystem ?? false}
+            canEditContacts={next.canEditContacts ?? false}
+            canOverrideAttendance={next.canOverrideAttendance ?? true}
+            canSeePay={next.canSeePay ?? false}
+            canViewProduction={next.canViewProduction ?? false}
+            canArchive={next.canArchive ?? true}
+            viewerCode={next.viewerCode ?? null}
+            viewerRole={next.viewerRole ?? 'super_admin'}
+            canViewActionLogs={next.canViewActionLogs ?? false}
+            onClosed={onClosed}
+            loadData={loadData}
+            liveAttendance={next.liveAttendance ?? liveAttendance}
+            attDate={next.attDate ?? TODAY}
+            {...(next.attendanceDay !== undefined ? { attendanceDay: next.attendanceDay } : {})}
+            {...(next.highlightFields ? { highlightFields: next.highlightFields } : {})}
+        />
     );
+    const onClosed = vi.fn();
+    const loadData = vi.fn();
+    const result = render(element(overrides), { wrapper });
+    /** The same card with some props moved, as the panel's day moves them. */
+    const moveTo = (next: typeof overrides) => result.rerender(element({ ...overrides, ...next }));
+    return { ...result, moveTo };
 }
 
 /**
@@ -246,6 +271,10 @@ function rights(over: Partial<WorkerRights> = {}): WorkerRights {
     };
 }
 
+/** The card on today: the fixture marks are today's («Р-27m» names any other day). */
+const TODAY = todayLocalISO();
+const TODAY_WORDS = formatFullDate(TODAY);
+
 beforeEach(() => {
     vi.clearAllMocks();
     window.localStorage.clear();
@@ -308,7 +337,7 @@ describe('the person page change log', () => {
         await showTab('Явка');
 
         // The marks block renders — the change log must not.
-        expect(await screen.findByText('Історія відміток (Сьогодні)')).toBeInTheDocument();
+        expect(await screen.findByText('Відмітки за сьогодні')).toBeInTheDocument();
         expect(screen.queryByText('Історія змін явки')).not.toBeInTheDocument();
     });
 });
@@ -1291,11 +1320,13 @@ describe('the person page override-all correction', () => {
         await showTab('Явка');
 
         await userEvent.click(
-            await screen.findByRole('button', { name: 'Перезаписати явку в усіх бригадирів' }),
+            await screen.findByRole('button', {
+                name: `Перезаписати явку за ${TODAY_WORDS} в усіх бригадирів`,
+            }),
         );
 
         await waitFor(() => {
-            expect(directorApi.overrideDayAttendance).toHaveBeenCalledWith(7, '2026-08-14', {
+            expect(directorApi.overrideDayAttendance).toHaveBeenCalledWith(7, TODAY, {
                 is_present: true,
                 hours: 9,
                 minutes: 0,
@@ -1340,13 +1371,134 @@ describe('the person page override-all correction', () => {
         );
 
         await waitFor(() => {
-            expect(directorApi.overrideDayAttendance).toHaveBeenCalledWith(7, '2026-08-14', {
+            expect(directorApi.overrideDayAttendance).toHaveBeenCalledWith(7, TODAY, {
                 is_present: false,
                 hours: 0,
                 minutes: 0,
                 absence_reason: 'sick',
             });
         });
+    });
+
+    // «Р-27m» (P-156 D5): another day is named in words, never as the ISO string.
+    it('names a past day as dd.mm.yyyy on «Явка», never the ISO string', async () => {
+        renderDossier({ attDate: '2026-11-16' });
+        await showTab('Явка');
+
+        const panel = await screen.findByRole('tabpanel');
+        expect(within(panel).getByText('Відмітки за 16.11.2026')).toBeInTheDocument();
+        expect(
+            within(panel).getByRole('button', {
+                name: 'Перезаписати явку за 16.11.2026 в усіх бригадирів',
+            }),
+        ).toBeInTheDocument();
+        expect(panel.textContent).not.toContain('2026-11-16');
+    });
+
+    it('turns a «day_exported» refusal into the block, and the resend carries the reason', async () => {
+        vi.mocked(directorApi.overrideDayAttendance)
+            .mockRejectedValueOnce(
+                new ApiError(409, {
+                    code: 'day_exported',
+                    detail: 'Табель за цей день уже зведено.',
+                    work_date: '2026-11-16',
+                    exported_at: '2026-11-16T15:40:00+00:00',
+                    triggered_by_name: null,
+                    revision: null,
+                    next_revision: 1,
+                    files: [],
+                }),
+            )
+            .mockResolvedValueOnce({
+                status: 'success',
+                message: 'Корекцію №1 записано — файл з’явиться на Drive за хвилину.',
+            });
+        renderDossier({ attDate: '2026-11-16' });
+        await showTab('Явка');
+
+        await userEvent.click(
+            await screen.findByRole('button', {
+                name: 'Перезаписати явку за 16.11.2026 в усіх бригадирів',
+            }),
+        );
+        const block = await screen.findByRole('alert');
+        expect(block).toHaveTextContent('Табель за 16.11.2026 зведено');
+        await userEvent.type(within(block).getByLabelText('Причина'), 'лікарняний приніс');
+        await userEvent.click(
+            within(block).getByRole('button', { name: 'Перезаписати і сформувати корекцію №1' }),
+        );
+
+        await waitFor(() => {
+            expect(directorApi.overrideDayAttendance).toHaveBeenLastCalledWith(7, '2026-11-16', {
+                is_present: true,
+                hours: 9,
+                minutes: 0,
+                absence_reason: null,
+                confirm_correction: true,
+                reason: 'лікарняний приніс',
+            });
+        });
+        expect(
+            await screen.findByText('Корекцію №1 записано — файл з’явиться на Drive за хвилину.'),
+        ).toBeInTheDocument();
+    });
+
+    // Review 17.11: a refusal on 16.11, then ‹ to 15.11 before its read lands.
+    it('drops a refusal the moment the day moves, and resends nothing onto the new day', async () => {
+        vi.mocked(directorApi.overrideDayAttendance).mockRejectedValueOnce(
+            new ApiError(409, {
+                code: 'day_exported',
+                detail: 'Табель за цей день уже зведено.',
+                work_date: '2026-11-16',
+                exported_at: '2026-11-16T15:40:00+00:00',
+                triggered_by_name: null,
+                revision: null,
+                next_revision: 1,
+                files: [],
+            }),
+        );
+        const { moveTo } = renderDossier({ attDate: '2026-11-16', attendanceDay: '2026-11-16' });
+        await showTab('Явка');
+        await userEvent.click(
+            await screen.findByRole('button', {
+                name: 'Перезаписати явку за 16.11.2026 в усіх бригадирів',
+            }),
+        );
+        expect(await screen.findByRole('alert')).toHaveTextContent('Табель за 16.11.2026');
+
+        // The panel is on 15.11; its read has not landed, the marks are 16.11's.
+        moveTo({ attDate: '2026-11-15', attendanceDay: '2026-11-16' });
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: /сформувати корекцію/ }),
+        ).not.toBeInTheDocument();
+
+        // 15.11's read lands: still nothing of 16.11's refusal.
+        moveTo({ attDate: '2026-11-15', attendanceDay: '2026-11-15' });
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(directorApi.overrideDayAttendance).toHaveBeenCalledTimes(1);
+        expect(directorApi.overrideDayAttendance).toHaveBeenCalledWith(
+            7,
+            '2026-11-16',
+            expect.any(Object),
+        );
+    });
+
+    it('never reports a refused write as done', async () => {
+        vi.mocked(directorApi.overrideDayAttendance).mockRejectedValueOnce(
+            new ApiError(403, { detail: 'Недостатньо прав для корекції явки.' }),
+        );
+        renderDossier({ attDate: '2026-11-16' });
+        await showTab('Явка');
+
+        await userEvent.click(
+            await screen.findByRole('button', {
+                name: 'Перезаписати явку за 16.11.2026 в усіх бригадирів',
+            }),
+        );
+
+        expect(await screen.findByText('Недостатньо прав для корекції явки.')).toBeInTheDocument();
+        expect(screen.queryByText('Явку за 16.11.2026 записано')).not.toBeInTheDocument();
     });
 });
 
@@ -1544,7 +1696,9 @@ describe('the person page attendance corrections', () => {
         await showTab('Явка');
 
         expect(await screen.findByRole('button', { name: /Скинути явку/ })).toBeInTheDocument();
-        expect(screen.getByText('Корекція явки (всі бригадири)')).toBeInTheDocument();
+        expect(
+            screen.getByText(`Корекція явки за ${TODAY_WORDS} (всі бригадири)`),
+        ).toBeInTheDocument();
     });
 
     // «M2-21a»: «HR never marks herself» reaches the override and the reset.
@@ -1556,9 +1710,11 @@ describe('the person page attendance corrections', () => {
         });
         await showTab('Явка');
 
-        expect(await screen.findByText('Історія відміток (Сьогодні)')).toBeInTheDocument();
+        expect(await screen.findByText('Відмітки за сьогодні')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Скинути явку/ })).not.toBeInTheDocument();
-        expect(screen.queryByText('Корекція явки (всі бригадири)')).not.toBeInTheDocument();
+        expect(
+            screen.queryByText(`Корекція явки за ${TODAY_WORDS} (всі бригадири)`),
+        ).not.toBeInTheDocument();
     });
 
     it('leaves both on her card for somebody else, and on the card of who may mark himself', async () => {
@@ -1586,9 +1742,11 @@ describe('the person page attendance corrections', () => {
 
         // The dossier itself still opens, and the marks are still readable —
         // that is the read right, and taking it away would blind the foreman.
-        expect(await screen.findByText('Історія відміток (Сьогодні)')).toBeInTheDocument();
+        expect(await screen.findByText('Відмітки за сьогодні')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Скинути явку/ })).not.toBeInTheDocument();
-        expect(screen.queryByText('Корекція явки (всі бригадири)')).not.toBeInTheDocument();
+        expect(
+            screen.queryByText(`Корекція явки за ${TODAY_WORDS} (всі бригадири)`),
+        ).not.toBeInTheDocument();
     });
 });
 
@@ -1608,10 +1766,10 @@ describe('the person page tabs', () => {
             'aria-selected',
             'true',
         );
-        expect(screen.queryByText('Історія відміток (Сьогодні)')).not.toBeInTheDocument();
+        expect(screen.queryByText('Відмітки за сьогодні')).not.toBeInTheDocument();
 
         await showTab('Явка');
-        expect(await screen.findByText('Історія відміток (Сьогодні)')).toBeInTheDocument();
+        expect(await screen.findByText('Відмітки за сьогодні')).toBeInTheDocument();
     });
 
     it('still offers the «Права» tab to a viewer who cannot hand any out', () => {
@@ -2209,7 +2367,7 @@ describe('the person page keeps a grant through a refetch', () => {
                 onClosed={vi.fn()}
                 loadData={vi.fn()}
                 liveAttendance={liveAttendance}
-                attDate="2026-08-14"
+                attDate={TODAY}
             />,
         );
 
