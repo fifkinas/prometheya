@@ -12,6 +12,12 @@ When the signer matches it writes `version.json` beside the committed APK
 (default `Frontend/public/kiosk/version.json`): the version code from
 `aapt2 dump badging` and the SHA-256 of the signed file. It reads no keystore
 and asks for no password.
+
+It writes the same two facts, with the path nginx serves the APK under, to
+`Backend/data/kiosk_shell.json` (brief 3S): the backend image holds no
+`Frontend/`, and that file is what the shell's orders answer offers as
+`shell`. The two are committed together; `test_kiosk_shell_manifest` in the
+backend checks that they agree.
 """
 
 from __future__ import annotations
@@ -33,6 +39,9 @@ from apk_signing import SigningBlockError, certificate_sha256  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 CERT_FILE = REPO / "kiosk-android" / "release-cert.sha256"
 VERSION_JSON = REPO / "Frontend" / "public" / "kiosk" / "version.json"
+SHELL_JSON = REPO / "Backend" / "data" / "kiosk_shell.json"
+# The shell refuses an offer under any other path (`ShellOrders.kt`).
+SHELL_PATH_RE = re.compile(r"^/kiosk/[A-Za-z0-9._-]{1,80}\.apk$")
 PACKAGE = "ua.net.svarog.kiosk"
 
 
@@ -95,11 +104,27 @@ def check(apk: Path, cert_file: Path, aapt2: str | None) -> dict[str, object]:
     return {"version_code": version_code, "sha256": hashlib.sha256(data).hexdigest()}
 
 
+def shell_offer(version: dict[str, object], apk_name: str) -> dict[str, object]:
+    """The backend's offer: the version, the digest and the path nginx serves."""
+    path = f"/kiosk/{apk_name}"
+    if not SHELL_PATH_RE.fullmatch(path):
+        raise Refused(f"{apk_name!r} cannot be served as a shell offer: name it like prometheya-kiosk.apk")
+    return {**version, "path": path}
+
+
+def write_manifests(version: dict[str, object], apk_name: str, version_json: Path, shell_json: Path) -> None:
+    offer = shell_offer(version, apk_name)
+    for target, body in ((version_json, version), (shell_json, offer)):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check a signed shell APK and write its version.json.")
     parser.add_argument("apk", type=Path)
     parser.add_argument("--cert-file", type=Path, default=CERT_FILE)
     parser.add_argument("--version-json", type=Path, default=VERSION_JSON)
+    parser.add_argument("--shell-json", type=Path, default=SHELL_JSON)
     parser.add_argument("--aapt2", default=None)
     args = parser.parse_args(argv)
     try:

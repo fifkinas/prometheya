@@ -505,12 +505,51 @@ the site's `{"status": "success", "data": …}`:
   the native card below. An unknown kind is acked `failed`.
 - **When it asks:** at start; on a new `shell_mark`; every five minutes while the screen is
   lit; at each screen boundary. A 404 means «no orders» — quietly, one log line when the
-  outcome changes, never a crash loop. Until the server's half (Brief 3S) exists, that is
-  every answer.
+  outcome changes, never a crash loop.
 - **The ack** goes back natively by the beat's existing route,
   `POST …/station/tablet-beat/commands/{id}/ack` with `{device_id, status, error}`; `status` is
-  `done`, `failed`, `declined` or `expired` (the server's `TabletAck` must accept the last two
-  — Brief 3S).
+  `done`, `failed`, `declined` or `expired`.
+
+**The site's half** (Brief 3S, `services/tablet_shell.py`, `station_tablets`):
+
+- **The route** `POST /api/v1/production/station/tablet-shell` sits behind `station_gate` (the
+  kiosk cookie) and its own bucket, `tablet_shell`, 30 in ten minutes per tablet. A device the
+  site has no row for answers 404. The answer is the three parts above in the `{status, data}`
+  envelope; `shell` is read from `Backend/data/kiosk_shell.json` (cached by its mtime), which
+  `check_release.py` writes beside `Frontend/public/kiosk/version.json` with the path nginx
+  serves — the backend image holds no `Frontend/`. No file, or a malformed one, means no offer.
+  nginx serves `/kiosk/` from the built `public/kiosk/` with `try_files $uri =404`, never the
+  SPA's `index.html`.
+- **The two acts** `open_tablet` and `retire_kiosk` go through the row's command route
+  (`MANAGE_DEVICES`, the `tablet_command` limit) with the kiosk identity the row showed, and
+  are refused for a carrier that is not our shell («…уміє лише вона»), for a tablet not on the
+  line or with a command on its way, and for another identity (`PAGE_STALE`, `TABLET_CHANGED`,
+  as a move is). They are addressed to that identity and live ten minutes unfetched. **The
+  page's beat never hands them and never marks them fetched** (`take` returns nothing for
+  them); only `take_shell`, under the addressed identity, does — once. `command_waiting` still
+  counts them, so the page beats and carries the new `shell_mark` to the bridge. A fetched
+  `retire_kiosk` waits eleven minutes for its answer (the card's ten and the trip), and the
+  row's card carries `deadline` for «Підтвердьте на самому планшеті до 14:10: тримайте кнопку
+  3 секунди». The answers read «Кіоск знято о 14:07» · «На планшеті відмовилися» · «Час вийшов
+  — кіоск не знято».
+- **`shell_mark`** rides the beat's answer for a tablet whose `app` says «Прометея…»: the first
+  16 hex of a sha256 over the waiting shell act's id, the PIN's `pin_set_at` and the offer's
+  `version_code`. It says nothing itself.
+- **The service PIN** («Сервісний PIN планшетів» on «Пристрої» → «Планшети столів»; `GET`/`PUT
+  /api/v1/admin/devices/tablets/pin`, `MANAGE_SYSTEM`, refused under view-as, journaled
+  «Змінив сервісний PIN планшетів»): 12–32 digits, not one digit over and over, not a run up or
+  down (`0123…`, `9876…`, wrapping through 0), typed twice. Kept as PBKDF2-HMAC-SHA256, 600 000
+  rounds, a 16-byte salt and a 32-byte hash, derived in `asyncio.to_thread`. The record leaves
+  the server only in the shell's own answer; `test_tablet_shell.py` walks every beat answer
+  for the key `pin`. The page reads only when it was set and by whom.
+- **A reboot** is offered for our shell as for Fully (P-154 D2.5); only a bare browser is
+  refused («…показує стіл у звичайному браузері…»). The shell answers `too_soon` within ten
+  minutes of the last one, and the page acks that as `failed` with the word.
+- **The screen lock** (P-154 D1.3): the page passes `info.screen_lock` and
+  `screen_lock_cleared_at` on its beat; the row carries `screen_lock: {state, cleared_at}`
+  (kept in process memory like the kiosk identity) and reads «На планшеті було встановлено
+  блокування екрана — оболонка зняла його о 14:12» or, for `stuck`, «…після перезавантаження
+  планшет не відкриється. Зніміть блокування на самому планшеті.»
 
 **The scanner** (P-150 D1). Android hides a wedge from `UsbManager`, so the shell watches the
 input layer (`InputManager.registerInputDeviceListener`): «the scanner» is an external device
@@ -577,7 +616,8 @@ own signing block in plain Python, the name and passphrase asked on the keyboard
 printed, the picture refused inside a git work tree, destroyed after the rollout).
 `check_release.py` refuses an APK signed by any key but the one in
 `kiosk-android/release-cert.sha256` — a file that does not exist until his key does — and
-writes `version.json` beside the committed APK. The committed `kiosk-android/app/debug.keystore`
+writes `version.json` beside the committed APK and the backend's offer
+`Backend/data/kiosk_shell.json`; the two are committed together. The committed `kiosk-android/app/debug.keystore`
 (PKCS#12, alias `androiddebugkey`, the stock password `android`) signs only the bench's debug
 builds and is not a secret.
 

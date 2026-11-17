@@ -74,6 +74,7 @@ from services import (
     station_tablets,
     station_touches,
     table_login,
+    tablet_shell,
     unit_article,
 )
 from services import production_service as production
@@ -659,11 +660,16 @@ class TabletBeat(BaseModel):
     touches: int = 0
     # «Т-13a»: the screen as the page reads it; None when it cannot tell.
     screen_on: bool | None = None
+    # «Т-14», P-154 D1.3: the shell's `info.screen_lock` and when it cleared one
+    # (epoch ms). A word the shell does not say is read as nothing, never refused.
+    screen_lock: str | None = Field(default=None, max_length=16)
+    screen_lock_cleared_at: int | None = None
 
 
 class TabletAck(BaseModel):
     device_id: str = Field(min_length=8, max_length=64)
-    status: Literal["done", "failed"]
+    # `declined` and `expired` are the shell's answers to «Зняти кіоск» (P-154 D2.3).
+    status: Literal["done", "failed", "declined", "expired"]
     error: str = Field(default="", max_length=300)
 
 
@@ -710,6 +716,8 @@ async def tablet_beat(
         bursts=data.bursts,
         kid=identity,
         screen_on=data.screen_on,
+        screen_lock=data.screen_lock,
+        screen_lock_cleared_at=data.screen_lock_cleared_at,
     )
     _follow_tablet_move(response, identity, result["commands"])
     # After the row: `record_beat` has proved the table exists («Т-6a»).
@@ -746,9 +754,38 @@ async def tablet_home_beat(
         address=client_ip(request),
         kid=identity,
         screen_on=data.screen_on,
+        screen_lock=data.screen_lock,
+        screen_lock_cleared_at=data.screen_lock_cleared_at,
     )
     _follow_tablet_move(response, identity, result["commands"])
     return _ok(result)
+
+
+class ShellAsk(BaseModel):
+    """The shell's own request for its orders («Т-14», P-154 D2.2)."""
+
+    device_id: str = Field(min_length=8, max_length=64)
+
+
+# The shell asks every five minutes while lit and at once on a new mark, not
+# oftener than once in 20 s: thirty in ten minutes is room for a busy hour.
+_shell_rate = Depends(RateLimit("tablet_shell", limit=30, window=600, key_by=tablet_beat_subject))
+
+
+@router.post("/station/tablet-shell", dependencies=[_station, _shell_rate])
+async def tablet_shell_orders(
+    data: ShellAsk,
+    db: AsyncSession = Depends(get_db),
+    kiosk_token: str | None = Cookie(None),
+) -> dict:
+    """What our shell is to do, asked by its own native request, never by the page.
+
+    `commands` holds a shell act waiting under this kiosk identity, handed
+    once; `pin` the service PIN's record or null; `shell` the APK offer or
+    null. A device the site does not know answers 404, which the shell reads
+    as «no orders».
+    """
+    return _ok(await tablet_shell.orders(db, data.device_id, kiosk_device_id(kiosk_token)))
 
 
 class PcBeat(BaseModel):

@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import struct
 import sys
 import tempfile
@@ -170,6 +171,26 @@ class CheckReleaseTest(unittest.TestCase):
         self.assertEqual(check_release.parse_badging(text), ("ua.net.svarog.kiosk", 7))
         with self.assertRaises(check_release.Refused):
             check_release.parse_badging("nothing here")
+
+    def test_writes_the_backend_offer_beside_version_json(self):
+        version = {"version_code": 3, "sha256": "ab" * 32}
+        with tempfile.TemporaryDirectory() as tmp:
+            front = Path(tmp) / "Frontend" / "public" / "kiosk" / "version.json"
+            back = Path(tmp) / "Backend" / "data" / "kiosk_shell.json"
+            check_release.write_manifests(version, "prometheya-kiosk.apk", front, back)
+            self.assertEqual(json.loads(front.read_text(encoding="utf-8")), version)
+            self.assertEqual(
+                json.loads(back.read_text(encoding="utf-8")),
+                {**version, "path": "/kiosk/prometheya-kiosk.apk"},
+            )
+
+    def test_refuses_an_apk_name_the_shell_would_not_fetch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            front, back = Path(tmp) / "v.json", Path(tmp) / "s.json"
+            with self.assertRaises(check_release.Refused):
+                check_release.write_manifests({"version_code": 1, "sha256": "0" * 64}, "кіоск 1.apk", front, back)
+            self.assertFalse(front.exists())
+            self.assertFalse(back.exists())
 
 
 if __name__ == "__main__":

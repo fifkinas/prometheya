@@ -266,7 +266,7 @@ async def test_a_reboot_needs_fully_and_a_command_needs_a_tablet_that_answers(
     await db.refresh(boss)
     with pytest.raises(ConflictError) as not_fully:
         await tablets.send(db, tablet_id, tablets.REBOOT_TABLET, boss)
-    assert "не у Fully Kiosk" in str(not_fully.value)
+    assert "у звичайному браузері" in str(not_fully.value)
     # The page itself can still be reloaded from a plain browser.
     assert (await tablets.send(db, tablet_id, tablets.RELOAD_PAGE, boss))["status"] == "sent"
     await db.refresh(boss)
