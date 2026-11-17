@@ -59,7 +59,11 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Kiosk.init(context)
         when (intent.action) {
-            ScreenController.ACTION_BOUNDARY -> ScreenController.evaluate(context)
+            ScreenController.ACTION_BOUNDARY -> {
+                ScreenController.evaluate(context)
+                // P-154 D2.2: each screen boundary is also a moment to ask for orders.
+                Orders.ask(context, "boundary")
+            }
             Doors.ACTION_RELOCK -> Doors.relock(context)
             Updater.ACTION_INSTALLED -> {
                 val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)

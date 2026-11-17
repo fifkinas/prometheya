@@ -2,6 +2,7 @@ package ua.net.svarog.kiosk
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
 import android.app.admin.SystemUpdatePolicy
@@ -11,9 +12,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.SystemClock
-import android.os.UserManager
-import android.provider.Settings
 import android.util.Log
+import java.security.SecureRandom
+import ua.net.svarog.kiosk.core.Restrictions
 import ua.net.svarog.kiosk.core.UnlockWindow
 
 /**
@@ -23,14 +24,6 @@ import ua.net.svarog.kiosk.core.UnlockWindow
  */
 object Policies {
     private const val TAG = "PrometheyaKiosk"
-
-    val RESTRICTIONS = listOf(
-        UserManager.DISALLOW_SAFE_BOOT,
-        UserManager.DISALLOW_ADD_USER,
-        UserManager.DISALLOW_MOUNT_PHYSICAL_MEDIA,
-        UserManager.DISALLOW_USB_FILE_TRANSFER,
-        UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES,
-    )
 
     /** System updates install only in the night window, 22:00-05:00. */
     private const val UPDATE_FROM_MIN = 22 * 60
@@ -42,12 +35,16 @@ object Policies {
 
     fun isOwner(context: Context): Boolean = dpm(context).isDeviceOwnerApp(context.packageName)
 
+    /** P-154 D1.2: the one list, read here and by [Doors.retire]. */
+    fun restrictions(): List<String> = Restrictions.always(Build.VERSION.SDK_INT, release = !BuildConfig.DEBUG)
+
     fun apply(context: Context) {
         if (!isOwner(context)) return
         val dpm = dpm(context)
         val admin = admin(context)
         val pkg = context.packageName
-        step("lock task packages") { dpm.setLockTaskPackages(admin, lockTaskPackages(context)) }
+        // Ours alone, always (P-154 D1.1): no Settings package ever joins the lock task.
+        step("lock task packages") { dpm.setLockTaskPackages(admin, arrayOf(pkg)) }
         // No home, no recents, no notifications, no power menu inside the lock.
         step("lock task features") { dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE) }
         step("persistent HOME") {
@@ -59,12 +56,19 @@ object Policies {
         }
         step("keyguard") { dpm.setKeyguardDisabled(admin, true) }
         step("status bar") { dpm.setStatusBarDisabled(admin, !Kiosk.unlocked) }
-        for (restriction in RESTRICTIONS) step(restriction) { dpm.addUserRestriction(admin, restriction) }
-        // A release build closes adb; the bench's debug build keeps it open.
+        for (restriction in restrictions()) step(restriction) { dpm.addUserRestriction(admin, restriction) }
+        // A release build closes adb (it is in the list); the bench's debug build keeps it open.
         if (BuildConfig.DEBUG) {
-            step("debugging open") { dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES) }
+            step("debugging open") { dpm.clearUserRestriction(admin, Restrictions.DEBUGGING_FEATURES) }
+        }
+        // Beside the list (P-154 D1.2): no accessibility service of anybody else's,
+        // the system's own stay; the clock from the network, never typed.
+        step("accessibility services") { dpm.setPermittedAccessibilityServices(admin, emptyList()) }
+        if (Build.VERSION.SDK_INT >= 30) {
+            step("network time") { dpm.setAutoTimeEnabled(admin, true) }
         } else {
-            step("debugging closed") { dpm.addUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES) }
+            @Suppress("DEPRECATION")
+            step("network time") { dpm.setAutoTimeRequired(admin, true) }
         }
         step("system updates") {
             dpm.setSystemUpdatePolicy(admin, SystemUpdatePolicy.createWindowedInstallPolicy(UPDATE_FROM_MIN, UPDATE_TO_MIN))
@@ -77,16 +81,7 @@ object Policies {
                 )
             }
         }
-    }
-
-    /** Ours alone -- and, while door 2's window is open, the Settings package beside it. */
-    fun lockTaskPackages(context: Context): Array<String> {
-        val settings = Kiosk.store.wifiPackage
-        return if (settings != null && Kiosk.openDoor() == UnlockWindow.Kind.WIFI) {
-            arrayOf(context.packageName, settings)
-        } else {
-            arrayOf(context.packageName)
-        }
+        ScreenLock.keep(context)
     }
 
     fun step(what: String, block: () -> Unit) {
@@ -99,20 +94,72 @@ object Policies {
 }
 
 /**
- * The way out -- three doors (P-144 D9). The first and the third are opened from
- * the site through the bridge (`unlock`, `retire`); the second is the offline
- * card's PIN, for the day the server cannot be reached at all.
+ * P-154 D1.3 -- a screen lock somebody set is removed by the shell. Door 1 still
+ * leads into Settings, and no restriction stops a person setting a PIN there; a
+ * PIN set in the window would strand the tablet at its next reboot, because the
+ * keyguard stops being disabled. At the first start as the owner the shell makes
+ * a reset token (32 random bytes, active at once because no lock exists yet);
+ * when a door closes and at every start, a secure lock is cleared with
+ * `resetPasswordWithToken(admin, "", token, 0)` and the keyguard disabled again.
+ * `info` says what the last check found: `screen_lock: none | cleared | stuck`.
+ */
+object ScreenLock {
+    const val NONE = "none"
+    const val CLEARED = "cleared"
+    const val STUCK = "stuck"
+
+    fun keep(context: Context) {
+        if (!Policies.isOwner(context)) return
+        val dpm = Policies.dpm(context)
+        val admin = Policies.admin(context)
+        val secure = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
+        val store = Kiosk.store
+        if (!secure) {
+            // No lock now: the moment a token becomes active at once. Made once and kept.
+            val active = try {
+                dpm.isResetPasswordTokenActive(admin)
+            } catch (e: Exception) {
+                false
+            }
+            if (!active) {
+                val token = store.resetToken ?: ByteArray(32).also { SecureRandom().nextBytes(it) }
+                Policies.step("reset token") {
+                    if (dpm.setResetPasswordToken(admin, token)) store.resetToken = token
+                }
+            }
+            store.noteScreenLock(NONE, System.currentTimeMillis())
+            return
+        }
+        val token = store.resetToken
+        val cleared = token != null && try {
+            dpm.resetPasswordWithToken(admin, "", token, 0)
+        } catch (e: Exception) {
+            Log.w("PrometheyaKiosk", "screen lock not cleared", e)
+            false
+        }
+        if (cleared) {
+            Policies.step("keyguard after the clear") { dpm.setKeyguardDisabled(admin, true) }
+            store.noteScreenLock(CLEARED, System.currentTimeMillis())
+        } else {
+            store.noteScreenLock(STUCK, System.currentTimeMillis())
+        }
+    }
+}
+
+/**
+ * The way out (P-144 D9 as P-154 D1 and D2 changed it). Door 1 (`open_tablet`)
+ * and «Зняти кіоск» (`retire_kiosk`) arrive only as orders the shell fetched itself ([Orders]); the bridge cannot ask for either. The offline door
+ * is the PIN on the «Немає зв'язку» card, and opens the shell's own Wi-Fi card
+ * ([OfflineCard]) inside the lock task -- never Android's Settings.
  */
 object Doors {
     const val ACTION_RELOCK = "ua.net.svarog.kiosk.RELOCK"
     const val MAX_UNLOCK_MINUTES = UnlockWindow.MAX_MINUTES
-    private const val SETTINGS_FALLBACK = "com.android.settings"
 
     /**
      * Door 1: drops the lock for [minutes] (≤ 10) and relocks by itself. The
      * deadline is on the boot clock, so moving the date neither stretches nor
-     * cuts it, and a reboot inside the window ends it. Returns the end in wall
-     * time, for the page.
+     * cuts it, and a reboot inside the window ends it. Returns the end in wall time.
      */
     fun unlock(context: Context, minutes: Long): Long {
         val now = SystemClock.elapsedRealtime()
@@ -127,54 +174,18 @@ object Doors {
     }
 
     /**
-     * Door 2, after the offline PIN: the Wi-Fi settings for ten minutes and
-     * nothing else of the tablet. The lock task stays; the Settings package
-     * joins it for the window, the status bar stays off (no shade, no way
-     * round the panel), and the relock takes Settings out again.
-     */
-    fun openWifi(context: Context) {
-        val intent = wifiIntent()
-        val settings = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
-            ?: SETTINGS_FALLBACK
-        val now = SystemClock.elapsedRealtime()
-        val window = UnlockWindow.open(UnlockWindow.Kind.WIFI, MAX_UNLOCK_MINUTES, now, Kiosk.boot)
-        Kiosk.store.wifiPackage = settings
-        Kiosk.store.window = window
-        if (Policies.isOwner(context)) {
-            val dpm = Policies.dpm(context)
-            val admin = Policies.admin(context)
-            Policies.step("lock task packages + settings") {
-                dpm.setLockTaskPackages(admin, Policies.lockTaskPackages(context))
-            }
-            Policies.step("status bar stays closed") { dpm.setStatusBarDisabled(admin, true) }
-            // «Т-14b»: the panel's «more» still leads into the rest of Settings for the window --
-            // Reset, Accounts, Date & time, Accessibility. Closing them is DISALLOW_FACTORY_RESET,
-            // DISALLOW_CONFIG_DATE_TIME, DISALLOW_MODIFY_ACCOUNTS and an empty
-            // setPermittedAccessibilityServices: an amendment of D2's list, which is Fable's call.
-        }
-        armRelock(context, window.deadlineElapsedMs)
-        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-
-    /** The Wi-Fi panel from Android 10; below it the plain Wi-Fi page, under the same allowlist. */
-    private fun wifiIntent(): Intent = if (Build.VERSION.SDK_INT >= 29) {
-        Intent(Settings.Panel.ACTION_WIFI)
-    } else {
-        Intent(Settings.ACTION_WIFI_SETTINGS)
-    }
-
-    /**
      * Ends any window without bringing the page forward: the allowlist back to
-     * ours alone, the status bar off. A boot calls it before anything else.
+     * ours alone, the status bar off, a screen lock set inside the window cleared
+     * (P-154 D1.3). A boot calls it before anything else.
      */
     fun closeWindow(context: Context) {
         Kiosk.store.window = UnlockWindow.CLOSED
-        Kiosk.store.wifiPackage = null
         if (Policies.isOwner(context)) {
             val dpm = Policies.dpm(context)
             val admin = Policies.admin(context)
             Policies.step("lock task packages restored") { dpm.setLockTaskPackages(admin, arrayOf(context.packageName)) }
             Policies.step("status bar closed") { dpm.setStatusBarDisabled(admin, true) }
+            ScreenLock.keep(context)
         }
     }
 
@@ -190,7 +201,8 @@ object Doors {
     /**
      * «Зняти кіоск»: the shell gives up Device Owner, so a tablet can be retired
      * -- and the fleet rescued if the signing key is ever lost -- without a
-     * factory reset. Asked twice on the site; the bridge wants `{confirm: true}`.
+     * factory reset. Reached only from the native card a person held for three
+     * seconds (P-154 D2.3). Lifts exactly the list [Policies.apply] set.
      */
     fun retire(context: Context) {
         if (!Policies.isOwner(context)) return
@@ -201,9 +213,11 @@ object Doors {
         Policies.step("HOME cleared") { dpm.clearPackagePersistentPreferredActivities(admin, context.packageName) }
         Policies.step("status bar") { dpm.setStatusBarDisabled(admin, false) }
         Policies.step("keyguard") { dpm.setKeyguardDisabled(admin, false) }
-        for (r in Policies.RESTRICTIONS + UserManager.DISALLOW_DEBUGGING_FEATURES) {
+        for (r in Restrictions.everything(Build.VERSION.SDK_INT)) {
             Policies.step("clear $r") { dpm.clearUserRestriction(admin, r) }
         }
+        Policies.step("accessibility services") { dpm.setPermittedAccessibilityServices(admin, null) }
+        Policies.step("reset token") { dpm.clearResetPasswordToken(admin) }
         Policies.step("system updates") { dpm.setSystemUpdatePolicy(admin, null) }
         @Suppress("DEPRECATION")
         Policies.step("device owner") { dpm.clearDeviceOwnerApp(context.packageName) }

@@ -5,9 +5,11 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /**
- * The service PIN as the plan carries it (P-144 D9): never the PIN itself, a
- * salted hash -- PBKDF2-HMAC-SHA256, `{salt, hash, iterations}` in lowercase hex.
- * The site makes it in Python with `hashlib.pbkdf2_hmac('sha256', pin, salt, n)`.
+ * The service PIN's record (P-144 D9, P-154 D5): never the PIN itself, a salted
+ * hash -- PBKDF2-HMAC-SHA256, `{salt, hash, iterations}` in lowercase hex. The
+ * site makes it in Python with `hashlib.pbkdf2_hmac('sha256', pin, salt, n)`.
+ * Since P-154 D2.2 it reaches the shell only in the answer to the shell's own
+ * request, never through the page.
  */
 data class PinRecord(val salt: ByteArray, val hash: ByteArray, val iterations: Int) {
     companion object {
@@ -30,6 +32,15 @@ data class PinRecord(val salt: ByteArray, val hash: ByteArray, val iterations: I
             return ByteArray(text.length / 2) { i -> text.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
         }
     }
+
+    /** The form the shell keeps, decoded again by [decode]. */
+    fun encode(): Map<String, Any?> = linkedMapOf(
+        "salt" to toHex(salt),
+        "hash" to toHex(hash),
+        "iterations" to iterations.toLong(),
+    )
+
+    private fun toHex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
     fun matches(pin: String): Boolean {
         val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, hash.size * 8)

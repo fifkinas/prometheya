@@ -26,6 +26,9 @@ data class ShellOffer(val versionCode: Long, val sha256: String, val path: Strin
     }
 
     fun isNewerThan(current: Long): Boolean = versionCode > current
+
+    /** The form the shell keeps across a restart, and decodes again with [decode]. */
+    fun encode(): Map<String, Any?> = linkedMapOf("version_code" to versionCode, "sha256" to sha256, "path" to path)
 }
 
 object Updates {
@@ -49,25 +52,30 @@ object Updates {
 
 /**
  * Everything `setScreenPlan` may carry -- the beat answer's parts the shell
- * acts on: `{screen, shell?, pin?, usb?: {ignore: ['vvvv:pppp', ...]}}`.
+ * acts on: `{screen, usb?: {ignore: ['vvvv:pppp', ...]}, shell_mark?}`.
  * A part that is absent or malformed leaves the shell's last one in place.
+ *
+ * P-154 D2.1: `pin` and `shell` are no longer taken from the page. The PIN
+ * record and the update offer arrive only in the answer to the shell's own
+ * request ([ShellAnswer]); a page that still sends them is answered
+ * `accepted: false` for both and nothing is kept. `shell_mark` is the server's
+ * short note that something waits on that route -- the shell only asks.
  */
 data class KioskPlan(
     val screen: ScreenPlan?,
-    val shell: ShellOffer?,
-    val pin: PinRecord?,
     val usbIgnore: Set<String>?,
+    val shellMark: String?,
 ) {
     companion object {
         private val PAIR = Regex("^[0-9a-f]{4}:[0-9a-f]{4}$")
+        private val MARK = Regex("^[A-Za-z0-9._:-]{1,64}$")
 
         fun decode(args: Map<String, Any?>, receivedAt: Instant): KioskPlan = KioskPlan(
             screen = args.obj("screen")?.let { ScreenPlan.decode(it, receivedAt) },
-            shell = args.obj("shell")?.let { ShellOffer.decode(it) },
-            pin = args.obj("pin")?.let { PinRecord.decode(it) },
             usbIgnore = args.obj("usb")?.list("ignore")?.let { raw ->
                 raw.mapNotNull { (it as? String)?.lowercase()?.takeIf { p -> PAIR.matches(p) } }.toSet()
             },
+            shellMark = args.str("shell_mark")?.takeIf { MARK.matches(it) },
         )
     }
 }

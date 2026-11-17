@@ -8,11 +8,27 @@ import kotlin.test.assertIs
 class MessagesTest {
     @Test
     fun `a known call decodes with its args`() {
-        val d = Messages.decode("""{"id":"a1","call":"unlock","args":{"minutes":10}}""")
+        val d = Messages.decode("""{"id":"a1","call":"setScreenPlan","args":{"usb":{"ignore":[]}}}""")
         val ok = assertIs<Messages.Decoded.Ok>(d)
         assertEquals("a1", ok.request.id)
-        assertEquals("unlock", ok.request.call)
-        assertEquals(10L, ok.request.args["minutes"])
+        assertEquals("setScreenPlan", ok.request.call)
+        assertEquals(mapOf("ignore" to emptyList<Any?>()), ok.request.args["usb"])
+    }
+
+    @Test
+    fun `unlock and retire left the codec and are refused like any unknown call`() {
+        // P-154 D2.1: nothing a page can say opens, retires or re-keys the tablet.
+        for (call in listOf("unlock", "retire", "open_tablet", "retire_kiosk", "setPin")) {
+            val r = assertIs<Messages.Decoded.Refused>(
+                Messages.decode("""{"id":"x","call":"$call","args":{"minutes":10,"confirm":true}}"""),
+                call,
+            )
+            assertEquals("""{"id":"x","ok":false,"error":"unknown_call"}""", r.reply, call)
+        }
+        assertEquals(
+            setOf("hello", "info", "reload", "reboot", "setScreenPlan", "alive", "usbPulse"),
+            Messages.CALLS,
+        )
     }
 
     @Test

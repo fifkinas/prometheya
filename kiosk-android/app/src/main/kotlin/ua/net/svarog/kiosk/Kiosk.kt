@@ -55,6 +55,9 @@ object Kiosk {
         private set
     private var lastActivitySavedMs = 0L
 
+    /** The boot-clock time of the last `usbPulse` the page asked for (P-154 D2.5). */
+    var lastUsbPulseMs: Long = 0
+
     /** The screen state the shell last applied, so a key on a lit screen costs nothing. */
     var screenWanted: Boolean = true
 
@@ -90,8 +93,11 @@ object Kiosk {
     /** Door 1 is open: the lock task and the status bar are down. */
     val unlocked: Boolean get() = openDoor() == UnlockWindow.Kind.SITE
 
-    /** Any door is open, door 2 included (the lock task stays, Settings joins it). */
+    /** A door's window is open (since P-154 D1.1 only door 1 has one). */
     val windowOpen: Boolean get() = openDoor() != UnlockWindow.Kind.NONE
+
+    /** «Зняти кіоск» waiting for a hand on the tablet (P-154 D2.3); drawn by the activity. */
+    var retireCard: ua.net.svarog.kiosk.core.RetireCard? = null
 
     fun openDoor(): UnlockWindow.Kind {
         val w = store.window
@@ -181,14 +187,19 @@ class Store(context: Context) {
 
     fun pinRecord(): PinRecord? = prefs.getString(K_PIN, null)?.let { objectOf(it) }?.let { PinRecord.decode(it) }
 
-    fun savePin(pin: Map<String, Any?>) {
-        prefs.edit().putString(K_PIN, Json.write(pin)).apply()
+    /** The record of the shell's own orders route (P-154 D2.2); null: the site has none, the door is shut. */
+    fun savePin(pin: PinRecord?) {
+        val edit = prefs.edit()
+        if (pin == null) edit.remove(K_PIN) else edit.putString(K_PIN, Json.write(pin.encode()))
+        edit.commit()
     }
 
     fun shellOffer(): ShellOffer? = prefs.getString(K_SHELL, null)?.let { objectOf(it) }?.let { ShellOffer.decode(it) }
 
-    fun saveShell(shell: Map<String, Any?>) {
-        prefs.edit().putString(K_SHELL, Json.write(shell)).apply()
+    fun saveShell(shell: ShellOffer?) {
+        val edit = prefs.edit()
+        if (shell == null) edit.remove(K_SHELL) else edit.putString(K_SHELL, Json.write(shell.encode()))
+        edit.apply()
     }
 
     var usbIgnore: Set<String>
@@ -227,11 +238,33 @@ class Store(context: Context) {
                 .commit()
         }
 
-    /** The Settings package door 2 let into the lock task, so a restart inside the window keeps it. */
-    var wifiPackage: String?
-        get() = prefs.getString(K_WIFI_PACKAGE, null)
+    /**
+     * P-154 D1.3: the screen-lock reset token, 32 random bytes made at the first
+     * start as the owner. In the app's private storage, never in a log or the bridge.
+     */
+    var resetToken: ByteArray?
+        get() = prefs.getString(K_RESET_TOKEN, null)?.let { PinRecord.hex(it) }?.takeIf { it.size == 32 }
         set(value) {
-            prefs.edit().putString(K_WIFI_PACKAGE, value).commit()
+            val edit = prefs.edit()
+            if (value == null) edit.remove(K_RESET_TOKEN) else edit.putString(K_RESET_TOKEN, value.joinToString("") { "%02x".format(it) })
+            edit.commit()
+        }
+
+    /** What the last screen-lock check found (`none` / `cleared` / `stuck`), and when it was cleared. */
+    val screenLock: String get() = prefs.getString(K_SCREEN_LOCK, "none") ?: "none"
+    val screenLockClearedAtMs: Long get() = prefs.getLong(K_SCREEN_LOCK_AT, 0)
+
+    fun noteScreenLock(state: String, nowMs: Long) {
+        val edit = prefs.edit().putString(K_SCREEN_LOCK, state)
+        if (state == "cleared") edit.putLong(K_SCREEN_LOCK_AT, nowMs)
+        edit.apply()
+    }
+
+    /** P-154 D2.5: the wall time of the last reboot the page ordered, kept across that reboot. */
+    var lastPageRebootMs: Long
+        get() = prefs.getLong(K_PAGE_REBOOT, 0)
+        set(value) {
+            prefs.edit().putLong(K_PAGE_REBOOT, value).commit()
         }
 
     /** The wait of the last refused update (P-144 D8); survives a restart, so a crash loop cannot skip it. */
@@ -292,7 +325,10 @@ class Store(context: Context) {
         const val K_DOOR_KIND = "door_kind"
         const val K_DOOR_DEADLINE = "door_deadline_elapsed"
         const val K_DOOR_BOOT = "door_boot"
-        const val K_WIFI_PACKAGE = "door_wifi_package"
+        const val K_RESET_TOKEN = "reset_token"
+        const val K_SCREEN_LOCK = "screen_lock"
+        const val K_SCREEN_LOCK_AT = "screen_lock_cleared_at"
+        const val K_PAGE_REBOOT = "page_reboot_at"
         const val K_UPD_VERSION = "update_wait_version"
         const val K_UPD_SHA = "update_wait_sha256"
         const val K_UPD_FAILURES = "update_wait_failures"
