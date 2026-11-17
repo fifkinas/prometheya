@@ -1,8 +1,11 @@
 name: 📱 Tablet shell
 
 # The tablet's own kiosk shell («Т-14», `kiosk-android/`, docs/stations.md
-# «The tablet's own shell»): the JVM unit tests of its pure logic and a debug
-# APK signed with the committed debug key, kept as the run's artifact.
+# «The tablet's own shell»): the JVM unit tests of its pure logic and of the
+# app, the unit tests of `scripts/station-tablet/`, a debug APK signed with the
+# committed debug key, and (P-154 D4) the release APK built unsigned and
+# aligned for the owner to sign on his own laptop. Both APKs are kept as the
+# run's artifacts.
 #
 # Where it runs (docs/ci.md, «The tablet shell's job»): a GitHub-hosted runner,
 # never the plant's. The plant runner's workspace is production and its gates
@@ -15,9 +18,10 @@ name: 📱 Tablet shell
 
 on:
   push:
-    branches: [ "dev", "t14a-*" ]
+    branches: [ "dev", "t14a*" ]
     paths:
       - "kiosk-android/**"
+      - "scripts/station-tablet/**"
       - ".github/workflows/kiosk-android.yml"
   workflow_dispatch:
 
@@ -68,7 +72,7 @@ jobs:
 
       - name: 🧪 JVM unit tests
         working-directory: kiosk-android
-        run: gradle --no-daemon --stacktrace :core:test
+        run: gradle --no-daemon --stacktrace :core:test :app:testDebugUnitTest
 
       - name: 🔢 Count the tests
         if: always()
@@ -77,7 +81,9 @@ jobs:
           python3 - <<'EOF'
           import glob, os, xml.etree.ElementTree as ET
           tests = failures = errors = skipped = 0
-          for path in glob.glob("core/build/test-results/test/*.xml"):
+          paths = glob.glob("core/build/test-results/test/*.xml")
+          paths += glob.glob("app/build/test-results/testDebugUnitTest/*.xml")
+          for path in paths:
               root = ET.parse(path).getroot()
               tests += int(root.get("tests", 0))
               failures += int(root.get("failures", 0))
@@ -89,9 +95,41 @@ jobs:
               fh.write(f"**{line}**\n")
           EOF
 
+      - name: 🐍 The scripts' unit tests
+        run: |
+          set -o pipefail
+          python3 -m unittest discover -s scripts/station-tablet -p "test_*.py" -v 2>&1 | tee "$RUNNER_TEMP/py-tests.txt"
+          count=$(sed -n 's/^Ran \([0-9]*\) tests\{0,1\} in .*/\1/p' "$RUNNER_TEMP/py-tests.txt")
+          echo "::notice title=Python tests::${count} script tests passed"
+          echo "**${count} script tests passed**" >> "$GITHUB_STEP_SUMMARY"
+
       - name: 📦 Debug APK
         working-directory: kiosk-android
         run: gradle --no-daemon --stacktrace :app:assembleDebug
+
+      # P-154 D3: the plain-Python signing-block reader against the APK just built,
+      # with apksigner beside it; no binary enters the repository for this test.
+      - name: 🔏 The signing-block reader agrees with apksigner
+        run: |
+          set -euo pipefail
+          apk=$(ls kiosk-android/app/build/outputs/apk/debug/*.apk | head -n 1)
+          ours=$(python3 scripts/station-tablet/apk_signing.py "$apk" | sed -n 's/^sha256 //p')
+          theirs=$("$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk" \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':' | tr 'A-F' 'a-f')
+          echo "reader    $ours"
+          echo "apksigner $theirs"
+          test -n "$ours" && test "$ours" = "$theirs"
+
+      # P-154 D4: with no release-cert.sha256 committed, check_release refuses every APK.
+      - name: 🚫 check_release refuses while no release key is recorded
+        run: |
+          set -uo pipefail
+          apk=$(ls kiosk-android/app/build/outputs/apk/debug/*.apk | head -n 1)
+          if python3 scripts/station-tablet/check_release.py "$apk" --version-json "$RUNNER_TEMP/version.json" 2> "$RUNNER_TEMP/refusal.txt"; then
+            echo "check_release accepted an APK with no release key recorded"; exit 1
+          fi
+          cat "$RUNNER_TEMP/refusal.txt"
+          grep -q "has not been recorded" "$RUNNER_TEMP/refusal.txt"
 
       - name: 📤 Keep the APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -106,6 +144,83 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kiosk-android-test-report
-          path: kiosk-android/core/build/reports/tests/
+          path: |
+            kiosk-android/core/build/reports/tests/
+            kiosk-android/app/build/reports/tests/
           if-no-files-found: ignore
           retention-days: 7
+
+  # P-154 D4: the release APK, unsigned and aligned; the owner signs it with his
+  # own key on his own laptop (scripts/station-tablet/release.md). No keystore,
+  # no password and no secret ever reach this job.
+  release:
+    name: 📦 The release APK, unsigned
+    # By hand only, from dev, and only after the tests passed: a release is an
+    # owner's step, not something every push makes.
+    needs: shell
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GRADLE_VERSION: "8.10.2"
+      GRADLE_SHA256: "31c55713e40233a8303827ceb42ca48a47267a0ad4bab9177123121e71524c26"
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ☕ JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 🐘 The pinned Gradle
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gradle.zip" \
+            "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
+          echo "${GRADLE_SHA256}  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-${GRADLE_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: 🤖 Android platform 34
+        run: |
+          set -eo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" --install "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          echo "sdk.dir=$ANDROID_HOME" > kiosk-android/local.properties
+
+      - name: 📦 assembleRelease, unsigned
+        working-directory: kiosk-android
+        run: gradle --no-daemon --stacktrace :app:assembleRelease
+
+      # Android's page does not promise the plugin aligns an unsigned build: align it explicitly.
+      - name: 📐 zipalign and the SHA-256
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          src=kiosk-android/app/build/outputs/apk/release/app-release-unsigned.apk
+          mkdir -p "$RUNNER_TEMP/release"
+          out="$RUNNER_TEMP/release/prometheya-kiosk-unsigned.apk"
+          "$tools/zipalign" -p -f 4 "$src" "$out"
+          "$tools/zipalign" -c -p 4 "$out"
+          sum=$(sha256sum "$out" | cut -d' ' -f1)
+          size=$(stat -c %s "$out")
+          echo "::notice title=Unsigned release APK::${size} bytes, sha256 ${sum}"
+          {
+            echo "**Unsigned release APK:** prometheya-kiosk-unsigned.apk, ${size} bytes"
+            echo ""
+            echo "SHA-256 ${sum}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 📤 Keep the unsigned APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prometheya-kiosk-unsigned
+          path: ${{ runner.temp }}/release/prometheya-kiosk-unsigned.apk
+          if-no-files-found: error
+          retention-days: 30

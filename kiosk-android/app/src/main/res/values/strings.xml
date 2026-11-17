@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Everything a person on the tablet reads: Ukrainian, never Russian. -->
+<!-- The Wi-Fi card and the retire card carry the plan's exact sentences (P-154 D1.1, D2.3); ShellTextsTest holds them. -->
 <resources>
     <string name="app_name">Прометея: стіл</string>
     <string name="offline_title">Немає зв\'язку із сервером</string>
@@ -8,11 +9,25 @@
     <string name="offline_version">Прометея: стіл %1$s</string>
     <string name="pin_title">Службовий PIN</string>
     <string name="pin_hint">PIN</string>
-    <string name="pin_open">Відкрити Wi-Fi на 10 хвилин</string>
+    <string name="pin_open">Відкрити Wi-Fi цього планшета</string>
     <string name="pin_cancel">Скасувати</string>
     <string name="pin_wrong">Невірний PIN. Залишилось спроб: %1$d</string>
     <string name="pin_locked">Забагато невірних спроб. Наступна — о %1$s</string>
     <string name="pin_none">Службовий PIN ще не задано на сайті — двері закриті.</string>
+    <string name="wifi_title">Wi-Fi цього планшета</string>
+    <string name="wifi_ssid">Назва мережі</string>
+    <string name="wifi_password">Пароль мережі</string>
+    <string name="wifi_show">Показати пароль</string>
+    <string name="wifi_hidden">Мережа прихована</string>
+    <string name="wifi_connect">Підключити</string>
+    <string name="wifi_close">Закрити</string>
+    <string name="wifi_connecting">Підключаюсь до «%1$s»…</string>
+    <string name="wifi_timed_out">Не вдалося підключитися до «%1$s» за 30 секунд. Перевірте назву й пароль.</string>
+    <string name="wifi_rejected">Планшет не прийняв цю мережу (код %1$d). Покличте програміста.</string>
+    <string name="retire_title">Зняти кіоск із цього планшета?</string>
+    <string name="retire_body">Після цього планшет стане звичайним Android і перестане бути столом. Повернути кіоск можна лише скиданням планшета.</string>
+    <string name="retire_hold">Тримайте 3 секунди, щоб зняти кіоск</string>
+    <string name="retire_keep">Не знімати</string>
     <string name="notify_channel">Сторінка столу</string>
     <string name="notify_text">Сторінка столу працює</string>
 </resources>

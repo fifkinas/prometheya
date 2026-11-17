@@ -33,14 +33,27 @@ class Origin private constructor(val scheme: String, val host: String, val port:
      */
     fun ownsPath(url: String?, prefix: String): Boolean {
         if (!owns(url)) return false
-        val path = try {
-            URI(url).normalize().rawPath
+        val raw = try {
+            URI(url)
         } catch (e: Exception) {
             return false
-        } ?: return false
+        }
+        // `normalize()` folds `//` into `/`; a path the shell never builds is refused before it can.
+        if (raw.rawPath?.contains("//") != false) return false
+        val path = raw.normalize().rawPath ?: return false
         if (path.contains("..") || path.contains("%2e", ignoreCase = true)) return false
         return path == prefix || path.startsWith("$prefix/")
     }
+
+    /**
+     * P-154 D2.4 -- the gate is on the load, not on the message: a main-frame
+     * document may load only if it is ours and at `/station` or below. The same
+     * origin serves the vault's web app, uploaded files and `/panel`; none of
+     * them ever runs inside a kiosk, so none can reach the bridge. Asked for
+     * every main-frame request whatever its method (`shouldInterceptRequest`),
+     * in `shouldOverrideUrlLoading` and in `onPageStarted`.
+     */
+    fun mayLoad(url: String?): Boolean = ownsPath(url, STATION_PATH)
 
     /** An absolute https URL on this origin for a path the shell itself chose. */
     fun resolve(path: String): String {
@@ -51,6 +64,9 @@ class Origin private constructor(val scheme: String, val host: String, val port:
     override fun toString(): String = text
 
     companion object {
+        /** The station page: the one document a kiosk shows (`/station`, `/station/<code>`). */
+        const val STATION_PATH = "/station"
+
         fun parse(text: String): Origin {
             val uri = URI(text)
             require(uri.scheme == "https") { "the origin must be https: $text" }

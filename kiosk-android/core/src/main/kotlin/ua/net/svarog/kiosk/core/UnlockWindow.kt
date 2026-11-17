@@ -11,11 +11,12 @@ data class UnlockWindow(val kind: Kind, val deadlineElapsedMs: Long, val boot: I
     enum class Kind {
         NONE,
 
-        /** Door 1, from the site: the lock task and the status bar open. */
+        /**
+         * Door 1, from the site (`open_tablet`, fetched by the shell itself): the
+         * lock task and the status bar open. The offline door (P-154 D1.1) opens
+         * the shell's own Wi-Fi card inside the lock task, so it needs no window.
+         */
         SITE,
-
-        /** Door 2, the offline PIN: the lock task stays, Settings joins it for the window. */
-        WIFI,
     }
 
     fun isOpen(nowElapsedMs: Long, currentBoot: Int): Boolean =

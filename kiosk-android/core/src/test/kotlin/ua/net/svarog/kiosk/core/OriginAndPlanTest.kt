@@ -91,14 +91,47 @@ class OriginAndPlanTest {
         val plan = KioskPlan.decode(
             mapOf(
                 "screen" to mapOf("want" to "on"),
-                "shell" to mapOf("version_code" to 2L),
                 "usb" to mapOf("ignore" to listOf("1A86:7523", "nonsense", 5L)),
+                "shell_mark" to "s:7f3a",
             ),
             Instant.parse("2026-11-16T10:00:00Z"),
         )
         assertNotNull(plan.screen)
-        assertNull(plan.shell)
-        assertNull(plan.pin)
         assertEquals(setOf("1a86:7523"), plan.usbIgnore)
+        assertEquals("s:7f3a", plan.shellMark)
+    }
+
+    @Test
+    fun `a plan ignores the pin and the shell offer the page sends`() {
+        // P-154 D2.1: the PIN record and the update offer arrive only by the shell's own request.
+        val sha = "ab".repeat(32)
+        val plan = KioskPlan.decode(
+            mapOf(
+                "pin" to mapOf("salt" to "00".repeat(16), "hash" to "11".repeat(32), "iterations" to 600_000L),
+                "shell" to mapOf("version_code" to 9L, "sha256" to sha),
+            ),
+            Instant.parse("2026-11-16T10:00:00Z"),
+        )
+        assertEquals(KioskPlan(screen = null, usbIgnore = null, shellMark = null), plan)
+    }
+
+    @Test
+    fun `a shell mark is short and plain or it is not taken`() {
+        val at = Instant.parse("2026-11-16T10:00:00Z")
+        assertNull(KioskPlan.decode(mapOf("shell_mark" to ""), at).shellMark)
+        assertNull(KioskPlan.decode(mapOf("shell_mark" to "a".repeat(65)), at).shellMark)
+        assertNull(KioskPlan.decode(mapOf("shell_mark" to "a b"), at).shellMark)
+        assertNull(KioskPlan.decode(mapOf("shell_mark" to 5L), at).shellMark)
+        assertEquals("x", KioskPlan.decode(mapOf("shell_mark" to "x"), at).shellMark)
+    }
+
+    @Test
+    fun `a pin record and a shell offer survive their own encoding`() {
+        val pin = assertNotNull(
+            PinRecord.decode(mapOf("salt" to "0a".repeat(16), "hash" to "ff".repeat(32), "iterations" to 600_000L)),
+        )
+        assertEquals(pin, PinRecord.decode(pin.encode()))
+        val offer = ShellOffer(4, "cd".repeat(32), "/kiosk/prometheya-kiosk.apk")
+        assertEquals(offer, ShellOffer.decode(offer.encode()))
     }
 }

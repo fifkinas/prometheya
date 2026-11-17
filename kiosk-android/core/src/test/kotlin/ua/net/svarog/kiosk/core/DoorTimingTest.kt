@@ -23,8 +23,8 @@ class DoorTimingTest {
 
     @Test
     fun `the minutes are held to one through ten`() {
-        assertEquals(now + 60_000, UnlockWindow.open(UnlockWindow.Kind.WIFI, 0, now, boot).deadlineElapsedMs)
-        assertEquals(now + 600_000, UnlockWindow.open(UnlockWindow.Kind.WIFI, 30, now, boot).deadlineElapsedMs)
+        assertEquals(now + 60_000, UnlockWindow.open(UnlockWindow.Kind.SITE, 0, now, boot).deadlineElapsedMs)
+        assertEquals(now + 600_000, UnlockWindow.open(UnlockWindow.Kind.SITE, 30, now, boot).deadlineElapsedMs)
         assertFailsWith<IllegalArgumentException> { UnlockWindow.open(UnlockWindow.Kind.NONE, 5, now, boot) }
     }
 

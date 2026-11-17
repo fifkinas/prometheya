@@ -3,11 +3,20 @@ package ua.net.svarog.kiosk
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.wifi.WifiConfiguration
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -17,14 +26,16 @@ import java.util.concurrent.Executors
 import ua.net.svarog.kiosk.core.KYIV
 import ua.net.svarog.kiosk.core.PinAttempt
 import ua.net.svarog.kiosk.core.PinDoor
+import ua.net.svarog.kiosk.core.WifiCard
 
 /**
  * The native card a failed load draws (P-144 D7):
  * «Немає зв'язку із сервером» over «Пробую ще раз о HH:MM:SS».
- * Seven taps on its version line open the service PIN -- the offline door of
- * D9, for the day a changed Wi-Fi passphrase leaves the server unreachable: the
- * right PIN opens the Wi-Fi panel for ten minutes, inside the lock task; five
- * wrong ones close the door for five minutes, doubling.
+ * Seven taps on its version line open the service PIN -- the offline door, for
+ * the day a changed Wi-Fi passphrase leaves the server unreachable. Since
+ * P-154 D1.1 the right PIN opens the shell's own Wi-Fi card, never Android's
+ * Settings: two fields that join a network, inside the lock task. Five wrong
+ * PINs close the door for five minutes, doubling.
  */
 class OfflineCard(private val activity: Activity, private val onRetry: () -> Unit) {
     val view: LinearLayout
@@ -33,10 +44,20 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
     private val pinBox: LinearLayout
     private val pinField: EditText
     private val pinMessage: TextView
+    private val wifiBox: LinearLayout
+    private val ssidField: EditText
+    private val passwordField: EditText
+    private val showPassword: CheckBox
+    private val hiddenNetwork: CheckBox
+    private val connectButton: Button
+    private val wifiLine: TextView
     private val hashing = Executors.newSingleThreadExecutor()
 
     private var taps = 0
     private var lastTapMs = 0L
+    private var wifiState: WifiCard.State = WifiCard.State.Form
+    private var networkWatch: ConnectivityManager.NetworkCallback? = null
+    private val wifiTick = Runnable { tickWifi() }
 
     val visible: Boolean get() = view.visibility == View.VISIBLE
 
@@ -74,39 +95,56 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
             gravity = Gravity.CENTER
             minWidth = px(220)
         }
-        pinMessage = TextView(activity).apply {
-            setTextColor(Color.rgb(0xff, 0xd6, 0x0a))
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setPadding(0, px(8), 0, px(8))
-        }
-        val open = Button(activity).apply {
-            text = activity.getString(R.string.pin_open)
-            setOnClickListener { tryPin() }
-        }
-        val cancel = Button(activity).apply {
-            text = activity.getString(R.string.pin_cancel)
-            setOnClickListener { closePin() }
-        }
+        pinMessage = message(px(8))
         pinBox = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             visibility = View.GONE
-            addView(TextView(activity).apply {
-                text = activity.getString(R.string.pin_title)
-                setTextColor(Color.WHITE)
-                textSize = 20f
-                gravity = Gravity.CENTER
-            })
+            addView(label(R.string.pin_title, 20f))
             addView(pinField)
             addView(pinMessage)
-            addView(LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                addView(open)
-                addView(cancel)
-            })
+            addView(row(button(R.string.pin_open) { tryPin() }, button(R.string.pin_cancel) { closePin() }))
         }
+
+        // The Wi-Fi card (P-154 D1.1): the plan's words, WPA2-PSK, nothing else of the tablet.
+        ssidField = field(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, px(320))
+        passwordField = field(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, px(320))
+        showPassword = CheckBox(activity).apply {
+            text = activity.getString(R.string.wifi_show)
+            setTextColor(Color.WHITE)
+            setOnCheckedChangeListener { _, shown ->
+                passwordField.inputType = InputType.TYPE_CLASS_TEXT or
+                    if (shown) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
+                passwordField.setSelection(passwordField.text.length)
+            }
+        }
+        hiddenNetwork = CheckBox(activity).apply {
+            text = activity.getString(R.string.wifi_hidden)
+            setTextColor(Color.WHITE)
+        }
+        connectButton = button(R.string.wifi_connect) { connectWifi() }
+        wifiLine = message(px(8))
+        wifiBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            addView(label(R.string.wifi_title, 22f))
+            addView(label(R.string.wifi_ssid, 16f))
+            addView(ssidField)
+            addView(label(R.string.wifi_password, 16f))
+            addView(passwordField)
+            addView(row(showPassword, hiddenNetwork))
+            addView(wifiLine)
+            addView(row(connectButton, button(R.string.wifi_close) { closeWifi() }))
+        }
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = refreshConnect()
+        }
+        ssidField.addTextChangedListener(watcher)
+        passwordField.addTextChangedListener(watcher)
+
         versionLine = TextView(activity).apply {
             text = activity.getString(R.string.offline_version, BuildConfig.VERSION_NAME)
             setTextColor(Color.GRAY)
@@ -119,7 +157,43 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
         view.addView(title, LinearLayout.LayoutParams(wrap, wrap))
         view.addView(retryLine, LinearLayout.LayoutParams(wrap, wrap))
         view.addView(pinBox, LinearLayout.LayoutParams(wrap, wrap))
+        view.addView(wifiBox, LinearLayout.LayoutParams(wrap, wrap))
         view.addView(versionLine, LinearLayout.LayoutParams(wrap, wrap))
+        refreshConnect()
+    }
+
+    private fun label(text: Int, size: Float) = TextView(activity).apply {
+        this.text = activity.getString(text)
+        setTextColor(Color.WHITE)
+        textSize = size
+        gravity = Gravity.CENTER
+    }
+
+    private fun message(pad: Int) = TextView(activity).apply {
+        setTextColor(Color.rgb(0xff, 0xd6, 0x0a))
+        textSize = 18f
+        gravity = Gravity.CENTER
+        setPadding(0, pad, 0, pad)
+    }
+
+    private fun field(type: Int, width: Int) = EditText(activity).apply {
+        inputType = type
+        setTextColor(Color.WHITE)
+        textSize = 22f
+        gravity = Gravity.CENTER
+        minWidth = width
+        isSingleLine = true
+    }
+
+    private fun button(text: Int, onClick: () -> Unit) = Button(activity).apply {
+        this.text = activity.getString(text)
+        setOnClickListener { onClick() }
+    }
+
+    private fun row(vararg views: View) = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+        views.forEach { addView(it) }
     }
 
     fun show(retryAtMs: Long) {
@@ -131,16 +205,18 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
         if (visible) retryLine.text = activity.getString(R.string.offline_retrying)
     }
 
+    /** The page is back: every box closes, the fields are emptied. */
     fun hide() {
         view.visibility = View.GONE
         closePin()
+        closeWifi()
     }
 
     private fun tap() {
         val now = System.currentTimeMillis()
         taps = if (now - lastTapMs < 1_500) taps + 1 else 1
         lastTapMs = now
-        if (taps >= 7) {
+        if (taps >= 7 && wifiBox.visibility != View.VISIBLE) {
             taps = 0
             pinBox.visibility = View.VISIBLE
             pinMessage.text = ""
@@ -169,7 +245,7 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
                 when (result) {
                     is PinAttempt.Open -> {
                         closePin()
-                        Doors.openWifi(activity)
+                        openWifi()
                     }
                     is PinAttempt.Wrong -> pinMessage.text = activity.getString(R.string.pin_wrong, result.triesLeft)
                     is PinAttempt.Locked ->
@@ -177,6 +253,126 @@ class OfflineCard(private val activity: Activity, private val onRetry: () -> Uni
                     is PinAttempt.NoPin -> pinMessage.text = activity.getString(R.string.pin_none)
                 }
             }
+        }
+    }
+
+    // -- the Wi-Fi card (P-154 D1.1) -------------------------------------------
+
+    private fun openWifi() {
+        wifiState = WifiCard.State.Form
+        ssidField.setText("")
+        passwordField.setText("")
+        showPassword.isChecked = false
+        hiddenNetwork.isChecked = false
+        wifiLine.text = ""
+        wifiBox.visibility = View.VISIBLE
+        ssidField.requestFocus()
+        refreshConnect()
+    }
+
+    private fun closeWifi() {
+        stopWatching()
+        Kiosk.main.removeCallbacks(wifiTick)
+        wifiState = WifiCard.State.Form
+        wifiBox.visibility = View.GONE
+        ssidField.setText("")
+        passwordField.setText("")
+        wifiLine.text = ""
+    }
+
+    private fun refreshConnect() {
+        connectButton.isEnabled = WifiCard.connectEnabled(
+            wifiState, ssidField.text.toString(), passwordField.text.toString(),
+        )
+    }
+
+    private fun connectWifi() {
+        val ssid = ssidField.text.toString()
+        val password = passwordField.text.toString()
+        val connecting = WifiCard.connect(wifiState, ssid, password, System.currentTimeMillis()) ?: return
+        render(connecting)
+        val refusal = joinNetwork(ssid, password, hiddenNetwork.isChecked)
+        render(WifiCard.added(wifiState, refusal))
+        if (wifiState is WifiCard.State.Connecting) {
+            watchForNetwork()
+            Kiosk.main.postDelayed(wifiTick, WifiCard.CONNECT_TIMEOUT_MS)
+        }
+    }
+
+    private fun tickWifi() {
+        render(WifiCard.tick(wifiState, System.currentTimeMillis()))
+        if (wifiState is WifiCard.State.Connecting) Kiosk.main.postDelayed(wifiTick, 1_000) else stopWatching()
+    }
+
+    private fun render(state: WifiCard.State) {
+        wifiState = state
+        wifiLine.text = when (state) {
+            is WifiCard.State.Form -> ""
+            is WifiCard.State.Connecting -> activity.getString(R.string.wifi_connecting, state.ssid)
+            is WifiCard.State.TimedOut -> activity.getString(R.string.wifi_timed_out, state.ssid)
+            is WifiCard.State.Rejected -> activity.getString(R.string.wifi_rejected, state.code)
+        }
+        refreshConnect()
+    }
+
+    /**
+     * WPA2-PSK, added and enabled: `addNetworkPrivileged` from Android 12, `addNetwork`
+     * below it, then `enableNetwork`. Both are deprecated for ordinary apps and kept
+     * for a Device Owner. No known network is ever removed. Null when Android took it.
+     */
+    @Suppress("DEPRECATION")
+    private fun joinNetwork(ssid: String, password: String, hidden: Boolean): Int? {
+        val wifi = activity.applicationContext.getSystemService(WifiManager::class.java)
+        return try {
+            if (!wifi.isWifiEnabled) wifi.isWifiEnabled = true
+            val config = WifiConfiguration().apply {
+                SSID = WifiCard.ssidLiteral(ssid)
+                preSharedKey = WifiCard.pskLiteral(password)
+                hiddenSSID = hidden
+                allowedKeyManagement.set(WifiConfiguration.KeyMgmt.WPA_PSK)
+            }
+            val networkId = if (Build.VERSION.SDK_INT >= 31) {
+                val result = wifi.addNetworkPrivileged(config)
+                if (result.statusCode != WifiManager.AddNetworkResult.STATUS_SUCCESS) return result.statusCode
+                result.networkId
+            } else {
+                wifi.addNetwork(config).also { if (it < 0) return WifiCard.ADD_REFUSED }
+            }
+            if (!wifi.enableNetwork(networkId, true) && Build.VERSION.SDK_INT < 31) {
+                // From Android 12 the added network joins by itself; below it, an enable refused is final.
+                return WifiCard.ENABLE_REFUSED
+            }
+            null
+        } catch (e: Exception) {
+            Log.w("PrometheyaKiosk", "wifi card: the network was not added", e)
+            WifiCard.ADD_REFUSED
+        }
+    }
+
+    /** A new default network: the card's own retry loads the page, and the page closes the card. */
+    private fun watchForNetwork() {
+        stopWatching()
+        val cm = activity.applicationContext.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                Kiosk.main.post { if (wifiState is WifiCard.State.Connecting) onRetry() }
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(callback)
+            networkWatch = callback
+        } catch (e: Exception) {
+            Log.w("PrometheyaKiosk", "wifi card: no network callback", e)
+        }
+    }
+
+    private fun stopWatching() {
+        val callback = networkWatch ?: return
+        networkWatch = null
+        try {
+            activity.applicationContext.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(callback)
+        } catch (e: Exception) {
+            // Already gone: nothing to undo.
         }
     }
 

@@ -38,17 +38,25 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.io.ByteArrayInputStream
 import ua.net.svarog.kiosk.core.Messages
+import ua.net.svarog.kiosk.core.OrdersClient
 
 /**
  * The one activity: the station page full screen (P-144 D3), the bridge bound to
  * our origin by the WebView itself (D4), the native «Немає зв'язку» card and the
  * recovery rules (D7), and the focus rule of P-150 D1 -- a key that finds the
  * page unfocused is the other road to «the scanner beeps and the screen is silent».
+ *
+ * P-154 D2.4: the gate is on the load. A main-frame document may load only at
+ * `/station` or below ([ua.net.svarog.kiosk.core.Origin.mayLoad]), asked for every
+ * main-frame request of any method, in `shouldOverrideUrlLoading` and in
+ * `onPageStarted`; a refusal gets an empty 403 and the page goes back to `/station`.
  */
 class KioskActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var card: OfflineCard
+    private lateinit var retireView: RetireCardView
     private var web: WebView? = null
     private lateinit var bridge: Bridge
 
@@ -80,6 +88,8 @@ class KioskActivity : Activity() {
         buildWebView()
         root.addView(card.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         card.hide()
+        retireView = RetireCardView(this)
+        root.addView(retireView.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON), RECEIVER_NOT_EXPORTED)
         } else {
@@ -91,6 +101,9 @@ class KioskActivity : Activity() {
         loadStart()
         ScreenController.evaluate(this)
         Kiosk.main.postDelayed(watchdog, WATCHDOG_MS)
+        // P-154 D2.2: the shell asks for its own orders at start and every five minutes while lit.
+        Orders.ask(this, "start")
+        Orders.startLitAsks(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -104,7 +117,23 @@ class KioskActivity : Activity() {
         Kiosk.activity = this
         hideSystemBars()
         if (!Kiosk.unlocked) enterLockTask()
+        showRetireCard()
         focusPage()
+    }
+
+    /** P-154 D2.3: draws the waiting «Зняти кіоск» card, or acks `expired` for one past its ten minutes. */
+    fun showRetireCard() {
+        val pending = Kiosk.retireCard
+        if (pending == null) {
+            retireView.hide()
+            return
+        }
+        if (pending.expired(SystemClock.elapsedRealtime())) {
+            retireView.hide()
+            Orders.retireDecided(this, pending, OrdersClient.ACK_EXPIRED)
+            return
+        }
+        retireView.show(pending)
     }
 
     override fun onPause() {
@@ -157,7 +186,7 @@ class KioskActivity : Activity() {
     }
 
     private fun retryNow() {
-        val target = failedUrl?.takeIf { Kiosk.origin.owns(it) } ?: Kiosk.startUrl
+        val target = failedUrl?.takeIf { Kiosk.origin.mayLoad(it) } ?: Kiosk.startUrl
         card.showRetrying()
         web?.loadUrl(target)
     }
@@ -217,10 +246,9 @@ class KioskActivity : Activity() {
         }
         WebViewCompat.addWebMessageListener(view, BRIDGE_NAME, setOf(Kiosk.origin.text)) {
                 source: WebView, message: WebMessageCompat, sourceOrigin: Uri, isMainFrame: Boolean, reply: JavaScriptReplyProxy ->
-            // Our page has no frames; a frame of our own origin gets no bridge either. The origin
-            // also serves the vault's web app and uploaded media: only `/station` and below may call.
+            // Our page has no frames; a frame of our own origin gets no bridge either. Which
+            // documents exist at all is the load gate's question (P-154 D2.4), not this one's.
             if (!isMainFrame || !Kiosk.origin.owns(sourceOrigin.toString())) return@addWebMessageListener
-            if (!Kiosk.origin.ownsPath(source.url, STATION_PATH)) return@addWebMessageListener
             proxy = reply
             val text = message.data ?: return@addWebMessageListener
             val answer = when (val decoded = Messages.decode(text)) {
@@ -269,16 +297,30 @@ class KioskActivity : Activity() {
     }
 
     private inner class Client : WebViewClient() {
+        /**
+         * Every request passes here, whatever its method; a main-frame document outside
+         * `/station` gets an empty 403 and the page goes back. Called off the main thread.
+         */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (!request.isForMainFrame) return null
+            val url = request.url.toString()
+            if (Kiosk.origin.mayLoad(url)) return null
+            Log.i(TAG, "main-frame load refused: ${request.method} ${request.url.scheme}://${request.url.host}${request.url.path}")
+            Kiosk.main.post { loadStart() }
+            return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        }
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             // Refused, not handed to another app: no browser, no intent:, no tel:.
-            val ours = Kiosk.origin.owns(request.url.toString())
-            if (!ours) Log.i(TAG, "navigation refused: ${request.url.scheme}://${request.url.host}")
-            return !ours
+            val url = request.url.toString()
+            val allowed = if (request.isForMainFrame) Kiosk.origin.mayLoad(url) else Kiosk.origin.owns(url)
+            if (!allowed) Log.i(TAG, "navigation refused: ${request.url.scheme}://${request.url.host}${request.url.path}")
+            return !allowed
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             loadFailed = false
-            if (!Kiosk.origin.owns(url)) {
+            if (!Kiosk.origin.mayLoad(url)) {
                 // A load we did not allow (it cannot happen through the checks above): back to ours.
                 view.stopLoading()
                 view.loadUrl(Kiosk.startUrl)
@@ -404,7 +446,6 @@ class KioskActivity : Activity() {
     companion object {
         private const val TAG = "PrometheyaKiosk"
         const val BRIDGE_NAME = "PrometheyaKiosk"
-        const val STATION_PATH = "/station"
         private val RETRY_MS = longArrayOf(5_000, 15_000, 60_000)
         private const val SILENT_PAGE_MS = 5 * 60_000L
         private const val WATCHDOG_MS = 30_000L

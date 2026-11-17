@@ -59,7 +59,11 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Kiosk.init(context)
         when (intent.action) {
-            ScreenController.ACTION_BOUNDARY -> ScreenController.evaluate(context)
+            ScreenController.ACTION_BOUNDARY -> {
+                ScreenController.evaluate(context)
+                // P-154 D2.2: each screen boundary is also a moment to ask for orders.
+                Orders.ask(context, "boundary")
+            }
             Doors.ACTION_RELOCK -> Doors.relock(context)
             Updater.ACTION_INSTALLED -> {
                 val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
@@ -70,9 +74,16 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 }
 
-/** After a reboot or an update of the shell itself: the page, the plan's alarm, the service. */
+/**
+ * After a reboot or an update of the shell itself: the page, the plan's alarm, the
+ * service. Direct-boot aware (P-154 D1.3): on `LOCKED_BOOT_COMPLETED`, before the
+ * first unlock, only the screen-lock clear runs, from device-protected storage;
+ * nothing touches credential-encrypted storage until `BOOT_COMPLETED`.
+ */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        ScreenLock.keep(context)
+        if (intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED) return
         Kiosk.init(context)
         Log.i("PrometheyaKiosk", "start after ${intent.action}")
         // A door left open across a reboot or an update ends here: its alarm did not survive.

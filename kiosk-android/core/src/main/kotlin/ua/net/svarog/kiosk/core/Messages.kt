@@ -9,6 +9,10 @@ package ua.net.svarog.kiosk.core
  * anything else in its place is refused. A call the shell does not know is
  * refused with `unknown_call`, never ignored -- a page that waits for an answer
  * must always get one.
+ *
+ * P-154 D2.1: nothing a page can say opens, retires or re-keys the tablet.
+ * `unlock` and `retire` left this list; those orders reach the shell only by its
+ * own request to the server (`OrdersClient`), which no script can forge.
  */
 object Messages {
     /** Every call the shell answers. The page's own contract: docs/stations.md. */
@@ -19,8 +23,6 @@ object Messages {
         "reboot",
         "setScreenPlan",
         "alive",
-        "unlock",
-        "retire",
         "usbPulse",
     )
 
@@ -31,6 +33,9 @@ object Messages {
     const val E_NOT_OWNER = "not_device_owner"
     const val E_UNSUPPORTED = "unsupported"
     const val E_FAILED = "failed"
+
+    /** P-154 D2.5: a page-ordered reboot or USB pulse asked again inside its floor. */
+    const val E_TOO_SOON = "too_soon"
 
     data class Request(val id: Any, val call: String, val args: Map<String, Any?>)
 

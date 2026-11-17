@@ -21,15 +21,9 @@
     <!-- The updater (P-144 D8); silent only because the app is the Device Owner. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- Door 2 names the Settings package it lets into the lock task; Android 11+ hides it otherwise. -->
-    <queries>
-        <intent>
-            <action android:name="android.settings.panel.action.WIFI" />
-        </intent>
-        <intent>
-            <action android:name="android.settings.WIFI_SETTINGS" />
-        </intent>
-    </queries>
+    <!-- The shell's own Wi-Fi card behind the service PIN (P-154 D1.1): WPA2-PSK, never Settings. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <application
         android:allowBackup="false"
@@ -111,10 +105,16 @@
             android:name=".AlarmReceiver"
             android:exported="false" />
 
+        <!--
+          Direct-boot aware for one job (P-154 D1.3): on a locked boot it clears a
+          screen lock somebody set in door 1, from device-protected storage only.
+        -->
         <receiver
             android:name=".BootReceiver"
+            android:directBootAware="true"
             android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>

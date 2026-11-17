@@ -72,4 +72,6 @@ kotlin {
 dependencies {
     implementation(project(":core"))
     implementation("androidx.webkit:webkit:1.11.0")
+    // The app's JVM tests: platform constants only, answered by the android.jar stubs.
+    testImplementation(kotlin("test-junit"))
 }
