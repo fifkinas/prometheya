@@ -712,10 +712,14 @@ async def _employment_change(
 async def undo_employment_change(db: AsyncSession, worker_id: int, current_user: Worker) -> dict:
     """«Скасувати останню зміну» (P-154 B2, act 3): the card's block after it.
 
-    The route holds EXPORT_SALARY, as the card's save of these two fields does,
-    and the save's ladder (`assert_can_manage`) applies. The row is locked
-    before the history is read, so a save and a cancel cannot interleave.
+    The route holds REGISTER_WORKERS, the card's save gate; EXPORT_SALARY is
+    asked here first, as the save asks it for these two fields, before the row
+    or a single history row is read -- a refusal names neither the kind nor a
+    date. Then the save's ladder (`assert_can_manage`) applies. The row is
+    locked before the history is read, so a save and a cancel cannot interleave.
     """
+    if Permission.EXPORT_SALARY not in permissions_for(current_user):
+        raise ForbiddenError(EMPLOYMENT_KIND_REFUSAL)
     res = await db.execute(
         select(Worker)
         .where(Worker.id == worker_id)

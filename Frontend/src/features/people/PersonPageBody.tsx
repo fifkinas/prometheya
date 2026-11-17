@@ -458,7 +458,7 @@ export default function PersonPageBody({
                         {d.employmentLine && (
                             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-ink-muted">
                                 <span>{d.employmentLine}</span>
-                                {d.canUndoEmployment && (
+                                {canEditContacts && d.canUndoEmployment && (
                                     <Button
                                         type="button"
                                         variant="ghost"

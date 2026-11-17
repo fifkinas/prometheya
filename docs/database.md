@@ -3154,8 +3154,11 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
      earlier correction) from leaking prevK back into the run. Journaled
      «оформлення 'K': діє з … (було з …)».
   3. *Cancel the last change*: `POST
-     /api/v1/admin/workers/{id}/employment-kind/undo` (rate-limited, refused
-     under view-as by `core/security.py`) re-files the whole current run to
+     /api/v1/admin/workers/{id}/employment-kind/undo` (the save's two
+     doors: `REGISTER_WORKERS` at the route, then `EXPORT_SALARY` with the
+     save's refusal before the row is read — an accountant may not undo what
+     she may not set; rate-limited; refused under view-as by
+     `core/security.py`) re-files the whole current run to
      prevK; the card says prevK from P (no date when P is before the
      records). No previous run — 409 «Скасовувати нічого: це перше оформлення
      в історії…». Journaled «оформлення: скасовано зміну на 'K' з S — знову

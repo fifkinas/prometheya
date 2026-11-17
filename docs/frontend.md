@@ -1810,7 +1810,8 @@ and its `delete_workers` reading left every host.
   base holds — «Офіційно з 07.10.2026 · до того Неофіційно з 17.09.2026»
   (`employmentHistoryLine`, from `employment_previous` in the staff payload;
   no «до того» for a first run, no date for a run before the records). Beside
-  it a ghost text button cancels the last change by `POST
+  it, only for who may also save the card (`canEditContacts`, else hidden, not
+  disabled), a ghost text button cancels the last change by `POST
   …/employment-kind/undo` with no confirmation — the cancel is itself
   reversible by a change back, and the journal keeps both. The answer is the
   card's block (`EmploymentBlockSchema`): the fields and the line are redrawn

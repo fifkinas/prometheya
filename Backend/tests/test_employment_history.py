@@ -1049,20 +1049,37 @@ class TestCancelTheLastChange:
         assert redone.status_code == 200, redone.text
         assert await rows_of(db, person.id) == before
 
-    async def test_only_the_office_may_cancel(self, client, db, make_worker, auth_cookie):
-        foreman = await make_worker("sub_admin")
+    @pytest.mark.parametrize(
+        ("role", "detail"),
+        [
+            # REGISTER_WORKERS without EXPORT_SALARY: the save's own refusal,
+            # raised before the row or its history is read.
+            ("sub_admin", EMPLOYMENT_KIND_REFUSAL),
+            # EXPORT_SALARY without REGISTER_WORKERS: the card's save gate stops
+            # her at the route -- she may not undo what she may not set.
+            ("accountant", None),
+        ],
+    )
+    async def test_only_who_may_save_the_field_may_cancel(
+        self, client, db, make_worker, auth_cookie, role, detail
+    ):
+        caller = await make_worker(role)
         person = await make_worker("worker", specialization="solderer")
         t = today_kyiv()
         await filed(
             db, person, (t - timedelta(days=30), "unofficial"), (t - timedelta(days=8), "official")
         )
+        before = await rows_of(db, person.id)
 
-        res = await client.post(UNDO.format(id=person.id), headers=auth_cookie(foreman))
+        res = await client.post(UNDO.format(id=person.id), headers=auth_cookie(caller))
 
-        assert res.status_code == 403
+        assert res.status_code == 403, res.text
+        if detail is not None:
+            assert res.json()["detail"] == detail
         await db.refresh(person)
         assert person.employment_kind == "official"
-        assert len(await rows_of(db, person.id)) == 2
+        assert await rows_of(db, person.id) == before
+        assert await office_lines(db, person.id) == []
 
     async def test_a_stranger_is_404(self, client, db, make_worker, auth_cookie):
         hr = await make_worker("hr")

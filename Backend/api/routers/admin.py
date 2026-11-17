@@ -1217,9 +1217,10 @@ async def update_worker_specialization(
 async def undo_worker_employment_change(
     worker_id: int,
     db: AsyncSession = Depends(get_db),
-    # The gate of the card's save of «Оформлення» and «Діє з»; a POST, so the
-    # view-as mode refuses it before it gets here (`VIEW_AS_WRITE_REFUSAL`).
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    # The card's save gate (REGISTER_WORKERS); the service then asks for
+    # EXPORT_SALARY exactly as the save does for these two fields. A POST, so
+    # the view-as mode refuses it before it gets here (`VIEW_AS_WRITE_REFUSAL`).
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
     """«Скасувати останню зміну» (P-154 B2, act 3): the current run takes the previous kind.
 

@@ -355,7 +355,9 @@ export function useWorkerDossier({
         : null;
     const kindSinceHint =
         employmentKnown && !kindChanged ? sinceShiftHint(storedKindSince, kindSinceInput) : null;
-    const canUndoEmployment = employmentKnown && employmentPrevious !== null;
+    // Only who may save the field may take it back: `canEditContacts` is the
+    // card's save door (REGISTER_WORKERS), the column itself is EXPORT_SALARY's.
+    const canUndoEmployment = canEditContacts && employmentKnown && employmentPrevious !== null;
 
     // Whether «Оформлення» holds the trainee-post suggestion rather than an
     // answer somebody picked — see `employmentAfterPost` (owner, 11.09.2026).

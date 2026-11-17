@@ -2502,6 +2502,17 @@ describe('PersonPageBody «Оформлення» history', () => {
         ).toBeInTheDocument();
     });
 
+    it('hides the cancel from a reader who cannot save the field, and keeps the line', async () => {
+        renderDossier({ worker: changed, canEditContacts: false });
+
+        expect(
+            await screen.findByText('Офіційно з 07.10.2026 · до того Неофіційно з 17.09.2026'),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Скасувати останню зміну' }),
+        ).not.toBeInTheDocument();
+    });
+
     it('draws none of it where «Оформлення» never arrived', async () => {
         renderDossier({ canEditContacts: true });
 
