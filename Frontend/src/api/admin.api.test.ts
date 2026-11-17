@@ -33,6 +33,10 @@ beforeEach(() => {
 });
 
 describe('updateWorkerProfile', () => {
+    beforeEach(() => {
+        vi.mocked(api.put).mockResolvedValue({ status: 'success', data: { rights_reset: null } });
+    });
+
     it('always sends is_hidden', async () => {
         // The mobile panel did not send this field. On the backend it defaults to
         // false, so "absent from the request" meant not "leave it alone" but
@@ -55,6 +59,29 @@ describe('updateWorkerProfile', () => {
 
         const [url] = vi.mocked(api.put).mock.calls[0]!;
         expect(url).toContain('/42/');
+    });
+
+    it('passes the office block on when it reads, and drops it when it does not', async () => {
+        // «Ж-9» (P-154 B3): the card redraws its line from this block.
+        const block = {
+            employment_kind: 'official',
+            employment_kind_since: '2026-11-06',
+            employment_previous: { kind: 'unofficial', since: null },
+        };
+        vi.mocked(api.put).mockResolvedValueOnce({
+            status: 'success',
+            data: { rights_reset: null, employment: block },
+        });
+        vi.mocked(api.put).mockResolvedValueOnce({
+            status: 'success',
+            data: { rights_reset: null, employment: { employment_kind: 'офіційно' } },
+        });
+
+        const read = await adminApi.updateWorkerProfile(7, { specialization: 'welder' });
+        const dropped = await adminApi.updateWorkerProfile(7, { specialization: 'welder' });
+
+        expect(read.data?.employment).toEqual(block);
+        expect(dropped.data).toEqual({ rights_reset: null });
     });
 });
 

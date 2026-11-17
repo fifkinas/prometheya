@@ -445,8 +445,31 @@ export default function PersonPageBody({
                                 max={d.kindSinceMax}
                                 value={d.kindSince}
                                 onChange={(e) => d.setKindSince(e.target.value)}
-                                hint="З якого дня діє оформлення за документами. Не пізніше сьогодні"
+                                hint={
+                                    d.kindSinceHint ??
+                                    'З якого дня діє оформлення за документами. Не пізніше сьогодні'
+                                }
                             />
+                        )}
+
+                        {/* P-154 B3: what the base holds, as saved, and the way
+                        back from the last change. A text button with no
+                        dialog — typing the change again restores it. */}
+                        {d.employmentLine && (
+                            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-ink-muted">
+                                <span>{d.employmentLine}</span>
+                                {d.canUndoEmployment && (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={d.undoEmployment}
+                                        disabled={d.isUndoingEmployment}
+                                    >
+                                        Скасувати останню зміну
+                                    </Button>
+                                )}
+                            </div>
                         )}
 
                         {/* «Працює з»: the first day already worked — no future;

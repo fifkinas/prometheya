@@ -28,6 +28,26 @@ export const DoorSchema = z.object({
     error: z.string().nullable(),
 });
 
+const EmploymentKindSchema = z.enum(['official', 'unofficial', 'trainee']);
+
+/**
+ * «Ж-9» (P-154 B3): the run before the current «Оформлення» — its kind and
+ * its first day; `since` null when it is before the records. Null for a first
+ * run, absent for a viewer without export_salary.
+ */
+const EmploymentPreviousSchema = z.object({
+    kind: EmploymentKindSchema.nullable(),
+    since: z.string().nullable(),
+});
+
+/** The card's «Оформлення» block as the save and «Скасувати останню зміну» answer it. */
+export const EmploymentBlockSchema = z.object({
+    employment_kind: EmploymentKindSchema.nullable(),
+    employment_kind_since: z.string().nullable(),
+    employment_previous: EmploymentPreviousSchema.nullable(),
+});
+export type EmploymentBlock = z.infer<typeof EmploymentBlockSchema>;
+
 export const StaffMemberSchema = z.object({
     id: z.number(),
     unique_code: z.string(),
@@ -96,6 +116,9 @@ export const StaffMemberSchema = z.object({
     // every time the office changes the filing, cleared when it is cleared:
     // «офіційно» without a date cannot answer the question payroll asks.
     employment_kind_since: z.string().nullable().optional(),
+    // «Ж-9» (P-154 B3): the card's line about the run before, and its cancel
+    // button, read it; on the same office gate as the pair above.
+    employment_previous: EmploymentPreviousSchema.nullable().optional(),
     // The trainee POST — the other axis entirely, and unrelated to the paper
     // «стажер» in `employment_kind` above. Started when somebody goes onto a
     // post flagged `is_trainee`, ended when they come off it, whether by the
@@ -558,13 +581,43 @@ export const adminApi = {
      * Saves the card. A post change RESETS the person's rights to the new
      * post's base (owner decision, 29.08.2026) — the caller confirms BEFORE
      * sending, and `rights_reset` reports what happened. A refusal of the
-     * reset aborts the whole save with the card untouched.
+     * reset aborts the whole save with the card untouched. `employment` is the
+     * office's block as the base now holds it, sent only to export_salary;
+     * a block that does not read is dropped rather than drawn.
      */
-    updateWorkerProfile: (workerId: number, payload: WorkerProfileUpdate) =>
-        api.put<{ status: string; data?: { rights_reset: RightsReset | null } }>(
-            `/api/v1/admin/worker/${workerId}/specialization`,
-            payload,
-        ),
+    updateWorkerProfile: async (
+        workerId: number,
+        payload: WorkerProfileUpdate,
+    ): Promise<{
+        status: string;
+        data?: { rights_reset: RightsReset | null; employment?: EmploymentBlock };
+    }> => {
+        const res = await api.put<{
+            status: string;
+            data?: { rights_reset: RightsReset | null; employment?: unknown };
+        }>(`/api/v1/admin/worker/${workerId}/specialization`, payload);
+        if (!res.data) return { status: res.status };
+        const held = EmploymentBlockSchema.safeParse(res.data.employment);
+        return {
+            status: res.status,
+            data: {
+                rights_reset: res.data.rights_reset,
+                ...(held.success && { employment: held.data }),
+            },
+        };
+    },
+
+    /**
+     * «Скасувати останню зміну» (P-154 B2, act 3): the current «Оформлення»
+     * run goes back to the one before; answers the card's block. A first kind
+     * is a 409 in the server's words.
+     */
+    undoEmploymentChange: async (workerId: number): Promise<EmploymentBlock> => {
+        const res = await api.post<{ status: string; data: unknown }>(
+            `/api/v1/admin/workers/${workerId}/employment-kind/undo`,
+        );
+        return validate(EmploymentBlockSchema, res.data, 'admin/workers/employment-kind/undo');
+    },
 
     /** Phone and mail for one person — deliberately not part of the roster. */
     getWorkerContacts: async (workerId: number): Promise<WorkerContacts> => {
