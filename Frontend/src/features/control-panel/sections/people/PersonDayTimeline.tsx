@@ -16,6 +16,11 @@ interface PersonDayTimelineProps {
     attDate: string;
     /** correct_production — the list's rows open «Змінити виріб» («КЯ-14»). */
     canCorrect?: boolean;
+    /**
+     * «Р-27m»: the picker moves the panel's day instead of its own, so the
+     * card has one date. Without it the strip follows its own picker.
+     */
+    onDayChange?: ((day: string) => void) | undefined;
 }
 
 /**
@@ -32,10 +37,11 @@ export default function PersonDayTimeline({
     workerId,
     attDate,
     canCorrect = false,
+    onDayChange,
 }: PersonDayTimelineProps) {
     const [picked, setPicked] = useState<{ base: string; day: string } | null>(null);
     // A new panel day starts the strip on it again.
-    const day = picked?.base === attDate ? picked.day : attDate;
+    const day = !onDayChange && picked?.base === attDate ? picked.day : attDate;
     const range = daysWindow(day);
 
     const scans = useQuery({
@@ -54,7 +60,11 @@ export default function PersonDayTimeline({
                     <h3 className="overline text-ink-muted">День</h3>
                     <DayPicker
                         day={day}
-                        onChange={(next) => setPicked({ base: attDate, day: next })}
+                        onChange={(next) =>
+                            onDayChange
+                                ? onDayChange(next)
+                                : setPicked({ base: attDate, day: next })
+                        }
                         days={days.data}
                     />
                 </div>

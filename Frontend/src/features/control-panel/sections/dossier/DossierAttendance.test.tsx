@@ -328,7 +328,7 @@ function Harness({
         <DossierAttendance
             record={record}
             history={[]}
-            attDate="16.11.2026"
+            attDate="2026-11-16"
             canOverride
             onRefresh={vi.fn()}
             onReset={vi.fn()}
@@ -364,9 +364,9 @@ describe('DossierAttendance on a day nobody marked («ДФ-3»)', () => {
         expect(
             screen.queryByRole('button', { name: 'Поставити явку за 16.11.2026' }),
         ).not.toBeInTheDocument();
-        expect(screen.queryByText('Корекція явки (всі бригадири)')).not.toBeInTheDocument();
+        expect(screen.queryByText(/Корекція явки/)).not.toBeInTheDocument();
 
-        await user.click(screen.getByRole('button', { name: 'Записати явку' }));
+        await user.click(screen.getByRole('button', { name: 'Записати явку за 16.11.2026' }));
 
         expect(onSubmit).toHaveBeenCalledWith({
             is_present: true,
@@ -387,7 +387,7 @@ describe('DossierAttendance on a day nobody marked («ДФ-3»)', () => {
             <DossierAttendance
                 record={row([mark('Шпак Жанна Іванівна', {})], { has_conflict: false })}
                 history={[]}
-                attDate="16.11.2026"
+                attDate="2026-11-16"
                 canOverride
                 onRefresh={vi.fn()}
                 onReset={vi.fn()}
@@ -401,9 +401,11 @@ describe('DossierAttendance on a day nobody marked («ДФ-3»)', () => {
             />,
         );
 
-        expect(screen.getByText('Корекція явки (всі бригадири)')).toBeInTheDocument();
+        expect(screen.getByText('Корекція явки за 16.11.2026 (всі бригадири)')).toBeInTheDocument();
         expect(
-            screen.getByRole('button', { name: 'Перезаписати явку в усіх бригадирів' }),
+            screen.getByRole('button', {
+                name: 'Перезаписати явку за 16.11.2026 в усіх бригадирів',
+            }),
         ).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Поставити явку/ })).not.toBeInTheDocument();
         expect(screen.queryByText('Явка за 16.11.2026')).not.toBeInTheDocument();

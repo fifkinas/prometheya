@@ -55,6 +55,8 @@ The owner, given four toasts «Табель за 28.10.2026 вже експор�
 
 The modal (`PayDayModal` → `ExportedDayConfirm`) renders the 409 inline: «Табель за … зведено … (автоматично / ПІБ), файл …», «Що станеться:» with four lines (the money line only when the server sent it), a required «Причина» and one danger button «Перезаписати і сформувати корекцію №N». There is no `useConfirm` after it and no toast: the block is the confirmation. The self-mark and the foreman panel have no such block, so on an exported day they answer with a sentence only (`refuse_exported_day`). Tests: `tests/test_exported_day_frozen.py`, `PayDayModal.test.tsx`.
 
+**Where a correction after the export is made («Р-27m», P-156 D6):** from the person's card on that day — the panel's day set in the top bar, then «Явка» (the form and «Скинути явку за …», which read the same `day_exported` 409 and draw the same `ExportedDayConfirm`) or «Оплати» (the calendar's day, `PayDayModal`). No other route and no other rule: the server's gates are the ones above. The block hides the money pair from a viewer without `export_salary` — the server sends it to any holder of `correct_exported_day`, a right the rights matrix can hand out without the payroll one.
+
 What the re-export does differently (`execute_export_for_date`):
 
 - Revision 1 keeps the historic file names exactly, so an ordinary evening export is unchanged. Revision ≥ 2 adds `_Корекція_{n}` to both workbook names and stamps «КОРЕКЦІЯ №N» into the sheet title.

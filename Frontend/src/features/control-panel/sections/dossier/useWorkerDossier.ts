@@ -11,7 +11,12 @@ import {
 } from '@/features/staff/rightsExceptions';
 
 import { adminApi, type PhotoCrop, type StaffMember, type WorkerContacts } from '@/api/admin.api';
-import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
+import {
+    dayExportedFrom,
+    directorApi,
+    type DayExported,
+    type LiveAttendanceRow,
+} from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { postOptions, staffApi } from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
@@ -25,6 +30,7 @@ import {
     phoneError,
     uniqueCodeError,
 } from '@/lib/validators';
+import { formatFullDate, todayLocalISO } from '@/lib/date';
 import {
     draftFromRecord,
     type OverrideDraft,
@@ -87,8 +93,20 @@ export interface WorkerDossierParams {
      */
     viewerRank?: number | null;
     liveAttendance: LiveAttendanceRow[];
+    /**
+     * The day `liveAttendance` was read for («Р-27m»). It lags `attDate` while
+     * a newly chosen day is being read; the marks reseed when it catches up.
+     * Defaults to `attDate`.
+     */
+    attendanceDay?: string;
     /** The day the panel is showing — a reset and an override act on it. */
     attDate: string;
+    /**
+     * export_salary — whether a `day_exported` refusal may show the day's pay
+     * before and after. The server sends the pair to every holder of
+     * `correct_exported_day`, which does not imply this right («Р-27m»).
+     */
+    canSeePay?: boolean;
     loadData: () => void;
     /** What "the dossier is finished with this person" means to the caller. */
     onClose: () => void;
@@ -105,6 +123,17 @@ export interface WorkerDossierParams {
      * in the list.
      */
     closeOnSave?: boolean;
+}
+
+/** The write a `day_exported` refusal answered, to resend with the reason («Р-27m»). */
+type RefusedWrite = { act: 'override'; draft: OverrideDraft } | { act: 'reset' };
+
+/** The refusal's facts without the money pair, for a viewer without export_salary. */
+function withoutPay(facts: DayExported): DayExported {
+    const kept = { ...facts };
+    delete kept.pay_before;
+    delete kept.pay_after;
+    return kept;
 }
 
 /** What one «Зберегти» sent: the form as it stood, and the values it normalised. */
@@ -174,7 +203,9 @@ export function useWorkerDossier({
     viewerRole,
     viewerRank: serverViewerRank = null,
     liveAttendance,
+    attendanceDay,
     attDate,
+    canSeePay = false,
     loadData,
     onClose,
     closeOnSave = true,
@@ -423,6 +454,42 @@ export function useWorkerDossier({
     const [overrideData, setOverrideData] = useState<OverrideDraft | null>(() =>
         draftFromRecord(activeAttRecord),
     );
+    // «Х-9» on the card («Р-27m», D6): the last write refused because its day
+    // is already on Drive, with the facts `ExportedDayConfirm` renders, and
+    // the server's sentence after a confirmed correction — a state, not a toast.
+    const [exported, setExported] = useState<{
+        facts: DayExported;
+        refused: RefusedWrite;
+    } | null>(null);
+    const [corrected, setCorrected] = useState<string | null>(null);
+
+    // «Р-27m»: the snapshot belongs to a day. When the panel's day changes and
+    // its read lands, the marks and the form reseed from it; after a write,
+    // they reseed from the next read, so the new mark is what the list shows.
+    const marksDay = attendanceDay ?? attDate;
+    const [marksOf, setMarksOf] = useState({ day: marksDay, source: liveAttendance });
+    const [reseedAfterWrite, setReseedAfterWrite] = useState(false);
+    const newDay = marksDay !== marksOf.day;
+    if (newDay || (reseedAfterWrite && liveAttendance !== marksOf.source)) {
+        const next = liveAttendance.find((la) => la.worker_id === worker.id);
+        setMarksOf({ day: marksDay, source: liveAttendance });
+        setReseedAfterWrite(false);
+        setActiveAttRecord(next);
+        setOverrideData(draftFromRecord(next));
+        if (newDay) {
+            setExported(null);
+            setCorrected(null);
+        }
+    }
+    // The marks on screen are another day's while the chosen day is read.
+    const marksPending = marksOf.day !== attDate;
+    // A changed form makes a refusal's consequences stale: they were the
+    // server's answer about the previous values.
+    const editOverride = (draft: OverrideDraft) => {
+        setOverrideData(draft);
+        setExported(null);
+        setCorrected(null);
+    };
 
     // Closes over the latest liveAttendance prop, so a click reads whatever
     // the dashboard has pushed most recently. Reseeding the correction form
@@ -447,31 +514,54 @@ export function useWorkerDossier({
     };
 
     const resetMutation = useMutation({
-        mutationFn: () => directorApi.resetWorkerAttendance(worker.id, attDate),
-        onSuccess: (res) => {
-            toast.success(res.message || 'Явку скинуто');
+        mutationFn: (correction?: { reason: string }) =>
+            directorApi.resetWorkerAttendance(
+                worker.id,
+                attDate,
+                correction && { confirm_correction: true, reason: correction.reason },
+            ),
+        onSuccess: (res, correction) => {
+            setExported(null);
+            if (correction) setCorrected(res.message);
+            else toast.success(res.message || `Явку за ${formatFullDate(attDate)} скинуто`);
             // The snapshot must not keep showing marks the server just
             // deleted — the outcome of a reset is known: an empty day.
             setActiveAttRecord(undefined);
             setOverrideData(null);
+            setReseedAfterWrite(true);
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
             loadData();
         },
-        onError: (error: Error) => toast.error(error.message, 6000),
+        // «Х-9»: a shipped day answers with its consequences, drawn in
+        // «Явка»; anything else is the server's sentence (invariant 29).
+        onError: (error: Error) => {
+            const facts = dayExportedFrom(error);
+            if (facts) {
+                setExported({
+                    facts: canSeePay ? facts : withoutPay(facts),
+                    refused: { act: 'reset' },
+                });
+                return;
+            }
+            toast.error(error.message, 6000);
+        },
     });
 
     const handleResetAttendance = async () => {
+        const day = formatFullDate(attDate);
         const ok = await confirm({
-            title: 'Скинути явку?',
+            title: `Скинути явку за ${day}?`,
             message:
-                `${worker.full_name}: усі відмітки за ${attDate} буде видалено у всіх бригадирів. ` +
+                `${worker.full_name}: усі відмітки за ${day} буде видалено у всіх бригадирів. ` +
                 'Працівник стане невідміченим, доки бригадир не відмітить його заново — ' +
                 'авто-явка не повернеться сама.',
             confirmLabel: 'Скинути явку',
             danger: true,
         });
         if (!ok) return;
-        resetMutation.mutate();
+        setExported(null);
+        setCorrected(null);
+        resetMutation.mutate(undefined);
     };
 
     // The ladder comes from the server, and falls back to the map shipped in
@@ -829,21 +919,51 @@ export function useWorkerDossier({
     // tap, and a state update is not visible to a function called in the
     // same handler.
     const overrideMutation = useMutation({
-        mutationFn: (draft: OverrideDraft) =>
+        mutationFn: ({ draft, reason }: { draft: OverrideDraft; reason?: string }) =>
             directorApi.overrideDayAttendance(worker.id, attDate, {
                 is_present: draft.is_present,
                 hours: draft.is_present ? draft.hours || 0 : 0,
                 minutes: draft.is_present ? draft.minutes || 0 : 0,
                 absence_reason: draft.is_present ? null : draft.absence_reason || 'sick',
+                ...(reason !== undefined ? { confirm_correction: true, reason } : {}),
             }),
-        onSuccess: (res) => {
-            toast.success(res.message || 'Явку перезаписано в усіх бригадирів');
+        onSuccess: (res, { reason }) => {
+            setExported(null);
+            // A confirmed correction keeps the server's sentence on screen —
+            // «файл з'явиться за хвилину» is a state; a plain write names the day.
+            if (reason !== undefined) setCorrected(res.message);
+            else toast.success(`Явку за ${formatFullDate(attDate)} записано`);
+            setReseedAfterWrite(true);
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
             loadData();
-            onClose();
+            // The card is the page («Р-27m»): it stays on the person, and the
+            // marks list shows the new mark once the read lands.
+            if (closeOnSave) onClose();
         },
-        onError: (e: Error) => setModalError(e.message || 'Помилка перезапису'),
+        onError: (e: Error, { draft }) => {
+            const facts = dayExportedFrom(e);
+            if (facts) {
+                setExported({
+                    facts: canSeePay ? facts : withoutPay(facts),
+                    refused: { act: 'override', draft },
+                });
+                return;
+            }
+            setModalError(e.message || 'Помилка перезапису');
+        },
     });
+
+    // «Перезаписати і сформувати корекцію №N»: the refused write, resent with
+    // the confirmation and the reason.
+    const confirmCorrection = (reason: string) => {
+        if (!exported) return;
+        setModalError(null);
+        if (exported.refused.act === 'override') {
+            overrideMutation.mutate({ draft: exported.refused.draft, reason });
+        } else {
+            resetMutation.mutate({ reason });
+        }
+    };
 
     const nextSpec = editData.specialization || '';
     const postChanged = nextSpec !== normalizeRoleKey(worker.specialization);
@@ -959,7 +1079,8 @@ export function useWorkerDossier({
     const handleOverrideSubmit = () => {
         if (!overrideData) return;
         setModalError(null);
-        overrideMutation.mutate(overrideData);
+        setCorrected(null);
+        overrideMutation.mutate({ draft: overrideData });
     };
 
     // «Р-22», owner 25.09.2026: picking a foreman's variant by hand IS the
@@ -969,14 +1090,19 @@ export function useWorkerDossier({
     const handlePickVariant = (draft: OverrideDraft) => {
         setModalError(null);
         setOverrideData(draft);
-        overrideMutation.mutate(draft);
+        setExported(null);
+        setCorrected(null);
+        overrideMutation.mutate({ draft });
     };
 
     // The durable change log: who reset or overrode this worker's days.
     // Survives the marks' deletion — that is its whole point.
+    // «Р-27m»: today, the last 24 hours; a chosen day, every change whose
+    // `work_date` is that day.
+    const historyDay = attDate === todayLocalISO() ? null : attDate;
     const { data: attHistory = [] } = useQuery({
-        queryKey: directorKeys.attendanceHistory(worker.id),
-        queryFn: () => directorApi.getAttendanceHistory(worker.id),
+        queryKey: directorKeys.attendanceHistory(worker.id, historyDay),
+        queryFn: () => directorApi.getAttendanceHistory(worker.id, historyDay),
     });
 
     // Named for what the caller does with them rather than for the mutations
@@ -1058,9 +1184,19 @@ export function useWorkerDossier({
         sinceKnown,
 
         activeAttRecord,
+        /** «Р-27m»: the marks on screen are still the previous day's. */
+        marksPending,
         attHistory,
+        /** Whether `attHistory` is a chosen day's whole list, not the last 24 hours. */
+        historyByDay: historyDay !== null,
         overrideData,
-        setOverrideData,
+        setOverrideData: editOverride,
+        /** A `day_exported` refusal's facts, for `ExportedDayConfirm`; null when none. */
+        exportedFacts: exported?.facts ?? null,
+        confirmCorrection,
+        isCorrecting: overrideMutation.isPending || resetMutation.isPending,
+        /** The server's sentence after a confirmed correction. */
+        correctedLine: corrected,
         seedOverride,
         refreshMarks,
         handleResetAttendance,

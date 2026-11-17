@@ -310,7 +310,8 @@ export const staffKeys = {
      * plant-wide log by surname in the browser, which meant every dossier
      * held five hundred rows about everybody to draw thirty about one person.
      */
-    workerJournal: (workerId: number) => ['staff', 'worker-journal', workerId] as const,
+    workerJournal: (workerId: number, day: string | null = null) =>
+        ['staff', 'worker-journal', workerId, day ?? 'all'] as const,
 };
 
 export const directorKeys = {
@@ -419,8 +420,12 @@ export const directorKeys = {
         dateFrom: string;
         dateTo: string;
     }) => ['director', 'warehouse', 'transactions', filters] as const,
-    /** The dossier's «Історія змін явки» for one worker. */
-    attendanceHistory: (workerId: number) => ['director', 'attendance-history', workerId] as const,
+    /**
+     * The dossier's «Історія змін явки» for one worker: the last 24 hours,
+     * or a chosen day's changes («Р-27m»).
+     */
+    attendanceHistory: (workerId: number, day: string | null = null) =>
+        ['director', 'attendance-history', workerId, day ?? 'recent'] as const,
     /** Which files a day has already produced, and whether it is frozen. */
     dayExports: (workDate: string) => ['director', 'day-exports', workDate] as const,
     /** Which weekdays the reports go to Google Drive on, and today's skip. */

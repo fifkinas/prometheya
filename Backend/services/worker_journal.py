@@ -31,7 +31,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.timeutils import to_kyiv
+from core.timeutils import start_of_day_kyiv, to_kyiv
 from database.models import AttendanceHistory, WorkerJournalEntry
 
 # The vocabulary of ck_worker_journal_action, importable so a writer that
@@ -114,6 +114,7 @@ async def worker_journal(
     include_sensitive: bool,
     include_accesses: bool,
     limit: int = JOURNAL_READ_LIMIT,
+    day: dt.date | None = None,
 ) -> list[dict[str, Any]]:
     """One person's journal, merged with their attendance history, newest first.
 
@@ -136,8 +137,23 @@ async def worker_journal(
 
     `limit` is how many of the newest lines the reader wants: the dossier's
     screen, or the person card's last three («Р-27» pass 3).
+
+    `day` («Р-27m», the panel's chosen day) cuts both sources to the lines
+    written within that Kyiv day — midnight to midnight by `start_of_day_kyiv`
+    (invariant 2), so a line at 23:59 Kyiv belongs to its day whatever the
+    offset of the moment it was stored in.
     """
     entries_query = select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == worker_id)
+    marks_query = select(AttendanceHistory).where(AttendanceHistory.worker_id == worker_id)
+    if day is not None:
+        start = start_of_day_kyiv(day)
+        end = start_of_day_kyiv(day + dt.timedelta(days=1))
+        entries_query = entries_query.where(
+            WorkerJournalEntry.created_at >= start, WorkerJournalEntry.created_at < end
+        )
+        marks_query = marks_query.where(
+            AttendanceHistory.created_at >= start, AttendanceHistory.created_at < end
+        )
     if not include_sensitive:
         entries_query = entries_query.where(
             WorkerJournalEntry.action_type.notin_(SENSITIVE_ACTION_TYPES)
@@ -156,14 +172,7 @@ async def worker_journal(
         .all()
     )
     marks = (
-        (
-            await db.execute(
-                select(AttendanceHistory)
-                .where(AttendanceHistory.worker_id == worker_id)
-                .order_by(AttendanceHistory.created_at.desc())
-                .limit(limit)
-            )
-        )
+        (await db.execute(marks_query.order_by(AttendanceHistory.created_at.desc()).limit(limit)))
         .scalars()
         .all()
     )

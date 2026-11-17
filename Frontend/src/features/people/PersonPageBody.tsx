@@ -32,6 +32,7 @@ import PersonJournal from '@/features/control-panel/sections/people/PersonJourna
 import PersonOutput from '@/features/control-panel/sections/people/PersonOutput';
 import PersonDayTimeline from '@/features/control-panel/sections/people/PersonDayTimeline';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
+import { usePanelDay } from '@/features/panel/panelDay';
 import { doorLine } from '@/features/staff/doorLine';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { formatFullDate, hasStarted, todayLocalISO } from '@/lib/date';
@@ -84,6 +85,8 @@ interface PersonPageBodyProps {
      */
     stealthGuard?: { editable: boolean; refusal: string | null } | null;
     liveAttendance: LiveAttendanceRow[];
+    /** The day `liveAttendance` was read for, while a chosen day loads («Р-27m»). */
+    attendanceDay?: string | undefined;
     attDate: string;
     loadData: () => void;
     /** The person is finished with — archived, deleted, or simply closed. */
@@ -162,6 +165,7 @@ export default function PersonPageBody({
     viewerRank = null,
     stealthGuard = null,
     liveAttendance,
+    attendanceDay,
     attDate,
     loadData,
     onClosed,
@@ -169,6 +173,9 @@ export default function PersonPageBody({
     profile,
 }: PersonPageBodyProps) {
     const missing = (field: string) => highlightFields.includes(field);
+    // «Р-27m»: the panel's day — today, or the one chosen in the bar.
+    const panelDay = usePanelDay();
+    const isToday = attDate === panelDay.today;
     const d = useWorkerDossier({
         worker,
         canAssignRoles,
@@ -177,7 +184,9 @@ export default function PersonPageBody({
         viewerRole,
         viewerRank,
         liveAttendance,
+        ...(attendanceDay !== undefined && { attendanceDay }),
         attDate,
+        canSeePay,
         loadData,
         onClose: onClosed,
         // The card is the page here, not a dialog over one. Deselecting the
@@ -547,6 +556,13 @@ export default function PersonPageBody({
                         record={d.activeAttRecord}
                         history={d.attHistory}
                         attDate={attDate}
+                        isToday={isToday}
+                        marksPending={d.marksPending}
+                        historyByDay={d.historyByDay}
+                        exported={d.exportedFacts}
+                        onConfirmCorrection={d.confirmCorrection}
+                        isCorrecting={d.isCorrecting}
+                        corrected={d.correctedLine}
                         canOverride={canOverrideAttendance && !d.ownHoursLocked}
                         onRefresh={d.refreshMarks}
                         onReset={() => void d.handleResetAttendance()}
@@ -568,7 +584,7 @@ export default function PersonPageBody({
                         workerId={d.worker.id}
                         attDate={attDate}
                         printedToday={d.worker.today_total}
-                        isToday={attDate === todayLocalISO()}
+                        isToday={isToday}
                     />
                 </Card>
             </TabPanel>
@@ -579,6 +595,7 @@ export default function PersonPageBody({
                         <PersonDayTimeline
                             workerId={d.worker.id}
                             attDate={attDate}
+                            onDayChange={panelDay.setDay}
                             canCorrect={canCorrectProduction}
                         />
                     </Card>
@@ -590,6 +607,7 @@ export default function PersonPageBody({
                     <Card padding="md" className="min-w-0">
                         <WorkerPaymentsPanel
                             workerId={d.worker.id}
+                            day={attDate}
                             canPay={canSeePay}
                             canOverride={canOverrideAttendance && !d.ownHoursLocked}
                         />
@@ -636,7 +654,7 @@ export default function PersonPageBody({
 
             <TabPanel id="journal" active={activeTab}>
                 <Card padding="md" className="min-w-0">
-                    <PersonJournal workerId={d.worker.id} />
+                    <PersonJournal workerId={d.worker.id} day={isToday ? null : attDate} />
                 </Card>
             </TabPanel>
         </div>

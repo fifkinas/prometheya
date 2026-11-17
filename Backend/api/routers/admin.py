@@ -42,7 +42,7 @@ from core.security import (
     session_id_of,
 )
 from core.spec_registry import ensure_specs_fresh
-from core.timeutils import content_disposition
+from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import PayRate, Worker
 from services import (
@@ -75,6 +75,7 @@ from services.admin_authority import (
     holds_office_key,
     is_office_post,
 )
+from services.director_attendance import DAY_AHEAD_REFUSAL
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
 from services.ws_manager import manager
@@ -1926,6 +1927,7 @@ async def archived_worker_card(
 @router.get("/worker/{worker_id}/journal")
 async def get_worker_journal(
     worker_id: int,
+    day: date | None = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
@@ -1957,7 +1959,12 @@ async def get_worker_journal(
     remains readable. No 404 for an unknown id on purpose: an empty journal
     and a nonexistent worker look the same here, and the tab only ever opens
     from a card that exists.
+
+    `day` («Р-27m»): the lines written within that Kyiv day; a day still
+    ahead is refused in words, as the card's attendance history refuses it.
     """
+    if day is not None and day > today_kyiv():
+        raise HTTPException(status_code=422, detail=DAY_AHEAD_REFUSAL)
     held = permissions_for(current_user)
     # «И-5b»: the «Доступи» lines name the plant's shared credentials, which
     # are MANAGE_ACCESSES's to read, not VIEW_ALL_LOGS's.
@@ -1966,6 +1973,7 @@ async def get_worker_journal(
         worker_id,
         include_sensitive=Permission.EXPORT_SALARY in held,
         include_accesses=Permission.MANAGE_ACCESSES in held,
+        day=day,
     )
     return {"status": "success", "data": data}
 
