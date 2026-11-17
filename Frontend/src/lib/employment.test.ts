@@ -1,6 +1,48 @@
 import { describe, expect, it } from 'vitest';
 
-import { employmentAfterPost, isTraineePost, traineePostHint } from './employment';
+import {
+    employmentAfterPost,
+    employmentFilePart,
+    employmentHistoryLine,
+    isTraineePost,
+    orderedFilters,
+    periodButtonLabel,
+    sinceShiftHint,
+    traineePostHint,
+    undoneLine,
+} from './employment';
+
+/**
+ * «Ж-9»: the four lists' names, file tails and the period button, matching
+ * what the server writes (`services/employment_exports.py`).
+ */
+describe('employment filters', () => {
+    it('keeps the card order whatever the ticking order', () => {
+        expect(orderedFilters(['none', 'trainee', 'official'])).toEqual([
+            'official',
+            'trainee',
+            'none',
+        ]);
+    });
+
+    it('names the file tail as the server does', () => {
+        expect(employmentFilePart(['trainee', 'official'])).toBe('офіційні_стажери');
+        expect(employmentFilePart(['none'])).toBe('без_оформлення');
+        expect(employmentFilePart(['none', 'trainee', 'unofficial', 'official'])).toBe(
+            'за_оформленням',
+        );
+    });
+
+    it('names the period button after the file it gives', () => {
+        expect(periodButtonLabel([])).toBe('Явка і виробіток за період');
+        expect(periodButtonLabel(['trainee', 'official'])).toBe(
+            'Явка за період: офіційні + стажери',
+        );
+        expect(periodButtonLabel(['official', 'unofficial', 'trainee', 'none'])).toBe(
+            'Явка за період: за оформленням',
+        );
+    });
+});
 
 /**
  * The trainee-post suggestion (owner, 11.09.2026) is one rule shared by three
@@ -89,5 +131,61 @@ describe('traineePostHint', () => {
         expect(traineePostHint(true, 'trainee', false)).toBeNull();
         expect(traineePostHint(true, null, false)).toBeNull();
         expect(traineePostHint(false, 'official', false)).toBeNull();
+    });
+});
+
+/** «Ж-9» (P-154 B3): the card says what the base holds. */
+describe('employmentHistoryLine', () => {
+    it('names the kind, its day and the run before', () => {
+        expect(
+            employmentHistoryLine('official', '2026-10-07', {
+                kind: 'unofficial',
+                since: '2026-09-17',
+            }),
+        ).toBe('Офіційно з 07.10.2026 · до того Неофіційно з 17.09.2026');
+    });
+
+    it('has no «до того» for a first run, and no date for a run before the records', () => {
+        expect(employmentHistoryLine('official', '2026-10-07', null)).toBe('Офіційно з 07.10.2026');
+        expect(
+            employmentHistoryLine('official', '2026-10-07', { kind: 'trainee', since: null }),
+        ).toBe('Офіційно з 07.10.2026 · до того Стажер');
+    });
+
+    it('says «не вказано» for no kind, and nothing when there is nothing to say', () => {
+        expect(employmentHistoryLine(null, null, { kind: 'official', since: '2026-10-01' })).toBe(
+            'Не вказано · до того Офіційно з 01.10.2026',
+        );
+        expect(employmentHistoryLine(null, null, null)).toBeNull();
+    });
+});
+
+describe('sinceShiftHint', () => {
+    it('counts the days between the saved and the typed date, either way', () => {
+        expect(sinceShiftHint('2026-11-06', '2026-10-07')).toBe(
+            'Було з 06.11.2026 — стане з 07.10.2026: на 30 днів раніше',
+        );
+        expect(sinceShiftHint('2026-10-07', '2026-10-08')).toBe(
+            'Було з 07.10.2026 — стане з 08.10.2026: на 1 день пізніше',
+        );
+        expect(sinceShiftHint('2026-10-07', '2026-10-10')).toBe(
+            'Було з 07.10.2026 — стане з 10.10.2026: на 3 дні пізніше',
+        );
+    });
+
+    it('is silent while the two agree or one is missing', () => {
+        expect(sinceShiftHint('2026-10-07', '2026-10-07')).toBeNull();
+        expect(sinceShiftHint(null, '2026-10-07')).toBeNull();
+        expect(sinceShiftHint('2026-10-07', null)).toBeNull();
+    });
+});
+
+describe('undoneLine', () => {
+    it('names what holds again and since when', () => {
+        expect(undoneLine('unofficial', '2026-09-17')).toBe(
+            'Зміну скасовано: знову «Неофіційно» з 17.09.2026',
+        );
+        expect(undoneLine('trainee', null)).toBe('Зміну скасовано: знову «Стажер»');
+        expect(undoneLine(null, null)).toBe('Зміну скасовано: знову «Не вказано»');
     });
 });

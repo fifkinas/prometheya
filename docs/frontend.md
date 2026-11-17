@@ -1778,6 +1778,50 @@ button went and nothing replaced it; `removeForeverDialog.ts` went with them. Th
 `foremanApi.archiveWorker(id, reason)`, which sends `mode=archive` explicitly; the `canDelete` prop
 and its `delete_workers` reading left every host.
 
+## «Оформлення» on the export panel and «Діє з» on the card («Ж-9», 16.11.2026)
+
+- **Four toggles, twice.** `ExportPanel` draws «Офіційні», «Неофіційні»,
+  «Стажери», «Не вказано» in the day row (only while «Явка» is the chosen kind
+  — «Виробіток» has no such column) and in the period row, each group its own
+  `aria-label`. They are the kind switch's own look, `aria-pressed` buttons,
+  because several may be on at once; drawn only for an `export_salary` holder
+  (`canExportSalary`, passed down from `PanelItemBody` through `MainTab`).
+  None on is the plain file by the plain route; any on calls
+  `directorApi.downloadAttendanceByEmployment` /
+  `downloadDayBookByEmployment`. The period button names its file («Явка за
+  період: офіційні + стажери»), and once a toggle is on the hint says what the
+  file holds. A refusal is the server's sentence — a toast for the day, the
+  line under the button for the period.
+- **The words live in `lib/employment.ts`**: `EMPLOYMENT_FILTERS` (the card's
+  order), the plural `EMPLOYMENT_FILTER_LABELS`, `employmentFilePart`,
+  `periodButtonLabel`, `EMPLOYMENT_FILTER_HINT`. A repeatable query parameter is
+  an array in `params` — `api/client.ts`'s `queryString` repeats the key.
+- **«Діє з»** sits under «Оформлення» on the person card while a kind is filed:
+  the stored date, or today once the kind is changed; never later than today
+  (a hire entered ahead: their first day). Only a date somebody typed is sent
+  (`employment_kind_since`) — untouched, the server counts a change from today.
+  A date typed for an unchanged kind is a correction of the date alone,
+  earlier or later; the server refuses a date that reaches the previous run in
+  its own words. While the typed date differs from the saved one, the hint
+  under the field says how far it moves (`sinceShiftHint`: «Було з … — стане
+  з …: на N днів раніше/пізніше»).
+- **The quiet line and «Скасувати останню зміну»** (P-154 B3), only for an
+  `export_salary` holder: under the two fields one muted line says what the
+  base holds — «Офіційно з 07.10.2026 · до того Неофіційно з 17.09.2026»
+  (`employmentHistoryLine`, from `employment_previous` in the staff payload;
+  no «до того» for a first run, no date for a run before the records). Beside
+  it, only for who may also save the card (`canEditContacts`, else hidden, not
+  disabled), a ghost text button cancels the last change by `POST
+  …/employment-kind/undo` with no confirmation — the cancel is itself
+  reversible by a change back, and the journal keeps both. The answer is the
+  card's block (`EmploymentBlockSchema`): the fields and the line are redrawn
+  from it, never from what the client guessed, and the toast names what holds
+  again (`undoneLine`: «Зміну скасовано: знову «Неофіційно» з 17.09.2026»). A
+  refusal (409 for a first run) is the server's sentence in a toast and
+  nothing moves (invariant 29). The profile save answers the same block under
+  `employment` for an office reader, so the line follows a save too; a block
+  that does not parse is dropped and the next load redraws it.
+
 ## A month is for reading; the debt is not a month
 
 «Оплати» is drawn twice from one component — `WorkerPaymentsPanel`, as a tab of

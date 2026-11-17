@@ -51,6 +51,7 @@ from services import (
     admin_rights,
     admin_service,
     device_admin,
+    employment_history,
     hik_sync,
     home_login,
     kiosk_service,
@@ -133,6 +134,10 @@ class SpecUpdate(BaseModel):
     # posts-only form must not clear either of them by omission.
     employment_kind: EmploymentKind | None = None
     employed_since: date | None = None
+    # «Ж-9b»: «Діє з» — the day the kind counts from. Sent beside a changed
+    # kind (omitted = today), or alone to correct the current kind's date;
+    # the rules are `admin_people._employment_change`.
+    employment_kind_since: date | None = None
     # «К-N6», the owner's question 11 (11.09.2026): the answer to
     # «Змінити посаду?». False — the default, and what every older client
     # sends by omission — applies the new post's base and wipes the personal
@@ -1195,7 +1200,36 @@ async def update_worker_specialization(
     # — the new post's base with the exceptions wiped (the default), or the
     # new base with them kept (`kept_overrides` counts those). None when the
     # post did not change or the move landed on the bundle already worn.
-    return {"status": "success", "data": {"rights_reset": rights_reset}}
+    answer: dict = {"rights_reset": rights_reset}
+    # «Ж-9» (P-154 B3): the office's block as the base now holds it — the card
+    # redraws «до того …» and «Скасувати останню зміну» from it. Only for a
+    # holder of EXPORT_SALARY, the right every screen reads the column behind.
+    if Permission.EXPORT_SALARY in permissions_for(current_user):
+        saved = await db.get(Worker, worker_id, populate_existing=True)
+        if saved is not None:
+            answer["employment"] = await employment_history.card_block(db, saved)
+    return {"status": "success", "data": answer}
+
+
+@router.post(
+    "/workers/{worker_id}/employment-kind/undo",
+    dependencies=[Depends(RateLimit("employment_undo", limit=30, window=600))],
+)
+async def undo_worker_employment_change(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    # The card's save gate (REGISTER_WORKERS); the service then asks for
+    # EXPORT_SALARY exactly as the save does for these two fields. A POST, so
+    # the view-as mode refuses it before it gets here (`VIEW_AS_WRITE_REFUSAL`).
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """«Скасувати останню зміну» (P-154 B2, act 3): the current run takes the previous kind.
+
+    Answers the card's «Оформлення» block as the save returns it; 409 with the
+    plan's sentence when this is the first kind in the history.
+    """
+    data = await admin_service.undo_employment_change(db, worker_id, current_user)
+    return {"status": "success", "data": data}
 
 
 class PersonalPayRate(BaseModel):

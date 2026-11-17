@@ -3103,7 +3103,91 @@ Nothing to repair: both columns arrive with defaults that pass all three. `assig
 - **`workers.home_password_hash`, `home_password_set_at`, `home_password_chat_id`** — the bcrypt of the home password, when, and the chat bound at that moment; all three or none (`ck_workers_home_password_whole`). **`workers.tg_bound_at`** (nullable timestamptz) — when `tg_chat_id` last became a chat, stamped by both bind sites (`auth_bot._bind_chat` when the chat changes, `undo_promotion_password`); the door needs `home_password_set_at >= tg_bound_at`, because a private chat's id is the person's own and comes back unchanged after a clear. NULL (bound before the column) passes; a value is never repaired, a wrong one only shuts a door. **`home_sessions`** — one row per phone signed in from home; the cookie names its `jti` (`uq_home_sessions_jti`), `expires_at > created_at` and «a revoked row names why» are CHECKs, `fk_home_sessions_worker_id` cascades, `ix_home_sessions_worker_id(worker_id, created_at)`. **`auth_settings`** — one row (`ck_auth_settings_singleton`), `home_login_enabled` default false, written `ON CONFLICT DO NOTHING`. Every name has its sentence in `CONSTRAINT_MESSAGES`.
 - **Up repairs before it constrains:** the columns are adopted where somebody added them; a hash that is not bcrypt-shaped clears the whole triple (a hand-made value is most likely the password itself), types are normalised (a naive time read as Kyiv's), any incomplete triple is cleared, then the CHECK — each counted by id and payroll number, never by value. A hand-made `home_sessions` is dropped with its rows (no cookie can name them); a hand-made `auth_settings` keeps row 1's value and loses the rest.
 - **Down** drops both tables and the four columns: every home password and session goes, the door is shut; nothing on the floor reads them.
-- **The harness.** Stage [74/75]: down to `e3c9a5d1f742`, the four columns added by hand in the wrong types (a naive `tg_bound_at` among them) with a plain password, a whole bcrypt-shaped triple and one without its chat, a `home_sessions` with a row no server issued, an `auth_settings` turned on by hand with a second row; up (both repairs counted and the password never printed, the whole triple kept with its time read as Kyiv's, `tg_bound_at` timestamptz with its time read as Kyiv's, the session gone, the switch still on, the extra row gone, three constraints bite), the planted values cleared.
+- **The harness.** Stage [74/76]: down to `e3c9a5d1f742`, the four columns added by hand in the wrong types (a naive `tg_bound_at` among them) with a plain password, a whole bcrypt-shaped triple and one without its chat, a `home_sessions` with a row no server issued, an `auth_settings` turned on by hand with a second row; up (both repairs counted and the password never printed, the whole triple kept with its time read as Kyiv's, `tg_bound_at` timestamptz with its time read as Kyiv's, the session gone, the switch still on, the extra row gone, three constraints bite), the planted values cleared.
+
+## «Оформлення» by date (`worker_employment_kinds`, `f1c7a3e9b258`)
+
+«Ж-9», 16.11.2026, P-138 D2/D3. One migration after `a4d8f2c6e913` («СК-45»). The card's
+`employment_kind` says what a person is filed as today; a list by kind for a
+past day needs what they were filed as THEN, so the kind gets a dated table in
+the shape of `worker_pay_rates`: `worker_id` (CASCADE), `kind` (NULL =
+«не вказано», else the three of `ck_worker_employment_kinds_kind`),
+`valid_from`, `set_at`, `set_by_id` (SET NULL) and `set_by_name`;
+`uq_worker_employment_kinds_from` keeps one row per person and date. The four
+constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
+
+- **The rule** (`services/employment_history.resolve`): the greatest
+  `valid_from` not after the day; a day before every row takes the earliest
+  row; no row is «не вказано». `1970-01-01` (`SINCE_BEFORE_RECORDS`) stands for
+  «before any record» and is never shown.
+- **The table is the office's current statement** (P-154 B1, wave 2 of
+  17.11.2026), not an append-only log: who filed what and when lives in
+  `worker_journal` / `admin_action_logs`. It has exactly two moves, both in
+  `employment_history`: `record` (an `ON CONFLICT` upsert on the natural key,
+  invariant 8; the caller commits) and `refile` (re-file the rows of a span to
+  another kind, one `UPDATE … synchronize_session=False`). Nothing deletes a
+  row and nothing edits a `valid_from`. The readers are `kinds_on`, `history`,
+  `previous_runs` (one query for a list) and `card_block` (the card's three
+  keys); `run_start` / `previous_run` name the runs. Nothing else names the
+  table (`tests/test_employment_history.py`). `admin_people` writes at
+  registration (dated by `starts_on` or today) and at the card's acts, in the
+  same transaction as the column, after `FOR UPDATE` on the worker's row
+  (`tests/test_concurrency.py`).
+- **Terms.** The current run: the trailing rows that carry the card's kind. S:
+  the card's «Діє з» (else the run's first row; never `1970-01-01`). The
+  previous run: the block before it — kind prevK, first row P. L: today, or a
+  waiting hire's first day.
+- **The three acts on the card** (B2), all behind `EXPORT_SALARY` like the
+  column on every screen (without it either key is a 403 that names neither
+  the kind nor a date, raised before the history is read; a foreman holds
+  `REGISTER_WORKERS`):
+  1. *A change to K from D*, S ≤ D ≤ L: upsert (D, K), then `refile(K,
+     first=D)` so no later row of the old run hands the old kind back. D > L —
+     ««Діє з» не може бути пізніше за сьогодні»; D < S — «Нинішнє оформлення
+     діє з S — зміна не може бути раніше…» (a hire who has not started:
+     «Перший робочий день — …»). D = S with K = prevK is act 3.
+  2. *«Діє з» moved to D′* for an unchanged kind, P < D′ ≤ L (else «Раніше,
+     P, оформлення вже змінювали — дата має бути пізнішою»): moved later, the
+     run's days before D′ go back to prevK (`refile(prevK, first=run_first,
+     until=D′)`); then upsert (D′, K) and `refile(K, first=D′)` — the last
+     step keeps a repeat of the previous run after D′ (the leftover of an
+     earlier correction) from leaking prevK back into the run. Journaled
+     «оформлення 'K': діє з … (було з …)».
+  3. *Cancel the last change*: `POST
+     /api/v1/admin/workers/{id}/employment-kind/undo` (the save's two
+     doors: `REGISTER_WORKERS` at the route, then `EXPORT_SALARY` with the
+     save's refusal before the row is read — an accountant may not undo what
+     she may not set; rate-limited; refused under view-as by
+     `core/security.py`) re-files the whole current run to
+     prevK; the card says prevK from P (no date when P is before the
+     records). No previous run — 409 «Скасовувати нічого: це перше оформлення
+     в історії…». Journaled «оформлення: скасовано зміну на 'K' з S — знову
+     'prevK'[ з P]» in both journals. The answer is the card's block, the
+     same three keys the save returns (the save adds them under `employment`
+     for an office reader).
+  A change, a correction and a cancel each leave the rows the journal replay
+  would build (the property test: 200 seeded sequences of the three acts,
+  rebuilt through the migration's `_apply_line` and compared row by row).
+- **Repair, then constrain.** Up reads `worker_journal` per person in order:
+  each line is applied by the acts' own rules (`_apply_line`): «оформлення: 'X'
+  на 'Y' [з dd.mm.yyyy]» is act 1 (a same-day pair keeps the later), a
+  correction «діє з … (було з …)» is act 2, «скасовано зміну … — знову …» is
+  act 3; the first change's «from» opens the history (dated by
+  the registration line when it names the same kind, else 1970; a correction
+  with no rows yet seeds from «було з»), an unknown label is skipped and counted, a line whose
+  person is gone is counted; a card whose newest row disagrees with it gets a
+  closing row, counted. Only then the CHECK. «[МІГРАЦІЯ] Оформлення за датами:
+  рядків заповнено N (людей M); … пропущено U; закривальних рядків … C; …
+  без працівника пропущено G». Down drops the table and counts the rows.
+- **The harness.** Stage [75/76] of `scripts/check_migration_repairs.py`:
+  down to `e3c9a5d1f742`, plant D2's seven shapes (a chain of changes, a same-day
+  pair, a card that contradicts its journal, an undated kind, the unknown
+  label «Офіціально», a line with no worker, and the card's own dated lines —
+  «з dd.mm.yyyy», «діє з», a change inside the corrected run — and since
+  wave 2 a date moved later, a cancelled change and a change cancelled the
+  same day; people 9281–9289), up (the counts, the expected
+  rows, the CHECK and the unique key bite), down (counted, the journal kept),
+  up again (the same), the planted rows removed.
 
 ## Indexes and performance
 

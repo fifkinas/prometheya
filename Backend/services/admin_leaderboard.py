@@ -19,7 +19,7 @@ from database.models import (
     PrintLog,
     Worker,
 )
-from services import hik_card, self_attendance, trainee_stage
+from services import employment_history, hik_card, self_attendance, trainee_stage
 from services.director_analytics import worker_output_totals
 from services.employment_dates import on_the_books
 from services.photo_service import photo_versions
@@ -127,6 +127,10 @@ async def get_leaderboard_data(
         # The person card's «Прохід» line («ХК-3»): one query over `hik_persons`
         # for the whole roster. None -- no line -- for anybody without a row.
         doors = await hik_card.doors(db, [w.id for w in workers])
+        # «Ж-9» (P-154 B3): the run before the current «Оформлення», for the
+        # card's «до того …» line and its «Скасувати останню зміну». One query
+        # over the dated rows, and only for the office.
+        previous = await employment_history.previous_runs(db, workers) if office else {}
 
         leaderboard = [
             {
@@ -240,6 +244,9 @@ async def get_leaderboard_data(
                         ),
                         "internship_ended_on": (
                             w.internship_ended_on.isoformat() if w.internship_ended_on else None
+                        ),
+                        "employment_previous": employment_history.previous_payload(
+                            previous.get(w.id)
                         ),
                     }
                     if office

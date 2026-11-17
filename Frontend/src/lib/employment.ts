@@ -1,4 +1,6 @@
 import type { BadgeTone, SelectOption } from '@/components/ui';
+import { formatFullDate } from '@/lib/date';
+import { plural } from '@/lib/plural';
 
 /**
  * How the office carries somebody on paper.
@@ -148,4 +150,123 @@ export function traineePostHint(
             : null;
     }
     return `Посада стажерська, а оформлення — «${EMPLOYMENT_LABELS[current]}». Це дозволено.`;
+}
+
+/**
+ * «Ж-9»: the four lists a «Явка» can be cut by — the three kinds and the
+ * people with none («не вказано», which also takes a deleted person's row), so
+ * the four always add up to the plain file. The server's `employment` values.
+ */
+export type EmploymentFilter = EmploymentKind | 'none';
+
+/** The card's order: the toggles are drawn, and the files named, in it. */
+export const EMPLOYMENT_FILTERS: readonly EmploymentFilter[] = [
+    'official',
+    'unofficial',
+    'trainee',
+    'none',
+];
+
+/** A toggle names a list of people, so the label is plural. */
+export const EMPLOYMENT_FILTER_LABELS: Record<EmploymentFilter, string> = {
+    official: 'Офіційні',
+    unofficial: 'Неофіційні',
+    trainee: 'Стажери',
+    none: 'Не вказано',
+};
+
+const EMPLOYMENT_FILE_WORDS: Record<EmploymentFilter, string> = {
+    official: 'офіційні',
+    unofficial: 'неофіційні',
+    trainee: 'стажери',
+    none: 'без_оформлення',
+};
+
+/** The ticked lists in the card's order, whatever order they were ticked in. */
+export function orderedFilters(chosen: readonly EmploymentFilter[]): EmploymentFilter[] {
+    return EMPLOYMENT_FILTERS.filter((kind) => chosen.includes(kind));
+}
+
+/**
+ * The file name's tail the server writes — «офіційні_стажери»; all four is
+ * «за_оформленням». The browser falls back on it only when the header is lost.
+ */
+export function employmentFilePart(chosen: readonly EmploymentFilter[]): string {
+    const kinds = orderedFilters(chosen);
+    if (kinds.length === EMPLOYMENT_FILTERS.length) return 'за_оформленням';
+    return kinds.map((kind) => EMPLOYMENT_FILE_WORDS[kind]).join('_');
+}
+
+/**
+ * The period button names the file it gives — the ticked lists joined by a
+ * plus; with nothing ticked it is the plain «Явка і виробіток за період».
+ */
+export function periodButtonLabel(chosen: readonly EmploymentFilter[]): string {
+    const kinds = orderedFilters(chosen);
+    if (kinds.length === 0) return 'Явка і виробіток за період';
+    if (kinds.length === EMPLOYMENT_FILTERS.length) return 'Явка за період: за оформленням';
+    return `Явка за період: ${kinds
+        .map((kind) => EMPLOYMENT_FILTER_LABELS[kind].toLowerCase())
+        .join(' + ')}`;
+}
+
+/** Said under the toggles once one is ticked — what the file holds and why. */
+export const EMPLOYMENT_FILTER_HINT =
+    'У файлі лише ті, хто того дня мав одне з обраних оформлень; хто змінив його пізніше — позначено у «Примітці».';
+
+/** The run before the current «Оформлення» (P-154 B3); `since` null before the records. */
+export interface EmploymentPrevious {
+    kind: EmploymentKind | null;
+    since: string | null;
+}
+
+function kindWord(kind: EmploymentKind | null, first: boolean): string {
+    if (kind) return EMPLOYMENT_LABELS[kind];
+    return first ? 'Не вказано' : 'не вказано';
+}
+
+/**
+ * The quiet line under «Оформлення» and «Діє з»: what the base holds, as saved.
+ *
+ * «Офіційно з 07.10.2026 · до того Неофіційно з 17.09.2026»; a first run has no
+ * «до того», and a previous run with no date reads «до того Неофіційно». Null
+ * when there is nothing to say — no kind and nothing before it.
+ */
+export function employmentHistoryLine(
+    kind: EmploymentKind | null,
+    since: string | null,
+    previous: EmploymentPrevious | null,
+): string | null {
+    if (!kind && !previous) return null;
+    const now = kindWord(kind, true) + (kind && since ? ` з ${formatFullDate(since)}` : '');
+    if (!previous) return now;
+    const before =
+        kindWord(previous.kind, false) +
+        (previous.since ? ` з ${formatFullDate(previous.since)}` : '');
+    return `${now} · до того ${before}`;
+}
+
+/**
+ * The hint under «Діє з» while a typed date differs from the saved one:
+ * «Було з 06.11.2026 — стане з 07.10.2026: на 30 днів раніше». A state under the
+ * field, not a dialog — the act is reversible (P-154 B3). Null when the two
+ * agree or either is missing.
+ */
+export function sinceShiftHint(saved: string | null, typed: string | null): string | null {
+    if (!saved || !typed || saved === typed) return null;
+    const days = Math.round((Date.parse(typed) - Date.parse(saved)) / 86_400_000);
+    if (!Number.isFinite(days) || days === 0) return null;
+    const count = Math.abs(days);
+    return (
+        `Було з ${formatFullDate(saved)} — стане з ${formatFullDate(typed)}: ` +
+        `на ${count} ${plural(count, 'день', 'дні', 'днів')} ${days < 0 ? 'раніше' : 'пізніше'}`
+    );
+}
+
+/** The toast after «Скасувати останню зміну»: what the card holds again, and since when. */
+export function undoneLine(kind: EmploymentKind | null, since: string | null): string {
+    return (
+        `Зміну скасовано: знову «${kindWord(kind, true)}»` +
+        (kind && since ? ` з ${formatFullDate(since)}` : '')
+    );
 }

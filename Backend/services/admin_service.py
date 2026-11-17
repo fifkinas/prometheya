@@ -35,6 +35,7 @@ from services.admin_people import (
     get_worker_contacts,
     normalized_full_name,
     normalized_worker_code,
+    undo_employment_change,
     update_worker_profile,
 )
 from services.admin_posts import (
@@ -93,6 +94,7 @@ __all__ = [
     "reorder_specializations",
     "reset_worker_password",
     "restore_worker",
+    "undo_employment_change",
     "update_specialization_flags",
     "update_worker_profile",
     "update_worker_role",

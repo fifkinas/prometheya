@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,6 +42,8 @@ vi.mock('@/api/admin.api', () => ({
         getWorkerStationPin: vi.fn(),
         getWorkerBadge: vi.fn(),
         setWorkerStationPin: vi.fn(),
+        // «Скасувати останню зміну» («Ж-9», P-154 B3).
+        undoEmploymentChange: vi.fn(),
     },
 }));
 // The module's own exports are kept: `postOptions` — the shared rule that
@@ -2458,5 +2460,222 @@ describe('the person page save waits for a change', () => {
         );
         expect(saveButton()).toBeEnabled();
         expect(screen.getByLabelText('ID-код')).toHaveValue('042');
+    });
+});
+
+/**
+ * «Діє з» («Ж-9b», P-138 D6): the day the paper counts «Оформлення» from. A
+ * list by kind for a past day reads it, so a correction of the date alone is
+ * a save of its own; an untouched field sends nothing and a changed kind then
+ * counts from today on the server.
+ */
+describe('PersonPageBody «Діє з»', () => {
+    const filed = {
+        ...worker,
+        employment_kind: 'unofficial',
+        employment_kind_since: '2026-09-01',
+    } as StaffMember;
+
+    it('shows the date the kind counts from and sends a corrected one alone', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        const since = await screen.findByLabelText('Діє з');
+        expect(since).toHaveValue('2026-09-01');
+        fireEvent.change(since, { target: { value: '2026-08-20' } });
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).toMatchObject({ employment_kind_since: '2026-08-20' });
+        expect(payload).not.toHaveProperty('employment_kind');
+    });
+
+    it('sends no date for a save that did not touch it', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        await changeCode('042');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).not.toHaveProperty('employment_kind_since');
+    });
+
+    it('sends a changed kind together with the date typed for it', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'official');
+        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-10-05' } });
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).toMatchObject({
+            employment_kind: 'official',
+            employment_kind_since: '2026-10-05',
+        });
+    });
+
+    it('says the refusal in the server words and keeps what was typed', async () => {
+        // Invariant 29: a write the server refused is never reported as done.
+        const refusal = 'Раніше, 01.09.2026, оформлення вже змінювали — дата має бути пізнішою';
+        vi.mocked(adminApi.updateWorkerProfile).mockRejectedValue(
+            new ApiError(422, { detail: refusal }),
+        );
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'official');
+        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-08-20' } });
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(await screen.findByText(refusal)).toBeInTheDocument();
+        expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
+        expect(screen.getByLabelText('Діє з')).toHaveValue('2026-08-20');
+        expect(screen.getByRole('button', { name: 'Зберегти' })).toBeEnabled();
+    });
+
+    it('is not drawn where «Оформлення» never arrived', async () => {
+        // A foreman's copy of the roster: neither field, so neither can be sent
+        // (the server refuses both to anyone without EXPORT_SALARY as well).
+        renderDossier({ canEditContacts: true });
+
+        await screen.findByLabelText('ID-код');
+        expect(screen.queryByLabelText('Діє з')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Оформлення')).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Ж-9» (P-154 B3): the card says what the base holds — one quiet line, the
+ * date-shift hint, and «Скасувати останню зміну» with no confirmation; the
+ * fields are redrawn from the server's answer and a refusal is said in the
+ * server's words (invariant 29).
+ */
+describe('PersonPageBody «Оформлення» history', () => {
+    const changed = {
+        ...worker,
+        employment_kind: 'official',
+        employment_kind_since: '2026-10-07',
+        employment_previous: { kind: 'unofficial', since: '2026-09-17' },
+    } as StaffMember;
+
+    it('draws the line and the button for a person with a run before', async () => {
+        renderDossier({ worker: changed, canEditContacts: true });
+
+        expect(
+            await screen.findByText('Офіційно з 07.10.2026 · до того Неофіційно з 17.09.2026'),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Скасувати останню зміну' })).toBeEnabled();
+    });
+
+    it('offers no cancel for a first run', async () => {
+        renderDossier({
+            worker: { ...changed, employment_previous: null },
+            canEditContacts: true,
+        });
+
+        expect(await screen.findByText('Офіційно з 07.10.2026')).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Скасувати останню зміну' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('shows how far a typed date moves «Діє з» before it is saved', async () => {
+        renderDossier({ worker: changed, canEditContacts: true });
+
+        fireEvent.change(await screen.findByLabelText('Діє з'), {
+            target: { value: '2026-11-06' },
+        });
+
+        expect(
+            screen.getByText('Було з 07.10.2026 — стане з 06.11.2026: на 30 днів пізніше'),
+        ).toBeInTheDocument();
+    });
+
+    it('cancels without asking and redraws the fields from the answer', async () => {
+        vi.mocked(adminApi.undoEmploymentChange).mockResolvedValue({
+            employment_kind: 'unofficial',
+            employment_kind_since: '2026-09-17',
+            employment_previous: null,
+        });
+        renderDossier({ worker: changed, canEditContacts: true });
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Скасувати останню зміну' }),
+        );
+
+        expect(
+            await screen.findByText('Зміну скасовано: знову «Неофіційно» з 17.09.2026'),
+        ).toBeInTheDocument();
+        expect(adminApi.undoEmploymentChange).toHaveBeenCalledWith(7);
+        expect(screen.getByLabelText('Оформлення')).toHaveValue('unofficial');
+        expect(screen.getByLabelText('Діє з')).toHaveValue('2026-09-17');
+        expect(screen.getByText('Неофіційно з 17.09.2026')).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Скасувати останню зміну' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('says a refused cancel in the server words and changes nothing', async () => {
+        const refusal =
+            'Скасовувати нічого: це перше оформлення в історії. Щоб прибрати його, оберіть «не вказано».';
+        vi.mocked(adminApi.undoEmploymentChange).mockRejectedValue(
+            new ApiError(409, { detail: refusal }),
+        );
+        renderDossier({ worker: changed, canEditContacts: true });
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Скасувати останню зміну' }),
+        );
+
+        expect(await screen.findByText(refusal)).toBeInTheDocument();
+        expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
+        expect(screen.getByLabelText('Діє з')).toHaveValue('2026-10-07');
+    });
+
+    it('redraws the line from the block the save answers', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
+            status: 'success',
+            data: {
+                rights_reset: null,
+                employment: {
+                    employment_kind: 'trainee',
+                    employment_kind_since: '2026-11-01',
+                    employment_previous: { kind: 'official', since: '2026-10-07' },
+                },
+            },
+        });
+        renderDossier({ worker: changed, canEditContacts: true });
+
+        await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'trainee');
+        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-11-01' } });
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(
+            await screen.findByText('Стажер з 01.11.2026 · до того Офіційно з 07.10.2026'),
+        ).toBeInTheDocument();
+    });
+
+    it('hides the cancel from a reader who cannot save the field, and keeps the line', async () => {
+        renderDossier({ worker: changed, canEditContacts: false });
+
+        expect(
+            await screen.findByText('Офіційно з 07.10.2026 · до того Неофіційно з 17.09.2026'),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Скасувати останню зміну' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('draws none of it where «Оформлення» never arrived', async () => {
+        renderDossier({ canEditContacts: true });
+
+        await screen.findByLabelText('ID-код');
+        expect(
+            screen.queryByRole('button', { name: 'Скасувати останню зміну' }),
+        ).not.toBeInTheDocument();
     });
 });
