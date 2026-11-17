@@ -4,13 +4,14 @@ Everything here is a pure function of a printer card and some text, so none of
 it needs a database.
 
 The file used to say the opposite: that these labels are drawn rather than
-spelled, and that whether a Godex renders a `GW` bitmap could not be
-established without the machine. It has been established. On 21.08.2026 the
-plant ran the first real batch of box labels and every one came out blank while
-the two `AD`-driven machines printed correctly the same afternoon. So the
-assertions below hold the shape that has worked for years — `^P1`, one `^L…E`
-per label, the trailing near-empty label both old generators end with — and the
-bitmap is asserted only where it still lives, in the diagnostic test print.
+spelled, and that whether a Godex renders a bitmap could not be established
+without the machine. On 21.08.2026 the plant ran the first real batch of box
+labels and every one came out blank while the two `AD`-driven machines printed
+correctly the same afternoon. So the assertions below hold the shape that has
+worked for years — `^P1`, one `^L…E` per label, the trailing near-empty label
+both old generators end with — and the bitmap is asserted only where it still
+lives, in the diagnostic test print. That bitmap was sent as EPL2's `GW`; since
+«Ж-1g» it is the GoDEX EZPL manual's `Q`.
 """
 
 import re
@@ -313,16 +314,42 @@ def test_the_diagnostic_bitmap_goes_out_in_the_proven_envelope():
     # one label, `^P1`, and the flush both working generators end with.
     assert b"^P1\r\n" in job
     assert job.endswith(FLUSH)
-    assert job.count(b"GW0,0,") == 1
+    assert len(re.findall(Q_HEADER, job)) == 1
+    assert b"\r\nGW" not in job
+
+
+# The `Q` command line as `_graphic_command` spells it: after the previous
+# command's CRLF, four numbers, and a CR alone before the raw rows.
+Q_HEADER = rb"\r\nQ(\d+),(\d+),(\d+),(\d+)\r"
+
+
+def test_the_picture_is_the_manuals_q_with_a_cr_alone_before_the_rows():
+    """«Ж-1g»: `Q{x},{y},{bytes_per_row},{height}` + CR, the rows, then CRLF.
+
+    The GoDEX EZPL manual's form (its example is `Q40,10,2,8` and sixteen
+    bytes). No LF before the rows: one there could be read as the first data
+    byte, so the first byte of the payload must not be `0x0A` either.
+    """
+    image = render_label("PRO-6S3P", FIVE, SPEC)
+    job = ezpl_graphic(image, SPEC)
+
+    header = re.search(Q_HEADER, job)
+    assert header is not None
+    x, y, bytes_per_row, rows = (int(group) for group in header.groups())
+    assert (x, y) == (0, 0)
+    assert job[header.start() + 2 : header.end()] == f"Q0,0,{bytes_per_row},{rows}\r".encode()
+    end = header.end() + bytes_per_row * rows
+    assert job[end : end + 2] == b"\r\n", "the payload is exactly rows x bytes, then CRLF"
+    assert job[header.end()] != 0x0A
 
 
 def test_the_graphic_command_carries_one_byte_per_eight_dots():
     image = render_label("PRO-6S3P", FIVE, SPEC)
     job = ezpl_graphic(image, SPEC)
 
-    header = re.search(rb"GW0,0,(\d+),(\d+),", job)
+    header = re.search(Q_HEADER, job)
     assert header is not None, "the bitmap has to announce its own shape"
-    bytes_per_row, rows = int(header.group(1)), int(header.group(2))
+    bytes_per_row, rows = int(header.group(3)), int(header.group(4))
 
     assert bytes_per_row == 58, "58 mm at 8 dots/mm packs to exactly 58 bytes a row"
     assert rows == image.height
@@ -340,9 +367,9 @@ def test_the_printer_card_decides_which_bit_is_black():
     flipped = ezpl_graphic(image, SPEC_INVERTED)
 
     assert len(normal) == len(flipped)
-    header = re.search(rb"GW0,0,(\d+),(\d+),", normal)
+    header = re.search(Q_HEADER, normal)
     assert header is not None
-    span = slice(header.end(), header.end() + int(header.group(1)) * int(header.group(2)))
+    span = slice(header.end(), header.end() + int(header.group(3)) * int(header.group(4)))
     assert normal[span] == bytes(byte ^ 0xFF for byte in flipped[span])
 
 

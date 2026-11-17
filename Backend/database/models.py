@@ -2458,8 +2458,9 @@ class BatteryConfig(Base):
     # every sticker. `label_title_break` is how many words print on the first
     # line (1..7, `ck_battery_configs_label_title_break`); `label_title_font`
     # a narrower internal face the article prints in, B or C
-    # (`ck_battery_configs_label_title_font`), chosen only once that face is
-    # measured (`label_render.MEASURED_FONTS`). Both NULL is «Автоматично»,
+    # (`ck_battery_configs_label_title_font`), laid out by an upper bound on
+    # its cell and tried as a ladder, C then B («Ж-1g»,
+    # `label_render.BOUNDED_FONTS`). Both NULL is «Автоматично»,
     # which is every card until somebody chooses (`label_render.fit_title`).
     label_title_break: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     label_title_font: Mapped[str | None] = mapped_column(CHAR(1), nullable=True)
@@ -3832,9 +3833,9 @@ class Printer(Base):
         Boolean, default=True, server_default=sa_text("true"), nullable=False
     )
 
-    # The big labels are sent as a bitmap (services/label_render.py), and Godex
-    # firmware lines disagree about whether a set bit in a `GW` row means black
-    # or white. Nobody can settle that from a development machine, so it is a
+    # A picture goes out as EZPL's `Q` (services/label_render.py; only the
+    # diagnostic test print and the bitmap unit QR draw one), and nothing in
+    # the GoDEX manual says whether a set bit in a row means black or white. Nobody can settle that from a development machine, so it is a
     # checkbox on the card: a first test print that comes out as a solid
     # rectangle costs one label rather than a release.
     graphic_invert: Mapped[bool] = mapped_column(

@@ -556,7 +556,8 @@ describe('what the catalogue offers without the right to write it', () => {
  * «Ж-1f» (owner, 30.10.2026): the article on one line, with a custom setting
  * right on the card to shrink it or carry a few words over to the next line.
  * The break is a word clicked on the card, drawn by the
- * preview before a save; the narrower face waits for a measurement.
+ * preview before a save. Since «Ж-1g» the narrower face is offered whenever
+ * the server lists one: one line, in the widest face that holds it.
  */
 describe('«Артикул на наклейці»', () => {
     async function openStarlink() {
@@ -603,12 +604,37 @@ describe('«Артикул на наклейці»', () => {
         );
     });
 
-    it('offers the narrower face disabled, with the reason, until it is measured', async () => {
+    it('offers the narrower face whenever the server lists one, and says the bound when chosen', async () => {
+        vi.mocked(directorApi.getBatteryTitleFit).mockResolvedValue({
+            ...AUTO_SPLIT_FIT,
+            measured_fonts: ['C', 'B'],
+        });
+        const user = await openStarlink();
+
+        const font = await screen.findByLabelText('Дрібніший шрифт, в один рядок');
+        await waitFor(() => expect(font).toBeEnabled());
+        expect(screen.queryByText(/ще не виміряно/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/з запасом ширини/)).not.toBeInTheDocument();
+
+        await user.click(font);
+
+        expect(
+            await screen.findByText(
+                'На екрані дрібніший шрифт показано з запасом ширини: на папері рядок вийде не довшим.',
+            ),
+        ).toBeInTheDocument();
+        await waitFor(() =>
+            expect(directorApi.getBatteryTitleFit).toHaveBeenLastCalledWith(STARLINK, {
+                break: null,
+                font: 'C',
+            }),
+        );
+    });
+
+    it('keeps the narrower face disabled while the server lists none', async () => {
         await openStarlink();
 
-        const font = await screen.findByLabelText(/Дрібніший шрифт/);
-        expect(font).toBeDisabled();
-        expect(screen.getByText(/шрифти B і C ще не виміряно на принтері/)).toBeInTheDocument();
+        expect(await screen.findByLabelText('Дрібніший шрифт, в один рядок')).toBeDisabled();
     });
 
     it('says a refused save in the server words and keeps the card open', async () => {

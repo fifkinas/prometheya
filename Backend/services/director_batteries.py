@@ -163,7 +163,13 @@ def _title_note(data) -> str:
     if data.label_title_break:
         parts.append(f"артикул переноситься після {data.label_title_break}-го слова")
     if data.label_title_font:
-        parts.append(f"шрифт артикула {data.label_title_font}")
+        # «Ж-1g»: the stored letter is where the ladder starts, not the face
+        # every sticker prints in, so the journal says what was chosen.
+        parts.append(
+            "артикул дрібнішим шрифтом"
+            if data.label_title_break
+            else "артикул дрібнішим шрифтом в один рядок"
+        )
     return ", ".join(parts) if parts else "артикул автоматично"
 
 

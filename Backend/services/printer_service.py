@@ -75,7 +75,7 @@ from services.label_render import (
     ezpl_items,
     ezpl_text_label,
     fit_title,
-    font_measured,
+    font_usable,
     label_png,
     narrower_fonts,
     plan_label,
@@ -454,10 +454,11 @@ def battery_small_items(
     down inside the print worker. `ezpl_field` on the date for the same reason
     the name gets it — the router's pattern is not the last line of defence.
 
-    The name follows `fit_title`'s order («Ж-1f»): the card's `title` setting,
-    one line of D (every name of up to 30 characters, at the literal positions
-    above), a measured narrower face on one line, the «Ж-1e» split. A setting
-    whose line runs past the room raises `TitleSettingError`.
+    The name follows `fit_title`'s order («Ж-1f»): the card's `title` setting
+    (its face a ladder, «Ж-1g»), one line of D (every name of up to 30
+    characters, at the literal positions above), a narrower face on one line
+    while `AUTO_NARROWER` is on, the «Ж-1e» split. A setting whose line runs
+    past the room in every face of its ladder raises `TitleSettingError`.
     """
     full_text = ezpl_field(name)
     weight_value = ezpl_field(weight or "")
@@ -1703,7 +1704,12 @@ def _spec_rows_fit(name: str, printer: PrinterRecord, title: TitleSetting = AUTO
 
 
 def _shape_note(name: str, font: str, lines: tuple[str, ...]) -> str:
-    """«1 рядок», «2 рядки (після «…»)», «1 рядок, шрифт C» — how the name lies."""
+    """«1 рядок», «2 рядки (після «…»)», «1 рядок дрібнішим шрифтом» — how the name lies.
+
+    The face is said when it is not D, in words rather than by its letter:
+    the ladder («Ж-1g») may print C on one roll and B on another, and the
+    person at the card chose «дрібніший», not a letter.
+    """
     if len(lines) <= 1:
         note = "1 рядок"
     elif f"{lines[0]} {lines[1]}" == name and lines[0].split():
@@ -1711,7 +1717,7 @@ def _shape_note(name: str, font: str, lines: tuple[str, ...]) -> str:
     else:
         note = "2 рядки"
     if font != EZPL_FONT:
-        note += f", шрифт {font}"
+        note += " дрібнішим шрифтом"
     return note
 
 
@@ -1787,15 +1793,17 @@ def title_fit_report(name: str, title: TitleSetting = AUTO_TITLE) -> dict:
     the card editor never shows a count of its own that the print could
     contradict. «1 рядок» is the label as it always was;
     «2 рядки (після «…»)» is the «Ж-1e» second line, naming the word it breaks
-    after; «1 рядок, шрифт C» a measured narrower face («Ж-1f»); anything else
-    is the sentence the print would refuse with, said before anybody saves.
+    after; «1 рядок дрібнішим шрифтом» a narrower face («Ж-1f», «Ж-1g»);
+    anything else is the sentence the print would refuse with, said before
+    anybody saves.
 
     `title` is the card's setting as the editor holds it. The answer carries
     the setting as it applies to this name (`setting`: a break past the last
-    word, or a face nobody measured, reads as automatic), whether the
+    word, or a face with no usable cell, reads as automatic), whether the
     AUTOMATIC layout splits the name on any sticker (`auto_split`, the editor's
-    amber note), and which narrower faces are measured (`measured_fonts`,
-    empty until a «лінійка шрифтів» is read).
+    amber note), and which narrower faces the card may choose
+    (`measured_fonts` — the wire name predates «Ж-1g»; it lists the usable
+    faces, C and B, measured or bounded).
     """
     labels = _title_fit_labels(name, title)
     applied = effective_title(name, title)
@@ -1810,30 +1818,39 @@ def title_fit_report(name: str, title: TitleSetting = AUTO_TITLE) -> dict:
 
 
 def measured_title_fonts() -> list[str]:
-    """The faces a card may choose for its article today, widest first («Ж-1f»)."""
+    """The usable faces a card may choose for its article, widest first: C, then B.
+
+    Usable is measured or bounded (`label_render.font_usable`): since «Ж-1g»
+    C and B carry an upper bound on their cell, which is all a line needs to
+    be fitted by.
+    """
     return [font for font in narrower_fonts() if font in TITLE_FONTS]
 
 
-# What the card's save and the preview say about a face nobody has measured.
-FONT_UNMEASURED = (
-    "Шрифт {font} ще не виміряно на принтері — надрукуйте «лінійку шрифтів» на принтері етикеток"
+# What the card's save and the preview say about a letter with no usable cell.
+# Unreachable while C and B carry their bounds; it guards the day one is
+# withdrawn with cards still holding it.
+FONT_UNSUPPORTED = (
+    "Шрифт {font} для артикула не підтримується — оберіть «Автоматично» або "
+    "перенесення на другий рядок."
 )
 
 
 def font_refusal(font: str | None) -> str | None:
-    """The refusal for a face the card may not choose yet, or None."""
-    if font is None or font_measured(font):
+    """The refusal for a face the card may not choose, or None."""
+    if font is None or font_usable(font):
         return None
-    return FONT_UNMEASURED.format(font=font)
+    return FONT_UNSUPPORTED.format(font=font)
 
 
 def title_setting_refusal(name: str, title: TitleSetting) -> str | None:
     """Why the card's save refuses this article setting, or None («Ж-1f»).
 
-    Two refusals. A face nobody has measured. And a line the setting puts past
-    the room of a sticker that refuses rather than drops — the spec label and
-    the two 65 x 20 stickers, laid out by their own builders on the roll each
-    kind goes to today; the unit label falls back on its own and is not asked.
+    Two refusals. A face with no usable cell. And a line the setting puts past
+    the room of a sticker that refuses rather than drops, in every face of
+    its ladder — the spec label and the two 65 x 20 stickers, laid out by
+    their own builders on the roll each kind goes to today; the unit label
+    falls back on its own and is not asked.
     Anything else these builders would refuse — a name too long even for the
     automatic layout, a kind pointed at a narrow roll — is not the setting's
     doing, and the print says it as it always has.
@@ -2076,7 +2093,7 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
         items = worker_label_items(final_text, specific_x, max(request.start_from, 1))
         return await _preview_png(items, printer_for_kind("people"))
 
-    # «Ж-1f»: a face nobody has measured is refused before anything is drawn —
+    # «Ж-1f»: a face with no usable cell is refused before anything is drawn —
     # the picture would be laid out by a cell this code does not know.
     refusal = font_refusal(getattr(request, "title_font", None))
     if refusal is not None:
@@ -2165,7 +2182,7 @@ TEST_GRAPHIC_MARK = "РАСТР"
 TEST_UNIT_SERIAL = "0000000000"
 
 # The same two words as the pair above, because they answer the same question
-# about a different command: spelled (`W`) or drawn (`GW`).
+# about a different command: spelled (`W`) or drawn (`Q`).
 TEST_UNIT_MARKS = {UNIT_QR_NATIVE: TEST_TEXT_MARK, UNIT_QR_BITMAP: TEST_GRAPHIC_MARK}
 
 
@@ -2204,8 +2221,9 @@ def _build_test_print(printer: PrinterRecord, device_row: LabelRow) -> bytes:
 
 # «Лінійка шрифтів» («Ж-1f», 30.10.2026). The owner wants a long article on
 # one line, and the only faces narrower than D on these heads are the internal
-# B and C, whose cells nobody here has measured -- and this module does not lay
-# text out by a number it guessed (see `EZPL_CELLS`).
+# B and C. Since «Ж-1g» they are laid out by an upper bound on their cell
+# (`label_render.EZPL_CELLS`), so the ruler is no longer a measurement anybody
+# waits on: it shows how each face looks on this roll, Cyrillic included.
 RULER_DIGITS = "0123456789" * 4
 RULER_CYRILLIC = "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЬЮЯ"
 RULER_FONTS = ("B", "C", "D")
@@ -2213,23 +2231,23 @@ RULER_FONTS = ("B", "C", "D")
 RULER_ROLLS = ((58, 40), (65, 20))
 RULER_X = 16
 # One D cell of height and two dots of air: the tightest a row is set. The
-# other two faces are not known to be taller than D -- if one is, the photo
-# shows its rows touching, which is itself the measurement.
+# other two faces are smaller than D by the manual's point sizes, so no row
+# of theirs is taller than a D row.
 RULER_ROW_MIN = 26
 RULER_ROW_MAX = 48
 
 
 def ruler_items(printer: PrinterRecord) -> list[TextItem]:
-    """The «лінійка шрифтів» test label: what the narrower faces measure on this head.
+    """The «лінійка шрифтів» test label: how the narrower faces look on this head.
 
     For each of B, C and D at multiplier 1: a row of forty digits from x = 16
     and a row of the Ukrainian capitals, the pair's letter printed in D at
     x = 0 in front of the digits (D is sixteen dots wide, so the letter ends
     where the digits start). Forty digits are wider than either roll even in a
     face half as wide as D, so every row runs off the right edge: the count
-    of whole digits left on the paper, and the millimetres ten of them span,
-    are the cell's width; a caliper on one digit is its height. The capitals
-    show whether the face carries Cyrillic in cp1251 at all.
+    of whole digits left on the paper is how many characters of that face a
+    line holds. The capitals show whether the face carries Cyrillic in cp1251
+    at all.
 
     Laid out to the roll's height, from 1 mm down, the rows spread evenly up
     to 48 dots apart: six rows on 58 x 40 (48 dots apart), and on 65 x 20 the
@@ -2237,10 +2255,10 @@ def ruler_items(printer: PrinterRecord) -> list[TextItem]:
     Cyrillic row of B is dropped there and five rows go 28 apart. B is the
     narrowest face and the least likely to be chosen; its digits still print.
 
-    The reading becomes TWO lines in `services/label_render.py`:
-    `EZPL_CELLS["C"] = (width, height)` and `"C"` added to `MEASURED_FONTS`.
-    From then on the card's «Дрібніший шрифт» is enabled and the fit order
-    tries C on one line before splitting.
+    Nothing waits on it since «Ж-1g»: C and B are fitted by an upper bound on
+    their cell, so more digits on the paper than the bound implies changes
+    nothing, and fewer contradicts the manual — then the bound in
+    `label_render.EZPL_CELLS` grows by what is missing.
     """
     height = printer.height_mm * DOTS_PER_MM
     top = DOTS_PER_MM

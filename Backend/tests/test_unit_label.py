@@ -2,7 +2,7 @@
 
 Nothing here needs a printer or a database. The bytes are the assertion: the
 native job must carry the ten digits in the `W` command and nothing else in it,
-the bitmap job must carry the same modules as a `GW` picture while the text
+the bitmap job must carry the same modules as a `Q` picture while the text
 stays spelled, and the layout must come from the card the `unit_qr` kind
 resolves to — the spec roll gets the full label, the battery roll the compact
 one and the badge roll the tight one, without anybody choosing.
@@ -118,7 +118,7 @@ def test_the_native_label_carries_the_bare_serial_in_the_qr_command():
     assert not any(row.endswith("," + SERIAL) for row in rows)
     assert any(row.endswith("," + ARTICLE) for row in rows)
     assert any(row.endswith("," + DAY) for row in rows)
-    assert b"GW" not in job
+    assert not re.search(Q_HEADER, job)
 
 
 def test_the_payload_is_sent_in_the_numeric_data_mode():
@@ -151,7 +151,7 @@ def test_the_older_kinds_keep_the_trailing_label():
     """The four kinds that have always carried it are byte-pinned on the plant.
 
     Nothing in the repository says what the trailer was for — the run that
-    «deviated from the envelope and printed nothing» was the GW bitmap bug of
+    «deviated from the envelope and printed nothing» was the `GW` bitmap of
     21.08.2026 — so it comes off the label that measured the cost, and off
     nothing else until a machine is watched without it.
     """
@@ -169,11 +169,18 @@ def test_the_older_kinds_keep_the_trailing_label():
         assert job.endswith(TRAILER), (kind, job[-40:])
 
 
-def _gw(job: bytes) -> tuple[int, int, int, int, bytes]:
-    match = re.search(rb"GW(\d+),(\d+),(\d+),(\d+),", job)
-    assert match, "no GW command in a bitmap job"
+# The picture command since «Ж-1g»: the GoDEX EZPL manual's `Q`, four numbers
+# and a CR alone before the raw rows (`label_render._graphic_command`).
+Q_HEADER = rb"\r\nQ(\d+),(\d+),(\d+),(\d+)\r"
+
+
+def _q(job: bytes) -> tuple[int, int, int, int, bytes]:
+    match = re.search(Q_HEADER, job)
+    assert match, "no Q command in a bitmap job"
     x, y, per_row, height = (int(group) for group in match.groups())
     raw = job[match.end() : match.end() + per_row * height]
+    assert job[match.end() + per_row * height :].startswith(b"\r\n")
+    assert raw[0] != 0x0A, "an LF first could be read as the end of the command line"
     return x, y, per_row, height, raw
 
 
@@ -182,7 +189,7 @@ def test_the_bitmap_label_draws_the_same_modules_and_keeps_the_text_spelled(prin
     job = build_unit_qr_job(SERIAL, ARTICLE, DAY, printer, UNIT_QR_BITMAP)
 
     assert not _native_qr(job)
-    _x, _y, per_row, height, raw = _gw(job)
+    _x, _y, per_row, height, raw = _q(job)
     matrix = qr_matrix(SERIAL)
     side = len(matrix) * mul
     assert height == side
@@ -208,7 +215,7 @@ def test_the_bitmap_label_draws_the_same_modules_and_keeps_the_text_spelled(prin
 
 def test_the_render_mode_is_read_from_the_environment_at_render_time(monkeypatch):
     monkeypatch.setenv("UNIT_QR_RENDER", "bitmap")
-    assert b"GW" in build_unit_qr_job(SERIAL, ARTICLE, DAY, SPEC)
+    assert re.search(Q_HEADER, build_unit_qr_job(SERIAL, ARTICLE, DAY, SPEC))
 
     monkeypatch.setenv("UNIT_QR_RENDER", "native")
     assert _native_qr(build_unit_qr_job(SERIAL, ARTICLE, DAY, SPEC))
@@ -492,7 +499,7 @@ async def test_the_printer_day_prints_one_unit_label_per_mode_on_the_chosen_mach
     else:
         assert ezpl.count(b"^L\r\n") == 1
         assert not re.search(rb"W\d+,\d+,\d,", ezpl)
-        assert b"GW" in ezpl
+        assert re.search(Q_HEADER, ezpl)
 
 
 @pytest.mark.asyncio
