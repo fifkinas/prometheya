@@ -158,8 +158,7 @@ jobs:
     # By hand only, from dev, and only after the tests passed: a release is an
     # owner's step, not something every push makes.
     needs: shell
-    # TEMPORARY: proves the job from the task branch once; removed in the next commit.
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev') || github.ref == 'refs/heads/t14a2-shell'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
