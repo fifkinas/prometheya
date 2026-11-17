@@ -41,9 +41,12 @@ interface DayDraft {
 
 /**
  * The starting state of the correction form: what the calendar already says
- * about this date. A blank cell starts as a standard present day — the server
- * refuses the write anyway when no foreman filed a shift for the date, and its
- * 409 names that in words.
+ * about this date. A blank cell starts as a standard present day — 9 hours, the
+ * plant's ordinary day: the same value the dossier's form seeds («ДФ-3», D8) and
+ * the books prefill (`own_shift.PREFILL_HOURS`). It said 8 until 17.11.2026, so
+ * a correction made without looking paid an hour short. The server refuses the
+ * write anyway when no foreman filed a shift for the date, and its 409 names
+ * that in words.
  */
 function draftFor(day: PayDay | undefined, absenceReason: string | undefined): DayDraft {
     if (day) {
@@ -58,7 +61,7 @@ function draftFor(day: PayDay | undefined, absenceReason: string | undefined): D
     if (absenceReason) {
         return { is_present: false, hours: 0, minutes: 0, absence_reason: absenceReason };
     }
-    return { is_present: true, hours: 8, minutes: 0, absence_reason: '' };
+    return { is_present: true, hours: 9, minutes: 0, absence_reason: '' };
 }
 
 /**

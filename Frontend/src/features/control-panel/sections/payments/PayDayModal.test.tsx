@@ -65,6 +65,15 @@ function renderModal() {
     return { onClose };
 }
 
+describe('PayDayModal on a blank day', () => {
+    it('opens as the ordinary 9-hour present day, as the dossier form does', () => {
+        renderModal();
+
+        expect(screen.getByLabelText('Годин:')).toHaveValue(9);
+        expect(screen.getByLabelText('Хвилин:')).toHaveValue(null);
+    });
+});
+
 describe('PayDayModal on a day already on Drive («Х-9»)', () => {
     beforeEach(() => {
         vi.mocked(directorApi.overrideDayAttendance).mockReset();
