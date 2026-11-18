@@ -46,6 +46,7 @@ to reproduce 17 November 2026 forever.
 """
 
 from collections.abc import Sequence
+from typing import NamedTuple
 
 import sqlalchemy as sa
 
@@ -138,37 +139,158 @@ def _count(conn, statement: str) -> int:
     return conn.exec_driver_sql(statement).rowcount or 0
 
 
-# The plan's columns as `information_schema` names their types, and how each is made.
+class _ColumnRepair(NamedTuple):
+    """One plan column: its type as `information_schema` names it, the statements that
+    replace a column of another type empty, and -- for a moment -- the statement that
+    reads a naive one as Kyiv's. Every statement is spelled out per column, so the SQL
+    interpolates constants only (`tests/test_sql_surface.py`)."""
+
+    column: str
+    kind: str
+    replace: tuple[str, str]
+    as_kyiv: str | None = None
+
+
 SCREENS_TYPES = (
-    ("by_schedule", "boolean", "BOOLEAN"),
-    ("on_at", "time without time zone", "TIME WITHOUT TIME ZONE"),
-    ("off_at", "time without time zone", "TIME WITHOUT TIME ZONE"),
-    ("weekdays", "smallint", "SMALLINT"),
-    ("override", "character varying", "VARCHAR(3)"),
-    ("override_until", "timestamp with time zone", "TIMESTAMP WITH TIME ZONE"),
-    ("updated_by_id", "integer", "INTEGER"),
-    ("updated_by_name", "character varying", "VARCHAR(120)"),
-    ("updated_at", "timestamp with time zone", "TIMESTAMP WITH TIME ZONE"),
+    _ColumnRepair(
+        "by_schedule",
+        "boolean",
+        (
+            f"ALTER TABLE {SCREENS} DROP COLUMN by_schedule",
+            f"ALTER TABLE {SCREENS} ADD COLUMN by_schedule BOOLEAN",
+        ),
+    ),
+    _ColumnRepair(
+        "on_at",
+        "time without time zone",
+        (
+            f"ALTER TABLE {SCREENS} DROP COLUMN on_at",
+            f"ALTER TABLE {SCREENS} ADD COLUMN on_at TIME WITHOUT TIME ZONE",
+        ),
+    ),
+    _ColumnRepair(
+        "off_at",
+        "time without time zone",
+        (
+            f"ALTER TABLE {SCREENS} DROP COLUMN off_at",
+            f"ALTER TABLE {SCREENS} ADD COLUMN off_at TIME WITHOUT TIME ZONE",
+        ),
+    ),
+    _ColumnRepair(
+        "weekdays",
+        "smallint",
+        (
+            f"ALTER TABLE {SCREENS} DROP COLUMN weekdays",
+            f"ALTER TABLE {SCREENS} ADD COLUMN weekdays SMALLINT",
+        ),
+    ),
+    _ColumnRepair(
+        "override",
+        "character varying",
+        (
+            f"ALTER TABLE {SCREENS} DROP COLUMN override",
+            f"ALTER TABLE {SCREENS} ADD COLUMN override VARCHAR(3)",
+        ),
+    ),
+    _ColumnRepair(
+        "override_until",
+        "timestamp with time zone",
+        (
+            f"ALTER TABLE {SCREENS} DROP COLUMN override_until",
+            f"ALTER TABLE {SCREENS} ADD COLUMN override_until TIMESTAMP WITH TIME ZONE",
+        ),
+        f"ALTER TABLE {SCREENS} ALTER COLUMN override_until TYPE TIMESTAMP WITH TIME ZONE "
+        "USING override_until AT TIME ZONE 'Europe/Kyiv'",
+    ),
+    _ColumnRepair(
+        "updated_by_id",
+        "integer",
+        (
+            f"ALTER TABLE {SCREENS} DROP COLUMN updated_by_id",
+            f"ALTER TABLE {SCREENS} ADD COLUMN updated_by_id INTEGER",
+        ),
+    ),
+    _ColumnRepair(
+        "updated_by_name",
+        "character varying",
+        (
+            f"ALTER TABLE {SCREENS} DROP COLUMN updated_by_name",
+            f"ALTER TABLE {SCREENS} ADD COLUMN updated_by_name VARCHAR(120)",
+        ),
+    ),
+    _ColumnRepair(
+        "updated_at",
+        "timestamp with time zone",
+        (
+            f"ALTER TABLE {SCREENS} DROP COLUMN updated_at",
+            f"ALTER TABLE {SCREENS} ADD COLUMN updated_at TIMESTAMP WITH TIME ZONE",
+        ),
+        f"ALTER TABLE {SCREENS} ALTER COLUMN updated_at TYPE TIMESTAMP WITH TIME ZONE "
+        "USING updated_at AT TIME ZONE 'Europe/Kyiv'",
+    ),
 )
 
 
 def _screens_types(conn) -> None:
     """A hand-made column of another type: a naive moment is read as Kyiv's; anything
     else is replaced empty, and the repairs below give it its default."""
-    for column, kind, ddl in SCREENS_TYPES:
-        found = _column_type(conn, SCREENS, column)
-        if found == kind:
+    for repair in SCREENS_TYPES:
+        found = _column_type(conn, SCREENS, repair.column)
+        if found == repair.kind:
             continue
-        if found == "timestamp without time zone" and kind == "timestamp with time zone":
-            conn.exec_driver_sql(
-                f"ALTER TABLE {SCREENS} ALTER COLUMN {column} TYPE TIMESTAMP WITH TIME ZONE "
-                f"USING {column} AT TIME ZONE 'Europe/Kyiv'"
-            )
-            print(f"[МІГРАЦІЯ] {SCREENS}.{column}: час без поясу прочитано як київський")
+        if found == "timestamp without time zone" and repair.as_kyiv is not None:
+            conn.exec_driver_sql(repair.as_kyiv)
+            print(f"[МІГРАЦІЯ] {SCREENS}.{repair.column}: час без поясу прочитано як київський")
             continue
-        conn.exec_driver_sql(f"ALTER TABLE {SCREENS} DROP COLUMN {column}")
-        conn.exec_driver_sql(f"ALTER TABLE {SCREENS} ADD COLUMN {column} {ddl}")
-        print(f"[МІГРАЦІЯ] {SCREENS}.{column}: стовпчик іншого типу замінено")
+        for statement in repair.replace:
+            conn.exec_driver_sql(statement)
+        print(f"[МІГРАЦІЯ] {SCREENS}.{repair.column}: стовпчик іншого типу замінено")
+
+
+class _KeyRepair(NamedTuple):
+    """The statements that put one row `id = 1` under a primary key, per table."""
+
+    add_id: str
+    first_row: str
+    id_type: str
+    gone: str
+    twins: str
+    # The found key's name comes from the catalogue, so it is quoted inside the
+    # database (`quote_ident`), never put into Python text.
+    drop_key: str
+    add_key: str
+
+
+KEY_REPAIRS = {
+    SCREENS: _KeyRepair(
+        add_id=f"ALTER TABLE {SCREENS} ADD COLUMN id INTEGER",
+        first_row=f"UPDATE {SCREENS} SET id = 1 WHERE ctid = (SELECT min(ctid) FROM {SCREENS})",
+        id_type=f"ALTER TABLE {SCREENS} ALTER COLUMN id TYPE INTEGER USING "
+        "CASE WHEN id::text ~ '^[0-9]{1,9}$' THEN id::text::integer END",
+        gone=f"DELETE FROM {SCREENS} WHERE id IS NULL OR id <> 1",
+        twins=f"DELETE FROM {SCREENS} a USING {SCREENS} b WHERE a.id = b.id AND a.ctid > b.ctid",
+        drop_key="DO $$ DECLARE k text; BEGIN "
+        "SELECT conname INTO k FROM pg_constraint "
+        f"WHERE conrelid = to_regclass('public.{SCREENS}') AND contype = 'p'; "
+        f"IF k IS NOT NULL THEN EXECUTE 'ALTER TABLE {SCREENS} DROP CONSTRAINT ' "
+        "|| quote_ident(k); END IF; END $$",
+        add_key=f"ALTER TABLE {SCREENS} ADD PRIMARY KEY (id)",
+    ),
+    SHELL: _KeyRepair(
+        add_id=f"ALTER TABLE {SHELL} ADD COLUMN id INTEGER",
+        first_row=f"UPDATE {SHELL} SET id = 1 WHERE ctid = (SELECT min(ctid) FROM {SHELL})",
+        id_type=f"ALTER TABLE {SHELL} ALTER COLUMN id TYPE INTEGER USING "
+        "CASE WHEN id::text ~ '^[0-9]{1,9}$' THEN id::text::integer END",
+        gone=f"DELETE FROM {SHELL} WHERE id IS NULL OR id <> 1",
+        twins=f"DELETE FROM {SHELL} a USING {SHELL} b WHERE a.id = b.id AND a.ctid > b.ctid",
+        drop_key="DO $$ DECLARE k text; BEGIN "
+        "SELECT conname INTO k FROM pg_constraint "
+        f"WHERE conrelid = to_regclass('public.{SHELL}') AND contype = 'p'; "
+        f"IF k IS NOT NULL THEN EXECUTE 'ALTER TABLE {SHELL} DROP CONSTRAINT ' "
+        "|| quote_ident(k); END IF; END $$",
+        add_key=f"ALTER TABLE {SHELL} ADD PRIMARY KEY (id)",
+    ),
+}
 
 
 def _adopt_key(conn, table: str) -> None:
@@ -177,24 +299,17 @@ def _adopt_key(conn, table: str) -> None:
     An `id` of another type keeps the rows whose value reads as a number; a row
     with no number, or a second copy of a number, goes before the key is added.
     """
+    sql = KEY_REPAIRS[table]
     id_type = _column_type(conn, table, "id")
     if id_type is None:
-        conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN id INTEGER")
-        conn.exec_driver_sql(
-            f"UPDATE {table} SET id = 1 WHERE ctid = (SELECT min(ctid) FROM {table})"
-        )
+        conn.exec_driver_sql(sql.add_id)
+        conn.exec_driver_sql(sql.first_row)
         print(f"[МІГРАЦІЯ] {table}.id: стовпчик додано")
     elif id_type != "integer":
-        conn.exec_driver_sql(
-            f"ALTER TABLE {table} ALTER COLUMN id TYPE INTEGER USING "
-            "CASE WHEN id::text ~ '^[0-9]{1,9}$' THEN id::text::integer END"
-        )
+        conn.exec_driver_sql(sql.id_type)
         print(f"[МІГРАЦІЯ] {table}.id: тип виправлено на INTEGER")
-    gone = _count(conn, f"DELETE FROM {table} WHERE id IS NULL OR id <> 1")
-    twins = _count(
-        conn,
-        f"DELETE FROM {table} a USING {table} b WHERE a.id = b.id AND a.ctid > b.ctid",
-    )
+    gone = _count(conn, sql.gone)
+    twins = _count(conn, sql.twins)
     if gone or twins:
         print(f"[МІГРАЦІЯ] {table}: прибрано зайві записи: {gone + twins}")
     key = conn.execute(
@@ -208,8 +323,8 @@ def _adopt_key(conn, table: str) -> None:
     if key is not None and list(key[1]) == ["id"]:
         return
     if key is not None:
-        conn.exec_driver_sql(f'ALTER TABLE {table} DROP CONSTRAINT "{key[0]}"')
-    conn.exec_driver_sql(f"ALTER TABLE {table} ADD PRIMARY KEY (id)")
+        conn.exec_driver_sql(sql.drop_key)
+    conn.exec_driver_sql(sql.add_key)
     print(f"[МІГРАЦІЯ] {table}: первинний ключ додано")
 
 
