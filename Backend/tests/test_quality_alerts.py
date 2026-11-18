@@ -409,6 +409,21 @@ async def test_three_scans_of_one_pack_are_one_pack_built(db, make_worker, thres
 # --------------------------------------------------------------------------
 
 
+@pytest.fixture
+def at_noon(monkeypatch):
+    """The streak cases run at a fixed noon of a past day, not the real clock.
+
+    A streak never runs over midnight, and the helpers place the refusals minutes
+    back: between 00:00 and 00:10 Kyiv the early ones fell into yesterday and the
+    count came up short (dev gate 629, 18.11.2026 00:08). The helpers here and
+    the service both read the pinned moment.
+    """
+    moment = (now_kyiv() - timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0)
+    monkeypatch.setattr(sys.modules[__name__], "now_kyiv", lambda: moment)
+    monkeypatch.setattr(quality_alerts, "now_kyiv", lambda: moment)
+    return moment
+
+
 async def refused(
     db, table, holder=None, *, route="scan", reason="duplicate", minutes_ago=1, detail=None
 ):
@@ -428,7 +443,7 @@ async def refused(
 
 
 async def test_three_refusals_in_a_row_tell_the_holders_foremen_once(
-    db, make_worker, thresholds, told
+    db, make_worker, thresholds, told, at_noon
 ):
     senior = await make_worker("senior", specialization="senior_welder", tg_chat_id="7810031")
     other = await make_worker("senior", specialization="senior_solderer", tg_chat_id="7810032")
@@ -453,7 +468,7 @@ async def test_three_refusals_in_a_row_tell_the_holders_foremen_once(
 
 
 async def test_the_streak_counts_the_scan_door_only_and_never_rate(
-    db, make_worker, thresholds, told
+    db, make_worker, thresholds, told, at_noon
 ):
     await make_worker("sub_admin", tg_chat_id="7810033")
     table = await make_workplace(db)
@@ -467,7 +482,7 @@ async def test_the_streak_counts_the_scan_door_only_and_never_rate(
     assert to(told, "7810033") == []
 
 
-async def test_an_accepted_scan_starts_the_count_again(db, make_worker, thresholds, told):
+async def test_an_accepted_scan_starts_the_count_again(db, make_worker, thresholds, told, at_noon):
     await make_worker("sub_admin", tg_chat_id="7810034")
     welder = await make_worker("worker", specialization="welder")
     table = await make_workplace(db)
@@ -484,7 +499,7 @@ async def test_an_accepted_scan_starts_the_count_again(db, make_worker, threshol
     assert len(to(told, "7810034")) == 1
 
 
-async def test_a_free_table_is_told_to_production(db, make_worker, thresholds, told):
+async def test_a_free_table_is_told_to_production(db, make_worker, thresholds, told, at_noon):
     foreman = await make_worker("sub_admin", tg_chat_id="7810035")
     senior = await make_worker("senior", specialization="senior_welder", tg_chat_id="7810036")
     table = await make_workplace(db)
