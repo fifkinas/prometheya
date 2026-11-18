@@ -956,3 +956,14 @@ there. Nothing new was needed underneath, only a door to it:
   card prints): «Для рулону 58 × 40 уже є збережений макет: Етикетка виробу, версія
   2 — друкуватиметься він.». The network printer's own form
   (`create_network_printer`) does not say it yet.
+
+## The bench Godex on the laptop («НЛ-0», 18.11.2026)
+
+The owner will not walk to a plant printer to judge a sticker: «у меня тут возле меня стоит лишний принтер GoDEX». `scripts/godex_bench.py` prints on a Godex plugged into the Windows laptop.
+
+- **No driver, no queue, no admin.** Windows binds its own `usbprint` to any USB printer and publishes a device path (`GUID_DEVINTERFACE_USBPRINT`) a program may open and write to. The path carries the USB serial; `list` shows it.
+- **The plant's builders, so the plant's bytes.** `sticker small|box|spec|unit|people|badge|ruler` calls the functions the print routes call, with the extras each route passes. It takes the plant's card for that sticker and `--roll WxHxG` for the roll really loaded. Saved layouts (`label_layouts`) are not consulted; the plant had none on 18.11.2026.
+- **A plant machine is refused** unless `--serial` names it: its roll is production stock. Several Godex at once are refused too.
+- **The preview** needs DejaVu Sans Mono, which Windows lacks, so on the laptop only the job is written. For the picture run the same command in `prometheya-backend:latest` with `--dry-run`.
+
+Not yet proved on a head: the first real print is the check of the USB path.

@@ -213,6 +213,19 @@ The owner 07.11.2026 ≈ 14:25: «Надо будет страничку для 
 |---|---|---|---|
 | ПМ-1 | «ІІ-пошук» — the owner 11.11.2026 (P-104): one text field that answers how the site works in plain Ukrainian, never code; step-by-step instructions current with «Нововведення», each step a button to the exact screen and field; the instruction exported as PDF / Word / Excel; chats with history, deletable, kept as long as a setting says; roles from the group leader up, maybe everyone, each answer within the asker's own rights. Deferred by his word «после редизайна, после основных вещей»; designed on Fable then (roles, sources, cost cap, privacy) | recorded — after the redesign | 11.11.2026 |
 
+## Batch НЛ — stickers judged on a printer by the laptop (18.11.2026)
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| НЛ-0 | The bench — owner 18.11.2026: he will not walk to a plant printer to judge a sticker; a spare Godex stands by the laptop. `scripts/godex_bench.py` builds any sticker through the plant's own builders and writes it straight to the USB device, no driver or queue; refuses a plant machine unless named. Tried without a printer; the first real print is its check (step Ш-34). | on dev | 18.11.2026 |
+| НЛ-1 | One proportional look for every sticker — owner 18.11.2026: «не пропорциональные отступы сбоку и сверху … везде уже к единому подводи». Equal margins and one type scale across the six stickers, drawn first, then proved on the bench Godex; `AUTO_NARROWER` (Ж-1g step 2) goes with it. Facts: P-157. | planned | 18.11.2026 |
+
+## Batch ДЛ — one person, one card (18.11.2026)
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| ДЛ-1 | Duplicates of a person — owner 18.11.2026: a check on adding (surname, first letters of name and patronymic) with «create anyway» or «open the card», and a way to remove a duplicate entirely. What removal may do to history is card В-125; facts: P-157. | planned | 18.11.2026 |
+
 ## Batch И — infrastructure
 
 | Item | What | Status | Date |
