@@ -716,10 +716,10 @@ describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
 
     it('a store that refuses: the form still places, and says the draft is not kept', async () => {
         const user = userEvent.setup();
-        vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => {
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
             throw new DOMException('denied', 'SecurityError');
         });
-        vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
             throw new DOMException('full', 'QuotaExceededError');
         });
         vi.mocked(ordersApi.place).mockResolvedValue(orderDetail({ id: 47 }));
