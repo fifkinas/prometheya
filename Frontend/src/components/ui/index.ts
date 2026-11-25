@@ -20,6 +20,7 @@ export {
     Skeleton,
     Spinner,
 } from './Feedback';
+export { DateField, type DateFieldProps } from './DateField';
 export { Input, type InputProps } from './Input';
 export { LabelPreview } from './LabelPreview';
 export { LoadFailed } from './LoadFailed';

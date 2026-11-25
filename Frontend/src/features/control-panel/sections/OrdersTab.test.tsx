@@ -10,6 +10,7 @@ import { ordersApi } from '@/api/orders.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import { order, orderDetail, orderItem, stockAnswer, stockLine } from '@/test/orders';
+import { sentence } from '@/test/text';
 
 /**
  * «Замовлення» («У-2»): the list both sides read.
@@ -77,7 +78,7 @@ describe('OrdersTab', () => {
     it('keeps the rows a failed poll could not replace, and says so', async () => {
         vi.mocked(ordersApi.list).mockResolvedValue([order()]);
         const { queryClient } = renderTab();
-        expect(await screen.findByText('№ 12')).toBeInTheDocument();
+        expect(await screen.findByText(sentence('№ 12'))).toBeInTheDocument();
 
         vi.mocked(ordersApi.list).mockRejectedValue(new ApiError(502, null));
         await queryClient.refetchQueries();
@@ -85,12 +86,12 @@ describe('OrdersTab', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent(
             'Список замовлень не оновився, показано останній',
         );
-        expect(screen.getByText('№ 12')).toBeInTheDocument();
+        expect(screen.getByText(sentence('№ 12'))).toBeInTheDocument();
 
         vi.mocked(ordersApi.list).mockResolvedValue([order()]);
         await userEvent.click(screen.getByRole('button', { name: 'Завантажити ще раз' }));
         await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
-        expect(screen.getByText('№ 12')).toBeInTheDocument();
+        expect(screen.getByText(sentence('№ 12'))).toBeInTheDocument();
     });
 
     it('says a first read that failed, with the way to try again', async () => {
@@ -115,7 +116,7 @@ describe('OrdersTab', () => {
         ]);
         renderTab();
 
-        expect(await screen.findByText('№ 12')).toBeInTheDocument();
+        expect(await screen.findByText(sentence('№ 12'))).toBeInTheDocument();
         expect(screen.getByText('їхній номер DN-881')).toBeInTheDocument();
         expect(screen.getByText('PRO-3S4P-21700-EVE50E × 1 500, 8S4P × 200')).toBeInTheDocument();
         expect(screen.getByText(/термін 15\.01\.2020 — минув/)).toHaveClass('text-danger');
@@ -208,14 +209,10 @@ describe('OrdersTab', () => {
             'aria-pressed',
             'true',
         );
-        await user.click(await screen.findByRole('button', { name: /№ 31/ }));
+        await user.click(await screen.findByRole('button', { name: /№\s31/ }));
 
-        // «№ 31» is a mono span inside the title («Р-27f»).
-        expect(
-            await screen.findByText(
-                (_, el) => el?.textContent === 'Замовлення № 31' && el.tagName === 'SPAN',
-            ),
-        ).toBeInTheDocument();
+        // «№ 31» is an `OrderNo` inside the title: the sign in the sans face, the digits in mono.
+        expect(await screen.findByText(sentence('Замовлення № 31'))).toBeInTheDocument();
         expect(ordersApi.get).toHaveBeenCalledWith(31);
     });
 

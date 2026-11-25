@@ -14,6 +14,7 @@ import {
     type UnitState,
 } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
+import { sentence } from '@/test/text';
 import AssemblyStation from './AssemblyStation';
 import { makeQueryClient, makeScanResult, makeStationView } from './stationFixtures';
 import { resetOutboxForTests } from './scanOutbox';
@@ -633,7 +634,7 @@ describe('AssemblyStation', () => {
             ).not.toBeInTheDocument(),
         );
         expect(
-            screen.getByText('Надруковано повністю, чекають наступних етапів: № 41'),
+            screen.getByText(sentence('Надруковано повністю, чекають наступних етапів: № 41')),
         ).toBeInTheDocument();
     });
 

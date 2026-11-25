@@ -9,7 +9,6 @@ import {
     SPOILED_WORDS,
     WORK_STAGES,
     WORK_STAGE_WORDS,
-    aheadWords,
     etaSentence,
     hoursOf,
     percentWords,
@@ -24,6 +23,7 @@ import {
     stageRows,
     type Segment,
 } from './stageBar';
+import { OrderNos } from './OrderNo';
 import { pieces } from './words';
 
 /**
@@ -453,11 +453,13 @@ function ArticleTimesTable({ articles, items }: { articles: ArticleTimes[]; item
  */
 export function EtaBlock({ eta, items }: { eta: OrderEta; items: OrderItem[] }) {
     const queue =
-        eta.state === 'done'
-            ? null
-            : eta.ahead.length > 0
-              ? `Перед ним у черзі: ${aheadWords(eta.ahead)}.`
-              : 'Перед ним у черзі замовлень немає.';
+        eta.state === 'done' ? null : eta.ahead.length > 0 ? (
+            <>
+                Перед ним у черзі: <OrderNos ids={eta.ahead} />.
+            </>
+        ) : (
+            'Перед ним у черзі замовлень немає.'
+        );
     return (
         <div className="flex flex-col gap-2">
             <p

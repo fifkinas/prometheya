@@ -32,15 +32,15 @@ export function mintToken(): string {
  * term, else other orders slip past theirs. Nothing for a short shelf (the
  * danger label says it), no answer yet, or no term.
  */
-export function termWarning(check: OrderCheck | null, due: string | null): string | null {
+export type TermWarning = { kind: 'cannot'; due: string } | { kind: 'late'; ids: number[] };
+
+export function termWarning(check: OrderCheck | null, due: string | null): TermWarning | null {
     const eta = check?.eta;
     if (eta?.state !== 'estimate' || due === null) return null;
-    if (eta.at > due) return `До ${formatStartDate(due)} завод не встигне.`;
+    if (eta.at > due) return { kind: 'cannot', due };
     const late = check?.queue?.late ?? [];
-    const first = late[0];
-    if (!first) return null;
-    if (late.length === 1) return `Через цей термін запізниться замовлення № ${String(first.id)}.`;
-    return `Через цей термін запізняться замовлення: ${late.map((order) => `№ ${String(order.id)}`).join(', ')}.`;
+    if (late.length === 0) return null;
+    return { kind: 'late', ids: late.map((order) => order.id) };
 }
 
 export function pressLabel({

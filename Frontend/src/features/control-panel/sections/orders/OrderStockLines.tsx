@@ -91,17 +91,25 @@ export default function OrderStockLines({
                                     `На складі ${amount(line.in_stock, line.unit)}`,
                                     `Іншим замовленням ${amount(line.reserved, line.unit)}`,
                                 ].map((group, index) => (
-                                    // A labelled number is one group: the line wraps between groups, never inside one.
+                                    // A labelled number is one group: the line wraps between groups,
+                                    // never inside one, and the «·» travels with the group after it,
+                                    // so no line ends on a separator.
                                     <Fragment key={group}>
-                                        {index > 0 && ' · '}
-                                        <span className="whitespace-nowrap">{group}</span>
+                                        {index > 0 && ' '}
+                                        <span className="whitespace-nowrap">
+                                            {index > 0 && '· '}
+                                            {group}
+                                        </span>
                                     </Fragment>
                                 ))}
                                 {line.short > 0 && (
                                     <>
-                                        {' · '}
-                                        <span className="whitespace-nowrap font-semibold text-danger">
-                                            Не вистачає {amount(line.short, line.unit)}
+                                        {' '}
+                                        <span className="whitespace-nowrap">
+                                            {'· '}
+                                            <span className="font-semibold text-danger">
+                                                Не вистачає {amount(line.short, line.unit)}
+                                            </span>
                                         </span>
                                     </>
                                 )}

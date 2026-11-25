@@ -14,7 +14,7 @@ import { orderKeys } from '@/api/queryKeys';
 import { Button, Card, Skeleton } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
-import { orderTitle } from '../words';
+import { OrderNo } from '../OrderNo';
 import OrderFiles, { type PendingFile } from './OrderFiles';
 import OrderHeaderFields from './OrderHeaderFields';
 import { focusSoon, qtyId, SEARCH_ID, type Line } from './entry';
@@ -31,6 +31,14 @@ import {
 } from './refusal';
 import { FINE_POINTER, matchesNow, PHONE, useMedia } from './useMedia';
 import { CHECK_DELAY_MS, mintToken, termWarning } from './press';
+import {
+    clearDraft,
+    draftWhen,
+    readDraft,
+    useDraftOwner,
+    useOrderDraft,
+    type StoredDraft,
+} from './useOrderDraft';
 
 /** Two columns from here up (layout A, «Рядки»); below it one column and the press as a bar. */
 const WIDE = '(min-width: 1280px)';
@@ -53,47 +61,111 @@ const askPlant = (question: Question, signal?: AbortSignal): Promise<OrderCheck>
     );
 
 const TEXTAREA =
-    'w-full resize-y rounded-md border bg-surface-raised/50 px-4 py-3 text-base text-ink outline-none transition-colors focus:border-accent';
+    'field-sizing-content min-h-[74px] w-full resize-y rounded-md border bg-surface-raised/50 px-4 py-3 text-base text-ink outline-none transition-colors focus:border-accent';
+
+/** An order's lines as the form holds them; the colour mark and photo come from the catalogue. */
+const linesOf = (items: OrderDetail['items'], made: boolean): Line[] =>
+    items.map((item) => ({
+        battery_id: item.battery_id,
+        article: item.article,
+        display_name: item.display_name,
+        color: null,
+        media: null,
+        quantity: item.quantity.toLocaleString('uk-UA'),
+        made: made ? item.made : 0,
+    }));
+
+/** D8: a line whose card is no longer active is skipped, and named. */
+const retiredWords = (article: string): string =>
+    `${article} більше не замовляється — рядок пропущено`;
+
+const DRAFT_REFUSED = 'Браузер не дає зберегти чернетку: якщо закрити сторінку, набране зникне.';
+
+/** Where a form starts: an order to correct, a restored draft, a repeated order, or nothing. */
+type Start =
+    | { kind: 'edit'; order: OrderDetail }
+    | { kind: 'draft'; draft: StoredDraft }
+    | { kind: 'repeat'; order: OrderDetail }
+    | { kind: 'empty' };
 
 interface BodyProps {
-    order: OrderDetail | null;
+    start: Start;
     lastCustomer: string;
+    owner: string | null;
+    onFresh: () => void;
     onCancel: () => void;
     onSaved: (id: number, notes: string[]) => void;
 }
 
-function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
+function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved }: BodyProps) {
     const queryClient = useQueryClient();
+    const order = start.kind === 'edit' ? start.order : null;
     const editing = order !== null;
+    const draft = start.kind === 'draft' ? start.draft : null;
+    const repeat = start.kind === 'repeat' ? start.order : null;
     const phone = useMedia(PHONE);
     const wide = useMedia(WIDE);
 
-    const [customer, setCustomer] = useState(order?.customer ?? lastCustomer);
-    const [externalNumber, setExternalNumber] = useState(order?.external_number ?? '');
-    const [due, setDue] = useState(order?.due_date ?? '');
-    const [note, setNote] = useState(order?.note ?? '');
-    const [changeNote, setChangeNote] = useState('');
-    const [lines, setLines] = useState<Line[]>(
-        (order?.items ?? []).map((item) => ({
-            battery_id: item.battery_id,
-            article: item.article,
-            display_name: item.display_name,
-            color: null,
-            media: null,
-            quantity: item.quantity.toLocaleString('uk-UA'),
-            made: item.made,
-        })),
+    // D8: a repeated order brings its customer and lines; the term, their
+    // number and the note start empty — they belong to the order repeated.
+    const [customer, setCustomer] = useState(
+        order?.customer ?? draft?.customer ?? repeat?.customer ?? lastCustomer,
     );
+    const [externalNumber, setExternalNumber] = useState(
+        order?.external_number ?? draft?.external_number ?? '',
+    );
+    const [due, setDue] = useState(order?.due_date ?? draft?.due ?? '');
+    const [note, setNote] = useState(order?.note ?? draft?.note ?? '');
+    const [changeNote, setChangeNote] = useState('');
+    const [lines, setLines] = useState<Line[]>(() => {
+        if (order) return linesOf(order.items, true);
+        if (draft) return draft.lines;
+        if (repeat) return linesOf(repeat.items, false);
+        return [];
+    });
     const [files, setFiles] = useState<PendingFile[]>([]);
-    const [token, setToken] = useState(mintToken);
+    // D7: the token is minted with the draft and kept in it, so a reload
+    // followed by the press still sends the first one.
+    const [token, setToken] = useState(() => draft?.token ?? mintToken());
     const [refusal, setRefusal] = useState<Refusal | null>(null);
     const [unfilled, setUnfilled] = useState<ReadonlySet<number>>(new Set());
+    const [termReadable, setTermReadable] = useState(true);
+    // Lines brought by a draft or a repeat wait for the catalogue: a card no
+    // longer active is skipped before anything is asked or placed.
+    const [vetting, setVetting] = useState(draft !== null || repeat !== null);
+    const [skipped, setSkipped] = useState<string[]>([]);
+
+    const { stored, stop } = useOrderDraft(
+        editing ? null : owner,
+        {
+            customer,
+            external_number: externalNumber,
+            due,
+            note,
+            lines,
+            token,
+            files: files.length,
+        },
+        lastCustomer,
+    );
 
     const articles = useQuery({
         queryKey: orderKeys.articles(),
         queryFn: ordersApi.articles,
         staleTime: 5 * 60_000,
     });
+    if (vetting && (articles.isSuccess || articles.isError)) {
+        setVetting(false);
+        if (articles.isSuccess) {
+            const active = new Set(articles.data.map((article) => article.id));
+            const retired = lines.filter((line) => !active.has(line.battery_id));
+            if (retired.length > 0) {
+                setSkipped(retired.map((line) => retiredWords(line.article)));
+                setLines(lines.filter((line) => active.has(line.battery_id)));
+            }
+        }
+    }
+
     const customers = useQuery({
         queryKey: orderKeys.customers(),
         queryFn: ordersApi.customers,
@@ -113,7 +185,8 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
     /** Every change clears the refusal: it was the server's word about the values before it. */
     const touched = () => setRefusal(null);
 
-    const filled = lines.length > 0 && lines.every((line) => quantityOf(line.quantity) !== null);
+    const filled =
+        !vetting && lines.length > 0 && lines.every((line) => quantityOf(line.quantity) !== null);
     const question: Question | null = filled
         ? {
               items: lines.map((line) => ({
@@ -167,7 +240,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
 
     const short = !editing && fresh?.status === 'short';
 
-    const draft = (): OrderDraft => ({
+    const body = (): OrderDraft => ({
         customer,
         external_number: externalNumber.trim() || null,
         due_date: due || null,
@@ -182,7 +255,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
         mutationFn: async (): Promise<{ id: number; notes: string[] } | null> => {
             if (order) {
                 const saved = await ordersApi.correct(order.id, {
-                    ...draft(),
+                    ...body(),
                     change_note: changeNote.trim() || null,
                 });
                 return { id: saved.id, notes: [] };
@@ -207,7 +280,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                 if (answer?.status === 'short') return null;
             }
             const placed = await ordersApi.place(
-                { ...draft(), client_token: token },
+                { ...body(), client_token: token },
                 answer?.status === 'short',
             );
             // The order stands once placed; a file that fails after it is
@@ -224,8 +297,13 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
         },
         onSuccess: (result) => {
             if (result === null) return;
-            // A new press is a new order: the token is spent.
+            // A new press is a new order: the token is spent, and so is the
+            // draft — cleared here and never on a refusal.
             setToken(mintToken());
+            if (!editing) {
+                stop();
+                clearDraft(owner);
+            }
             void queryClient.invalidateQueries({ queryKey: orderKeys.all });
             onSaved(result.id, result.notes);
         },
@@ -246,6 +324,15 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
     const press = () => {
         setRefusal(null);
         if (!editing && lines.length === 0) return;
+        // D14: a term somebody typed and the field could not read places
+        // nothing — the error stands at «Термін» and the focus goes there.
+        if (!termReadable) {
+            focusSoon(refusalAnchor('due_date'));
+            document
+                .getElementById(refusalAnchor('due_date'))
+                ?.scrollIntoView?.({ block: 'center' });
+            return;
+        }
         // D2: a quantity still empty is «not filled», not «refused»: the press
         // sends nothing and takes the focus to the first such line.
         const empty = lines.filter((line) => quantityOf(line.quantity) === null);
@@ -386,6 +473,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                 touched();
                 setDue(value);
             }}
+            onTermReadable={setTermReadable}
             onLeave={() => askNow()}
             errors={fieldErrors}
         />
@@ -403,11 +491,56 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
             pending={save.isPending}
             warning={termWarning(fresh, due || null)}
             refusal={shown?.field === null ? shown.text : null}
+            backLabel={
+                editing
+                    ? 'Скасувати'
+                    : owner === null || stored === false
+                      ? 'До списку'
+                      : 'До списку — чернетка збережеться'
+            }
             changeNote={changeNote}
             onChangeNote={setChangeNote}
             onPress={press}
             onBack={onCancel}
         />
+    );
+
+    // What became of the draft: restored, lines skipped, or a store that
+    // refuses. In two columns it heads the left one, so the right column — the
+    // answer and the press card — stands where it stands without it.
+    const band = !editing && (draft || skipped.length > 0 || stored === false) && (
+        <div
+            role="status"
+            className="flex flex-col gap-1 rounded-lg border border-line bg-surface-raised px-4 py-3 text-sm text-ink"
+        >
+            {draft && (
+                <p className="m-0 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <span>
+                        Чернетка від {draftWhen(draft.saved_at)}{' '}
+                        {/* The «·» travels with the button, never ends a line. */}
+                        <span className="whitespace-nowrap">
+                            {'· '}
+                            <button
+                                type="button"
+                                onClick={onFresh}
+                                className="font-semibold text-accent-text underline underline-offset-2 hover:no-underline"
+                            >
+                                Почати з чистого
+                            </button>
+                        </span>
+                    </span>
+                    {draft.files > 0 && (
+                        <span className="text-ink-muted">Файли доведеться вибрати знову</span>
+                    )}
+                </p>
+            )}
+            {skipped.map((sentence) => (
+                <p key={sentence} className="m-0 font-semibold">
+                    {sentence}
+                </p>
+            ))}
+            {stored === false && <p className="m-0 text-ink-muted">{DRAFT_REFUSED}</p>}
+        </div>
     );
 
     const cardBox = 'flex flex-col gap-6 rounded-lg border border-line bg-surface p-5';
@@ -419,17 +552,26 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                     {editing ? 'До замовлення' : 'До списку'}
                 </Button>
                 <h2 className="m-0 text-xl font-semibold tracking-tight text-ink">
-                    {editing ? `Виправити замовлення ${orderTitle(order)}` : 'Нове замовлення'}
+                    {order ? (
+                        <>
+                            Виправити замовлення <OrderNo id={order.id} />
+                        </>
+                    ) : (
+                        'Нове замовлення'
+                    )}
                 </h2>
             </div>
             {wide ? (
                 <div className="grid grid-cols-[minmax(0,62fr)_minmax(0,38fr)] items-start gap-5">
-                    <div className={cardBox}>
-                        {linesBlock}
-                        <div className="border-t border-line pt-6">{noteBlock}</div>
-                        {filesBlock && (
-                            <div className="border-t border-line pt-6">{filesBlock}</div>
-                        )}
+                    <div className="flex min-w-0 flex-col gap-4">
+                        {band}
+                        <div className={cardBox}>
+                            {linesBlock}
+                            <div className="border-t border-line pt-6">{noteBlock}</div>
+                            {filesBlock && (
+                                <div className="border-t border-line pt-6">{filesBlock}</div>
+                            )}
+                        </div>
                     </div>
                     <div className="flex flex-col gap-4">
                         {header}
@@ -439,6 +581,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                 </div>
             ) : (
                 <div className="flex flex-col gap-4">
+                    {band}
                     <div className={cardBox}>{linesBlock}</div>
                     {header}
                     {answer}
@@ -467,15 +610,27 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
  */
 export default function OrderForm({
     orderId,
+    repeat,
     lastCustomer = '',
     onCancel,
     onSaved,
 }: {
     orderId?: number;
+    /** «Повторити замовлення» (D8): a new order with this one's customer and lines. */
+    repeat?: OrderDetail | undefined;
     lastCustomer?: string;
     onCancel: () => void;
     onSaved: (id: number, notes: string[]) => void;
 }) {
+    const owner = useDraftOwner();
+    // «Почати з чистого» draws a new body: every field, the files and the
+    // term's own error start over, with a new token.
+    const [generation, setGeneration] = useState(0);
+    const [start] = useState<Start>(() => {
+        if (repeat) return { kind: 'repeat', order: repeat };
+        const draft = orderId === undefined ? readDraft(owner) : null;
+        return draft ? { kind: 'draft', draft } : { kind: 'empty' };
+    });
     const existing = useQuery({
         queryKey: orderKeys.one(orderId ?? 0),
         queryFn: () => ordersApi.get(orderId ?? 0),
@@ -485,8 +640,14 @@ export default function OrderForm({
     if (orderId === undefined) {
         return (
             <OrderFormBody
-                order={null}
+                key={generation}
+                start={generation === 0 ? start : { kind: 'empty' }}
                 lastCustomer={lastCustomer}
+                owner={owner}
+                onFresh={() => {
+                    clearDraft(owner);
+                    setGeneration((n) => n + 1);
+                }}
                 onCancel={onCancel}
                 onSaved={onSaved}
             />
@@ -508,8 +669,10 @@ export default function OrderForm({
     return (
         <OrderFormBody
             key={existing.data.id}
-            order={existing.data}
+            start={{ kind: 'edit', order: existing.data }}
             lastCustomer=""
+            owner={null}
+            onFresh={() => undefined}
             onCancel={onCancel}
             onSaved={onSaved}
         />

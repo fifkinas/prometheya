@@ -1,6 +1,7 @@
 import { useId } from 'react';
 
-import { Input } from '@/components/ui';
+import { DateField, Input } from '@/components/ui';
+import { todayKyivISO } from '@/lib/date';
 
 import { refusalAnchor, type OrderField } from './refusal';
 
@@ -58,7 +59,9 @@ function Field({
  * order and suggesting the earlier ones (`GET /orders/customers`, a native
  * `datalist` — the browser's own list, keyboard and touch included, and a
  * free text still goes through when the customer is new), their number, and
- * the term with the queue's real rule as its hint.
+ * the term with the queue's real rule as its hint. The term is `DateField`
+ * (D14): «дд.мм.рррр» whatever the browser's language, and an unreadable text
+ * is reported up through `onTermReadable` so the press places nothing.
  */
 export default function OrderHeaderFields({
     customer,
@@ -68,6 +71,7 @@ export default function OrderHeaderFields({
     onExternalNumber,
     due,
     onDue,
+    onTermReadable,
     onLeave,
     errors,
 }: {
@@ -78,6 +82,7 @@ export default function OrderHeaderFields({
     onExternalNumber: (value: string) => void;
     due: string;
     onDue: (value: string) => void;
+    onTermReadable: (readable: boolean) => void;
     /** Leaving the term asks the plant at once (D3). */
     onLeave: () => void;
     errors: Partial<Record<OrderField, string>>;
@@ -116,15 +121,18 @@ export default function OrderHeaderFields({
                 value={externalNumber}
                 onChange={(e) => onExternalNumber(e.target.value)}
             />
-            <Field
-                field="due_date"
-                type="date"
+            <DateField
+                id={refusalAnchor('due_date')}
                 label="Термін"
                 hint="Раніший термін — раніше в чергу. Без терміну — в кінець черги."
                 error={errors.due_date}
-                value={due}
-                onChange={(e) => onDue(e.target.value)}
+                value={due || null}
+                min={todayKyivISO()}
+                onChange={(iso) => onDue(iso ?? '')}
+                onValidityChange={onTermReadable}
                 onBlur={onLeave}
+                labelClassName="pl-2 overline text-[13px]! sm:text-xs!"
+                noteClassName="pl-2 text-[13px] sm:text-xs"
             />
         </section>
     );

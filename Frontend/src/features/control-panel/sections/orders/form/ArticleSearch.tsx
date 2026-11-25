@@ -61,7 +61,9 @@ export default function ArticleSearch({
                         label={article.name}
                         src={catalogThumbUrl('battery', article.id, article.media)}
                     />
-                    <span className="flex min-w-0 flex-1 flex-col">
+                    {/* Under 480 px a long code wraps (anywhere) instead of the «…»
+                        cut: on a phone the row grows and the code is read whole. */}
+                    <span className="flex min-w-0 flex-1 flex-col max-[479px]:[&_.truncate]:overflow-visible max-[479px]:[&_.truncate]:whitespace-normal max-[479px]:[&_.truncate]:[overflow-wrap:anywhere]">
                         <BatteryName
                             name={article.name}
                             color={article.color}
