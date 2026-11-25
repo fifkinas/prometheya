@@ -300,6 +300,19 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
         if (question) askNow({ ...question, due_date: iso || null });
     };
 
+    // An order being corrected arrives without the card's colour mark and
+    // photo; the catalogue supplies them once it has loaded.
+    const card = new Map((articles.data ?? []).map((article) => [article.id, article]));
+    const shownLines = lines.map((line) => {
+        const article = card.get(line.battery_id);
+        if (!article || (line.color !== null && line.media !== null)) return line;
+        return {
+            ...line,
+            color: line.color ?? article.color ?? null,
+            media: line.media ?? article.media,
+        };
+    });
+
     const linesBlock = (
         <OrderLines
             articles={{
@@ -307,7 +320,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                 isPending: articles.isPending,
                 error: articles.isError ? stationErrorText(articles.error) : null,
             }}
-            lines={lines}
+            lines={shownLines}
             phone={phone}
             onAdd={addLine}
             onQuantity={(batteryId, text) => {
@@ -396,7 +409,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
         />
     );
 
-    const card = 'flex flex-col gap-6 rounded-lg border border-line bg-surface p-5';
+    const cardBox = 'flex flex-col gap-6 rounded-lg border border-line bg-surface p-5';
     return (
         <div className="flex min-w-0 flex-col gap-4">
             <div className="flex flex-col items-start gap-2">
@@ -410,7 +423,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
             </div>
             {wide ? (
                 <div className="grid grid-cols-[minmax(0,62fr)_minmax(0,38fr)] items-start gap-5">
-                    <div className={card}>
+                    <div className={cardBox}>
                         {linesBlock}
                         <div className="border-t border-line pt-6">{noteBlock}</div>
                         {filesBlock && (
@@ -425,10 +438,10 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
                 </div>
             ) : (
                 <div className="flex flex-col gap-4">
-                    <div className={card}>{linesBlock}</div>
+                    <div className={cardBox}>{linesBlock}</div>
                     {header}
                     {answer}
-                    <div className={card}>
+                    <div className={cardBox}>
                         {noteBlock}
                         {filesBlock && (
                             <div className="border-t border-line pt-6">{filesBlock}</div>

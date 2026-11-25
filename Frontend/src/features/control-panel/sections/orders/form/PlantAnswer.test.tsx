@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -54,11 +54,14 @@ describe('PlantAnswer — the date (amendment A)', () => {
         expect(onSetDue).toHaveBeenCalledWith('2026-12-15');
     });
 
-    it('no term: the end of the queue, and its date as the act', async () => {
+    it('no term: the plain end-of-queue sentence, the slowest stage, its date as the act — no warning', async () => {
         const onSetDue = draw(check(), null);
         expect(
-            screen.getByText('Без терміну замовлення стає в кінець черги: ≈ 12.12'),
+            screen.getByText(/Без терміну замовлення стає в кінець черги: ≈ 12\.12/),
         ).toBeInTheDocument();
+        expect(screen.getByText('найповільніший етап — паяння')).toBeInTheDocument();
+        // No term is not a warning: no tone box anywhere in the answer.
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Поставити термін 12.12' }));
         expect(onSetDue).toHaveBeenCalledWith('2026-12-12');
     });
@@ -135,7 +138,9 @@ describe('PlantAnswer — the shelf (amendment C)', () => {
         expect(screen.queryByRole('table')).not.toBeInTheDocument();
         const blocks = screen.getByRole('list', { name: 'Комплектуючі' });
         expect(blocks).toHaveTextContent('Балансувальний провід');
-        expect(blocks).toHaveTextContent(/Потрібно 5\s400 шт/);
-        expect(blocks).toHaveTextContent(/Не вистачає 400 шт/);
+        // Every labelled number is one unbreakable group; the line wraps between groups.
+        expect(within(blocks).getByText(/^Потрібно 5\s400 шт$/)).toHaveClass('whitespace-nowrap');
+        expect(within(blocks).getByText(/^На складі 5\s000 шт$/)).toHaveClass('whitespace-nowrap');
+        expect(within(blocks).getByText(/^Не вистачає 400 шт$/)).toHaveClass('whitespace-nowrap');
     });
 });

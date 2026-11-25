@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 import type { StockAnswer, StockLine } from '@/api/orders.api';
 
@@ -90,11 +90,17 @@ export default function OrderStockLines({
                                         : []),
                                     `На складі ${amount(line.in_stock, line.unit)}`,
                                     `Іншим замовленням ${amount(line.reserved, line.unit)}`,
-                                ].join(' · ')}
+                                ].map((group, index) => (
+                                    // A labelled number is one group: the line wraps between groups, never inside one.
+                                    <Fragment key={group}>
+                                        {index > 0 && ' · '}
+                                        <span className="whitespace-nowrap">{group}</span>
+                                    </Fragment>
+                                ))}
                                 {line.short > 0 && (
                                     <>
                                         {' · '}
-                                        <span className="font-semibold text-danger">
+                                        <span className="whitespace-nowrap font-semibold text-danger">
                                             Не вистачає {amount(line.short, line.unit)}
                                         </span>
                                     </>
@@ -137,22 +143,22 @@ export default function OrderStockLines({
                                     <th scope="row" className="py-2 pr-4 text-left font-normal">
                                         <span className="font-semibold text-ink">{line.name}</span>
                                     </th>
-                                    <td className="px-2 py-2 text-right text-ink">
+                                    <td className="whitespace-nowrap px-2 py-2 text-right text-ink">
                                         {amount(line.needed, line.unit)}
                                     </td>
                                     {showWrittenOff && (
-                                        <td className="px-2 py-2 text-right text-ink">
+                                        <td className="whitespace-nowrap px-2 py-2 text-right text-ink">
                                             {amount(line.written_off, line.unit)}
                                         </td>
                                     )}
-                                    <td className="px-2 py-2 text-right text-ink">
+                                    <td className="whitespace-nowrap px-2 py-2 text-right text-ink">
                                         {amount(line.in_stock, line.unit)}
                                     </td>
-                                    <td className="px-2 py-2 text-right text-ink">
+                                    <td className="whitespace-nowrap px-2 py-2 text-right text-ink">
                                         {amount(line.reserved, line.unit)}
                                     </td>
                                     <td
-                                        className={`px-2 py-2 text-right ${
+                                        className={`whitespace-nowrap px-2 py-2 text-right ${
                                             line.short > 0
                                                 ? 'font-semibold text-danger'
                                                 : 'text-ink-muted'

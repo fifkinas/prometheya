@@ -6,7 +6,7 @@ import BatteryName from '@/components/BatteryName';
 import { Combobox } from '@/components/ui';
 import { CatalogThumb } from '@/components/ui/CatalogThumb';
 
-import { articleMatches } from './entry';
+import { articleMatches, THUMB } from './entry';
 
 /**
  * «Пошук виробу» — the one entry field of the order («У-9a», P-167 D2).
@@ -57,7 +57,7 @@ export default function ArticleSearch({
                 <span className="flex items-center gap-3">
                     <CatalogThumb
                         size="sm"
-                        className="text-xs!"
+                        className={THUMB}
                         label={article.name}
                         src={catalogThumbUrl('battery', article.id, article.media)}
                     />
@@ -65,7 +65,7 @@ export default function ArticleSearch({
                         <BatteryName
                             name={article.name}
                             color={article.color}
-                            className="font-mono text-sm font-semibold text-ink"
+                            className="text-sm font-semibold text-ink"
                         />
                         <span className="text-[13px] text-ink-muted sm:text-xs">
                             {[

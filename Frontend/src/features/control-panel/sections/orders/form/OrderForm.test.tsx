@@ -151,6 +151,12 @@ describe('OrderForm', () => {
         ]);
         expect(options[0]).toHaveAttribute('aria-selected', 'true');
         expect(options[2]).toHaveTextContent('уже в замовленні · Enter — до кількості');
+        // The code is the sans face at 600, as `bn()` draws it, never monospace.
+        const [first] = options;
+        if (!first) throw new Error('the list of matches is empty');
+        const code = within(first).getByText('PRO-3S4P-21700-EVE50E-01');
+        expect(code.closest('.font-mono')).toBeNull();
+        expect(code.parentElement).toHaveClass('font-semibold');
     });
 
     it('Enter adds a line and lands in its quantity; Enter there returns to the search, cleared', async () => {
@@ -196,6 +202,11 @@ describe('OrderForm', () => {
         expect(press).toHaveAccessibleDescription(
             'Додайте виріб — тоді замовлення можна розмістити.',
         );
+        expect(
+            screen.getByText(
+                'Після розміщення завод отримає замовлення в Telegram і побачить його в цьому розділі.',
+            ),
+        ).toBeInTheDocument();
     });
 
     it('asks the plant 600 ms after the last change and says «Очікуйте» meanwhile', async () => {

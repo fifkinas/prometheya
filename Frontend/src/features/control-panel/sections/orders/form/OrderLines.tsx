@@ -8,7 +8,7 @@ import { CatalogThumb } from '@/components/ui/CatalogThumb';
 
 import { pieces } from '../words';
 import ArticleSearch from './ArticleSearch';
-import { focusSoon, qtyId, SEARCH_ID, type Line } from './entry';
+import { focusSoon, qtyId, SEARCH_ID, THUMB, type Line } from './entry';
 import { caretAfterDigits, groupQuantity, quantityOf, totalWords } from './quantity';
 import { refusalAnchor } from './refusal';
 
@@ -170,11 +170,11 @@ export default function OrderLines({
                             id={refusalAnchor('items', line.battery_id)}
                             className="flex flex-col gap-2 rounded-md border border-line bg-surface-raised/40 p-3"
                         >
-                            {/* The article whole on its own line, as picture AP3 draws it. */}
+                            {/* The article whole on its own line, as picture AP3 draws it; a long code wraps anywhere rather than being cut. */}
                             <BatteryName
                                 name={line.article}
                                 color={line.color}
-                                className="min-w-0 font-mono text-sm font-semibold text-ink"
+                                className="min-w-0 text-sm font-semibold text-ink [&_.truncate]:overflow-visible [&_.truncate]:whitespace-normal [&_.truncate]:[overflow-wrap:anywhere]"
                             />
                             <span className="flex items-start justify-between gap-3">
                                 <span className="flex min-w-0 flex-col items-start gap-1">
@@ -189,18 +189,6 @@ export default function OrderLines({
                                             можна
                                         </span>
                                     )}
-                                    {/* Not in the picture: a line has to be removable on a
-                                        phone too, so it stands quietly under the name. */}
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="ghost"
-                                        className="-ml-3"
-                                        onClick={() => onRemove(line.battery_id)}
-                                        aria-label={`Прибрати ${line.article}`}
-                                    >
-                                        Прибрати
-                                    </Button>
                                 </span>
                                 <QuantityField
                                     line={line}
@@ -211,6 +199,20 @@ export default function OrderLines({
                                     onLeave={onLeave}
                                 />
                             </span>
+                            {/* Not in the picture: a line has to be removable on a phone
+                                too. A real 44 px button on its own row with its edge drawn,
+                                so it reads as a button and its hit area never meets the
+                                quantity field's. */}
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="min-w-11 self-start border border-line md:h-11"
+                                onClick={() => onRemove(line.battery_id)}
+                                aria-label={`Прибрати ${line.article}`}
+                            >
+                                Прибрати
+                            </Button>
                         </li>
                     ))}
                 </ul>
@@ -234,7 +236,7 @@ export default function OrderLines({
                                 <span className="flex min-w-0 items-center gap-3">
                                     <CatalogThumb
                                         size="sm"
-                                        className="text-xs!"
+                                        className={THUMB}
                                         label={line.article}
                                         src={
                                             line.media
@@ -250,7 +252,7 @@ export default function OrderLines({
                                         <BatteryName
                                             name={line.article}
                                             color={line.color}
-                                            className="font-mono text-sm font-semibold text-ink"
+                                            className="text-sm font-semibold text-ink"
                                         />
                                         {line.display_name && (
                                             <span className="text-xs text-ink-muted">

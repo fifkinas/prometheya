@@ -5,13 +5,15 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
 import { changes } from '../src/features/panel-overview/overviewFixtures.ts';
-import { order, orderArticle, stockLine } from '../src/test/orders.ts';
+import { orderArticle, orderDetail, orderItem, stockLine } from '../src/test/orders.ts';
 
 /**
  * «У-9a»: the new order form (P-167, layout A) at the widths the owner's
  * pictures were drawn for — a phone at 375, the office tablet at 1024×768 and
- * the director's desktop at 1440×900 — empty, with lines and a clean answer,
- * with a short shelf, and with a term the plant cannot make.
+ * the director's desktop at 1440×900 — empty, the list of matches with the
+ * answer still computing, a clean answer, a short shelf, a term the plant
+ * cannot make and the same after its offered term, no term, cards without
+ * components («unknown», the plant today), the two refusals and the edit page.
  *
  * Run by `npm run e2e:fit` (e2e/fit.config.ts): no backend. Every `/api/`
  * request is answered here; `POST /orders/check` answers by the case.
@@ -23,6 +25,10 @@ import { order, orderArticle, stockLine } from '../src/test/orders.ts';
  * «before» case — the form before «У-9a» at 375 with a short shelf — against
  * a tree that still has it.
  */
+
+// Playwright's `locale` does not reach the browser's own date field; the
+// browser's UI language does, so the field reads «дд.мм.рррр».
+test.use({ launchOptions: { args: ['--lang=uk-UA'] } });
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = process.env.U9A_FIT_DIR?.trim() || path.join(HERE, '.output', 'order-form');
@@ -50,14 +56,17 @@ const SESSION = {
     is_external: false,
 };
 
+// Each card carries its colour mark, as the plant's cards do: a hollow dot on
+// every row would read as a status nobody explains.
 const ARTICLES = [
-    orderArticle(),
+    orderArticle({ color: { bg: '#1d4ed8', fg: '#ffffff' } }),
     orderArticle({
         id: 8,
         name: 'PRO-4S2P-18650-LG35',
         display_name: '4S2P LG 35',
         cell_code: 'LG35',
         manufacturer: 'LG',
+        color: { bg: '#15803d', fg: '#ffffff' },
     }),
     orderArticle({
         id: 9,
@@ -65,19 +74,45 @@ const ARTICLES = [
         display_name: '6S3P Molicel P45B',
         cell_code: 'P45B',
         manufacturer: 'Molicel',
+        color: { bg: '#b45309', fg: '#ffffff' },
+    }),
+    // Two more «3S» cards so the list of matches has the shape of picture A2.
+    orderArticle({
+        id: 10,
+        name: 'PRO-3S6P-21700-50S-01',
+        display_name: '3S6P Samsung 50S',
+        cell_code: '50S',
+        manufacturer: 'Samsung',
+        color: { bg: '#7e22ce', fg: '#ffffff' },
+    }),
+    orderArticle({
+        id: 11,
+        name: 'PRO-13S4P-21700-EVE50E-01',
+        display_name: '13S4P EVE 50E',
+        cell_code: 'EVE50E',
+        manufacturer: 'EVE',
+        color: { bg: '#be123c', fg: '#ffffff' },
     }),
 ];
 
-type Answer = 'clean' | 'short' | 'late';
+/** How `POST /orders/check` answers in a case; `hold` never answers. */
+type Answer = 'clean' | 'short' | 'late' | 'unknown' | 'hold';
 
 const STAGES = { assembled: null, welded: null, soldered: null, testing: null };
 
-function eta(at: string, clean: string | null) {
+/** The plant finishes the draft on 10.12; soldering is the slowest stage. */
+const AT = '2026-12-10';
+/** The term the clean and short cases set (pictures A3 / A4). */
+const TERM = '2026-12-12';
+/** The term the late case sets: the plant cannot make it, and № 40 slips. */
+const LATE_TERM = '2026-12-05';
+
+function eta(clean: string | null) {
     return {
         state: 'estimate',
         days: 9,
         hours: 4,
-        at,
+        at: AT,
         bottleneck: 'soldered',
         stages: [],
         articles: [{ battery_id: 7, stages: STAGES }],
@@ -128,7 +163,13 @@ const SHORT_LINES = [
     }),
 ];
 
-function check(kind: Answer, due: string | null) {
+/** As the server answers: a term before 10.12 gets the clean one; № 40 slips only behind such a term. */
+function check(kind: Exclude<Answer, 'hold'>, due: string | null) {
+    const early = due !== null && due < AT;
+    const queue = {
+        ahead: [38, 40],
+        late: kind === 'late' && early ? [{ id: 40, at: AT, due_date: '2026-12-09' }] : [],
+    };
     if (kind === 'short') {
         return {
             status: 'short',
@@ -136,8 +177,21 @@ function check(kind: Answer, due: string | null) {
             missing: [],
             short_words: 'Комірка EVE 50E, Балансувальний провід',
             sentence: 'Не вистачає: Комірка EVE 50E — 16 200 шт, Балансувальний провід — 400 шт',
-            eta: eta('2026-12-12', due && due < '2026-12-12' ? '2026-12-12' : null),
-            queue: { ahead: [38, 40], late: [] },
+            eta: eta(early ? AT : null),
+            queue,
+        };
+    }
+    if (kind === 'unknown') {
+        // `order_stock.sentence()` for three cards without components — the plant today.
+        const missing = ARTICLES.slice(0, 3).map((article) => article.name);
+        return {
+            status: 'unknown',
+            lines: [],
+            missing,
+            short_words: '',
+            sentence: `Для ${missing.join(', ')} не заповнено комплектуючі (Батареї → картка → Комплектуючі) — перевірку не виконано`,
+            eta: eta(early ? AT : null),
+            queue,
         };
     }
     return {
@@ -146,19 +200,35 @@ function check(kind: Answer, due: string | null) {
         missing: [],
         short_words: '',
         sentence: 'Складу вистачає',
-        eta: eta('2026-12-12', kind === 'late' ? '2026-12-12' : null),
-        queue: {
-            ahead: [38, 40],
-            late: kind === 'late' ? [{ id: 40, at: '2026-12-04', due_date: '2026-12-01' }] : [],
-        },
+        eta: eta(early ? AT : null),
+        queue,
     };
 }
+
+/** The order the edit page corrects: 120 of the first line already made. */
+const EDITED = orderDetail({
+    due_date: TERM,
+    items: [
+        orderItem({ quantity: 2700, made: 120 }),
+        orderItem({
+            battery_id: 8,
+            article: 'PRO-4S2P-18650-LG35',
+            display_name: '4S2P LG 35',
+            quantity: 600,
+        }),
+    ],
+    total: 3300,
+    made: 120,
+});
+
+/** The body `domain_error_handler` sends for a term refused at «Термін». */
+const TERM_REFUSAL = { detail: 'Термін не може бути в минулому', where: { field: 'due_date' } };
 
 async function openForm(
     browser: Browser,
     size: { width: number; height: number },
     kind: Answer,
-    opts: { coarse?: boolean; theme?: 'light' | 'dark' } = {},
+    opts: { coarse?: boolean; theme?: 'light' | 'dark'; refuse?: boolean; edit?: boolean } = {},
 ): Promise<Page> {
     const context = await browser.newContext({
         viewport: size,
@@ -174,11 +244,7 @@ async function openForm(
     );
     page.on('console', (message) => {
         if (message.type() === 'error')
-            appendFileSync(
-                path.join(OUT, 'errors.txt'),
-                `console: ${message.text()}
-`,
-            );
+            appendFileSync(path.join(OUT, 'errors.txt'), `console: ${message.text()}\n`);
     });
     if (opts.coarse) {
         const cdp = await context.newCDPSession(page);
@@ -214,12 +280,18 @@ async function openForm(
                 case '/api/v1/changes':
                     return json(changes());
                 case '/api/v1/orders':
-                    return json(envelope([order()]));
+                    if (request.method() === 'POST' && opts.refuse)
+                        return route.fulfill({ status: 422, json: TERM_REFUSAL });
+                    return json(envelope([EDITED]));
+                case '/api/v1/orders/12':
+                    return json(envelope(EDITED));
                 case '/api/v1/orders/articles':
                     return json(envelope(ARTICLES));
                 case '/api/v1/orders/customers':
                     return json(envelope(['ТОВ «Дніпро-Енерго»', 'ФОП Савчук']));
                 case '/api/v1/orders/check': {
+                    // Held: the answer is still being computed, «Очікуйте — рахуємо…».
+                    if (kind === 'hold') return undefined;
                     const body = (request.postDataJSON() ?? {}) as { due_date?: string | null };
                     return json(envelope(check(kind, body.due_date ?? null)));
                 }
@@ -233,7 +305,12 @@ async function openForm(
         () => undefined,
     );
     await page.goto('/panel/production/orders', { waitUntil: 'networkidle' });
-    await page.getByRole('button', { name: 'Нове замовлення' }).first().click();
+    if (opts.edit) {
+        await page.getByRole('button', { name: /№ 12/ }).first().click();
+        await page.getByRole('button', { name: 'Виправити' }).click();
+    } else {
+        await page.getByRole('button', { name: 'Нове замовлення' }).first().click();
+    }
     return page;
 }
 
@@ -333,6 +410,8 @@ const WIDTHS = [
     { name: '1024x768', size: { width: 1024, height: 768 }, coarse: false },
     { name: '1440x900', size: { width: 1440, height: 900 }, coarse: false },
 ];
+const PHONE = WIDTHS[0] ?? { name: '375', size: { width: 375, height: 812 }, coarse: true };
+const DESK = WIDTHS[2] ?? { name: '1440x900', size: { width: 1440, height: 900 }, coarse: false };
 
 async function addLine(page: Page, text: string, qty: string) {
     const search = page.getByRole('combobox', { name: 'Пошук виробу' });
@@ -345,6 +424,78 @@ async function addLine(page: Page, text: string, qty: string) {
     await quantity.press('Enter');
 }
 
+async function setTerm(page: Page, iso: string) {
+    await page.getByLabel('Термін').fill(iso);
+    await page.getByLabel('Термін').blur();
+}
+
+/**
+ * Where the press stands with the page at its top, and whether its card
+ * covers the shelf sentence — the first line of «Завод відповідає».
+ */
+async function pressOf(page: Page) {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    return page.evaluate(() => {
+        const button = Array.from(document.querySelectorAll('button')).find((b) =>
+            /^(Розмістити|Зберегти зміни)/.test((b.textContent ?? '').trim()),
+        );
+        const card = button?.closest('section');
+        const answer = document.getElementById('order-form-plant')?.closest('section');
+        const sentence = answer?.querySelector('h3 + * p, h3 + p, h3 ~ div p');
+        const r = button?.getBoundingClientRect();
+        const c = card?.getBoundingClientRect();
+        // The words themselves, not the tone box around them.
+        const words = document.createRange();
+        if (sentence) words.selectNodeContents(sentence);
+        const s = sentence ? words.getBoundingClientRect() : undefined;
+        return {
+            text: (button?.textContent ?? '').trim(),
+            top: Math.round(r?.top ?? -1),
+            bottom: Math.round(r?.bottom ?? -1),
+            vh: window.innerHeight,
+            cardTop: Math.round(c?.top ?? -1),
+            sentence: (sentence?.textContent ?? '').trim().slice(0, 40),
+            sentenceBottom: Math.round(s?.bottom ?? -1),
+            sticky: card ? getComputedStyle(card).position : 'none',
+        };
+    });
+}
+
+/** Warning-tone boxes on the form (`role=status` carries the warnings). */
+async function warningsOf(page: Page): Promise<string[]> {
+    return page
+        .locator('[role="status"]')
+        .evaluateAll((els) => els.map((el) => (el.textContent ?? '').trim().slice(0, 80)));
+}
+
+async function shoot(
+    page: Page,
+    name: string,
+    lines: string[] = [],
+    opts: { screen?: boolean; full?: boolean } = {},
+) {
+    const m = await overflowOf(page);
+    expect(m.page).toBeLessThanOrEqual(0);
+    const press = await pressOf(page);
+    const covered =
+        press.sticky === 'sticky' && press.cardTop >= 0 && press.cardTop < press.sentenceBottom;
+    record(name, [
+        `page sideways overflow: ${m.page}px`,
+        `spills: ${m.spills.join(' | ') || 'none'}`,
+        `smallest text: ${m.smallest.size}px «${m.smallest.text}»`,
+        `press «${press.text}» at ${press.top}–${press.bottom}px, viewport ${press.vh}px, ${
+            press.bottom <= press.vh && press.top >= 0 ? 'inside' : 'OUTSIDE'
+        } the first screen; card ${press.sticky}, top ${press.cardTop}px`,
+        `shelf sentence «${press.sentence}» ends at ${press.sentenceBottom}px — ${
+            covered ? 'COVERED by the press card' : 'clear of the press card'
+        }`,
+        ...lines,
+    ]);
+    if (opts.full !== false)
+        await page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage: true });
+    if (opts.screen) await page.screenshot({ path: path.join(OUT, `${name}-screen.png`) });
+}
+
 test.describe('the new form', () => {
     test.skip(STEP0, 'the «before» run only');
 
@@ -352,17 +503,7 @@ test.describe('the new form', () => {
         test(`empty at ${width.name}`, async ({ browser }) => {
             const page = await openForm(browser, width.size, 'clean', { coarse: width.coarse });
             await expect(page.getByRole('heading', { name: 'Нове замовлення' })).toBeVisible();
-            const m = await overflowOf(page);
-            expect(m.page).toBeLessThanOrEqual(0);
-            record(`empty-${width.name}`, [
-                `page sideways overflow: ${m.page}px`,
-                `spills: ${m.spills.join(' | ') || 'none'}`,
-                `smallest text: ${m.smallest.size}px «${m.smallest.text}»`,
-            ]);
-            await page.screenshot({
-                path: path.join(OUT, `empty-${width.name}.png`),
-                fullPage: true,
-            });
+            await shoot(page, `empty-${width.name}`);
         });
 
         for (const kind of ['clean', 'short', 'late'] as const) {
@@ -370,45 +511,173 @@ test.describe('the new form', () => {
                 const page = await openForm(browser, width.size, kind, { coarse: width.coarse });
                 await addLine(page, '3s4p', '2700');
                 await addLine(page, 'lg35', '600');
-                if (kind === 'late') {
-                    await page.getByLabel('Термін').fill('2026-12-10');
-                    await page.getByLabel('Термін').blur();
-                }
+                await setTerm(page, kind === 'late' ? LATE_TERM : TERM);
                 await expect(page.getByText('Перед ним у черзі: № 38, № 40')).toBeVisible();
-                const m = await overflowOf(page);
-                expect(m.page).toBeLessThanOrEqual(0);
-                const press = await page
-                    .getByRole('button', { name: /^Розмістити/ })
-                    .evaluate((el) => {
-                        const r = el.getBoundingClientRect();
-                        return {
-                            text: el.textContent,
-                            top: Math.round(r.top),
-                            h: Math.round(r.height),
-                            vh: window.innerHeight,
-                        };
-                    });
-                record(`${kind}-${width.name}`, [
-                    `page sideways overflow: ${m.page}px`,
-                    `spills: ${m.spills.join(' | ') || 'none'}`,
-                    `smallest text: ${m.smallest.size}px «${m.smallest.text}»`,
-                    `press «${press.text}» at ${press.top}px, ${press.h}px tall, viewport ${press.vh}px`,
-                ]);
-                await page.screenshot({
-                    path: path.join(OUT, `${kind}-${width.name}.png`),
-                    fullPage: true,
-                });
-                await page.screenshot({ path: path.join(OUT, `${kind}-${width.name}-screen.png`) });
+                if (kind === 'late')
+                    await expect(
+                        page.getByText(/Найближчий термін без запізнень — 10\.12/).first(),
+                    ).toBeVisible();
+                else
+                    await expect(
+                        page.getByRole('button', {
+                            name:
+                                kind === 'short'
+                                    ? /попри нестачу/
+                                    : width.coarse
+                                      ? /^Розмістити: /
+                                      : /до 12\.12$/,
+                        }),
+                    ).toBeVisible();
+                await shoot(page, `${kind}-${width.name}`, [], { screen: true });
             });
         }
     }
 
-    test('light theme at 1440x900, short', async ({ browser }) => {
-        const page = await openForm(browser, { width: 1440, height: 900 }, 'short', {
-            theme: 'light',
+    for (const width of [PHONE, DESK]) {
+        test(`search at ${width.name}`, async ({ browser }) => {
+            const page = await openForm(browser, width.size, 'hold', { coarse: width.coarse });
+            await addLine(page, 'PRO-3S6P', '1500');
+            const search = page.getByRole('combobox', { name: 'Пошук виробу' });
+            await search.click();
+            await search.fill('3s');
+            const options = page.getByRole('listbox').getByRole('option');
+            await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+            await expect(page.getByText(/^Очікуйте — рахуємо/)).toBeVisible({ timeout: 5000 });
+            const names = await options.evaluateAll((els) =>
+                els.map((el) => (el.textContent ?? '').trim().slice(0, 60)),
+            );
+            const m = await overflowOf(page);
+            expect(m.page).toBeLessThanOrEqual(0);
+            record(`search-${width.name}`, [
+                `page sideways overflow: ${m.page}px`,
+                `spills: ${m.spills.join(' | ') || 'none'}`,
+                `smallest text: ${m.smallest.size}px «${m.smallest.text}»`,
+                `matches of «3s»: ${names.join(' | ')}`,
+                'answer: «Очікуйте — рахуємо комплектуючі й перевіряємо склад…» (check held)',
+            ]);
+            await page.screenshot({ path: path.join(OUT, `search-${width.name}.png`) });
         });
+
+        test(`noterm at ${width.name}`, async ({ browser }) => {
+            const page = await openForm(browser, width.size, 'clean', { coarse: width.coarse });
+            await addLine(page, '3s4p', '2700');
+            await addLine(page, 'lg35', '600');
+            await expect(
+                page.getByText(/Без терміну замовлення стає в кінець черги: ≈ 10\.12/),
+            ).toBeVisible();
+            const warnings = await warningsOf(page);
+            await shoot(page, `noterm-${width.name}`, [
+                `warning boxes: ${warnings.length ? warnings.join(' | ') : 'none'}`,
+            ]);
+        });
+
+        test(`unknown at ${width.name}`, async ({ browser }) => {
+            const page = await openForm(browser, width.size, 'unknown', { coarse: width.coarse });
+            await addLine(page, '3s4p', '2700');
+            await addLine(page, 'lg35', '600');
+            await addLine(page, 'p45b', '300');
+            await setTerm(page, TERM);
+            await expect(page.getByText(/не заповнено комплектуючі/)).toBeVisible();
+            const press = page.getByRole('button', { name: /^Розмістити/ });
+            // The phone's short label names the pieces only (`pressLabel`).
+            await expect(press).toHaveText(width.coarse ? /^Розмістити: / : /до 12\.12$/);
+            const looks: string = await press.evaluate(
+                (el: Element) => el.getAttribute('class') ?? '',
+            );
+            const offered = await page.getByRole('button', { name: 'Показати залишки' }).count();
+            const sentence = await page.getByText(/не заповнено комплектуючі/).evaluate((el) => {
+                const r = el.getBoundingClientRect();
+                const box = el.parentElement?.getBoundingClientRect();
+                return {
+                    w: Math.round(r.width),
+                    scroll: el.scrollWidth - el.clientWidth,
+                    inside: box ? r.right <= box.right + 0.5 && r.left >= box.left - 0.5 : true,
+                };
+            });
+            await shoot(
+                page,
+                `unknown-${width.name}`,
+                [
+                    `press look: ${looks.includes('bg-danger') ? 'DANGER' : looks.includes('bg-success') ? 'green (success)' : looks}`,
+                    `«Показати залишки» offered: ${offered ? 'YES' : 'no'}`,
+                    `sentence box ${sentence.w}px wide, own overflow ${sentence.scroll}px, ${
+                        sentence.inside ? 'inside its column' : 'OUTSIDE its column'
+                    }`,
+                ],
+                { screen: true },
+            );
+        });
+    }
+
+    test('late, the offered term applied, at 1440x900', async ({ browser }) => {
+        const page = await openForm(browser, DESK.size, 'late');
         await addLine(page, '3s4p', '2700');
-        await expect(page.getByRole('button', { name: /попри нестачу/ })).toBeVisible();
-        await page.screenshot({ path: path.join(OUT, 'short-1440x900-light.png'), fullPage: true });
+        await addLine(page, 'lg35', '600');
+        await setTerm(page, LATE_TERM);
+        await page.getByRole('button', { name: 'Поставити термін 10.12' }).first().click();
+        await expect(page.getByRole('button', { name: /^Розмістити.*до 10\.12$/ })).toBeVisible();
+        await expect(page.getByText(/Завод закінчить це замовлення ≈ 10\.12/)).toBeVisible();
+        const term = await page.getByLabel('Термін').inputValue();
+        const warnings = await warningsOf(page);
+        await shoot(page, 'late-applied-1440x900', [
+            `«Термін» holds ${term}`,
+            `warning boxes: ${warnings.length ? warnings.join(' | ') : 'none'}`,
+        ]);
+    });
+
+    test('refusals at 1440x900: an empty quantity, then the term', async ({ browser }) => {
+        const page = await openForm(browser, DESK.size, 'clean', { refuse: true });
+        await addLine(page, '3s4p', '2700');
+        const search = page.getByRole('combobox', { name: 'Пошук виробу' });
+        await search.click();
+        await search.fill('lg35');
+        await search.press('Enter');
+        await setTerm(page, TERM);
+        await page.getByRole('button', { name: /^Розмістити/ }).click();
+        await expect(page.getByText('Не вказано кількість')).toBeVisible();
+        await shoot(page, 'refusal-line-1440x900', [
+            'one flow cannot hold both: the line is filled before the server is asked',
+        ]);
+
+        await page
+            .getByRole('textbox', { name: /^Кількість, шт/ })
+            .last()
+            .fill('600');
+        await page.getByRole('button', { name: /^Розмістити/ }).click();
+        await expect(page.getByText('Термін не може бути в минулому')).toBeVisible();
+        const at = await page
+            .getByText('Термін не може бути в минулому')
+            .evaluate(
+                (el) =>
+                    el.closest('div')?.querySelector('label')?.textContent?.trim() ?? 'no label',
+            );
+        await shoot(page, 'refusal-term-1440x900', [`the refusal stands at «${at}»`]);
+    });
+
+    test('edit at 1440x900', async ({ browser }) => {
+        const page = await openForm(browser, DESK.size, 'clean', { edit: true });
+        await expect(page.getByRole('heading', { name: /Виправити замовлення/ })).toBeVisible();
+        await expect(page.getByText(/уже виготовлено 120 — менше вказати не можна/)).toBeVisible();
+        await expect(page.getByText('Перед ним у черзі: № 38, № 40')).toBeVisible();
+        const files = await page.getByText(/Що це за файл|Файли/).count();
+        await shoot(page, 'edit-1440x900', [
+            `«Пояснення до зміни»: ${(await page.getByLabel('Пояснення до зміни').count()) ? 'shown' : 'MISSING'}`,
+            `files block: ${files ? 'SHOWN' : 'none'}`,
+        ]);
+    });
+
+    test('light theme, short, at 1440x900 and 375', async ({ browser }) => {
+        for (const width of [DESK, PHONE]) {
+            const page = await openForm(browser, width.size, 'short', {
+                theme: 'light',
+                coarse: width.coarse,
+            });
+            await addLine(page, '3s4p', '2700');
+            await addLine(page, 'lg35', '600');
+            await setTerm(page, TERM);
+            await expect(page.getByRole('button', { name: /попри нестачу/ })).toBeVisible();
+            await shoot(page, `short-${width.name}-light`);
+            await page.context().close();
+        }
     });
 });

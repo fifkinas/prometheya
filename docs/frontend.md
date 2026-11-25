@@ -1400,6 +1400,34 @@ layout, so the tests choose a layout by stubbing `matchMedia`.
   only press that sends `acknowledge_short`; with no line it is inactive and
   says why under itself. No confirm dialog: the label is the summary and the
   order is cancelled on its page.
+- **The press is in reach on a wide screen** (corrections after the first look,
+  25.11.2026). In two columns its card is `position: sticky` to the bottom of
+  the viewport inside the right column, opaque, its own border, no shadow.
+  `useStuckOffset` (`PlaceBar.tsx`) sets the offset from two rules, the second
+  winning: the press itself — not the card — stands 16 px above the edge, so
+  the Telegram sentence and «До списку» may run past the fold while stuck; and
+  the card never rises over the words of the first line of «Завод відповідає»
+  (`PLANT_FIRST_LINE`) as the first screen draws them. On 1440 x 900 the press
+  is in the first screen for a clean, short or late answer; a three-line
+  «unknown» sentence or the edit page's explanation pushes it below the fold,
+  because covering the answer is the worse fault. At the column's end the card
+  rests whole.
+- **No term is not a warning.** Without «Термін» the date is the plain form of
+  the clean case — the semibold «Без терміну замовлення стає в кінець черги: ≈
+  10.12», the muted slowest stage, the outline «Поставити термін 10.12». The
+  warning tone is kept for the three real warnings: a term the plant cannot
+  make, another order pushed past its own term, «Найближчий термін без
+  запізнень — …».
+- **A number never parts from its unit.** In the shelf blocks each labelled
+  number is one `whitespace-nowrap` group and the line wraps between groups;
+  the table's cells do not wrap either.
+- **Codes are the sans face at 600 here**, as the approved `bn()` draws them —
+  no `font-mono` in the form: one line in the table and the list of matches
+  (`truncate`), wrapping anywhere on a phone card. «Без фото» in the form's
+  56 x 40 tile is two centred lines at the 12/13 px floor (`THUMB` in
+  `entry.ts`); the shared tile draws it at 10 px, where one line fits, and is
+  unchanged. A line being corrected takes its colour mark and photo from the
+  catalogue once it has loaded.
 - **One form, one token.** `client_token` is minted when the form opens
   (`crypto.randomUUID`, or a version-4 UUID from `getRandomValues` where the
   page is not a secure context), kept across a retry, and replaced only after a

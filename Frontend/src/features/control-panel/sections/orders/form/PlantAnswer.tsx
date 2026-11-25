@@ -6,6 +6,7 @@ import { formatStartDate } from '@/lib/date';
 
 import OrderStockLines from '../OrderStockLines';
 import { aheadWords, etaSentence, WORK_STAGE_WORDS } from '../etaWords';
+import { PLANT_FIRST_LINE } from './entry';
 
 /**
  * «Завод відповідає» («У-9a», P-167 D3 with amendments A and C): what the
@@ -52,7 +53,11 @@ function Shelf({ check }: { check: OrderCheck }) {
               : 'border-warning/40 bg-warning/10';
     return (
         <div className="flex flex-col gap-3">
-            <p className={`m-0 rounded-md border px-4 py-3 text-sm font-semibold text-ink ${tone}`}>
+            {/* `unknown` names every article without components in one sentence; a long code may break anywhere. */}
+            <p
+                id={PLANT_FIRST_LINE}
+                className={`m-0 rounded-md border px-4 py-3 text-sm font-semibold text-ink [overflow-wrap:anywhere] ${tone}`}
+            >
                 {check.sentence}
             </p>
             {check.lines.length > 0 && (
@@ -79,6 +84,19 @@ function SetTerm({ iso, onSetDue }: { iso: string; onSetDue: (iso: string) => vo
         >
             Поставити термін {day(iso)}
         </Button>
+    );
+}
+
+/** The date in its plain form: the semibold sentence, the slowest stage muted under it. */
+function PlainDate({ sentence, stage }: { sentence: string; stage: string }) {
+    return (
+        <p className="m-0 flex flex-col gap-1 text-sm">
+            <span className="font-semibold text-ink">
+                {sentence}
+                <span className="sr-only"> · </span>
+            </span>
+            <span className="text-ink-muted">найповільніший етап — {stage}</span>
+        </p>
     );
 }
 
@@ -113,10 +131,12 @@ function DateAndQueue({
         <>
             <div className={`${DIVIDER} flex flex-col gap-2`}>
                 {due === null ? (
+                    // No term is not a warning: the plain form of the clean case and the act.
                     <>
-                        <p role="status" className={WARNING_BOX}>
-                            Без терміну замовлення стає в кінець черги: ≈ {day(eta.at)}
-                        </p>
+                        <PlainDate
+                            sentence={`Без терміну замовлення стає в кінець черги: ≈ ${day(eta.at)}`}
+                            stage={WORK_STAGE_WORDS[eta.bottleneck]}
+                        />
                         <SetTerm iso={eta.at} onSetDue={onSetDue} />
                     </>
                 ) : plantLater ? (
@@ -134,15 +154,10 @@ function DateAndQueue({
                     </>
                 ) : (
                     <>
-                        <p className="m-0 flex flex-col gap-1 text-sm">
-                            <span className="font-semibold text-ink">
-                                Завод закінчить це замовлення ≈ {day(eta.at)}
-                                <span className="sr-only"> · </span>
-                            </span>
-                            <span className="text-ink-muted">
-                                найповільніший етап — {WORK_STAGE_WORDS[eta.bottleneck]}
-                            </span>
-                        </p>
+                        <PlainDate
+                            sentence={`Завод закінчить це замовлення ≈ ${day(eta.at)}`}
+                            stage={WORK_STAGE_WORDS[eta.bottleneck]}
+                        />
                         {actAtDate && clean !== null && (
                             <>
                                 <p role="status" className={WARNING_BOX}>
@@ -201,7 +216,7 @@ export default function PlantAnswer({
                 Завод відповідає
             </h3>
             {state.kind === 'idle' && (
-                <p className="m-0 text-sm text-ink-muted">
+                <p id={PLANT_FIRST_LINE} className="m-0 text-sm text-ink-muted">
                     Додайте виріб і кількість — завод одразу відповість, чи вистачає складу і коли
                     буде готово.
                 </p>
@@ -209,13 +224,21 @@ export default function PlantAnswer({
             {state.kind === 'waiting' && (
                 // The owner's own word for the wait (02.10.2026, «У-2b»):
                 // «вводит количество… ждёт… там снизу пишет „очікуйте“».
-                <p role="status" className="m-0 text-sm font-semibold text-ink">
+                <p
+                    id={PLANT_FIRST_LINE}
+                    role="status"
+                    className="m-0 text-sm font-semibold text-ink"
+                >
                     Очікуйте — рахуємо комплектуючі й перевіряємо склад…
                 </p>
             )}
             {state.kind === 'failed' && (
                 <div className="flex flex-col gap-2">
-                    <p role="alert" className="m-0 text-sm font-semibold text-danger">
+                    <p
+                        id={PLANT_FIRST_LINE}
+                        role="alert"
+                        className="m-0 text-sm font-semibold text-danger"
+                    >
                         {state.cause}
                     </p>
                     <Button

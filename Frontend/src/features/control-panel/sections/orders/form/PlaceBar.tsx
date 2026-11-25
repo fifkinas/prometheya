@@ -1,7 +1,8 @@
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 import { Button } from '@/components/ui';
 
+import { PLANT_FIRST_LINE } from './entry';
 import { pressLabel } from './press';
 
 /**
@@ -12,13 +13,75 @@ import { pressLabel } from './press';
  * dialog: placing is undone by «Скасувати» on the order, and the label already
  * is the summary.
  *
- * On a wide screen it is the last card of the right column; below that it is
+ * On a wide screen it is the last card of the right column, sticky to the
+ * bottom of the viewport: while the column runs past the first screen the
+ * lower part of «Завод відповідає» scrolls under it, and once the column's end
+ * is in view it rests where the picture draws it. Opaque, its own border, no
+ * shadow; nothing is fixed to the bottom at this width (the dock is `md:hidden`),
+ * so the offset is the layout gap plus the safe area, measured to the press
+ * itself and held clear of the answer's first line (`useStuckOffset`). Below
+ * that it is
  * a bar stuck to the bottom of the page, above the panel's dock and the
  * safe-area inset, with the short label on a phone.
  */
 
+/** The layout gap the stuck press keeps from the bottom edge. */
+const GAP_PX = 16;
+
+/**
+ * The stuck card's distance from the bottom of the screen, in px — negative
+ * when its lower part runs past the fold. Two rules, the second winning:
+ *
+ * - the press itself (not the card) stands 16 px above the edge, so what is
+ *   under it — the Telegram sentence, «До списку» — may run past the fold
+ *   while the column scrolls (on 1440 x 900 the whole card would otherwise
+ *   cover «Завод відповідає»);
+ * - the card never rises over the words of the first line of «Завод
+ *   відповідає» as the first screen draws them. A long first line (three cards without components)
+ *   may push the press below the fold; covering the answer is the worse fault.
+ *
+ * At the column's end the card rests whole. Without `ResizeObserver` (jsdom)
+ * the offset is the plain gap.
+ */
+function useStuckOffset(ref: RefObject<HTMLElement | null>): number {
+    const [offset, setOffset] = useState(GAP_PX);
+    useLayoutEffect(() => {
+        const card = ref.current;
+        if (!card || typeof ResizeObserver === 'undefined') return undefined;
+        const measure = () => {
+            const press = card.querySelector('button');
+            if (!press) return;
+            const below = card.offsetHeight - (press.offsetTop + press.offsetHeight);
+            const reach = GAP_PX - Math.max(0, below);
+            const first = document.getElementById(PLANT_FIRST_LINE);
+            if (!first) {
+                setOffset(reach);
+                return;
+            }
+            // The words, not the tone box around them: the box's bottom padding
+            // may pass under the card. Sticky moves nothing in the layout, so
+            // this is where the words stand with the page at its top.
+            const words = document.createRange();
+            words.selectNodeContents(first);
+            const lineBottom = words.getBoundingClientRect().bottom + window.scrollY;
+            const clear = window.innerHeight - card.offsetHeight - lineBottom;
+            setOffset(Math.floor(Math.min(reach, clear)));
+        };
+        const observer = new ResizeObserver(measure);
+        observer.observe(card);
+        if (card.parentElement) observer.observe(card.parentElement);
+        window.addEventListener('resize', measure);
+        measure();
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('resize', measure);
+        };
+    }, [ref]);
+    return offset;
+}
+
 const TELEGRAM_NEW =
-    'Після розміщення Telegram отримають усі, хто веде замовлення, бригадири й завод; столи збирання побачать замовлення у виборі.';
+    'Після розміщення завод отримає замовлення в Telegram і побачить його в цьому розділі.';
 const TELEGRAM_EDIT =
     'Після збереження кожен, хто отримує замовлення, побачить у Telegram, що саме змінилося.';
 const NOTHING_TO_PLACE = 'Додайте виріб — тоді замовлення можна розмістити.';
@@ -54,6 +117,8 @@ export default function PlaceBar({
     onBack: () => void;
 }) {
     const changeId = useId();
+    const card = useRef<HTMLElement>(null);
+    const offset = useStuckOffset(card);
     const empty = !editing && lines === 0;
     const label = pressLabel({ editing, short, total, due, lines, phone });
 
@@ -105,8 +170,10 @@ export default function PlaceBar({
     if (wide) {
         return (
             <section
+                ref={card}
                 aria-label={editing ? 'Зберегти' : 'Розмістити'}
-                className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-5"
+                style={{ bottom: `calc(env(safe-area-inset-bottom) + ${String(offset)}px)` }}
+                className="sticky z-10 flex flex-col gap-3 rounded-lg border border-line bg-surface p-5"
             >
                 {explanation}
                 {refused}

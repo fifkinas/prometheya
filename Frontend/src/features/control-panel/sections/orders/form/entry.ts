@@ -21,7 +21,18 @@ export interface Line {
     made: number;
 }
 
+/**
+ * The form's 56 x 40 tile at the 12/13 px floor: «Без фото» as two centred
+ * lines with air on every side (picture A2, `.thumb` in the approved CSS).
+ * The shared tile draws the word at 10 px, where one line fits; only this
+ * form raises the size, so only this form needs the break.
+ */
+export const THUMB =
+    'p-0.5 text-center text-[13px]! leading-[1.15] [word-spacing:100vw] sm:text-xs!';
+
 export const SEARCH_ID = 'order-form-items';
+/** The first line of «Завод відповідає», which the stuck press card never covers. */
+export const PLANT_FIRST_LINE = 'order-form-plant-first';
 export const qtyId = (batteryId: number): string => `order-form-qty-${String(batteryId)}`;
 
 /** Focus an element once the next render has drawn it. */
