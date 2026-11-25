@@ -98,6 +98,8 @@ async def test_up_down_up_files_the_notes_once_each_way(db, make_worker, capsys)
 
     await run(db, "revert")
     assert await rows(db, REASONS, like="%видалено вручну 18.11.2026") == [("reset_worker", 4)]
+    said = "«merge» → «reset_worker»: 4, «empty_card» → «reset_worker»: 0"
+    assert said in capsys.readouterr().out
     assert await rows(db, "SELECT to_regclass('public.worker_removals') IS NULL") == [(True,)]
 
     await run(db, "apply")

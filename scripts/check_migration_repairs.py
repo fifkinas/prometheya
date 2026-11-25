@@ -6956,11 +6956,12 @@ def main() -> int:
 
             check(
                 rights("super_admin") == 34
-                and rights("programmer") == 36
+                and rights("programmer") == 37
                 and rights("shift_lead") == 33,
-                "head: «Директор» 34, «Програміст» 36, «Керівник зміни» 33 — each +1 "
+                "head: «Директор» 34, «Програміст» 37, «Керівник зміни» 33 — each +1 "
                 "assign_office_posts from b8d4f2a6c913 («БХ-1», 13.11.2026) over the counts "
-                "[32/79] reads at BEFORE_TWO_NORMS",
+                "[32/79] reads at BEFORE_TWO_NORMS, and «Програміст» +1 more for "
+                "merge_workers from c8e3f1a7d529 («ДЛ-1b», 25.11.2026), seeded to it alone",
             )
             check(
                 post_rights("director") == 28 and post_rights("shift_supervisor") == 17,

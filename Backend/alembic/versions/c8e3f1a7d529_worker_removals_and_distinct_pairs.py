@@ -200,9 +200,13 @@ UNKNOWN_REASON = (
     f"UPDATE {VOIDED} SET reason = :fallback "
     f"WHERE reason IS NULL OR NOT ({REASONS_AFTER}) RETURNING id"
 )
+# RETURNING sees the row after the SET, so the old reason is carried through
+# the join — a bare `RETURNING reason` would count every row as the fallback.
 NEW_REASONS_BACK = (
-    f"UPDATE {VOIDED} SET reason = :fallback "
-    "WHERE reason IN ('merge', 'empty_card') RETURNING reason"
+    f"UPDATE {VOIDED} AS v SET reason = :fallback "
+    f"FROM (SELECT id, reason AS old FROM {VOIDED} "
+    "WHERE reason IN ('merge', 'empty_card')) AS o "
+    "WHERE v.id = o.id RETURNING o.old AS reason"
 )
 
 # The notes of 18.11.2026, one row per number: how many marks, beside how
