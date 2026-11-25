@@ -19,7 +19,9 @@ import json
 import re
 import struct
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from sqlalchemy import func, select
@@ -27,7 +29,7 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
 
 from core import battery_layers, stage_views
-from core.glb import read_glb
+from core.glb import read_glb, write_glb
 from core.security import create_kiosk_token
 from core.timeutils import to_kyiv
 from database.models import (
@@ -61,11 +63,17 @@ def make_glb(gltf: dict, binary: bytes = BINARY) -> bytes:
     return struct.pack("<III", 0x46546C67, 2, 12 + len(chunks)) + chunks
 
 
-def an_assembly(bodies: list[tuple[str | None, str | None]]) -> dict:
+# A body's part: one name, None for a nameless body, or («Р-25h») a chain of
+# names from the outermost group down — `("Holder", "Difference")` is a
+# `Difference` body inside a group named `Holder`.
+Part = str | tuple[str, ...] | None
+
+
+def an_assembly(bodies: list[tuple[Part, str | None]]) -> dict:
     """The SimLab shape of the owner's exports: an axis node, the root assembly, the parts.
 
     One named cell first, so the assembly has a named part below it and is
-    the root, not a part; then one body per `(part name or None, material)`.
+    the root, not a part; then one body per `(part, material)`.
     """
     materials: list[str] = []
     nodes: list[dict] = [
@@ -74,7 +82,7 @@ def an_assembly(bodies: list[tuple[str | None, str | None]]) -> dict:
     ]
     meshes: list[dict] = []
 
-    def body(part: str | None, material: str | None) -> int:
+    def body(part: Part, material: str | None) -> int:
         primitive: dict = {"attributes": {"POSITION": 0}, "mode": 4}
         if material is not None:
             if material not in materials:
@@ -82,9 +90,12 @@ def an_assembly(bodies: list[tuple[str | None, str | None]]) -> dict:
             primitive["material"] = materials.index(material)
         meshes.append({"primitives": [primitive]})
         nodes.append({"name": "Geom3D", "mesh": len(meshes) - 1})
-        leaf = len(nodes) - 1
-        nodes.append({"name": part, "children": [leaf]} if part else {"children": [leaf]})
-        return len(nodes) - 1
+        top = len(nodes) - 1
+        chain = part if isinstance(part, tuple) else (part,)
+        for name in reversed(chain):
+            nodes.append({"name": name, "children": [top]} if name else {"children": [top]})
+            top = len(nodes) - 1
+        return top
 
     nodes[1]["children"].append(body(CELL_NAME, None))
     for part, material in bodies:
@@ -112,9 +123,11 @@ def an_assembly(bodies: list[tuple[str | None, str | None]]) -> dict:
     return gltf
 
 
-# The second export's twelve faces, two kinds, and two unknown CAD names.
-BODIES: list[tuple[str | None, str | None]] = [
-    ("Difference", None),
+# The second export's twelve faces, two kinds, and two unknown CAD names. The
+# `Difference` body sits in a holder-named group, as a CAD artefact name says
+# nothing by itself («Р-25h»): the group above it puts it in «Холдер».
+BODIES: list[tuple[Part, str | None]] = [
+    (("Holder", "Difference"), None),
     ("Bracket 4", None),
     ("Bracket 5", None),
     ("Strip 3P", None),
@@ -159,7 +172,9 @@ class TestTheRuleOrder:
             + [(f"Kvadrat_{n}", None) for n in range(14)]
             + [("JST XH2.54 7P", None)] * 12
             + [("od=1,7 cm id=0,7 cm", None)] * 12
-            + [("Difference", None)] * 6
+            # «Р-25h»: the plates are `Difference` bodies inside a holder group;
+            # the artefact name alone no longer says «Холдер».
+            + [(("Holder 6S3P", "Difference"), None)] * 6
             + [("od=4,6 cm id=2,4 cm", None)] * 14
             + [(f"Insulating ring 21700#{n}", None) for n in range(18)]
             + [("Soldering", None)] * 7
@@ -207,7 +222,8 @@ class TestTheRuleOrder:
         result = battery_layers.classify(gltf, rules(plant("Difference", name_uk="Пластини")))
         (pid,) = pids_of(result, "n:difference")
         assert result.assignments[pid] == "holder"
-        assert result.sources[pid] == battery_layers.SOURCE_TABLE
+        # «Р-25h»: the layer comes from the holder group above the artefact name.
+        assert result.sources[pid] == battery_layers.SOURCE_ANCESTOR
         assert result.names[pid] == "Пластини"
 
     def test_an_appearance_key_in_a_plant_rule_is_ignored(self):
@@ -1179,7 +1195,7 @@ class TestTheDraftedGroups:
         state = (await client.get(tuning_url(battery.id), headers=auth_cookie(boss))).json()
         classified = battery_layers.classify(gltf_of((await the_stored(db, battery)).content))
         for group in state["data"]["groups"]:
-            assert set(group) == TODAYS_GROUP_KEYS | {"draft", "was", "members"}
+            assert set(group) == TODAYS_GROUP_KEYS | {"draft", "was", "members", "reasons"}
             assert (group["draft"], group["was"], group["members"]) == (False, None, [])
             assert group["pids"] == pids_of(classified, group["part"])
             assert group["layer"] == classified.assignments[group["pids"][0]]
@@ -1916,3 +1932,292 @@ class TestTheRefresh:
             refresh_url(battery.id), json={"base_v": "0" * 16}, headers=auth_cookie(worker)
         )
         assert response.status_code == 403
+
+
+# --- «Р-25h»: a CAD artefact name says nothing --------------------------------
+
+PLANT_TREE = Path(__file__).parent / "fixtures" / "plant_model_3s6p_tree.json"
+
+
+def the_plant_tree() -> dict:
+    """The plant's one stored model (PRO-3S6P-21700-50S-01, 21.11.2026) as a tree only.
+
+    Node names, children, which node has a mesh and the material names — no
+    geometry, no buffers. Read from the file `catalog_media` id 1 held on
+    25.11.2026; the file itself is the plant's product and stays out of the
+    repository.
+    """
+    return json.loads(PLANT_TREE.read_text(encoding="utf-8"))
+
+
+def counts_of(result: battery_layers.Classification) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for code in result.assignments.values():
+        counts[code] = counts.get(code, 0) + 1
+    return counts
+
+
+class TestACadArtefactName:
+    def test_the_set_matches_after_normalising_and_the_numbering(self):
+        for name in ("Difference", "Body1", "Extrude-3", "Union_004", "mirror 2", "CUT#1", "solid"):
+            assert battery_layers.is_cad_artefact(battery_layers.normalise(name)), name
+        for name in ("Bodyguard", "Difference cover", "Holder", "Cell_21700 _Sams_50S"):
+            assert not battery_layers.is_cad_artefact(battery_layers.normalise(name)), name
+        assert "difference" not in battery_layers.PART_LAYERS
+
+    def test_under_a_known_part_it_takes_that_parts_layer(self):
+        gltf = an_assembly([(("XT90H-F with cover", "Difference"), "Connector")])
+        result = battery_layers.classify(gltf)
+        (pid,) = pids_of(result, "n:difference")
+        assert result.assignments[pid] == "power"
+        assert result.sources[pid] == battery_layers.SOURCE_ANCESTOR
+        assert result.reasons[pid] == "XT90H-F with cover"
+        assert result.unresolved == []
+
+    def test_two_levels_under_a_known_part_the_unknown_group_between_is_walked_past(self):
+        gltf = an_assembly([(("Holder 6S3P", "Sub-assembly 7", "Difference"), None)])
+        result = battery_layers.classify(gltf)
+        (pid,) = pids_of(result, "n:difference")
+        assert result.assignments[pid] == "holder"
+        assert result.sources[pid] == battery_layers.SOURCE_ANCESTOR
+        assert result.reasons[pid] == "Holder 6S3P"
+
+    def test_under_the_root_its_own_material_decides(self):
+        result = battery_layers.classify(an_assembly([("Difference", "solder")]))
+        (pid,) = pids_of(result, "n:difference")
+        assert result.assignments[pid] == "solder"
+        assert result.sources[pid] == battery_layers.SOURCE_MATERIAL
+        assert result.reasons[pid] == "solder"
+        assert result.by_material == 1
+        assert result.unresolved == [] and result.unknown_parts == []
+
+    def test_with_neither_it_lands_in_other_by_its_name(self):
+        result = battery_layers.classify(an_assembly([("Difference", "[Color I05]")]))
+        (pid,) = pids_of(result, "n:difference")
+        assert result.assignments[pid] == battery_layers.OTHER
+        assert result.sources[pid] == battery_layers.SOURCE_OTHER
+        assert pid not in result.reasons
+        assert result.unknown_parts == ["Difference"]
+
+    def test_the_root_assembly_is_never_the_part_above(self):
+        gltf = an_assembly([("Difference", None)])
+        gltf["nodes"][1]["name"] = "Cell holder assembly"
+        result = battery_layers.classify(gltf)
+        (pid,) = pids_of(result, "n:difference")
+        assert result.assignments[pid] == battery_layers.OTHER
+
+    def test_an_owners_node_rule_still_wins(self):
+        gltf = an_assembly([(("XT90H-F with cover", "Difference"), "Connector")])
+        (pid,) = pids_of(battery_layers.classify(gltf), "n:difference")
+        result = battery_layers.classify(
+            gltf,
+            rules(card("node", str(pid), layer_code="shell", media_sha="b" * 64), sha="b" * 64),
+        )
+        assert result.assignments[pid] == "shell"
+        assert result.sources[pid] == battery_layers.SOURCE_RULE
+
+    def test_an_owners_name_rule_on_the_artefact_still_wins(self):
+        gltf = an_assembly([(("XT90H-F with cover", "Difference"), "Connector")])
+        result = battery_layers.classify(gltf, rules(plant("Difference", layer_code="solder")))
+        (pid,) = pids_of(result, "n:difference")
+        assert result.assignments[pid] == "solder"
+        assert result.sources[pid] == battery_layers.SOURCE_RULE
+
+
+class TestThePlantFile:
+    """The one model the plant stores, by its tree: what moved and what did not."""
+
+    def test_the_counts(self):
+        result = battery_layers.classify(the_plant_tree())
+        # Before «Р-25h» the stored stamp said power 13, holder 3, solder 2.
+        assert counts_of(result) == {
+            "cells": 162,
+            "insulation": 19,
+            "weld_strip": 16,
+            "balancer": 14,
+            "power": 14,
+            "solder": 4,
+        }
+        assert result.unknown_parts == []
+
+    def test_the_three_difference_bodies(self):
+        result = battery_layers.classify(the_plant_tree())
+        # The piece of the XT90 cover follows the connector a family word knows.
+        assert (result.assignments[43], result.sources[43], result.reasons[43]) == (
+            "power",
+            battery_layers.SOURCE_ANCESTOR,
+            "XT90H-F with cover",
+        )
+        for pid in (360, 366):  # the joints of the red and the black lead
+            assert (result.assignments[pid], result.sources[pid], result.reasons[pid]) == (
+                "solder",
+                battery_layers.SOURCE_MATERIAL,
+                "solder",
+            )
+
+    def test_the_owners_three_node_edits_of_21_11_keep_winning(self):
+        tree = the_plant_tree()
+        sha = "c" * 64
+        result = battery_layers.classify(
+            tree,
+            rules(
+                card("node", "43", layer_code="power", media_sha=sha),
+                card("node", "360", layer_code="solder", media_sha=sha),
+                card("node", "366", layer_code="solder", media_sha=sha),
+                sha=sha,
+            ),
+        )
+        assert {result.sources[pid] for pid in (43, 360, 366)} == {battery_layers.SOURCE_RULE}
+        assert counts_of(result) == counts_of(battery_layers.classify(tree))
+
+
+class TestTheReason:
+    def test_each_path_says_its_reason(self):
+        gltf = an_assembly(
+            [
+                ("Kvadrat_1", None),
+                (("XT90H-F with cover", "Difference"), "Connector"),
+                (None, "Nickel"),
+                ("Bracket 4", None),
+                ("Bracket 5", None),
+            ]
+        )
+        plain = battery_layers.classify(gltf)
+        drafted = battery_layers.classify(gltf, rules(plant("Bracket 4", layer_code="holder")))
+        reasons = {
+            reason["pid"]: reason
+            for group in tuning._groups(plain, drafted, {})
+            for reason in group["reasons"]
+        }
+        by_part = {plain.parts[pid]: pid for pid in plain.parts}
+        # `normalise` drops the copy mark: the group key of `Kvadrat_1` is `kvadrat`.
+        assert reasons[by_part["n:kvadrat"]]["kind"] == "name"
+        assert reasons[by_part["n:kvadrat"]]["name"] is None
+        assert reasons[by_part["n:difference"]] == {
+            "pid": by_part["n:difference"],
+            "kind": "ancestor",
+            "name": "XT90H-F with cover",
+        }
+        assert reasons[by_part["a:Nickel"]] == {
+            "pid": by_part["a:Nickel"],
+            "kind": "material",
+            "name": "Nickel",
+        }
+        assert reasons[by_part["n:bracket 4"]]["kind"] == "rule"
+        assert reasons[by_part["n:bracket 5"]] == {
+            "pid": by_part["n:bracket 5"],
+            "kind": "other",
+            "name": None,
+        }
+
+    def test_the_reasons_follow_the_pids(self):
+        result = battery_layers.classify(an_assembly(BODIES))
+        for group in tuning._groups(result, result, {}):
+            assert [reason["pid"] for reason in group["reasons"]] == group["pids"]
+
+
+def an_old_stamp(prepared: media.PreparedModel, *, holder_pid: int) -> media.PreparedModel:
+    """The same model as the first classifier left it: no version, the artefact in «Холдер»."""
+    glb = read_glb(gzip.decompress(prepared.content))
+    glb.gltf["extras"].pop("classifier")
+    glb.gltf["nodes"][holder_pid]["extras"]["layer"] = "holder"
+    raw = write_glb(glb)
+    return replace(
+        prepared,
+        content=gzip.compress(raw, compresslevel=9, mtime=0),
+        byte_size=len(raw),
+        sha256=hashlib.sha256(raw).hexdigest(),
+    )
+
+
+class TestTheClassifierVersion:
+    def test_a_battery_stamp_carries_it_and_a_cell_stamp_does_not(self):
+        battery = media.prepare_model(a_pack(), owner_kind="battery")
+        assert gltf_of(battery.content)["extras"]["classifier"] == battery_layers.CLASSIFIER_VERSION
+        assert media.stamped_classifier_of(battery.content) == battery_layers.CLASSIFIER_VERSION
+        cell = media.prepare_model(a_pack(), owner_kind="cell")
+        assert "classifier" not in (gltf_of(cell.content).get("extras") or {})
+
+    def test_a_file_without_it_is_the_first_order(self):
+        assert media.stamped_classifier({"extras": {}}) == 1
+        assert media.stamped_classifier({}) == 1
+        assert media.stamped_classifier({"extras": {"classifier": True}}) == 1
+
+
+# A pack with two solder joints the first classifier put in «Холдер».
+ARTEFACT_PACK: list[tuple[Part, str | None]] = [*BODIES, ("Difference", "solder")]
+
+
+def the_joint(gltf: dict) -> int:
+    """The mesh node of the `Difference` body straight under the assembly."""
+    result = battery_layers.classify(gltf)
+    (pid,) = [
+        pid
+        for pid, part in result.parts.items()
+        if part == "n:difference" and result.assignments[pid] == "solder"
+    ]
+    return pid
+
+
+async def stored_of(db, battery_id: int) -> tuple[bytes, str, int]:
+    """The stored model's content, sha and size, read afresh — never an expired entity."""
+    content, sha, size = (
+        await db.execute(
+            select(CatalogMedia.content, CatalogMedia.sha256, CatalogMedia.byte_size).where(
+                CatalogMedia.battery_id == battery_id, CatalogMedia.kind == "model3d"
+            )
+        )
+    ).one()
+    return content, sha, size
+
+
+@pytest.mark.db
+class TestTheStartUpRestamp:
+    """The pass commits and rolls back per model, which expires every entity: ids only."""
+
+    async def a_card(self, db, *, old: bool) -> tuple[int, str, int]:
+        name = f"PRO-3S6P-21700-50S-{uuid.uuid4().hex[:4].upper()}"
+        battery = BatteryConfig(name=name)
+        db.add(battery)
+        await db.flush()
+        battery_id = battery.id
+        gltf = an_assembly(ARTEFACT_PACK)
+        joint = the_joint(gltf)
+        prepared = media.prepare_model(make_glb(gltf), owner_kind="battery")
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery_id,
+            kind="model3d",
+            prepared=an_old_stamp(prepared, holder_pid=joint) if old else prepared,
+            actor_name="Тест Завантажувач",
+        )
+        # The card must outlive the pass's own rollbacks.
+        await db.commit()
+        return battery_id, name, joint
+
+    async def test_an_older_stamp_is_rewritten_once(self, db):
+        battery_id, name, joint = await self.a_card(db, old=True)
+        _, before, _ = await stored_of(db, battery_id)
+
+        assert battery_id in await tuning.restamp_older_classifier(db)
+        content, after, size = await stored_of(db, battery_id)
+        gltf = gltf_of(content)
+        assert gltf["extras"]["classifier"] == battery_layers.CLASSIFIER_VERSION
+        assert gltf["nodes"][joint]["extras"]["layer"] == "solder"
+        assert after != before
+        assert size <= media.MAX_STORED_MODEL_BYTES
+        assert await journal(db, f"{name}: {tuning.RECLASSIFIED}")
+
+        assert battery_id not in await tuning.restamp_older_classifier(db)
+        _, again, _ = await stored_of(db, battery_id)
+        assert again == after
+        assert len(await journal(db, f"{name}: {tuning.RECLASSIFIED}")) == 1
+
+    async def test_a_current_stamp_is_never_rewritten(self, db):
+        battery_id, name, _ = await self.a_card(db, old=False)
+        before = await stored_of(db, battery_id)
+
+        assert battery_id not in await tuning.restamp_older_classifier(db)
+        assert await stored_of(db, battery_id) == before
+        assert await journal(db, f"{name}: {tuning.RECLASSIFIED}") == []

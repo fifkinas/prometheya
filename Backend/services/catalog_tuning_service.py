@@ -331,6 +331,31 @@ def _mark(classification: battery_layers.Classification, pid: int) -> str | None
     return None
 
 
+# «Р-25h» — why a part is in its layer, as the one-part editor says it: the
+# kind, and the name it rests on for a part above or a material.
+REASON_RULE = "rule"
+REASON_NAME = "name"
+REASON_ANCESTOR = "ancestor"
+REASON_MATERIAL = "material"
+REASON_OTHER = "other"
+
+_REASON_OF_SOURCE = {
+    battery_layers.SOURCE_RULE: REASON_RULE,
+    battery_layers.SOURCE_TABLE: REASON_NAME,
+    battery_layers.SOURCE_FAMILY: REASON_NAME,
+    battery_layers.SOURCE_ANCESTOR: REASON_ANCESTOR,
+    battery_layers.SOURCE_MATERIAL: REASON_MATERIAL,
+    battery_layers.SOURCE_OTHER: REASON_OTHER,
+}
+
+
+def _reason(classification: battery_layers.Classification, pid: int) -> dict[str, Any]:
+    """One part's reason: `{pid, kind, name}` — `name` only for a part above or a material."""
+    kind = _REASON_OF_SOURCE.get(classification.sources.get(pid, ""), REASON_OTHER)
+    name = classification.reasons.get(pid) if kind in (REASON_ANCESTOR, REASON_MATERIAL) else None
+    return {"pid": pid, "kind": kind, "name": name}
+
+
 def _match_of(part: str) -> tuple[str, str]:
     """The rule that names a whole group: by name for a named one, by appearance otherwise."""
     if part.startswith(battery_layers.PART_NAMED):
@@ -422,6 +447,9 @@ def _groups(
                 "draft": draft,
                 "was": _side_of(*live_value, labels) if draft else None,
                 "members": odd,
+                # «Р-25h»: per part, in `pids` order, why it is in its layer
+                # under the drafted reading — what the one-part editor says.
+                "reasons": [_reason(drafted, pid) for pid in members],
             }
         )
     groups.sort(key=lambda group: (order.get(group["layer"], 99), group["cad_name"].lower()))
@@ -1139,6 +1167,93 @@ async def refresh(
         _journal(db, actor_name, refreshed_line(owner_name))
     await db.commit()
     return {"v": restamped.sha256[:16], "changed": changed, "thumb_reset": thumb_reset}
+
+
+# --- the stored models take a new classifier («Р-25h») -------------------------
+
+# Who the journal names for a rewrite nobody pressed.
+SYSTEM_ACTOR = "Система"
+
+RECLASSIFIED = "модель на столах переписано за новим порядком шарів"
+
+
+def reclassified_line(owner_name: str) -> str:
+    """The journal line of the start-up rewrite of one model."""
+    return f"{owner_name}: {RECLASSIFIED}"
+
+
+async def restamp_older_classifier(db: AsyncSession) -> list[int]:
+    """Rewrite every confirmed battery model whose stamp names an older classifier.
+
+    No path rewrites stored files unattended — «Оновити всі» on «Система» is
+    a person's press — so this runs once after the backend starts (`main.py`).
+    Each model is its own transaction: the row is taken `FOR UPDATE SKIP
+    LOCKED`, so a second process starting at the same moment skips the model
+    the first is rewriting and, once that commits, reads the new stamp and
+    leaves it. A model whose stamp is current is never rewritten; the rewrite
+    is the publish's own (`_restamp_in_force`: the rules in force, never a
+    draft; the snapshot reset only when «Інше» moved), off the event loop,
+    refused past `MAX_STORED_MODEL_BYTES`. Answers the battery ids rewritten.
+    """
+    ids = (
+        (
+            await db.execute(
+                select(CatalogMedia.id)
+                .where(CatalogMedia.kind == "model3d", CatalogMedia.battery_id.isnot(None))
+                .order_by(CatalogMedia.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    rewritten: list[int] = []
+    for media_id in ids:
+        row = (
+            await db.execute(
+                select(CatalogMedia)
+                .where(CatalogMedia.id == media_id)
+                .with_for_update(skip_locked=True)
+            )
+        ).scalar_one_or_none()
+        if row is None or row.battery_id is None:  # gone, or another process holds it
+            await db.rollback()
+            continue
+        battery_id = row.battery_id
+        try:
+            version = await asyncio.to_thread(
+                media.stamped_classifier_of, row.content, row.content_encoding
+            )
+        except ValidationError:
+            logger.warning("reclassify: the model of battery %s does not parse", battery_id)
+            await db.rollback()
+            continue
+        if version >= battery_layers.CLASSIFIER_VERSION:
+            await db.rollback()
+            continue
+        owner_name = await media._require_owner(db, "battery", battery_id)
+        restamped, changed, _ = await _restamp_in_force(
+            db, row, actor_name=SYSTEM_ACTOR, published=0
+        )
+        if restamped.byte_size > media.MAX_STORED_MODEL_BYTES:
+            logger.warning(
+                "reclassify: battery %s would grow to %s bytes, past the stored cap; left as it is",
+                battery_id,
+                restamped.byte_size,
+            )
+            await db.rollback()
+            continue
+        if changed:
+            _journal(db, SYSTEM_ACTOR, reclassified_line(owner_name))
+            rewritten.append(battery_id)
+            logger.info(
+                "reclassify: battery %s restamped from classifier %s to %s, v %s",
+                battery_id,
+                version,
+                battery_layers.CLASSIFIER_VERSION,
+                restamped.sha256[:16],
+            )
+        await db.commit()
+    return rewritten
 
 
 # --- the plant's dictionary and the labels ------------------------------------

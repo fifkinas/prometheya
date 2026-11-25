@@ -15,7 +15,7 @@ import { Button } from '@/components/ui';
 
 import type { PartState } from './partStates';
 import { STATE_WORDS } from './stageViews';
-import { isDanger, partRows, partsWord, ruleFor, type Tree } from './tuningLogic';
+import { isDanger, partRows, partsWord, reasonWords, ruleFor, type Tree } from './tuningLogic';
 
 /** Which editor is open: a whole group, or one opened part of it. */
 export interface EditTarget {
@@ -182,6 +182,8 @@ function PartEditor({
 }) {
     const queryClient = useQueryClient();
     const member = pid === null ? undefined : group.members.find((entry) => entry.pid === pid);
+    // «Р-25h»: why this one part is in its layer, so a correction knows what to change.
+    const reason = pid === null ? null : reasonWords(group, pid);
     const [name, setName] = useState(member?.name_uk ?? group.name_uk);
     const [layer, setLayer] = useState(member?.layer ?? group.layer);
     const [cardOnly, setCardOnly] = useState(false);
@@ -288,10 +290,13 @@ function PartEditor({
             )}
 
             {pid !== null ? (
-                <p className="text-xs text-ink-muted">
-                    Діє лише для цього файлу моделі: після нового завантаження назву однієї деталі
-                    треба дати знову.
-                </p>
+                <>
+                    {reason && <p className="text-xs text-ink-muted">Чому в цьому шарі: {reason}</p>}
+                    <p className="text-xs text-ink-muted">
+                        Діє лише для цього файлу моделі: після нового завантаження назву однієї
+                        деталі треба дати знову.
+                    </p>
+                </>
             ) : group.match_kind === 'appearance' ? (
                 <p className="text-xs text-ink-muted">
                     {many}Правило за виглядом «{group.match_key}» діє лише для цього виробу: на

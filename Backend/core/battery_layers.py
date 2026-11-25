@@ -59,6 +59,17 @@ material says nothing. The model is never refused for a name, and a named
 body is never guessed into a real layer by its material. A checkbox that does
 nothing is still the lie this module exists to prevent — «Інше» hides exactly
 the parts it lists.
+
+«Р-25h» (25.11.2026) drew one exception to «a name is the evidence»: a name a
+CAD system gives a body by itself (`Difference`, `Union`, `Body`, …,
+`CAD_ARTEFACT_NAMES`) is no evidence at all. The plant's 3S6P model had three
+`Difference` bodies in «Холдер» — a piece of the XT90 cover and two solder
+joints — because the first export's plates were called that. Such a body is
+placed by what it belongs to: the first part up the whole chain the table or
+a family word knows, else its own material, else «Інше». Every placement
+carries its reason (`Classification.reasons` beside `sources`), which the
+tuning screen prints, and `CLASSIFIER_VERSION` is stamped into the file so a
+stored model classified by an older order is rewritten once.
 """
 
 from collections.abc import Iterable, Mapping
@@ -162,9 +173,8 @@ def _shown(name: str) -> str:
 
 # The exact ancestor names of the owner's exports, normalised, and the layer
 # each one is. Read as a description of two CAD trees, because that is what it
-# is. From the first, `6S3P_50S_STR.glb` (05.09.2026): `Difference` is a
-# boolean-operation artefact name that the owner confirmed is the two slotted
-# plates, «Холдер»; `od=1,7 cm id=0,7 cm` is the thin harness (seven colours
+# is. From the first, `6S3P_50S_STR.glb` (05.09.2026): `od=1,7 cm id=0,7 cm`
+# is the thin harness (seven colours
 # into a JST XH2.54 7P connector) and `od=4,6 cm id=2,4 cm` the thick cable
 # (black and red silicone only), which is why two names that differ by three
 # millimetres of bore land on different layers. From the second,
@@ -173,13 +183,17 @@ def _shown(name: str) -> str:
 # are), and the `Connector XT60H-F` group, whose bodies hang directly under it
 # in this tree. That last key is the first tree's `Connector XT60H-F#1` too:
 # `normalise` drops the `#1`, so one key serves both.
+#
+# `difference` was here as «Холдер» until «Р-25h»: the owner said the first
+# export's `Difference` bodies were the two slotted plates, and the plant's
+# 3S6P export (21.11.2026) then put a piece of the XT90 cover and two solder
+# joints there. It is a CAD artefact name now (`CAD_ARTEFACT_NAMES`).
 PART_LAYERS: Mapping[str, str] = {
     "cell_21700 _sams_50s": "cells",
     "cell_21700_eve 50pl": "cells",
     "od=1,7 cm id=0,7 cm": "balancer",
     "jst xh2.54 7p": "balancer",
     "jst xh2.54 4p": "balancer",
-    "difference": "holder",
     "connector xt60h-f": "power",
     "od=4,6 cm id=2,4 cm": "power",
     "xt60h-f": "power",
@@ -188,6 +202,29 @@ PART_LAYERS: Mapping[str, str] = {
     "soldering": "solder",
     "soldering balance": "solder",
 }
+
+# «Р-25h» — what a CAD system calls a body by itself: the boolean and feature
+# operations that made it. Such a name says how the body was cut, not what it
+# is, so it is never looked up as a part; the body takes the layer of the part
+# it belongs to (`classify`). Only `Difference` has been seen on the plant (the
+# census of 25.11.2026 over its one stored model found no other unknown name);
+# the rest are here because without the set they would fall to «Інше» anyway,
+# so asking the part above can only help. The set grows from what a census of
+# the plant's files prints, never from guesses. Matched after `normalise` and
+# with trailing digits and separators stripped (`Body1`, `Extrude-3`).
+CAD_ARTEFACT_NAMES: frozenset[str] = frozenset(
+    {"difference", "union", "intersection", "body", "solid", "cut", "extrude", "mirror"}
+)
+
+# What `is_cad_artefact` strips from the right of a normalised name before the
+# match: the numbering a CAD appends to its operations and what separates it.
+_ARTEFACT_TAIL = "0123456789 _-.#()"
+
+
+def is_cad_artefact(key: str) -> bool:
+    """Whether this normalised name is a CAD operation's own name for a body."""
+    return key.rstrip(_ARTEFACT_TAIL) in CAD_ARTEFACT_NAMES
+
 
 # The nickel strips are the one family the CAD numbers rather than names —
 # `Kvadrat_` and whatever the draughtsman appended — so a prefix identifies
@@ -209,12 +246,17 @@ WELD_STRIP_PREFIX = "kvadrat_"
 # wire` is the balancer. A JST plug is the balancer and an XT60 the power lead,
 # as the exact table already classes them; a bare wire or cable is the power
 # lead, «Силовий провід» being the one cable layer there is.
+#
+# `holder` came with «Р-25h», when `difference` left the exact table and no
+# name was left that says «Холдер»: a `Cell holder` is the holder, so it comes
+# before `cell`, and a `Holder cover` the holder before the case.
 FAMILY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("insulation", ("duct tape", "tape", "kapton", "insul")),
     ("balancer", ("balancer", "bms", "jst")),
     ("power", ("xt60", "xt90", "anderson", "connector")),
     ("power", ("wire", "cable", "od=")),
     ("weld_strip", ("strip", "nickel")),
+    ("holder", ("holder",)),
     ("shell", ("shell", "case", "housing", "cover", "outer")),
     ("cells", ("cell",)),
 )
@@ -233,7 +275,9 @@ def family_layer(name: str) -> str | None:
 # hanging straight under the root assembly through unnamed nodes; for them
 # the material is the only thing the file says. A named body never reaches this
 # table — an unknown name goes to «Інше», because rescuing it by material is the
-# grouping-by-material the module docstring forbids.
+# grouping-by-material the module docstring forbids. The one exception
+# («Р-25h») is a body whose only name is a CAD artefact name (`Difference`)
+# with no known part above it: that name says nothing, so it is nameless.
 #
 # Every key is a material name that names a material. A CAD appearance —
 # anything in square brackets (`[Color I05]`) or starting with `*` (`*2`) — is a
@@ -284,6 +328,16 @@ SOURCE_TABLE = "table"
 SOURCE_FAMILY = "family"
 SOURCE_MATERIAL = "material"
 SOURCE_OTHER = "other"
+# «Р-25h»: a body with a CAD artefact name, placed by the part above it.
+SOURCE_ANCESTOR = "ancestor"
+
+# «Р-25h» — the order of asking this module implements, as a number stamped
+# into every battery file's root `extras.classifier`. A file without it was
+# stamped before the number existed (order 1, `difference` → «Холдер»). Raise
+# it whenever a change here would place some stored body elsewhere: the
+# start-up pass (`catalog_tuning_service.restamp_older_classifier`) rewrites
+# every confirmed model whose stamp carries a smaller one, once.
+CLASSIFIER_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -404,6 +458,10 @@ class Classification:
     names: dict[int, str] = field(default_factory=dict)
     sources: dict[int, str] = field(default_factory=dict)
     part_names: dict[str, str] = field(default_factory=dict)
+    # «Р-25h», per mesh node index: what the `ancestor` and `material` sources
+    # rest on — the CAD name of the part above, or the material's name — so
+    # the tuning screen can say «за деталлю вище: XT90H-F with cover».
+    reasons: dict[int, str] = field(default_factory=dict)
 
 
 def _part_name(node: Mapping[str, Any]) -> str | None:
@@ -421,8 +479,38 @@ def _part_name(node: Mapping[str, Any]) -> str | None:
     return stripped
 
 
-def _ancestor_names(nodes: list[dict[str, Any]], parents: Mapping[int, int]) -> list[str | None]:
-    """Per node, the name of the nearest node at or above it that names a part.
+def _named_layer(name: str) -> tuple[str | None, str | None]:
+    """The layer the exact table or a family word gives this part name, and which of the two.
+
+    `(None, None)` for a name neither knows, for a name past `MAX_NAME_CHARS`
+    (never looked up) and for a CAD artefact name, which is no evidence.
+    """
+    if len(name) > MAX_NAME_CHARS:
+        return None, None
+    key = normalise(name)
+    if is_cad_artefact(key):
+        return None, None
+    layer = PART_LAYERS.get(key)
+    if layer is None and name.lower().startswith(WELD_STRIP_PREFIX):
+        layer = "weld_strip"
+    if layer is not None:
+        return layer, SOURCE_TABLE
+    layer = family_layer(key)
+    if layer is not None:
+        return layer, SOURCE_FAMILY
+    return None, None
+
+
+def _ancestor_names(
+    nodes: list[dict[str, Any]], parents: Mapping[int, int]
+) -> tuple[list[str | None], list[str | None]]:
+    """Per node, the name of the nearest node at or above it that names a part — and its owner.
+
+    The second list («Р-25h») is, per node, the name of the first node above
+    that nearest named one which the exact table or a family word recognises
+    — the part a body with a CAD artefact name belongs to. Unknown names
+    between are walked past, the root assembly is never an owner, and None
+    means nothing above is known.
 
     The answer starts at the node itself rather than at its parent: on the
     owner's export the mesh node is always the `Geom3D` leaf and the name is
@@ -460,8 +548,11 @@ def _ancestor_names(nodes: list[dict[str, Any]], parents: Mapping[int, int]) -> 
             children[parent].append(child)
 
     named: list[str | None] = [_part_name(node) for node in nodes]
+    recognised = [name is not None and _named_layer(name)[0] is not None for name in named]
     nearest: list[int | None] = [None] * count  # nearest named node at or above
     topmost: list[int | None] = [None] * count  # topmost named node at or above
+    known: list[int | None] = [None] * count  # nearest recognised named node at or above
+    known_above: list[int | None] = [None] * count  # the same, strictly above
     assemblies: set[int] = set()
     visited = [False] * count
 
@@ -471,6 +562,8 @@ def _ancestor_names(nodes: list[dict[str, Any]], parents: Mapping[int, int]) -> 
         while stack:
             index, parent = stack.pop()
             above_top = topmost[parent] if parent is not None else None
+            known_above[index] = known[parent] if parent is not None else None
+            known[index] = index if recognised[index] else known_above[index]
             if named[index] is not None:
                 nearest[index] = index
                 if above_top is not None:
@@ -494,10 +587,17 @@ def _ancestor_names(nodes: list[dict[str, Any]], parents: Mapping[int, int]) -> 
             sweep(index)
 
     answers: list[str | None] = []
+    owners: list[str | None] = []
     for index in range(count):
         holder = nearest[index]
-        answers.append(None if holder is None or holder in assemblies else named[holder])
-    return answers
+        if holder is None or holder in assemblies:
+            answers.append(None)
+            owners.append(None)
+            continue
+        answers.append(named[holder])
+        owner = known_above[holder]
+        owners.append(None if owner is None or owner in assemblies else named[owner])
+    return answers, owners
 
 
 def _is_appearance(name: str) -> bool:
@@ -551,12 +651,13 @@ def _material_names(index: int, gltf: Mapping[str, Any]) -> list[str]:
     return names
 
 
-def _material_layer(material_names: list[str]) -> str | None:
-    """What a NAMELESS body's own material says it is made of.
+def _material_layer(material_names: list[str]) -> tuple[str, str] | None:
+    """What a NAMELESS body's own material says it is made of: (layer, material name).
 
-    Only consulted for a body with no part name above it — never as a rescue
-    for a name the table does not know. The first primitive whose material is
-    in `MATERIAL_LAYERS` decides — a mesh split across primitives is split by
+    Only consulted for a body with no part name above it, or («Р-25h») with
+    only a CAD artefact name and no known part above — never as a rescue for
+    a name the table does not know. The first primitive whose material is in
+    `MATERIAL_LAYERS` decides — a mesh split across primitives is split by
     material, and mixing solder with nickel inside one node does not happen in
     either tree. An appearance swatch is skipped, never looked up.
     """
@@ -565,7 +666,7 @@ def _material_layer(material_names: list[str]) -> str | None:
             continue
         layer = MATERIAL_LAYERS.get(normalise(name))
         if layer is not None:
-            return layer
+            return layer, name
     return None
 
 
@@ -615,8 +716,10 @@ def classify(gltf: dict[str, Any], rules: PartRules | None = None) -> Classifica
     on the binary buffer, so the upload validator can run it before it has
     decided to keep the file at all.
 
-    Two paths, and a body takes exactly one. A body with a part name above it
-    is placed by the exact table, then by the family words, then into
+    Three paths, and a body takes exactly one. A body with a part name above
+    it is placed by the exact table, then by the family words, then into
+    `OTHER`. A body whose nearest name is a CAD artefact name («Р-25h») is
+    placed by the first known part above it, then by its material, then into
     `OTHER`. A body with no part name above it is placed by its material, or
     into `OTHER`. Every mesh node gets a layer; nothing is refused here.
 
@@ -628,12 +731,13 @@ def classify(gltf: dict[str, Any], rules: PartRules | None = None) -> Classifica
     rules = rules or NO_RULES
     nodes: list[dict[str, Any]] = gltf.get("nodes") or []
     parents = parent_map(gltf)
-    ancestors = _ancestor_names(nodes, parents)
+    ancestors, owners = _ancestor_names(nodes, parents)
 
     assignments: dict[int, str] = {}
     parts: dict[int, str] = {}
     names: dict[int, str] = {}
     sources: dict[int, str] = {}
+    reasons: dict[int, str] = {}
     part_names: dict[str, str] = {}
     unresolved: list[str] = []
     nameless: list[str] = []
@@ -673,19 +777,33 @@ def classify(gltf: dict[str, Any], rules: PartRules | None = None) -> Classifica
         layer: str | None = ruled_layer
         if layer is not None:
             sources[index] = SOURCE_RULE
-        elif ancestor is not None:
-            if key is not None:
-                layer = PART_LAYERS.get(key)
-                if layer is None and ancestor.lower().startswith(WELD_STRIP_PREFIX):
-                    layer = "weld_strip"
-                if layer is not None:
-                    sources[index] = SOURCE_TABLE
-                else:
-                    layer = family_layer(key)
-                    if layer is not None:
-                        by_family += 1
-                        sources[index] = SOURCE_FAMILY
+        elif ancestor is not None and key is not None and is_cad_artefact(key):
+            # «Р-25h»: `Difference` says how the body was cut, not what it is.
+            # The part it belongs to decides, then its own material, then
+            # «Інше» — where its name is listed like any unknown name.
+            owner = owners[index] if 0 <= index < len(owners) else None
+            if owner is not None:
+                layer, _ = _named_layer(owner)
+                sources[index] = SOURCE_ANCESTOR
+                reasons[index] = _shown(owner)
+            else:
+                found = _material_layer(material_names)
+                if found is not None:
+                    layer, material = found
+                    by_material += 1
+                    sources[index] = SOURCE_MATERIAL
+                    reasons[index] = material
             if layer is None:
+                unresolved.append(_shown(ancestor))
+                layer = OTHER
+                sources[index] = SOURCE_OTHER
+        elif ancestor is not None:
+            layer, source = _named_layer(ancestor)
+            if layer is not None and source is not None:
+                sources[index] = source
+                if source == SOURCE_FAMILY:
+                    by_family += 1
+            else:
                 # The name is what the director sees in the CAD tree, and it
                 # is what the warning prints. The material is not consulted:
                 # an unknown name is a gap in the table, not a nameless body.
@@ -693,8 +811,8 @@ def classify(gltf: dict[str, Any], rules: PartRules | None = None) -> Classifica
                 layer = OTHER
                 sources[index] = SOURCE_OTHER
         else:
-            layer = _material_layer(material_names)
-            if layer is None:
+            found = _material_layer(material_names)
+            if found is None:
                 shown = sorted({_shown(name) for name in material_names})
                 nameless.extend(shown or [NO_MATERIAL_UK])
                 nameless_parts.append(nameless_label(material_names))
@@ -702,8 +820,10 @@ def classify(gltf: dict[str, Any], rules: PartRules | None = None) -> Classifica
                 layer = OTHER
                 sources[index] = SOURCE_OTHER
             else:
+                layer, material = found
                 by_material += 1
                 sources[index] = SOURCE_MATERIAL
+                reasons[index] = material
 
         assignments[index] = layer
 
@@ -743,4 +863,5 @@ def classify(gltf: dict[str, Any], rules: PartRules | None = None) -> Classifica
         names=names,
         sources=sources,
         part_names=part_names,
+        reasons=reasons,
     )

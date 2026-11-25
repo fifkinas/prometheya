@@ -61,8 +61,8 @@ from core.security import (
 )
 from core.spec_registry import refresh_specs
 from database.config import AsyncSessionLocal, get_db
+from services import catalog_tuning_service, telegram_service
 from services import changes as changes_service
-from services import telegram_service
 from services.health_service import floor_quiet as floor_quiet_read
 from services.health_service import health_snapshot
 from services.printer_service import condition_poller, print_worker
@@ -72,6 +72,23 @@ from services.ws_manager import manager
 
 # Initialised before the application is created, so startup errors are caught too.
 init_sentry()
+
+
+async def restamp_models_at_startup() -> None:
+    """«Р-25h»: rewrite the confirmed battery models stamped by an older classifier.
+
+    Its own task, so a model or two of restamping never holds up the boot or
+    the health check; each model is its own transaction and safe beside a
+    second process doing the same (`restamp_older_classifier`). A failure is
+    a log line: the tables keep showing the old layers, nothing else breaks.
+    """
+    try:
+        async with AsyncSessionLocal() as db:
+            rewritten = await catalog_tuning_service.restamp_older_classifier(db)
+        if rewritten:
+            logger.info("[MODELS] Restamped by the current classifier: batteries %s", rewritten)
+    except Exception:
+        logger.exception("[MODELS] The start-up restamp of stored models failed")
 
 
 @asynccontextmanager
@@ -156,6 +173,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     printer_task = asyncio.create_task(print_worker())
     condition_task: asyncio.Task[None] | None = None
+    restamp_task: asyncio.Task[None] | None = None
     if is_quarantined():
         # «И-2a»: the warm standby's nightly start, or a laptop holding the
         # plant's `.env`. Neither may run the export, the backup or the slots,
@@ -169,6 +187,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # a second opener of a usblp node gets EBUSY, not a queue.
         condition_task = asyncio.create_task(condition_poller())
         start_scheduler()
+        restamp_task = asyncio.create_task(restamp_models_at_startup())
 
     yield
 
@@ -183,6 +202,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if condition_task is not None:
         with contextlib.suppress(asyncio.CancelledError):
             await condition_task
+    if restamp_task is not None and not restamp_task.done():
+        restamp_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await restamp_task
     # A coalesced topic push may still be waiting out its 2 s window; cancel it
     # here rather than let the loop destroy a pending task on the way out.
     await manager.close_topics()
