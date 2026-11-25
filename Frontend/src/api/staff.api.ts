@@ -642,11 +642,51 @@ export interface WorkerCreatePayload {
      */
     employment_kind?: 'official' | 'unofficial' | 'trainee' | null;
     /**
-     * «Це інша людина» — sent only on the second attempt, after the server
-     * named the namesake and the person confirmed. It lifts the name check
+     * «Це інша людина» — sent only once the form has shown the similar cards
+     * and the tick under them is set («ДЛ-1a»). It lifts the name check
      * alone: the payroll number, the phone and the email stay unique.
      */
     allow_duplicate_name?: boolean;
+}
+
+/**
+ * One card a typed name resembles («ДЛ-1a», P-159 D2): what the warning under
+ * the name field draws of it. `kind` is the matcher's answer — `same` for the
+ * same words in any order, `likely` for the plant's «two words against three».
+ * A hidden card never arrives here; `SimilarPeople.any` still says it exists.
+ */
+export const SimilarPersonSchema = z.object({
+    id: z.number(),
+    full_name: z.string(),
+    unique_code: z.string(),
+    post_label: z.string().nullable(),
+    archived: z.boolean(),
+    archive_reason: z.string().nullable(),
+    kind: z.enum(['same', 'likely']),
+    registered_by: z.string().nullable(),
+    registered_at: z.string().nullable(),
+});
+export type SimilarPerson = z.infer<typeof SimilarPersonSchema>;
+
+export const SimilarPeopleSchema = z.object({
+    any: z.boolean(),
+    detail: z.string().nullable(),
+    matches: z.array(SimilarPersonSchema),
+});
+export type SimilarPeople = z.infer<typeof SimilarPeopleSchema>;
+
+/**
+ * The cards a 409 `duplicate_name` names, read off the refusal's body.
+ *
+ * An empty list for a refusal from a server before «ДЛ-1a» (no `matches`), or
+ * for one where every similar card is hidden — the form then draws the
+ * sentence alone. Null when the error is not that refusal at all.
+ */
+export function similarFromRefusal(data: unknown): SimilarPerson[] | null {
+    const body = (data ?? {}) as { code?: unknown; matches?: unknown };
+    if (body.code !== 'duplicate_name') return null;
+    const parsed = z.array(SimilarPersonSchema).safeParse(body.matches ?? []);
+    return parsed.success ? parsed.data : [];
 }
 
 export type PrintRole = 'welder' | 'solderer';
@@ -750,9 +790,23 @@ export type UnitQrMode = 'native' | 'bitmap';
 /**
  * Everything «Тестовий друк» can print: the plain pair (undefined), the unit QR
  * in one mode, or the «лінійка шрифтів» («Ж-1f») — one label of the faces B, C
- * and D, photographed to measure the narrower two.
+ * and D, photographed to measure the narrower two — or «picture» («НЛ-1a»):
+ * one sticker drawn by the server, as «Вид наклейок: Малюнок» would print it.
  */
-export type TestPrintMode = UnitQrMode | 'ruler';
+export type TestPrintMode = UnitQrMode | 'ruler' | 'picture';
+
+/**
+ * «Вид наклейок» («НЛ-1a»): `text` — the printer's own font, what the plant has
+ * always printed; `picture` — the server draws the sticker and sends a picture.
+ */
+export type PrintMode = 'text' | 'picture';
+
+/** A label preview, and whether the picture is the sticker itself («НЛ-1a»). */
+export interface LabelPreviewImage {
+    blob: Blob;
+    /** False when the picture imitates the printer's own font: it is approximate. */
+    exact: boolean;
+}
 
 export const PrinterCardSchema = z.object({
     code: z.string(),
@@ -767,6 +821,8 @@ export const PrinterCardSchema = z.object({
     is_active: z.boolean(),
     /** Whether this machine reads a set bit in a bitmap as white rather than black. */
     graphic_invert: z.boolean(),
+    /** «Вид наклейок» («НЛ-1a»). Defaulted for an answer from a server before it. */
+    print_mode: z.enum(['text', 'picture']).default('text'),
     /**
      * `usb` — on this server. `agent` — on a table's own PC, through its agent.
      * `tcp` — on the network, written to by this server on port 9100 («Т-3»).
@@ -874,6 +930,7 @@ export interface PrinterCreatePayload {
     speed: number;
     is_active: boolean;
     graphic_invert: boolean;
+    print_mode: PrintMode;
 }
 
 /** A partial edit: an omitted field is left as it was. `code` never moves. */
@@ -1208,6 +1265,20 @@ export const staffApi = {
     },
 
     /**
+     * «ДЛ-1a»: who is already in the system under a name like this one —
+     * the roster first, then the archive. `excludeId` is the card being
+     * renamed, which would otherwise resemble itself.
+     */
+    findSimilar: async (name: string, excludeId: number | null = null): Promise<SimilarPeople> => {
+        const query = new URLSearchParams({ name });
+        if (excludeId !== null) query.set('exclude_id', String(excludeId));
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/workers/similar?${query.toString()}`,
+        );
+        return validate(SimilarPeopleSchema, res.data, 'admin/workers/similar');
+    },
+
+    /**
      * A badge for one of one's own people, from the phone («Т-1»). Answers once
      * the sticker has left the printer; the badge that person had stops working
      * in the same step.
@@ -1309,7 +1380,13 @@ export const staffApi = {
     testPrint: (code: string, mode?: TestPrintMode) =>
         api.post<{ status: string; state: PrinterProbe['state']; device: string }>(
             `/api/v1/admin/printers/${code}/test${
-                mode === 'ruler' ? '?ruler=true' : mode ? `?unit_qr_mode=${mode}` : ''
+                mode === 'ruler'
+                    ? '?ruler=true'
+                    : mode === 'picture'
+                      ? '?picture=true'
+                      : mode
+                        ? `?unit_qr_mode=${mode}`
+                        : ''
             }`,
             {},
         ),
@@ -1457,20 +1534,25 @@ export const staffApi = {
         /** «Ж-1f»: the card editor's article setting, read beside `lines`. */
         titleBreak?: number | null;
         titleFont?: 'B' | 'C' | null;
-    }) =>
-        api.postBlob('/api/v1/print/preview', {
-            kind: payload.kind,
-            battery_id: payload.batteryId ?? null,
-            title: payload.title ?? '',
-            lines: payload.lines ?? null,
-            include_positions: payload.includePositions ?? null,
-            units_per_box: payload.unitsPerBox ?? null,
-            date_str: payload.dateStr ?? '',
-            worker_code: payload.workerCode ?? '',
-            trainee_number: payload.traineeNumber ?? null,
-            role: payload.role ?? 'solderer',
-            start_from: payload.startFrom ?? 1,
-            title_break: payload.titleBreak ?? null,
-            title_font: payload.titleFont ?? null,
-        }),
+    }): Promise<LabelPreviewImage> =>
+        api
+            .postBlobWithHeaders('/api/v1/print/preview', {
+                kind: payload.kind,
+                battery_id: payload.batteryId ?? null,
+                title: payload.title ?? '',
+                lines: payload.lines ?? null,
+                include_positions: payload.includePositions ?? null,
+                units_per_box: payload.unitsPerBox ?? null,
+                date_str: payload.dateStr ?? '',
+                worker_code: payload.workerCode ?? '',
+                trainee_number: payload.traineeNumber ?? null,
+                role: payload.role ?? 'solderer',
+                start_from: payload.startFrom ?? 1,
+                title_break: payload.titleBreak ?? null,
+                title_font: payload.titleFont ?? null,
+            })
+            .then(({ blob, headers }) => ({
+                blob,
+                exact: headers.get('X-Label-Exact') === '1',
+            })),
 };

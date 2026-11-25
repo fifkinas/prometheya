@@ -1741,9 +1741,30 @@ the name is deliberately not unique, and the service refused the second one
 anyway with ««Петренко Іван» вже є в системі — табельний номер 014». The message
 named the person, and the screen ended there.
 
-- **Ask, do not just refuse.** The 409 stays — a name typed twice by accident is
-  the commoner mistake — but it is now a question through `useConfirm()`, and
-  «Так, це інша людина» resends the same payload with `allow_duplicate_name`.
+- **Ask before the button, not after it («ДЛ-1a», P-159, 25.11.2026).** The
+  exact `lower(full_name)` check let all four of P-158's duplicates through —
+  each was «two words» against «three words» with the given name spelt
+  differently. One matcher now decides who is similar, `core/person_match.py`
+  (`same`: one set of words in any order; `likely`: the surname, or one letter
+  off at five letters and up, the given initial, and the patronymic initial or
+  none; apostrophes, hyphens and Latin look-alikes folded), and one service
+  asks it, `services/similar_people.py`. The form calls
+  `GET /admin/workers/similar?name=` 400 ms after the name has two words
+  (`staffKeys.similar`) — the SAME gate as the create route, held equal by
+  `test_route_gates` — and draws «Схожі люди вже є в системі» under the field:
+  a row per card with its number, post, «в архіві» and who registered it,
+  «Відкрити картку», and for an archived one «Відновити з архіву» to a holder
+  of `archive_workers` (otherwise it says who may restore). The tick «Це інша
+  людина» is what lets the button send `allow_duplicate_name`; without it the
+  form refuses to send while similar cards stand. The `askAboutNamesake` dialog
+  is retired: the 409 still answers `code: "duplicate_name"`, now with
+  `matches`, and the form draws those into the same block. A hidden card is
+  never listed — the sentence «Схожа людина вже є в системі» names nobody.
+  Two registrars at the same second are serialised by the surname's advisory
+  lock. An override writes «Додано попри схожість із карткою № …» to the new
+  card's journal (`record_distinct_pair` — the seam «ДЛ-1b» adds
+  `worker_distinct_pairs` to). The card's rename («Картка працівника») is
+  asked the same way, with its own tick, whenever the folded name moves.
   The flag lifts the NAME check alone: the payroll number, the phone and the
   email are still refused, because a namesake is a second person, not a second
   card for one phone.
@@ -1761,7 +1782,9 @@ named the person, and the screen ended there.
   every option and the form says it out loud under the Select. Nothing is
   forbidden — it is said.
 
-Pinned by `RegisterWorkerPanel.test.tsx` and `test_registration_namesake.py`.
+Pinned by `RegisterWorkerPanel.test.tsx`, `test_registration_namesake.py`,
+`test_person_match.py`, `test_similar_people.py` and the race in
+`test_concurrency.py`.
 
 ## A person leaves the roster one way: «Архівувати» («Ш-3», 16.10.2026)
 

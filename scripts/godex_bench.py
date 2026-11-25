@@ -13,11 +13,16 @@ From the repo root:
     python -I -B -X utf8 scripts/godex_bench.py list
     python -I -B -X utf8 scripts/godex_bench.py sticker small --roll 65x20x3
     python -I -B -X utf8 scripts/godex_bench.py sticker spec --font C --dry-run
+    python -I -B -X utf8 scripts/godex_bench.py sticker spec --picture --roll 58x40x3
     python -I -B -X utf8 scripts/godex_bench.py sticker ruler --roll 58x40x3
     python -I -B -X utf8 scripts/godex_bench.py send job.ezpl
 
 Each `sticker` leaves `<kind>.ezpl` and `<kind>.png` (the site's own preview) in
 `--out`. `--dry-run` stops there and never touches the printer.
+
+`--picture` («НЛ-1a», the spec sticker only) draws the sticker on this machine
+the way a printer switched to «Малюнок (рівні поля)» gets it — one `Q` picture
+from `services/label_draw.py` — and says how long the write took.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 from ctypes import wintypes
 from pathlib import Path
 
@@ -253,7 +259,13 @@ def write_raw(path: str, payload: bytes) -> None:
         kernel.CloseHandle(handle)
 
 
-def bench_printer(kind_printer: str, roll: str | None, darkness: int | None, speed: int | None):
+def bench_printer(
+    kind_printer: str,
+    roll: str | None,
+    darkness: int | None,
+    speed: int | None,
+    print_mode: str = "text",
+):
     """The plant's card for this sticker, with the roll that is really in the spare machine."""
     from core.printer_registry import BUILTIN_PRINTERS, PrinterRecord
 
@@ -276,6 +288,7 @@ def bench_printer(kind_printer: str, roll: str | None, darkness: int | None, spe
         gap,
         darkness if darkness is not None else base.darkness,
         speed if speed is not None else base.speed,
+        print_mode=print_mode,
     )
 
 
@@ -293,7 +306,6 @@ def build_sticker(args: argparse.Namespace):
     """The placed items and the job bytes, through the builders the plant prints with."""
     sys.path.insert(0, str(REPO / "Backend"))
     from services import label_render as render
-    from services import printer_service as service
 
     setting = render.TitleSetting(break_after=args.break_after, font=args.font)
     home = {
@@ -305,8 +317,21 @@ def build_sticker(args: argparse.Namespace):
         "badge": "people",
         "ruler": "spec",
     }[args.kind]
-    printer = bench_printer(home, args.roll, args.darkness, args.speed)
+    if args.picture and args.kind != "spec":
+        raise BenchError("--picture draws the spec sticker only so far («НЛ-1a»).")
+    mode = "picture" if args.picture else "text"
+    printer = bench_printer(home, args.roll, args.darkness, args.speed, mode)
     copies = args.copies
+    if args.picture:
+        # Before `printer_service`, whose import wants a DATABASE_URL: the
+        # drawn sticker needs only the engine and the vendored font.
+        from services import label_draw
+
+        rows = render.rows_from_pairs(parse_rows(args.row))
+        drawn = label_draw.draw_spec(args.name, rows, printer, setting)
+        return printer, drawn, label_draw.picture_job(drawn.image, printer, copies)
+    from services import printer_service as service
+
     if args.kind == "small":
         items = service.battery_small_items(args.name, args.weight, args.date, args.unit, setting)
         return printer, items, render.ezpl_items([items] * copies, printer, extra="^I8\r\n")
@@ -362,15 +387,21 @@ def run_sticker(args: argparse.Namespace) -> None:
     # not. The job does not depend on it, so a missing font costs only the picture.
     try:
         preview = out / f"{args.kind}.png"
-        preview.write_bytes(render.label_png(render.render_items(items, printer)))
+        if args.picture:
+            # The drawn sticker is its own preview: the very picture in the job.
+            preview.write_bytes(render.label_png(items.image))
+            print(f"Drawn at {items.layout.size} px")
+        else:
+            preview.write_bytes(render.label_png(render.render_items(items, printer)))
         print(f"Preview: {preview}")
     except RuntimeError as error:
         print(f"No preview here: {error}")
     if args.dry_run:
         return
     device = pick_godex(args.serial)
+    started = time.perf_counter()
     write_raw(device["path"], payload)
-    print(f"Sent to Godex {device['serial']}.")
+    print(f"Sent to Godex {device['serial']} in {time.perf_counter() - started:.2f} s.")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -393,6 +424,9 @@ def parser() -> argparse.ArgumentParser:
     sticker.add_argument("--darkness", type=int)
     sticker.add_argument("--speed", type=int)
     sticker.add_argument("--dry-run", action="store_true")
+    sticker.add_argument(
+        "--picture", action="store_true", help="the spec sticker drawn as one picture («НЛ-1a»)"
+    )
     sticker.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "godex_bench"))
     sticker.add_argument("--name", default="PRO-6S3P-21700-EVE50E-01 (стрлк)")
     sticker.add_argument("--font", choices=["B", "C"])

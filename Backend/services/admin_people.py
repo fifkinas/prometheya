@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from fastapi import HTTPException
-from sqlalchemy import func, text
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -21,6 +21,7 @@ from sqlalchemy.future import select
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import logger
 from core.permissions import Permission
+from core.person_match import name_key
 from core.role_registry import role_label
 from core.schemas import EMPLOYMENT_KIND_LABELS, post_label
 from core.security import permissions_for
@@ -34,7 +35,7 @@ from database.models import (
     Specialization,
     Worker,
 )
-from services import employment_history, worker_journal
+from services import employment_history, similar_people, worker_journal
 from services.admin_authority import (
     OFFICE_POST_REFUSAL,
     assert_can_manage,
@@ -323,24 +324,22 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     phone = normalized_phone(data.phone)
     email = normalized_email(data.email)
 
-    # Two people called «Петренко» on one floor is ordinary, and
-    # ix_workers_full_name_lower is deliberately not unique. So the clash is a
-    # question, not a verdict: it names the person and their payroll number so
-    # the foreman can simply use the existing card.
+    # «ДЛ-1a» (P-159 D2): a warning that names the people, never a block.
+    # Two people called «Петренко» on one floor is ordinary, and father and
+    # son with one full name exist, so a similar card is a question: the 409
+    # names every card the name resembles (`similar_people`), on the roster
+    # and in the archive, and the form asks before the button rather than
+    # after it. `allow_duplicate_name` is the answer «це інша людина»; it lifts
+    # this check and nothing else.
     #
-    # `allow_duplicate_name` is the answer «це інша людина», and it is sent
-    # only by a panel that asked out loud. Without it the screen was a dead
-    # end — the message appeared and there was no way past it.
-    if not getattr(data, "allow_duplicate_name", False):
-        dup = await db.execute(
-            select(Worker).where(func.lower(Worker.full_name) == full_name.lower())
-        )
-        existing = dup.scalar_one_or_none()
-        if existing:
-            raise ConflictError(
-                f"«{existing.full_name}» вже є в системі — табельний номер {existing.unique_code}",
-                code="duplicate_name",
-            )
+    # The surname's advisory lock is taken BEFORE the read and held to the
+    # commit: two registrars typing the same person at the same second are
+    # serialised, and the second one reads the first one's card (P-158).
+    allow_duplicate = bool(getattr(data, "allow_duplicate_name", False))
+    await similar_people.lock_name(db, full_name)
+    similar = await similar_people.find_similar(db, full_name, viewer=current_user)
+    if similar and not allow_duplicate:
+        raise similar_people.similar_refusal(similar)
 
     # The number and the contacts stay unique whatever the answer was: a
     # namesake is a second person, not a second card for the same phone.
@@ -507,6 +506,10 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
             actor_name=current_user.full_name,
             action_type="registration",
             details=registered,
+        )
+        # «ДЛ-1a» D5: an override leaves a trace on the new card.
+        similar_people.record_distinct_pair(
+            db, worker_id=worker.id, others=similar, actor=current_user, act="create"
         )
         await db.commit()
         await db.refresh(worker)
@@ -998,13 +1001,23 @@ async def update_worker_profile(
     # through the one normaliser registration uses, so the two paths cannot
     # disagree about what a name is.
     #
-    # No duplicate-name question here. That question exists because a foreman
-    # typing a name may be creating a second card for somebody who already has
-    # one; renaming an EXISTING person into a namesake is a correction, and the
-    # card being corrected is the one in front of them.
+    # «ДЛ-1a» (P-159 D4): the rename is asked the same question registration
+    # is. It used not to be — renaming an existing person was taken for a
+    # correction — and completing a short name into a full one is exactly how
+    # a second card meets the first. Asked only when the folded name moves
+    # (`name_key`): a case or apostrophe fix says nothing new about who this is.
+    renamed_past: list[similar_people.SimilarPerson] = []
     if data.full_name is not None:
         new_name = normalized_full_name(data.full_name)
         if new_name != worker.full_name:
+            if name_key(new_name) != name_key(worker.full_name):
+                await similar_people.lock_name(db, new_name)
+                similar = await similar_people.find_similar(
+                    db, new_name, viewer=current_user, exclude_id=worker.id
+                )
+                if similar and not getattr(data, "allow_duplicate_name", False):
+                    raise similar_people.similar_refusal(similar)
+                renamed_past = similar
             changes.append(f"ПІБ з '{worker.full_name}' на '{new_name}'")
             worker.full_name = new_name
 
@@ -1240,6 +1253,10 @@ async def update_worker_profile(
             action_type="profile",
             details=f"Змінено профіль '{worker.full_name}': " + ", ".join(office_changes),
         )
+    # «ДЛ-1a» D5: a rename past the warning leaves its trace on the card.
+    similar_people.record_distinct_pair(
+        db, worker_id=worker.id, others=renamed_past, actor=current_user, act="rename"
+    )
     await db.commit()
     return rights_reset
 

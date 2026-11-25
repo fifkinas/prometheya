@@ -170,6 +170,14 @@ export const foremanKeys = {
 export const staffKeys = {
     /** The full roster — shared by the mobile admin panel and both warehouse screens. */
     roster: () => ['staff', 'roster'] as const,
+    /**
+     * «ДЛ-1a»: the cards a name being typed already resembles
+     * (GET /admin/workers/similar). Nested under `roster` on purpose: a card
+     * added, restored or renamed refreshes the roster, and the warning has to
+     * follow it — the person just added is the next similar card.
+     */
+    similar: (name: string, excludeId: number | null = null) =>
+        ['staff', 'roster', 'similar', name, excludeId] as const,
     specializations: () => ['staff', 'specializations'] as const,
     /** The director's dictionary view, retired posts included. Nested under
      *  `specializations` so one prefix invalidation refreshes both. */

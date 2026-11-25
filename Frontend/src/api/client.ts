@@ -455,6 +455,21 @@ async function postBlob(
     body: unknown,
     options: FetchOptions = {},
 ): Promise<Blob> {
+    return (await postBlobWithHeaders(endpoint, body, options)).blob;
+}
+
+/**
+ * `postBlob`, with the answer's headers beside the body.
+ *
+ * The label preview's `X-Label-Exact` («НЛ-1a») says whether the picture IS
+ * the sticker (a printer on «Малюнок») or an imitation of the printer's own
+ * font — the one thing about a PNG its pixels cannot say.
+ */
+async function postBlobWithHeaders(
+    endpoint: string,
+    body: unknown,
+    options: FetchOptions = {},
+): Promise<{ blob: Blob; headers: Headers }> {
     const { headers, timeoutMs, signal, ...customOptions } = options;
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
 
@@ -478,7 +493,7 @@ async function postBlob(
             throw new ApiError(response.status, data);
         }
 
-        return await response.blob();
+        return { blob: await response.blob(), headers: response.headers };
     } catch (error) {
         if (error instanceof ApiError) throw error;
 
@@ -648,5 +663,6 @@ export const api = {
 
     download: downloadFile,
     postBlob,
+    postBlobWithHeaders,
     upload,
 };

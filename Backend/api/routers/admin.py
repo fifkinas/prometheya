@@ -63,6 +63,7 @@ from services import (
     printer_service,
     role_service,
     seat_notice,
+    similar_people,
     station_pin,
     trainee_promotions,
     worker_badges,
@@ -138,6 +139,10 @@ class SpecUpdate(BaseModel):
     # kind (omitted = today), or alone to correct the current kind's date;
     # the rules are `admin_people._employment_change`.
     employment_kind_since: date | None = None
+    # «ДЛ-1a» (P-159 D4): «Це інша людина» for a rename that resembles another
+    # card. Read only when `full_name` moves; it lifts the similar-name check
+    # and nothing else.
+    allow_duplicate_name: bool = False
     # «К-N6», the owner's question 11 (11.09.2026): the answer to
     # «Змінити посаду?». False — the default, and what every older client
     # sends by omission — applies the new post's base and wipes the personal
@@ -562,6 +567,9 @@ class PrinterCreate(BaseModel):
     # checkbox, so a first test print that comes out a black rectangle costs a
     # label rather than a deploy.
     graphic_invert: bool = False
+    # «НЛ-1a»: «Вид наклейок» — resident fonts, or the sticker drawn by the
+    # server and sent as one picture (services/label_draw.py).
+    print_mode: Literal["text", "picture"] = "text"
 
 
 class PrinterEdit(BaseModel):
@@ -585,6 +593,7 @@ class PrinterEdit(BaseModel):
     speed: int | None = Field(default=None, ge=1, le=10)
     is_active: bool | None = None
     graphic_invert: bool | None = None
+    print_mode: Literal["text", "picture"] | None = None
 
 
 class NetworkPrinterCreate(BaseModel):
@@ -748,6 +757,7 @@ async def test_print(
     code: str,
     unit_qr_mode: Literal["native", "bitmap"] | None = None,
     ruler: bool = False,
+    picture: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
@@ -764,10 +774,15 @@ async def test_print(
 
     `ruler` is the «лінійка шрифтів» («Ж-1f»): one label of the faces B, C and
     D on a 58 x 40 or 65 x 20 roll, photographed to measure the narrower two.
+
+    `picture` («НЛ-1a») is one sticker drawn by the server and sent as a `Q`
+    picture — what this machine will print once «Вид наклейок» is «Малюнок».
     """
     return {
         "status": "success",
-        **await printer_service.queue_test_print(db, code, unit_qr_mode, ruler, current_user),
+        **await printer_service.queue_test_print(
+            db, code, unit_qr_mode, ruler, current_user, picture=picture
+        ),
     }
 
 
@@ -1107,6 +1122,37 @@ async def update_specialization_permissions(
         )
         response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
     return {"status": "success", "data": result}
+
+
+@router.get("/workers/similar")
+async def find_similar_workers(
+    name: str = Query(default="", max_length=120),
+    exclude_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """«ДЛ-1a» (P-159 D3): the cards a name being typed already resembles.
+
+    The form asks while the name is typed, so the warning is on the screen
+    before «Додати», not in a dialog after it. The SAME gate as the create
+    route below, and a structural test holds the two equal: whoever may add a
+    person may ask who is already there, and nobody else may read the roster
+    through this door. `exclude_id` is the card being renamed.
+
+    A name of fewer than two words answers an empty list — the form does not
+    ask yet, and one word matches half the plant. A hidden card is never
+    listed; `any` still says a similar card exists, with the sentence that
+    names nobody.
+    """
+    people = await similar_people.find_similar(db, name, viewer=current_user, exclude_id=exclude_id)
+    return {
+        "status": "success",
+        "data": {
+            "any": bool(people),
+            "detail": similar_people.similar_sentence(people) if people else None,
+            "matches": similar_people.matches_payload(people),
+        },
+    }
 
 
 @router.post("/workers", status_code=201)
