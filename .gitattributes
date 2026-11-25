@@ -44,5 +44,8 @@ agent.toml.example text eol=lf
 *.png binary
 *.ico binary
 *.woff2 binary
+# The drawn sticker's font («НЛ-1a»): its sha256 is pinned by a test, so git
+# must hand the bytes over exactly as committed.
+*.ttf binary
 # The QR decoder's test sticker («П-10»): raw grey pixels, where a CR is a pixel.
 *.pgm binary

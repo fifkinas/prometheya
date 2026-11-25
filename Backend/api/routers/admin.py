@@ -562,6 +562,9 @@ class PrinterCreate(BaseModel):
     # checkbox, so a first test print that comes out a black rectangle costs a
     # label rather than a deploy.
     graphic_invert: bool = False
+    # «НЛ-1a»: «Вид наклейок» — resident fonts, or the sticker drawn by the
+    # server and sent as one picture (services/label_draw.py).
+    print_mode: Literal["text", "picture"] = "text"
 
 
 class PrinterEdit(BaseModel):
@@ -585,6 +588,7 @@ class PrinterEdit(BaseModel):
     speed: int | None = Field(default=None, ge=1, le=10)
     is_active: bool | None = None
     graphic_invert: bool | None = None
+    print_mode: Literal["text", "picture"] | None = None
 
 
 class NetworkPrinterCreate(BaseModel):
@@ -748,6 +752,7 @@ async def test_print(
     code: str,
     unit_qr_mode: Literal["native", "bitmap"] | None = None,
     ruler: bool = False,
+    picture: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
@@ -764,10 +769,15 @@ async def test_print(
 
     `ruler` is the «лінійка шрифтів» («Ж-1f»): one label of the faces B, C and
     D on a 58 x 40 or 65 x 20 roll, photographed to measure the narrower two.
+
+    `picture` («НЛ-1a») is one sticker drawn by the server and sent as a `Q`
+    picture — what this machine will print once «Вид наклейок» is «Малюнок».
     """
     return {
         "status": "success",
-        **await printer_service.queue_test_print(db, code, unit_qr_mode, ruler, current_user),
+        **await printer_service.queue_test_print(
+            db, code, unit_qr_mode, ruler, current_user, picture=picture
+        ),
     }
 
 

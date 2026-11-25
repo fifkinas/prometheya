@@ -750,9 +750,23 @@ export type UnitQrMode = 'native' | 'bitmap';
 /**
  * Everything «Тестовий друк» can print: the plain pair (undefined), the unit QR
  * in one mode, or the «лінійка шрифтів» («Ж-1f») — one label of the faces B, C
- * and D, photographed to measure the narrower two.
+ * and D, photographed to measure the narrower two — or «picture» («НЛ-1a»):
+ * one sticker drawn by the server, as «Вид наклейок: Малюнок» would print it.
  */
-export type TestPrintMode = UnitQrMode | 'ruler';
+export type TestPrintMode = UnitQrMode | 'ruler' | 'picture';
+
+/**
+ * «Вид наклейок» («НЛ-1a»): `text` — the printer's own font, what the plant has
+ * always printed; `picture` — the server draws the sticker and sends a picture.
+ */
+export type PrintMode = 'text' | 'picture';
+
+/** A label preview, and whether the picture is the sticker itself («НЛ-1a»). */
+export interface LabelPreviewImage {
+    blob: Blob;
+    /** False when the picture imitates the printer's own font: it is approximate. */
+    exact: boolean;
+}
 
 export const PrinterCardSchema = z.object({
     code: z.string(),
@@ -767,6 +781,8 @@ export const PrinterCardSchema = z.object({
     is_active: z.boolean(),
     /** Whether this machine reads a set bit in a bitmap as white rather than black. */
     graphic_invert: z.boolean(),
+    /** «Вид наклейок» («НЛ-1a»). Defaulted for an answer from a server before it. */
+    print_mode: z.enum(['text', 'picture']).default('text'),
     /**
      * `usb` — on this server. `agent` — on a table's own PC, through its agent.
      * `tcp` — on the network, written to by this server on port 9100 («Т-3»).
@@ -874,6 +890,7 @@ export interface PrinterCreatePayload {
     speed: number;
     is_active: boolean;
     graphic_invert: boolean;
+    print_mode: PrintMode;
 }
 
 /** A partial edit: an omitted field is left as it was. `code` never moves. */
@@ -1309,7 +1326,13 @@ export const staffApi = {
     testPrint: (code: string, mode?: TestPrintMode) =>
         api.post<{ status: string; state: PrinterProbe['state']; device: string }>(
             `/api/v1/admin/printers/${code}/test${
-                mode === 'ruler' ? '?ruler=true' : mode ? `?unit_qr_mode=${mode}` : ''
+                mode === 'ruler'
+                    ? '?ruler=true'
+                    : mode === 'picture'
+                      ? '?picture=true'
+                      : mode
+                        ? `?unit_qr_mode=${mode}`
+                        : ''
             }`,
             {},
         ),
@@ -1457,20 +1480,25 @@ export const staffApi = {
         /** «Ж-1f»: the card editor's article setting, read beside `lines`. */
         titleBreak?: number | null;
         titleFont?: 'B' | 'C' | null;
-    }) =>
-        api.postBlob('/api/v1/print/preview', {
-            kind: payload.kind,
-            battery_id: payload.batteryId ?? null,
-            title: payload.title ?? '',
-            lines: payload.lines ?? null,
-            include_positions: payload.includePositions ?? null,
-            units_per_box: payload.unitsPerBox ?? null,
-            date_str: payload.dateStr ?? '',
-            worker_code: payload.workerCode ?? '',
-            trainee_number: payload.traineeNumber ?? null,
-            role: payload.role ?? 'solderer',
-            start_from: payload.startFrom ?? 1,
-            title_break: payload.titleBreak ?? null,
-            title_font: payload.titleFont ?? null,
-        }),
+    }): Promise<LabelPreviewImage> =>
+        api
+            .postBlobWithHeaders('/api/v1/print/preview', {
+                kind: payload.kind,
+                battery_id: payload.batteryId ?? null,
+                title: payload.title ?? '',
+                lines: payload.lines ?? null,
+                include_positions: payload.includePositions ?? null,
+                units_per_box: payload.unitsPerBox ?? null,
+                date_str: payload.dateStr ?? '',
+                worker_code: payload.workerCode ?? '',
+                trainee_number: payload.traineeNumber ?? null,
+                role: payload.role ?? 'solderer',
+                start_from: payload.startFrom ?? 1,
+                title_break: payload.titleBreak ?? null,
+                title_font: payload.titleFont ?? null,
+            })
+            .then(({ blob, headers }) => ({
+                blob,
+                exact: headers.get('X-Label-Exact') === '1',
+            })),
 };

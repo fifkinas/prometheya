@@ -574,7 +574,12 @@ async def test_the_panel_route_hands_the_mode_to_the_printer_day(
     seen: dict[str, tuple[str, str | None]] = {}
 
     async def fake_test_print(
-        _db, code: str, unit_qr_mode: str | None = None, ruler: bool = False, actor=None
+        _db,
+        code: str,
+        unit_qr_mode: str | None = None,
+        ruler: bool = False,
+        actor=None,
+        picture: bool = False,
     ) -> dict:
         seen["call"] = (code, unit_qr_mode)
         return {"data": {}}
