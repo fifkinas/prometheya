@@ -214,10 +214,12 @@ class TestTheProgrammerAtTheTop:
         # writes nothing at all — and the director is who gets told
         # «у мене цього не видно». So the journal key separated these two
         # bundles alone until 02.10.2026, when the order partner's post («У-1»)
-        # was given to the programmer and nobody else.
+        # was given to the programmer and nobody else. «ДЛ-1b» (25.11.2026,
+        # P-159) added the merge of duplicate cards, programmer-only too.
         assert programmer_rights - owner_rights == {
             Permission.DELETE_ACTION_LOGS,
             Permission.ASSIGN_EXTERNAL_POSTS,
+            Permission.MERGE_WORKERS,
         }
 
 

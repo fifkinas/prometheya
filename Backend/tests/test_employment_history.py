@@ -162,6 +162,10 @@ def test_nothing_but_employment_history_reads_or_writes_the_table():
     allowed = {
         BACKEND / "database" / "models.py",
         BACKEND / "services" / "employment_history.py",
+        # «ДЛ-1b» (P-159 D6): the merge names the table only as rule keys and
+        # moves a duplicate's rows by key when the kept card has none
+        # (FILL_GAP) — it never reads which kind held on a day.
+        BACKEND / "services" / "worker_merge.py",
     }
     offenders = []
     for path in BACKEND.rglob("*.py"):
