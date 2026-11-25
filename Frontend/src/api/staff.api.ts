@@ -642,11 +642,51 @@ export interface WorkerCreatePayload {
      */
     employment_kind?: 'official' | 'unofficial' | 'trainee' | null;
     /**
-     * «Це інша людина» — sent only on the second attempt, after the server
-     * named the namesake and the person confirmed. It lifts the name check
+     * «Це інша людина» — sent only once the form has shown the similar cards
+     * and the tick under them is set («ДЛ-1a»). It lifts the name check
      * alone: the payroll number, the phone and the email stay unique.
      */
     allow_duplicate_name?: boolean;
+}
+
+/**
+ * One card a typed name resembles («ДЛ-1a», P-159 D2): what the warning under
+ * the name field draws of it. `kind` is the matcher's answer — `same` for the
+ * same words in any order, `likely` for the plant's «two words against three».
+ * A hidden card never arrives here; `SimilarPeople.any` still says it exists.
+ */
+export const SimilarPersonSchema = z.object({
+    id: z.number(),
+    full_name: z.string(),
+    unique_code: z.string(),
+    post_label: z.string().nullable(),
+    archived: z.boolean(),
+    archive_reason: z.string().nullable(),
+    kind: z.enum(['same', 'likely']),
+    registered_by: z.string().nullable(),
+    registered_at: z.string().nullable(),
+});
+export type SimilarPerson = z.infer<typeof SimilarPersonSchema>;
+
+export const SimilarPeopleSchema = z.object({
+    any: z.boolean(),
+    detail: z.string().nullable(),
+    matches: z.array(SimilarPersonSchema),
+});
+export type SimilarPeople = z.infer<typeof SimilarPeopleSchema>;
+
+/**
+ * The cards a 409 `duplicate_name` names, read off the refusal's body.
+ *
+ * An empty list for a refusal from a server before «ДЛ-1a» (no `matches`), or
+ * for one where every similar card is hidden — the form then draws the
+ * sentence alone. Null when the error is not that refusal at all.
+ */
+export function similarFromRefusal(data: unknown): SimilarPerson[] | null {
+    const body = (data ?? {}) as { code?: unknown; matches?: unknown };
+    if (body.code !== 'duplicate_name') return null;
+    const parsed = z.array(SimilarPersonSchema).safeParse(body.matches ?? []);
+    return parsed.success ? parsed.data : [];
 }
 
 export type PrintRole = 'welder' | 'solderer';
@@ -1205,6 +1245,20 @@ export const staffApi = {
             allow_duplicate_name: payload.allow_duplicate_name ?? false,
         });
         return validate(CreateWorkerResponseSchema, data, 'admin/workers').worker;
+    },
+
+    /**
+     * «ДЛ-1a»: who is already in the system under a name like this one —
+     * the roster first, then the archive. `excludeId` is the card being
+     * renamed, which would otherwise resemble itself.
+     */
+    findSimilar: async (name: string, excludeId: number | null = null): Promise<SimilarPeople> => {
+        const query = new URLSearchParams({ name });
+        if (excludeId !== null) query.set('exclude_id', String(excludeId));
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/workers/similar?${query.toString()}`,
+        );
+        return validate(SimilarPeopleSchema, res.data, 'admin/workers/similar');
     },
 
     /**

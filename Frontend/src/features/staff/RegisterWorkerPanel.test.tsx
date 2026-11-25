@@ -8,7 +8,12 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { ApiError } from '@/api/client';
 import RegisterWorkerPanel from './RegisterWorkerPanel';
 import { adminApi } from '@/api/admin.api';
-import { staffApi, type CreatedWorker } from '@/api/staff.api';
+import {
+    staffApi,
+    type CreatedWorker,
+    type SimilarPeople,
+    type SimilarPerson,
+} from '@/api/staff.api';
 
 vi.mock('@/api/staff.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/staff.api')>();
@@ -17,6 +22,8 @@ vi.mock('@/api/staff.api', async (importOriginal) => {
         staffApi: {
             getSpecializations: vi.fn(),
             createWorker: vi.fn(),
+            // «ДЛ-1a»: nothing similar unless a test says otherwise.
+            findSimilar: vi.fn().mockResolvedValue({ any: false, detail: null, matches: [] }),
         },
     };
 });
@@ -25,7 +32,11 @@ vi.mock('@/api/admin.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/admin.api')>();
     return {
         ...actual,
-        adminApi: { uploadWorkerPhoto: vi.fn(), recropWorkerPhoto: vi.fn() },
+        adminApi: {
+            uploadWorkerPhoto: vi.fn(),
+            recropWorkerPhoto: vi.fn(),
+            restoreWorker: vi.fn(),
+        },
     };
 });
 
@@ -46,7 +57,10 @@ const namesake = () =>
         code: 'duplicate_name',
     });
 
-function renderPanel(canSetEmployment = false) {
+function renderPanel(
+    canSetEmployment = false,
+    extra: { canRestore?: boolean; onOpenPerson?: (workerId: number) => void } = {},
+) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -57,7 +71,9 @@ function renderPanel(canSetEmployment = false) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<RegisterWorkerPanel canSetEmployment={canSetEmployment} />, { wrapper });
+    return render(<RegisterWorkerPanel canSetEmployment={canSetEmployment} {...extra} />, {
+        wrapper,
+    });
 }
 
 async function typeName(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -65,7 +81,23 @@ async function typeName(user: ReturnType<typeof userEvent.setup>, name: string) 
     await user.click(screen.getByRole('button', { name: SUBMIT }));
 }
 
-describe('RegisterWorkerPanel and the namesake', () => {
+/** One card the server names under the name field («ДЛ-1a»). */
+const similarCard = (over: Partial<SimilarPerson> = {}): SimilarPerson => ({
+    id: 14,
+    full_name: 'Петренко Іван Олегович',
+    unique_code: '014',
+    post_label: 'Паяльщик',
+    archived: false,
+    archive_reason: null,
+    kind: 'likely',
+    registered_by: 'Кадровик Ольга',
+    registered_at: '2026-11-18T10:02:00+02:00',
+    ...over,
+});
+
+const NOTHING_SIMILAR: SimilarPeople = { any: false, detail: null, matches: [] };
+
+describe('RegisterWorkerPanel and the similar people («ДЛ-1a»)', () => {
     beforeEach(() => {
         vi.mocked(staffApi.getSpecializations).mockResolvedValue({
             posts: [
@@ -74,32 +106,82 @@ describe('RegisterWorkerPanel and the namesake', () => {
             ],
         });
         vi.mocked(staffApi.createWorker).mockReset();
+        vi.mocked(staffApi.findSimilar).mockReset();
+        vi.mocked(staffApi.findSimilar).mockResolvedValue(NOTHING_SIMILAR);
+        vi.mocked(adminApi.restoreWorker).mockReset();
+    });
+    // The other blocks below never set the read, so a test here must not
+    // leave a list of matches standing for them.
+    afterEach(() => {
+        vi.mocked(staffApi.findSimilar).mockResolvedValue(NOTHING_SIMILAR);
     });
 
-    it('asks whether the namesake is a different person, and resends with the flag', async () => {
+    it('names the similar people under the field before the button is pressed', async () => {
         const user = userEvent.setup();
-        vi.mocked(staffApi.createWorker)
-            .mockRejectedValueOnce(namesake())
-            .mockResolvedValueOnce(created);
+        vi.mocked(staffApi.findSimilar).mockResolvedValue({
+            any: true,
+            detail: 'Схожа людина вже є в системі',
+            matches: [similarCard()],
+        });
         renderPanel();
 
-        await typeName(user, 'Петренко Іван');
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
 
-        // The question names who is already there and their payroll number —
-        // that is the half of the message the foreman acts on.
-        expect(await screen.findByText(/табельний номер 014/)).toBeInTheDocument();
-        await user.click(screen.getByRole('button', { name: 'Так, це інша людина' }));
+        expect(await screen.findByText('Схожі люди вже є в системі')).toBeInTheDocument();
+        expect(screen.getByText('Петренко Іван Олегович')).toBeInTheDocument();
+        expect(
+            screen.getByText(/№ 014 · Паяльщик · Додав\(ла\) Кадровик Ольга 18\.11\.2026/),
+        ).toBeInTheDocument();
+        expect(staffApi.findSimilar).toHaveBeenLastCalledWith('Петренко Іван', null);
+        expect(staffApi.createWorker).not.toHaveBeenCalled();
+    });
 
-        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalledTimes(2));
-        const resent = vi.mocked(staffApi.createWorker).mock.calls[1]?.[0];
-        expect(resent).toMatchObject({
+    it('asks only once the name has two words', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+        const field = await screen.findByLabelText(NAME_FIELD);
+
+        await user.type(field, 'Петренко');
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+        });
+        expect(staffApi.findSimilar).not.toHaveBeenCalled();
+
+        await user.type(field, ' Іван');
+        await waitFor(() =>
+            expect(staffApi.findSimilar).toHaveBeenCalledWith('Петренко Іван', null),
+        );
+    });
+
+    it('refuses to send past the warning until «Це інша людина» is ticked, then sends the flag', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.findSimilar).mockResolvedValue({
+            any: true,
+            detail: null,
+            matches: [similarCard({ kind: 'same', full_name: 'Петренко Іван' })],
+        });
+        vi.mocked(staffApi.createWorker).mockResolvedValueOnce(created);
+        renderPanel();
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await screen.findByText('Схожі люди вже є в системі');
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+
+        expect(await screen.findByText(/Перевірте схожі картки вище/)).toBeInTheDocument();
+        expect(staffApi.createWorker).not.toHaveBeenCalled();
+
+        await user.click(screen.getByRole('checkbox', { name: /Це інша людина/ }));
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+
+        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalledTimes(1));
+        expect(vi.mocked(staffApi.createWorker).mock.calls[0]?.[0]).toMatchObject({
             full_name: 'Петренко Іван',
             allow_duplicate_name: true,
         });
         expect(await screen.findByText(/табельний № 048/)).toBeInTheDocument();
     });
 
-    it('sends no flag on the first attempt — the question is always asked once', async () => {
+    it('sends no flag when nothing similar stands', async () => {
         const user = userEvent.setup();
         vi.mocked(staffApi.createWorker).mockResolvedValueOnce(created);
         renderPanel();
@@ -111,21 +193,120 @@ describe('RegisterWorkerPanel and the namesake', () => {
         expect(sent?.allow_duplicate_name).toBe(undefined);
     });
 
-    it('creates nobody when the answer is «це той самий», and keeps the number on screen', async () => {
+    it('draws the cards of a refusal that arrives anyway, and resends with the tick', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.createWorker)
+            .mockRejectedValueOnce(
+                new ApiError(409, {
+                    detail: '«Петренко Іван» вже є в системі — табельний номер 014',
+                    code: 'duplicate_name',
+                    matches: [similarCard({ kind: 'same', full_name: 'Петренко Іван' })],
+                }),
+            )
+            .mockResolvedValueOnce(created);
+        renderPanel();
+
+        await typeName(user, 'Петренко Іван');
+
+        expect(await screen.findByText('Схожі люди вже є в системі')).toBeInTheDocument();
+        // The sentence names who is there and the number — the half a foreman acts on.
+        expect(screen.getByText(/табельний номер 014/)).toBeInTheDocument();
+        // No dialog after the fact any more: the question is the tick on the form.
+        expect(
+            screen.queryByRole('button', { name: 'Так, це інша людина' }),
+        ).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('checkbox', { name: /Це інша людина/ }));
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+
+        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalledTimes(2));
+        expect(vi.mocked(staffApi.createWorker).mock.calls[1]?.[0]).toMatchObject({
+            allow_duplicate_name: true,
+        });
+    });
+
+    it('keeps a refusal from an older server on the form, with nobody listed', async () => {
         const user = userEvent.setup();
         vi.mocked(staffApi.createWorker).mockRejectedValueOnce(namesake());
         renderPanel();
 
         await typeName(user, 'Петренко Іван');
-        await user.click(await screen.findByRole('button', { name: 'Скасувати' }));
 
-        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalledTimes(1));
-        // The message stays under the field rather than vanishing with the
-        // dialog: it carries the number of the person who is already there.
-        expect(await screen.findByText(/табельний номер 014/)).toBeInTheDocument();
+        expect(await screen.findByText('Схожі люди вже є в системі')).toBeInTheDocument();
+        expect(screen.getByText(/табельний номер 014/)).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: /Це інша людина/ })).not.toBeChecked();
+        expect(staffApi.createWorker).toHaveBeenCalledTimes(1);
     });
 
-    it('does not turn any other refusal into the namesake question', async () => {
+    it('drops the refusal and the tick when the name is edited', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.createWorker).mockRejectedValueOnce(namesake());
+        renderPanel();
+
+        await typeName(user, 'Петренко Іван');
+        await screen.findByText('Схожі люди вже є в системі');
+        await user.type(screen.getByLabelText(NAME_FIELD), 'на');
+
+        expect(screen.queryByText('Схожі люди вже є в системі')).not.toBeInTheDocument();
+    });
+
+    it('offers «Відновити з архіву» on an archived card to a holder of the right', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.findSimilar).mockResolvedValue({
+            any: true,
+            detail: null,
+            matches: [similarCard({ archived: true, archive_reason: 'dismissed' })],
+        });
+        vi.mocked(adminApi.restoreWorker).mockResolvedValueOnce({
+            status: 'success',
+            data: { full_name: 'Петренко Іван Олегович', unique_code: '014', restored_to: 'staff' },
+        } as Awaited<ReturnType<typeof adminApi.restoreWorker>>);
+        renderPanel(false, { canRestore: true });
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        expect(await screen.findByText(/В архіві: звільнений/)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Відновити з архіву' }));
+
+        await waitFor(() => expect(adminApi.restoreWorker).toHaveBeenCalledWith(14));
+        expect(
+            await screen.findByText('Відновлено з архіву: Петренко Іван Олегович, № 014'),
+        ).toBeInTheDocument();
+    });
+
+    it('says who may restore an archived card to a reader without the right', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.findSimilar).mockResolvedValue({
+            any: true,
+            detail: null,
+            matches: [similarCard({ archived: true, archive_reason: 'duplicate' })],
+        });
+        renderPanel();
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+
+        expect(await screen.findByText(/Повернути картку з архіву може/)).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відновити з архіву' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('opens a similar card where the screen opens people', async () => {
+        const user = userEvent.setup();
+        const onOpenPerson = vi.fn();
+        vi.mocked(staffApi.findSimilar).mockResolvedValue({
+            any: true,
+            detail: null,
+            matches: [similarCard()],
+        });
+        renderPanel(false, { onOpenPerson });
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await user.click(await screen.findByRole('button', { name: 'Відкрити картку' }));
+
+        expect(onOpenPerson).toHaveBeenCalledWith(14);
+    });
+
+    it('does not turn any other refusal into the similar-people block', async () => {
         const user = userEvent.setup();
         vi.mocked(staffApi.createWorker).mockRejectedValueOnce(
             new ApiError(409, { detail: 'Цей номер телефону вже використовує: Петренко Іван' }),
@@ -139,9 +320,7 @@ describe('RegisterWorkerPanel and the namesake', () => {
         expect(
             (await screen.findAllByText(/Цей номер телефону вже використовує/)).length,
         ).toBeGreaterThan(0);
-        expect(
-            screen.queryByRole('button', { name: 'Так, це інша людина' }),
-        ).not.toBeInTheDocument();
+        expect(screen.queryByText('Схожі люди вже є в системі')).not.toBeInTheDocument();
         expect(staffApi.createWorker).toHaveBeenCalledTimes(1);
     });
 });
@@ -183,8 +362,8 @@ describe('RegisterWorkerPanel says what the form is about to do', () => {
 /**
  * The photograph is a second request, and that is the whole design.
  *
- * Embedding it in the create payload looked simpler until the namesake
- * question: a 409 makes this form resend everything it sent, which would push
+ * Embedding it in the create payload looked simpler until the similar-name
+ * refusal: a 409 makes this form resend everything it sent, which would push
  * a multi-megabyte file over factory Wi-Fi a second time. So the file waits
  * for an id.
  */
@@ -233,8 +412,8 @@ describe('RegisterWorkerPanel and the photograph', () => {
         await choosePhoto(user);
         await typeName(user, 'Петренко Іван');
 
-        // The namesake question is still open, and a photograph uploaded now
-        // would land on nobody.
+        // The similar-people question is still open, and a photograph
+        // uploaded now would land on nobody.
         expect(await screen.findByText(/табельний номер 014/)).toBeInTheDocument();
         expect(adminApi.uploadWorkerPhoto).not.toHaveBeenCalled();
     });

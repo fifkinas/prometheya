@@ -12,7 +12,6 @@ import {
     PhotoCropEditor,
     Select,
     Spinner,
-    useConfirm,
     useToast,
 } from '@/components/ui';
 import { workerPhotoSourceUrl, workerPhotoUrl } from '@/api/workerPhotos.api';
@@ -20,12 +19,15 @@ import { ApiError } from '@/api/client';
 import { adminApi, type PhotoCrop } from '@/api/admin.api';
 import {
     postOptions,
+    similarFromRefusal,
     staffApi,
     type CreatedWorker,
-    type WorkerCreatePayload,
+    type SimilarPerson,
 } from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { useIdleValue } from '@/hooks/useIdleValue';
+import SimilarPeopleNotice from '@/features/staff/SimilarPeopleNotice';
+import { useSimilarPeople } from '@/features/staff/useSimilarPeople';
 import { todayLocalISO } from '@/lib/date';
 import {
     employmentAfterPost,
@@ -77,14 +79,28 @@ interface RegisterWorkerPanelProps {
      * frame and heading go and the form sits on the sheet directly.
      */
     inSheet?: boolean;
+    /**
+     * archive_workers — an archived card under «Схожі люди вже є в системі»
+     * offers «Відновити з архіву» rather than a second card («ДЛ-1a»).
+     */
+    canRestore?: boolean;
+    /**
+     * Open a similar card where this screen opens people (the panel's drawer
+     * or person page). Without it the row links to the person page.
+     */
+    onOpenPerson?: ((workerId: number) => void) | undefined;
 }
+
+/** Said beside the tick when the button is pressed with similar cards still standing. */
+const TICK_FIRST = 'Перевірте схожі картки вище: якщо це інша людина, поставте позначку';
 
 export default function RegisterWorkerPanel({
     canSetEmployment = false,
     inSheet = false,
+    canRestore = false,
+    onOpenPerson,
 }: RegisterWorkerPanelProps = {}) {
     const toast = useToast();
-    const confirm = useConfirm();
     const queryClient = useQueryClient();
 
     const [fullName, setFullName] = useState('');
@@ -134,6 +150,21 @@ export default function RegisterWorkerPanel({
     const [codeError, setCodeError] = useState<string | null>(null);
     const [employmentError, setEmploymentError] = useState<string | null>(null);
 
+    /**
+     * «ДЛ-1a» (P-159 D3): the similar cards are a state on the form, said
+     * before the button. The live read answers while the name is typed; a
+     * 409 that arrives anyway (the read had not answered yet, or somebody
+     * registered the person a second ago) draws its own `matches` into the
+     * same block. Both belong to one name, so editing the name drops the
+     * refusal's list and the tick with it.
+     */
+    const similar = useSimilarPeople(fullName);
+    const [refusalMatches, setRefusalMatches] = useState<SimilarPerson[] | null>(null);
+    const [acknowledged, setAcknowledged] = useState(false);
+    const [tickError, setTickError] = useState<string | null>(null);
+    const similarShown = refusalMatches !== null || similar?.any === true;
+    const similarMatches = similar?.any ? similar.matches : (refusalMatches ?? []);
+
     // Everyone added in this sitting. A foreman onboarding a new crew needs to
     // write these numbers down, and a toast disappears too fast for that.
     const [justAdded, setJustAdded] = useState<CreatedWorker[]>([]);
@@ -161,9 +192,9 @@ export default function RegisterWorkerPanel({
     const [cropping, setCropping] = useState<CreatedWorker | null>(null);
 
     // The photograph waits here until the person exists. It cannot ride along
-    // in the create request: a namesake is answered with 409 and the form
-    // resends the whole payload after the «це інша людина» question, which
-    // would push the file over factory Wi-Fi twice.
+    // in the create request: a similar card is answered with 409 and the form
+    // resends the whole payload once «Це інша людина» is ticked, which would
+    // push the file over factory Wi-Fi twice.
     const [photo, setPhoto] = useState<File | null>(null);
     const [photoPreview, setPhotoPreview] = useState<string | null>(null);
     // Written from the handler and the unmount cleanup, never during a render
@@ -329,6 +360,9 @@ export default function RegisterWorkerPanel({
             setNameError(null);
             setCodeError(null);
             setEmploymentError(null);
+            setRefusalMatches(null);
+            setAcknowledged(false);
+            setTickError(null);
             toast.success(`${worker.full_name} — табельний № ${worker.unique_code}`, 6000);
 
             // The second request, and only now: until the first answered there
@@ -346,18 +380,19 @@ export default function RegisterWorkerPanel({
             }
         },
         onError: (err: Error, sent) => {
-            // A namesake is a question, not a verdict: the plant genuinely
-            // has two people called «Петренко», and the index on the name is
-            // deliberately not unique. The server names the existing person
-            // and their payroll number, and this asks whether that is who is
-            // standing here. Guarded by `sent.allow_duplicate_name` so a
-            // second refusal cannot loop.
-            if (
-                err instanceof ApiError &&
-                err.code === 'duplicate_name' &&
-                !sent.allow_duplicate_name
-            ) {
-                void askAboutNamesake(err.message, sent);
+            // A similar card is a question, not a verdict: father and son
+            // with one full name exist. The refusal names the cards, and they
+            // join the block under the name field with the tick that answers
+            // it — no dialog after the fact. Not when the tick was already
+            // sent: a second refusal is then a real error, said as one.
+            const named =
+                err instanceof ApiError && !sent.allow_duplicate_name
+                    ? similarFromRefusal(err.data)
+                    : null;
+            if (named !== null) {
+                setRefusalMatches(named);
+                setAcknowledged(false);
+                setTickError(err.message);
                 return;
             }
             // The server carries the useful half of the message — which
@@ -371,31 +406,6 @@ export default function RegisterWorkerPanel({
             toast.error(err.message, 6000);
         },
     });
-
-    /**
-     * The way out of the duplicate-name dead end.
-     *
-     * Until now the 409 landed under the name field and that was the end of
-     * the screen: the message was correct, useful and impossible to act on.
-     * Answering «це інша людина» resends the same payload with the flag that
-     * lifts the name check — and only the name check, so the payroll number,
-     * the phone and the email are still refused if they clash.
-     */
-    const askAboutNamesake = async (detail: string, sent: WorkerCreatePayload) => {
-        const agreed = await confirm({
-            title: 'Такий працівник уже є',
-            message: `${detail}. Це інша людина з таким самим іменем?`,
-            confirmLabel: 'Так, це інша людина',
-            cancelLabel: 'Скасувати',
-        });
-        if (!agreed) {
-            // Declined means the foreman recognised the namesake, so the
-            // message stays under the field with the number they need.
-            setNameError(detail);
-            return;
-        }
-        createMut.mutate({ ...sent, allow_duplicate_name: true });
-    };
 
     const submit = (e: React.SyntheticEvent) => {
         e.preventDefault();
@@ -428,6 +438,12 @@ export default function RegisterWorkerPanel({
         if (firstError(nameProblem, codeProblem, employmentProblem, phoneProblem, emailProblem)) {
             return;
         }
+        // Similar cards stand and nobody has said this is somebody else: the
+        // round trip would only bring the same list back as a refusal.
+        if (similarShown && !acknowledged) {
+            setTickError(TICK_FIRST);
+            return;
+        }
 
         createMut.mutate({
             full_name: name,
@@ -440,6 +456,8 @@ export default function RegisterWorkerPanel({
             unique_code: code,
             starts_on: startsOn,
             employment_kind: employmentKind || null,
+            // Only past a warning the person saw and answered.
+            ...(similarShown && acknowledged ? { allow_duplicate_name: true } : {}),
         });
     };
 
@@ -483,11 +501,29 @@ export default function RegisterWorkerPanel({
                         onChange={(e) => {
                             setFullName(e.target.value);
                             setNameError(null);
+                            setRefusalMatches(null);
+                            setAcknowledged(false);
+                            setTickError(null);
                         }}
                         error={nameError || undefined}
                         autoComplete="off"
                         autoFocus
                     />
+
+                    {similarShown && (
+                        <SimilarPeopleNotice
+                            matches={similarMatches}
+                            acknowledged={acknowledged}
+                            onAcknowledge={(next) => {
+                                setAcknowledged(next);
+                                if (next) setTickError(null);
+                            }}
+                            canRestore={canRestore}
+                            onOpenPerson={onOpenPerson}
+                            error={tickError}
+                            actionWord="Додати до штату"
+                        />
+                    )}
 
                     {/* «Без посади» is a real choice, not the empty placeholder
                         state: a person hired today may not have a post yet, and

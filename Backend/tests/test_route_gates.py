@@ -255,3 +255,40 @@ def test_the_bind_route_carries_the_move_routes_gates_exactly():
     bind = gates(f"{base}/devices/pages/{{device_id}}/bind")
     assert bind == move
     assert any(gate[0] == "right" for gate in bind)
+
+
+def test_the_similar_read_carries_the_create_routes_gates_exactly():
+    """«ДЛ-1a» (P-159 D3): «who is already there» is asked behind the create's own gate.
+
+    The read lists names, payroll numbers and archive reasons across the
+    plant, so it may not open wider than the door that adds a person; and it
+    must not be narrower either, or the form would warn nobody who may press
+    the button. Every gate on the two routes -- rights, ranks, any wrapper --
+    is compared, so loosening or tightening one side alone fails here.
+    """
+    from api.routers import admin
+
+    def gates(path: str, method: str) -> list[str]:
+        [route] = [
+            r
+            for r in admin.router.routes
+            if isinstance(r, APIRoute) and r.path == path and method in r.methods
+        ]
+        found: list[str] = []
+        for call in _calls(route.dependant):
+            if isinstance(call, RequirePermission):
+                found.append(f"right:{call.required_permission}")
+            elif isinstance(call, RequireAnyPermission | RequireRank | RequireProgrammer):
+                found.append(f"{type(call).__name__}:{vars(call)!r}")
+            elif call in GATES:
+                found.append(f"gate:{getattr(call, '__name__', call)!r}")
+        return sorted(found)
+
+    base = admin.router.prefix
+    create = gates(f"{base}/workers", "POST")
+    similar = gates(f"{base}/workers/similar", "GET")
+    assert create, "the create route lost its gate"
+    assert similar == create
+
+    found = {(method, path): gated for method, path, gated in _routes(app.routes)}
+    assert found[("GET", "/api/v1/admin/workers/similar")] is True

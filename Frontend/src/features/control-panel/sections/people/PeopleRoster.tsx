@@ -269,7 +269,17 @@ export default function PeopleRoster({
                     title="Новий працівник"
                     size="xl"
                 >
-                    <RegisterWorkerPanel canSetEmployment={canSetEmployment} inSheet />
+                    <RegisterWorkerPanel
+                        canSetEmployment={canSetEmployment}
+                        inSheet
+                        // «ДЛ-1a»: a similar card opens where every card of
+                        // this list opens, with the sheet out of its way.
+                        canRestore={canArchive}
+                        onOpenPerson={(workerId) => {
+                            setSheetOpen(false);
+                            onOpen(workerId);
+                        }}
+                    />
                 </Modal>
             )}
             {canPrintBadges && badgesOpen && (

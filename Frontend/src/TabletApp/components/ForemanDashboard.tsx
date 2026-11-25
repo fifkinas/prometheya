@@ -594,6 +594,7 @@ export default function ForemanDashboard({
                         screen. */}
                             <RegisterWorkerPanel
                                 canSetEmployment={permissions.includes('export_salary')}
+                                canRestore={permissions.includes('archive_workers')}
                             />
                         </TabPanel>
                     )}
