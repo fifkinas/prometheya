@@ -19,8 +19,12 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
 
 def _payload(**over):
+    # Two cards of one test are different people. The random tail lives in the
+    # surname and is eight characters long, so two surnames are never one
+    # letter apart: «Тест Табельний <tail>» was «likely one person» to the
+    # «ДЛ-1a» rule whenever two tails began alike, one run in sixteen (run 434).
     payload = {
-        "full_name": f"Тест Табельний {uuid.uuid4().hex[:6]}",
+        "full_name": f"Табельний{uuid.uuid4().hex[:8]} Тест",
         "specialization": "handyman",
     }
     payload.update(over)
