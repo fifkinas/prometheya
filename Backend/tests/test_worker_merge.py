@@ -8,14 +8,14 @@ the right. Every person here is invented.
 
 import json
 import uuid
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import func, select
 
 from core.errors import ConflictError, NotFoundError
-from core.timeutils import now_kyiv, today_kyiv
+from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -28,7 +28,9 @@ from database.models import (
     Payout,
     PremiumPaidDay,
     PremiumPayout,
+    PresenceDay,
     Shift,
+    TraineePromotion,
     VoidedAttendance,
     Worker,
     WorkerDistinctPair,
@@ -43,6 +45,7 @@ from database.models import (
 from services import similar_people, worker_merge
 from services.admin_people import code_conflict_detail
 from services.auth_service import get_next_worker_code_async
+from services.foreman_service import on_the_floor_today
 from services.removed_numbers import resolve_typed_number
 
 pytestmark = pytest.mark.db
@@ -150,34 +153,204 @@ async def test_marks_a_real_mark_beats_a_prefill_and_the_loser_is_voided_beside_
     assert await gone(db, removed.id)
 
 
-# -- MOVE_KEEP_KEPT ----------------------------------------------------------
-
-
-async def test_move_keep_kept_moves_a_free_key_and_files_a_taken_one_in_the_tombstone(db, people):
-    actor, _foreman, kept, removed = await people()
-    code = removed.unique_code
-    db.add_all(
-        [
-            AttendanceReset(worker_id=kept.id, work_date=day(5), reset_by_name="Директор"),
-            AttendanceReset(worker_id=removed.id, work_date=day(5), reset_by_name="Директор"),
-            AttendanceReset(worker_id=removed.id, work_date=day(4), reset_by_name="Директор"),
-        ]
+async def test_a_locked_mark_beats_an_edited_one_both_ways_round_and_moves_with_its_lock(
+    db, people, make_shift
+):
+    """A3: locked beats edited beats a prefill; a moved mark keeps lock, author and time."""
+    actor, foreman, kept, removed = await people()
+    s1 = await make_shift(foreman, date=day(4))
+    s2 = await make_shift(foreman, date=day(3))
+    locked_at, marked_at = now_kyiv() - timedelta(hours=5), now_kyiv() - timedelta(hours=6)
+    # Shift 1: the duplicate's mark is locked, the kept card's only edited.
+    removed_locked = Attendance(
+        shift_id=s1.id,
+        worker_id=removed.id,
+        hours=7,
+        edited_by_id=foreman.id,
+        marked_at=marked_at,
+        locked_at=locked_at,
+        locked_by_id=actor.id,
     )
+    kept_edited = Attendance(shift_id=s1.id, worker_id=kept.id, hours=9, edited_by_id=foreman.id)
+    # Shift 2: the other way round.
+    kept_locked = Attendance(
+        shift_id=s2.id,
+        worker_id=kept.id,
+        hours=5,
+        edited_by_id=foreman.id,
+        locked_at=locked_at,
+        locked_by_id=actor.id,
+    )
+    removed_edited = Attendance(
+        shift_id=s2.id, worker_id=removed.id, hours=8, edited_by_id=foreman.id
+    )
+    db.add_all([removed_locked, kept_edited, kept_locked, removed_edited])
     await db.flush()
 
     await merged(db, removed, kept, actor)
 
-    dates = (
+    stayed = (
         await db.execute(
-            select(AttendanceReset.work_date)
-            .where(AttendanceReset.worker_id == kept.id)
-            .order_by(AttendanceReset.work_date)
+            select(
+                Attendance.id,
+                Attendance.hours,
+                Attendance.edited_by_id,
+                Attendance.marked_at,
+                Attendance.locked_at,
+                Attendance.locked_by_id,
+            )
+            .where(Attendance.worker_id == kept.id)
+            .order_by(Attendance.shift_id)
         )
-    ).scalars()
-    assert list(dates) == [day(5), day(4)]
+    ).all()
+    assert [r.id for r in stayed] == [removed_locked.id, kept_locked.id]
+    moved = stayed[0]
+    assert (moved.hours, moved.edited_by_id, moved.locked_by_id) == (7, foreman.id, actor.id)
+    assert (moved.marked_at, moved.locked_at) == (marked_at, locked_at)
+    voided = await db.execute(
+        select(VoidedAttendance.original_id, VoidedAttendance.reason)
+        .where(VoidedAttendance.original_id.in_([kept_edited.id, removed_edited.id]))
+        .order_by(VoidedAttendance.original_id)
+    )
+    assert [tuple(v) for v in voided] == sorted(
+        [(kept_edited.id, "merge"), (removed_edited.id, "merge")]
+    )
+
+
+# -- the director's resets (A4) ----------------------------------------------
+
+
+async def test_the_duplicates_resets_are_set_aside_never_moved(db, people, make_shift):
+    """A moved reset would stop the kept card's prefill and drop its synced marks."""
+    actor, foreman, kept, removed = await people()
+    code = removed.unique_code
+    shift = await make_shift(foreman, date=day(4))
+    kept_mark = Attendance(shift_id=shift.id, worker_id=kept.id, hours=9, edited_by_id=foreman.id)
+    db.add_all(
+        [
+            kept_mark,
+            AttendanceReset(worker_id=removed.id, work_date=day(4), reset_by_name="Директор"),
+            AttendanceReset(worker_id=removed.id, work_date=day(5), reset_by_name="Директор"),
+        ]
+    )
+    await db.flush()
+
+    seen = await worker_merge.preview(db, removed.id, kept.id, actor)
+    days = f"{day(5).strftime('%d.%m.%Y')}, {day(4).strftime('%d.%m.%Y')}"
+    assert seen["warnings"] == [worker_merge.RESETS_ASIDE_WARNING.format(dates=days)]
+    assert seen["blockers"] == []
+    await worker_merge.merge(db, removed.id, kept.id, seen["digest"], actor)
+
+    resets = await db.execute(
+        select(func.count())
+        .select_from(AttendanceReset)
+        .where(AttendanceReset.worker_id == kept.id)
+    )
+    assert resets.scalar_one() == 0
+    assert (await db.get(Attendance, kept_mark.id)) is not None, "the kept card's mark stays"
     filed = (await tombstone(db, code)).plan["tables"]["attendance_resets.worker_id"]
-    assert filed["moved"] == 1
-    assert [row["work_date"] for row in filed["aside"]] == [day(5).isoformat()]
+    assert sorted(r["work_date"] for r in filed["aside"]) == [
+        day(5).isoformat(),
+        day(4).isoformat(),
+    ]
+    assert "moved" not in filed
+
+
+async def test_a_merge_never_brings_a_mark_back_onto_a_day_the_director_reset(
+    db, people, make_shift
+):
+    actor, foreman, kept, removed = await people()
+    erased_day = await make_shift(foreman, date=day(6))
+    other_day = await make_shift(foreman, date=day(5))
+    db.add(AttendanceReset(worker_id=kept.id, work_date=day(6), reset_by_name="Директор"))
+    on_erased = Attendance(
+        shift_id=erased_day.id,
+        worker_id=removed.id,
+        hours=8,
+        edited_by_id=foreman.id,
+        locked_at=now_kyiv(),
+        locked_by_id=actor.id,
+    )
+    elsewhere = Attendance(
+        shift_id=other_day.id, worker_id=removed.id, hours=8, edited_by_id=foreman.id
+    )
+    db.add_all([on_erased, elsewhere])
+    await db.flush()
+
+    seen = await worker_merge.preview(db, removed.id, kept.id, actor)
+    assert seen["warnings"] == [
+        worker_merge.KEPT_RESET_WARNING.format(dates=day(6).strftime("%d.%m.%Y"))
+    ]
+    await worker_merge.merge(db, removed.id, kept.id, seen["digest"], actor)
+
+    kept_marks = await db.execute(
+        select(Attendance.id).where(Attendance.worker_id == kept.id).order_by(Attendance.id)
+    )
+    assert list(kept_marks.scalars()) == [elsewhere.id], "even a locked mark stays off that day"
+    voided = await db.execute(
+        select(VoidedAttendance.worker_id, VoidedAttendance.reason).where(
+            VoidedAttendance.original_id == on_erased.id
+        )
+    )
+    assert [tuple(v) for v in voided] == [(kept.id, "merge")]
+
+
+# -- MOVE_KEEP_KEPT: the open trainee question (A8) --------------------------
+
+
+def _promotion(worker: Worker, *, open_: bool) -> TraineePromotion:
+    closed = (
+        {}
+        if open_
+        else {
+            "resolved_at": now_kyiv(),
+            "resolved_by_name": "Директор",
+            "outcome": "failed",
+        }
+    )
+    return TraineePromotion(
+        worker_id=worker.id,
+        worker_name=worker.full_name,
+        spec_code="trainee",
+        qualifying_days=5,
+        ended_on=day(2),
+        **closed,
+    )
+
+
+async def test_an_open_trainee_question_moves_only_to_a_trainee_and_history_always_moves(
+    db, people
+):
+    actor, _foreman, kept, removed = await people()
+    code = removed.unique_code
+    finished = _promotion(removed, open_=False)
+    open_one = _promotion(removed, open_=True)
+    db.add_all([finished, open_one])
+    await db.flush()
+
+    await merged(db, removed, kept, actor)  # the kept card is no trainee
+
+    moved = await db.execute(
+        select(TraineePromotion.id).where(TraineePromotion.worker_id == kept.id)
+    )
+    assert list(moved.scalars()) == [finished.id]
+    filed = (await tombstone(db, code)).plan["tables"]["trainee_promotions.worker_id"]
+    assert [row["id"] for row in filed["aside"]] == [open_one.id]
+
+
+async def test_an_open_trainee_question_moves_to_a_kept_trainee_without_one(
+    db, people, make_worker
+):
+    actor, _foreman, _kept, removed = await people()
+    kept = await make_worker(specialization="trainee")
+    open_one = _promotion(removed, open_=True)
+    db.add(open_one)
+    await db.flush()
+
+    await merged(db, removed, kept, actor)
+
+    owner = select(TraineePromotion.worker_id).where(TraineePromotion.id == open_one.id)
+    assert (await db.execute(owner)).scalar_one() == kept.id
 
 
 # -- FILL_GAP ----------------------------------------------------------------
@@ -355,11 +528,8 @@ async def test_a_refused_merge_leaves_both_cards_untouched(db, people, make_shif
 # -- DROP --------------------------------------------------------------------
 
 
-async def test_drop_ends_the_duplicates_sessions_and_pairs_and_keeps_the_kept_cards(
-    db, people, make_worker
-):
+async def test_drop_ends_the_duplicates_sessions_and_keeps_the_kept_cards(db, people):
     actor, _foreman, kept, removed = await people()
-    other = await make_worker()
 
     def session_of(worker: Worker) -> WorkerSession:
         return WorkerSession(
@@ -371,14 +541,7 @@ async def test_drop_ends_the_duplicates_sessions_and_pairs_and_keeps_the_kept_ca
             expires_at=now_kyiv() + timedelta(days=1),
         )
 
-    a, b = sorted([removed.id, other.id])
-    db.add_all(
-        [
-            session_of(removed),
-            session_of(kept),
-            WorkerDistinctPair(worker_a_id=a, worker_b_id=b, created_by_name="Директор"),
-        ]
-    )
+    db.add_all([session_of(removed), session_of(kept)])
     await db.flush()
 
     await merged(db, removed, kept, actor)
@@ -387,12 +550,68 @@ async def test_drop_ends_the_duplicates_sessions_and_pairs_and_keeps_the_kept_ca
         select(WorkerSession.worker_id).where(WorkerSession.worker_id.in_([kept.id, removed.id]))
     )
     assert list(sessions.scalars()) == [kept.id]
-    pairs = await db.execute(
-        select(func.count())
-        .select_from(WorkerDistinctPair)
-        .where(WorkerDistinctPair.worker_b_id == b, WorkerDistinctPair.worker_a_id == a)
+
+
+# -- PAIRS: «Це інша людина» (A5) --------------------------------------------
+
+
+def _pair(x: int, y: int, by: str = "Директор") -> WorkerDistinctPair:
+    a, b = sorted((x, y))
+    return WorkerDistinctPair(worker_a_id=a, worker_b_id=b, created_by_name=by)
+
+
+async def _pairs_of(db, worker_id: int) -> set[tuple[int, int]]:
+    rows = await db.execute(
+        select(WorkerDistinctPair.worker_a_id, WorkerDistinctPair.worker_b_id).where(
+            (WorkerDistinctPair.worker_a_id == worker_id)
+            | (WorkerDistinctPair.worker_b_id == worker_id)
+        )
     )
-    assert pairs.scalar_one() == 0
+    return {tuple(r) for r in rows}
+
+
+async def test_a_pair_is_repointed_to_the_kept_card_and_one_already_standing_is_not_doubled(
+    db, people, make_worker
+):
+    actor, _foreman, kept, removed = await people()
+    x, y = await make_worker(), await make_worker()
+    db.add_all([_pair(removed.id, x.id), _pair(removed.id, y.id), _pair(kept.id, y.id)])
+    await db.flush()
+
+    seen = await worker_merge.preview(db, removed.id, kept.id, actor)
+    assert seen["warnings"] == [] and seen["blockers"] == []
+    await worker_merge.merge(db, removed.id, kept.id, seen["digest"], actor)
+
+    assert await _pairs_of(db, kept.id) == {
+        tuple(sorted((kept.id, x.id))),
+        tuple(sorted((kept.id, y.id))),
+    }
+    assert await _pairs_of(db, removed.id) == set()
+
+
+async def test_the_pair_of_the_two_cards_is_a_warning_and_goes_into_the_tombstone(db, people):
+    actor, _foreman, kept, removed = await people()
+    code = removed.unique_code
+    pair = _pair(removed.id, kept.id, by="Кадровик Тест")
+    db.add(pair)
+    await db.flush()
+    await db.refresh(pair)
+    when = pair.created_at.strftime("%d.%m.%Y")
+
+    seen = await worker_merge.preview(db, removed.id, kept.id, actor)
+    assert seen["blockers"] == []
+    assert seen["warnings"] == [worker_merge.PAIR_WARNING.format(who="Кадровик Тест", when=when)]
+    await worker_merge.merge(db, removed.id, kept.id, seen["digest"], actor)
+
+    assert await _pairs_of(db, kept.id) == set()
+    tables = (await tombstone(db, code)).plan["tables"]
+    filed = [
+        row
+        for key in tables
+        if key.startswith("worker_distinct_pairs.worker_")
+        for row in tables[key].get("aside", [])
+    ]
+    assert [row["id"] for row in filed] == [pair.id]
 
 
 # -- OFFBOARDINGS ------------------------------------------------------------
@@ -534,6 +753,110 @@ async def test_the_number_is_never_issued_again_and_names_the_kept_card(db, peop
     assert logged.scalar_one() == 1
 
 
+async def test_the_tombstone_keeps_the_phone_and_the_email(db, people):
+    """A7: personal, not secret — next to the card's other columns."""
+    actor, _foreman, kept, removed = await people()
+    code = removed.unique_code
+    kept.phone = f"+38067{uuid.uuid4().int % 10**7:07d}"
+    kept.email = f"kept-{uuid.uuid4().hex[:6]}@example.test"
+    removed.phone = f"+38063{uuid.uuid4().int % 10**7:07d}"
+    removed.email = f"dup-{uuid.uuid4().hex[:6]}@example.test"
+    phone, email = removed.phone, removed.email
+    await db.flush()
+
+    await merged(db, removed, kept, actor)
+
+    card = (await tombstone(db, code)).plan["card"]
+    assert (card["phone"], card["email"]) == (phone, email)
+
+
+async def test_an_archived_cards_number_never_resolves_to_somebody_elses_card(
+    db, people, make_worker
+):
+    """A6: the tombstone is read only when NO card at all — archived, hidden — holds the number.
+
+    Otherwise a station PIN typed with the archived person's number would sign
+    in the card a tombstone of the same number points at.
+    """
+    _actor, _foreman, kept, _removed = await people()
+    archived = await make_worker(archived_at=now_kyiv(), archive_reason="dismissed")
+    hidden = await make_worker(is_hidden=True)
+    for holder in (archived, hidden):
+        db.add(WorkerRemoval(kind="merged", unique_code=holder.unique_code, kept_worker_id=kept.id))
+    await db.flush()
+
+    for holder in (archived, hidden):
+        found = await resolve_typed_number(db, holder.unique_code)
+        assert found is not None and found.id == holder.id
+        # The print target's «on the floor today» filter misses the holder,
+        # and still never falls through to the tombstone's kept card.
+        assert await resolve_typed_number(db, holder.unique_code, *on_the_floor_today()) is None
+
+
+async def test_a_card_without_a_number_files_no_code(db, people, make_worker):
+    actor, _foreman, kept, _ = await people()
+    removed = await make_worker(unique_code=None)
+
+    result = await merged(db, removed, kept, actor)
+
+    assert (result["removed_code"], result["claimed"]) == (None, None)
+    filed = (
+        await db.execute(select(WorkerRemoval).where(WorkerRemoval.removed_worker_id == removed.id))
+    ).scalar_one()
+    assert filed.unique_code is None and filed.plan["number"] is None
+
+
+async def test_a_number_a_tombstone_already_claims_refuses_with_its_repair(db, people):
+    """Unreachable through the allocator and the card form; the last guard stays."""
+    actor, _foreman, kept, removed = await people()
+    code = removed.unique_code
+    db.add(WorkerRemoval(kind="empty", unique_code=code))
+    await db.flush()
+    sentence = worker_merge.NUMBER_CLAIMED.format(number=code)
+
+    seen = await worker_merge.preview(db, removed.id, kept.id, actor)
+    assert sentence in seen["blockers"]
+    with pytest.raises(ConflictError) as refused:
+        await worker_merge.remove_empty(db, removed.id, actor)
+    assert refused.value.detail == sentence
+    assert not await gone(db, removed.id)
+
+
+async def test_the_kept_cards_presence_days_are_rebuilt_from_the_moved_door_events(db, people):
+    """A8: `presence_days` are derived — set aside, then rebuilt by `presence.recompute_days`."""
+    actor, _foreman, kept, removed = await people()
+    code = removed.unique_code
+    on = day(3)
+    came = datetime.combine(on, time(8, 0), tzinfo=KYIV_TZ)
+    went = datetime.combine(on, time(17, 0), tzinfo=KYIV_TZ)
+    for moment, direction in ((came, "in"), (went, "out")):
+        db.add(
+            DoorEvent(
+                source="manual",
+                external_id=f"dl1b-{uuid.uuid4().hex[:12]}",
+                occurred_at=moment,
+                worker_id=removed.id,
+                direction=direction,
+                parsed=True,
+            )
+        )
+    stale = PresenceDay(
+        worker_id=removed.id, day=on, first_in=came, events_count=1, status="at_work"
+    )
+    db.add(stale)
+    await db.flush()
+
+    await merged(db, removed, kept, actor)
+
+    rebuilt = (
+        await db.execute(select(PresenceDay).where(PresenceDay.worker_id == kept.id))
+    ).scalar_one()
+    assert (rebuilt.day, rebuilt.events_count, rebuilt.status) == (on, 2, "closed")
+    plan = (await tombstone(db, code)).plan
+    assert [r["id"] for r in plan["tables"]["presence_days.worker_id"]["aside"]] == [stale.id]
+    assert plan["presence_days_rebuilt"] == [on.isoformat()]
+
+
 async def test_an_override_files_its_pair_once(db, make_worker):
     actor = await make_worker("programmer")
     first = await make_worker(full_name="Мельник Ірина")
@@ -583,7 +906,7 @@ async def test_an_empty_card_goes_with_its_absence_marks_and_prefills_voided(
 
     result = await worker_merge.remove_empty(db, removed.id, actor)
 
-    assert result == {"removed_code": code, "voided": 2}
+    assert result == {"removed_code": code, "claimed": code, "voided": 2}
     assert await gone(db, removed.id)
     voided = await db.execute(
         select(VoidedAttendance.reason).where(
@@ -593,6 +916,34 @@ async def test_an_empty_card_goes_with_its_absence_marks_and_prefills_voided(
     assert list(voided.scalars()) == ["empty_card", "empty_card"]
     filed = await tombstone(db, code)
     assert (filed.kind, filed.kept_worker_id) == ("empty", None)
+
+
+async def test_a_mark_without_a_shift_is_copied_to_the_voided_table_before_it_goes(db, people):
+    """A8: `void_marks_by_id` joins the shift OUTER — never a delete without a copy."""
+    actor, foreman, _kept, removed = await people()
+    marked = now_kyiv() - timedelta(days=2)
+    orphan = Attendance(
+        shift_id=None,
+        worker_id=removed.id,
+        is_present=False,
+        hours=0,
+        edited_by_id=foreman.id,
+        marked_at=marked,
+    )
+    db.add(orphan)
+    await db.flush()
+
+    await worker_merge.remove_empty(db, removed.id, actor)
+
+    copy = (
+        await db.execute(
+            select(
+                VoidedAttendance.shift_id, VoidedAttendance.work_date, VoidedAttendance.reason
+            ).where(VoidedAttendance.original_id == orphan.id)
+        )
+    ).one()
+    assert tuple(copy) == (None, marked.astimezone(KYIV_TZ).date(), "empty_card")
+    assert await db.get(Attendance, orphan.id) is None
 
 
 async def _worked_hour(db, worker, foreman, shift) -> None:

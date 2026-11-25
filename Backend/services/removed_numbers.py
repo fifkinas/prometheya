@@ -10,9 +10,11 @@ Two questions, both answered from `worker_removals` alone:
 - `removal_of(code)` — was this number a removed card's? The allocator skips
   every such number, and the two places that take a typed number for a card
   (`admin_people.code_conflict_detail`) refuse it with a sentence.
-- `resolve_typed_number(code)` — the card a typed payroll number names: the
-  live holder first, always; otherwise, when the number was a merged card's,
-  the card it was merged into. Used where a person types a number to act as
+- `resolve_typed_number(code)` — the card a typed payroll number names: its
+  holder first, always; only when no card at all holds it (archived and
+  hidden included) and the number was a merged card's, the card it was
+  merged into. A tombstone without a code (`unique_code` NULL) is never
+  followed. Used where a person types a number to act as
   or for somebody: the station's number + PIN, the management door's number +
   password, the Telegram bot's number step and the print-for-somebody target.
   A session cookie is NOT one of these: it carries the number of the card it
@@ -59,8 +61,10 @@ async def resolve_typed_number(db: AsyncSession, code: str | None, *where: Any) 
     ).scalar_one_or_none()
     if holder is not None:
         return holder
-    # A live card holding the number outside `where` still owns it: the
-    # tombstone is never consulted for a number somebody carries today.
+    # Any card holding the number outside `where` — archived and hidden
+    # included, no filter here — still owns it: the tombstone is consulted
+    # only when NO card at all carries the number. Otherwise an archived
+    # person's number typed at a station would sign in somebody else.
     if (
         await db.execute(select(Worker.id).where(Worker.unique_code == number))
     ).scalar_one_or_none() is not None:

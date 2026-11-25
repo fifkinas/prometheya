@@ -106,6 +106,47 @@ async def test_up_down_up_files_the_notes_once_each_way(db, make_worker, capsys)
     assert await rows(db, FILED) == expected
 
 
+BY_NUMBER = (
+    "SELECT plan->>'number', unique_code, kept_worker_id FROM worker_removals "
+    "WHERE plan->>'source' = 'manual 18.11.2026' AND plan->>'number' IN ('D03', 'D04') "
+    "ORDER BY plan->>'number'"
+)
+
+
+async def test_a_number_a_card_holds_is_filed_without_a_code_and_a_second_run_files_nothing(
+    db, make_worker, capsys
+):
+    """A6: on the plant all four numbers of 18.11 are held by other live cards today."""
+    await run(db, "revert")
+    kept = await make_worker()
+    await make_worker(unique_code="D03")  # the allocator gave the number out again
+    for code in ("D03", "D04"):
+        await db.execute(
+            text(
+                "INSERT INTO voided_attendances (worker_id, is_present, hours, minutes, "
+                "is_auto_self, original_id, work_date, shift_foreman_name, audit, "
+                "voided_by_name, reason) VALUES (:w, false, 0, 0, false, 0, DATE '2026-11-17', "
+                "'', '[]'::jsonb, :note, 'reset_worker')"
+            ),
+            {"w": kept.id, "note": NOTE.format(code=code)},
+        )
+
+    await run(db, "apply")
+    assert await rows(db, BY_NUMBER) == [("D03", None, kept.id), ("D04", "D04", kept.id)]
+    assert "номер D03 уже має інша картка — записано без номера" in capsys.readouterr().out
+
+    # The back-fill on its own, a second time over the same notes put back:
+    # idempotent by the record, since NULL codes are not held by the unique.
+    await db.execute(
+        text("UPDATE voided_attendances SET reason = 'reset_worker' WHERE voided_by_name LIKE :n"),
+        {"n": "%№ D0_, видалено вручну 18.11.2026"},
+    )
+    module = load()
+    filed = await db.run_sync(lambda session: module.backfill(session.connection()))
+    assert filed == 0
+    assert await rows(db, BY_NUMBER) == [("D03", None, kept.id), ("D04", "D04", kept.id)]
+
+
 async def test_without_notes_the_backfill_files_nothing(db, capsys):
     await run(db, "revert")
     await db.execute(
@@ -140,6 +181,7 @@ async def test_the_new_checks_bite_and_each_has_its_sentence(db, make_worker):
         "ck_worker_removals_code": (
             "INSERT INTO worker_removals (kind, unique_code) VALUES ('empty', '  ')"
         ),
+        # NULL is not blank: a removal that keeps no number (A6) is legal.
         "ck_worker_removals_kept": (
             "INSERT INTO worker_removals (kind, unique_code, kept_worker_id) "
             "VALUES ('empty', 'X2', :low)"
@@ -157,6 +199,8 @@ async def test_the_new_checks_bite_and_each_has_its_sentence(db, make_worker):
     for name, sql in cases.items():
         assert await refusal(db, sql, ids) == name
         assert CONSTRAINT_MESSAGES[name]
+    for _ in range(2):  # several removals without a number stand side by side
+        await db.execute(text("INSERT INTO worker_removals (kind) VALUES ('empty')"))
     await db.execute(text("INSERT INTO worker_removals (kind, unique_code) VALUES ('empty', 'X3')"))
     duplicate = "INSERT INTO worker_removals (kind, unique_code) VALUES ('merged', 'X3')"
     assert await refusal(db, duplicate) == "uq_worker_removals_code"

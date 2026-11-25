@@ -29,6 +29,7 @@ second leg fails, a transfer racing its own reverse.
 
 import asyncio
 import contextlib
+import json
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -37,6 +38,7 @@ import pytest
 import pytest_asyncio
 from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import delete, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from api.routers.admin import SpecUpdate
@@ -51,10 +53,14 @@ from database.models import (
     MaterialStock,
     MaterialTransaction,
     Shift,
+    VoidedAttendance,
     Warehouse,
     Worker,
     WorkerDevice,
+    WorkerJournalEntry,
+    WorkerRemoval,
 )
+from main import integrity_error_handler
 from services import (
     admin_people,
     employment_history,
@@ -62,6 +68,7 @@ from services import (
     similar_people,
     warehouse_ledger,
     worker_devices,
+    worker_merge,
 )
 from services.admin_service import create_worker_manually
 from services.auth_service import get_next_worker_code_async
@@ -931,20 +938,46 @@ def uuid_hex() -> str:
     return uuid.uuid4().hex[:6]
 
 
-async def test_a_foremans_save_racing_a_merge_waits_and_never_lands_on_the_deleted_card(
-    scratch, committed_foreman
-):
-    """«ДЛ-1b» (P-159 D7): the merge locks both cards; a mark for the duplicate waits behind it.
+# -- «ДЛ-1b»: a merge and an empty-card removal racing a foreman's save ------
+#
+# P-159 amendment 1, A1/A2/A9. The windows, in the order a press meets them:
+# a save committed before the act (the digest refuses), a save in flight when
+# the act starts (NOWAIT refuses at once, nothing written), and a save that
+# arrives while the act holds its locks (it waits; the kept card's then
+# applies, the duplicate's is refused with its sentence, never a 500).
 
-    The merge takes both `workers` rows FOR UPDATE in id order. A foreman's
-    save of the duplicate's mark checks its foreign key, which takes KEY SHARE
-    on that same row, so it waits until the merge commits -- and then finds
-    the card gone and is refused, rather than writing a mark the merge never
-    saw onto a card that no longer exists.
+
+def _foremans_save(shift_id: int, worker_id: int, hours: int, foreman_id: int):
+    """The foreman's autosave, in the shape `_upsert_attendance` writes it.
+
+    `INSERT … ON CONFLICT (shift, worker) DO UPDATE … WHERE locked_at IS NULL`
+    — for a mark that already exists it changes no foreign key, so a lock on
+    the card alone never held it back. That is what A1 is about.
     """
-    from database.models import WorkerJournalEntry, WorkerRemoval
-    from services import worker_merge
+    stmt = pg_insert(Attendance).values(
+        shift_id=shift_id,
+        worker_id=worker_id,
+        is_present=True,
+        hours=hours,
+        minutes=0,
+        is_auto_self=False,
+        marked_at=now_kyiv(),
+        edited_by_id=foreman_id,
+    )
+    return stmt.on_conflict_do_update(
+        constraint="uq_attendances_shift_worker",
+        set_={
+            "hours": stmt.excluded.hours,
+            "marked_at": stmt.excluded.marked_at,
+            "edited_by_id": stmt.excluded.edited_by_id,
+        },
+        where=Attendance.locked_at.is_(None),
+    )
 
+
+@pytest_asyncio.fixture
+async def merge_pair(scratch, committed_foreman):
+    """A programmer, two cards of one person, one shift — committed; swept after."""
     tag = uuid_hex()
     async with AsyncSessionLocal() as session:
         actor = Worker(
@@ -961,54 +994,257 @@ async def test_a_foremans_save_racing_a_merge_waits_and_never_lands_on_the_delet
             await session.refresh(row)
     scratch.track(actor, kept, removed)
     scratch.track(shift)
-
-    merging, saving = scratch.session(), scratch.session()
-    racer = None
+    pair = SimpleNamespace(
+        tag=tag, actor=actor, kept=kept, removed=removed, shift=shift, foreman=committed_foreman
+    )
     try:
-        actor_here = await merging.get(Worker, actor.id)
-        assert actor_here is not None
-        seen = await worker_merge.preview(merging, removed.id, kept.id, actor_here)
-        await worker_merge.merge(merging, removed.id, kept.id, seen["digest"], actor_here)
-
-        async def save_mark() -> None:
-            saving.add(
-                Attendance(
-                    shift_id=shift.id,
-                    worker_id=removed.id,
-                    hours=8,
-                    edited_by_id=committed_foreman.id,
-                )
-            )
-            await saving.commit()
-
-        racer = asyncio.create_task(save_mark())
-        await asyncio.sleep(BLOCKED)
-        assert not racer.done(), "the foreman's save did not wait for the merge's lock"
-
-        await merging.commit()
-        with pytest.raises(IntegrityError):
-            await racer
-        await saving.rollback()
-
-        async with AsyncSessionLocal() as session:
-            marks = await session.execute(
-                select(Attendance.id).where(Attendance.worker_id.in_([removed.id, kept.id]))
-            )
-            assert list(marks.scalars()) == []
-            assert await session.get(Worker, removed.id) is None
+        yield pair
     finally:
-        if racer is not None and not racer.done():
+        ids = [actor.id, kept.id, removed.id]
+        async with AsyncSessionLocal() as cleaner:
+            await cleaner.execute(
+                delete(WorkerRemoval).where(WorkerRemoval.removed_worker_id.in_(ids))
+            )
+            await cleaner.execute(
+                delete(VoidedAttendance).where(VoidedAttendance.shift_id == shift.id)
+            )
+            await cleaner.execute(
+                delete(WorkerJournalEntry).where(WorkerJournalEntry.worker_id.in_(ids))
+            )
+            await cleaner.execute(
+                delete(AdminActionLog).where(AdminActionLog.admin_name == actor.full_name)
+            )
+            await cleaner.commit()
+
+
+async def _mark(pair, worker: Worker, hours: int) -> int:
+    async with AsyncSessionLocal() as session:
+        row = Attendance(
+            shift_id=pair.shift.id, worker_id=worker.id, hours=hours, edited_by_id=pair.foreman.id
+        )
+        session.add(row)
+        await session.commit()
+        return row.id
+
+
+async def _actor_in(session, pair) -> Worker:
+    actor = await session.get(Worker, pair.actor.id)
+    assert actor is not None
+    return actor
+
+
+async def _nothing_written(pair) -> None:
+    async with AsyncSessionLocal() as session:
+        assert await session.get(Worker, pair.removed.id) is not None
+        filed = await session.execute(
+            select(WorkerRemoval.id).where(WorkerRemoval.removed_worker_id == pair.removed.id)
+        )
+        assert list(filed.scalars()) == []
+
+
+async def _without_waiting(act):
+    """Run the act against a held row; it must refuse, never queue behind it.
+
+    Without the NOWAIT lock on the marks the act waits for the foreman's
+    commit, and the foreman's commit waits for the test — the deadline turns
+    that hang into a failure (checked by hand 25.11.2026: it hung).
+    """
+    try:
+        return await asyncio.wait_for(act, timeout=10)
+    except TimeoutError:
+        pytest.fail("the act queued behind a save in flight instead of refusing at once")
+
+
+async def test_window_1_a_save_committed_after_the_preview_refuses_the_merge_by_the_digest(
+    scratch, merge_pair
+):
+    pair = merge_pair
+    await _mark(pair, pair.removed, 8)
+    merging = scratch.session()
+    actor = await _actor_in(merging, pair)
+    seen = await worker_merge.preview(merging, pair.removed.id, pair.kept.id, actor)
+    await merging.rollback()
+
+    async with AsyncSessionLocal() as foreman:
+        await foreman.execute(_foremans_save(pair.shift.id, pair.removed.id, 5, pair.foreman.id))
+        await foreman.commit()
+
+    actor = await _actor_in(merging, pair)
+    with pytest.raises(ConflictError) as refused:
+        await worker_merge.merge(merging, pair.removed.id, pair.kept.id, seen["digest"], actor)
+    assert refused.value.code == "merge_stale"
+    await merging.rollback()
+    await _nothing_written(pair)
+
+
+async def test_window_2_a_save_in_flight_refuses_the_merge_at_once_and_nothing_is_written(
+    scratch, merge_pair
+):
+    pair = merge_pair
+    await _mark(pair, pair.removed, 8)
+    merging, foreman = scratch.session(), scratch.session()
+    actor = await _actor_in(merging, pair)
+    seen = await worker_merge.preview(merging, pair.removed.id, pair.kept.id, actor)
+
+    # The foreman's autosave has run and not yet committed: it holds the row.
+    await foreman.execute(_foremans_save(pair.shift.id, pair.removed.id, 5, pair.foreman.id))
+    try:
+        started = asyncio.get_running_loop().time()
+        with pytest.raises(ConflictError) as refused:
+            await _without_waiting(
+                worker_merge.merge(merging, pair.removed.id, pair.kept.id, seen["digest"], actor)
+            )
+        assert asyncio.get_running_loop().time() - started < BLOCKED, "the act waited"
+        assert refused.value.code == "merge_busy"
+        assert refused.value.detail == worker_merge.BUSY
+    finally:
+        await foreman.commit()
+        await merging.rollback()
+    await _nothing_written(pair)
+
+
+async def test_window_3_a_save_for_the_kept_card_waits_and_after_the_commit_its_mark_stands(
+    scratch, merge_pair
+):
+    pair = merge_pair
+    await _mark(pair, pair.removed, 8)  # moves to the kept card
+    merging, foreman = scratch.session(), scratch.session()
+    actor = await _actor_in(merging, pair)
+    seen = await worker_merge.preview(merging, pair.removed.id, pair.kept.id, actor)
+    await worker_merge.merge(merging, pair.removed.id, pair.kept.id, seen["digest"], actor)
+
+    async def save() -> None:
+        await foreman.execute(_foremans_save(pair.shift.id, pair.kept.id, 6, pair.foreman.id))
+        await foreman.commit()
+
+    racer = asyncio.create_task(save())
+    try:
+        await asyncio.sleep(BLOCKED)
+        assert not racer.done(), "the kept card's save did not wait for the merge"
+        await merging.commit()
+        await racer
+    finally:
+        if not racer.done():
             await merging.rollback()
             with contextlib.suppress(Exception):
                 await racer
-        async with AsyncSessionLocal() as cleaner:
-            await cleaner.execute(
-                delete(WorkerRemoval).where(WorkerRemoval.unique_code == f"M{tag}r")
+
+    async with AsyncSessionLocal() as session:
+        marks = await session.execute(
+            select(Attendance.hours, Attendance.edited_by_id).where(
+                Attendance.shift_id == pair.shift.id,
+                Attendance.worker_id.in_([pair.kept.id, pair.removed.id]),
             )
-            await cleaner.execute(
-                delete(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == kept.id)
-            )
-            await cleaner.execute(
-                delete(AdminActionLog).where(AdminActionLog.description.like(f"%M{tag}r%"))
-            )
-            await cleaner.commit()
+        )
+        assert [tuple(m) for m in marks] == [(6, pair.foreman.id)]
+
+
+async def test_window_4_a_save_for_the_removed_card_waits_and_is_refused_with_a_sentence(
+    scratch, merge_pair
+):
+    pair = merge_pair
+    await _mark(pair, pair.removed, 8)
+    merging, foreman = scratch.session(), scratch.session()
+    actor = await _actor_in(merging, pair)
+    seen = await worker_merge.preview(merging, pair.removed.id, pair.kept.id, actor)
+    await worker_merge.merge(merging, pair.removed.id, pair.kept.id, seen["digest"], actor)
+
+    async def save() -> None:
+        await foreman.execute(_foremans_save(pair.shift.id, pair.removed.id, 6, pair.foreman.id))
+        await foreman.commit()
+
+    racer = asyncio.create_task(save())
+    try:
+        await asyncio.sleep(BLOCKED)
+        assert not racer.done(), "the duplicate's save did not wait for the merge"
+        await merging.commit()
+        with pytest.raises(IntegrityError) as refused:
+            await racer
+    finally:
+        if not racer.done():
+            await merging.rollback()
+            with contextlib.suppress(Exception):
+                await racer
+        await foreman.rollback()
+
+    answer = await integrity_error_handler(None, refused.value)  # type: ignore[arg-type]
+    assert answer.status_code == 409
+    assert json.loads(answer.body) == {
+        "detail": "Картку цієї людини щойно об’єднано з іншою — оновіть сторінку"
+    }
+    async with AsyncSessionLocal() as session:
+        hours = await session.execute(
+            select(Attendance.hours).where(Attendance.worker_id == pair.kept.id)
+        )
+        assert list(hours.scalars()) == [8], "the merged mark stands, untouched"
+
+
+async def test_window_1_for_an_empty_card_a_worked_hour_saved_first_refuses_the_removal(
+    scratch, merge_pair
+):
+    pair = merge_pair
+    async with AsyncSessionLocal() as foreman:
+        await foreman.execute(_foremans_save(pair.shift.id, pair.removed.id, 8, pair.foreman.id))
+        await foreman.commit()
+    removing = scratch.session()
+    actor = await _actor_in(removing, pair)
+
+    with pytest.raises(ConflictError) as refused:
+        await worker_merge.remove_empty(removing, pair.removed.id, actor)
+    assert refused.value.code == "empty_refused"
+    assert {"label": worker_merge.WORKED_HOURS, "count": 1} in refused.value.extra["holds"]
+    await removing.rollback()
+    await _nothing_written(pair)
+
+
+async def test_window_2_for_an_empty_card_a_save_in_flight_refuses_the_removal_at_once(
+    scratch, merge_pair
+):
+    pair = merge_pair
+    async with AsyncSessionLocal() as session:
+        session.add(
+            Attendance(shift_id=pair.shift.id, worker_id=pair.removed.id, is_present=False, hours=0)
+        )
+        await session.commit()
+    removing, foreman = scratch.session(), scratch.session()
+    actor = await _actor_in(removing, pair)
+
+    # The foreman is turning that absence into a worked hour right now.
+    await foreman.execute(_foremans_save(pair.shift.id, pair.removed.id, 8, pair.foreman.id))
+    try:
+        with pytest.raises(ConflictError) as refused:
+            await _without_waiting(worker_merge.remove_empty(removing, pair.removed.id, actor))
+        assert refused.value.detail == worker_merge.BUSY
+    finally:
+        await foreman.commit()
+        await removing.rollback()
+    await _nothing_written(pair)
+
+
+async def test_window_4_for_an_empty_card_a_new_mark_waits_and_is_refused_with_a_sentence(
+    scratch, merge_pair
+):
+    pair = merge_pair
+    removing, foreman = scratch.session(), scratch.session()
+    actor = await _actor_in(removing, pair)
+    await worker_merge.remove_empty(removing, pair.removed.id, actor)
+
+    async def save() -> None:
+        await foreman.execute(_foremans_save(pair.shift.id, pair.removed.id, 8, pair.foreman.id))
+        await foreman.commit()
+
+    racer = asyncio.create_task(save())
+    try:
+        await asyncio.sleep(BLOCKED)
+        assert not racer.done(), "a new mark did not wait for the removal"
+        await removing.commit()
+        with pytest.raises(IntegrityError) as refused:
+            await racer
+    finally:
+        if not racer.done():
+            await removing.rollback()
+            with contextlib.suppress(Exception):
+                await racer
+        await foreman.rollback()
+    name = getattr(getattr(refused.value.orig, "diag", None), "constraint_name", None)
+    assert name == "attendances_worker_id_fkey"

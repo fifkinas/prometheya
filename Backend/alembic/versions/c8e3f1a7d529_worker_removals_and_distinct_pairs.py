@@ -12,8 +12,10 @@ revision on a merge and the removal of an empty card are acts of the site
 
 - **`worker_removals`** -- `kind` ('merged' | 'empty', `ck_worker_removals_kind`),
   `removed_worker_id` (a plain integer: the card is gone), `unique_code` (the
-  removed card's payroll number, `uq_worker_removals_code`: never issued again,
-  `ck_worker_removals_code`: never blank), `full_name`, `kept_worker_id` (SET
+  number this removal keeps out of circulation, `uq_worker_removals_code`:
+  never issued again; NULL when it keeps none — the card had no number, or a
+  live card holds it; `ck_worker_removals_code`: NULL or not blank; the number
+  as it was is always in `plan->>'number'`), `full_name`, `kept_worker_id` (SET
   NULL; NULL for 'empty', `ck_worker_removals_kept`), `removed_by_id` (SET NULL)
   with `removed_by_name`, `removed_at`, and `plan` JSONB.
 - **`worker_distinct_pairs`** -- the two cards «Це інша людина» said are two
@@ -30,10 +32,13 @@ their marks beside the kept cards as `voided_attendances` rows with
 `reason = 'reset_worker'` and `voided_by_name` exactly
 «Стас, програміст — дубль картки № <номер>, видалено вручну 18.11.2026».
 Every distinct number in such a note becomes one `worker_removals` row (kind
-'merged', the number, the kept card = those rows' `worker_id`, no removed id,
-`plan = {"source": "manual 18.11.2026", "marks": <count>}`), and those rows'
-reason becomes `merge`. The migration reads the note; it names no card. On a
-base without such notes it files nothing.
+'merged', the kept card = those rows' `worker_id`, no removed id,
+`plan = {"source": "manual 18.11.2026", "number": <номер>, "marks": <count>}`),
+and those rows' reason becomes `merge`. The migration reads the note; it names
+no card. On a base without such notes it files nothing. The back-fill is
+idempotent by the record — it files a number only when no row of the same
+`source` names it in `plan` — because the unique constraint does not protect
+a row filed without a code.
 
 **Repair, then constrain (invariant 10).**
 
@@ -41,9 +46,9 @@ base without such notes it files nothing.
   the kept card (then the smaller id), named in the log;
 - a note whose kept card no longer exists (its `worker_id` NULL, or naming no
   row): the tombstone is filed without a kept card, named;
-- a number some live card holds again (the allocator filled the gap after
-  18.11): filed all the same — the live card keeps it, a typed lookup finds
-  the live card first — and named;
+- a number some card holds again (the allocator filled the gap after 18.11;
+  on the plant all four, read 25.11.2026): filed WITHOUT a code — the card
+  keeps its number, the tombstone keeps it only in `plan` — and named;
 - a void reason outside the four becomes `reset_worker`, named, before the
   CHECK goes on;
 - a hand-made `worker_removals` or `worker_distinct_pairs` is set aside under
@@ -157,7 +162,7 @@ CREATE TABLE {REMOVALS} (
     id SERIAL CONSTRAINT {REMOVALS}_pkey PRIMARY KEY,
     kind VARCHAR(8) NOT NULL,
     removed_worker_id INTEGER,
-    unique_code VARCHAR NOT NULL,
+    unique_code VARCHAR,
     full_name VARCHAR NOT NULL DEFAULT '',
     kept_worker_id INTEGER CONSTRAINT fk_worker_removals_kept
         REFERENCES workers (id) ON DELETE SET NULL,
@@ -167,7 +172,7 @@ CREATE TABLE {REMOVALS} (
     removed_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
     plan JSONB NOT NULL DEFAULT '{{}}'::jsonb,
     CONSTRAINT ck_worker_removals_kind CHECK (kind IN ('merged', 'empty')),
-    CONSTRAINT ck_worker_removals_code CHECK (btrim(unique_code) <> ''),
+    CONSTRAINT ck_worker_removals_code CHECK (unique_code IS NULL OR btrim(unique_code) <> ''),
     CONSTRAINT ck_worker_removals_kept CHECK (kind = 'merged' OR kept_worker_id IS NULL),
     CONSTRAINT uq_worker_removals_code UNIQUE (unique_code)
 )
@@ -239,11 +244,18 @@ FROM notes n JOIN pick p ON p.code = n.code
 GROUP BY n.code, p.kept
 ORDER BY n.code
 """
+# Idempotent by the record, not by the code: a row filed without a code (its
+# number held by a live card) is not protected by the unique constraint, so a
+# second run asks whether this source already filed this number at all.
 FILE_REMOVAL = f"""
 INSERT INTO {REMOVALS} (kind, unique_code, kept_worker_id, removed_by_name, removed_at, plan)
-VALUES ('merged', :code, :kept, :actor, :removed_at,
-        jsonb_build_object('source', CAST(:source AS text), 'marks', CAST(:marks AS integer)))
-ON CONFLICT (unique_code) DO NOTHING
+SELECT 'merged', CAST(:claimed AS varchar), :kept, :actor, :removed_at,
+       jsonb_build_object('source', CAST(:source AS text), 'number', CAST(:code AS text),
+                          'marks', CAST(:marks AS integer))
+WHERE NOT EXISTS (
+    SELECT 1 FROM {REMOVALS}
+    WHERE plan->>'source' = CAST(:source AS text) AND plan->>'number' = CAST(:code AS text)
+)
 """
 RELABEL_NOTES = (
     f"UPDATE {VOIDED} SET reason = 'merge' "
@@ -311,9 +323,12 @@ def backfill(conn) -> int:
     notes = conn.execute(sa.text(NOTES), {"pattern": NOTE_PATTERN}).all()
     filed = []
     for note in notes:
-        conn.execute(
+        written = conn.execute(
             sa.text(FILE_REMOVAL),
             {
+                # A number some card holds is filed WITHOUT a code: the
+                # tombstone keeps no number four people use today.
+                "claimed": None if note.live else note.code,
                 "code": note.code,
                 "kept": note.kept,
                 "actor": NOTE_ACTOR,
@@ -321,7 +336,9 @@ def backfill(conn) -> int:
                 "source": NOTE_SOURCE,
                 "marks": note.marks,
             },
-        )
+        ).rowcount
+        if not written:
+            continue
         filed.append(note.code)
         if note.cards > 1:
             print(
@@ -336,7 +353,7 @@ def backfill(conn) -> int:
         if note.live:
             print(
                 f"[МІГРАЦІЯ] {REMOVALS}: номер {note.code} уже має інша картка — "
-                "він за нею і лишається, пошук за номером знаходить її"
+                "записано без номера, номер лишається за нею"
             )
     relabelled = conn.execute(sa.text(RELABEL_NOTES), {"pattern": NOTE_PATTERN}).rowcount
     shown = ", ".join(filed) if filed else "немає"

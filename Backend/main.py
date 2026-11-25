@@ -490,7 +490,12 @@ CONSTRAINT_MESSAGES = {
     ),
     # «ДЛ-1b»: the tombstone of a removed card and the pairs said to be two people.
     "ck_worker_removals_kind": "Картку видаляють лише об'єднанням дублів або як порожню",
-    "ck_worker_removals_code": "У видаленої картки має бути табельний номер",
+    "ck_worker_removals_code": (
+        "Табельний номер видаленої картки або не записують зовсім, або записують не порожнім"
+    ),
+    # A foreman's save that waited behind a merge and then met the duplicate's
+    # card gone (window 4 of `tests/test_concurrency.py`): never a bare 500.
+    "attendances_worker_id_fkey": "Картку цієї людини щойно об’єднано з іншою — оновіть сторінку",
     "ck_worker_removals_kept": "Порожня картка не має картки, з якою її об'єднано",
     "uq_worker_removals_code": (
         "Цей табельний номер належав видаленій картці і більше не видається — оберіть інший"

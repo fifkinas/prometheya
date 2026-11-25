@@ -215,11 +215,19 @@ async def void_marks_by_id(
         )
         for name in _COPIED
     ]
+    # An OUTER join: a mark without a shift (`shift_id` NULL — the column allows
+    # it) is copied like any other, never lost to the join and then deleted
+    # by the caller. Its day is the Kyiv day it was marked, else today.
+    work_date = func.coalesce(
+        Shift.date,
+        func.date(func.timezone("Europe/Kyiv", Attendance.marked_at)),
+        literal(today_kyiv()),
+    )
     copied = (
         select(
             *columns,
             Attendance.id,
-            Shift.date,
+            work_date,
             func.coalesce(foreman.full_name, ""),
             _audit_of_row(),
             literal(actor.id),
@@ -227,7 +235,7 @@ async def void_marks_by_id(
             literal(reason),
         )
         .select_from(Attendance)
-        .join(Shift, Shift.id == Attendance.shift_id)
+        .outerjoin(Shift, Shift.id == Attendance.shift_id)
         .outerjoin(foreman, foreman.id == Shift.foreman_id)
         .where(Attendance.id.in_(attendance_ids))
         .order_by(Attendance.id)

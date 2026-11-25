@@ -701,7 +701,8 @@ WORKER_REMOVALS_NOTE = "Стас, програміст — дубль картк
 WORKER_REMOVALS_PLANT = """
 INSERT INTO workers (id, full_name, unique_code, system_role) VALUES
     (9611, 'Залишена Картка Один', 'R611', 'worker'),
-    (9612, 'Залишена Картка Два', 'R612', 'worker');
+    (9612, 'Залишена Картка Два', 'R612', 'worker'),
+    (9616, 'Картка З Тим Самим Номером', '9603', 'worker');
 CREATE TABLE worker_removals (id serial PRIMARY KEY, unique_code text, note text);
 INSERT INTO worker_removals (unique_code, note) VALUES ('9601', 'вручну');
 ALTER TABLE voided_attendances DROP CONSTRAINT IF EXISTS ck_voided_attendances_reason;
@@ -8320,13 +8321,16 @@ def verify_worker_removals(backend, env, scratch_url: str) -> bool:
     Down to b4e8a2d6c915, then: a hand-made `worker_removals` with a row of its
     own, two kept cards, the notes of 18.11.2026 — number 9601 twice beside one
     card and once beside the other (a number in several notes), number 9602
-    beside a card that is gone (the mark's worker NULL) — and a void reason no
-    CHECK allowed, the CHECK itself dropped. Up: the hand-made table goes aside
-    with its row, one tombstone per number (9601 kept by the card with more
-    marks, 9602 with no kept card), the notes relabelled `merge`, the stray
-    reason repaired, the new CHECKs bite. Down: the tombstones counted, the
-    hand-made table back in its place, the notes `reset_worker` again. Up
-    again: the same two tombstones. The planted rows and the hand-made table
+    beside a card that is gone (the mark's worker NULL), number 9603 beside a
+    card while another live card holds 9603 today (P-159 amendment 1, A6) —
+    and a void reason no CHECK allowed, the CHECK itself dropped. Up: the
+    hand-made table goes aside with its row, one tombstone per number (9601
+    kept by the card with more marks, 9602 with no kept card, 9603 filed
+    without a code, its number in the plan), the notes relabelled `merge`, the
+    stray reason repaired, the new CHECKs bite and a removal without a number
+    stands. Down: the tombstones counted, the hand-made table back in its
+    place, the notes `reset_worker` again. Up again: the same three
+    tombstones. The planted rows and the hand-made table
     are removed at the end so [79/79]'s long way down meets the database it
     knew. False when alembic itself fails.
     """
@@ -8339,6 +8343,7 @@ def verify_worker_removals(backend, env, scratch_url: str) -> bool:
         return False
     note_1 = WORKER_REMOVALS_NOTE.format(code="9601")
     note_2 = WORKER_REMOVALS_NOTE.format(code="9602")
+    note_3 = WORKER_REMOVALS_NOTE.format(code="9603")
     with psycopg.connect(scratch_url, autocommit=True) as conn:
         conn.execute(WORKER_REMOVALS_PLANT)
         for row in (
@@ -8347,6 +8352,7 @@ def verify_worker_removals(backend, env, scratch_url: str) -> bool:
             (9613, 9612, 9613, note_1, "reset_worker"),
             (9614, None, 9614, note_2, "reset_worker"),
             (9615, 9612, 9615, "Директор", "oops"),
+            (9616, 9612, 9616, note_3, "reset_worker"),
         ):
             conn.execute(WORKER_REMOVALS_VOIDED, row)
 
@@ -8375,25 +8381,31 @@ def verify_worker_removals(backend, env, scratch_url: str) -> bool:
         "up: a number whose kept card is gone is said",
     )
     check(
-        "записано 2 (номери: 9601, 9602); відміток переозначено на «merge»: 4" in out,
-        "up: two tombstones filed, four notes relabelled",
+        "номер 9603 уже має інша картка — записано без номера, номер лишається за нею" in out,
+        "up: a number a live card holds is said",
+    )
+    check(
+        "записано 3 (номери: 9601, 9602, 9603); відміток переозначено на «merge»: 5" in out,
+        "up: three tombstones filed, five notes relabelled",
     )
     with psycopg.connect(scratch_url, autocommit=True) as conn:
         check(
             conn.execute(
-                "SELECT unique_code, kind, kept_worker_id, removed_worker_id, "
+                "SELECT plan->>'number', unique_code, kind, kept_worker_id, removed_worker_id, "
                 "plan->>'source', (plan->>'marks')::int FROM worker_removals "
-                "WHERE unique_code IN ('9601', '9602') ORDER BY unique_code"
+                "WHERE plan->>'number' IN ('9601', '9602', '9603') ORDER BY plan->>'number'"
             ).fetchall()
             == [
-                ("9601", "merged", 9611, None, "manual 18.11.2026", 3),
-                ("9602", "merged", None, None, "manual 18.11.2026", 1),
+                ("9601", "9601", "merged", 9611, None, "manual 18.11.2026", 3),
+                ("9602", "9602", "merged", None, None, "manual 18.11.2026", 1),
+                ("9603", None, "merged", 9612, None, "manual 18.11.2026", 1),
             ],
-            "up: 9601 kept by the card with more marks, 9602 with no kept card",
+            "up: 9601 kept by the card with more marks, 9602 with no kept card, "
+            "9603 filed without a code because a live card holds it",
         )
         check(
             conn.execute(
-                "SELECT id, reason FROM voided_attendances WHERE id BETWEEN 9611 AND 9615 "
+                "SELECT id, reason FROM voided_attendances WHERE id BETWEEN 9611 AND 9616 "
                 "ORDER BY id"
             ).fetchall()
             == [
@@ -8402,6 +8414,7 @@ def verify_worker_removals(backend, env, scratch_url: str) -> bool:
                 (9613, "merge"),
                 (9614, "merge"),
                 (9615, "reset_worker"),
+                (9616, "merge"),
             ],
             "up: the notes are `merge`, the stray reason `reset_worker`",
         )
@@ -8433,6 +8446,11 @@ def verify_worker_removals(backend, env, scratch_url: str) -> bool:
             "head: ck_worker_removals_code refuses a blank number",
         )
         check(
+            not refused(conn, "INSERT INTO worker_removals (kind) VALUES ('empty'), ('empty')"),
+            "head: removals without a number stand side by side",
+        )
+        conn.execute("DELETE FROM worker_removals WHERE unique_code IS NULL AND plan = '{}'::jsonb")
+        check(
             refused(conn, "UPDATE voided_attendances SET reason = 'oops' WHERE id = 9615"),
             "head: ck_voided_attendances_reason refuses a reason it does not name",
         )
@@ -8452,7 +8470,7 @@ def verify_worker_removals(backend, env, scratch_url: str) -> bool:
         return False
     out = result.stdout
     check(
-        "Буде втрачено записів про видалені картки: 2" in out,
+        "Буде втрачено записів про видалені картки: 3" in out,
         "down: the tombstones are counted before they go",
     )
     check(
@@ -8463,10 +8481,10 @@ def verify_worker_removals(backend, env, scratch_url: str) -> bool:
         check(
             one_of(
                 conn,
-                "SELECT count(*) FROM voided_attendances WHERE id BETWEEN 9611 AND 9614 "
-                "AND reason = 'reset_worker'",
+                "SELECT count(*) FROM voided_attendances WHERE id IN (9611, 9612, 9613, 9614, "
+                "9616) AND reason = 'reset_worker'",
             )
-            == 4,
+            == 5,
             "down: the notes are `reset_worker` again",
         )
         check(
@@ -8481,13 +8499,15 @@ def verify_worker_removals(backend, env, scratch_url: str) -> bool:
         print("\nFAIL: c8e3f1a7d529 could not come up a second time.")
         return False
     check(
-        "записано 2 (номери: 9601, 9602)" in result.stdout,
-        "up again: the same two tombstones",
+        "записано 3 (номери: 9601, 9602, 9603)" in result.stdout,
+        "up again: the same three tombstones",
     )
     with psycopg.connect(scratch_url, autocommit=True) as conn:
-        conn.execute("DELETE FROM worker_removals WHERE unique_code IN ('9601', '9602')")
-        conn.execute("DELETE FROM voided_attendances WHERE id BETWEEN 9611 AND 9615")
-        conn.execute("DELETE FROM workers WHERE id IN (9611, 9612)")
+        conn.execute(
+            "DELETE FROM worker_removals WHERE plan->>'number' IN ('9601', '9602', '9603')"
+        )
+        conn.execute("DELETE FROM voided_attendances WHERE id BETWEEN 9611 AND 9616")
+        conn.execute("DELETE FROM workers WHERE id IN (9611, 9612, 9616)")
         conn.execute("DROP TABLE worker_removals_hand_made")
     return True
 

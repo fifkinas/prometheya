@@ -7246,10 +7246,14 @@ class WorkerRemoval(Base):
     — `services/worker_merge.py`. A person with a history is never deleted
     (P-159 D12).
 
-    `unique_code` is the removed card's payroll number, unique here so it is
-    never issued again (`auth_service.get_next_worker_code_async` skips it),
-    and the number a typed lookup follows to the kept card
-    (`services/removed_numbers.py`). `removed_worker_id` is a plain integer:
+    `unique_code` is the payroll number this removal keeps out of circulation,
+    unique here so it is never issued again
+    (`auth_service.get_next_worker_code_async` skips it), and the number a
+    typed lookup follows to the kept card (`services/removed_numbers.py`) —
+    but only when no card at all holds it. NULL means the removal keeps no
+    number: the card had none, or another card holds it (all four of
+    18.11.2026 were held again by then). The number as it was is always in
+    `plan["number"]`. `removed_worker_id` is a plain integer:
     the card it names no longer exists, and the four cards removed by hand on
     18.11.2026 were filed without it. `plan` is what the act did — the count
     per table, the rows kept aside, and the removed card's own columns without
@@ -7261,7 +7265,7 @@ class WorkerRemoval(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(8), nullable=False)
     removed_worker_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    unique_code: Mapped[str] = mapped_column(String, nullable=False)
+    unique_code: Mapped[str | None] = mapped_column(String, nullable=True)
     full_name: Mapped[str] = mapped_column(String, nullable=False, server_default="")
     kept_worker_id: Mapped[int | None] = mapped_column(
         Integer,
@@ -7283,7 +7287,9 @@ class WorkerRemoval(Base):
 
     __table_args__ = (
         CheckConstraint("kind IN ('merged', 'empty')", name="ck_worker_removals_kind"),
-        CheckConstraint("btrim(unique_code) <> ''", name="ck_worker_removals_code"),
+        CheckConstraint(
+            "unique_code IS NULL OR btrim(unique_code) <> ''", name="ck_worker_removals_code"
+        ),
         # An empty card had no twin; a merged one names the card that stayed
         # until that card is itself gone (SET NULL).
         CheckConstraint(
@@ -7300,8 +7306,10 @@ class WorkerDistinctPair(Base):
     Written when a create or a rename goes past the similar-people warning
     with «Це інша людина» (`similar_people.record_distinct_pair`), so the
     standing list «Можливі дублі» (P-159 D9) does not raise the pair again.
-    The smaller id first, so one pair is one row; a removed card takes its
-    pairs with it (CASCADE).
+    The smaller id first, so one pair is one row. A merge repoints the
+    duplicate's pairs onto the kept card first (P-159 amendment 1, A5) and
+    files the pair of the two cards themselves in the tombstone; an empty
+    card removed takes its pairs with it (CASCADE).
     """
 
     __tablename__ = "worker_distinct_pairs"

@@ -42,7 +42,7 @@ def test_every_rule_names_the_tables_real_unique_indexes_on_its_column():
 
 def test_a_conflict_rule_has_its_index_and_a_repoint_has_none():
     for key, rule in MERGE_RULES.items():
-        if rule.kind in (Kind.MARKS, Kind.MOVE_KEEP_KEPT, Kind.REFUSE_ON_CONFLICT):
+        if rule.kind in (Kind.MARKS, Kind.MOVE_KEEP_KEPT, Kind.REFUSE_ON_CONFLICT, Kind.PAIRS):
             assert rule.uniques, f"{key}: a {rule.kind} rule must name its unique index"
         if rule.kind == Kind.REPOINT:
             assert not rule.uniques, f"{key}: REPOINT over a unique index would collide"
@@ -50,7 +50,7 @@ def test_a_conflict_rule_has_its_index_and_a_repoint_has_none():
             assert rule.refusal.strip(), f"{key}: the blocker sentence is missing"
 
 
-def test_the_kinds_are_d6s():
+def test_the_kinds_are_d6s_and_amendment_1s():
     assert {k.value for k in Kind} == {
         "REPOINT",
         "MARKS",
@@ -59,9 +59,18 @@ def test_the_kinds_are_d6s():
         "REFUSE_ON_CONFLICT",
         "DROP",
         "OFFBOARDINGS",
+        # P-159 amendment 1 (25.11.2026): A4, A8, A5.
+        "SET_ASIDE",
+        "DERIVED",
+        "PAIRS",
     }
     assert MERGE_RULES["attendances.worker_id"].kind == Kind.MARKS
     assert MERGE_RULES["offboardings.worker_id"].kind == Kind.OFFBOARDINGS
+    assert MERGE_RULES["attendance_resets.worker_id"].kind == Kind.SET_ASIDE
+    assert MERGE_RULES["presence_days.worker_id"].kind == Kind.DERIVED
+    for column in ("worker_a_id", "worker_b_id"):
+        assert MERGE_RULES[f"worker_distinct_pairs.{column}"].kind == Kind.PAIRS
+    assert MERGE_RULES["trainee_promotions.worker_id"].open_to_trainee_only
     assert PRIMARY_KEY in MERGE_RULES["worker_photos.worker_id"].uniques
 
 

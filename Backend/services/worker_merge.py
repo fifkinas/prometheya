@@ -10,13 +10,28 @@ or fails CI, never silently cascades a person's pay away. The kinds:
   money already recorded, journals, door events, every `*_by_id`. The rows
   are pointed at the card that stays.
 - `MARKS` — `attendances.worker_id`, the timesheet itself. Per shift: a mark
-  only the duplicate has moves; where both cards have one, a real mark
+  only the duplicate has moves; where both cards have one, a locked mark
+  (`locked_at` set) beats an unlocked one, among equals a real mark
   (`edited_by_id` set) beats an untouched prefill, otherwise the kept card's
-  stays. The loser is copied to `voided_attendances` beside the kept card
-  with reason `merge` and deleted — nothing a foreman wrote is lost.
+  stays. A duplicate's mark on a date the kept card was reset on never moves:
+  a merge does not bring a mark back onto a day the director erased. The
+  loser is copied to `voided_attendances` beside the kept card with reason
+  `merge` and deleted — nothing a foreman wrote is lost. A mark that moves
+  keeps its lock, its author and its time.
 - `MOVE_KEEP_KEPT` — rows move; where the kept card already holds the same
   key of the named unique index, the duplicate's row is written into the
-  tombstone's plan and deleted.
+  tombstone's plan and deleted. An open trainee question moves only to a
+  kept card that is still a trainee and has none open.
+- `SET_ASIDE` — `attendance_resets`: the duplicate's rows are written into
+  the tombstone and deleted, never moved — a moved reset would stop the
+  kept card's prefill and drop its synced marks for that day.
+- `DERIVED` — `presence_days`: computed from door events. The duplicate's
+  days go into the tombstone, and after its door events are repointed the
+  kept card's days are rebuilt by `presence.recompute_days`.
+- `PAIRS` — «Це інша людина»: (duplicate, X) becomes (kept, X) in the
+  table's normal form; where that pair already stands, the duplicate's row
+  goes. The pair of the two merged cards themselves is a warning of the
+  preview, and its row goes into the tombstone.
 - `FILL_GAP` — the card's attachments (photo, badge, device, settings, pay
   rate, «Оформлення»): taken over only when the kept card has none, so a
   merge never changes the kept card's pay or employment. The same for the
@@ -25,20 +40,34 @@ or fails CI, never silently cascades a person's pay away. The kinds:
   both cards paid for one day, both led a shift on one date, both have a
   door identity. A clash is a blocker with the repair; without one the rows
   move.
-- `DROP` — sessions and the duplicate's own «different people» pairs: they
-  end with the card.
+- `DROP` — sessions: they end with the card.
 - `OFFBOARDINGS` — the one special case: an open checklist blocks, a
   finished one goes into the tombstone with its steps.
 
-`preview()` builds the plan and its digest; `merge()` locks both cards in id
-order, rebuilds the plan, refuses when the digest moved or a blocker stands,
-runs the archive's own cleanup (sessions, the table seat), applies the rules
-in one fixed order, writes the tombstone (`worker_removals`) and the journal
-lines, and deletes the card — one transaction, committed by the caller.
+`preview()` builds the plan and its digest; `merge()` locks (below), builds
+the plan again, refuses when the digest moved or a blocker stands, runs the
+archive's own cleanup (sessions, the table seat), applies the rules in one
+fixed order, writes the tombstone (`worker_removals`) and the journal lines,
+and deletes the card — one transaction, committed by the caller.
 
 `remove_empty()` is D11: a card typed by mistake, with no twin, removed only
 while it holds nothing a person did. Its absence marks and untouched
 prefills are copied to `voided_attendances` with reason `empty_card`.
+
+**The locks.** Both acts take the cards' `workers` rows FOR UPDATE in id
+order, then every `attendances` row of those cards FOR UPDATE in id order —
+both NOWAIT, both before the plan is built. A foreman's autosave of a mark
+that already exists is an `ON CONFLICT DO UPDATE` that changes no foreign
+key, so the card's lock alone would not hold it back; the row lock does. A
+lock that cannot be taken at once is a refusal with nothing written
+(`BUSY`): the act never waits, so it is never one side of a deadlock, and a
+foreman's save is never the victim. A save that arrives after the locks
+waits; for the kept card it then applies, for the duplicate it meets a card
+that is gone and is refused with `CONSTRAINT_MESSAGES`'s sentence.
+
+**The number.** A removal claims its payroll number in `unique_code` only
+when no `workers` row other than the removed card holds it; otherwise
+`unique_code` is NULL. The number as it was is always in the plan JSON.
 """
 
 from __future__ import annotations
@@ -66,6 +95,7 @@ from sqlalchemy import (
     true,
     update,
 )
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, NotFoundError, ValidationError
@@ -77,13 +107,19 @@ from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
+    AttendanceReset,
     Base,
+    DoorEvent,
     Offboarding,
     OffboardingStep,
+    PresenceDay,
+    Shift,
+    Specialization,
     Worker,
+    WorkerDistinctPair,
     WorkerRemoval,
 )
-from services import worker_journal
+from services import presence, worker_journal
 from services.admin_archive import _close_open_promotion
 from services.admin_authority import assert_can_manage
 from services.admin_rights import FIRST_CREATOR_ID
@@ -99,6 +135,9 @@ class Kind(StrEnum):
     REFUSE_ON_CONFLICT = "REFUSE_ON_CONFLICT"
     DROP = "DROP"
     OFFBOARDINGS = "OFFBOARDINGS"
+    SET_ASIDE = "SET_ASIDE"
+    DERIVED = "DERIVED"
+    PAIRS = "PAIRS"
 
 
 # Stands for the table's primary key in `Rule.uniques` (the PK of the three
@@ -116,7 +155,9 @@ class Rule:
     refusal. `refusal` is the blocker sentence of a REFUSE_ON_CONFLICT rule,
     `{dates}` filled with the clashing days. `released_by_cleanup` says the
     archive's cleanup ends the duplicate's open row before the rule runs (the
-    table seat), so that row never conflicts.
+    table seat), so that row never conflicts. `open_to_trainee_only` says an
+    open row (the first unique's predicate) moves only when the kept card is
+    still a trainee; otherwise it goes aside.
     """
 
     kind: Kind
@@ -124,6 +165,7 @@ class Rule:
     uniques: tuple[str, ...] = ()
     refusal: str = ""
     released_by_cleanup: bool = False
+    open_to_trainee_only: bool = False
 
 
 def _r(label: str) -> Rule:
@@ -134,7 +176,7 @@ MERGE_RULES: dict[str, Rule] = {
     "attendance_audit.director_id": _r("правки явки (хто правив)"),
     "attendance_history.worker_id": _r("історія явки"),
     "attendance_resets.worker_id": Rule(
-        Kind.MOVE_KEEP_KEPT, "скидання явки", ("uq_attendance_resets_worker_date",)
+        Kind.SET_ASIDE, "скидання явки", ("uq_attendance_resets_worker_date",)
     ),
     "attendances.edited_by_id": _r("відмітки явки (хто ставив)"),
     "attendances.locked_by_id": _r("закріплені відмітки (хто закріпив)"),
@@ -194,7 +236,7 @@ MERGE_RULES: dict[str, Rule] = {
     "premium_payouts.voided_by_id": _r("виплати премії (хто скасував)"),
     "premium_payouts.worker_id": _r("виплати премії"),
     "presence_days.worker_id": Rule(
-        Kind.MOVE_KEEP_KEPT, "дні присутності за дверима", ("uq_presence_days_worker_day",)
+        Kind.DERIVED, "дні присутності за дверима", ("uq_presence_days_worker_day",)
     ),
     "print_logs.printed_by_id": _r("друк (хто друкував)"),
     "print_logs.worker_id": _r("надрукований виробіток"),
@@ -230,7 +272,10 @@ MERGE_RULES: dict[str, Rule] = {
     "tablet_shell_settings.pin_set_by_id": _r("налаштування оболонки планшетів"),
     "trainee_promotions.resolved_by_id": _r("рішення про стажування (хто вирішив)"),
     "trainee_promotions.worker_id": Rule(
-        Kind.MOVE_KEEP_KEPT, "стажування", ("uq_trainee_promotions_open",)
+        Kind.MOVE_KEEP_KEPT,
+        "стажування",
+        ("uq_trainee_promotions_open",),
+        open_to_trainee_only=True,
     ),
     "unit_corrections.corrected_by_id": _r("виправлення одиниць (хто виправив)"),
     "voided_attendances.voided_by_id": _r("скинуті відмітки (хто скинув)"),
@@ -241,10 +286,10 @@ MERGE_RULES: dict[str, Rule] = {
     "worker_devices.worker_id": Rule(Kind.FILL_GAP, "пристрої", ("uq_worker_devices_one_first",)),
     "worker_distinct_pairs.created_by_id": _r("позначки «Це інша людина» (хто поставив)"),
     "worker_distinct_pairs.worker_a_id": Rule(
-        Kind.DROP, "позначки «Це інша людина»", ("uq_worker_distinct_pairs",)
+        Kind.PAIRS, "позначки «Це інша людина»", ("uq_worker_distinct_pairs",)
     ),
     "worker_distinct_pairs.worker_b_id": Rule(
-        Kind.DROP, "позначки «Це інша людина»", ("uq_worker_distinct_pairs",)
+        Kind.PAIRS, "позначки «Це інша людина»", ("uq_worker_distinct_pairs",)
     ),
     "worker_employment_kinds.set_by_id": _r("історія оформлення (хто змінив)"),
     "worker_employment_kinds.worker_id": Rule(
@@ -327,15 +372,40 @@ WORKED_HOURS = "відпрацьовані години"
 STALE_PLAN = "Дані змінилися — перегляньте ще раз"
 NOT_FOUND = "Співробітника не знайдено"
 SAME_CARD = "Картку не можна об'єднати саму з собою"
+# A lock the act could not take at once (NOWAIT): nothing was written.
+BUSY = "Зараз хтось зберігає явку однієї з цих карток — повторіть за хвилину"
+LOCK_NOT_AVAILABLE = "55P03"
+# Unreachable while the allocator and the card form refuse a removed number;
+# kept as the last guard before a tombstone would collide with another.
+NUMBER_CLAIMED = (
+    "Табельний номер {number} уже записано за видаленою карткою — змініть номер цієї "
+    "картки й повторіть"
+)
+# The preview's warnings: true, worth reading, and no reason to refuse.
+PAIR_WARNING = (
+    "Ці дві картки позначено як різних людей: {who}, {when}. Об’єднання скасує цю позначку."
+)
+RESETS_ASIDE_WARNING = (
+    "Картку-дубль скинуто за {dates}: ці скидання не переносяться — вони лишаються "
+    "в записі про видалену картку"
+)
+KEPT_RESET_WARNING = (
+    "Картку, що залишається, скинуто за {dates}: відмітки картки-дубля за ці дні "
+    "буде скинуто, а не перенесено"
+)
 
 # Columns never copied into a tombstone's plan: credentials and binaries.
 _SECRET_MARKERS = ("hash", "token", "secret", "password", "pin", "jti", "payload", "chat_id")
 
 # The removed card's own fields the tombstone keeps — no credential among them.
+# Phone and e-mail are personal, not secret; the record is read only behind
+# MERGE_WORKERS (nothing else returns `worker_removals.plan`).
 _CARD_FIELDS = (
     "id",
     "full_name",
     "unique_code",
+    "phone",
+    "email",
     "system_role",
     "specialization",
     "employment_kind",
@@ -405,6 +475,11 @@ def unique_names_on(table: Table, column: str) -> set[str]:
         if cls == "PrimaryKeyConstraint":
             names.add(PRIMARY_KEY)
     return names
+
+
+def _kyiv_date_of(moment: Any) -> Any:
+    """The Kyiv calendar day of a timestamp column — `presence`'s own reading."""
+    return func.date(func.timezone("Europe/Kyiv", moment))
 
 
 def _pk_names(table: Table) -> list[str]:
@@ -478,6 +553,9 @@ class RulePlan:
     void: list[int] = field(default_factory=list)
     drop: list[tuple[Any, ...]] = field(default_factory=list)
     clashes: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    # DERIVED: the days rebuilt for the kept card after the move.
+    days: list[date] = field(default_factory=list)
 
     def digest_part(self) -> dict[str, Any]:
         part: dict[str, Any] = {"count": self.count}
@@ -488,6 +566,8 @@ class RulePlan:
                 "void": sorted(self.void),
                 "drop": sorted(map(list, self.drop)),
                 "clashes": sorted(self.clashes),
+                "warnings": sorted(self.warnings),
+                "days": sorted(d.isoformat() for d in self.days),
             }
         return part
 
@@ -512,6 +592,7 @@ class MergePlan:
     gains: list[str]
     blockers: list[str]
     marks: list[list[Any]]
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def digest(self) -> str:
@@ -521,6 +602,7 @@ class MergePlan:
             "rules": {p.key: p.digest_part() for p in self.rules},
             "gains": self.gains,
             "blockers": self.blockers,
+            "warnings": self.warnings,
             "marks": self.marks,
         }
         raw = json.dumps(body, sort_keys=True, ensure_ascii=False, default=str)
@@ -586,49 +668,118 @@ def _dates(rows: list[dict[str, Any]]) -> str:
     return ", ".join(sorted(set(days))) or "той самий день"
 
 
+def _weight(mark: Any) -> tuple[bool, bool]:
+    """A3's order: a locked mark first, then a real mark over an untouched prefill."""
+    return (mark.locked_at is not None, mark.edited_by_id is not None)
+
+
+async def _reset_dates(db: AsyncSession, worker_id: int) -> list[date]:
+    found = await db.execute(
+        select(AttendanceReset.work_date)
+        .where(AttendanceReset.worker_id == worker_id)
+        .order_by(AttendanceReset.work_date)
+    )
+    return list(found.scalars().all())
+
+
+def _day_list(days: list[date]) -> str:
+    return ", ".join(d.strftime("%d.%m.%Y") for d in sorted(set(days)))
+
+
 async def _plan_marks(
     db: AsyncSession, plan: RulePlan, removed_id: int, kept_id: int
 ) -> list[list[Any]]:
-    """MARKS: per shift, the losing mark is voided; the rest of the duplicate's move."""
+    """MARKS: per shift, the losing mark is voided; the rest of the duplicate's move.
+
+    A duplicate's mark in a shift dated on a day the kept card was reset is
+    voided, never moved (A4); otherwise, where both cards are marked in one
+    shift, the heavier mark by `_weight` stays and a tie keeps the kept card's
+    (A3). Called after the locks: every row read here is held until commit.
+    """
     rows = (
         await db.execute(
             select(
                 Attendance.id,
                 Attendance.worker_id,
                 Attendance.shift_id,
+                Shift.date,
                 Attendance.is_present,
                 Attendance.hours,
                 Attendance.minutes,
                 Attendance.absence_reason,
                 Attendance.edited_by_id,
+                Attendance.locked_at,
                 Attendance.comment,
             )
+            .select_from(Attendance)
+            .outerjoin(Shift, Shift.id == Attendance.shift_id)
             .where(Attendance.worker_id.in_([removed_id, kept_id]))
             .order_by(Attendance.id)
         )
     ).all()
+    kept_reset = set(await _reset_dates(db, kept_id))
     kept_by_shift = {
         r.shift_id: r for r in rows if r.worker_id == kept_id and r.shift_id is not None
     }
+    erased: list[date] = []
     for r in rows:
         if r.worker_id != removed_id:
             continue
         plan.count += 1
+        if r.date is not None and r.date in kept_reset:
+            plan.void.append(r.id)
+            erased.append(r.date)
+            continue
         twin = kept_by_shift.get(r.shift_id) if r.shift_id is not None else None
         if twin is None:
             plan.move.append((r.id,))
             continue
-        # A real mark beats an untouched prefill; otherwise the kept card's stays.
-        if r.edited_by_id is not None and twin.edited_by_id is None:
+        if _weight(r) > _weight(twin):
             plan.void.append(twin.id)
             plan.move.append((r.id,))
         else:
             plan.void.append(r.id)
+    if erased:
+        plan.warnings.append(KEPT_RESET_WARNING.format(dates=_day_list(erased)))
     return [list(_safe(tuple(r))) for r in rows]
 
 
+async def _plan_pairs(db: AsyncSession, plan: RulePlan, removed_id: int, kept_id: int) -> None:
+    """PAIRS: (duplicate, X) becomes (kept, X); the pair of the two cards is a warning."""
+    pairs = WorkerDistinctPair
+    own = pairs.worker_a_id if plan.key.endswith("worker_a_id") else pairs.worker_b_id
+    other = pairs.worker_b_id if own is pairs.worker_a_id else pairs.worker_a_id
+    rows = (
+        await db.execute(
+            select(pairs.id, other.label("other"), pairs.created_by_name, pairs.created_at)
+            .where(own == removed_id)
+            .order_by(pairs.id)
+        )
+    ).all()
+    plan.count = len(rows)
+    for row in rows:
+        if row.other == kept_id:
+            when = row.created_at.strftime("%d.%m.%Y") if row.created_at else "дата невідома"
+            plan.warnings.append(PAIR_WARNING.format(who=row.created_by_name or "хтось", when=when))
+            plan.aside.append((row.id,))
+            continue
+        low, high = sorted((kept_id, int(row.other)))
+        standing = (
+            await db.execute(
+                select(pairs.id).where(pairs.worker_a_id == low, pairs.worker_b_id == high)
+            )
+        ).scalar_one_or_none()
+        (plan.drop if standing is not None else plan.move).append((row.id,))
+
+
 async def _plan_rule(
-    db: AsyncSession, key: str, rule: Rule, removed_id: int, kept_id: int
+    db: AsyncSession,
+    key: str,
+    rule: Rule,
+    removed_id: int,
+    kept_id: int,
+    *,
+    kept_is_trainee: bool = False,
 ) -> RulePlan:
     table, column = _split(key)
     plan = RulePlan(key=key, rule=rule)
@@ -642,6 +793,40 @@ async def _plan_rule(
         return plan
     if rule.kind == Kind.MARKS:
         return plan  # built by _plan_marks
+    if rule.kind == Kind.PAIRS:
+        await _plan_pairs(db, plan, removed_id, kept_id)
+        return plan
+    if rule.kind == Kind.SET_ASIDE:
+        idents = (
+            await db.execute(
+                select(*(table.c[n] for n in _pk_names(table))).where(col == removed_id)
+            )
+        ).all()
+        plan.aside = [tuple(i) for i in idents]
+        plan.count = len(plan.aside)
+        if key == "attendance_resets.worker_id" and plan.aside:
+            days = await _reset_dates(db, removed_id)
+            plan.warnings.append(RESETS_ASIDE_WARNING.format(dates=_day_list(days)))
+        return plan
+    if rule.kind == Kind.DERIVED:
+        rows = (
+            await db.execute(
+                select(PresenceDay.id, PresenceDay.day).where(PresenceDay.worker_id == removed_id)
+            )
+        ).all()
+        plan.aside = [(r.id,) for r in rows]
+        plan.count = len(rows)
+        # The days the duplicate's door events fall on, computed or not yet:
+        # each becomes the kept card's day once those events are its own.
+        event_days = (
+            await db.execute(
+                select(func.distinct(_kyiv_date_of(DoorEvent.occurred_at))).where(
+                    DoorEvent.worker_id == removed_id, DoorEvent.parsed.is_(True)
+                )
+            )
+        ).scalars()
+        plan.days = sorted({r.day for r in rows} | {d for d in event_days if d is not None})
+        return plan
     uniques = []
     for name in rule.uniques:
         parts = unique_parts(table, name)
@@ -664,6 +849,10 @@ async def _plan_rule(
             removed_never_in_scope=rule.released_by_cleanup,
         )
         clash_ids = {r["_ident"] for r in clash}
+        if rule.open_to_trainee_only and not kept_is_trainee:
+            # An open trainee question about somebody who is no longer a
+            # trainee would ask the tablets about a trial that is over.
+            clash_ids |= {r["_ident"] for r in removed_rows if r["in_0"]}
         plan.aside = [r["_ident"] for r in removed_rows if r["_ident"] in clash_ids]
         plan.move = [r["_ident"] for r in removed_rows if r["_ident"] not in clash_ids]
         return plan
@@ -738,21 +927,64 @@ def _gains(removed: Worker, kept: Worker) -> list[str]:
     return gains
 
 
+async def lock_cards(db: AsyncSession, worker_ids: list[int]) -> list[Worker]:
+    """The act's locks, taken at once or not at all (module docstring, «The locks»).
+
+    1. The cards' `workers` rows FOR UPDATE NOWAIT, in id order. This holds
+       back a NEW mark for either card — its foreign key takes KEY SHARE on
+       the card's row — and a second act on the same card.
+    2. Every `attendances` row of those cards FOR UPDATE NOWAIT, in id order.
+       This holds back the save of a mark that already exists: an
+       `ON CONFLICT DO UPDATE` changes no foreign key, takes no lock on the
+       card, and step 1 alone would let it through between the plan and the
+       apply.
+
+    A lock that is held elsewhere — a foreman's save in flight — refuses with
+    `BUSY`. Both statements run in a savepoint, so the refusal leaves the
+    caller's transaction usable and nothing written.
+    """
+    ordered = sorted(set(worker_ids))
+    try:
+        async with db.begin_nested():
+            cards = (
+                (
+                    await db.execute(
+                        select(Worker)
+                        .where(Worker.id.in_(ordered))
+                        .order_by(Worker.id)
+                        .with_for_update(nowait=True)
+                        .execution_options(populate_existing=True)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            await db.execute(
+                select(Attendance.id)
+                .where(Attendance.worker_id.in_(ordered))
+                .order_by(Attendance.id)
+                .with_for_update(nowait=True)
+            )
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE:
+            raise ConflictError(BUSY, code="merge_busy") from exc
+        raise
+    return list(cards)
+
+
 async def _load_pair(
     db: AsyncSession, removed_id: int, kept_id: int, viewer: Worker, *, lock: bool
 ) -> tuple[Worker, Worker]:
     if removed_id == kept_id:
         raise ValidationError(SAME_CARD)
-    stmt = select(Worker).where(Worker.id.in_([removed_id, kept_id])).order_by(Worker.id)
     if lock:
-        # Both rows in id order, so two merges of the same pair queue instead
-        # of deadlocking; FOR UPDATE also holds back a mark written for either
-        # card (its foreign key takes KEY SHARE on the row) until we commit.
-        stmt = stmt.with_for_update()
-    found = {
-        w.id: w
-        for w in (await db.execute(stmt.execution_options(populate_existing=True))).scalars()
-    }
+        found = {w.id: w for w in await lock_cards(db, [removed_id, kept_id])}
+    else:
+        stmt = select(Worker).where(Worker.id.in_([removed_id, kept_id])).order_by(Worker.id)
+        found = {
+            w.id: w
+            for w in (await db.execute(stmt.execution_options(populate_existing=True))).scalars()
+        }
     removed, kept = found.get(removed_id), found.get(kept_id)
     if removed is None or kept is None:
         raise NotFoundError(NOT_FOUND)
@@ -763,18 +995,63 @@ async def _load_pair(
     return removed, kept
 
 
+async def claimed_number(db: AsyncSession, worker: Worker) -> str | None:
+    """The number this removal keeps out of circulation, or None (A6).
+
+    Claimed only when no OTHER `workers` row holds it — the removed card holds
+    it itself until it is deleted.
+    """
+    number = (worker.unique_code or "").strip()
+    if not number:
+        return None
+    other = (
+        await db.execute(
+            select(Worker.id).where(Worker.unique_code == number, Worker.id != worker.id)
+        )
+    ).scalar_one_or_none()
+    return None if other is not None else number
+
+
+async def number_blocker(db: AsyncSession, worker: Worker) -> str | None:
+    """A tombstone already claims this number: the refusal with its repair."""
+    number = await claimed_number(db, worker)
+    if number is None:
+        return None
+    taken = (
+        await db.execute(select(WorkerRemoval.id).where(WorkerRemoval.unique_code == number))
+    ).scalar_one_or_none()
+    return NUMBER_CLAIMED.format(number=number) if taken is not None else None
+
+
+async def _is_trainee(db: AsyncSession, worker: Worker) -> bool:
+    if not worker.specialization:
+        return False
+    flag = (
+        await db.execute(
+            select(Specialization.is_trainee).where(Specialization.code == worker.specialization)
+        )
+    ).scalar_one_or_none()
+    return bool(flag)
+
+
 async def build_plan(db: AsyncSession, removed: Worker, kept: Worker, actor: Worker) -> MergePlan:
     rules: list[RulePlan] = []
     marks: list[list[Any]] = []
+    kept_is_trainee = await _is_trainee(db, kept)
     for key in APPLY_ORDER:
         rule = MERGE_RULES[key]
-        plan = await _plan_rule(db, key, rule, removed.id, kept.id)
+        plan = await _plan_rule(db, key, rule, removed.id, kept.id, kept_is_trainee=kept_is_trainee)
         if rule.kind == Kind.MARKS:
             marks = await _plan_marks(db, plan, removed.id, kept.id)
         rules.append(plan)
     blockers = _card_blockers(removed, kept, actor)
+    claimed = await number_blocker(db, removed)
+    if claimed:
+        blockers.append(claimed)
+    warnings: list[str] = []
     for p in rules:
         blockers.extend(p.clashes)
+        warnings.extend(w for w in p.warnings if w not in warnings)
     return MergePlan(
         removed=removed,
         kept=kept,
@@ -782,6 +1059,7 @@ async def build_plan(db: AsyncSession, removed: Worker, kept: Worker, actor: Wor
         gains=_gains(removed, kept),
         blockers=blockers,
         marks=marks,
+        warnings=warnings,
     )
 
 
@@ -825,6 +1103,7 @@ async def preview(db: AsyncSession, removed_id: int, kept_id: int, actor: Worker
         "gains": plan.gains,
         "tables": [p.line() for p in plan.rules if p.count or p.void],
         "blockers": plan.blockers,
+        "warnings": plan.warnings,
         "kept_archived": kept.archived_at is not None,
         "digest": plan.digest,
     }
@@ -855,6 +1134,34 @@ async def _apply_rule(
         if plan.drop:
             await db.execute(delete(table).where(_idents_clause(table, plan.drop)))
         return {"dropped": len(plan.drop)} if plan.drop else {}
+    if kind == Kind.PAIRS:
+        pairs = WorkerDistinctPair
+        if plan.aside:
+            kept_aside = await _rows_as_json(db, table, plan.aside)
+        gone = plan.aside + plan.drop
+        if gone:
+            await db.execute(delete(table).where(_idents_clause(table, gone)))
+        if plan.move:
+            other = pairs.worker_b_id if column == "worker_a_id" else pairs.worker_a_id
+            # One statement sets both columns, in the normal form of the
+            # table's CHECK: the smaller id first.
+            await db.execute(
+                update(pairs)
+                .where(pairs.id.in_([i[0] for i in plan.move]))
+                .values(
+                    worker_a_id=func.least(kept_id, other),
+                    worker_b_id=func.greatest(kept_id, other),
+                )
+                .execution_options(synchronize_session=False)
+            )
+        out_pairs: dict[str, Any] = {}
+        if plan.move:
+            out_pairs["moved"] = len(plan.move)
+        if plan.drop:
+            out_pairs["dropped"] = len(plan.drop)
+        if kept_aside:
+            out_pairs["aside"] = kept_aside
+        return out_pairs
     if kind == Kind.MARKS:
         if plan.void:
             await void_marks_by_id(db, plan.void, actor, "merge", beside_worker_id=kept_id)
@@ -977,9 +1284,11 @@ async def merge(
             extra={"blockers": plan.blockers},
         )
 
-    removed_code = str(removed.unique_code or f"id{removed.id}")
+    number = (removed.unique_code or "").strip() or None
+    claimed = await claimed_number(db, removed)
     removed_name = str(removed.full_name)
     card_record = _removed_card_record(removed)
+    shown = f"№ {number}" if number else "без табельного номера"
 
     # The archive's own cleanup for the card that goes, reused: the live
     # sessions end and the table seat is released (the seat's row then moves
@@ -999,27 +1308,40 @@ async def merge(
         voided += len(rule_plan.void)
         moved += int(result.get("moved", 0) or 0)
 
+    # A8: the door events are the kept card's now; its days are rebuilt from
+    # them by the function that builds them, as a target.
+    rebuilt: list[str] = []
+    for rule_plan in plan.rules:
+        if rule_plan.rule.kind == Kind.DERIVED and rule_plan.days:
+            await presence.recompute_days(db, [(kept.id, d) for d in rule_plan.days])
+            rebuilt = [d.isoformat() for d in rule_plan.days]
+
     db.add(
         WorkerRemoval(
             kind="merged",
             removed_worker_id=removed.id,
-            unique_code=removed_code,
+            unique_code=claimed,
             full_name=removed_name,
             kept_worker_id=kept.id,
             removed_by_id=actor.id,
             removed_by_name=str(actor.full_name or ""),
             plan={
+                "number": number,
                 "card": card_record,
                 "gained": gained,
                 "seat": seat,
                 "tables": tables,
+                "warnings": plan.warnings,
+                "presence_days_rebuilt": rebuilt,
             },
         )
     )
     sentence = (
-        f"Об'єднано з карткою-дублем № {removed_code} ('{removed_name}'): перенесено записів — "
-        f"{moved}, скинуто відміток — {voided}. Номер {removed_code} більше не видається."
+        f"Об'єднано з карткою-дублем {shown} ('{removed_name}'): перенесено записів — "
+        f"{moved}, скинуто відміток — {voided}."
     )
+    if claimed:
+        sentence += f" Номер {claimed} більше не видається."
     if gained:
         sentence += " Картка отримала: " + ", ".join(gained).lower() + "."
     db.add(AdminActionLog(admin_name=actor.full_name, action_type="Профіль", description=sentence))
@@ -1034,7 +1356,8 @@ async def merge(
     await db.flush()
     return {
         "kept_id": kept.id,
-        "removed_code": removed_code,
+        "removed_code": number,
+        "claimed": claimed,
         "moved": moved,
         "voided": voided,
         "gained": gained,
@@ -1080,15 +1403,13 @@ async def empty_card_holds(db: AsyncSession, worker_id: int) -> list[dict[str, A
 
 
 async def remove_empty(db: AsyncSession, worker_id: int, actor: Worker) -> dict[str, Any]:
-    """Remove a card typed by mistake that holds nothing a person did. No commit."""
-    worker = (
-        await db.execute(
-            select(Worker)
-            .where(Worker.id == worker_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
+    """Remove a card typed by mistake that holds nothing a person did. No commit.
+
+    The card and every mark of it are locked first (`lock_cards`), so a worked
+    hour cannot be saved between `empty_card_holds` and the delete.
+    """
+    locked = await lock_cards(db, [worker_id])
+    worker = locked[0] if locked else None
     if worker is None or (worker.is_hidden and not sees_hidden(actor)):
         raise NotFoundError(NOT_FOUND)
     assert_can_manage(actor, worker)
@@ -1110,8 +1431,13 @@ async def remove_empty(db: AsyncSession, worker_id: int, actor: Worker) -> dict[
             code="empty_refused",
             extra={"holds": holds},
         )
+    taken = await number_blocker(db, worker)
+    if taken:
+        raise ConflictError(taken, code="empty_refused")
 
-    code = str(worker.unique_code or f"id{worker.id}")
+    number = (worker.unique_code or "").strip() or None
+    claimed = await claimed_number(db, worker)
+    shown = f"№ {number}" if number else "без табельного номера"
     name = str(worker.full_name)
     card_record = _removed_card_record(worker)
 
@@ -1137,22 +1463,26 @@ async def remove_empty(db: AsyncSession, worker_id: int, actor: Worker) -> dict[
         WorkerRemoval(
             kind="empty",
             removed_worker_id=worker.id,
-            unique_code=code,
+            unique_code=claimed,
             full_name=name,
             kept_worker_id=None,
             removed_by_id=actor.id,
             removed_by_name=str(actor.full_name or ""),
-            plan={"card": card_record, "voided": sorted(marks), "seat": seat},
+            plan={
+                "number": number,
+                "card": card_record,
+                "voided": sorted(marks),
+                "seat": seat,
+            },
         )
     )
-    sentence = (
-        f"Видалено порожню картку № {code} ('{name}'): скинуто відміток — {len(marks)}. "
-        f"Номер {code} більше не видається."
-    )
+    sentence = f"Видалено порожню картку {shown} ('{name}'): скинуто відміток — {len(marks)}."
+    if claimed:
+        sentence += f" Номер {claimed} більше не видається."
     db.add(AdminActionLog(admin_name=actor.full_name, action_type="Архів", description=sentence))
     worker_journal.record(
         db, worker_id=None, actor_name=str(actor.full_name), action_type="other", details=sentence
     )
     await _delete_card(db, worker)
     await db.flush()
-    return {"removed_code": code, "voided": len(marks)}
+    return {"removed_code": number, "claimed": claimed, "voided": len(marks)}
