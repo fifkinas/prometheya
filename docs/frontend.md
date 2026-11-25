@@ -1367,6 +1367,66 @@ check. On a roll no card holds the editor's save says «Збережено.
 Друкуватиметься, коли рулон з'явиться на принтері» and the saved version reads
 «збережено, принтера з цим рулоном ще немає» instead of «друкується».
 
+## The order form («У-9a», P-167, 25.11.2026)
+
+`sections/orders/form/`, layout A «Рядки», the one the owner marked. The page
+is one tree chosen by `useMedia`, not two trees hidden by CSS: two columns
+from 1 280 px (the lines with the note and the files on the left; «Кому і
+коли», «Завод відповідає» and the press on the right), one column below it
+with the press as a bar stuck above the panel dock and the safe-area inset,
+and under 640 px a line is a card and the shelf is blocks. jsdom has no
+layout, so the tests choose a layout by stubbing `matchMedia`.
+
+- **The entry is the keyboard.** The search takes the focus on open only where
+  `(pointer: fine)` matches — on a tablet the keyboard would cover the page
+  before it is read. Enter on a match adds it and focuses its quantity; Enter in
+  a quantity returns to the search, cleared. An article already in the order is
+  not a dead end: «уже в замовленні · Enter — до кількості».
+- **The quantity is digits only**, grouped as typed through `pieces` (the
+  no-break space of `uk-UA`), the caret kept after the same count of digits,
+  `inputMode="numeric"`, right-aligned and tabular. The form keeps no copy of
+  the range: zero or a million is the server's sentence at the line.
+- **The plant is asked, not computed.** `orderKeys.check(question)` is read 600
+  ms after the last change (`CHECK_DELAY_MS`) and at once on leaving a field; a
+  newer question aborts the older request through the query's `signal`. While
+  it waits the block says «Очікуйте — рахуємо комплектуючі й перевіряємо
+  склад…» — the owner's own word for the wait. Every figure in the block is the
+  server's.
+- **The press says what it places** — «Розмістити замовлення: 2 700 шт до
+  12.12»; a short shelf turns it into the danger «Розмістити попри нестачу», the
+  only press that sends `acknowledge_short`; with no line it is inactive and
+  says why under itself. No confirm dialog: the label is the summary and the
+  order is cancelled on its page.
+- **One form, one token.** `client_token` is minted when the form opens
+  (`crypto.randomUUID`, or a version-4 UUID from `getRandomValues` where the
+  page is not a secure context), kept across a retry, and replaced only after a
+  success.
+- **A refusal stands where the server says.** `where: {field, battery_id}` puts
+  the sentence under that field or line and scrolls there with
+  `scrollIntoView({block: 'center'})` — never smooth; without `where` it stands
+  above the press.
+
+### `Combobox` and the search key
+
+`components/ui/Combobox` is the WAI-ARIA combobox the form's search is built
+on: the field keeps the focus and `aria-activedescendant` names the active
+option, so options have no tab stop and no key handler of their own; groups are
+`role="group"` with a heading; an inactive option says why under it and cannot
+be picked; one trailing action row; the matcher and the renderer are the
+caller's; `inline` puts the list in the page's flow (the phone). The arrows
+open the list, then walk every row with wrap; Escape and Tab close it.
+
+`lib/searchKey` is the one place that says what a typed key matches: case,
+spaces, hyphens and underscores are dropped (`searchKey`); rank 0 is a key that
+starts a hyphen part of the article, rank 1 any other match in the article,
+the plain name or the cell code (`matchRank`); natural order inside a rank
+(`rankMatches`). A second search box that needs «3s» to find «PRO-3S4P» first
+uses it rather than its own `includes`.
+
+The customers' suggestions are a native `<datalist>`, not this combobox: the
+customer is free text and a suggestion is only a shortcut, and the browser's
+own list costs no keyboard model of its own.
+
 ## A write that was refused is never reported as done
 
 Three screens told the foreman his work was saved when it was not, each in its

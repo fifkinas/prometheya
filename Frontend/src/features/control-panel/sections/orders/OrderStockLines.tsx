@@ -1,6 +1,7 @@
 import type { StockAnswer, StockLine } from '@/api/orders.api';
 
 import { amount } from './amount';
+import { PHONE, useMedia } from './form/useMedia';
 
 const SENTENCE_TONE: Record<StockAnswer['status'], string> = {
     ok: 'border-success/30 bg-success/10',
@@ -15,24 +16,68 @@ const SENTENCE_TONE: Record<StockAnswer['status'], string> = {
  * carry their number in danger; nothing here recomputes a figure.
  *
  * `withWrittenOff` adds «Списано за сканами» on the order page, where the
- * order's own write-offs exist; a draft in the form has none.
+ * order's own write-offs exist; a draft in the form has none. `withSentence`
+ * is off where the caller already says the sentence above a folded table
+ * (the order form, «У-9a» amendment C).
+ *
+ * Under 640 px it is never a table («У-9a» amendment C): five numeric columns
+ * do not fit a phone, so each component is a block — its name whole on its own
+ * line, then one wrapping line of labelled numbers, the shortage in danger
+ * with its word.
  */
 export default function OrderStockLines({
     answer,
     withWrittenOff = false,
+    withSentence = true,
 }: {
     answer: StockAnswer;
     withWrittenOff?: boolean;
+    withSentence?: boolean;
 }) {
+    const phone = useMedia(PHONE);
     const showWrittenOff = withWrittenOff && answer.lines.some((line) => line.written_off > 0);
     return (
         <div className="flex flex-col gap-3">
-            <p
-                className={`m-0 rounded-md border px-4 py-3 text-sm font-semibold text-ink ${SENTENCE_TONE[answer.status]}`}
-            >
-                {answer.sentence}
-            </p>
-            {answer.lines.length > 0 && (
+            {withSentence && (
+                <p
+                    className={`m-0 rounded-md border px-4 py-3 text-sm font-semibold text-ink ${SENTENCE_TONE[answer.status]}`}
+                >
+                    {answer.sentence}
+                </p>
+            )}
+            {answer.lines.length > 0 && phone && (
+                <ul aria-label="Комплектуючі" className="m-0 flex list-none flex-col p-0">
+                    {answer.lines.map((line: StockLine) => (
+                        <li
+                            key={line.material_id}
+                            className="flex flex-col gap-0.5 border-b border-line py-2 last:border-b-0"
+                        >
+                            <span className="text-sm font-semibold text-ink">{line.name}</span>
+                            <span className="text-sm text-ink-muted tabular-nums">
+                                {[
+                                    `Потрібно ${amount(line.needed, line.unit)}`,
+                                    ...(showWrittenOff
+                                        ? [
+                                              `Списано за сканами ${amount(line.written_off, line.unit)}`,
+                                          ]
+                                        : []),
+                                    `На складі ${amount(line.in_stock, line.unit)}`,
+                                    `Іншим замовленням ${amount(line.reserved, line.unit)}`,
+                                ].join(' · ')}
+                                {line.short > 0 && (
+                                    <>
+                                        {' · '}
+                                        <span className="font-semibold text-danger">
+                                            Не вистачає {amount(line.short, line.unit)}
+                                        </span>
+                                    </>
+                                )}
+                            </span>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {answer.lines.length > 0 && !phone && (
                 <div className="overflow-x-auto">
                     <table className="w-full border-collapse text-sm tabular-nums">
                         <thead>

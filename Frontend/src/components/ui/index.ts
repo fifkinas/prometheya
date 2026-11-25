@@ -10,6 +10,7 @@ export { Card, CardHeader, type CardProps } from './Card';
 export { ChipSwap } from './ChipSwap';
 export { ConfirmProvider, useConfirm, type ConfirmOptions } from './ConfirmDialog';
 export { Collapsible, type CollapsibleProps } from './Collapsible';
+export { Combobox, type ComboboxAction, type ComboboxGroup, type ComboboxProps } from './Combobox';
 export { ConnectionBadge } from './ConnectionBadge';
 export {
     BlockingOverlay,
