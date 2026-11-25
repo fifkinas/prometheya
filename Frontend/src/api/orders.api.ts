@@ -412,16 +412,29 @@ export const ordersApi = {
     },
 
     /**
-     * «Перевірити склад»: a read — nothing is placed and nothing is held. With
+     * «Завод відповідає»: a read — nothing is placed and nothing is held. With
      * the term and the order being corrected it also answers the date and the
-     * queue («У-9b»).
+     * queue («У-9b»); the form asks it by itself as the lines are typed and
+     * passes the query's `signal`, so a newer question aborts the older one
+     * («У-9a»).
      */
     checkStock: async (
         items: OrderDraft['items'],
         context?: { due_date?: string | null; order_id?: number },
+        signal?: AbortSignal,
     ): Promise<OrderCheck> => {
-        const res = await api.post<Envelope>(`${BASE}/check`, { items, ...context });
+        const res = await api.post<Envelope>(
+            `${BASE}/check`,
+            { items, ...context },
+            signal ? { signal } : undefined,
+        );
         return validate(OrderCheckSchema, res.data, 'orders/check');
+    },
+
+    /** «Замовник»'s suggestions: the customers of the orders not cancelled, newest first («У-9b»). */
+    customers: async (): Promise<string[]> => {
+        const res = await api.get<Envelope>(`${BASE}/customers`);
+        return validate(z.array(z.string()), res.data ?? [], 'orders/customers');
     },
 
     /** `acknowledge_short` is «Розмістити попри нестачу»; without it a short answer refuses. */

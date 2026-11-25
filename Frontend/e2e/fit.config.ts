@@ -30,6 +30,7 @@ export default defineConfig({
         'p27-panel.spec.ts',
         'p27-overview.spec.ts',
         'p27-profile.spec.ts',
+        'order-form-fit.spec.ts',
     ],
     outputDir: '.output/fit-results',
     globalSetup: './fit-warmup.ts',
