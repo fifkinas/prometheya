@@ -291,7 +291,9 @@ function PartEditor({
 
             {pid !== null ? (
                 <>
-                    {reason && <p className="text-xs text-ink-muted">Чому в цьому шарі: {reason}</p>}
+                    {reason && (
+                        <p className="text-xs text-ink-muted">Чому в цьому шарі: {reason}</p>
+                    )}
                     <p className="text-xs text-ink-muted">
                         Діє лише для цього файлу моделі: після нового завантаження назву однієї
                         деталі треба дати знову.
