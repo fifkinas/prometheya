@@ -9,6 +9,7 @@ import {
     type PrinterCreatePayload,
     type PrinterProbe,
     type PrinterUpdatePayload,
+    type PrintMode,
     type TestPrintMode,
 } from '@/api/staff.api';
 import {
@@ -68,7 +69,18 @@ const emptyDraft = (): PrinterCreatePayload => ({
     speed: 4,
     is_active: true,
     graphic_invert: false,
+    print_mode: 'text',
 });
+
+/**
+ * «Вид наклейок» («НЛ-1a»). The printer's own font is what the plant has
+ * always printed; the picture is drawn by the server, margins even to the
+ * dot. The switch is the rollout and the rollback, one printer at a time.
+ */
+const PRINT_MODE_OPTIONS: { value: PrintMode; label: string }[] = [
+    { value: 'text', label: 'Шрифт принтера' },
+    { value: 'picture', label: 'Малюнок (рівні поля)' },
+];
 
 const clampNumber = (raw: string, min: number, max: number): number => {
     const digits = raw.replace(/\D/g, '');
@@ -200,6 +212,7 @@ export default function PrintersTab() {
                 speed: draft.speed,
                 is_active: draft.is_active,
                 graphic_invert: draft.graphic_invert,
+                print_mode: draft.print_mode,
             };
             return staffApi.updatePrinter(editingCode, patch);
         },
@@ -307,6 +320,7 @@ export default function PrintersTab() {
             speed: printer.speed,
             is_active: printer.is_active,
             graphic_invert: printer.graphic_invert,
+            print_mode: printer.print_mode,
         });
         setModalOpen(true);
     };
@@ -708,6 +722,45 @@ export default function PrintersTab() {
                         checked={draft.graphic_invert}
                         onChange={(on) => setDraft({ ...draft, graphic_invert: on })}
                     />
+
+                    <Select
+                        label="Вид наклейок"
+                        value={draft.print_mode}
+                        options={PRINT_MODE_OPTIONS}
+                        onChange={(e) =>
+                            setDraft({ ...draft, print_mode: e.target.value as PrintMode })
+                        }
+                        hint="Поки що малюнком друкується наклейка-специфікація; решта — шрифтом принтера"
+                    />
+
+                    {/* Offered before the switch is saved: a printer that has
+                        never drawn a picture proves it on one sticker first. */}
+                    {draft.print_mode === 'picture' && editing?.print_mode !== 'picture' && (
+                        <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
+                            <p className="m-0 max-w-prose text-sm text-ink">
+                                Спершу надрукуйте одну наклейку малюнком і подивіться: поля з усіх
+                                боків однакові, літери чіткі, нічого не обрізано. Вийшла суцільно
+                                чорна — увімкніть «Інвертувати малюнок». Тоді натисніть «Зберегти».
+                            </p>
+                            {editing ? (
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="self-start"
+                                    isLoading={testMutation.isPending}
+                                    onClick={() =>
+                                        testMutation.mutate({ code: editing.code, mode: 'picture' })
+                                    }
+                                >
+                                    Тестовий друк малюнком
+                                </Button>
+                            ) : (
+                                <p className="m-0 text-xs text-ink-subtle">
+                                    Тестовий друк з’явиться, щойно картку буде збережено.
+                                </p>
+                            )}
+                        </div>
+                    )}
 
                     {/* The state as the server sees it, not as the form does:
                         an unsaved edit changes nothing until «Зберегти». */}

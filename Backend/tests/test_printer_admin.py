@@ -33,6 +33,7 @@ class PrinterDraft:
             "speed": 4,
             "is_active": True,
             "graphic_invert": False,
+            "print_mode": "text",
         }
         self.values.update(kwargs)
         for key, value in self.values.items():
@@ -56,6 +57,7 @@ class PrinterPatch:
         "speed",
         "is_active",
         "graphic_invert",
+        "print_mode",
     )
 
     def __init__(self, **kwargs):
@@ -116,6 +118,41 @@ async def test_the_change_says_what_it_was_before(db, make_worker):
     ).scalar_one()
     assert logged.admin_name == "Директор Тест"
     assert "darkness: 12 -> 15" in logged.description
+
+
+@pytest.mark.asyncio
+async def test_the_drawn_sticker_is_one_switch_on_the_card(db, make_worker):
+    # «НЛ-1a»: «Вид наклейок». Every machine starts on the resident fonts; the
+    # switch is an edit, journalled like the roll, and the next job reads it.
+    from database.models import AdminActionLog
+
+    director = await make_worker(role="super_admin")
+    listed = await printer_admin_service.list_printers(db)
+    assert {p["print_mode"] for p in listed["printers"]} == {"text"}
+
+    await printer_admin_service.update_printer(
+        db, "spec", PrinterPatch(print_mode="picture"), director
+    )
+
+    assert printer_for_kind("battery_spec").print_mode == "picture"
+    logged = (
+        await db.execute(select(AdminActionLog).order_by(AdminActionLog.id.desc()).limit(1))
+    ).scalar_one()
+    assert "print_mode: text -> picture" in logged.description
+
+
+@pytest.mark.asyncio
+async def test_the_schema_refuses_a_third_kind_of_sticker(db):
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    from main import CONSTRAINT_MESSAGES
+
+    with pytest.raises(IntegrityError) as refused:
+        await db.execute(text("UPDATE printers SET print_mode = 'bitmap' WHERE code = 'spec'"))
+    assert "ck_printers_print_mode" in str(refused.value)
+    assert "Малюнок (рівні поля)" in CONSTRAINT_MESSAGES["ck_printers_print_mode"]
+    await db.rollback()
 
 
 @pytest.mark.asyncio

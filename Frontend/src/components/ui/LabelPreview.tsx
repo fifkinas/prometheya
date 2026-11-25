@@ -6,11 +6,19 @@ import { staffApi } from '@/api/staff.api';
 type PreviewRequest = Parameters<typeof staffApi.previewLabel>[0];
 
 /**
+ * Under a picture that imitates the printer's own font («НЛ-1a»): the screen
+ * draws it in a fixed-width face, the printer's letters are proportional, so
+ * margins and columns on paper are not what the screen shows.
+ */
+const APPROXIMATE_PREVIEW_NOTE = 'Перегляд приблизний: у шрифті принтера літери мають різну ширину';
+
+/**
  * The label, as it will come off the roll.
  *
- * Not an illustration: the backend renders this PNG with the same function that
- * builds the bitmap sent to the printer's head, at the exact dot size of the
- * roll in that machine. Whatever is wrong here will be wrong on the sticker.
+ * At the exact dot size of the roll in that machine. For a printer on
+ * «Малюнок (рівні поля)» this PNG is the very picture sent to the head; for one
+ * on «Шрифт принтера» it is drawn from the same placed strings in a
+ * fixed-width face, and says so under the image (`APPROXIMATE_PREVIEW_NOTE`).
  *
  * Refusals are shown as text rather than swallowed. The server's own
  * «Текст не вміщається на наклейку» is advice about the values on screen, and
@@ -32,7 +40,7 @@ export function LabelPreview({
      */
     placeholder?: string;
 }) {
-    const { url, error, isLoading } = useLabelPreview(request);
+    const { url, error, exact, isLoading } = useLabelPreview(request);
 
     return (
         <div className="flex flex-col gap-2">
@@ -62,6 +70,9 @@ export function LabelPreview({
                 )}
             </div>
 
+            {url && !exact && (
+                <span className="text-xs text-ink-muted">{APPROXIMATE_PREVIEW_NOTE}</span>
+            )}
             {caption && <span className="text-xs text-ink-muted">{caption}</span>}
         </div>
     );

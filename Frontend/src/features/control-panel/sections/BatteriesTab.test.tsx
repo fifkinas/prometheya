@@ -158,7 +158,10 @@ beforeEach(() => {
         status: 'success',
         data: { name: 'PRO-6S3P', label_lines: 1, specs: 3 },
     });
-    vi.mocked(staffApi.previewLabel).mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
+    vi.mocked(staffApi.previewLabel).mockResolvedValue({
+        blob: new Blob(['png'], { type: 'image/png' }),
+        exact: false,
+    });
     vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
     vi.mocked(directorApi.getBatteryDetails).mockResolvedValue({
         components: [],

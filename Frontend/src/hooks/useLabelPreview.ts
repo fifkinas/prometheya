@@ -22,9 +22,14 @@ type PreviewRequest = Parameters<typeof staffApi.previewLabel>[0];
  * Pass `null` to ask for nothing. An incomplete form then shows no preview
  * rather than an error, because the person is still typing; the last good
  * picture is kept, so completing the form again does not flash an empty box.
+ *
+ * `exact` («НЛ-1a») is the server's word on the picture: true when it is the
+ * sticker itself (a printer on «Малюнок»), false when it imitates the
+ * printer's own font, whose letters are of different widths.
  */
 export function useLabelPreview(request: PreviewRequest | null, debounceMs = 350) {
     const [url, setUrl] = useState<string | null>(null);
+    const [exact, setExact] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(false);
 
@@ -45,11 +50,12 @@ export function useLabelPreview(request: PreviewRequest | null, debounceMs = 350
             setIsLoading(true);
             void staffApi
                 .previewLabel(JSON.parse(key) as PreviewRequest)
-                .then((blob) => {
+                .then((preview) => {
                     if (mine !== generation.current) return;
                     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-                    urlRef.current = URL.createObjectURL(blob);
+                    urlRef.current = URL.createObjectURL(preview.blob);
                     setUrl(urlRef.current);
+                    setExact(preview.exact);
                     setError(null);
                 })
                 .catch((caught: unknown) => {
@@ -77,5 +83,5 @@ export function useLabelPreview(request: PreviewRequest | null, debounceMs = 350
         [],
     );
 
-    return { url: key ? url : null, error: key ? error : null, isLoading };
+    return { url: key ? url : null, error: key ? error : null, exact, isLoading };
 }

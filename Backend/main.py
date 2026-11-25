@@ -758,6 +758,10 @@ CONSTRAINT_MESSAGES = {
     # the code -- a director editing a row has no reason to know the literals.
     "ck_printers_last_condition": "Невідомий стан принтера",
     "ck_printers_condition_pair": ("Стан принтера записують разом із часом, коли його прочитали"),
+    # «НЛ-1a»: the control «Вид наклейок» on the printer card.
+    "ck_printers_print_mode": (
+        "Вид наклейок — «Шрифт принтера» (text) або «Малюнок (рівні поля)» (picture)"
+    ),
     # Batch «Р», items «Р-15», «Р-16» and «Р-20»: who may assign a post, what a
     # bundle opens in the panel, and which group a post belongs to. The first
     # two are read by a foreman on a phone, so they name the screen to go to

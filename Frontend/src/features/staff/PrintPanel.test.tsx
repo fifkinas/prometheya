@@ -126,7 +126,10 @@ beforeEach(() => {
     roster.error = null;
     roster.askedFor = [];
     vi.mocked(staffApi.getPrintableBatteries).mockResolvedValue([]);
-    vi.mocked(staffApi.previewLabel).mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
+    vi.mocked(staffApi.previewLabel).mockResolvedValue({
+        blob: new Blob(['png'], { type: 'image/png' }),
+        exact: false,
+    });
     vi.mocked(staffApi.printWorkerLabels).mockResolvedValue({
         status: 'success',
         message: 'Відправлено на принтер',

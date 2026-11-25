@@ -25,6 +25,7 @@ from core.printer_condition import (
     refuses,
 )
 from core.printer_registry import (
+    PRINT_MODE_PICTURE,
     UNIT_QR_KIND,
     PrinterRecord,
     ordered_printers,
@@ -50,6 +51,7 @@ from services.foreman_service import (
     print_reach_of,
     reach_of,
 )
+from services.label_draw import draw_spec, picture_job, spec_picture_job
 from services.label_layouts import BATTERY_SMALL_KIND, BOX_KIND, items_for
 from services.label_render import (
     AUTO_TITLE,
@@ -1890,7 +1892,12 @@ def _build_label_job(
     blank, while the two machines fed by `AD` commands printed correctly the
     same afternoon — see the `label_render` docstring for why blank rules out
     a polarity mistake and points at the command itself.
+
+    «НЛ-1a»: a printer switched to «Малюнок (рівні поля)» gets the sticker
+    drawn by the server instead (`label_draw`), one `Q` picture and a count.
     """
+    if printer.print_mode == PRINT_MODE_PICTURE:
+        return spec_picture_job(title, rows, printer, copies, setting)
     return ezpl_text_label(title, rows, printer, copies, setting)
 
 
@@ -2158,10 +2165,26 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
     # a name before it has values. The old 422 made the screen whose only job
     # is showing what will print show «тут ничего не рисуется» instead.
     try:
-        image = await asyncio.to_thread(render_label, title, rows, printer, setting)
+        if printer.print_mode == PRINT_MODE_PICTURE:
+            # «НЛ-1a»: the picture the printer will burn, dot for dot.
+            drawn = await asyncio.to_thread(draw_spec, title, rows, printer, setting)
+            image = drawn.image
+        else:
+            image = await asyncio.to_thread(render_label, title, rows, printer, setting)
     except LabelOverflowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return await asyncio.to_thread(label_png, image, 3)
+
+
+def preview_is_exact(kind: str) -> bool:
+    """Whether the preview of `kind` is the label itself, or an approximation («НЛ-1a»).
+
+    Only a drawn sticker is exact: the server made the very picture the head
+    burns. Every resident-font sticker is drawn on screen in a monospaced face
+    while the printer's own font is proportional, so the screen says so
+    («Перегляд приблизний…»). Since «НЛ-1a» only the spec sticker is drawn.
+    """
+    return kind == "battery_spec" and printer_for_kind(kind).print_mode == PRINT_MODE_PICTURE
 
 
 # Long enough for a machine that is merely busy with a run somebody else
@@ -2217,6 +2240,35 @@ def _build_test_print(printer: PrinterRecord, device_row: LabelRow) -> bytes:
     spelled = ezpl_text_label(*_test_layout(printer, device_row, TEST_TEXT_MARK), printer)
     drawn = render_label(*_test_layout(printer, device_row, TEST_GRAPHIC_MARK), printer)
     return spelled + ezpl_graphic(drawn, printer)
+
+
+# «НЛ-1a»: the method row of the drawn test sticker.
+TEST_PICTURE_MARK = "Малюнок"
+
+
+def _build_picture_test_print(printer: PrinterRecord, device_row: LabelRow) -> bytes:
+    """One sticker drawn by the server, as «Вид наклейок: Малюнок» would print it.
+
+    The card's name, the method, the roll and the device, in the drawn look
+    (`label_draw`), whatever the card's mode is today: it is the proof offered
+    before the switch. What does not fit the roll is dropped from the end —
+    the device first, then the roll — and on the narrowest rolls the card's
+    code stands in for its name, as in `_test_layout`. Runs in a worker thread.
+    """
+    method = LabelRow("Спосіб", TEST_PICTURE_MARK)
+    roll = LabelRow("Рулон", f"{printer.width_mm} × {printer.height_mm} мм")
+    attempts = (
+        (printer.label_uk, [method, roll, device_row]),
+        (printer.label_uk, [method, roll]),
+        (printer.label_uk, [method]),
+    )
+    for title, rows in attempts:
+        try:
+            return picture_job(draw_spec(title, rows, printer).image, printer)
+        except LabelOverflowError:
+            continue
+    # The last resort raises its own refusal when even the code does not fit.
+    return picture_job(draw_spec(printer.code, [method], printer).image, printer)
 
 
 # «Лінійка шрифтів» («Ж-1f», 30.10.2026). The owner wants a long article on
@@ -2450,6 +2502,7 @@ async def queue_test_print(
     unit_qr_mode: str | None = None,
     ruler: bool = False,
     actor: Worker | None = None,
+    picture: bool = False,
 ) -> dict:
     """One label, at one machine, with the answer in the HTTP response.
 
@@ -2474,9 +2527,15 @@ async def queue_test_print(
     (`ruler_items`): one label, on the two battery rolls only, journalled under
     «Принтери» with who pressed it, because its photograph becomes two numbers
     in the code and the journal is where «which machine, when» is read.
+
+    `picture` («НЛ-1a») prints one sticker drawn by the server
+    (`_build_picture_test_print`): the proof the card offers before
+    «Вид наклейок» is switched to «Малюнок (рівні поля)».
     """
-    if ruler and unit_qr_mode is not None:
-        raise HTTPException(status_code=422, detail="Оберіть один тест: лінійку шрифтів або QR")
+    if sum((ruler, unit_qr_mode is not None, picture)) > 1:
+        raise HTTPException(
+            status_code=422, detail="Оберіть один тест: лінійку шрифтів, QR або малюнок"
+        )
     if unit_qr_mode is not None and unit_qr_mode not in UNIT_QR_MODES:
         # The route types the parameter, so reaching this is a caller bug.
         raise ValueError(f"unknown unit QR mode: {unit_qr_mode!r}")
@@ -2527,6 +2586,12 @@ async def queue_test_print(
         except LabelOverflowError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         title = f"Тест QR ({unit_qr_mode}): {printer.label_uk}"
+    elif picture:
+        try:
+            ezpl_bytes = await asyncio.to_thread(_build_picture_test_print, printer, device_row)
+        except LabelOverflowError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        title = f"Тест малюнком: {printer.label_uk}"
     else:
         try:
             ezpl_bytes = await asyncio.to_thread(_build_test_print, printer, device_row)

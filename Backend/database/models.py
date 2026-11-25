@@ -3848,6 +3848,17 @@ class Printer(Base):
         Boolean, default=False, server_default=sa_text("false"), nullable=False
     )
 
+    # How this machine's stickers are made («НЛ-1a», 25.11.2026). `text` is
+    # what the plant has always printed: resident-font `A` commands laid out by
+    # a fixed character cell. `picture` is the server drawing the whole sticker
+    # (services/label_draw.py) and sending one `Q` picture — even margins and
+    # aligned columns, at the cost of a per-printer proof. A switch per printer,
+    # because it is the rollout and the rollback: nothing changes on a machine
+    # until somebody turns it on «Принтери та формати».
+    print_mode: Mapped[str] = mapped_column(
+        String(8), default="text", nullable=False, server_default=sa_text("'text'")
+    )
+
     # How the bytes reach the machine. `usb` is every printer this repository
     # has ever had: the backend opens a device node on the factory server and
     # writes to it. `agent` is a printer standing on a station PC, whose bytes
@@ -3931,6 +3942,7 @@ class Printer(Base):
             "(last_condition IS NULL) = (last_condition_at IS NULL)",
             name="ck_printers_condition_pair",
         ),
+        CheckConstraint("print_mode IN ('text', 'picture')", name="ck_printers_print_mode"),
     )
 
 

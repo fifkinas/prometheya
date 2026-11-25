@@ -296,4 +296,8 @@ async def preview_label(
 ):
     """The label as a PNG. Prints nothing, queues nothing, touches no printer."""
     png = await printer_service.render_label_preview(db, request)
-    return Response(content=png, media_type="image/png")
+    # «НЛ-1a»: «1» when the picture is the sticker itself (a printer on
+    # «Малюнок»), «0» when it imitates the printer's own font — the screen then
+    # says the preview is approximate.
+    exact = "1" if printer_service.preview_is_exact(request.kind) else "0"
+    return Response(content=png, media_type="image/png", headers={"X-Label-Exact": exact})
