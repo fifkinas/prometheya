@@ -37,7 +37,7 @@ With one article and one order it is the remaining packs ÷ packs a day.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from statistics import median
 from typing import Any
@@ -389,10 +389,18 @@ def window_days(today: date) -> list[date]:
 
 @dataclass(frozen=True)
 class QueuedOrder:
-    """An order in work, in the queue's order, with its rows."""
+    """An order in work, in the queue's order, with its rows.
+
+    `due_date` and `seq` are its place in that order («У-9b»): the term, then
+    the rank of its placement among the orders (`placed_at`, then id) -- what
+    a draft is set among, and what «pushed past its own term» is measured by.
+    The walk itself reads neither: the list's order is the queue.
+    """
 
     order_id: int
     rows: list[Row]
+    due_date: date | None = None
+    seq: int = 0
 
 
 def estimate_queue(
@@ -492,3 +500,117 @@ def _article_times(
             )
         out.append({"battery_id": row.battery_id, "stages": stages})
     return out
+
+
+# ── The draft among the placed orders («У-9b», P-167 D3) ─────────────────────
+#
+# The form asks, before the press, when the plant would finish the order as
+# typed, which orders stand before it, and whom it would push past their own
+# term. The same walk as the placed orders' (`estimate_queue`), so the screen
+# before the press and the order page after it cannot disagree.
+
+# A draft has no id yet; nothing stored is ever numbered 0.
+DRAFT_ID = 0
+
+
+def _place_key(order: QueuedOrder) -> tuple[bool, date, int]:
+    # The queue's own order: a term first, earliest first; no term last; then
+    # the placement. `date.min` only fills the slot of an undated order, which
+    # the first element already sorts last.
+    return (order.due_date is None, order.due_date or date.min, order.seq)
+
+
+def draft_place(queue: list[QueuedOrder], draft: QueuedOrder) -> int:
+    """Where the draft stands in `queue` (which is in the queue's order, the draft not in it).
+
+    After every order whose term is not later than its own -- a new draft is
+    the newest placement, so it follows the orders of the same term; an order
+    being corrected keeps its own placement rank among them. No term: after
+    every order with one."""
+    key = _place_key(draft)
+    return sum(1 for order in queue if _place_key(order) < key)
+
+
+def with_draft(queue: list[QueuedOrder], draft: QueuedOrder) -> list[QueuedOrder]:
+    """The queue with the draft in its place; an order of the same id is MOVED, never doubled."""
+    rest = [order for order in queue if order.order_id != draft.order_id]
+    place = draft_place(rest, draft)
+    return [*rest[:place], draft, *rest[place:]]
+
+
+def _late(answer: dict[str, Any] | None, due: date) -> bool:
+    return (
+        answer is not None
+        and answer.get("state") == "estimate"
+        and date.fromisoformat(answer["at"]) > due
+    )
+
+
+def pushed_late(
+    queue: list[QueuedOrder],
+    before: dict[int, dict[str, Any]],
+    after: dict[int, dict[str, Any]],
+    draft_id: int = DRAFT_ID,
+) -> list[dict[str, Any]]:
+    """The orders the draft pushes past their own term, in the queue's order.
+
+    Only the ones it pushes: an order already past its term without the draft
+    is not blamed on it, an order without a term is never late, and the draft
+    (or the order being corrected) is not its own victim."""
+    out: list[dict[str, Any]] = []
+    for order in queue:
+        if order.order_id == draft_id or order.due_date is None:
+            continue
+        answer = after.get(order.order_id)
+        if _late(answer, order.due_date) and not _late(before.get(order.order_id), order.due_date):
+            assert answer is not None  # noqa: S101 — _late is false for None
+            out.append(
+                {"id": order.order_id, "at": answer["at"], "due_date": order.due_date.isoformat()}
+            )
+    return out
+
+
+def earliest_clean_due(
+    window: Window,
+    queue: list[QueuedOrder],
+    draft: QueuedOrder,
+    today: date,
+    route: Route = FULL_ROUTE,
+) -> date | None:
+    """The earliest term at which the draft is ready in time and pushes nobody past theirs.
+
+    `queue` is the queue without the draft, in the queue's order (an order
+    being corrected stands in it as it is stored); `draft.due_date` is not
+    read -- every term is tried by the place it would give. One candidate a
+    place among the orders with a term, earliest first: at place k the term is
+    the draft's own date there, raised to the first day that still puts it
+    after order k − 1; the candidate holds when that day keeps it before order
+    k and nobody's date crosses their term. The date at a place only grows
+    with k, so the first candidate that holds is the earliest. The place after
+    every order with a term always holds (nobody with a term stands after
+    it), so the answer is None only when the draft has no date at all
+    (`unknown`, or every pack already done). At most n + 1 walks with the
+    draft plus one without, for a queue of n."""
+    rest = [order for order in queue if order.order_id != draft.order_id]
+    before = estimate_queue(window, queue, today, route)
+    dated = [order for order in rest if order.due_date is not None]
+    for place in range(len(dated) + 1):
+        trial = [*rest[:place], draft, *rest[place:]]
+        answer = estimate_queue(window, trial, today, route)
+        own = answer[draft.order_id]
+        if own.get("state") != "estimate":
+            return None
+        term = date.fromisoformat(own["at"])
+        if place:
+            previous = dated[place - 1]
+            assert previous.due_date is not None  # noqa: S101 — `dated` holds dated orders only
+            # Equal terms keep the placement order: a draft placed after the
+            # previous order may share its term, one placed before it may not.
+            floor = previous.due_date + timedelta(days=0 if previous.seq < draft.seq else 1)
+            term = max(term, floor)
+        if draft_place(rest, replace(draft, due_date=term)) != place:
+            continue
+        if pushed_late(rest, before, answer, draft.order_id):
+            continue
+        return term
+    return None

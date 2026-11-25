@@ -143,6 +143,11 @@ export const OrderEtaSchema = z.discriminatedUnion('state', [
         articles: z.array(ArticleTimesSchema),
         /** The ids of the orders before it in the queue — «№ 11, № 9». */
         ahead: z.array(z.number().int()),
+        /**
+         * «У-9b», a draft only: the earliest term at which it is in time and
+         * pushes nobody past theirs; absent when the term is already clean or unset.
+         */
+        clean_due: z.string().optional(),
     }),
 ]);
 export type OrderEta = z.infer<typeof OrderEtaSchema>;
@@ -184,6 +189,31 @@ export const StockAnswerSchema = z.object({
     sentence: z.string(),
 });
 export type StockAnswer = z.infer<typeof StockAnswerSchema>;
+
+/** «У-9b»: an order in work that the draft would push past its own term. */
+export const DraftLateSchema = z.object({
+    id: z.number().int(),
+    at: z.string(),
+    due_date: z.string(),
+});
+
+/** «У-9b»: where the draft stands among the orders in work. */
+export const DraftQueueSchema = z.object({
+    ahead: z.array(z.number().int()),
+    late: z.array(DraftLateSchema),
+});
+export type DraftQueue = z.infer<typeof DraftQueueSchema>;
+
+/**
+ * The answer of `POST /orders/check`: the shelf as before, and since «У-9b»
+ * the draft's date and its place in the queue — optional, so an older server
+ * answers the shelf alone and the form draws no date.
+ */
+export const OrderCheckSchema = StockAnswerSchema.extend({
+    eta: OrderEtaSchema.nullable().optional(),
+    queue: DraftQueueSchema.optional(),
+});
+export type OrderCheck = z.infer<typeof OrderCheckSchema>;
 
 export const OrderSchema = z.object({
     id: z.number().int(),
@@ -348,6 +378,8 @@ export interface OrderDraft {
     due_date: string | null;
     note: string;
     items: { battery_id: number; quantity: number }[];
+    /** «У-9b»: the form's UUID for one press — the same token again returns the first order. */
+    client_token?: string;
 }
 
 export type OrderFileKind = OrderFile['kind'];
@@ -379,10 +411,17 @@ export const ordersApi = {
         return validateList(OrderArticleSchema, res.data ?? [], 'orders/articles');
     },
 
-    /** «Перевірити склад»: a read — nothing is placed and nothing is held. */
-    checkStock: async (items: OrderDraft['items']): Promise<StockAnswer> => {
-        const res = await api.post<Envelope>(`${BASE}/check`, { items });
-        return validate(StockAnswerSchema, res.data, 'orders/check');
+    /**
+     * «Перевірити склад»: a read — nothing is placed and nothing is held. With
+     * the term and the order being corrected it also answers the date and the
+     * queue («У-9b»).
+     */
+    checkStock: async (
+        items: OrderDraft['items'],
+        context?: { due_date?: string | null; order_id?: number },
+    ): Promise<OrderCheck> => {
+        const res = await api.post<Envelope>(`${BASE}/check`, { items, ...context });
+        return validate(OrderCheckSchema, res.data, 'orders/check');
     },
 
     /** `acknowledge_short` is «Розмістити попри нестачу»; without it a short answer refuses. */

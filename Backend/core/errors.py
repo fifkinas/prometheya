@@ -11,6 +11,8 @@ subclass. IntegrityError keeps its own central handler (CONSTRAINT_MESSAGES),
 which covers the rules the schema itself enforces (invariant 9).
 """
 
+from typing import Any
+
 
 class DomainError(Exception):
     """Base for every error a user can be told about in one sentence.
@@ -22,13 +24,22 @@ class DomainError(Exception):
     a silent behaviour change. Optional, and it stays optional: most refusals
     are read only by a human, and inventing a tag for each of them would be
     vocabulary nobody uses.
+
+    `extra` is the refusal's own facts for the screen that answers it, merged
+    by main.py beside `detail` and `code`, never over them -- an order refusal
+    names the field or the line it is about as `where` («У-9b», P-167 D10), so
+    the form can put the same sentence beside that field. Subclasses that
+    carry fixed facts of their own still assign `self.extra` after this.
     """
 
     status_code = 400
 
-    def __init__(self, detail: str, code: str | None = None):
+    def __init__(
+        self, detail: str, code: str | None = None, *, extra: dict[str, Any] | None = None
+    ):
         self.detail = detail
         self.code = code
+        self.extra: dict[str, Any] = dict(extra or {})
         super().__init__(detail)
 
 

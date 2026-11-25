@@ -18,6 +18,7 @@ this file describes what is built and grows with each item.
 | У-5b | the norm only at welding and soldering: the assembly and ВТК norms removed (migration `157880891d9a`) | on dev 13.11.2026 |
 | У-7 | the write-off by the assembly scan, behind a «Склад» switch (off until the owner switches it on after a stocktake) | deployed 03.10.2026 |
 | ЗВ-1 | shipments by the truck: a count per article capped by the shelf, the order closes itself, a void reopens it (migration `c7e2a9f4b318`) | on dev 15.11.2026 |
+| У-9b | the server side of the new order form (P-167): the draft's date, place and pushed-late orders on the check, the clean term, one press one order (migration `b4e8a2d6c915`), the customers, a refusal's field | on dev 25.11.2026 |
 | У-2c | money on the order — a price per item and a total | not built: the owner's word; needs a new migration after `b7e3d9a2c614` (`e5b8c2f7a931` is on the plant, so it cannot be amended in place) |
 
 ## The rows
@@ -67,7 +68,33 @@ as bytea like `catalog_media` (the nightly dump carries them; the weight is in
 | delete a file | `MANAGE_ORDERS` | the order is not in work — a shipped order keeps its papers |
 
 Every refusal is a Ukrainian sentence from `order_service`; the panel draws it
-in place and keeps no copy of the rule. What a viewer may press arrives with the
+in place and keeps no copy of the rule. Since «У-9b» (P-167 D10) a refusal about
+one field or one line of the form says where it stands, beside `detail`:
+`where: {field: 'customer' | 'external_number' | 'due_date' | 'note' | 'items',
+battery_id?}` (`order_service.where`, carried by `DomainError(extra=…)`). Placing,
+correcting and the check carry it — the customer's two sentences, the number,
+the note, the term, and on `items` the empty or oversized order and, with the
+line's `battery_id`, a duplicate, a quantity out of range, a card that is gone,
+and a correction below what is made or sent. A refusal about the whole order
+(«Нічого не змінено», a short shelf, a shipped or cancelled order) names no
+field and stands above the press. The words do not change: one wording, two
+places it can stand.
+
+**One press, one order** («У-9b», P-167 D7). The form mints a UUID when it
+opens and `POST /orders` carries it as `client_token` (≤ 36). The row goes in
+by `INSERT … ON CONFLICT DO NOTHING` on `uq_production_orders_client_token`,
+then the read: the same token from the same placer returns the FIRST order —
+200, the same body, no second row, journal line or Telegram notice, whatever
+the shelf says by now (the token is read before anything is checked again); a
+token another placer holds is 409 «Це замовлення вже розміщено — оновіть
+список». A body without a token places as it always did. A Redis key for a day
+was the alternative and forgets on a restart; the order is a document, so the
+guard is one nullable column.
+
+**The customers** — `GET /orders/customers` (`MANAGE_ORDERS`, the read limit):
+the distinct customers of the orders not cancelled, newest first by their
+newest order, at most 20 (`order_reads.customers`) — the suggestions under
+«Замовник», so a typo does not become a second customer. What a viewer may press arrives with the
 order as `acts` (`may_edit`, `may_cancel`, `may_ship`, `ship_refusal`, and since
 «ЗВ-1» `may_send`, `send_refusal`, `may_void`), so a greyed act says why beside it.
 The trucks and their rules: «Shipments by the truck» below.
@@ -198,7 +225,8 @@ actor. The list and the order page always draw the live answer; the stored one
 is only what the notices compare against.
 
 **Placing short.** The form's «Перевірити склад» is `POST /orders/check` (a
-read). «Розмістити замовлення» without a fresh check of the same rows checks
+read; since «У-9b» it takes `due_date` and `order_id` and answers the date and
+the queue too — «The draft's date» below). «Розмістити замовлення» without a fresh check of the same rows checks
 first and stops on a short answer; the button then reads «Розмістити попри
 нестачу» and only that press sends `acknowledge_short`. The server checks again
 whatever the form showed and refuses a short answer without the flag.
@@ -274,6 +302,40 @@ date with its basis. A working day is eight hours for the words «3 дні 4 г�
 (the plant has no shift-hours setting). One article and one order give exactly
 remaining ÷ packs a day. The window is cached in Redis for 5 minutes under a key
 that carries the newest scan's id, so a scan is never answered with a stale date.
+
+**The draft's date and its queue** («У-9b», P-167 D3, D11). `POST
+/orders/check {items, due_date?, order_id?}` answers the shelf as before and two
+keys beside it: `eta` — the draft's answer in the `OrderEta` shape — and
+`queue: {ahead: [ids], late: [{id, at, due_date}]}`. `order_reads.draft_eta`
+loads the placed queue as `order_eta` does and puts the draft in where its term
+places it (`eta.with_draft`): orders stand by term, earliest first, no term
+last; the draft goes after every order whose term is not later than its own —
+it is the newest placement — and with no term after every order. With the
+`order_id` of an order in work that order is MOVED there with the rows as typed
+and its own scans, keeping its own placement rank among equal terms (the
+order the list sorts it by), never added a second time; and the shelf answer
+(`order_stock.check(…, order_id)`) does not count it against itself. The walk
+runs with and without the draft: `late` (`eta.pushed_late`) is every order
+whose date crosses its own term only because of the draft — an order already
+late is not blamed on it, an undated one is never late. The same arithmetic
+as the placed orders', so the date before the press is the date the order
+gets once placed (`tests/test_order_draft.py` pins it). A pure read: nothing is
+stored or journaled, and the scan log's week comes from the cached window.
+
+**The clean term** (amendment A of «У-9b»). When the draft's term is set and
+not clean — the draft late itself, or somebody pushed — `eta.clean_due` is
+`eta.earliest_clean_due(window, queue, draft, today, route)`: the earliest
+term at which the draft is ready in time AND nobody is pushed past their own.
+One candidate a place among the orders with a term, earliest first: at place
+k the term is the draft's own date there, raised to the first day that keeps
+it after order k − 1; it holds when that day keeps it before order k and
+nobody's date crosses their term. The date at a place only grows with k, so
+the first candidate that holds is the earliest; the place after every order
+with a term always holds, so a draft with a date always gets an answer. For a
+queue of n that is at most n + 1 walks with the draft plus one without. Set
+the term to `clean_due`, ask again, and the answer has no `clean_due`, the
+draft in time and `late` empty. `clean_due` is absent when the term is already
+clean, when there is no term, and when the draft has no date (`unknown`).
 
 **«Хто робив»** on the order page is `services/productivity.people` filtered by
 the order's packs, without the norm (a norm is a day's whole work, not one
