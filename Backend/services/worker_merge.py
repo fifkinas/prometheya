@@ -98,7 +98,6 @@ from sqlalchemy import (
     func,
     or_,
     select,
-    text,
     true,
     update,
 )
@@ -944,14 +943,15 @@ def _gains(removed: Worker, kept: Worker) -> list[str]:
 async def never_waits(db: AsyncSession) -> AsyncIterator[None]:
     """Run an act that refuses rather than waits, anywhere inside it (P-159 R1).
 
-    `SET LOCAL lock_timeout` lasts until the caller's transaction ends — the
-    route's commit or rollback — and never reaches the next request on a
-    pooled connection. The act runs in a savepoint: a lock it could not take
-    in time (55P03, from NOWAIT or from the timeout, in any statement) rolls
-    the act back to the savepoint and becomes `BUSY`, nothing written; any
-    other refusal unwinds the same way.
+    `set_config('lock_timeout', …, true)` is `SET LOCAL` with a bound value
+    (no raw SQL, `test_sql_surface`): it lasts until the caller's transaction
+    ends — the route's commit or rollback — and never reaches the next request
+    on a pooled connection. The act runs in a savepoint: a lock it could not
+    take in time (55P03, from NOWAIT or from the timeout, in any statement)
+    rolls the act back to the savepoint and becomes `BUSY`, nothing written;
+    any other refusal unwinds the same way.
     """
-    await db.execute(text(f"SET LOCAL lock_timeout = '{ACT_LOCK_TIMEOUT}'"))
+    await db.execute(select(func.set_config("lock_timeout", ACT_LOCK_TIMEOUT, True)))
     try:
         async with db.begin_nested():
             yield
