@@ -208,7 +208,7 @@ export function Combobox<T>({
                 {isActive && (
                     <span
                         aria-hidden="true"
-                        className="absolute inset-y-0 left-0 w-[3px] bg-accent"
+                        className="absolute inset-y-0 left-0 w-0.75 bg-accent"
                     />
                 )}
                 {row.kind === 'action'
@@ -276,7 +276,7 @@ export function Combobox<T>({
 
     return (
         <div className="flex w-full min-w-0 flex-col gap-2">
-            <label htmlFor={inputId} className="pl-2 overline">
+            <label htmlFor={inputId} className="pl-2 overline text-[13px]! sm:text-xs!">
                 {label}
             </label>
             <div className={inline ? '' : 'relative'}>

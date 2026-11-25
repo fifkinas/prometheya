@@ -15,7 +15,7 @@ export interface PendingFile {
 
 /**
  * «Файли» of a new order — the block of the form before «У-9a», moved as it
- * was (wave 2 reworks it: a kind per file and a drop target, P-167 D6). The
+ * was (only its label raised to the form's 12 px floor) (wave 2 reworks it: a kind per file and a drop target, P-167 D6). The
  * files are attached right after the placement; one that fails then is named
  * on the order page, where «Прикріпити файл» repairs it.
  */
@@ -27,6 +27,7 @@ export default function OrderFiles({
     onFiles: (files: PendingFile[]) => void;
 }) {
     const inputId = useId();
+    const kindId = useId();
     const fileInput = useRef<HTMLInputElement>(null);
     const [fileKind, setFileKind] = useState<OrderFileKind>('invoice');
     const [fileError, setFileError] = useState<string | null>(null);
@@ -86,9 +87,13 @@ export default function OrderFiles({
                 </ul>
             )}
             <div className="flex flex-wrap items-end gap-3">
-                <div className="w-56">
+                <div className="flex w-56 flex-col gap-2">
+                    {/* The label at the form's 12 px floor, not the primitive's 11 px overline. */}
+                    <label htmlFor={kindId} className="pl-2 overline text-[13px]! sm:text-xs!">
+                        Що це за файл
+                    </label>
                     <Select
-                        label="Що це за файл"
+                        id={kindId}
                         selectSize="sm"
                         value={fileKind}
                         onChange={(e) => setFileKind(e.target.value as OrderFileKind)}

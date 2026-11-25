@@ -1374,7 +1374,10 @@ is one tree chosen by `useMedia`, not two trees hidden by CSS: two columns
 from 1 280 px (the lines with the note and the files on the left; «Кому і
 коли», «Завод відповідає» and the press on the right), one column below it
 with the press as a bar stuck above the panel dock and the safe-area inset,
-and under 640 px a line is a card and the shelf is blocks. jsdom has no
+and under 640 px a line is a card and the shelf is blocks. The shelf is blocks
+in any box narrower than 480 px as well — the right column at 1 280 px and up
+is one: `OrderStockLines` watches its own width (`ResizeObserver`), since five
+numeric columns there pushed «Не вистачає» out of sight. jsdom has no
 layout, so the tests choose a layout by stubbing `matchMedia`.
 
 - **The entry is the keyboard.** The search takes the focus on open only where

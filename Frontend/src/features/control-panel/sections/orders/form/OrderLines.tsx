@@ -170,25 +170,14 @@ export default function OrderLines({
                             id={refusalAnchor('items', line.battery_id)}
                             className="flex flex-col gap-2 rounded-md border border-line bg-surface-raised/40 p-3"
                         >
-                            <span className="flex items-start justify-between gap-2">
-                                <BatteryName
-                                    name={line.article}
-                                    color={line.color}
-                                    className="min-w-0 font-mono text-sm font-semibold break-all text-ink"
-                                />
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    className="-my-2 -mr-2 shrink-0"
-                                    onClick={() => onRemove(line.battery_id)}
-                                    aria-label={`Прибрати ${line.article}`}
-                                >
-                                    Прибрати
-                                </Button>
-                            </span>
-                            <span className="flex items-center justify-between gap-3">
-                                <span className="flex min-w-0 flex-col">
+                            {/* The article whole on its own line, as picture AP3 draws it. */}
+                            <BatteryName
+                                name={line.article}
+                                color={line.color}
+                                className="min-w-0 font-mono text-sm font-semibold text-ink"
+                            />
+                            <span className="flex items-start justify-between gap-3">
+                                <span className="flex min-w-0 flex-col items-start gap-1">
                                     {line.display_name && (
                                         <span className="text-sm text-ink-muted">
                                             {line.display_name}
@@ -200,6 +189,18 @@ export default function OrderLines({
                                             можна
                                         </span>
                                     )}
+                                    {/* Not in the picture: a line has to be removable on a
+                                        phone too, so it stands quietly under the name. */}
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="ghost"
+                                        className="-ml-3"
+                                        onClick={() => onRemove(line.battery_id)}
+                                        aria-label={`Прибрати ${line.article}`}
+                                    >
+                                        Прибрати
+                                    </Button>
                                 </span>
                                 <QuantityField
                                     line={line}
@@ -217,7 +218,7 @@ export default function OrderLines({
                 <div className="flex flex-col">
                     <div
                         aria-hidden="true"
-                        className="grid grid-cols-[minmax(0,1fr)_9rem_6.5rem] gap-x-4 border-b border-line px-3 pb-2 overline"
+                        className="grid grid-cols-[minmax(0,1fr)_9rem_6.5rem] gap-x-4 border-b border-line px-3 pb-2 overline text-xs!"
                     >
                         <span>Виріб</span>
                         <span className="text-right">Кількість, шт</span>

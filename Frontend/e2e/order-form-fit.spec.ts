@@ -241,9 +241,17 @@ async function overflowOf(page: Page) {
     return page.evaluate(() => {
         const doc = document.documentElement;
         const spills: string[] = [];
+        // The form's own root: the page title's block and everything after it.
+        const title = Array.from(document.querySelectorAll('h2')).find((h) =>
+            /замовлення/i.test(h.textContent ?? ''),
+        );
+        const form = title?.parentElement?.parentElement ?? document.body;
         // A box whose own content is wider than it is — a table or a word
         // that pushes past its column.
-        for (const el of Array.from(document.querySelectorAll<HTMLElement>('main *'))) {
+        for (const el of Array.from(form.querySelectorAll<HTMLElement>('*'))) {
+            // A sticky bar that bleeds to the screen's edge (`-mx-4`) widens its
+            // parents on purpose; it is not a spill.
+            if (el.querySelector(':scope > .sticky')) continue;
             if (
                 el.scrollWidth - el.clientWidth > 1 &&
                 getComputedStyle(el).overflowX === 'visible'
@@ -255,7 +263,7 @@ async function overflowOf(page: Page) {
                     );
             }
         }
-        const smallest = Array.from(document.querySelectorAll<HTMLElement>('main *'))
+        const smallest = Array.from(form.querySelectorAll<HTMLElement>('*'))
             .filter(
                 (el) =>
                     el.childNodes.length > 0 &&
@@ -263,8 +271,11 @@ async function overflowOf(page: Page) {
                         (n) => n.nodeType === 3 && (n.textContent ?? '').trim(),
                     ),
             )
-            .map((el) => parseFloat(getComputedStyle(el).fontSize))
-            .reduce((a, b) => Math.min(a, b), 99);
+            .map((el) => ({
+                size: parseFloat(getComputedStyle(el).fontSize),
+                text: (el.textContent ?? '').trim().slice(0, 30),
+            }))
+            .reduce((a, b) => (b.size < a.size ? b : a), { size: 99, text: '' });
         return { page: doc.scrollWidth - doc.clientWidth, spills: spills.slice(0, 8), smallest };
     });
 }
@@ -346,7 +357,7 @@ test.describe('the new form', () => {
             record(`empty-${width.name}`, [
                 `page sideways overflow: ${m.page}px`,
                 `spills: ${m.spills.join(' | ') || 'none'}`,
-                `smallest text: ${m.smallest}px`,
+                `smallest text: ${m.smallest.size}px «${m.smallest.text}»`,
             ]);
             await page.screenshot({
                 path: path.join(OUT, `empty-${width.name}.png`),
@@ -380,7 +391,7 @@ test.describe('the new form', () => {
                 record(`${kind}-${width.name}`, [
                     `page sideways overflow: ${m.page}px`,
                     `spills: ${m.spills.join(' | ') || 'none'}`,
-                    `smallest text: ${m.smallest}px`,
+                    `smallest text: ${m.smallest.size}px «${m.smallest.text}»`,
                     `press «${press.text}» at ${press.top}px, ${press.h}px tall, viewport ${press.vh}px`,
                 ]);
                 await page.screenshot({

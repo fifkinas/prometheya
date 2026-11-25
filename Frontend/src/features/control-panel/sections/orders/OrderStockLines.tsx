@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+
 import type { StockAnswer, StockLine } from '@/api/orders.api';
 
 import { amount } from './amount';
@@ -8,6 +10,28 @@ const SENTENCE_TONE: Record<StockAnswer['status'], string> = {
     short: 'border-danger/30 bg-danger/10',
     unknown: 'border-warning/30 bg-warning/10',
 };
+
+/** Narrower than this, five numeric columns push the shortage out of sight. */
+const TABLE_MIN_PX = 480;
+
+/**
+ * Whether the box itself is narrower than `limit` — not the window: the form
+ * draws this beside the lines at 1 280 px and up, in a column a third of the
+ * page wide. Without `ResizeObserver` (jsdom) the box counts as wide.
+ */
+function useNarrowBox(ref: RefObject<HTMLElement | null>, limit: number): boolean {
+    const [narrow, setNarrow] = useState(false);
+    useLayoutEffect(() => {
+        const box = ref.current;
+        if (!box || typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(([entry]) => {
+            setNarrow((entry?.contentRect.width ?? limit) < limit);
+        });
+        observer.observe(box);
+        return () => observer.disconnect();
+    }, [ref, limit]);
+    return narrow;
+}
 
 /**
  * The stock answer for one order («У-6», 02.10.2026): the server's sentence,
@@ -23,7 +47,8 @@ const SENTENCE_TONE: Record<StockAnswer['status'], string> = {
  * Under 640 px it is never a table («У-9a» amendment C): five numeric columns
  * do not fit a phone, so each component is a block — its name whole on its own
  * line, then one wrapping line of labelled numbers, the shortage in danger
- * with its word.
+ * with its word. The same holds for any box narrower than 480 px — the
+ * form's right column on a wide screen among them.
  */
 export default function OrderStockLines({
     answer,
@@ -34,10 +59,12 @@ export default function OrderStockLines({
     withWrittenOff?: boolean;
     withSentence?: boolean;
 }) {
-    const phone = useMedia(PHONE);
+    const box = useRef<HTMLDivElement>(null);
+    const narrowBox = useNarrowBox(box, TABLE_MIN_PX);
+    const phone = useMedia(PHONE) || narrowBox;
     const showWrittenOff = withWrittenOff && answer.lines.some((line) => line.written_off > 0);
     return (
-        <div className="flex flex-col gap-3">
+        <div ref={box} className="flex flex-col gap-3">
             {withSentence && (
                 <p
                     className={`m-0 rounded-md border px-4 py-3 text-sm font-semibold text-ink ${SENTENCE_TONE[answer.status]}`}
@@ -139,7 +166,7 @@ export default function OrderStockLines({
                     </table>
                 </div>
             )}
-            <p className="m-0 text-xs text-ink-muted">
+            <p className="m-0 text-[13px] text-ink-muted sm:text-xs">
                 Залишки — з обліку «Склад»: прихід там записують вручну, а списання за сканами ще
                 вимкнене. Відповідь точна настільки, наскільки точний цей облік.
             </p>

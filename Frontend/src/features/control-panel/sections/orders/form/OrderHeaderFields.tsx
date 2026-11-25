@@ -8,6 +8,7 @@ import { refusalAnchor, type OrderField } from './refusal';
  * One field of «Кому і коли»: the `Input` primitive with its hint and its
  * refusal drawn here, so both read at 13 px on a phone (the primitive's own
  * hint is 12 px everywhere) and the refusal carries the anchor D10 scrolls to.
+ * The label too: the primitive's overline is 11 px, under the form's floor.
  */
 function Field({
     field,
@@ -25,9 +26,11 @@ function Field({
     const noteId = `${id}-note`;
     return (
         <div className="flex min-w-0 flex-col gap-2">
+            <label htmlFor={id} className="pl-2 overline text-[13px]! sm:text-xs!">
+                {label}
+            </label>
             <Input
                 id={id}
-                label={label}
                 aria-invalid={error ? true : undefined}
                 aria-describedby={noteId}
                 className={error ? 'border-danger!' : ''}
