@@ -2,8 +2,11 @@ import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
 import { Button } from '@/components/ui';
 
+import { formatStartDate } from '@/lib/date';
+
+import { OrderNo, OrderNos } from '../OrderNo';
 import { PLANT_FIRST_LINE } from './entry';
-import { pressLabel } from './press';
+import { pressLabel, type TermWarning } from './press';
 
 /**
  * The press («У-9a», P-167 D5, D5a, D11, D12): its label says what it places,
@@ -36,8 +39,8 @@ const GAP_PX = 16;
  *   under it — the Telegram sentence, «До списку» — may run past the fold
  *   while the column scrolls (on 1440 x 900 the whole card would otherwise
  *   cover «Завод відповідає»);
- * - the card never rises over the words of the first line of «Завод
- *   відповідає» as the first screen draws them. A long first line (three cards without components)
+ * - the card never rises over the words of the answer's first line
+ *   («Завод відповідає») as the first screen draws them. A long first line (three cards without components)
  *   may push the press below the fold; covering the answer is the worse fault.
  *
  * At the column's end the card rests whole. Without `ResizeObserver` (jsdom)
@@ -95,7 +98,9 @@ export default function PlaceBar({
     phone,
     wide,
     pending,
+    warning,
     refusal,
+    backLabel,
     changeNote,
     onChangeNote,
     onPress,
@@ -109,8 +114,12 @@ export default function PlaceBar({
     phone: boolean;
     wide: boolean;
     pending: boolean;
+    /** The term warning of «Завод відповідає», repeated above the press (`termWarning`). */
+    warning: TermWarning | null;
     /** A refusal that names no field: it stands above the press. */
     refusal: string | null;
+    /** The second button: «До списку — чернетка збережеться» only while the draft is really kept. */
+    backLabel: string;
     changeNote: string;
     onChangeNote: (text: string) => void;
     onPress: () => void;
@@ -139,6 +148,24 @@ export default function PlaceBar({
     const why = empty ? (
         <p id={`${changeId}-why`} className="m-0 text-sm text-ink-muted">
             {NOTHING_TO_PLACE}
+        </p>
+    ) : null;
+    const warned = warning ? (
+        <p
+            role="status"
+            className="m-0 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm font-semibold text-ink"
+        >
+            {warning.kind === 'cannot' ? (
+                `До ${formatStartDate(warning.due)} завод не встигне.`
+            ) : warning.ids.length === 1 ? (
+                <>
+                    Через цей термін запізниться замовлення <OrderNo id={warning.ids[0] ?? 0} />.
+                </>
+            ) : (
+                <>
+                    Через цей термін запізняться замовлення: <OrderNos ids={warning.ids} />.
+                </>
+            )}
         </p>
     ) : null;
     const refused = refusal ? (
@@ -177,11 +204,12 @@ export default function PlaceBar({
             >
                 {explanation}
                 {refused}
+                {warned}
                 {button}
                 {why}
                 {telegram}
                 <Button type="button" variant="ghost" onClick={onBack} disabled={pending}>
-                    {editing ? 'Скасувати' : 'До списку'}
+                    {backLabel}
                 </Button>
             </section>
         );
@@ -195,6 +223,7 @@ export default function PlaceBar({
             {telegram}
             <div className="sticky bottom-[calc(var(--panel-dock-h,0px)+env(safe-area-inset-bottom))] z-20 -mx-4 flex flex-col gap-2 border-t border-line bg-surface px-4 py-3 sm:mx-0 sm:rounded-lg sm:border md:bottom-[env(safe-area-inset-bottom)]">
                 {refused}
+                {warned}
                 {why}
                 {button}
             </div>

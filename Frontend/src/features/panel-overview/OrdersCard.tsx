@@ -3,7 +3,8 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import type { Order } from '@/api/orders.api';
 import { Badge, Skeleton } from '@/components/ui';
 import { useEnteringRows } from '@/hooks/useEnteringRows';
-import { isOverdue, orderTitle, pieces } from '@/features/control-panel/sections/orders/words';
+import { OrderNo } from '@/features/control-panel/sections/orders/OrderNo';
+import { isOverdue, pieces } from '@/features/control-panel/sections/orders/words';
 
 import { listOf } from './listOf';
 import { articlesOf, byDue, dayMonth, readFailure } from './overviewWords';
@@ -74,8 +75,7 @@ export default function OrdersCard({
                             >
                                 <div className="flex min-w-0 flex-[1.4] flex-col">
                                     <b className="truncate text-[14px] font-semibold text-ink tabular-nums">
-                                        <span className="font-mono">{orderTitle(order)}</span> ·{' '}
-                                        {order.customer}
+                                        <OrderNo id={order.id} /> · {order.customer}
                                     </b>
                                     <span
                                         className="truncate font-mono text-[13px] text-ink-muted"

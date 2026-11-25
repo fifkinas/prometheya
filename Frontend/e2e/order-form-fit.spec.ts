@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { chromium, expect, test, type Browser, type Page } from '@playwright/test';
 
 import { changes } from '../src/features/panel-overview/overviewFixtures.ts';
 import { orderArticle, orderDetail, orderItem, stockLine } from '../src/test/orders.ts';
@@ -14,6 +14,10 @@ import { orderArticle, orderDetail, orderItem, stockLine } from '../src/test/ord
  * answer still computing, a clean answer, a short shelf, a term the plant
  * cannot make and the same after its offered term, no term, cards without
  * components («unknown», the plant today), the two refusals and the edit page.
+ * Wave 2 adds a restored draft (A7), the files with a note (A8), the order
+ * page's «Повторити замовлення» and its in-place question (A10), «Термін»
+ * empty, filled and unreadable, and the field in a browser that is not
+ * Ukrainian (`termin-en`).
  *
  * Run by `npm run e2e:fit` (e2e/fit.config.ts): no backend. Every `/api/`
  * request is answered here; `POST /orders/check` answers by the case.
@@ -26,8 +30,9 @@ import { orderArticle, orderDetail, orderItem, stockLine } from '../src/test/ord
  * a tree that still has it.
  */
 
-// Playwright's `locale` does not reach the browser's own date field; the
-// browser's UI language does, so the field reads «дд.мм.рррр».
+// Playwright's `locale` does not reach a browser's own date field; the
+// browser's UI language does. «Термін» is a text `DateField` since wave 2, so
+// the flag is kept for the rest of the page and `termin-en` runs without it.
 test.use({ launchOptions: { args: ['--lang=uk-UA'] } });
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -106,6 +111,10 @@ const AT = '2026-12-10';
 const TERM = '2026-12-12';
 /** The term the late case sets: the plant cannot make it, and № 40 slips. */
 const LATE_TERM = '2026-12-05';
+/** A term already gone by on 25.11: the server refuses it at «Термін». */
+const PAST_TERM = '2026-11-20';
+/** The panel's clock in every case. */
+const NOW = '2026-11-25T12:40:00+02:00';
 
 function eta(clean: string | null) {
     return {
@@ -228,13 +237,25 @@ async function openForm(
     browser: Browser,
     size: { width: number; height: number },
     kind: Answer,
-    opts: { coarse?: boolean; theme?: 'light' | 'dark'; refuse?: boolean; edit?: boolean } = {},
+    opts: {
+        coarse?: boolean;
+        theme?: 'light' | 'dark';
+        refuse?: boolean;
+        edit?: boolean;
+        /** Open the order page of № 12 instead of a form. */
+        order?: boolean;
+        /** A draft kept by the signed-in card (`worker_pk` 1) before the page loads. */
+        draft?: object;
+        /** A store that refuses the draft (blocked site data). */
+        blockStore?: boolean;
+        locale?: string;
+    } = {},
 ): Promise<Page> {
     const context = await browser.newContext({
         viewport: size,
         hasTouch: Boolean(opts.coarse),
         colorScheme: opts.theme ?? 'dark',
-        locale: 'uk-UA',
+        locale: opts.locale ?? 'uk-UA',
         timezoneId: 'Europe/Kyiv',
         serviceWorkers: 'block',
     });
@@ -256,7 +277,29 @@ async function openForm(
             ],
         });
     }
-    await page.clock.setFixedTime(new Date('2026-11-25T12:40:00+02:00'));
+    await page.clock.setFixedTime(new Date(NOW));
+    if (opts.draft)
+        await page.addInitScript((draft) => {
+            try {
+                window.localStorage.setItem('orders:draft:1', JSON.stringify(draft));
+            } catch {
+                /* a blocked store keeps no draft */
+            }
+        }, opts.draft);
+    if (opts.blockStore)
+        await page.addInitScript(() => {
+            const proto = Storage.prototype;
+            const write = Object.getOwnPropertyDescriptor(proto, 'setItem')?.value as (
+                this: Storage,
+                key: string,
+                value: string,
+            ) => void;
+            proto.setItem = function (this: Storage, key: string, value: string) {
+                if (key.startsWith('orders:draft'))
+                    throw new DOMException('blocked', 'SecurityError');
+                write.call(this, key, value);
+            };
+        });
     await page.addInitScript((theme) => {
         try {
             window.localStorage.setItem('prometheya-theme', theme);
@@ -280,8 +323,12 @@ async function openForm(
                 case '/api/v1/changes':
                     return json(changes());
                 case '/api/v1/orders':
-                    if (request.method() === 'POST' && opts.refuse)
-                        return route.fulfill({ status: 422, json: TERM_REFUSAL });
+                    // The server refuses a term gone by; the case types one (PAST_TERM).
+                    if (request.method() === 'POST' && opts.refuse) {
+                        const body = (request.postDataJSON() ?? {}) as { due_date?: string | null };
+                        if (body.due_date && body.due_date < NOW.slice(0, 10))
+                            return route.fulfill({ status: 422, json: TERM_REFUSAL });
+                    }
                     return json(envelope([EDITED]));
                 case '/api/v1/orders/12':
                     return json(envelope(EDITED));
@@ -305,9 +352,9 @@ async function openForm(
         () => undefined,
     );
     await page.goto('/panel/production/orders', { waitUntil: 'networkidle' });
-    if (opts.edit) {
-        await page.getByRole('button', { name: /№ 12/ }).first().click();
-        await page.getByRole('button', { name: 'Виправити' }).click();
+    if (opts.edit || opts.order) {
+        await page.getByRole('button', { name: /№\s12/ }).first().click();
+        if (opts.edit) await page.getByRole('button', { name: 'Виправити' }).click();
     } else {
         await page.getByRole('button', { name: 'Нове замовлення' }).first().click();
     }
@@ -424,10 +471,54 @@ async function addLine(page: Page, text: string, qty: string) {
     await quantity.press('Enter');
 }
 
+/** «Термін» is typed as «дд.мм.рррр» (a `DateField`) and read on leaving it. */
+const typed = (iso: string) => iso.split('-').reverse().join('.');
+
 async function setTerm(page: Page, iso: string) {
-    await page.getByLabel('Термін').fill(iso);
+    await page.getByLabel('Термін').fill(typed(iso));
     await page.getByLabel('Термін').blur();
 }
+
+/** A draft as the form writes it, kept at 12:05 on the panel's day. */
+function keptDraft(extra: object = {}) {
+    const line = (article: (typeof ARTICLES)[number], quantity: string) => ({
+        battery_id: article.id,
+        article: article.name,
+        display_name: article.display_name,
+        color: article.color,
+        media: null,
+        quantity,
+        made: 0,
+    });
+    const [first, second] = ARTICLES;
+    return {
+        customer: 'ТОВ «Дніпро-Енерго»',
+        external_number: 'ДЕ-2211',
+        due: TERM,
+        note: '',
+        lines: [
+            ...(first ? [line(first, '2\u00a0700')] : []),
+            ...(second ? [line(second, '600')] : []),
+            // A card the plant has since retired: skipped and named on restore.
+            {
+                battery_id: 99,
+                article: 'PRO-2S1P-18650-OLD',
+                display_name: null,
+                color: null,
+                media: null,
+                quantity: '50',
+                made: 0,
+            },
+        ],
+        token: 'b3f1c7e2-4a5d-4e8f-9c0b-1d2e3f405162',
+        files: 1,
+        saved_at: '2026-11-25T12:05:00+02:00',
+        ...extra,
+    };
+}
+
+/** The «Кому і коли» card that holds «Термін», for the field's own shots. */
+const termCard = (page: Page) => page.getByLabel('Термін').locator('xpath=ancestor::section[1]');
 
 /**
  * Where the press stands with the page at its top, and whether its card
@@ -457,6 +548,17 @@ async function pressOf(page: Page) {
             sentence: (sentence?.textContent ?? '').trim().slice(0, 40),
             sentenceBottom: Math.round(s?.bottom ?? -1),
             sticky: card ? getComputedStyle(card).position : 'none',
+            // The term warning the press repeats above itself (card or bar).
+            warning: (() => {
+                const line = button?.parentElement?.querySelector(':scope > p[role="status"]');
+                if (!line) return null;
+                const w = line.getBoundingClientRect();
+                return {
+                    text: (line.textContent ?? '').trim(),
+                    top: Math.round(w.top),
+                    bottom: Math.round(w.bottom),
+                };
+            })(),
         };
     });
 }
@@ -489,6 +591,11 @@ async function shoot(
         `shelf sentence «${press.sentence}» ends at ${press.sentenceBottom}px — ${
             covered ? 'COVERED by the press card' : 'clear of the press card'
         }`,
+        press.warning
+            ? `term warning at the press «${press.warning.text}» at ${press.warning.top}–${press.warning.bottom}px, ${
+                  press.warning.top >= 0 && press.warning.bottom <= press.vh ? 'inside' : 'OUTSIDE'
+              } the first screen`
+            : 'term warning at the press: none',
         ...lines,
     ]);
     if (opts.full !== false)
@@ -512,7 +619,7 @@ test.describe('the new form', () => {
                 await addLine(page, '3s4p', '2700');
                 await addLine(page, 'lg35', '600');
                 await setTerm(page, kind === 'late' ? LATE_TERM : TERM);
-                await expect(page.getByText('Перед ним у черзі: № 38, № 40')).toBeVisible();
+                await expect(page.getByText(/^Перед ним у черзі: №\s38, №\s40/)).toBeVisible();
                 if (kind === 'late')
                     await expect(
                         page.getByText(/Найближчий термін без запізнень — 10\.12/).first(),
@@ -546,6 +653,23 @@ test.describe('the new form', () => {
             const names = await options.evaluateAll((els) =>
                 els.map((el) => (el.textContent ?? '').trim().slice(0, 60)),
             );
+            // Each row's height and whether its code is cut («…») or whole —
+            // under 480 px it wraps instead (wave 2).
+            const rows = await options.evaluateAll((els) =>
+                els.map((el) => {
+                    const code = el.querySelector<HTMLElement>('.truncate');
+                    const cut = code ? code.scrollWidth > code.clientWidth + 1 : false;
+                    const lines = code
+                        ? Math.round(
+                              code.getBoundingClientRect().height /
+                                  parseFloat(getComputedStyle(code).lineHeight || '20'),
+                          )
+                        : 0;
+                    return `${(code?.textContent ?? '').trim()} ${Math.round(
+                        el.getBoundingClientRect().height,
+                    )}px, code ${cut ? 'CUT' : 'whole'} on ${String(lines)} line(s)`;
+                }),
+            );
             const m = await overflowOf(page);
             expect(m.page).toBeLessThanOrEqual(0);
             record(`search-${width.name}`, [
@@ -553,6 +677,7 @@ test.describe('the new form', () => {
                 `spills: ${m.spills.join(' | ') || 'none'}`,
                 `smallest text: ${m.smallest.size}px «${m.smallest.text}»`,
                 `matches of «3s»: ${names.join(' | ')}`,
+                `rows: ${rows.join(' | ')}`,
                 'answer: «Очікуйте — рахуємо комплектуючі й перевіряємо склад…» (check held)',
             ]);
             await page.screenshot({ path: path.join(OUT, `search-${width.name}.png`) });
@@ -618,6 +743,7 @@ test.describe('the new form', () => {
         await expect(page.getByRole('button', { name: /^Розмістити.*до 10\.12$/ })).toBeVisible();
         await expect(page.getByText(/Завод закінчить це замовлення ≈ 10\.12/)).toBeVisible();
         const term = await page.getByLabel('Термін').inputValue();
+        expect(term).toBe('10.12.2026');
         const warnings = await warningsOf(page);
         await shoot(page, 'late-applied-1440x900', [
             `«Термін» holds ${term}`,
@@ -632,7 +758,8 @@ test.describe('the new form', () => {
         await search.click();
         await search.fill('lg35');
         await search.press('Enter');
-        await setTerm(page, TERM);
+        // A term gone by, typed: the server's refusal below is about it.
+        await setTerm(page, PAST_TERM);
         await page.getByRole('button', { name: /^Розмістити/ }).click();
         await expect(page.getByText('Не вказано кількість')).toBeVisible();
         await shoot(page, 'refusal-line-1440x900', [
@@ -651,14 +778,16 @@ test.describe('the new form', () => {
                 (el) =>
                     el.closest('div')?.querySelector('label')?.textContent?.trim() ?? 'no label',
             );
-        await shoot(page, 'refusal-term-1440x900', [`the refusal stands at «${at}»`]);
+        await shoot(page, 'refusal-term-1440x900', [
+            `the refusal stands at «${at}»; «Термін» holds ${await page.getByLabel('Термін').inputValue()}`,
+        ]);
     });
 
     test('edit at 1440x900', async ({ browser }) => {
         const page = await openForm(browser, DESK.size, 'clean', { edit: true });
         await expect(page.getByRole('heading', { name: /Виправити замовлення/ })).toBeVisible();
         await expect(page.getByText(/уже виготовлено 120 — менше вказати не можна/)).toBeVisible();
-        await expect(page.getByText('Перед ним у черзі: № 38, № 40')).toBeVisible();
+        await expect(page.getByText(/^Перед ним у черзі: №\s38, №\s40/)).toBeVisible();
         const files = await page.getByText(/Що це за файл|Файли/).count();
         await shoot(page, 'edit-1440x900', [
             `«Пояснення до зміни»: ${(await page.getByLabel('Пояснення до зміни').count()) ? 'shown' : 'MISSING'}`,
@@ -679,5 +808,204 @@ test.describe('the new form', () => {
             await shoot(page, `short-${width.name}-light`);
             await page.context().close();
         }
+    });
+
+    for (const width of [DESK, PHONE]) {
+        test(`draft restored (A7) at ${width.name}`, async ({ browser }) => {
+            const page = await openForm(browser, width.size, 'clean', {
+                coarse: width.coarse,
+                draft: keptDraft(),
+            });
+            const kept = page.getByRole('status').filter({ hasText: /^Чернетка від/ });
+            await expect(kept).toContainText('Чернетка від 25.11 12:05');
+            await expect(kept).toContainText('Файли доведеться вибрати знову');
+            await expect(kept).toContainText(
+                'PRO-2S1P-18650-OLD більше не замовляється — рядок пропущено',
+            );
+            // The plant is asked 600 ms after the form opens with lines.
+            await expect(page.getByText('Складу вистачає').first()).toBeVisible();
+            // The second button stands only in the wide layout.
+            const backs = page.getByRole('button', { name: /^До списку/ });
+            const back =
+                (await backs.count()) > 1 ? await backs.last().textContent() : 'none (narrow)';
+            const lines = await page.getByRole('textbox', { name: /^Кількість, шт/ }).count();
+            await shoot(
+                page,
+                `draft-${width.name}`,
+                [
+                    `restored: ${String(lines)} lines, «Термін» ${await page.getByLabel('Термін').inputValue()}`,
+                    `band: «${((await kept.textContent()) ?? '').replace(/\s+/g, ' ').trim()}»`,
+                    `second button: «${(back ?? '').trim()}»`,
+                ],
+                { screen: true },
+            );
+        });
+
+        test(`files and note (A8) at ${width.name}`, async ({ browser }) => {
+            const page = await openForm(browser, width.size, 'clean', { coarse: width.coarse });
+            await addLine(page, '3s4p', '2700');
+            await page.getByLabel('Файли до замовлення').setInputFiles([
+                {
+                    name: 'nakladna-2211.pdf',
+                    mimeType: 'application/pdf',
+                    buffer: Buffer.from('%PDF-1.4 '.padEnd(182_000, '0')),
+                },
+                {
+                    name: 'specyfikatsiia-dnipro-energo-lystopad.xlsx',
+                    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    buffer: Buffer.from(''.padEnd(48_000, '0')),
+                },
+            ]);
+            const note = page.getByLabel('Примітка');
+            const rowsBefore = await note.evaluate((el) =>
+                Math.round(el.getBoundingClientRect().height),
+            );
+            await note.fill(
+                'Пакування по 10 шт у коробці.\nНаклейки з номером замовлення на кожній коробці.\nВідвантаження двома машинами.',
+            );
+            const rowsAfter = await note.evaluate((el) =>
+                Math.round(el.getBoundingClientRect().height),
+            );
+            const kinds = await page
+                .getByRole('combobox', { name: /^Що це за файл: / })
+                .evaluateAll((els) =>
+                    els.map((el) => {
+                        const box = el as HTMLSelectElement;
+                        return `${box.getAttribute('aria-label') ?? ''} = ${box.selectedOptions[0]?.textContent ?? box.value}`;
+                    }),
+                );
+            await page.getByLabel('Примітка').scrollIntoViewIfNeeded();
+            await shoot(page, `files-${width.name}`, [
+                `kinds: ${kinds.join(' | ')}`,
+                `note ${String(rowsBefore)}px empty → ${String(rowsAfter)}px with three lines`,
+            ]);
+        });
+
+        test(`repeat (A10) at ${width.name}`, async ({ browser }) => {
+            const page = await openForm(browser, width.size, 'clean', {
+                coarse: width.coarse,
+                order: true,
+                draft: keptDraft(),
+            });
+            const repeat = page.getByRole('button', { name: 'Повторити замовлення' });
+            await expect(repeat).toBeVisible();
+            await page.screenshot({
+                path: path.join(OUT, `repeat-${width.name}.png`),
+                fullPage: true,
+            });
+            await repeat.click();
+            const asked = page.getByRole('group', { name: 'Чернетка нового замовлення' });
+            await expect(asked).toContainText('Є чернетка від 25.11 12:05');
+            const dialogs = await page.getByRole('dialog').count();
+            await asked.scrollIntoViewIfNeeded();
+            await page.screenshot({ path: path.join(OUT, `repeat-asked-${width.name}.png`) });
+            await asked.getByRole('button', { name: 'Замінити її цим замовленням' }).click();
+            await expect(page.getByRole('heading', { name: 'Нове замовлення' })).toBeVisible();
+            await expect(
+                page.getByText(/^Без терміну замовлення стає в кінець черги/).first(),
+            ).toBeVisible();
+            const lines = await page.getByRole('textbox', { name: /^Кількість, шт/ }).count();
+            await shoot(page, `repeat-form-${width.name}`, [
+                `asked in place, dialogs while asked: ${String(dialogs)}; after «Замінити»: ${(await asked.count()) ? 'still shown' : 'gone'}`,
+                `the new form: ${String(lines)} lines, «Термін» «${await page.getByLabel('Термін').inputValue()}», «Номер замовлення у замовника» «${await page.getByLabel('Номер замовлення у замовника').inputValue()}»`,
+            ]);
+        });
+
+        test(`«Термін» empty, filled, unreadable at ${width.name}`, async ({ browser }) => {
+            const page = await openForm(browser, width.size, 'clean', { coarse: width.coarse });
+            await addLine(page, '3s4p', '2700');
+            const field = page.getByLabel('Термін');
+            await termCard(page).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+            await termCard(page).screenshot({
+                path: path.join(OUT, `termin-empty-${width.name}.png`),
+            });
+            await setTerm(page, TERM);
+            await termCard(page).screenshot({
+                path: path.join(OUT, `termin-filled-${width.name}.png`),
+            });
+            const filled = await field.inputValue();
+            await field.fill('31.02.2026');
+            await field.blur();
+            await expect(
+                page.getByText('Дата — день.місяць.рік, наприклад 12.12.2026'),
+            ).toBeVisible();
+            let posted = 0;
+            page.on('request', (request) => {
+                if (
+                    request.method() === 'POST' &&
+                    new URL(request.url()).pathname === '/api/v1/orders'
+                )
+                    posted += 1;
+            });
+            await page.getByRole('button', { name: /^Розмістити/ }).click();
+            await expect(field).toBeFocused();
+            await termCard(page).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+            await termCard(page).screenshot({
+                path: path.join(OUT, `termin-error-${width.name}.png`),
+            });
+            const calendar = await page
+                .getByRole('button', { name: 'Обрати дату в календарі' })
+                .count();
+            record(`termin-${width.name}`, [
+                `placeholder «${(await field.getAttribute('placeholder')) ?? ''}», filled reads «${filled}»`,
+                `unreadable «31.02.2026»: the sentence under the field; the press placed ${String(posted)} orders and left the focus in «Термін»`,
+                `calendar button: ${calendar ? 'shown' : 'none'}`,
+            ]);
+        });
+    }
+
+    test('files and note (A8), light, at 1440x900', async ({ browser }) => {
+        const page = await openForm(browser, DESK.size, 'clean', { theme: 'light' });
+        await addLine(page, '3s4p', '2700');
+        await page.getByLabel('Файли до замовлення').setInputFiles([
+            {
+                name: 'nakladna-2211.pdf',
+                mimeType: 'application/pdf',
+                buffer: Buffer.from('%PDF-1.4'),
+            },
+            { name: 'foto-palety.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') },
+        ]);
+        await page
+            .getByLabel('Примітка')
+            .fill('Пакування по 10 шт у коробці.\nВідвантаження двома машинами.');
+        await shoot(page, 'files-1440x900-light');
+    });
+
+    test('a store that refuses the draft, at 1440x900', async ({ browser }) => {
+        const page = await openForm(browser, DESK.size, 'clean', { blockStore: true });
+        await addLine(page, '3s4p', '2700');
+        const refused = page.getByText(/^Браузер не дає зберегти чернетку/);
+        await expect(refused).toBeVisible();
+        const back = await page
+            .getByRole('button', { name: /^До списку/ })
+            .last()
+            .textContent();
+        await shoot(page, 'draft-refused-1440x900', [
+            `band: «${((await refused.textContent()) ?? '').trim()}»`,
+            `second button: «${(back ?? '').trim()}»`,
+        ]);
+    });
+});
+
+test.describe('«Термін» in a browser that is not Ukrainian', () => {
+    test.skip(STEP0, 'the «before» run only');
+    // A browser of its own, launched without `--lang=uk-UA`, and an English
+    // context: what an office PC with an English Chrome draws. (`test.use`
+    // cannot change the launch flags inside one file's group.)
+    test('termin-en at 1440x900', async () => {
+        const own = await chromium.launch({ args: [] });
+        const page = await openForm(own, DESK.size, 'clean', { locale: 'en-US' });
+        await addLine(page, '3s4p', '2700');
+        const field = page.getByLabel('Термін');
+        const language = await page.evaluate(() => navigator.language);
+        const empty = (await field.getAttribute('placeholder')) ?? '';
+        await setTerm(page, TERM);
+        const value = await field.inputValue();
+        record('termin-en-1440x900', [
+            `navigator.language ${language}; the field's placeholder «${empty}», typed «${typed(TERM)}», reads «${value}»`,
+            `the press: «${((await page.getByRole('button', { name: /^Розмістити/ }).textContent()) ?? '').trim()}»`,
+        ]);
+        await page.screenshot({ path: path.join(OUT, 'termin-en-1440x900.png') });
+        await own.close();
     });
 });

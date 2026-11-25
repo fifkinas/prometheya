@@ -11,6 +11,7 @@ import {
     type OrderEta,
 } from '@/api/orders.api';
 import { order, orderDetail, orderItem } from '@/test/orders';
+import { sentence } from '@/test/text';
 
 import { durationWords, etaSentence } from './etaWords';
 import { EtaBlock, OrderProgress } from './OrderProgress';
@@ -341,7 +342,7 @@ describe('the date', () => {
         );
 
         await user.click(screen.getByText('На чому базується'));
-        expect(screen.getByText('Перед ним у черзі: № 11, № 9.')).toBeInTheDocument();
+        expect(screen.getByText(sentence('Перед ним у черзі: № 11, № 9.'))).toBeInTheDocument();
         const slowest = screen.getByText('вузьке місце').closest('tr');
         expect(slowest).toHaveTextContent('паяння');
         expect(slowest).toHaveTextContent('1 160 шт');

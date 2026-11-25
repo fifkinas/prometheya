@@ -28,7 +28,7 @@ The station has a **scale of its own** («СК-17», 29.10.2026), in the same `@
 
 Theme state lives in `src/theme/useTheme.ts`, outside React (localStorage + an attribute on `<html>`) because it must apply before first paint; `applyThemeEarly()` runs in `main.tsx` before render. Choices are `dark` / `light` / `system`, and nothing stored means `system`: dark is only the CSS fallback for the moment before the attribute lands. That decides who meets the light theme. The station mounts no toggle and the kiosk unit's flags name no scheme, so they take what the browser reports; Chromium under the kiosk's bare Openbox has no dark setting to read, which makes that light (from the code, not read off a running PC). A phone and an office panel follow the OS until the person presses the toggle in the header or the sidebar.
 
-Primitives are in `src/components/ui` (barrel export). **Every** modal in the app goes through `Modal` — it owns the portal, the backdrop, Escape, the focus trap and focus restore. Do not hand-roll `fixed inset-0 z-[999999]`; the primitive existed for a phase while twelve components ignored it, and none of those twelve closed on Escape. Three props exist so the awkward cases don't become exceptions: `placement="bottom"` for thumb-reachable sheets on the tablet, `placement="fullscreen"` when the view is the only thing on the screen («Мій бейдж»), and `chrome={false}` when the content draws its own card (it draws no title either, so such a dialog names itself with `ariaLabel`). `Tabs` + `TabPanel` always ship together — a tab's `aria-controls` points at the panel's id, so `Tabs` alone is a dangling ARIA reference. `useToast()` and `useConfirm()` replace `alert()`/`confirm()`; both providers wrap the app in `main.tsx`. `useConfirm` is promise-based: `if (await confirm({ title, danger: true })) …`. The dashboard vocabulary is shared too: `AppShell` (sidebar + top bar) frames the management screens, `StatCard` renders a metric — a number rolls its changed digits through `RollingFigure`, a string renders as-is — `ConnectionBadge` says when the data is stale or the link is lost and renders nothing while it is live («Р-27e»), and a status chip is a **dot + label** (the 1.5 dot carries the tone token; the label is plain sentence-case text), never a coloured pill of uppercase text.
+Primitives are in `src/components/ui` (barrel export). **Every** modal in the app goes through `Modal` — it owns the portal, the backdrop, Escape, the focus trap and focus restore. Do not hand-roll `fixed inset-0 z-[999999]`; the primitive existed for a phase while twelve components ignored it, and none of those twelve closed on Escape. Three props exist so the awkward cases don't become exceptions: `placement="bottom"` for thumb-reachable sheets on the tablet, `placement="fullscreen"` when the view is the only thing on the screen («Мій бейдж»), and `chrome={false}` when the content draws its own card (it draws no title either, so such a dialog names itself with `ariaLabel`). `Tabs` + `TabPanel` always ship together — a tab's `aria-controls` points at the panel's id, so `Tabs` alone is a dangling ARIA reference. `useToast()` and `useConfirm()` replace `alert()`/`confirm()`; both providers wrap the app in `main.tsx`. `useConfirm` is promise-based: `if (await confirm({ title, danger: true })) …`. A date a person types is a `DateField`, never a bare `<input type="date">`: the native field draws the browser's locale («mm/dd/yyyy» in an English Chrome), not «дд.мм.рррр» (see «`DateField`» under the order form). The dashboard vocabulary is shared too: `AppShell` (sidebar + top bar) frames the management screens, `StatCard` renders a metric — a number rolls its changed digits through `RollingFigure`, a string renders as-is — `ConnectionBadge` says when the data is stale or the link is lost and renders nothing while it is live («Р-27e»), and a status chip is a **dot + label** (the 1.5 dot carries the tone token; the label is plain sentence-case text), never a coloured pill of uppercase text.
 
 Icons come from `lucide-react` and nowhere else — the emoji that used to stand in for them are gone, and an emoji next to a lucide glyph on one screen is the one combination that always looks broken. `size={16}` inline with text, `size={20}` for navigation and standalone actions; leave `strokeWidth` at its default. Every icon is decoration: `aria-hidden="true"` and a visible Ukrainian label beside it, or `aria-label` on the button when there is no room for text. Status is the exception that proves it — «Немає зв'язку», a shift's state, ПРАЦЮЄ and the rest render a 6 px `rounded-full` dot in the tone token plus a sentence-case label, never a glyph and never ✅. Typographic characters are not emoji and stay: the `▲`/`▼` trend arrows in the worker cabinet and the `☀ ☾ ⌾` in `ThemeToggle`. Which icon means what is settled by what the code already uses — `Printer` for print, `ClipboardCheck` for the foreman panel, `Package` for the warehouse — so grep for the meaning before inventing a second glyph for it.
 
@@ -1412,6 +1412,16 @@ layout, so the tests choose a layout by stubbing `matchMedia`.
   «unknown» sentence or the edit page's explanation pushes it below the fold,
   because covering the answer is the worse fault. At the column's end the card
   rests whole.
+- **The press never hides a term warning.** When the date part of «Завод
+  відповідає» warns, the card (wide) or the bar (narrow) carries one line above
+  the button in the warning tone, `role="status"`, built from the same answer
+  by `termWarning` (`press.ts`): «До {due} завод не встигне.», else «Через цей
+  термін запізниться замовлення № {id}.» / «… запізняться замовлення: № {id},
+  № {id}.». Nothing for a short shelf, a pending or failed answer, or no term;
+  after «Поставити термін …» it is gone with the warning. On 1440 x 900 the
+  line is in the first screen and the press 29 px under it in the late case:
+  the card stays clear of the answer's first line, and the line is what must be
+  seen before the press is reached.
 - **No term is not a warning.** Without «Термін» the date is the plain form of
   the clean case — the semibold «Без терміну замовлення стає в кінець черги: ≈
   10.12», the muted slowest stage, the outline «Поставити термін 10.12». The
@@ -1420,18 +1430,51 @@ layout, so the tests choose a layout by stubbing `matchMedia`.
   запізнень — …».
 - **A number never parts from its unit.** In the shelf blocks each labelled
   number is one `whitespace-nowrap` group and the line wraps between groups;
-  the table's cells do not wrap either.
+  the table's cells do not wrap either. The «·» before a group is inside that
+  group, so a line never ends on a separator (wave 2); the draft line's «·
+  Почати з чистого» is held the same way.
 - **Codes are the sans face at 600 here**, as the approved `bn()` draws them —
   no `font-mono` in the form: one line in the table and the list of matches
-  (`truncate`), wrapping anywhere on a phone card. «Без фото» in the form's
+  (`truncate`), wrapping anywhere on a phone card. Under 480 px a match row
+  wraps its code anywhere too and grows, instead of the «…» cut (wave 2); at
+  480 px and up it is one line as before. «Без фото» in the form's
   56 x 40 tile is two centred lines at the 12/13 px floor (`THUMB` in
   `entry.ts`); the shared tile draws it at 10 px, where one line fits, and is
   unchanged. A line being corrected takes its colour mark and photo from the
   catalogue once it has loaded.
 - **One form, one token.** `client_token` is minted when the form opens
   (`crypto.randomUUID`, or a version-4 UUID from `getRandomValues` where the
-  page is not a secure context), kept across a retry, and replaced only after a
-  success.
+  page is not a secure context), kept across a retry and a reload (it lives in
+  the draft), and replaced only after a success or «Почати з чистого».
+- **Nothing typed is lost** (wave 2, D7, `useOrderDraft.ts`). Every change of
+  a new order is written to `localStorage` under `orders:draft:{worker_pk}` —
+  the signed-in card read from the `foremanKeys.session()` cache; with no card
+  known there is no draft. Every read and write is in `try/catch`: a store that
+  refuses leaves the form working, a muted line says «Браузер не дає зберегти
+  чернетку: якщо закрити сторінку, набране зникне.», and the second button
+  drops its promise to «До списку». Otherwise it reads «До списку — чернетка
+  збережеться». On open a kept draft fills the form and one line says
+  «Чернетка від 25.11 14:05 · Почати з чистого», plus «Файли доведеться
+  вибрати знову» when it had files (a `File` cannot be stored). The draft is
+  cleared by a placed order and by «Почати з чистого» (which remounts the form
+  with a new token), never by a refusal; one older than 14 days is dropped on
+  read, and so is one that fails its zod shape. A line whose card has been
+  retired is skipped and named: «{article} більше не замовляється — рядок
+  пропущено». «Виправити» keeps no draft.
+- **«Повторити замовлення»** (D8) stands on the order page in any status and
+  needs no right beyond the one that opens «Нове замовлення». It opens the new
+  form with that order's customer and lines; the term, their number and the
+  note start empty, a retired card is skipped with the same sentence. With a
+  draft kept the page asks in place, not in a dialog: «Є чернетка від …» with
+  «Замінити її цим замовленням» and «Відкрити чернетку».
+- **Files** (D6, `OrderFiles.tsx`): a dashed drop area with «Вибрати файли»
+  over a real `<input type="file" multiple>`; one row per file with its own
+  «Що це за файл» select — the first PDF or image is «Накладна», the rest
+  «Інший документ» — its size and «Прибрати». The note shows two rows and grows
+  as typed (`field-sizing: content`).
+- **«Термін» is a `DateField`** (D14, below): typed as «дд.мм.рррр» whatever
+  the browser's language. A press while the typed term cannot be read places
+  nothing and puts the focus in the field with its sentence.
 - **A refusal stands where the server says.** `where: {field, battery_id}` puts
   the sentence under that field or line and scrolls there with
   `scrollIntoView({block: 'center'})` — never smooth; without `where` it stands
@@ -1457,6 +1500,35 @@ uses it rather than its own `includes`.
 The customers' suggestions are a native `<datalist>`, not this combobox: the
 customer is free text and a suggestion is only a shortcut, and the browser's
 own list costs no keyboard model of its own.
+
+### `DateField` — one date format whatever the browser's language
+
+`components/ui/DateField` (wave 2, D14) exists because `<input type="date">`
+draws the browser's locale, not the plant's: an English-language Chrome draws
+«mm/dd/yyyy» there. It is a text field (`inputMode="numeric"`,
+placeholder «дд.мм.рррр») whose value is ISO or `null`. Dots come as the
+digits are typed (`typeDay` in `lib/dayText.ts`); on leaving the field or Enter
+`readDay` reads «дд.мм.рррр», «дд.мм.рр» (20xx) and «дд.мм» (this year, next
+year if that day is before `min`), and «12122026» without dots. A day that
+does not exist or a shape it cannot read gets «Дата — день.місяць.рік,
+наприклад 12.12.2026» under the field and `onValidityChange(false)`; the
+caller decides what that blocks. A calendar button opens the browser's picker
+through a hidden date input only where `showPicker` exists. The field's own
+sentence wins over the server's `error`; both are tied by
+`aria-describedby`.
+
+### `OrderNo` — an order's number as a sign
+
+`sections/orders/OrderNo.tsx`: «№» in the interface sans face, a no-break
+space, the digits in mono with tabular figures. Set whole in mono, «№» is
+squeezed into one mono cell and reads as a glyph from another font. `OrderNos`
+joins several with «, » for the queue sentences. It is used by the orders list,
+the order page, the overview's «Замовлення» card, the form's queue and late
+sentences, the press's warning line and the station's order picker. Tests read
+such a sentence with `sentence('…')` from `src/test/text.ts`, which matches the
+innermost element whose whole text is the sentence. Pack serials
+(`serialForPeople`) and a worker's «№ {code}» elsewhere are still set whole in
+mono; they are not orders and were left as they are.
 
 ## A write that was refused is never reported as done
 
