@@ -81,6 +81,44 @@ def a_fresh_rate_limit_budget():
         client.close()
 
 
+# The one first hex digit every uuid4() of the suite starts with. "a" because it
+# is a letter: a tail can then never be all digits, and payroll numbers are
+# digits only (`normalized_worker_code`), so no random tail can ever pass for
+# one and add an unrelated collision to the one this fixture exists to force.
+# It is also the digit the probe used when it found the run-434 family; the
+# whole suite was proven green under "a" and under "0" (26.11.2026).
+_FORCED_UUID_DIGIT = "a"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def every_uuid_tail_starts_alike():
+    """
+    Every `uuid.uuid4()` drawn during a test starts with the same hex digit.
+
+    The «similar person» guard («ДЛ-1a», `core/person_match._likely`) calls two
+    names one person when the surnames match and the next words start with
+    the same character. A test that names two people «Тест Табельний <tail>»
+    therefore met the guard whenever two random tails began alike: one run in
+    sixteen, and it surfaced first in a deploy gate (run 434, 25.11.2026).
+    With the first digit forced, every such pair collides on its author's
+    first run. The rest of the UUID stays random, so uniqueness is untouched.
+
+    It patches the attribute, so `uuid.uuid4()` is covered and a name bound
+    earlier by `from uuid import uuid4` is not; module-level draws made at
+    collection time are not either. Session-scoped and restored at the end.
+    """
+    real_uuid4 = uuid.uuid4
+
+    def forced_uuid4() -> uuid.UUID:
+        return uuid.UUID(hex=_FORCED_UUID_DIGIT + real_uuid4().hex[1:])
+
+    uuid.uuid4 = forced_uuid4  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        uuid.uuid4 = real_uuid4  # type: ignore[assignment]
+
+
 @pytest_asyncio.fixture
 async def hall_save_budget():
     """A fresh `hall_save` budget before each test that asks for it.
