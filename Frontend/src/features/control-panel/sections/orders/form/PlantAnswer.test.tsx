@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import PlantAnswer from './PlantAnswer';
 import type { OrderCheck } from '@/api/orders.api';
 import { stockAnswer, stockLine } from '@/test/orders';
+import { sentence } from '@/test/text';
 
 /**
  * «Завод відповідає» («У-9a», amendments A and C): the four date sentences,
@@ -81,7 +82,9 @@ describe('PlantAnswer — the date (amendment A)', () => {
         );
         expect(
             screen.getByText(
-                'З терміном 14.12 замовлення № 40 буде готове ≈ 04.12 — пізніше свого терміну 01.12.',
+                sentence(
+                    'З терміном 14.12 замовлення № 40 буде готове ≈ 04.12 — пізніше свого терміну 01.12.',
+                ),
             ),
         ).toBeInTheDocument();
         expect(screen.getByText('Найближчий термін без запізнень — 18.12.')).toBeInTheDocument();
@@ -138,9 +141,15 @@ describe('PlantAnswer — the shelf (amendment C)', () => {
         expect(screen.queryByRole('table')).not.toBeInTheDocument();
         const blocks = screen.getByRole('list', { name: 'Комплектуючі' });
         expect(blocks).toHaveTextContent('Балансувальний провід');
-        // Every labelled number is one unbreakable group; the line wraps between groups.
+        // Every labelled number is one unbreakable group; the line wraps between
+        // groups, and the «·» is held by the group after it, so no line ends on it.
         expect(within(blocks).getByText(/^Потрібно 5\s400 шт$/)).toHaveClass('whitespace-nowrap');
-        expect(within(blocks).getByText(/^На складі 5\s000 шт$/)).toHaveClass('whitespace-nowrap');
-        expect(within(blocks).getByText(/^Не вистачає 400 шт$/)).toHaveClass('whitespace-nowrap');
+        expect(within(blocks).getByText(/^· На складі 5\s000 шт$/)).toHaveClass(
+            'whitespace-nowrap',
+        );
+        const short = within(blocks).getByText(/^Не вистачає 400 шт$/);
+        expect(short).toHaveClass('text-danger');
+        expect(short.parentElement).toHaveClass('whitespace-nowrap');
+        expect(short.parentElement).toHaveTextContent(/^· Не вистачає 400 шт$/);
     });
 });

@@ -5,7 +5,8 @@ import { Button } from '@/components/ui';
 import { formatStartDate } from '@/lib/date';
 
 import OrderStockLines from '../OrderStockLines';
-import { aheadWords, etaSentence, WORK_STAGE_WORDS } from '../etaWords';
+import { etaSentence, WORK_STAGE_WORDS } from '../etaWords';
+import { OrderNo, OrderNos } from '../OrderNo';
 import { PLANT_FIRST_LINE } from './entry';
 
 /**
@@ -173,15 +174,16 @@ function DateAndQueue({
                 <div className={`${DIVIDER} flex flex-col gap-2`}>
                     {eta.ahead.length > 0 && (
                         <p className="m-0 text-sm font-semibold text-ink">
-                            Перед ним у черзі: {aheadWords(eta.ahead)}
+                            Перед ним у черзі: <OrderNos ids={eta.ahead} />
                         </p>
                     )}
                     {late.length > 0 && due !== null && (
                         <div role="status" className={WARNING_BOX}>
                             {late.map((order) => (
                                 <p key={order.id} className="m-0">
-                                    З терміном {day(due)} замовлення № {order.id} буде готове ≈{' '}
-                                    {day(order.at)} — пізніше свого терміну {day(order.due_date)}.
+                                    З терміном {day(due)} замовлення <OrderNo id={order.id} /> буде
+                                    готове ≈ {day(order.at)} — пізніше свого терміну{' '}
+                                    {day(order.due_date)}.
                                 </p>
                             ))}
                             {actAtQueue && clean !== null && (

@@ -2,6 +2,7 @@ import { Check } from 'lucide-react';
 
 import { catalogThumbUrl } from '@/api/catalog.api';
 import type { StationOrder, StationOrderItem } from '@/api/production.api';
+import { OrderNo, OrderNos } from '@/features/control-panel/sections/orders/OrderNo';
 import { count, dayMonth, hasPrintLeft } from './runSubject';
 import { CHOICE_BASE, CHOICE_OFF, CHOICE_ON } from './stationStyles';
 
@@ -40,7 +41,7 @@ export default function OrderPicker({ orders, selectedKey, onPick }: OrderPicker
                         >
                             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                                 <p className="text-2xl font-semibold text-ink">
-                                    {`Замовлення № ${order.id}`}
+                                    Замовлення <OrderNo id={order.id} />
                                     <span className="ml-3 text-lg font-normal text-ink-muted">
                                         {order.customer}
                                         {order.external_number
@@ -76,9 +77,8 @@ export default function OrderPicker({ orders, selectedKey, onPick }: OrderPicker
             )}
             {printed.length > 0 && (
                 <p className="text-lg text-ink-muted">
-                    {`Надруковано повністю, чекають наступних етапів: ${printed
-                        .map((order) => `№ ${order.id}`)
-                        .join(', ')}`}
+                    Надруковано повністю, чекають наступних етапів:{' '}
+                    <OrderNos ids={printed.map((order) => order.id)} />
                 </p>
             )}
         </div>

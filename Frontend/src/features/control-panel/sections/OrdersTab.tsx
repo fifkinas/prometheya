@@ -2,7 +2,13 @@ import { useState } from 'react';
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { Download, Plus } from 'lucide-react';
 
-import { ordersApi, type Order, type OrderStatus, type StockAnswer } from '@/api/orders.api';
+import {
+    ordersApi,
+    type Order,
+    type OrderDetail,
+    type OrderStatus,
+    type StockAnswer,
+} from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
 import { ordersListQuery } from '@/features/panel/queries/orders';
 import { Button, Card, CardHeader, LoadFailed, Skeleton, useToast } from '@/components/ui';
@@ -12,17 +18,11 @@ import { formatFullDate, todayKyivISO } from '@/lib/date';
 
 import { kyivDayClock } from './production/kyivClock';
 import OrderForm from './orders/form/OrderForm';
+import { OrderNo } from './orders/OrderNo';
 import OrderPage from './orders/OrderPage';
 import { etaSentence } from './orders/etaWords';
 import { OrderProgress } from './orders/OrderProgress';
-import {
-    STATUS_ORDER,
-    STATUS_WORDS,
-    isOverdue,
-    itemsLine,
-    orderTitle,
-    pieces,
-} from './orders/words';
+import { STATUS_ORDER, STATUS_WORDS, isOverdue, itemsLine, pieces } from './orders/words';
 
 /** The server's cap on one list; past it the oldest are not shown. */
 const LIST_LIMIT = 200;
@@ -35,7 +35,7 @@ const ZERO: Record<OrderStatus, string> = {
 
 type View =
     | { kind: 'list' }
-    | { kind: 'new' }
+    | { kind: 'new'; repeat?: OrderDetail }
     | { kind: 'order'; id: number; notes?: string[] }
     | { kind: 'edit'; id: number };
 
@@ -78,8 +78,8 @@ function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpe
                 className="flex w-full flex-col gap-1 py-3 text-left hover:bg-surface-hover focus-visible:bg-surface-hover"
             >
                 <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                    <span className="font-mono text-base font-semibold text-ink">
-                        {orderTitle(order)}
+                    <span className="text-base font-semibold text-ink">
+                        <OrderNo id={order.id} />
                     </span>
                     <span className="text-base text-ink">{order.customer}</span>
                     {order.external_number && (
@@ -194,6 +194,7 @@ export default function OrdersTab({ live }: { live: boolean }) {
         )[0]?.customer;
         return (
             <OrderForm
+                repeat={view.repeat}
                 lastCustomer={lastCustomer ?? ''}
                 onCancel={() => setView({ kind: 'list' })}
                 onSaved={(id, notes) => setView({ kind: 'order', id, notes })}
@@ -216,6 +217,8 @@ export default function OrdersTab({ live }: { live: boolean }) {
                 notes={view.notes ?? []}
                 onBack={() => setView({ kind: 'list' })}
                 onEdit={() => setView({ kind: 'edit', id: view.id })}
+                onRepeat={(order) => setView({ kind: 'new', repeat: order })}
+                onOpenDraft={() => setView({ kind: 'new' })}
             />
         );
     }

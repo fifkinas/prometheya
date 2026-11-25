@@ -725,8 +725,14 @@ then the note, the files (attached right after the placement — a file that
 fails then is named on the order page) and the press, whose label is what it
 places: «Розмістити замовлення: 2 700 шт до 12.12». Below 1 280 px it is one
 column and the press is a bar stuck to the bottom; below 640 px a line is a
-card and the shelf is blocks. The frontend rules: `docs/frontend.md` «The order
-form». The order page: the percent large, the bar
+card and the shelf is blocks. Since wave 2 of «У-9a» a new order is a draft in
+the browser until it is placed (per signed-in card, 14 days, the token with
+it), «Термін» is typed as «дд.мм.рррр» in any browser language, the files are
+dropped or picked with a kind per file, and the order page has «Повторити
+замовлення» in any status — the customer and the lines into a new form, a
+retired card skipped by name; the server is unchanged, the token of «One press,
+one order» simply survives a reload now. The frontend rules: `docs/frontend.md`
+«The order form». The order page: the percent large, the bar
 by stage and a row per ticked stage — key · stage · packs past it · its share ·
 «чекають {наступного етапу} N» (the last: «готово») — then «Не розпочато N»,
 «брак / списано» with the danger key when not zero, and what a quarter means

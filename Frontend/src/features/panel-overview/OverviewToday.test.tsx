@@ -11,6 +11,7 @@ import { personnelApi } from '@/api/personnel.api';
 import { productionApi } from '@/api/production.api';
 import { overviewApi } from '@/api/overview.api';
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
+import { sentence } from '@/test/text';
 
 import OverviewToday from './OverviewToday';
 import * as fx from './overviewFixtures';
@@ -105,8 +106,8 @@ describe('OverviewToday', () => {
         renderOverview();
         expect(await screen.findByText('214')).toBeInTheDocument();
         expect(await screen.findByText('1,8 %')).toBeInTheDocument();
-        // The order number is its own mono span («Р-27f»), so the row is read whole.
-        expect((await screen.findByText('№ 418')).parentElement).toHaveTextContent(
+        // The order number is its own `OrderNo`, so the row is read whole.
+        expect((await screen.findByText(sentence('№ 418'))).parentElement).toHaveTextContent(
             '№ 418 · ФОП Гнатюк',
         );
         expect(screen.getByRole('region', { name: 'Зміни бригадирів' })).toBeInTheDocument();

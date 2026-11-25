@@ -2,8 +2,11 @@ import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
 import { Button } from '@/components/ui';
 
+import { formatStartDate } from '@/lib/date';
+
+import { OrderNo, OrderNos } from '../OrderNo';
 import { PLANT_FIRST_LINE } from './entry';
-import { pressLabel } from './press';
+import { pressLabel, type TermWarning } from './press';
 
 /**
  * The press («У-9a», P-167 D5, D5a, D11, D12): its label says what it places,
@@ -97,6 +100,7 @@ export default function PlaceBar({
     pending,
     warning,
     refusal,
+    backLabel,
     changeNote,
     onChangeNote,
     onPress,
@@ -111,9 +115,11 @@ export default function PlaceBar({
     wide: boolean;
     pending: boolean;
     /** The term warning of «Завод відповідає», repeated above the press (`termWarning`). */
-    warning: string | null;
+    warning: TermWarning | null;
     /** A refusal that names no field: it stands above the press. */
     refusal: string | null;
+    /** The second button: «До списку — чернетка збережеться» only while the draft is really kept. */
+    backLabel: string;
     changeNote: string;
     onChangeNote: (text: string) => void;
     onPress: () => void;
@@ -149,7 +155,17 @@ export default function PlaceBar({
             role="status"
             className="m-0 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm font-semibold text-ink"
         >
-            {warning}
+            {warning.kind === 'cannot' ? (
+                `До ${formatStartDate(warning.due)} завод не встигне.`
+            ) : warning.ids.length === 1 ? (
+                <>
+                    Через цей термін запізниться замовлення <OrderNo id={warning.ids[0] ?? 0} />.
+                </>
+            ) : (
+                <>
+                    Через цей термін запізняться замовлення: <OrderNos ids={warning.ids} />.
+                </>
+            )}
         </p>
     ) : null;
     const refused = refusal ? (
@@ -193,7 +209,7 @@ export default function PlaceBar({
                 {why}
                 {telegram}
                 <Button type="button" variant="ghost" onClick={onBack} disabled={pending}>
-                    {editing ? 'Скасувати' : 'До списку'}
+                    {backLabel}
                 </Button>
             </section>
         );
