@@ -34,6 +34,7 @@ import PersonDayTimeline from '@/features/control-panel/sections/people/PersonDa
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { usePanelDay } from '@/features/panel/panelDay';
 import { doorLine } from '@/features/staff/doorLine';
+import SimilarPeopleNotice from '@/features/staff/SimilarPeopleNotice';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { formatFullDate, hasStarted, todayLocalISO } from '@/lib/date';
 import { trialLine } from '@/lib/trialProgress';
@@ -395,6 +396,15 @@ export default function PersonPageBody({
                                 highlight={missing('full_name')}
                                 hint="Щонайменше два слова — так це друкується в табелі"
                                 autoComplete="off"
+                            />
+                        )}
+                        {canEditContacts && d.rename.shown && (
+                            <SimilarPeopleNotice
+                                matches={d.rename.matches}
+                                acknowledged={d.rename.acknowledged}
+                                onAcknowledge={d.rename.onAcknowledge}
+                                canRestore={canArchive}
+                                actionWord="Зберегти"
                             />
                         )}
 

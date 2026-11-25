@@ -24,7 +24,9 @@ import {
     type LiveAttendanceRow,
 } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
-import { postOptions, staffApi } from '@/api/staff.api';
+import { ApiError } from '@/api/client';
+import { postOptions, similarFromRefusal, staffApi, type SimilarPerson } from '@/api/staff.api';
+import { useSimilarPeople } from '@/features/staff/useSimilarPeople';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { useConfirm, useToast, type SelectOption } from '@/components/ui';
 import { workerPhotoSourceUrl } from '@/api/workerPhotos.api';
@@ -335,6 +337,25 @@ export function useWorkerDossier({
     const nextName = (editData.full_name ?? '').trim().replace(/\s+/g, ' ');
     const nameChanged = nextName !== '' && nextName !== worker.full_name;
     const nameProblem = nameChanged ? fullNameError(nextName) : null;
+
+    // «ДЛ-1a» (P-159 D4): a rename is asked the question registration is —
+    // completing a short name into a full one is exactly how a second card
+    // meets the first. The live read while the new name is typed, a 409's own
+    // `matches` if one arrives anyway, and the tick «Це інша людина»; the
+    // refusal and the tick each belong to the name they were given for, so
+    // typing on drops both without an effect.
+    const renameRead = useSimilarPeople(nextName, {
+        excludeId: worker.id,
+        enabled: canEditContacts && nameChanged,
+    });
+    const [renameRefusal, setRenameRefusal] = useState<{
+        name: string;
+        matches: SimilarPerson[];
+    } | null>(null);
+    const [renameAckFor, setRenameAckFor] = useState<string | null>(null);
+    const refusedHere = renameRefusal?.name === nextName ? renameRefusal.matches : null;
+    const renameShown = nameChanged && (refusedHere !== null || renameRead?.any === true);
+    const renameAcknowledged = renameShown && renameAckFor === nextName;
     const nextStart = editData.starts_on || null;
     const startChanged = nextStart !== (worker.starts_on ?? null);
     /**
@@ -814,6 +835,8 @@ export function useWorkerDossier({
                 specialization: editData.specialization || '',
                 // The HR card's three, each only when it moved (absent = «не чіпати»).
                 ...(nameChanged && { full_name: nextName }),
+                // Only past the warning the card drew and the tick answered.
+                ...(nameChanged && renameAcknowledged && { allow_duplicate_name: true }),
                 ...(startChanged && { starts_on: nextStart }),
                 ...(sinceChanged && { employed_since: nextSince }),
                 // Sent only as true: an absent key is the default answer, the
@@ -914,7 +937,16 @@ export function useWorkerDossier({
             if (closeOnSave) onClose();
             loadData();
         },
-        onError: (e: Error) => setModalError(e.message || "Помилка з'єднання з сервером"),
+        onError: (e: Error) => {
+            // A similar card refused the rename: its cards join the warning
+            // under the name field, and the sentence says who they are.
+            const named =
+                e instanceof ApiError && nameChanged && !renameAcknowledged
+                    ? similarFromRefusal(e.data)
+                    : null;
+            if (named !== null) setRenameRefusal({ name: nextName, matches: named });
+            setModalError(e.message || "Помилка з'єднання з сервером");
+        },
     });
 
     /**
@@ -1124,6 +1156,11 @@ export function useWorkerDossier({
         // checks: the API is reachable without this dialog.
         const problem = firstError(nameProblem, identityProblem, contactProblem);
         if (problem) return setModalError(problem);
+        if (renameShown && !renameAcknowledged) {
+            return setModalError(
+                'Схожі люди вже є в системі: перевірте їхні картки під ім’ям, а якщо це інша людина — поставте позначку',
+            );
+        }
         // Since D1 the post carries the base rights, so changing it is a
         // rights event, not a dictionary edit: the server applies the new
         // post's base and ends the person's sessions. Asked BEFORE the save —
@@ -1238,6 +1275,16 @@ export function useWorkerDossier({
         setEditData,
         /** Merge a section's change back into the edit buffer. */
         patchEdit: (patch: Partial<StaffMember>) => setEditData((prev) => ({ ...prev, ...patch })),
+        /**
+         * «ДЛ-1a»: the similar cards a rename resembles, for the warning under
+         * «Прізвище та ім’я», and the tick that lets «Зберегти» past it.
+         */
+        rename: {
+            shown: renameShown,
+            matches: renameRead?.any ? renameRead.matches : (refusedHere ?? []),
+            acknowledged: renameAcknowledged,
+            onAcknowledge: (next: boolean) => setRenameAckFor(next ? nextName : null),
+        },
         /**
          * «Може відмічати себе» for the «Права» tab («Ч-2»): read from and
          * written into the same edit buffer, and saved by the same «Зберегти» —

@@ -300,6 +300,12 @@ export interface WorkerProfileUpdate {
      * «Застосувати права посади», which wipes the exceptions.
      */
     keep_overrides?: boolean;
+    /**
+     * «Це інша людина» for a rename that resembles another card («ДЛ-1a»,
+     * P-159 D4). Sent only as `true`, only beside a changed `full_name`, and
+     * only once the card showed the similar cards and the tick was set.
+     */
+    allow_duplicate_name?: boolean;
 }
 
 /**

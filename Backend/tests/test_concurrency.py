@@ -40,7 +40,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
 from api.routers.admin import SpecUpdate
-from core.errors import InsufficientStockError
+from core.errors import ConflictError, InsufficientStockError
 from core.schemas import ForemanMoveCreate, MaterialTxCreate, TransferCreate
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
@@ -59,6 +59,7 @@ from services import (
     admin_people,
     employment_history,
     foreman_warehouse,
+    similar_people,
     warehouse_ledger,
     worker_devices,
 )
@@ -856,3 +857,75 @@ async def test_two_saves_of_one_card_cannot_misfile_the_person(scratch):
                 )
             )
             await cleaner.commit()
+
+
+async def test_two_registrars_typing_one_person_are_serialised_by_the_surname(
+    scratch, committed_foreman
+):
+    """«ДЛ-1a» (P-159 D2): the second registrar reads the first one's card.
+
+    P-158 was two registrars hours apart; at the same second the exact-name
+    check would not even have seen the other card, because each read the
+    table before the other's insert landed. The surname's advisory lock is
+    taken before the read: here one registrar holds it with the short card
+    inserted and uncommitted, the other's full name is started and asserted
+    to be blocked, and once the first commits the second is refused with
+    the first card named.
+    """
+    surname = f"Гонитва{uuid_hex()}"
+    first, second = scratch.session(), scratch.session()
+    racer = None
+    try:
+        await similar_people.lock_name(first, f"{surname} Олександр")
+        short = Worker(
+            full_name=f"{surname} Олександр",
+            unique_code=f"R{uuid_hex()}",
+            system_role="worker",
+        )
+        first.add(short)
+        await first.flush()
+
+        racer = asyncio.create_task(
+            create_worker_manually(
+                second,
+                SimpleNamespace(
+                    full_name=f"{surname} Олесандр Петрович",
+                    specialization=None,
+                    phone=None,
+                    email=None,
+                    unique_code=None,
+                ),
+                committed_foreman,
+            )
+        )
+        await asyncio.sleep(BLOCKED)
+        assert not racer.done(), "the second registrar never waited for the surname's lock"
+
+        await first.commit()
+        await first.refresh(short)
+        scratch.track(short)
+
+        with pytest.raises(ConflictError) as refused:
+            await racer
+        assert refused.value.code == "duplicate_name"
+        assert short.unique_code in refused.value.detail
+        assert [m["id"] for m in refused.value.extra["matches"]] == [short.id]  # type: ignore[attr-defined]
+        await second.rollback()
+    finally:
+        if racer is not None and not racer.done():
+            await first.rollback()
+            with contextlib.suppress(Exception):
+                await racer
+        # A red run lets the racer register its card; it is not a row `scratch` tracks.
+        async with AsyncSessionLocal() as cleaner:
+            await cleaner.execute(delete(Worker).where(Worker.full_name.like(f"{surname}%")))
+            await cleaner.execute(
+                delete(AdminActionLog).where(AdminActionLog.description.like(f"%{surname}%"))
+            )
+            await cleaner.commit()
+
+
+def uuid_hex() -> str:
+    import uuid
+
+    return uuid.uuid4().hex[:6]
