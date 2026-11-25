@@ -12,7 +12,7 @@ from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from core.errors import ConflictError, NotFoundError
 from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
@@ -1058,3 +1058,30 @@ async def test_the_programmer_previews_and_merges_through_the_routes(
     assert done.status_code == 200, done.text
     assert done.json()["data"]["kept_id"] == kept.id
     assert await gone(db, removed.id)
+
+
+async def test_a_panel_opened_across_a_merge_answers_the_sentence_not_a_500(
+    client, make_worker, auth_cookie, monkeypatch
+):
+    """P-159 R2: `get_or_create_shift` read the roster, then the act deleted a
+    card on it before the default rows went in. The insert meets the card's
+    foreign key; the panel answers A2's 409, never the generic 500."""
+    from services import foreman_service
+
+    foreman = await make_worker("sub_admin")
+    gone = await make_worker("worker")
+    real_roster = foreman_service.get_allowed_workers
+
+    async def roster_then_the_merge_commits(session, reader):
+        people = await real_roster(session, reader)
+        assert any(w.id == gone.id for w in people)
+        await session.execute(delete(Worker).where(Worker.id == gone.id))
+        return people
+
+    monkeypatch.setattr(foreman_service, "get_allowed_workers", roster_then_the_merge_commits)
+    resp = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(foreman))
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json() == {
+        "detail": "Картку цієї людини щойно об’єднано з іншою — оновіть сторінку"
+    }

@@ -60,8 +60,12 @@ both NOWAIT, both before the plan is built. A foreman's autosave of a mark
 that already exists is an `ON CONFLICT DO UPDATE` that changes no foreign
 key, so the card's lock alone would not hold it back; the row lock does. A
 lock that cannot be taken at once is a refusal with nothing written
-(`BUSY`): the act never waits, so it is never one side of a deadlock, and a
-foreman's save is never the victim. A save that arrives after the locks
+(`BUSY`). Later statements of the act may still meet a row a save holds (a
+reset the save deleted, a new mark the save put in the unique index before
+its foreign-key check): every statement runs under `SET LOCAL lock_timeout`
+(`ACT_LOCK_TIMEOUT`, below `deadlock_timeout`) and a 55P03 anywhere is the
+same `BUSY` (`never_waits`) — the act withdraws before the deadlock detector
+could pick the foreman's save as the victim. A save that arrives after the locks
 waits; for the kept card it then applies, for the duplicate it meets a card
 that is gone and is refused with `CONSTRAINT_MESSAGES`'s sentence.
 
@@ -75,6 +79,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -92,6 +98,7 @@ from sqlalchemy import (
     func,
     or_,
     select,
+    text,
     true,
     update,
 )
@@ -375,6 +382,12 @@ SAME_CARD = "Картку не можна об'єднати саму з собо
 # A lock the act could not take at once (NOWAIT): nothing was written.
 BUSY = "Зараз хтось зберігає явку однієї з цих карток — повторіть за хвилину"
 LOCK_NOT_AVAILABLE = "55P03"
+# How long any one statement of an act may wait for a lock before the act
+# gives up with `BUSY`. Below PostgreSQL's `deadlock_timeout` (1 s by default,
+# pinned by a test): in a cycle with a foreman's save, the act's own timeout
+# fires before the deadlock detector would pick a victim, so the act is the
+# side that withdraws and the save goes on.
+ACT_LOCK_TIMEOUT = "500ms"
 # Unreachable while the allocator and the card form refuse a removed number;
 # kept as the last guard before a tombstone would collide with another.
 NUMBER_CLAIMED = (
@@ -927,6 +940,27 @@ def _gains(removed: Worker, kept: Worker) -> list[str]:
     return gains
 
 
+@asynccontextmanager
+async def never_waits(db: AsyncSession) -> AsyncIterator[None]:
+    """Run an act that refuses rather than waits, anywhere inside it (P-159 R1).
+
+    `SET LOCAL lock_timeout` lasts until the caller's transaction ends — the
+    route's commit or rollback — and never reaches the next request on a
+    pooled connection. The act runs in a savepoint: a lock it could not take
+    in time (55P03, from NOWAIT or from the timeout, in any statement) rolls
+    the act back to the savepoint and becomes `BUSY`, nothing written; any
+    other refusal unwinds the same way.
+    """
+    await db.execute(text(f"SET LOCAL lock_timeout = '{ACT_LOCK_TIMEOUT}'"))
+    try:
+        async with db.begin_nested():
+            yield
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE:
+            raise ConflictError(BUSY, code="merge_busy") from exc
+        raise
+
+
 async def lock_cards(db: AsyncSession, worker_ids: list[int]) -> list[Worker]:
     """The act's locks, taken at once or not at all (module docstring, «The locks»).
 
@@ -1270,7 +1304,18 @@ async def _delete_card(db: AsyncSession, worker: Worker) -> None:
 async def merge(
     db: AsyncSession, removed_id: int, kept_id: int, digest: str, actor: Worker
 ) -> dict[str, Any]:
-    """D7: one transaction — refuse, or move everything and delete the duplicate. No commit."""
+    """D7: one transaction — refuse, or move everything and delete the duplicate. No commit.
+
+    The whole act runs under `never_waits`: a lock it cannot take within
+    `ACT_LOCK_TIMEOUT` refuses with `BUSY` and leaves nothing written.
+    """
+    async with never_waits(db):
+        return await _merge(db, removed_id, kept_id, digest, actor)
+
+
+async def _merge(
+    db: AsyncSession, removed_id: int, kept_id: int, digest: str, actor: Worker
+) -> dict[str, Any]:
     removed, kept = await _load_pair(db, removed_id, kept_id, actor, lock=True)
     assert_can_manage(actor, removed)
     assert_can_manage(actor, kept)
@@ -1406,8 +1451,14 @@ async def remove_empty(db: AsyncSession, worker_id: int, actor: Worker) -> dict[
     """Remove a card typed by mistake that holds nothing a person did. No commit.
 
     The card and every mark of it are locked first (`lock_cards`), so a worked
-    hour cannot be saved between `empty_card_holds` and the delete.
+    hour cannot be saved between `empty_card_holds` and the delete; the whole
+    act runs under `never_waits`, like the merge.
     """
+    async with never_waits(db):
+        return await _remove_empty(db, worker_id, actor)
+
+
+async def _remove_empty(db: AsyncSession, worker_id: int, actor: Worker) -> dict[str, Any]:
     locked = await lock_cards(db, [worker_id])
     worker = locked[0] if locked else None
     if worker is None or (worker.is_hidden and not sees_hidden(actor)):

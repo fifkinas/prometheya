@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import delete, or_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import aliased
@@ -1143,6 +1144,11 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
     }
 
 
+def _constraint_of(exc: IntegrityError) -> str | None:
+    """The constraint psycopg names on an integrity error, or None."""
+    return getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+
+
 async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
     res = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
     foreman = res.scalar_one_or_none()
@@ -1225,6 +1231,13 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
 
     except Exception as e:
         await db.rollback()
+        # A card merged away or removed between the roster read and this
+        # insert («ДЛ-1b», P-159 R2): its default row meets the card's foreign
+        # key. Not a database failure — re-raised, so `main.py`'s handler
+        # answers 409 with the constraint's sentence (A2) and the next open
+        # reads a roster without the card.
+        if isinstance(e, IntegrityError) and _constraint_of(e) == "attendances_worker_id_fkey":
+            raise
         logger.error(f"[БД] Помилка створення зміни: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail="КРИТИЧНА ПОМИЛКА БАЗИ ДАНИХ")
 

@@ -2013,7 +2013,8 @@ one, `test_permissions`): `GET /workers/{id}/merge-preview?into=`,
   between the preview and the press refuses with «Дані змінилися — перегляньте
   ще раз» (409, `merge_stale`).
 - **One transaction.** Both card rows, then every mark of both cards, locked
-  `FOR UPDATE NOWAIT` in id order (`lock_cards`, A1): a save in flight refuses
+  `FOR UPDATE NOWAIT` in id order (`lock_cards`, A1), and every later statement
+  under a 500 ms `lock_timeout` (`never_waits`, R1): a save in flight refuses
   the press at once with «Зараз хтось зберігає явку однієї з цих карток —
   повторіть за хвилину», nothing written; a save that comes after waits, then
   applies to the kept card or answers 409 «Картку цієї людини щойно об’єднано
