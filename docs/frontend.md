@@ -1428,11 +1428,19 @@ layout, so the tests choose a layout by stubbing `matchMedia`.
   warning tone is kept for the three real warnings: a term the plant cannot
   make, another order pushed past its own term, «Найближчий термін без
   запізнень — …».
-- **A number never parts from its unit.** In the shelf blocks each labelled
-  number is one `whitespace-nowrap` group and the line wraps between groups;
-  the table's cells do not wrap either. The «·» before a group is inside that
-  group, so a line never ends on a separator (wave 2); the draft line's «·
-  Почати з чистого» is held the same way.
+- **A number never parts from its unit, and a «·» never starts or ends a
+  line.** The shelf blocks and the draft line are a `DotRow`
+  (`components/ui/DotRow`): each group is one unbreakable box with its «·» in
+  front, so the line wraps between groups and never ends on a separator; the
+  row starts 1em left of its box and clips that strip, so the «·» of a group
+  that opens a line is cut off — no script measures anything. The separators
+  are `aria-hidden`. The table's cells do not wrap either. The fit run counts,
+  on every shot, the lines that open or end with a drawn «·» and the two
+  groups on one line with none between them — all three must be 0.
+- **A file's name is read whole on a phone.** Under 640 px the name in
+  «Файли» wraps anywhere and the row grows; the size, the kind and
+  «Прибрати» stay in view at their touch height (the fit run checks both). At
+  640 px and up it is one line with «…».
 - **Codes are the sans face at 600 here**, as the approved `bn()` draws them —
   no `font-mono` in the form: one line in the table and the list of matches
   (`truncate`), wrapping anywhere on a phone card. Under 480 px a match row

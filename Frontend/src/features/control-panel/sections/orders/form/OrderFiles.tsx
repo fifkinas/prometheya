@@ -83,7 +83,9 @@ export default function OrderFiles({
                             key={`${pending.file.name}-${String(index)}`}
                             className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2"
                         >
-                            <span className="min-w-0 flex-1 basis-40 truncate text-sm text-ink">
+                            {/* On a phone the name wraps anywhere and the row grows;
+                                at 640 px and up it is one line with «…». */}
+                            <span className="min-w-0 flex-1 basis-40 text-sm text-ink [overflow-wrap:anywhere] sm:truncate">
                                 {pending.file.name}
                             </span>
                             <span className="text-[13px] text-ink-subtle tabular-nums sm:text-xs">

@@ -617,6 +617,34 @@
     display: none;
   }
 
+  /* `DotRow` (components/ui/DotRow.tsx): groups joined by «·» that never
+     start or end a line. The line starts 1em left of the box and the box
+     clips that strip, so a separator in front of a group that opens a line is
+     cut away. `clip visible` clips sideways only (a focus ring above or below
+     stays); a browser without `clip` keeps the `hidden` before it. */
+  .dot-row {
+    display: block;
+    overflow: hidden;
+    overflow: clip visible;
+  }
+  .dot-row-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    margin-inline-start: -1em;
+  }
+  .dot-row-group {
+    display: inline-flex;
+    align-items: baseline;
+    white-space: nowrap;
+  }
+  .dot-row-sep {
+    display: inline-block;
+    width: 1em;
+    flex: none;
+    text-align: center;
+  }
+
   /* Overline: the only sanctioned uppercase. Write sentence case in JSX —
      CSS uppercases it. Grep-enforced: no new ALL-CAPS string literals.
      text-decoration must stay reset: Tailwind's core `overline` utility

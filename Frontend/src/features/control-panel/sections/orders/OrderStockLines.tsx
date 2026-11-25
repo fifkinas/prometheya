@@ -1,6 +1,7 @@
-import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 import type { StockAnswer, StockLine } from '@/api/orders.api';
+import { DotRow } from '@/components/ui';
 
 import { amount } from './amount';
 import { PHONE, useMedia } from './form/useMedia';
@@ -80,40 +81,62 @@ export default function OrderStockLines({
                             className="flex flex-col gap-0.5 border-b border-line py-2 last:border-b-0"
                         >
                             <span className="text-sm font-semibold text-ink">{line.name}</span>
-                            <span className="text-sm text-ink-muted tabular-nums">
-                                {[
-                                    `Потрібно ${amount(line.needed, line.unit)}`,
+                            {/* A labelled number is one group: the line wraps between
+                                groups, never inside one, and a «·» stands only between two
+                                groups on the same line (`DotRow`). */}
+                            <DotRow
+                                className="text-sm text-ink-muted tabular-nums"
+                                items={[
+                                    {
+                                        key: 'needed',
+                                        node: (
+                                            <span>Потрібно {amount(line.needed, line.unit)}</span>
+                                        ),
+                                    },
                                     ...(showWrittenOff
                                         ? [
-                                              `Списано за сканами ${amount(line.written_off, line.unit)}`,
+                                              {
+                                                  key: 'written',
+                                                  node: (
+                                                      <span>
+                                                          Списано за сканами{' '}
+                                                          {amount(line.written_off, line.unit)}
+                                                      </span>
+                                                  ),
+                                              },
                                           ]
                                         : []),
-                                    `На складі ${amount(line.in_stock, line.unit)}`,
-                                    `Іншим замовленням ${amount(line.reserved, line.unit)}`,
-                                ].map((group, index) => (
-                                    // A labelled number is one group: the line wraps between groups,
-                                    // never inside one, and the «·» travels with the group after it,
-                                    // so no line ends on a separator.
-                                    <Fragment key={group}>
-                                        {index > 0 && ' '}
-                                        <span className="whitespace-nowrap">
-                                            {index > 0 && '· '}
-                                            {group}
-                                        </span>
-                                    </Fragment>
-                                ))}
-                                {line.short > 0 && (
-                                    <>
-                                        {' '}
-                                        <span className="whitespace-nowrap">
-                                            {'· '}
-                                            <span className="font-semibold text-danger">
-                                                Не вистачає {amount(line.short, line.unit)}
+                                    {
+                                        key: 'stock',
+                                        node: (
+                                            <span>
+                                                На складі {amount(line.in_stock, line.unit)}
                                             </span>
-                                        </span>
-                                    </>
-                                )}
-                            </span>
+                                        ),
+                                    },
+                                    {
+                                        key: 'reserved',
+                                        node: (
+                                            <span>
+                                                Іншим замовленням {amount(line.reserved, line.unit)}
+                                            </span>
+                                        ),
+                                    },
+                                    ...(line.short > 0
+                                        ? [
+                                              {
+                                                  key: 'short',
+                                                  node: (
+                                                      <span className="font-semibold text-danger">
+                                                          Не вистачає{' '}
+                                                          {amount(line.short, line.unit)}
+                                                      </span>
+                                                  ),
+                                              },
+                                          ]
+                                        : []),
+                                ]}
+                            />
                         </li>
                     ))}
                 </ul>
