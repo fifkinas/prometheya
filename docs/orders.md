@@ -224,10 +224,11 @@ coming out of it — offered to `MANAGE_ORDERS` and `VIEW_WAREHOUSE`, never the
 actor. The list and the order page always draw the live answer; the stored one
 is only what the notices compare against.
 
-**Placing short.** The form's «Перевірити склад» is `POST /orders/check` (a
-read; since «У-9b» it takes `due_date` and `order_id` and answers the date and
-the queue too — «The draft's date» below). «Розмістити замовлення» without a fresh check of the same rows checks
-first and stops on a short answer; the button then reads «Розмістити попри
+**Placing short.** The form asks `POST /orders/check` by itself as the lines
+are typed (a read; since «У-9b» it takes `due_date` and `order_id` and answers
+the date and the queue too — «The draft's date» below; «Перевірити склад» is
+gone since «У-9a»). A press while the answer is still being computed waits for
+it and stops once on a short answer; the button then reads «Розмістити попри
 нестачу» and only that press sends `acknowledge_short`. The server checks again
 whatever the form showed and refuses a short answer without the flag.
 
@@ -709,12 +710,23 @@ order in one read: number, customer, the items in one line, placed, due (in red
 when gone by on an order in work), the bar by stage with «Виконано N %» and
 «готово N з M» («ЗВ-2a»; the single bar and the stage line for an older
 server), the date in one sentence, and the last correction in words; «Завантажити
-xlsx» writes the chosen status as a workbook. «Нове замовлення» is a page, not a modal: the customer (prefilled from
-the newest order), the customer's number, the due date, the articles from
-`GET /orders/articles` grouped by cell maker with a search, the quantities, a
-note, and the files, which are attached right after the order is placed — a file
-that fails then is named on the order page; «Склад» under the items checks the
-shelf before anything is placed. The order page: the percent large, the bar
+xlsx» writes the chosen status as a workbook. «Нове замовлення» is a page, not a modal («У-9a», P-167 layout A,
+«Рядки»): «Вироби» first — one search over `GET /orders/articles` (the article,
+the plain name, the cell code; the hyphen part that starts with the typed key
+first), Enter adds the article and lands in its quantity, Enter there returns
+to the search; «Кому і коли» — the customer prefilled from the newest order with
+`GET /orders/customers` as suggestions, the customer's number, «Термін» («Раніший
+термін — раніше в чергу. Без терміну — в кінець черги.»); «Завод відповідає» —
+`POST /orders/check` asked 600 ms after the last change of a line or the term
+(at once on leaving a field), answering the shelf in one sentence with the table
+folded unless something is short, the date with the slowest stage, the orders
+ahead, the orders this one would push late and «Поставити термін {clean_due}»;
+then the note, the files (attached right after the placement — a file that
+fails then is named on the order page) and the press, whose label is what it
+places: «Розмістити замовлення: 2 700 шт до 12.12». Below 1 280 px it is one
+column and the press is a bar stuck to the bottom; below 640 px a line is a
+card and the shelf is blocks. The frontend rules: `docs/frontend.md` «The order
+form». The order page: the percent large, the bar
 by stage and a row per ticked stage — key · stage · packs past it · its share ·
 «чекають {наступного етапу} N» (the last: «готово») — then «Не розпочато N»,
 «брак / списано» with the danger key when not zero, and what a quarter means

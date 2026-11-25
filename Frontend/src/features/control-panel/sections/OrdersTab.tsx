@@ -11,7 +11,7 @@ import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 
 import { kyivDayClock } from './production/kyivClock';
-import OrderForm from './orders/OrderForm';
+import OrderForm from './orders/form/OrderForm';
 import OrderPage from './orders/OrderPage';
 import { etaSentence } from './orders/etaWords';
 import { OrderProgress } from './orders/OrderProgress';

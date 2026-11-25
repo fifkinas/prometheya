@@ -765,6 +765,18 @@ export const orderKeys = {
     list: (status: string) => ['orders', 'list', status] as const,
     one: (id: number) => ['orders', 'one', id] as const,
     articles: () => ['orders', 'articles'] as const,
+    /** «Замовник»'s suggestions on the order form («У-9a»). */
+    customers: () => ['orders', 'customers'] as const,
+    /**
+     * «Завод відповідає» — the live check of the form's lines and term
+     * («У-9a», P-167 D3). The whole question is the key, so a changed line
+     * asks anew and an unchanged one reads the answer it already has.
+     */
+    check: (question: {
+        items: { battery_id: number; quantity: number }[];
+        due_date: string | null;
+        order_id: number | null;
+    }) => ['orders', 'check', question] as const,
     /** The warehouse's «До замовлення» list — under `orders` so an order change refreshes it. */
     arrivals: () => ['orders', 'arrivals'] as const,
 };
