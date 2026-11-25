@@ -457,6 +457,17 @@ async function pressOf(page: Page) {
             sentence: (sentence?.textContent ?? '').trim().slice(0, 40),
             sentenceBottom: Math.round(s?.bottom ?? -1),
             sticky: card ? getComputedStyle(card).position : 'none',
+            // The term warning the press repeats above itself (card or bar).
+            warning: (() => {
+                const line = button?.parentElement?.querySelector(':scope > p[role="status"]');
+                if (!line) return null;
+                const w = line.getBoundingClientRect();
+                return {
+                    text: (line.textContent ?? '').trim(),
+                    top: Math.round(w.top),
+                    bottom: Math.round(w.bottom),
+                };
+            })(),
         };
     });
 }
@@ -489,6 +500,11 @@ async function shoot(
         `shelf sentence «${press.sentence}» ends at ${press.sentenceBottom}px — ${
             covered ? 'COVERED by the press card' : 'clear of the press card'
         }`,
+        press.warning
+            ? `term warning at the press «${press.warning.text}» at ${press.warning.top}–${press.warning.bottom}px, ${
+                  press.warning.top >= 0 && press.warning.bottom <= press.vh ? 'inside' : 'OUTSIDE'
+              } the first screen`
+            : 'term warning at the press: none',
         ...lines,
     ]);
     if (opts.full !== false)

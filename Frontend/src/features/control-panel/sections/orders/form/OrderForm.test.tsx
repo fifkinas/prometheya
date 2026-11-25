@@ -307,7 +307,66 @@ describe('OrderForm', () => {
         });
     });
 
-    it('«Поставити термін» writes the date, asks again, and leaves no warning', async () => {
+    it('the press repeats «До … завод не встигне.» above itself, in the warning tone', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.checkStock).mockResolvedValue(
+            answer({ eta: estimate('2026-12-12', '2026-12-12') }),
+        );
+        renderForm();
+        await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
+        await user.type(screen.getByLabelText('Термін'), '2026-12-01');
+
+        const line = await screen.findByText('До 01.12 завод не встигне.');
+        expect(line).toHaveAttribute('role', 'status');
+        expect(line).toHaveClass('bg-warning/10');
+        const press = screen.getByRole('button', { name: /^Розмістити/ });
+        expect(line.compareDocumentPosition(press) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('the press names the one order this term pushes late', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.checkStock).mockResolvedValue(
+            answer({
+                eta: estimate('2026-12-12', '2026-12-15'),
+                queue: {
+                    ahead: [38],
+                    late: [{ id: 40, at: '2026-12-12', due_date: '2026-12-11' }],
+                },
+            }),
+        );
+        renderForm();
+        await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
+        await user.type(screen.getByLabelText('Термін'), '2026-12-14');
+
+        expect(
+            await screen.findByText('Через цей термін запізниться замовлення № 40.'),
+        ).toHaveAttribute('role', 'status');
+    });
+
+    it('the press names every order this term pushes late', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.checkStock).mockResolvedValue(
+            answer({
+                eta: estimate('2026-12-12', '2026-12-15'),
+                queue: {
+                    ahead: [38],
+                    late: [
+                        { id: 40, at: '2026-12-12', due_date: '2026-12-11' },
+                        { id: 41, at: '2026-12-13', due_date: '2026-12-12' },
+                    ],
+                },
+            }),
+        );
+        renderForm();
+        await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
+        await user.type(screen.getByLabelText('Термін'), '2026-12-14');
+
+        expect(
+            await screen.findByText('Через цей термін запізняться замовлення: № 40, № 41.'),
+        ).toHaveAttribute('role', 'status');
+    });
+
+    it('«Поставити термін» writes the date, asks again, and leaves no warning — at the press neither', async () => {
         const user = userEvent.setup();
         vi.mocked(ordersApi.checkStock).mockImplementation((_items, context) =>
             Promise.resolve(
@@ -320,7 +379,7 @@ describe('OrderForm', () => {
         await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
         await user.type(screen.getByLabelText('Термін'), '2026-12-01');
 
-        expect(await screen.findByText(/До 01\.12 завод не встигне\./)).toBeInTheDocument();
+        expect(await screen.findByText('До 01.12 завод не встигне.')).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: 'Поставити термін 12.12' }));
 
         expect(screen.getByLabelText('Термін')).toHaveValue('2026-12-12');

@@ -30,7 +30,7 @@ import {
     type Refusal,
 } from './refusal';
 import { FINE_POINTER, matchesNow, PHONE, useMedia } from './useMedia';
-import { CHECK_DELAY_MS, mintToken } from './press';
+import { CHECK_DELAY_MS, mintToken, termWarning } from './press';
 
 /** Two columns from here up (layout A, «Рядки»); below it one column and the press as a bar. */
 const WIDE = '(min-width: 1280px)';
@@ -401,6 +401,7 @@ function OrderFormBody({ order, lastCustomer, onCancel, onSaved }: BodyProps) {
             phone={phone}
             wide={wide}
             pending={save.isPending}
+            warning={termWarning(fresh, due || null)}
             refusal={shown?.field === null ? shown.text : null}
             changeNote={changeNote}
             onChangeNote={setChangeNote}

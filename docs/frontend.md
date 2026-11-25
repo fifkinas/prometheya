@@ -1412,6 +1412,16 @@ layout, so the tests choose a layout by stubbing `matchMedia`.
   «unknown» sentence or the edit page's explanation pushes it below the fold,
   because covering the answer is the worse fault. At the column's end the card
   rests whole.
+- **The press never hides a term warning.** When the date part of «Завод
+  відповідає» warns, the card (wide) or the bar (narrow) carries one line above
+  the button in the warning tone, `role="status"`, built from the same answer
+  by `termWarning` (`press.ts`): «До {due} завод не встигне.», else «Через цей
+  термін запізниться замовлення № {id}.» / «… запізняться замовлення: № {id},
+  № {id}.». Nothing for a short shelf, a pending or failed answer, or no term;
+  after «Поставити термін …» it is gone with the warning. On 1440 x 900 the
+  line is in the first screen and the press 29 px under it in the late case:
+  the card stays clear of the answer's first line, and the line is what must be
+  seen before the press is reached.
 - **No term is not a warning.** Without «Термін» the date is the plain form of
   the clean case — the semibold «Без терміну замовлення стає в кінець черги: ≈
   10.12», the muted slowest stage, the outline «Поставити термін 10.12». The

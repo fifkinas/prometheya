@@ -1,3 +1,4 @@
+import type { OrderCheck } from '@/api/orders.api';
 import { formatStartDate } from '@/lib/date';
 
 import { pieces } from '../words';
@@ -20,6 +21,26 @@ export function mintToken(): string {
     bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
     const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * The one line the press carries above itself when the date part of the
+ * answer («Завод відповідає») warns, so an order is never placed past a term warning nobody
+ * has seen — the card on a wide screen sits right under the answer and may
+ * cover it, the bar on a phone always does. Built from the same answer and the
+ * same two tests `PlantAnswer` draws its warnings by: the plant cannot make the
+ * term, else other orders slip past theirs. Nothing for a short shelf (the
+ * danger label says it), no answer yet, or no term.
+ */
+export function termWarning(check: OrderCheck | null, due: string | null): string | null {
+    const eta = check?.eta;
+    if (eta?.state !== 'estimate' || due === null) return null;
+    if (eta.at > due) return `До ${formatStartDate(due)} завод не встигне.`;
+    const late = check?.queue?.late ?? [];
+    const first = late[0];
+    if (!first) return null;
+    if (late.length === 1) return `Через цей термін запізниться замовлення № ${String(first.id)}.`;
+    return `Через цей термін запізняться замовлення: ${late.map((order) => `№ ${String(order.id)}`).join(', ')}.`;
 }
 
 export function pressLabel({
