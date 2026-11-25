@@ -2526,6 +2526,19 @@ many do — one release back they are on the floor lists and the TV again),
 removes `assign_external_posts` from every bundle and every person's own list,
 and counts the external bundles that become ordinary.
 
+## One press, one order (`production_orders.client_token`, `b4e8a2d6c915`)
+
+«У-9b» (P-167 D7, 25.11.2026). `client_token` `VARCHAR(36)` NULL, under
+`uq_production_orders_client_token` (its sentence in `CONSTRAINT_MESSAGES`):
+the UUID the order form mints when it opens. Postgres never counts two NULLs
+equal, so every order placed before it — and every one placed without a token
+— sits under the key untouched; the placement inserts against it with `ON
+CONFLICT DO NOTHING` and reads the holder (invariant 8; `docs/orders.md` «The
+rules»). Nothing to repair: the column is new and arrives NULL on every row; a
+hand-made column of that name is not adopted, and the `ADD COLUMN` failing on
+one stops the deploy loudly. The downgrade drops both and counts the orders
+that lose their token.
+
 ## The printer on the network (`printers.address`, `a8d3f1c6e529`)
 
 Batch «Т» (the table is a tablet), migration «Т-M». The plan gives it four parts — the

@@ -220,10 +220,12 @@ def similar_sentence(people: list[SimilarPerson]) -> str:
 
 def similar_refusal(people: list[SimilarPerson]) -> ConflictError:
     """The 409 a create or a rename raises while similar cards stand."""
-    error = ConflictError(similar_sentence(people), code=DUPLICATE_NAME)
-    # Merged beside `detail` and `code` by the DomainError handler in main.py.
-    error.extra = {"matches": matches_payload(people)}  # type: ignore[attr-defined]
-    return error
+    # `extra` is merged beside `detail` and `code` by the DomainError handler in main.py.
+    return ConflictError(
+        similar_sentence(people),
+        code=DUPLICATE_NAME,
+        extra={"matches": matches_payload(people)},
+    )
 
 
 def _override_sentence(act: Literal["create", "rename"], people: list[SimilarPerson]) -> str:

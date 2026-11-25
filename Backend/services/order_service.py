@@ -23,10 +23,11 @@ import io
 import re
 import zipfile
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import BackgroundTasks
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -53,6 +54,7 @@ from services.order_reads import (
     article,
     change_line,
     day_words,
+    draft_eta,
     grouped,
     scan_first,
     ship_sentence,
@@ -107,34 +109,52 @@ def order_title(order: ProductionOrder) -> str:
     return f"№ {order.id}"
 
 
-def _text(value: str | None, limit: int, sentence: str) -> str:
+# «У-9b» (P-167 D10): the fields of the order form a refusal can stand at.
+WhereField = Literal["customer", "external_number", "due_date", "note", "items"]
+
+
+def where(field: WhereField, battery_id: int | None = None) -> dict[str, Any]:
+    """The refusal's place on the form: a field, or one line of «Вироби».
+
+    The sentence stays the server's; the form puts that same sentence beside
+    the field or the line instead of under the button."""
+    place: dict[str, Any] = {"field": field}
+    if battery_id is not None:
+        place["battery_id"] = battery_id
+    return {"where": place}
+
+
+def _text(value: str | None, limit: int, sentence: str, field: WhereField | None = None) -> str:
     cleaned = (value or "").strip()
     if len(cleaned) > limit:
-        raise ValidationError(sentence)
+        raise ValidationError(sentence, extra=where(field) if field else None)
     return cleaned
 
 
 def _customer(value: str | None) -> str:
-    customer = _text(value, CUSTOMER_MAX, f"Замовник — до {CUSTOMER_MAX} символів")
+    customer = _text(value, CUSTOMER_MAX, f"Замовник — до {CUSTOMER_MAX} символів", "customer")
     if not customer:
-        raise ValidationError("Вкажіть замовника — від кого це замовлення")
+        raise ValidationError("Вкажіть замовника — від кого це замовлення", extra=where("customer"))
     return customer
 
 
 def _external_number(value: str | None) -> str | None:
     number = _text(
-        value, EXTERNAL_NUMBER_MAX, f"Номер замовника — до {EXTERNAL_NUMBER_MAX} символів"
+        value,
+        EXTERNAL_NUMBER_MAX,
+        f"Номер замовника — до {EXTERNAL_NUMBER_MAX} символів",
+        "external_number",
     )
     return number or None
 
 
 def _note(value: str | None) -> str:
-    return _text(value, NOTE_MAX, f"Примітка — до {NOTE_MAX} символів")
+    return _text(value, NOTE_MAX, f"Примітка — до {NOTE_MAX} символів", "note")
 
 
 def _due(value: date | None) -> date | None:
     if value is not None and value < today_kyiv():
-        raise ValidationError("Термін не може бути в минулому")
+        raise ValidationError("Термін не може бути в минулому", extra=where("due_date"))
     return value
 
 
@@ -143,27 +163,40 @@ async def _checked_items(
 ) -> dict[int, BatteryConfig]:
     """The rows as asked, refused before anything is written; battery id → card."""
     if not items:
-        raise ValidationError("Додайте хоча б один виріб")
+        raise ValidationError("Додайте хоча б один виріб", extra=where("items"))
     if len(items) > ITEMS_MAX:
-        raise ValidationError(f"У замовленні до {ITEMS_MAX} позицій")
+        raise ValidationError(f"У замовленні до {ITEMS_MAX} позицій", extra=where("items"))
     seen: set[int] = set()
     for battery_id, quantity in items:
         if battery_id in seen:
-            raise ValidationError("Цей виріб уже є в замовленні — змініть кількість у його рядку")
+            raise ValidationError(
+                "Цей виріб уже є в замовленні — змініть кількість у його рядку",
+                extra=where("items", battery_id),
+            )
         seen.add(battery_id)
         if not 1 <= quantity <= QUANTITY_MAX:
-            raise ValidationError("Кількість у позиції — від 1 до 100 000")
+            raise ValidationError(
+                "Кількість у позиції — від 1 до 100 000", extra=where("items", battery_id)
+            )
     cards = (
         (await db.execute(select(BatteryConfig).where(BatteryConfig.id.in_(seen)))).scalars().all()
     )
     found = {card.id: card for card in cards}
-    if len(found) != len(seen):
-        raise NotFoundError("Виріб не знайдено — оновіть сторінку і оберіть його ще раз")
+    missing = next((battery_id for battery_id, _ in items if battery_id not in found), None)
+    if missing is not None:
+        raise NotFoundError(
+            "Виріб не знайдено — оновіть сторінку і оберіть його ще раз",
+            extra=where("items", missing),
+        )
     return found
 
 
 def _items_line(order: ProductionOrder) -> str:
-    return ", ".join(f"{article(item)} × {item.quantity}" for item in order.items)
+    return _items_words(order.items)
+
+
+def _items_words(items: list[ProductionOrderItem]) -> str:
+    return ", ".join(f"{article(item)} × {item.quantity}" for item in items)
 
 
 async def _locked_order(db: AsyncSession, order_id: int) -> ProductionOrder:
@@ -209,6 +242,7 @@ async def place_order(
     note: str | None,
     items: list[tuple[int, int]],
     acknowledge_short: bool = False,
+    client_token: str | None = None,
     background_tasks: BackgroundTasks,
 ) -> ProductionOrder:
     """A new order with its rows and revision 0; everybody it concerns is told.
@@ -216,7 +250,19 @@ async def place_order(
     The stock is checked again here, whatever the form showed: a short answer
     places the order only with `acknowledge_short` -- the partner pressed
     «Розмістити попри нестачу» having read the lines.
+
+    «У-9b» (P-167 D7): with `client_token` the press is placed once. The same
+    token from the same placer returns the FIRST order -- no second row, no
+    second journal line, no second notice -- whatever the shelf says by now;
+    a token another placer holds is refused. The row goes in by `INSERT … ON
+    CONFLICT DO NOTHING` on `uq_production_orders_client_token` and the read
+    after it, so two presses racing each other are one order too.
     """
+    token = (client_token or "").strip() or None
+    if token is not None:
+        first = await _placed_by_token(db, actor, token)
+        if first is not None:
+            return first
     customer = _customer(customer)
     external = _external_number(external_number)
     note_text = _note(note)
@@ -227,27 +273,50 @@ async def place_order(
         raise ConflictError("Складу не вистачає — підтвердіть розміщення попри нестачу")
 
     now = now_kyiv()
-    order = ProductionOrder(
-        status="placed",
-        customer=customer,
-        external_number=external,
-        due_date=due,
-        note=note_text,
-        placed_by_id=actor.id,
-        placed_by_name=actor.full_name,
-        placed_at=now,
-        stock_status=stock["status"],
-        stock_report=order_stock.report(stock),
-    )
-    order.items = [
-        ProductionOrderItem(battery_id=battery_id, quantity=quantity, position=index)
+    inserted = (
+        await db.execute(
+            pg_insert(ProductionOrder)
+            .values(
+                status="placed",
+                customer=customer,
+                external_number=external,
+                due_date=due,
+                note=note_text,
+                placed_by_id=actor.id,
+                placed_by_name=actor.full_name,
+                placed_at=now,
+                stock_status=stock["status"],
+                stock_report=order_stock.report(stock),
+                client_token=token,
+            )
+            .on_conflict_do_nothing(constraint=ONE_PRESS_KEY)
+            .returning(ProductionOrder.id)
+        )
+    ).scalar_one_or_none()
+    if inserted is None:
+        # The same token won a race a moment ago: the read after the conflict.
+        assert token is not None  # noqa: S101 — a NULL token never conflicts
+        first = await _placed_by_token(db, actor, token)
+        if first is None:
+            raise ConflictError(ALREADY_PLACED)
+        return first
+    order = (
+        await db.execute(
+            select(ProductionOrder)
+            .where(ProductionOrder.id == inserted)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    order.order_number = f"ORD-{order.id:05d}"
+    rows = [
+        ProductionOrderItem(
+            order_id=order.id, battery_id=battery_id, quantity=quantity, position=index
+        )
         for index, (battery_id, quantity) in enumerate(items)
     ]
-    for item in order.items:
-        item.battery = cards[item.battery_id]
-    db.add(order)
-    await db.flush()
-    order.order_number = f"ORD-{order.id:05d}"
+    for row in rows:
+        row.battery = cards[row.battery_id]
+    db.add_all(rows)
     db.add(
         ProductionOrderRevision(
             order_id=order.id,
@@ -262,15 +331,15 @@ async def place_order(
     _journal(
         db,
         actor,
-        f"Розмістив замовлення {order_title(order)} ({customer}): {_items_line(order)}",
+        f"Розмістив замовлення {order_title(order)} ({customer}): {_items_words(rows)}",
     )
     await db.commit()
 
-    total = sum(item.quantity for item in order.items)
+    total = sum(row.quantity for row in rows)
     lines = [
         f"<b>Нове замовлення {order_title(order)}</b> від {html.escape(customer)}",
         f"Розмістив(ла): {html.escape(actor.full_name)}",
-        html.escape(_items_line(order)),
+        html.escape(_items_words(rows)),
         f"Разом {total} шт" + (f", термін {day_words(due)}" if due else ""),
     ]
     if external:
@@ -280,14 +349,50 @@ async def place_order(
     return order
 
 
+ONE_PRESS_KEY = "uq_production_orders_client_token"
+ALREADY_PLACED = "Це замовлення вже розміщено — оновіть список"
+
+
+async def _placed_by_token(db: AsyncSession, actor: Worker, token: str) -> ProductionOrder | None:
+    """The order this press already placed, or None; another placer's token is refused.
+
+    The same answer for any state the first order is in by now: the route
+    reads it whole, so a repeated press shows what the first one made of it."""
+    first = (
+        await db.execute(
+            select(ProductionOrder)
+            .where(ProductionOrder.client_token == token)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if first is None:
+        return None
+    if first.placed_by_id is None or first.placed_by_id != actor.id:
+        raise ConflictError(ALREADY_PLACED)
+    return first
+
+
 def _rows(items: list[tuple[int, int]], cards: dict[int, BatteryConfig]) -> order_stock.Rows:
     return [(battery_id, quantity, cards[battery_id].name) for battery_id, quantity in items]
 
 
-async def check_draft(db: AsyncSession, items: list[tuple[int, int]]) -> dict[str, Any]:
-    """«Перевірити склад»: the answer for the rows as typed, nothing written."""
+async def check_draft(
+    db: AsyncSession,
+    items: list[tuple[int, int]],
+    *,
+    due_date: date | None = None,
+    order_id: int | None = None,
+) -> dict[str, Any]:
+    """«Завод відповідає»: the shelf, the date and the queue for the rows as typed.
+
+    Nothing written. `order_id` is the order being corrected: the shelf does
+    not count it against itself, and the queue moves it rather than adding a
+    second one («У-9b», P-167 D11). `eta` and `queue` are new keys beside the
+    stock answer, so a form that reads only the shelf reads it as before."""
     cards = await _checked_items(db, items)
-    return await order_stock.check(db, _rows(items, cards))
+    answer = await order_stock.check(db, _rows(items, cards), order_id)
+    answer["eta"], answer["queue"] = await draft_eta(db, items, due_date, order_id)
+    return answer
 
 
 async def update_order(
@@ -343,20 +448,28 @@ async def update_order(
         new_quantity = wanted.get(battery_id)
         if new_quantity is None and item.id in with_rows:
             raise ConflictError(
-                f"Для {article(item)} вже є відправки — прибрати виріб із замовлення не можна"
+                f"Для {article(item)} вже є відправки — прибрати виріб із замовлення не можна",
+                extra=where("items", battery_id),
             )
         n_sent = sent.get(item.id, 0)
         if new_quantity is not None and new_quantity < n_sent:
-            raise ConflictError(f"{article(item)}: не нижче відправленого: {grouped(n_sent)}")
+            raise ConflictError(
+                f"{article(item)}: не нижче відправленого: {grouped(n_sent)}",
+                extra=where("items", battery_id),
+            )
     for battery_id, item in current.items():
         n = made.get(battery_id, 0)
         new_quantity = wanted.get(battery_id)
         if new_quantity is None and n:
             raise ConflictError(
-                f"Для {article(item)} вже виготовлено {n} — прибрати виріб із замовлення не можна"
+                f"Для {article(item)} вже виготовлено {n} — прибрати виріб із замовлення не можна",
+                extra=where("items", battery_id),
             )
         if new_quantity is not None and new_quantity < n:
-            raise ConflictError(f"Для {article(item)} вже виготовлено {n} — менше вказати не можна")
+            raise ConflictError(
+                f"Для {article(item)} вже виготовлено {n} — менше вказати не можна",
+                extra=where("items", battery_id),
+            )
     for battery_id, item in current.items():
         if battery_id not in wanted:
             changes.append(

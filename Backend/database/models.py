@@ -919,6 +919,11 @@ class ProductionOrder(Base):
     # order keeps reading whole after the plant's route moves. NULL is an
     # order shipped before the setting existed and reads as `ready`.
     shipped_stage: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # «У-9b» (P-167 D7): the token the form mints when it opens. A second
+    # POST of the same token returns the first order instead of placing a
+    # second one -- a lost answer over the internet is not a second order.
+    # NULL for every order placed without one (all of them before «У-9b»).
+    client_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
     items: Mapped[list["ProductionOrderItem"]] = relationship(
         "ProductionOrderItem",
@@ -948,6 +953,7 @@ class ProductionOrder(Base):
             "('assembled', 'welded', 'soldered', 'ready', 'packed')",
             name="ck_production_orders_shipped_stage",
         ),
+        UniqueConstraint("client_token", name="uq_production_orders_client_token"),
     )
 
 
