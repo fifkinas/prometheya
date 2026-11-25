@@ -485,7 +485,28 @@ CONSTRAINT_MESSAGES = {
     "ck_payouts_rates": "У квитанції ставки задаються обидві або жодна, кожна більша за нуль",
     # «Ш-6»: a voided mark says which of the two reset buttons removed it.
     "ck_voided_attendances_reason": (
-        "Скинута відмітка — або скидання явки однієї людини, або скидання явки всім за день"
+        "Скинута відмітка — це скидання явки людини чи всім за день, об'єднання дублів "
+        "або видалення порожньої картки"
+    ),
+    # «ДЛ-1b»: the tombstone of a removed card and the pairs said to be two people.
+    "ck_worker_removals_kind": "Картку видаляють лише об'єднанням дублів або як порожню",
+    "ck_worker_removals_code": "У видаленої картки має бути табельний номер",
+    "ck_worker_removals_kept": "Порожня картка не має картки, з якою її об'єднано",
+    "uq_worker_removals_code": (
+        "Цей табельний номер належав видаленій картці і більше не видається — оберіть інший"
+    ),
+    "fk_worker_removals_kept": (
+        "Картку, яка залишається після об'єднання, не знайдено — оновіть сторінку і повторіть"
+    ),
+    "fk_worker_removals_removed_by": (
+        "Вашу картку не знайдено — увійдіть ще раз і повторіть видалення картки"
+    ),
+    "ck_worker_distinct_pairs_order": "Пару карток записують меншим номером картки першим",
+    "uq_worker_distinct_pairs": "Ці дві картки вже позначено як різних людей",
+    "fk_worker_distinct_pairs_a": "Однієї з двох карток уже немає — оновіть сторінку",
+    "fk_worker_distinct_pairs_b": "Однієї з двох карток уже немає — оновіть сторінку",
+    "fk_worker_distinct_pairs_created_by": (
+        "Вашу картку не знайдено — увійдіть ще раз і збережіть картку повторно"
     ),
     # The scanned shop floor, a3f7d1c5e982. The stations send codes, never
     # free text, so most of these are floors under the service rather than

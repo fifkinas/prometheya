@@ -1425,7 +1425,7 @@ A senior appointed before Д1 may still wear `sub_admin` («К-N8», 11.09.2026)
 `approve_orders`, `assign_roles`, `delete_workers`, `erase_labels`, `export_salary`,
 `manage_devices`, `manage_orders`, `manage_system`, `manage_warehouse`, `view_as_other` — and the
 rule is one test over the whole enum: every bundle at rank ≥ `SUPERVISOR_RANK` holds every
-`Permission` except `PROGRAMMER_ONLY_PERMISSIONS` (`delete_action_logs`, `assign_external_posts`).
+`Permission` except `PROGRAMMER_ONLY_PERMISSIONS` (`delete_action_logs`, `assign_external_posts`, and since «ДЛ-1b» `merge_workers`).
 The doors that stood at `FULL_AUTHORITY_RANK` open at rank 5 over a strictly lower target («Х-2»,
 `admin_authority.has_supervisor_authority`): the password reset, view-as, the two stealth switches,
 archiving and restoring management, management trainee promotions and the maintenance-key floors —

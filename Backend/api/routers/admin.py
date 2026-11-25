@@ -68,6 +68,7 @@ from services import (
     trainee_promotions,
     worker_badges,
     worker_journal,
+    worker_merge,
 )
 from services.admin_archive import PEOPLE_ARE_NOT_DELETED
 from services.admin_authority import (
@@ -1153,6 +1154,62 @@ async def find_similar_workers(
             "matches": similar_people.matches_payload(people),
         },
     }
+
+
+class WorkerMergeRequest(BaseModel):
+    """«ДЛ-1b»: the card that stays, and the digest of the plan the person read."""
+
+    into: int
+    digest: str = Field(min_length=1, max_length=128)
+
+
+@router.get("/workers/{worker_id}/merge-preview")
+async def preview_worker_merge(
+    worker_id: int,
+    into: int = Query(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MERGE_WORKERS)),
+):
+    """«ДЛ-1b» (P-159 D7): what merging card `worker_id` into card `into` would do.
+
+    Both cards side by side, a line per table, the blockers as sentences with
+    their repair, and the digest the merge must be sent back with. Reads only.
+    """
+    data = await worker_merge.preview(db, worker_id, into, current_user)
+    return {"status": "success", "data": data}
+
+
+@router.post("/workers/{worker_id}/merge")
+async def merge_worker(
+    worker_id: int,
+    body: WorkerMergeRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MERGE_WORKERS)),
+):
+    """«ДЛ-1b» (P-159 D7): card `worker_id` is merged into `body.into` and deleted.
+
+    One transaction: refused with «Дані змінилися — перегляньте ще раз» when
+    the plan moved since the preview, refused while a blocker stands.
+    """
+    data = await worker_merge.merge(db, worker_id, body.into, body.digest, current_user)
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
+@router.post("/workers/{worker_id}/remove-empty")
+async def remove_empty_worker(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MERGE_WORKERS)),
+):
+    """«ДЛ-1b» (P-159 D11): a card typed by mistake, holding nothing a person did, is removed.
+
+    Otherwise refused with the list of what the card holds and the way out —
+    the merge or the archive.
+    """
+    data = await worker_merge.remove_empty(db, worker_id, current_user)
+    await db.commit()
+    return {"status": "success", "data": data}
 
 
 @router.post("/workers", status_code=201)

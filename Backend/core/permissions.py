@@ -306,6 +306,12 @@ class Permission(str, Enum):
     # at rank 5 and up, the post bundles at rank 5 and up, and the group
     # leader's post bundle.
     ASSIGN_OFFICE_POSTS = "assign_office_posts"
+    # «ДЛ-1b» (P-159 D10): merging two cards of one person into the one that
+    # stays, and removing a card typed by mistake that holds nothing a person
+    # did (`services/worker_merge.py`). A merge moves pay rows and has no
+    # undo, so «Програміст» alone holds it (PROGRAMMER_ONLY_PERMISSIONS); HR
+    # archives a duplicate as «Дубль реєстрації» and the programmer merges it.
+    MERGE_WORKERS = "merge_workers"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -370,6 +376,7 @@ PERMISSION_LABELS = {
         "Виправляє явку після зведення дня: розблоковує, переписує, формує корекцію"
     ),
     Permission.ASSIGN_OFFICE_POSTS: "Призначає офісні посади",
+    Permission.MERGE_WORKERS: "Об'єднання дублів і видалення порожніх карток",
 }
 
 
@@ -518,6 +525,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
         members=(
             Permission.DELETE_ACTION_LOGS,
             Permission.ASSIGN_EXTERNAL_POSTS,
+            # «ДЛ-1b»: a merge moves pay rows and cannot be undone.
+            Permission.MERGE_WORKERS,
             # «Ш-3»: dormant beside DELETE_ACTION_LOGS. Still seeded in the
             # top-tier bundles, so it is not in PROGRAMMER_ONLY_PERMISSIONS —
             # the group is where the dormant keys sit, not who may hold them.

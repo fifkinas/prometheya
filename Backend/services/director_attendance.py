@@ -187,6 +187,68 @@ async def _void_marks(
     return sorted(rows, key=lambda r: r.original_id)
 
 
+async def void_marks_by_id(
+    db: AsyncSession,
+    attendance_ids: list[int],
+    actor: Worker,
+    reason: str,
+    beside_worker_id: int | None = None,
+) -> int:
+    """Copy the named marks into `voided_attendances`; the caller deletes them after.
+
+    «ДЛ-1b» (P-159 D6, D11): a merge voids the losing mark of a shift both
+    cards were marked on, and the empty-card removal voids the card's absence
+    marks and prefills. `beside_worker_id` files the copy under another card —
+    the merge keeps the voided mark beside the card that stays, because the
+    card it was written for is about to be deleted. Same INSERT … SELECT as the
+    director's resets, so a column added to `attendances` is copied too.
+    Returns how many rows were copied.
+    """
+    if not attendance_ids:
+        return 0
+    foreman = aliased(Worker)
+    columns: list[Any] = [
+        (
+            literal(beside_worker_id).label("worker_id")
+            if name == "worker_id" and beside_worker_id is not None
+            else getattr(Attendance, name)
+        )
+        for name in _COPIED
+    ]
+    copied = (
+        select(
+            *columns,
+            Attendance.id,
+            Shift.date,
+            func.coalesce(foreman.full_name, ""),
+            _audit_of_row(),
+            literal(actor.id),
+            literal(actor.full_name),
+            literal(reason),
+        )
+        .select_from(Attendance)
+        .join(Shift, Shift.id == Attendance.shift_id)
+        .outerjoin(foreman, foreman.id == Shift.foreman_id)
+        .where(Attendance.id.in_(attendance_ids))
+        .order_by(Attendance.id)
+    )
+    stmt = pg_insert(VoidedAttendance).from_select(
+        [
+            *_COPIED,
+            "original_id",
+            "work_date",
+            "shift_foreman_name",
+            "audit",
+            "voided_by_id",
+            "voided_by_name",
+            "reason",
+        ],
+        copied,
+    )
+    result = await db.execute(stmt)
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
 def _what_was_there(rows: list[Any]) -> str:
     """«було: Бригадир: присутній 9 год; …» — the first five marks, then the count."""
     if not rows:

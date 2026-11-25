@@ -20,6 +20,7 @@ from core.security import payroll_number
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Worker
 from services import telegram_service
+from services.removed_numbers import removed_numbers
 from services.role_service import workers_with_permission
 from services.ws_manager import manager
 
@@ -623,14 +624,14 @@ async def get_next_worker_code_async(db: AsyncSession) -> str:
 
     stmt = select(Worker.unique_code)
     result = await db.execute(stmt)
-    existing_codes = [int(c) for c in result.scalars().all() if c and c.isdigit()]
+    # «ДЛ-1b» (P-159 D8): a merged or removed card's number counts as taken
+    # for ever — the tombstone holds it once the card row is gone.
+    taken = {str(c) for c in result.scalars().all() if c} | await removed_numbers(db)
+    existing_codes = {int(c) for c in taken if c.isdigit()}
 
     next_code = 1
-    for code in sorted(existing_codes):
-        if code == next_code:
-            next_code += 1
-        elif code > next_code:
-            break
+    while next_code in existing_codes:
+        next_code += 1
     return f"{next_code:03d}"
 
 

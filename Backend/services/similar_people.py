@@ -14,7 +14,8 @@ and the rename refusal can never disagree about who counts as similar.
   `duplicate_name`, so a cached old client still gets its question; the body
   gains `matches`, the cards themselves. A hidden card is never one of them:
   it is answered by the sentence alone, which names nobody.
-- `record_distinct_pair` is what an override («Це інша людина») leaves behind.
+- `record_distinct_pair` is what an override («Це інша людина») leaves behind:
+  the journal lines and, since «ДЛ-1b», the pair's `worker_distinct_pairs` row.
 
 Nothing here blocks for good: father and son with one full name exist, so the
 answer is a warning that names the people and a tick that goes past it.
@@ -27,6 +28,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -35,7 +37,7 @@ from core.person_match import Similarity, similarity, surname_key, tokens
 from core.schemas import post_label
 from core.stealth import stealth_mask
 from core.timeutils import to_kyiv
-from database.models import AdminActionLog, Worker, WorkerJournalEntry
+from database.models import AdminActionLog, Worker, WorkerDistinctPair, WorkerJournalEntry
 from services import worker_journal
 from services.spec_order import spec_priority_map, worker_sort_key
 
@@ -238,7 +240,7 @@ def _override_sentence(act: Literal["create", "rename"], people: list[SimilarPer
     return f"{lead} попри схожість із {word} {cards}"
 
 
-def record_distinct_pair(
+async def record_distinct_pair(
     db: AsyncSession,
     *,
     worker_id: int,
@@ -249,16 +251,37 @@ def record_distinct_pair(
     """The trace an override leaves: «Додано попри схожість із карткою № 014».
 
     Called when a create or a rename went past the warning with
-    «Це інша людина». Today it writes the person's journal line and the plant-wide one,
-    in the caller's transaction (no commit here).
-
-    THE SEAM FOR «ДЛ-1b»: that wave's migration creates `worker_distinct_pairs`,
-    and this function is where each (worker_id, other.worker_id) pair gets its
-    row, so the standing list «Можливі дублі» (P-159 D9) does not raise the
-    same pair again. Nothing else should need to change to wire it.
+    «Це інша людина». It writes the person's journal line and the plant-wide
+    one, and since «ДЛ-1b» one `worker_distinct_pairs` row per pair — the
+    smaller id first, inserted ON CONFLICT DO NOTHING (invariant 8) — so the
+    standing list «Можливі дублі» (P-159 D9) does not raise the same pair
+    again. All in the caller's transaction (no commit here).
     """
     if not others:
         return
+    pairs = sorted(
+        {
+            (min(worker_id, other.worker_id), max(worker_id, other.worker_id))
+            for other in others
+            if other.worker_id != worker_id
+        }
+    )
+    if pairs:
+        await db.execute(
+            pg_insert(WorkerDistinctPair)
+            .values(
+                [
+                    {
+                        "worker_a_id": a,
+                        "worker_b_id": b,
+                        "created_by_id": actor.id,
+                        "created_by_name": str(actor.full_name or ""),
+                    }
+                    for a, b in pairs
+                ]
+            )
+            .on_conflict_do_nothing(index_elements=["worker_a_id", "worker_b_id"])
+        )
     sentence = _override_sentence(act, others)
     db.add(
         AdminActionLog(

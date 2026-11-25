@@ -82,6 +82,7 @@ from services.own_shift import (
     undecided_default_lines,
     undecided_prefill_count,
 )
+from services.removed_numbers import resolve_typed_number
 from services.role_service import workers_with_permission
 from services.spec_order import sort_workers
 from services.telegram_binding import forget_previous_chat, previous_chat
@@ -491,8 +492,8 @@ async def process_auth_request(
     and for a number that opens nothing, from the first guess to the spent budget
     (M2-21, F8, F11; `core/door_budget.py`).
     """
-    res = await db.execute(select(Worker).where(Worker.unique_code == foreman_code))
-    foreman = res.scalar_one_or_none()
+    # A merged duplicate's number names the card that stayed («ДЛ-1b»).
+    foreman = await resolve_typed_number(db, foreman_code)
 
     # One answer for «no such number» and «not a management account», given
     # before any credential is checked. Three distinguishable replies turned

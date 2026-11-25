@@ -35,7 +35,7 @@ from database.models import (
     Specialization,
     Worker,
 )
-from services import employment_history, similar_people, worker_journal
+from services import employment_history, removed_numbers, similar_people, worker_journal
 from services.admin_authority import (
     OFFICE_POST_REFUSAL,
     assert_can_manage,
@@ -507,8 +507,8 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
             action_type="registration",
             details=registered,
         )
-        # «ДЛ-1a» D5: an override leaves a trace on the new card.
-        similar_people.record_distinct_pair(
+        # «ДЛ-1a» D5: an override leaves a trace on the new card, and its pair row («ДЛ-1b»).
+        await similar_people.record_distinct_pair(
             db, worker_id=worker.id, others=similar, actor=current_user, act="create"
         )
         await db.commit()
@@ -1254,7 +1254,7 @@ async def update_worker_profile(
             details=f"Змінено профіль '{worker.full_name}': " + ", ".join(office_changes),
         )
     # «ДЛ-1a» D5: a rename past the warning leaves its trace on the card.
-    similar_people.record_distinct_pair(
+    await similar_people.record_distinct_pair(
         db, worker_id=worker.id, others=renamed_past, actor=current_user, act="rename"
     )
     await db.commit()
@@ -1272,7 +1272,20 @@ async def code_conflict_detail(db: AsyncSession, code: str) -> str | None:
     res = await db.execute(select(Worker).where(Worker.unique_code == code))
     holder = res.scalar_one_or_none()
     if not holder:
-        return None
+        # «ДЛ-1b» (P-159 D8): a removed card's number is never issued again —
+        # a door that still hears it answers with the card it was merged into.
+        removal = await removed_numbers.removal_of(db, code)
+        if removal is None:
+            return None
+        if removal.kind == "merged":
+            return (
+                f"Табельний номер {code} належав картці-дублю, яку об'єднано з іншою. "
+                "Номер більше не видається."
+            )
+        return (
+            f"Табельний номер {code} належав порожній картці, яку видалено. "
+            "Номер більше не видається."
+        )
     if holder.archived_at is not None:
         when = to_kyiv(holder.archived_at)
         stamp = when.strftime("%d.%m.%Y") if when else ""

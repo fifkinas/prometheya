@@ -273,8 +273,9 @@ def test_the_two_owners_hold_everything_but_the_named_exceptions():
     """The completeness pin of «Р-16», kept literal beside the rule above.
 
     «Програміст» holds every right the enum has; «Директор» holds every one but
-    the journal-emptying key and, since 02.10.2026 («У-1»), the key to the
-    order partner's post -- both the programmer's alone. A right added
+    the journal-emptying key, since 02.10.2026 («У-1») the key to the
+    order partner's post, and since 25.11.2026 («ДЛ-1b») the merge of two
+    cards of one person -- all three the programmer's alone. A right added
     tomorrow fails here until one of the two is given it or the exception is
     written down with its reason. The same pair is
     `PROGRAMMER_ONLY_PERMISSIONS`; the literal stays so that growing that
@@ -285,10 +286,13 @@ def test_the_two_owners_hold_everything_but_the_named_exceptions():
     assert everything - set(ROLE_PERMISSIONS["super_admin"]) == {
         Permission.DELETE_ACTION_LOGS,
         Permission.ASSIGN_EXTERNAL_POSTS,
+        Permission.MERGE_WORKERS,
     }
     assert set(PROGRAMMER_ONLY_PERMISSIONS) == {
         Permission.DELETE_ACTION_LOGS,
         Permission.ASSIGN_EXTERNAL_POSTS,
+        # «ДЛ-1b» (P-159 D10): a merge moves pay rows and has no undo.
+        Permission.MERGE_WORKERS,
     }
 
 

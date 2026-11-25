@@ -1762,8 +1762,8 @@ named the person, and the screen ended there.
   never listed — the sentence «Схожа людина вже є в системі» names nobody.
   Two registrars at the same second are serialised by the surname's advisory
   lock. An override writes «Додано попри схожість із карткою № …» to the new
-  card's journal (`record_distinct_pair` — the seam «ДЛ-1b» adds
-  `worker_distinct_pairs` to). The card's rename («Картка працівника») is
+  card's journal and, since «ДЛ-1b», one `worker_distinct_pairs` row per pair
+  (`record_distinct_pair`). The card's rename («Картка працівника») is
   asked the same way, with its own tick, whenever the folded name moves.
   The flag lifts the NAME check alone: the payroll number, the phone and the
   email are still refused, because a namesake is a second person, not a second
@@ -1784,6 +1784,72 @@ named the person, and the screen ended there.
 
 Pinned by `RegisterWorkerPanel.test.tsx`, `test_registration_namesake.py`,
 `test_person_match.py`, `test_similar_people.py` and the race in
+`test_concurrency.py`.
+
+### Two cards of one person become one («ДЛ-1b», P-159 D6–D8, D10, D11, 25.11.2026)
+
+The server side; the screens are «ДЛ-1c». Three routes under `/api/v1/admin`,
+each behind `merge_workers` alone («Об'єднання дублів і видалення порожніх
+карток», `PROGRAMMER_ONLY_PERMISSIONS` — a director holds every right but this
+one, `test_permissions`): `GET /workers/{id}/merge-preview?into=`,
+`POST /workers/{id}/merge {into, digest}` and `POST /workers/{id}/remove-empty`.
+`{id}` is the card that goes, `into` the card that stays. The service is
+`services/worker_merge.py`.
+
+- **Every foreign key to `workers.id` has a named rule** (`MERGE_RULES`,
+  85 keys on 25.11.2026); `test_worker_merge_rules.py` fails on a key without
+  one and on a rule whose unique index is not the table's real one, both ways.
+  `REPOINT` (62) — actors and facts with no unique index: output, money already
+  recorded, journals, door events, every `*_by_id`. `MARKS` (1) —
+  `attendances.worker_id`: per shift a mark only the duplicate has moves; where
+  both have one, a real mark (`edited_by_id` set) beats an untouched prefill,
+  otherwise the kept card's stays; the loser is copied to `voided_attendances`
+  beside the kept card with reason `merge` and deleted. `MOVE_KEEP_KEPT` (6) —
+  resets, door presence days, trainee questions, requests, shared-access
+  holders, table seats: rows move, a row whose key the kept card already holds
+  goes into the tombstone. `FILL_GAP` (7) — photo, badge, device, notification
+  and screen settings, `worker_employment_kinds`, `worker_pay_rates`: taken
+  over only when the kept card has none, so a merge never changes the kept
+  card's pay or «Оформлення»; the same for phone, e-mail, Telegram chat and
+  password. `REFUSE_ON_CONFLICT` (4) — `paid_days`, `premium_paid_days`,
+  `shifts.foreman_id`, `hik_persons`: a clash is a blocker naming the days and
+  the repair. `DROP` (4) — sessions, home sessions and the duplicate's own
+  «Це інша людина» pairs. `OFFBOARDINGS` (1) — an open checklist blocks, a
+  finished one goes into the tombstone with its steps.
+- **What refuses a merge.** The preview lists blockers as sentences with the
+  repair, and the merge refuses while one stands (409, `merge_blocked`): the
+  creator's card; one's own card; a hidden card (to somebody who may not see
+  hidden people the pair answers the same 404 as a card that does not exist);
+  an archived kept card («спершу відновіть картку з архіву» — the preview says
+  `kept_archived`); a duplicate carrying manager rights the kept card lacks;
+  the four conflicts above; an open offboarding. The preview's `digest` is a
+  hash of the whole plan, the marks of both cards included: a mark saved
+  between the preview and the press refuses with «Дані змінилися — перегляньте
+  ще раз» (409, `merge_stale`).
+- **One transaction.** Both rows locked `FOR UPDATE` in id order — a foreman's
+  save of the duplicate's mark waits on the foreign key and is refused once the
+  card is gone (the race in `test_concurrency.py`); the plan rebuilt and its
+  digest compared; the archive's own cleanup reused (`revoke_all`,
+  `release_for_worker`); the rules in one fixed order; the tombstone; a line in
+  the kept card's journal and in the plant-wide one; the card deleted.
+- **The tombstone, `worker_removals`.** One row per removed card: its number
+  (unique, never issued again — the allocator skips it and the create/profile
+  refusal names it), its name, the kept card, who and when, and the plan: the
+  card's own non-secret fields and per key what moved, what was voided and
+  every row kept aside, without a credential or a binary column. A typed
+  number of a merged card — the table's number + PIN, the management door,
+  the bot's number step, print-for-somebody — names the kept card
+  (`services/removed_numbers.py`); a live card holding the number always wins.
+- **The empty card.** `remove-empty` removes a card only while it holds
+  nothing a person did: no worked hour (a present mark somebody saved), no
+  output, no pay, no door event, nothing it is the author of. Its absence marks
+  and untouched prefills are copied to `voided_attendances` with reason
+  `empty_card`; the tombstone is kind `empty`. Otherwise 409 `empty_refused`
+  with `holds` — each thing and its count — and a sentence pointing at the
+  merge or the archive.
+
+Pinned by `test_worker_merge.py`, `test_worker_merge_rules.py`,
+`test_worker_removals_schema.py`, the route-gate test and the race in
 `test_concurrency.py`.
 
 ## A person leaves the roster one way: «Архівувати» («Ш-3», 16.10.2026)
