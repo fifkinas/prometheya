@@ -1134,7 +1134,7 @@ async def find_similar_workers(
     listed; `any` still says a similar card exists, with the sentence that
     names nobody.
     """
-    people = await similar_people.find_similar(db, name, exclude_id=exclude_id)
+    people = await similar_people.find_similar(db, name, viewer=current_user, exclude_id=exclude_id)
     return {
         "status": "success",
         "data": {

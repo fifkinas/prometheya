@@ -33,6 +33,7 @@ from sqlalchemy.orm import load_only
 from core.errors import ConflictError
 from core.person_match import Similarity, similarity, surname_key, tokens
 from core.schemas import post_label
+from core.stealth import stealth_mask
 from core.timeutils import to_kyiv
 from database.models import AdminActionLog, Worker, WorkerJournalEntry
 from services import worker_journal
@@ -78,7 +79,11 @@ async def lock_name(db: AsyncSession, full_name: str) -> None:
 
 
 async def find_similar(
-    db: AsyncSession, full_name: str, *, exclude_id: int | None = None
+    db: AsyncSession,
+    full_name: str,
+    *,
+    viewer: Worker | None,
+    exclude_id: int | None = None,
 ) -> list[SimilarPerson]:
     """Every card `full_name` resembles: on the roster first, then archived.
 
@@ -87,6 +92,13 @@ async def find_similar(
     sorts a list.
     `exclude_id` is the card being renamed, which would otherwise match
     itself.
+
+    `viewer` is who reads the answer, and it is required so that no caller
+    can forget it: the «Додав(ла)» line names the registrar, and a hidden
+    registrar is «приховано» below the stealth gate (M2-21a), exactly as
+    every other journal name is. The journal line keeps no actor id, so the
+    mask goes by the stored name — the rule `core.stealth.StealthMask.name`
+    already applies to an id-less name.
     """
     if len(tokens(full_name)) < 2:
         return []
@@ -142,6 +154,7 @@ async def find_similar(
                 registered[worker_id] = (actor_name, created_at)
 
         ranks = await spec_priority_map(db)
+        mask = await stealth_mask(db, viewer)
 
     found.sort(key=lambda pair: (pair[0].archived_at is not None, worker_sort_key(ranks, pair[0])))
     people = []
@@ -158,7 +171,7 @@ async def find_similar(
                 # `is True`: a legacy NULL is a visible card (invariant 4).
                 hidden=card.is_hidden is True,
                 kind=kind,
-                registered_by=actor,
+                registered_by=mask.name(None, actor),
                 registered_at=at,
             )
         )

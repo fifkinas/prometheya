@@ -14,6 +14,7 @@ import uuid
 import pytest
 from sqlalchemy import select
 
+from core.stealth import HIDDEN_NAME
 from core.timeutils import now_kyiv
 from database.models import AdminActionLog, WorkerJournalEntry
 
@@ -257,3 +258,60 @@ async def test_a_case_only_correction_is_not_asked(client, db, make_worker, auth
     )
 
     assert res.status_code == 200, res.text
+
+
+async def _registered_by(db, card, actor_name):
+    """The card's «registration» journal line, written by `actor_name`."""
+    db.add(
+        WorkerJournalEntry(
+            worker_id=card.id,
+            actor_name=actor_name,
+            action_type="registration",
+            details="Зареєстровано",
+        )
+    )
+    await db.flush()
+
+
+async def _registrar_seen_by(client, viewer, auth_cookie, name):
+    res = await client.get(SIMILAR, params={"name": name}, headers=auth_cookie(viewer))
+    assert res.status_code == 200, res.text
+    [match] = res.json()["data"]["matches"]
+    return match["registered_by"]
+
+
+async def test_a_hidden_registrar_is_masked_below_the_stealth_gate(
+    client, db, make_worker, auth_cookie
+):
+    """M2-21a: the registration line never names a hidden person to a foreman."""
+    foreman = await make_worker("sub_admin")
+    shift_lead = await make_worker("shift_lead")
+    registrar = await make_worker("hr", full_name=f"{_surname()} Прихована", is_hidden=True)
+    surname = _surname()
+    card = await make_worker(full_name=f"{surname} Василь Іванович")
+    await _registered_by(db, card, registrar.full_name)
+
+    below = await _registrar_seen_by(client, foreman, auth_cookie, f"{surname} Василь")
+    above = await _registrar_seen_by(client, shift_lead, auth_cookie, f"{surname} Василь")
+
+    assert below == HIDDEN_NAME
+    assert above == registrar.full_name
+
+    # The 409 the create route answers carries the same masked line.
+    refused = await _register(client, auth_cookie(foreman), f"{surname} Василь")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["matches"][0]["registered_by"] == HIDDEN_NAME
+    assert registrar.full_name not in refused.text
+
+
+async def test_an_ordinary_registrar_is_named_to_both_readers(client, db, make_worker, auth_cookie):
+    foreman = await make_worker("sub_admin")
+    shift_lead = await make_worker("shift_lead")
+    registrar = await make_worker("hr", full_name=f"{_surname()} Звичайна")
+    surname = _surname()
+    card = await make_worker(full_name=f"{surname} Петро Іванович")
+    await _registered_by(db, card, registrar.full_name)
+
+    for viewer in (foreman, shift_lead):
+        seen = await _registrar_seen_by(client, viewer, auth_cookie, f"{surname} Петро")
+        assert seen == registrar.full_name

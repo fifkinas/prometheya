@@ -337,7 +337,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     # serialised, and the second one reads the first one's card (P-158).
     allow_duplicate = bool(getattr(data, "allow_duplicate_name", False))
     await similar_people.lock_name(db, full_name)
-    similar = await similar_people.find_similar(db, full_name)
+    similar = await similar_people.find_similar(db, full_name, viewer=current_user)
     if similar and not allow_duplicate:
         raise similar_people.similar_refusal(similar)
 
@@ -1012,7 +1012,9 @@ async def update_worker_profile(
         if new_name != worker.full_name:
             if name_key(new_name) != name_key(worker.full_name):
                 await similar_people.lock_name(db, new_name)
-                similar = await similar_people.find_similar(db, new_name, exclude_id=worker.id)
+                similar = await similar_people.find_similar(
+                    db, new_name, viewer=current_user, exclude_id=worker.id
+                )
                 if similar and not getattr(data, "allow_duplicate_name", False):
                     raise similar_people.similar_refusal(similar)
                 renamed_past = similar
