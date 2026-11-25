@@ -74,6 +74,8 @@ export interface SeedState {
     /** The director's email, the login screen's one field. */
     admin_contact: string;
     battery: { id: number; name: string };
+    /** The one card with components and stock («У-9a» live walk); `battery` has none. */
+    order_battery: { id: number; name: string };
     workplaces: Record<
         | 'weld'
         | 'solder'

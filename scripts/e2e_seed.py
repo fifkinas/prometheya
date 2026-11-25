@@ -25,6 +25,7 @@ import json
 import os
 import sys
 from datetime import timedelta
+from decimal import Decimal
 
 from sqlalchemy import select, update
 
@@ -36,15 +37,19 @@ from core.timeutils import now_kyiv
 from database.config import DATABASE_URL, AsyncSessionLocal
 from database.models import (
     BatteryConfig,
+    BatterySpec,
     BatteryUnit,
+    Material,
     Printer,
     ProductionSettings,
     StageEvent,
+    Warehouse,
     Worker,
     WorkerBadge,
     Workplace,
     WorkplaceBinding,
 )
+from services import warehouse_ledger
 from services.kiosk_service import change_kiosk_password
 
 MARKER = "E2E_SEED_JSON"
@@ -130,6 +135,15 @@ FORECAST_SERIAL_BASE = 9_180_000_000
 
 BATTERY_NAME = "e2e_battery"
 
+# «У-9a» live walk (e2e/order-form.spec.ts): one card WITH a bill of material
+# and the material on the shelf, so the plant's answer can be
+# «Складу вистачає». `e2e_battery` has no components and answers the plant's
+# state today, «не заповнено комплектуючі». A card and a material of their
+# own: no other flow orders, prints or scans either.
+ORDER_BATTERY_NAME = "e2e_order_battery"
+ORDER_MATERIAL = ("e2e_Конектор XT60", "шт")
+ORDER_MATERIAL_STOCK = Decimal(1000)
+
 # The director's contact for the login screen's one field (`/auth/identify`).
 # `.test` is reserved (RFC 2606): nothing can ever be delivered to it.
 ADMIN_EMAIL = "e2e-director@prometheya.test"
@@ -186,7 +200,27 @@ async def seed(kiosk_password: str, admin_password: str) -> dict:
 
         battery = BatteryConfig(name=BATTERY_NAME, norm=10, norm_weld=10)
         db.add(battery)
+        order_battery = BatteryConfig(name=ORDER_BATTERY_NAME, norm=10, norm_weld=10)
+        material = Material(name=ORDER_MATERIAL[0], unit=ORDER_MATERIAL[1])
+        db.add_all([order_battery, material])
         await db.flush()
+        db.add(
+            BatterySpec(battery_id=order_battery.id, material_id=material.id, quantity_per_unit=1)
+        )
+        # The receipt the warehouse would write: the shelf and the total in one
+        # move (`warehouse_ledger.apply`), on the migration's default warehouse.
+        warehouse_id = (
+            await db.execute(select(Warehouse.id).where(Warehouse.is_default.is_(True)))
+        ).scalar_one()
+        await warehouse_ledger.apply(
+            db,
+            material_id=material.id,
+            warehouse_id=warehouse_id,
+            delta=ORDER_MATERIAL_STOCK,
+            tx_type="IN",
+            actor=people["admin"],
+            comment="e2e",
+        )
 
         # The «forecast» welder's morning, written as the welding station would
         # have written it: a seat, then one welded event per pack, each pack
@@ -265,6 +299,7 @@ async def seed(kiosk_password: str, admin_password: str) -> dict:
 
         return {
             "battery": {"id": battery.id, "name": battery.name},
+            "order_battery": {"id": order_battery.id, "name": order_battery.name},
             "workplaces": {
                 # The id as well as the code: the panel routes «М» sets up with
                 # address a table by id, the way every screen that holds a
