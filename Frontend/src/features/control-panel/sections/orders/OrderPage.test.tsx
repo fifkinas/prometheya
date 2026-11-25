@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import OrderPage from './OrderPage';
 import { ApiError } from '@/api/client';
 import { ordersApi, type OrderDetail } from '@/api/orders.api';
+import { foremanKeys } from '@/api/queryKeys';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { orderDetail, orderItem, stockAnswer, stockLine } from '@/test/orders';
 
@@ -54,18 +55,86 @@ function renderPage(detail: OrderDetail, notes: string[] = []) {
             </ToastProvider>
         </QueryClientProvider>
     );
+    // The signed-in card whose draft this browser keeps (a test person).
+    queryClient.setQueryData(foremanKeys.session(), { status: 'success', worker_pk: 7 });
     const onEdit = vi.fn();
     const onBack = vi.fn();
-    render(<OrderPage id={detail.id} notes={notes} onBack={onBack} onEdit={onEdit} />, {
-        wrapper,
-    });
-    return { onEdit, onBack };
+    const onRepeat = vi.fn();
+    const onOpenDraft = vi.fn();
+    render(
+        <OrderPage
+            id={detail.id}
+            notes={notes}
+            onBack={onBack}
+            onEdit={onEdit}
+            onRepeat={onRepeat}
+            onOpenDraft={onOpenDraft}
+        />,
+        { wrapper },
+    );
+    return { onEdit, onBack, onRepeat, onOpenDraft };
+}
+
+/** A draft of a new order kept by the test person 7, written at 14:05 Kyiv. */
+function keepDraft() {
+    window.localStorage.setItem(
+        'orders:draft:7',
+        JSON.stringify({
+            customer: 'Замовник Б',
+            external_number: '',
+            due: '',
+            note: '',
+            lines: [],
+            token: 'kept-token',
+            files: 0,
+            saved_at: new Date(Date.now() - 60_000).toISOString(),
+        }),
+    );
 }
 
 const SHIP_REFUSAL =
     'PRO-3S4P-21700-EVE50E: готово 312 з 1500 — відвантажити можна після ВТК решти';
 
 describe('OrderPage', () => {
+    describe('«Повторити замовлення» (P-167 D8)', () => {
+        beforeEach(() => window.localStorage.clear());
+
+        it('stands on an order of any status and opens the new form at once with no draft', async () => {
+            const user = userEvent.setup();
+            const detail = orderDetail({ status: 'shipped' });
+            const { onRepeat } = renderPage(detail);
+            await user.click(await screen.findByRole('button', { name: 'Повторити замовлення' }));
+            expect(onRepeat).toHaveBeenCalledWith(detail);
+        });
+
+        it('with a draft kept asks in place: replace it with this order', async () => {
+            keepDraft();
+            const user = userEvent.setup();
+            const detail = orderDetail();
+            const { onRepeat, onOpenDraft } = renderPage(detail);
+            await user.click(await screen.findByRole('button', { name: 'Повторити замовлення' }));
+            const asked = screen.getByRole('group', { name: 'Чернетка нового замовлення' });
+            expect(asked).toHaveTextContent(/^Є чернетка від \d{2}\.\d{2} \d{2}:\d{2}/);
+            expect(onRepeat).not.toHaveBeenCalled();
+            expect(screen.queryByRole('dialog')).toBeNull();
+            await user.click(
+                within(asked).getByRole('button', { name: 'Замінити її цим замовленням' }),
+            );
+            expect(onRepeat).toHaveBeenCalledWith(detail);
+            expect(onOpenDraft).not.toHaveBeenCalled();
+        });
+
+        it('with a draft kept asks in place: open the draft instead', async () => {
+            keepDraft();
+            const user = userEvent.setup();
+            const { onRepeat, onOpenDraft } = renderPage(orderDetail({ status: 'cancelled' }));
+            await user.click(await screen.findByRole('button', { name: 'Повторити замовлення' }));
+            await user.click(screen.getByRole('button', { name: 'Відкрити чернетку' }));
+            expect(onOpenDraft).toHaveBeenCalledTimes(1);
+            expect(onRepeat).not.toHaveBeenCalled();
+        });
+    });
+
     beforeEach(() => {
         vi.mocked(ordersApi.ship).mockReset();
         vi.mocked(ordersApi.cancel).mockReset();

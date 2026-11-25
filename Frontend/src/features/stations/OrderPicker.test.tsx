@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { StationOrder, StationOrderItem } from '@/api/production.api';
+import { sentence } from '@/test/text';
 import OrderPicker from './OrderPicker';
 
 function item(
@@ -68,9 +69,15 @@ describe('OrderPicker («У-8»)', () => {
         );
 
         expect(
-            screen.getByText('Надруковано повністю, чекають наступних етапів: № 12, № 14'),
+            screen.getByText(
+                sentence('Надруковано повністю, чекають наступних етапів: № 12, № 14'),
+            ),
         ).toBeInTheDocument();
-        expect(screen.getByText('Замовлення № 13')).toBeInTheDocument();
-        expect(screen.queryByText('Замовлення № 12')).not.toBeInTheDocument();
+        const titled = (id: number) =>
+            screen
+                .queryAllByText(sentence(`№ ${String(id)}`))
+                .filter((el) => el.parentElement?.textContent?.startsWith('Замовлення'));
+        expect(titled(13)).toHaveLength(1);
+        expect(titled(12)).toHaveLength(0);
     });
 });

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import OrdersCard from './OrdersCard';
 import * as fx from './overviewFixtures';
 import { answered, failed } from './testQuery';
+import { sentence } from '@/test/text';
 
 const TODAY = '2026-11-06';
 
@@ -15,16 +16,18 @@ describe('OrdersCard', () => {
         const rows = screen.getAllByRole('listitem');
         const second = rows[1];
         if (!second) throw new Error('fewer than two rows');
-        expect(rows.map((row) => row.textContent?.slice(0, 5))).toEqual([
+        expect(rows.map((row) => row.textContent?.replace(/\s/g, ' ').slice(0, 5))).toEqual([
             '№ 423',
             '№ 418',
             '№ 421',
         ]);
-        // The number is a mono span of its own («Р-27f»): set in Plex Mono, read with the customer.
-        expect(within(second).getByText('№ 418')).toHaveClass('font-mono');
-        expect(within(second).getByText('№ 418').parentElement).toHaveTextContent(
-            '№ 418 · ФОП Гнатюк',
-        );
+        // The number is an `OrderNo` («У-9a» wave 2): «№» in the sans face, the
+        // digits in Plex Mono with tabular figures, read with the customer.
+        const number = within(second).getByText(sentence('№ 418'));
+        expect(within(number).getByText('№')).toHaveClass('font-sans');
+        expect(within(number).getByText('418')).toHaveClass('font-mono', 'tabular-nums');
+        expect(number).not.toHaveClass('font-mono');
+        expect(number.parentElement).toHaveTextContent('№ 418 · ФОП Гнатюк');
         expect(within(second).getByText('PRO-8S4P-21700-50S')).toHaveClass('font-mono');
         expect(within(second).getByText('PRO-8S4P-21700-50S')).toBeInTheDocument();
         expect(within(second).getByText('164 з 200')).toBeInTheDocument();

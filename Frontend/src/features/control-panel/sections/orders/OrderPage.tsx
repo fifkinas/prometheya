@@ -29,6 +29,8 @@ import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { kyivDayClock } from '../production/kyivClock';
 import ProductivityTable from '../production/ProductivityTable';
 import { amount } from './amount';
+import { OrderNo } from './OrderNo';
+import { draftWhen, readDraft, useDraftOwner, type StoredDraft } from './form/useOrderDraft';
 import { EtaBlock, OrderProgress } from './OrderProgress';
 import OrderStockLines from './OrderStockLines';
 import {
@@ -778,8 +780,24 @@ function Shipments({ order }: { order: OrderDetail }) {
 
 /** «Виправити», «Скасувати», «Відвантажено» — as the server's `acts` allow, nothing else.
     «ЗВ-1»: a server that sends `may_send` ships through «Відправки»; the old
-    whole-order button stays only for an older server. */
-function Acts({ order, onEdit }: { order: OrderDetail; onEdit: () => void }) {
+    whole-order button stays only for an older server.
+    «Повторити замовлення» (P-167 D8) stands on every order, any status, for
+    whoever reaches this page — the same as «Нове замовлення» on the list,
+    which reads no right of its own either: the server's `POST /orders` does.
+    With a draft already kept it asks in place, not in a dialog. */
+function Acts({
+    order,
+    onEdit,
+    onRepeat,
+    onOpenDraft,
+}: {
+    order: OrderDetail;
+    onEdit: () => void;
+    onRepeat: (order: OrderDetail) => void;
+    onOpenDraft: () => void;
+}) {
+    const owner = useDraftOwner();
+    const [kept, setKept] = useState<StoredDraft | null>(null);
     const queryClient = useQueryClient();
     const confirm = useConfirm();
     const [cancelling, setCancelling] = useState(false);
@@ -807,7 +825,12 @@ function Acts({ order, onEdit }: { order: OrderDetail; onEdit: () => void }) {
 
     const { acts } = order;
     const oldShip = acts.may_send === undefined && (acts.may_ship || Boolean(acts.ship_refusal));
-    if (!acts.may_edit && !acts.may_cancel && !oldShip) return null;
+
+    const askRepeat = () => {
+        const draft = readDraft(owner);
+        if (draft) setKept(draft);
+        else onRepeat(order);
+    };
 
     const askShip = async () => {
         setError(null);
@@ -840,6 +863,9 @@ function Acts({ order, onEdit }: { order: OrderDetail; onEdit: () => void }) {
                         Виправити
                     </Button>
                 )}
+                <Button variant="outline" onClick={askRepeat} aria-expanded={kept !== null}>
+                    Повторити замовлення
+                </Button>
                 {oldShip && (
                     <Button
                         variant="success"
@@ -862,6 +888,23 @@ function Acts({ order, onEdit }: { order: OrderDetail; onEdit: () => void }) {
                     </Button>
                 )}
             </div>
+            {kept && (
+                <div
+                    role="group"
+                    aria-label="Чернетка нового замовлення"
+                    className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-line bg-surface-raised px-4 py-3"
+                >
+                    <span className="text-sm text-ink">
+                        Є чернетка від {draftWhen(kept.saved_at)}
+                    </span>
+                    <Button size="sm" variant="outline" onClick={() => onRepeat(order)}>
+                        Замінити її цим замовленням
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={onOpenDraft}>
+                        Відкрити чернетку
+                    </Button>
+                </div>
+            )}
             {oldShip && acts.ship_refusal && (
                 <p className="m-0 text-sm text-ink-muted">{acts.ship_refusal}</p>
             )}
@@ -909,11 +952,15 @@ export default function OrderPage({
     notes,
     onBack,
     onEdit,
+    onRepeat,
+    onOpenDraft,
 }: {
     id: number;
     notes: string[];
     onBack: () => void;
     onEdit: () => void;
+    onRepeat: (order: OrderDetail) => void;
+    onOpenDraft: () => void;
 }) {
     const detail = useQuery({
         queryKey: orderKeys.one(id),
@@ -951,7 +998,7 @@ export default function OrderPage({
                     title={
                         <span className="flex flex-wrap items-center gap-3">
                             <span>
-                                Замовлення <span className="font-mono">{orderTitle(order)}</span>
+                                Замовлення <OrderNo id={order.id} />
                             </span>
                             <Badge tone={STATUS_TONES[order.status]} size="sm">
                                 {STATUS_WORDS[order.status]}
@@ -1021,7 +1068,12 @@ export default function OrderPage({
                 )}
 
                 <div className="mt-5">
-                    <Acts order={order} onEdit={onEdit} />
+                    <Acts
+                        order={order}
+                        onEdit={onEdit}
+                        onRepeat={onRepeat}
+                        onOpenDraft={onOpenDraft}
+                    />
                 </div>
             </Card>
 

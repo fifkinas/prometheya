@@ -3,7 +3,7 @@ import { useId, useRef, useState } from 'react';
 import { ORDER_FILE_MAX_BYTES, type OrderFileKind } from '@/api/orders.api';
 import { Button, Select } from '@/components/ui';
 
-import { FILE_KIND_WORDS, fileSize } from '../words';
+import { fileSize } from '../words';
 
 /** The server's own cap, so the eleventh file is refused before it is sent. */
 const FILES_MAX = 10;
@@ -13,11 +13,27 @@ export interface PendingFile {
     kind: OrderFileKind;
 }
 
+const KIND_OPTIONS = [
+    { value: 'invoice', label: 'Накладна' },
+    { value: 'other', label: 'Інший документ' },
+];
+
+/** A PDF or a picture — what an invoice arrives as. */
+const looksLikeInvoice = (file: File): boolean =>
+    file.type === 'application/pdf' ||
+    file.type.startsWith('image/') ||
+    /\.(pdf|png|jpe?g)$/i.test(file.name);
+
 /**
- * «Файли» of a new order — the block of the form before «У-9a», moved as it
- * was (only its label raised to the form's 12 px floor) (wave 2 reworks it: a kind per file and a drop target, P-167 D6). The
- * files are attached right after the placement; one that fails then is named
- * on the order page, where «Прикріпити файл» repairs it.
+ * «Файли» of a new order («У-9a» wave 2, P-167 D6): one area — drop the files
+ * here or «Вибрати файли» (a real file input under the button; the drop
+ * target is a convenience, the button always works). Every chosen file is a
+ * row with ITS OWN kind: the first PDF or picture is «Накладна» unless one
+ * already is, the rest «Інший документ» — the kind is chosen after the file,
+ * where it can be seen what the file is.
+ *
+ * The files are attached right after the placement; one that fails then is
+ * named on the order page, where «Прикріпити файл» repairs it.
  */
 export default function OrderFiles({
     files,
@@ -27,10 +43,9 @@ export default function OrderFiles({
     onFiles: (files: PendingFile[]) => void;
 }) {
     const inputId = useId();
-    const kindId = useId();
     const fileInput = useRef<HTMLInputElement>(null);
-    const [fileKind, setFileKind] = useState<OrderFileKind>('invoice');
     const [fileError, setFileError] = useState<string | null>(null);
+    const [over, setOver] = useState(false);
 
     const addFiles = (picked: FileList | null) => {
         setFileError(null);
@@ -44,7 +59,11 @@ export default function OrderFiles({
                 setFileError(`${file.name}: файл до 5 МБ — зменште його або зробіть PDF.`);
                 continue;
             }
-            next.push({ file, kind: fileKind });
+            const invoiceTaken = next.some((pending) => pending.kind === 'invoice');
+            next.push({
+                file,
+                kind: !invoiceTaken && looksLikeInvoice(file) ? 'invoice' : 'other',
+            });
         }
         onFiles(next);
         if (fileInput.current) fileInput.current.value = '';
@@ -61,18 +80,37 @@ export default function OrderFiles({
                 <ul className="m-0 list-none divide-y divide-line rounded-lg border border-line p-0">
                     {files.map((pending, index) => (
                         <li
-                            key={`${pending.file.name}-${index}`}
-                            className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2"
+                            key={`${pending.file.name}-${String(index)}`}
+                            className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2"
                         >
-                            <span className="text-sm text-ink-muted">
-                                {FILE_KIND_WORDS[pending.kind]}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate text-sm text-ink">
+                            {/* On a phone the name wraps anywhere and the row grows;
+                                at 640 px and up it is one line with «…». */}
+                            <span className="min-w-0 flex-1 basis-40 text-sm text-ink [overflow-wrap:anywhere] sm:truncate">
                                 {pending.file.name}
                             </span>
-                            <span className="text-[13px] text-ink-subtle sm:text-xs">
+                            <span className="text-[13px] text-ink-subtle tabular-nums sm:text-xs">
                                 {fileSize(pending.file.size)}
                             </span>
+                            <div className="w-44">
+                                <Select
+                                    selectSize="sm"
+                                    aria-label={`Що це за файл: ${pending.file.name}`}
+                                    value={pending.kind}
+                                    onChange={(e) =>
+                                        onFiles(
+                                            files.map((row, i) =>
+                                                i === index
+                                                    ? {
+                                                          ...row,
+                                                          kind: e.target.value as OrderFileKind,
+                                                      }
+                                                    : row,
+                                            ),
+                                        )
+                                    }
+                                    options={KIND_OPTIONS}
+                                />
+                            </div>
                             <Button
                                 type="button"
                                 size="sm"
@@ -86,28 +124,27 @@ export default function OrderFiles({
                     ))}
                 </ul>
             )}
-            <div className="flex flex-wrap items-end gap-3">
-                <div className="flex w-56 flex-col gap-2">
-                    {/* The label at the form's 12 px floor, not the primitive's 11 px overline. */}
-                    <label htmlFor={kindId} className="pl-2 overline text-[13px]! sm:text-xs!">
-                        Що це за файл
-                    </label>
-                    <Select
-                        id={kindId}
-                        selectSize="sm"
-                        value={fileKind}
-                        onChange={(e) => setFileKind(e.target.value as OrderFileKind)}
-                        options={[
-                            { value: 'invoice', label: 'Накладна' },
-                            { value: 'other', label: 'Інший документ' },
-                        ]}
-                    />
-                </div>
+            <div
+                onDragOver={(e) => {
+                    e.preventDefault();
+                    setOver(true);
+                }}
+                onDragLeave={() => setOver(false)}
+                onDrop={(e) => {
+                    e.preventDefault();
+                    setOver(false);
+                    addFiles(e.dataTransfer.files);
+                }}
+                className={`flex flex-wrap items-center gap-3 rounded-lg border border-dashed px-4 py-4 transition-colors ${
+                    over ? 'border-accent bg-accent/10' : 'border-line'
+                }`}
+            >
+                <span className="text-sm text-ink-muted">Перетягніть файли сюди або</span>
                 <input
                     ref={fileInput}
                     id={inputId}
                     type="file"
-                    aria-label="Файл до замовлення"
+                    aria-label="Файли до замовлення"
                     multiple
                     className="sr-only"
                     accept=".pdf,.png,.jpg,.jpeg,.xlsx,.docx"
@@ -119,7 +156,7 @@ export default function OrderFiles({
                     variant="outline"
                     onClick={() => fileInput.current?.click()}
                 >
-                    Вибрати файл
+                    Вибрати файли
                 </Button>
             </div>
             {fileError && (

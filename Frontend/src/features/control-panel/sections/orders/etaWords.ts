@@ -81,8 +81,5 @@ export function etaSentence(eta: OrderEta): string {
     }`;
 }
 
-/** «№ 11, № 9» — the orders that stand before this one. */
-export const aheadWords = (ids: number[]): string => ids.map((id) => `№ ${id}`).join(', ');
-
 export const hoursOf = (seconds: number): string =>
     `${(seconds / 3600).toLocaleString('uk-UA', { maximumFractionDigits: 1 })} год`;
