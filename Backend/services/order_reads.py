@@ -832,9 +832,16 @@ async def _read_window(db: AsyncSession, today: date) -> eta.Window:
     return window
 
 
+def _placement_ranks(orders: list[ProductionOrder]) -> dict[int, int]:
+    """Each order's rank by placement (`placed_at`, then id) -- the queue's tie rule."""
+    ranked = sorted(orders, key=lambda o: (o.placed_at, o.id))
+    return {order.id: rank for rank, order in enumerate(ranked)}
+
+
 def _queued(
     orders: list[ProductionOrder], counts: dict[int, dict[int, dict[str, int]]]
 ) -> list[eta.QueuedOrder]:
+    ranks = _placement_ranks(orders)
     return [
         eta.QueuedOrder(
             order_id=order.id,
@@ -846,6 +853,8 @@ def _queued(
                 )
                 for item in order.items
             ],
+            due_date=order.due_date,
+            seq=ranks[order.id],
         )
         for order in orders
     ]
@@ -863,11 +872,9 @@ async def estimate(
     return eta.estimate_queue(window, _queued(orders, counts), today, route)
 
 
-async def order_eta(
-    db: AsyncSession, order: ProductionOrder, route: Route = FULL_ROUTE
-) -> dict[str, Any] | None:
-    """One order's answer: the whole queue is walked, because what stands before it counts."""
-    queue = list(
+async def _placed_queue(db: AsyncSession) -> list[ProductionOrder]:
+    """The orders in work in the queue's order: due date first, undated last, then placement."""
+    return list(
         (
             await db.execute(
                 select(ProductionOrder)
@@ -884,5 +891,82 @@ async def order_eta(
         .scalars()
         .all()
     )
+
+
+async def order_eta(
+    db: AsyncSession, order: ProductionOrder, route: Route = FULL_ROUTE
+) -> dict[str, Any] | None:
+    """One order's answer: the whole queue is walked, because what stands before it counts."""
+    queue = await _placed_queue(db)
     counts = await stage_counts(db, [o.id for o in queue])
     return (await estimate(db, queue, counts, route)).get(order.id)
+
+
+async def draft_eta(
+    db: AsyncSession,
+    rows: list[tuple[int, int]],
+    due_date: date | None,
+    order_id: int | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The draft's date and its place in the queue, before the press («У-9b», P-167 D3).
+
+    A pure read: the placed queue is loaded as `order_eta` loads it, the draft
+    goes in where its term places it (`eta.with_draft`) -- or, with `order_id`
+    of an order in work, that order is MOVED there with the rows as typed and
+    its own scans -- and `eta.estimate_queue` runs with and without it. The
+    answer is the draft's `OrderEta`, plus `clean_due` when the term is set and
+    not clean (late itself, or pushing somebody past theirs): the earliest term
+    that is (`eta.earliest_clean_due`). The queue is `ahead` (the ids before
+    it) and `late` (`eta.pushed_late`). The window is the cached one
+    (`eta_window`), so the walk costs the arithmetic and three short reads.
+    """
+    orders = await _placed_queue(db)
+    counts = await stage_counts(db, [o.id for o in orders])
+    route = await production_service.scan_route(db)
+    today = today_kyiv()
+    window = await eta_window(db, today)
+    queue = _queued(orders, counts)
+    ranks = {q.order_id: q.seq for q in queue}
+    moved = order_id is not None and order_id in ranks
+    draft_id = order_id if moved and order_id is not None else eta.DRAFT_ID
+    own_counts = counts.get(draft_id, {}) if moved else {}
+    draft = eta.QueuedOrder(
+        order_id=draft_id,
+        rows=[
+            eta.Row(battery_id=battery_id, quantity=quantity, counts=own_counts.get(battery_id, {}))
+            for battery_id, quantity in rows
+        ],
+        due_date=due_date,
+        # A new draft is the newest placement; a moved order keeps its own rank.
+        seq=ranks[draft_id] if moved else len(queue),
+    )
+    before = eta.estimate_queue(window, queue, today, route)
+    after = eta.estimate_queue(window, eta.with_draft(queue, draft), today, route)
+    answer = dict(after[draft_id])
+    late = eta.pushed_late(queue, before, after, draft_id)
+    if due_date is not None and answer.get("state") == "estimate":
+        in_time = date.fromisoformat(answer["at"]) <= due_date
+        if late or not in_time:
+            clean = eta.earliest_clean_due(window, queue, draft, today, route)
+            if clean is not None:
+                answer["clean_due"] = clean.isoformat()
+    return answer, {"ahead": list(answer.get("ahead", [])), "late": late}
+
+
+CUSTOMERS_LIMIT = 20
+
+
+async def customers(db: AsyncSession) -> list[str]:
+    """The customers of the orders not cancelled, newest first, at most twenty (P-167 D4).
+
+    Each name once, by its newest order: the form offers them under «Замовник»
+    so a typo does not become a second customer."""
+    newest = func.max(ProductionOrder.placed_at)
+    rows = await db.execute(
+        select(ProductionOrder.customer)
+        .where(ProductionOrder.status != "cancelled", ProductionOrder.customer != "")
+        .group_by(ProductionOrder.customer)
+        .order_by(newest.desc(), ProductionOrder.customer)
+        .limit(CUSTOMERS_LIMIT)
+    )
+    return [name for (name,) in rows.all()]

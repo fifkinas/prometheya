@@ -894,6 +894,8 @@ CONSTRAINT_MESSAGES = {
     # «ЗВ-0a»: «Етапи зі сканером» and the stage an order shipped by.
     "ck_production_settings_route_not_empty": "Потрібен хоча б один етап зі сканером.",
     "ck_production_orders_shipped_stage": "Невідомий етап відвантаження.",
+    # «У-9b»: one press, one order. The service reads the token first; this is the floor.
+    "uq_production_orders_client_token": "Це замовлення вже розміщено — оновіть список",
     # «ЗВ-1»: shipments per article. The act checks each first; these are floors.
     "uq_production_order_items_id_order": (
         "Цей рядок замовлення вже існує — оновіть сторінку замовлення"

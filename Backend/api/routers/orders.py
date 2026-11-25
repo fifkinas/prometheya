@@ -70,6 +70,8 @@ class NewOrder(OrderDraft):
     # «Розмістити попри нестачу»: the partner read the short lines and places
     # the order anyway; without it a short answer refuses the placement.
     acknowledge_short: bool = False
+    # «У-9b»: the UUID the form minted when it opened -- one press, one order.
+    client_token: str | None = Field(default=None, max_length=36)
 
 
 class OrderCorrection(OrderDraft):
@@ -78,6 +80,9 @@ class OrderCorrection(OrderDraft):
 
 class StockDraft(BaseModel):
     items: list[OrderItemDraft] = Field(default_factory=list, max_length=200)
+    # «У-9b»: the term as typed, and the order being corrected («Виправити»).
+    due_date: date | None = None
+    order_id: int | None = None
 
 
 class ShortageDraft(BaseModel):
@@ -130,6 +135,17 @@ async def list_articles(
     return {"status": "success", "data": await order_reads.articles(db)}
 
 
+@router.get("/customers", dependencies=[_orders_read])
+async def list_customers(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """«Замовник»'s suggestions: the names of the orders not cancelled, newest first («У-9b»).
+
+    Declared before `/{order_id}`, for the reason `export.xlsx` is."""
+    return {"status": "success", "data": await order_reads.customers(db)}
+
+
 @router.get("/export.xlsx", dependencies=[_orders_read])
 async def export_orders(
     status: Literal["placed", "shipped", "cancelled"] = "placed",
@@ -151,12 +167,18 @@ async def check_stock(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_may_order),
 ) -> dict:
-    """«Перевірити склад»: the components of the rows as typed against the shelf.
+    """«Завод відповідає»: the rows as typed against the shelf, the date and the queue.
 
     A read: nothing is placed and nothing is reserved -- the placement checks
-    again, because the shelf may move between the two presses.
+    again, because the shelf may move between the two presses. `eta` and
+    `queue` («У-9b») are the draft's date and its place among the orders.
     """
-    answer = await order_service.check_draft(db, [(i.battery_id, i.quantity) for i in data.items])
+    answer = await order_service.check_draft(
+        db,
+        [(i.battery_id, i.quantity) for i in data.items],
+        due_date=data.due_date,
+        order_id=data.order_id,
+    )
     return {"status": "success", "data": answer}
 
 
@@ -180,7 +202,7 @@ async def place_order(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_may_order),
 ) -> dict:
-    """«Розмістити замовлення»."""
+    """«Розмістити замовлення»; the same `client_token` again returns the first order."""
     order = await order_service.place_order(
         db,
         current_user,
@@ -190,6 +212,7 @@ async def place_order(
         note=data.note,
         items=[(i.battery_id, i.quantity) for i in data.items],
         acknowledge_short=data.acknowledge_short,
+        client_token=data.client_token,
         background_tasks=background_tasks,
     )
     await _told()
