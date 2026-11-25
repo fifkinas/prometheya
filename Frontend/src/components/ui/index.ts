@@ -21,6 +21,7 @@ export {
     Spinner,
 } from './Feedback';
 export { DateField, type DateFieldProps } from './DateField';
+export { DotRow, type DotItem } from './DotRow';
 export { Input, type InputProps } from './Input';
 export { LabelPreview } from './LabelPreview';
 export { LoadFailed } from './LoadFailed';

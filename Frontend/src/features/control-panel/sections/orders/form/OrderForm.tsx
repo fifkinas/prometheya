@@ -11,7 +11,7 @@ import {
     type OrderDraft,
 } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
-import { Button, Card, Skeleton } from '@/components/ui';
+import { Button, Card, DotRow, Skeleton } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import { OrderNo } from '../OrderNo';
@@ -514,24 +514,40 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
             className="flex flex-col gap-1 rounded-lg border border-line bg-surface-raised px-4 py-3 text-sm text-ink"
         >
             {draft && (
-                <p className="m-0 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <span>
-                        Чернетка від {draftWhen(draft.saved_at)}{' '}
-                        {/* The «·» travels with the button, never ends a line. */}
-                        <span className="whitespace-nowrap">
-                            {'· '}
-                            <button
-                                type="button"
-                                onClick={onFresh}
-                                className="font-semibold text-accent-text underline underline-offset-2 hover:no-underline"
-                            >
-                                Почати з чистого
-                            </button>
-                        </span>
-                    </span>
-                    {draft.files > 0 && (
-                        <span className="text-ink-muted">Файли доведеться вибрати знову</span>
-                    )}
+                // A «·» only between two parts on the same line (`DotRow`).
+                <p className="m-0">
+                    <DotRow
+                        items={[
+                            {
+                                key: 'when',
+                                node: <span>Чернетка від {draftWhen(draft.saved_at)}</span>,
+                            },
+                            {
+                                key: 'fresh',
+                                node: (
+                                    <button
+                                        type="button"
+                                        onClick={onFresh}
+                                        className="font-semibold text-accent-text underline underline-offset-2 hover:no-underline"
+                                    >
+                                        Почати з чистого
+                                    </button>
+                                ),
+                            },
+                            ...(draft.files > 0
+                                ? [
+                                      {
+                                          key: 'files',
+                                          node: (
+                                              <span className="text-ink-muted">
+                                                  Файли доведеться вибрати знову
+                                              </span>
+                                          ),
+                                      },
+                                  ]
+                                : []),
+                        ]}
+                    />
                 </p>
             )}
             {skipped.map((sentence) => (

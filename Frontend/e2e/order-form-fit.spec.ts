@@ -570,6 +570,62 @@ async function warningsOf(page: Page): Promise<string[]> {
         .evaluateAll((els) => els.map((el) => (el.textContent ?? '').trim().slice(0, 80)));
 }
 
+/**
+ * Every «·» row on the page (`DotRow`), read line by line from the boxes the
+ * browser drew: a group opens a line when it stands lower than the one before
+ * it (by more than half its height) or left of it.
+ * A separator counts as drawn when it lies inside the row's own box (the row
+ * clips the 1em strip to its left). Counted: lines that open with a drawn «·»,
+ * lines whose last group is a «·» with nothing after it, and two groups on one
+ * line with no drawn «·» between them.
+ */
+async function dotRowsOf(page: Page) {
+    return page.locator('.dot-row').evaluateAll((rows) => {
+        let lines = 0;
+        let wrapped = 0;
+        let opens = 0;
+        let ends = 0;
+        let missing = 0;
+        for (const row of rows) {
+            const box = row.getBoundingClientRect();
+            if (box.width === 0) continue;
+            const groups = Array.from(row.querySelectorAll(':scope > * > .dot-row-group'));
+            // Two groups share a line when neither is lower by half a group's height
+            // and the second stands to the right of the first.
+            const sameLine = (a: DOMRect, b: DOMRect) =>
+                Math.abs(b.top - a.top) < Math.min(a.height, b.height) / 2 && b.left > a.left;
+            let prev: DOMRect | undefined;
+            let rowLines = 0;
+            groups.forEach((group, index) => {
+                const g = group.getBoundingClientRect();
+                const sep = group.firstElementChild?.getBoundingClientRect();
+                const body = group.children[1]?.getBoundingClientRect();
+                const drawn = sep !== undefined && sep.left >= box.left - 0.5;
+                const opensLine = prev === undefined || !sameLine(prev, g);
+                if (opensLine) {
+                    rowLines += 1;
+                    if (drawn) opens += 1;
+                } else if (!drawn) missing += 1;
+                const next = groups[index + 1]?.getBoundingClientRect();
+                const closesLine = next === undefined || !sameLine(g, next);
+                if (closesLine && drawn && (body === undefined || body.width === 0)) ends += 1;
+                prev = g;
+            });
+            lines += rowLines;
+            if (rowLines > 1) wrapped += 1;
+        }
+        return { rows: rows.length, lines, wrapped, opens, ends, missing };
+    });
+}
+
+async function dotLine(page: Page): Promise<string> {
+    const d = await dotRowsOf(page);
+    expect(d.opens, 'a line opens with «·»').toBe(0);
+    expect(d.ends, 'a line ends with «·»').toBe(0);
+    expect(d.missing, 'two groups on one line without «·»').toBe(0);
+    return `«·» rows: ${String(d.rows)} (${String(d.wrapped)} wrapped, ${String(d.lines)} lines); a line opening with «·»: ${String(d.opens)}; ending with «·»: ${String(d.ends)}; groups on a line without «·»: ${String(d.missing)}`;
+}
+
 async function shoot(
     page: Page,
     name: string,
@@ -596,6 +652,7 @@ async function shoot(
                   press.warning.top >= 0 && press.warning.bottom <= press.vh ? 'inside' : 'OUTSIDE'
               } the first screen`
             : 'term warning at the press: none',
+        await dotLine(page),
         ...lines,
     ]);
     if (opts.full !== false)
@@ -816,7 +873,7 @@ test.describe('the new form', () => {
                 coarse: width.coarse,
                 draft: keptDraft(),
             });
-            const kept = page.getByRole('status').filter({ hasText: /^Чернетка від/ });
+            const kept = page.getByRole('status').filter({ hasText: /Чернетка від/ });
             await expect(kept).toContainText('Чернетка від 25.11 12:05');
             await expect(kept).toContainText('Файли доведеться вибрати знову');
             await expect(kept).toContainText(
@@ -874,8 +931,49 @@ test.describe('the new form', () => {
                         return `${box.getAttribute('aria-label') ?? ''} = ${box.selectedOptions[0]?.textContent ?? box.value}`;
                     }),
                 );
+            // On a phone the whole name is read: it wraps, the row grows, and the
+            // size, the kind and «Прибрати» stay in view at their touch height.
+            const rows = await page
+                .getByRole('list')
+                .filter({ has: page.getByRole('combobox', { name: /^Що це за файл: / }) })
+                .locator('li')
+                .evaluateAll((items) =>
+                    items.map((li) => {
+                        const name = li.firstElementChild as HTMLElement;
+                        const style = getComputedStyle(name);
+                        const lineHeight = parseFloat(style.lineHeight) || 20;
+                        const box = (el: Element | null) => el?.getBoundingClientRect();
+                        const select = box(li.querySelector('select'));
+                        const remove = box(li.querySelector('button'));
+                        const size = box(name.nextElementSibling);
+                        const vw = document.documentElement.clientWidth;
+                        const inView = (r: DOMRect | undefined) =>
+                            r !== undefined && r.left >= 0 && r.right <= vw;
+                        return {
+                            cut: name.scrollWidth > name.clientWidth + 1,
+                            lines: Math.round(name.getBoundingClientRect().height / lineHeight),
+                            row: Math.round(li.getBoundingClientRect().height),
+                            inView: inView(select) && inView(remove) && inView(size),
+                            select: Math.round(select?.height ?? 0),
+                            remove: Math.round(remove?.height ?? 0),
+                        };
+                    }),
+                );
+            if (width.coarse)
+                for (const row of rows) {
+                    expect(row.cut, 'a file name cut on a phone').toBe(false);
+                    expect(row.inView, 'size, kind or «Прибрати» out of view').toBe(true);
+                    expect(row.select).toBeGreaterThanOrEqual(44);
+                    expect(row.remove).toBeGreaterThanOrEqual(44);
+                }
             await page.getByLabel('Примітка').scrollIntoViewIfNeeded();
             await shoot(page, `files-${width.name}`, [
+                `file rows: ${rows
+                    .map(
+                        (r) =>
+                            `name ${r.cut ? 'CUT' : 'whole'} on ${String(r.lines)} line(s), row ${String(r.row)}px, size/kind/«Прибрати» ${r.inView ? 'in view' : 'OUT OF VIEW'}, kind ${String(r.select)}px, «Прибрати» ${String(r.remove)}px`,
+                    )
+                    .join(' | ')}`,
                 `kinds: ${kinds.join(' | ')}`,
                 `note ${String(rowsBefore)}px empty → ${String(rowsAfter)}px with three lines`,
             ]);
@@ -893,6 +991,7 @@ test.describe('the new form', () => {
                 path: path.join(OUT, `repeat-${width.name}.png`),
                 fullPage: true,
             });
+            record(`repeat-${width.name}`, [await dotLine(page)]);
             await repeat.click();
             const asked = page.getByRole('group', { name: 'Чернетка нового замовлення' });
             await expect(asked).toContainText('Є чернетка від 25.11 12:05');

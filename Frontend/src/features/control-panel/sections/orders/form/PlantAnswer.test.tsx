@@ -141,15 +141,15 @@ describe('PlantAnswer — the shelf (amendment C)', () => {
         expect(screen.queryByRole('table')).not.toBeInTheDocument();
         const blocks = screen.getByRole('list', { name: 'Комплектуючі' });
         expect(blocks).toHaveTextContent('Балансувальний провід');
-        // Every labelled number is one unbreakable group; the line wraps between
-        // groups, and the «·» is held by the group after it, so no line ends on it.
-        expect(within(blocks).getByText(/^Потрібно 5\s400 шт$/)).toHaveClass('whitespace-nowrap');
-        expect(within(blocks).getByText(/^· На складі 5\s000 шт$/)).toHaveClass(
-            'whitespace-nowrap',
-        );
+        // Every labelled number is one unbreakable group with its «·» in front,
+        // hidden from a screen reader; the row clips the one that opens a line.
+        for (const text of [/^Потрібно 5\s400 шт$/, /^На складі 5\s000 шт$/]) {
+            const group = within(blocks).getByText(text).parentElement;
+            expect(group).toHaveClass('dot-row-group');
+            expect(group?.firstElementChild).toHaveAttribute('aria-hidden', 'true');
+        }
         const short = within(blocks).getByText(/^Не вистачає 400 шт$/);
         expect(short).toHaveClass('text-danger');
-        expect(short.parentElement).toHaveClass('whitespace-nowrap');
-        expect(short.parentElement).toHaveTextContent(/^· Не вистачає 400 шт$/);
+        expect(short.parentElement).toHaveClass('dot-row-group');
     });
 });

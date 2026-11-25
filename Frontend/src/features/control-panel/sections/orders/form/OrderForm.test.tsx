@@ -574,14 +574,13 @@ function seedDraft(overrides: Record<string, unknown> = {}, daysAgo = 0) {
     );
 }
 
-const draftLine = () =>
-    screen.findByText(
-        (_content, element) =>
-            element?.tagName === 'SPAN' &&
-            /^Чернетка від \d{2}\.\d{2} \d{2}:\d{2} · Почати з чистого$/.test(
-                (element.textContent ?? '').replace(/\s+/g, ' '),
-            ),
-    );
+/** The draft's row: «Чернетка від …» and «Почати з чистого» in one `DotRow`. */
+const draftLine = async () => {
+    const when = await screen.findByText(/^Чернетка від \d{2}\.\d{2} \d{2}:\d{2}$/);
+    const row = when.closest('.dot-row');
+    expect(row).not.toBeNull();
+    return row as HTMLElement;
+};
 
 describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
     beforeEach(() => {
