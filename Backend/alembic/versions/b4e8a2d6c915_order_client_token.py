@@ -1,7 +1,7 @@
 """One press, one order: the form's token on the order («У-9b», P-167 D7)
 
 Revision ID: b4e8a2d6c915
-Revises: d2a6f9c4e817
+Revises: e5b8c2d7f413
 Create Date: 2026-11-25
 
 The partner places orders from outside the plant, over the internet. A
@@ -35,7 +35,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "b4e8a2d6c915"
-down_revision: str | None = "d2a6f9c4e817"
+down_revision: str | None = "e5b8c2d7f413"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
