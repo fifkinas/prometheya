@@ -31,7 +31,10 @@ beforeEach(() => {
     vi.clearAllMocks();
     created = [];
     revoked = [];
-    vi.mocked(staffApi.previewLabel).mockResolvedValue(new Blob(['png'], { type: 'image/png' }));
+    vi.mocked(staffApi.previewLabel).mockResolvedValue({
+        blob: new Blob(['png'], { type: 'image/png' }),
+        exact: false,
+    });
 });
 
 const request = (title: string) => ({
@@ -114,5 +117,27 @@ describe('the live label preview', () => {
         unmount();
 
         expect(revoked).toContain('blob:label-1');
+    });
+
+    it('says the picture is approximate when it imitates the printer font', async () => {
+        // «НЛ-1a»: the printer's own letters are proportional, the screen's are
+        // not, so margins on paper are not the ones drawn here.
+        render(<LabelPreview request={request('PRO-6S3P')} />);
+        await screen.findByRole('img', { name: /наклейки/ });
+
+        expect(
+            screen.getByText('Перегляд приблизний: у шрифті принтера літери мають різну ширину'),
+        ).toBeInTheDocument();
+    });
+
+    it('says nothing of the kind when the picture is the sticker itself', async () => {
+        vi.mocked(staffApi.previewLabel).mockResolvedValue({
+            blob: new Blob(['png'], { type: 'image/png' }),
+            exact: true,
+        });
+        render(<LabelPreview request={request('PRO-6S3P')} />);
+        await screen.findByRole('img', { name: /наклейки/ });
+
+        expect(screen.queryByText(/Перегляд приблизний/)).not.toBeInTheDocument();
     });
 });

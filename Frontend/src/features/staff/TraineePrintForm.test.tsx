@@ -42,9 +42,10 @@ describe('trainee label printing', () => {
             status: 'success',
             message: 'Відправлено на принтер для стажера 001!',
         });
-        vi.mocked(staffApi.previewLabel).mockResolvedValue(
-            new Blob(['png'], { type: 'image/png' }),
-        );
+        vi.mocked(staffApi.previewLabel).mockResolvedValue({
+            blob: new Blob(['png'], { type: 'image/png' }),
+            exact: false,
+        });
         vi.mocked(staffApi.getPrintableBatteries).mockResolvedValue([]);
     });
 

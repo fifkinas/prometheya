@@ -28,10 +28,19 @@ write and at startup. A second replica would need an invalidation key in Redis.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
+
+# «НЛ-1a»: how a machine's stickers are made — `printers.print_mode`.
+PRINT_MODE_TEXT = "text"
+PRINT_MODE_PICTURE = "picture"
+PRINT_MODES = (PRINT_MODE_TEXT, PRINT_MODE_PICTURE)
+# The same two words as a type, for the payloads and the protocols that carry them.
+PrintMode = Literal["text", "picture"]
 
 
 class PrinterRecord:
@@ -52,6 +61,7 @@ class PrinterRecord:
         "height_mm",
         "is_active",
         "label_uk",
+        "print_mode",
         "speed",
         "transport",
         "usb_serial",
@@ -74,6 +84,7 @@ class PrinterRecord:
         transport: str = "usb",
         agent_id: int | None = None,
         address: str | None = None,
+        print_mode: str = "text",
     ) -> None:
         self.code = code
         self.label_uk = label_uk
@@ -102,6 +113,10 @@ class PrinterRecord:
         # A `tcp` printer's IPv4 address («Т-3»): the print path connects to it
         # on port 9100 with no session, so it rides the record.
         self.address = address
+        # «НЛ-1a»: `text` (resident fonts, what the plant has always printed) or
+        # `picture` (the server draws the sticker, services/label_draw.py).
+        # Defaulted, so the three machines in the image stay on `text`.
+        self.print_mode = print_mode
 
 
 class LabelKindRecord:
@@ -209,6 +224,7 @@ async def refresh_printers(db: AsyncSession) -> None:
                     Printer.transport,
                     Printer.agent_id,
                     Printer.address,
+                    Printer.print_mode,
                 )
             )
         ).all()
@@ -247,6 +263,7 @@ async def refresh_printers(db: AsyncSession) -> None:
             transport,
             agent_id,
             address,
+            print_mode,
         ) = row
         _printers[code] = PrinterRecord(
             code=code,
@@ -263,6 +280,7 @@ async def refresh_printers(db: AsyncSession) -> None:
             transport=transport,
             agent_id=agent_id,
             address=address,
+            print_mode=print_mode or PRINT_MODE_TEXT,
         )
 
     if kind_rows:

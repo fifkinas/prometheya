@@ -35,7 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.netpolicy import FACTORY_NETWORKS
-from core.printer_registry import BUILTIN_PRINTERS, refresh_printers
+from core.printer_registry import BUILTIN_PRINTERS, PrintMode, refresh_printers
 from database.models import AdminActionLog, LabelKind, LabelRun, PrintAgent, Printer, Worker
 from services import label_layout_admin
 from services.print_agent_service import (
@@ -76,6 +76,7 @@ class PrinterDraft(Protocol):
     speed: int
     is_active: bool
     graphic_invert: bool
+    print_mode: PrintMode
 
     def model_dump(self) -> dict: ...
 
@@ -98,6 +99,7 @@ class PrinterPatch(Protocol):
     speed: int | None
     is_active: bool | None
     graphic_invert: bool | None
+    print_mode: PrintMode | None
 
     def model_dump(self) -> dict: ...
 
@@ -127,6 +129,8 @@ def _printer_dict(printer: Printer, kinds: list[LabelKind], probe: dict | None =
         "speed": printer.speed,
         "is_active": printer.is_active,
         "graphic_invert": printer.graphic_invert,
+        # «НЛ-1a»: «text» (resident fonts) or «picture» (drawn by the server).
+        "print_mode": printer.print_mode,
         # «usb», «agent» or «tcp» -- the panel draws them differently, because a
         # station printer has no device this server can be asked about, and a
         # network one is found by its address («Т-3»).
@@ -291,6 +295,7 @@ async def create_printer(db: AsyncSession, data: PrinterDraft, actor: Worker) ->
         speed=data.speed,
         is_active=data.is_active,
         graphic_invert=data.graphic_invert,
+        print_mode=data.print_mode,
     )
     db.add(printer)
     await _log(

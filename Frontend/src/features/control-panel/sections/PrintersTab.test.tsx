@@ -56,6 +56,7 @@ const PAYLOAD: PrintersPayload = {
             speed: 5,
             is_active: true,
             graphic_invert: false,
+            print_mode: 'text' as const,
             transport: 'usb' as const,
             is_builtin: true,
             label_kinds: ['Наклейка працівника'],
@@ -73,6 +74,7 @@ const PAYLOAD: PrintersPayload = {
             speed: 4,
             is_active: true,
             graphic_invert: false,
+            print_mode: 'text' as const,
             transport: 'usb' as const,
             is_builtin: true,
             label_kinds: ['Коробка'],
@@ -90,6 +92,7 @@ const PAYLOAD: PrintersPayload = {
             speed: 4,
             is_active: false,
             graphic_invert: false,
+            print_mode: 'text' as const,
             transport: 'usb' as const,
             is_builtin: false,
             label_kinds: [],
@@ -191,6 +194,29 @@ describe('PrintersTab', () => {
         expect(patch.darkness).toBe(15);
     });
 
+    // «НЛ-1a»: the drawn sticker is one switch on the card, and a printer that
+    // has never drawn one is offered a single test sticker before the save.
+    it('offers one drawn test sticker before the card switches to the picture', async () => {
+        renderTab();
+        const user = await openCard('Великі наклейки');
+
+        expect(screen.queryByRole('button', { name: 'Тестовий друк малюнком' })).toBeNull();
+        await user.selectOptions(screen.getByLabelText('Вид наклейок'), 'picture');
+        expect(screen.getByText(/поля з усіх боків однакові/)).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Тестовий друк малюнком' }));
+        await waitFor(() => {
+            expect(staffApi.testPrint).toHaveBeenCalledWith('spec', 'picture');
+        });
+        expect(staffApi.updatePrinter).not.toHaveBeenCalled();
+
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+        await waitFor(() => {
+            expect(staffApi.updatePrinter).toHaveBeenCalled();
+        });
+        expect(vi.mocked(staffApi.updatePrinter).mock.calls[0]![1].print_mode).toBe('picture');
+    });
+
     it('names only the layouts this card prints when its roll moves to one laid out ahead', async () => {
         // «П-9b»: a layout made ahead for a roll prints from the card's first
         // label — but only a kind the card prints; «Коробка» is spec's, the
@@ -260,6 +286,7 @@ describe('PrintersTab', () => {
                     speed: 4,
                     is_active: true,
                     graphic_invert: false,
+                    print_mode: 'text' as const,
                     transport: 'tcp' as const,
                     address: '192.168.0.60',
                     is_builtin: false,
@@ -563,6 +590,7 @@ describe('a printer that hangs off a station PC', () => {
         speed: 4,
         is_active: true,
         graphic_invert: false,
+        print_mode: 'text' as const,
         transport: 'agent' as const,
         is_builtin: false,
         label_kinds: ['Етикетка виробу'],
