@@ -2288,7 +2288,8 @@ without a place; the owner kept the hall in «СХЕМА ЗАЛУ НАРЯД.xls
   `fixture`, `wall`, `door`, `window`, `text`), integer coordinates within ±100 000, sizes of at least one
   pixel except on a line, labels up to 60 characters, and a table that is either
   a `workplaces` row by id or a code still on paper (`planned_code`) — never
-  both, each row and each code once.
+  both, each row and each code once. Since «Я-19» only the row: a stub is refused
+  by the service and by `ck_canvas_documents_hall_no_paper`.
 - **`version`** (NOT NULL, default 1, `ck_canvas_documents_version`: ≥ 1) — the
   optimistic lock. A save names the version it was drawn over; an older one is
   a 409 (`code: stale_version`) that names who saved last and when.
@@ -2330,6 +2331,34 @@ has a row is linked and that row left as it was. A code the table rule
 skipped and named, never failing the rest; the plans' cards follow their stubs
 (`_rekey_plans`) and one journal row counts what was done. Nothing on paper writes
 nothing and leaves the version where it was.
+
+
+**«Я-19» (`d4a9e2c7b158`, 26.11.2026): the stub is gone.** Plan P-161 D10, repair
+then constrain in one migration. (1) Every stub of the `hall` document becomes a
+row by `mint_paper_tables`' rule frozen into the migration — code trimmed and
+lower-cased, the stub's name with whitespace folded or the code, a stage outside
+the five dropped, `INSERT … ON CONFLICT (code) DO NOTHING` switched off, so a code
+that already has a row (the `a1_1` case) is linked and left as it is — the item
+rewritten to `{workplace_id}`, `personnel` and every `personnel_*` re-keyed (a
+card by the stub's code takes the row's id unless that plan already names the
+row), each rewritten document's version bumped. A stub the rule cannot make a row
+of (a code that is not a code, one code on two stubs, a code whose row already
+stands elsewhere on the scheme) **stops the migration with the list**; nothing
+drawn is deleted. (2) `workplaces.first_on_at` (TIMESTAMPTZ): the earliest trace
+— a scan, a refusal, a quality alert, a seat, a label run, a tablet — for every
+row that is on or has one, the migration's moment for a row that is on with none,
+NULL for a row that never worked; the server default is `now()` after the
+back-fill, and the service writes NULL for a new table. (3)
+`ck_workplaces_first_on` (`is_active = false OR first_on_at IS NOT NULL`) and
+`ck_canvas_documents_hall_no_paper` (`doc_key <> 'hall' OR NOT (items @?
+'$[*].payload.planned_code')`), each with its sentence in `CONSTRAINT_MESSAGES`.
+Down: both constraints and the column go, the lost dates counted; minted rows
+stay rows. `workplaces.display_order` stays in the schema, unread. The rehearsal
+is `scripts/check_migration_repairs.py` stage `[79/80]`: a stub «Стіл 1» stops
+the migration with the revision and the scheme untouched; then three stubs (one
+over a switched-on row, spelled «Y19_Have »), a dated plan keyed by them and a
+day that already names the row — two rows minted off and undated, one linked and
+dated, the plan re-keyed with its people, the other day left, both CHECKs bite.
 
 `scripts/check_migration_repairs.py` stage `[43/61]` is the rehearsal, before the
 final downgrade stage. It first reads the empty hall a fresh chain leaves, then
