@@ -534,7 +534,14 @@ test('11: the draft survives a reload, and the press after it sends the stored t
     await page.reload();
     await page.getByRole('button', { name: 'Нове замовлення' }).click();
     await expect(draftBand()).toBeVisible();
-    await expect(draftBand()).toContainText('· Почати з чистого');
+    // Since 3e8d275d the band is a `DotRow`: the time, a hidden «·» and the
+    // button are separate nodes, so the button is found inside the band.
+    await expect(
+        page
+            .getByRole('status')
+            .filter({ has: draftBand() })
+            .getByRole('button', { name: 'Почати з чистого' }),
+    ).toBeVisible();
     note(`step 11 band: ${(await draftBand().innerText()).trim()}`);
     await expect(customerField()).toHaveValue(SECOND_CUSTOMER);
     await expect(qtyField(name)).toHaveValue(String(DRAFT_QUANTITY));

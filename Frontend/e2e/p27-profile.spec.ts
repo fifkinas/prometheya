@@ -337,7 +337,12 @@ test('page 1440×900: the card over the dossier', async ({ browser }) => {
     await page.goto('/panel/people/17');
 
     await expect(page.getByRole('heading', { name: 'Мельничук Тарас', level: 2 })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Досьє' })).toBeVisible();
+    // d0764ae1 folded the dossier into the page's one tab row «Про людину».
+    await expect(
+        page
+            .getByRole('tablist', { name: 'Про людину' })
+            .getByRole('tab', { name: 'Дані', selected: true }),
+    ).toBeVisible();
     await page.waitForLoadState('networkidle');
     // `unanswered` counts the reads this mock leaves to a 404: the session's
     // own notices and the floor's live shifts and analytics, which

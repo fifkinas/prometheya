@@ -466,7 +466,7 @@ test.describe('after: «Панель»', () => {
     test.skip(BEFORE, 'the after cases need the panel');
 
     for (const theme of ['dark', 'light'] as const) {
-        test(`director at 1440×900, ${theme}: the sidebar of eight and a one-line bar`, async ({
+        test(`director at 1440×900, ${theme}: the sidebar of ten and a one-line bar`, async ({
             browser,
         }) => {
             const page = await openAs(
@@ -478,7 +478,9 @@ test.describe('after: «Панель»', () => {
                     theme,
                 },
             );
-            await expect(page).toHaveURL(/\/panel\/overview\/main$/);
+            // Since f5f59425 (P-105b) «Огляд» opens on «Сьогодні», and the
+            // sidebar holds ten sections: «Друк» and «Каталог» joined.
+            await expect(page).toHaveURL(/\/panel\/overview\/today$/);
             const nav = page.getByRole('navigation', { name: 'Розділи панелі' });
             await expect(nav).toBeVisible();
             await expect(nav.getByRole('link')).toHaveText([
@@ -486,6 +488,8 @@ test.describe('after: «Панель»', () => {
                 /Зміна/,
                 /Люди/,
                 /Виробництво/,
+                /Друк/,
+                /Каталог/,
                 /Якість/,
                 /Склад/,
                 /Система/,
@@ -523,10 +527,12 @@ test.describe('after: «Панель»', () => {
                     theme,
                 },
             );
-            await expect(page).toHaveURL(/\/panel\/shift\/shift$/);
+            // «Зміна»'s first tab is «Люди і години» since f5f59425.
+            await expect(page).toHaveURL(/\/panel\/shift\/hours$/);
             const overflow = await noSidewaysScroll(page);
             const m = await chrome(page);
-            expect(m.nav?.w).toBe(96);
+            // 96 -> 100 px in 43780089, so «Виробництво» fits whole in the rail.
+            expect(m.nav?.w).toBe(100);
             expect(m.iconOverLabel, 'icon over label in the rail').toBe(true);
             for (const link of m.links) expect(link.h).toBeGreaterThanOrEqual(44);
             expect(m.headerClipped, 'nothing in the bar is cut').toEqual([]);
@@ -553,10 +559,11 @@ test.describe('after: «Панель»', () => {
                 coarse: true,
             },
         );
-        await expect(page).toHaveURL(/\/panel\/shift\/shift$/);
+        await expect(page).toHaveURL(/\/panel\/shift\/hours$/);
         await expect(page.getByTestId('panel-nav')).toBeHidden();
         await expect(page.getByTestId('panel-header')).toBeHidden();
-        await expect(page.getByRole('tablist', { name: 'Розділи', exact: true })).toBeVisible();
+        // Since 8d8c41ea the phone's sections are the dock at the bottom, not a top strip.
+        await expect(page.getByRole('navigation', { name: 'Розділи', exact: true })).toBeVisible();
         const overflow = await noSidewaysScroll(page);
         const m = await chrome(page);
         await shoot(page, 'panel-phone-390x844');
@@ -614,10 +621,15 @@ test.describe('after: «Панель»', () => {
         ]);
     });
 
-    test('the HR page at 1440×900 is «Люди › Штат»', async ({ browser }) => {
+    test('the HR page at 1440×900 is «Люди › Список»', async ({ browser }) => {
         const page = await openAs(browser, DIRECTOR, '/hr-dashboard', { width: 1440, height: 900 });
-        await expect(page).toHaveURL(/\/panel\/people\/staff$/);
-        await expect(page.getByRole('tab', { name: 'Штат', selected: true }).first()).toBeVisible();
+        // d0764ae1 folded HR's «Штат» into the one list, «Люди › Список».
+        await expect(page).toHaveURL(/\/panel\/people\/list$/);
+        await expect(
+            page
+                .getByRole('tablist', { name: 'Розділ «Люди»' })
+                .getByRole('tab', { name: /^Список/, selected: true }),
+        ).toBeVisible();
         const latin = await page.evaluate(() => [
             ...new Set(
                 (document.body.innerText.match(/[A-Za-z]{3,}/g) ?? []).filter((w) => w !== 'Ctrl'),
@@ -650,7 +662,7 @@ test.describe('after: «Панель»', () => {
 
     test('the old addresses lead into the panel', async ({ browser }) => {
         const page = await openAs(browser, DIRECTOR, '/director', { width: 1440, height: 900 });
-        await expect(page).toHaveURL(/\/panel\/overview\/main$/);
+        await expect(page).toHaveURL(/\/panel\/overview\/today$/);
         await page.goto('/control-panel/orders', { waitUntil: 'networkidle' });
         await expect(page).toHaveURL(/\/panel\/production\/orders$/);
     });
