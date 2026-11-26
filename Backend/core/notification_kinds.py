@@ -513,6 +513,18 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
             "a free table: MANAGE_PRODUCTION; once a streak"
         ),
     ),
+    # «ДР-1», 26.11.2026 (P-166 D6): the night closed the label runs that
+    # stopped half-way and nobody decided -- which table, how many printed,
+    # how many numbers were erased because their label never reached paper.
+    NotificationKind(
+        code="label_runs_closed",
+        label_uk="Уночі закрито зупинені запуски друку наклейок",
+        importance=ROUTINE,
+        offered_to=Permission.MANAGE_PRODUCTION,
+        mutable=True,
+        sent_by="label_run.close_undecided",
+        audience_note="MANAGE_PRODUCTION holders; one message a night, only when a run was closed",
+    ),
     # ---- The orders («У-2», 02.10.2026). The owner's «уведомление всем»: the
     # placers, the foremen and the plant hear every order and every correction
     # of one, in words («було → стало»), over the name of who did it. Mutable,

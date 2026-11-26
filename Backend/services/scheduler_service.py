@@ -41,6 +41,7 @@ from services.heartbeat import pulse
 from services.hik_sync import run_scheduled as run_hik_reconcile
 from services.idle_watch import notify_idle_workers
 from services.kiosk_service import reload_kiosk_settings
+from services.label_run import close_undecided as close_undecided_label_runs
 from services.offboarding import remind_overdue as remind_overdue_offboarding
 from services.presence import nightly_recompute as run_presence_recompute
 from services.production_service import close_open_bindings
@@ -295,6 +296,17 @@ def start_scheduler():
     # at 23:52 or at 00:40 it means the same thing, and `released_at` is read
     # by nothing that scopes it to a day. A server that was off all night has
     # no misfire to catch; `close_stale_bindings` at boot is that half.
+    # «ДР-1» (P-166 D6): a label run stopped and decided by nobody is closed
+    # at night the way «Не друкувати решту» closes it -- the labels that never
+    # reached the printer are dropped and their units erased, a label that may
+    # have paper keeps its unit -- with one line per run in the job's Telegram
+    # report. Ten minutes before the bindings close, so the table's holder is
+    # still the one the run was printed for; an hour of grace for a restart.
+    scheduler.add_job(
+        job_guard("Закриття зупинених запусків друку")(close_undecided_label_runs),
+        CronTrigger(hour=23, minute=40),
+        misfire_grace_time=3600,
+    )
     scheduler.add_job(
         job_guard("Звільнення столів у кінці зміни")(close_open_bindings),
         CronTrigger(hour=23, minute=50),

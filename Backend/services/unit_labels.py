@@ -42,8 +42,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import secrets
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
+from typing import Protocol
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -87,6 +89,53 @@ CAUSE_TOO_LONG = "Друк тривав довше за чотири хвили�
 # keeps the run's summary line naming the same repair as the per-label error.
 _STALLED_MARK = "не приймає дані"
 
+# «ДР-1»: the refusals that prove no byte of the label left the server -- a run
+# already aborted (`dispatch`'s own sentence), no PC, no printer on the PC, a
+# card switched off in the panel. Every other failure may have left paper in
+# the printer and is `unconfirmed`, never `failed`.
+_NOT_SENT_MARK = "решту запуску скасовано"
+_NO_PAPER_MARKS = (
+    "не підключено до ПК",
+    "вимкнений у налаштуваннях",
+    "завелике",
+    "ПК столу не",
+)
+
+# What one label became, in the words of `label_run_items.state`.
+LABEL_SENT = "sent"
+LABEL_PRINTED = "printed"
+LABEL_FAILED = "failed"
+LABEL_UNCONFIRMED = "unconfirmed"
+LABEL_NOT_SENT = "queued"
+
+
+class RunObserver(Protocol):
+    """Who hears about each label of an awaited run as it happens («ДР-1»).
+
+    `begin` hands over the queue's own run token, so a stop pressed at the
+    table can abort the labels still waiting behind the one in hand. `label`
+    is called once with `sent` as a label becomes the one in hand and once
+    with what it became. Set through `RUN_OBSERVER` rather than a parameter:
+    `queue_unit_labels` keeps the signature every caller and test double has.
+    """
+
+    async def begin(self, token: str) -> None: ...
+
+    async def label(self, serial: str, state: str, error: str | None = None) -> None: ...
+
+
+RUN_OBSERVER: ContextVar[RunObserver | None] = ContextVar("unit_label_run_observer", default=None)
+
+
+def failure_state(exc: BaseException) -> str:
+    """What a label that raised became: never sent, surely no paper, or maybe paper."""
+    text = str(exc)
+    if _NOT_SENT_MARK in text:
+        return LABEL_NOT_SENT
+    if any(mark in text for mark in _NO_PAPER_MARKS):
+        return LABEL_FAILED
+    return LABEL_UNCONFIRMED
+
 
 @dataclass(frozen=True)
 class LabelRun:
@@ -103,6 +152,9 @@ class LabelRun:
     printed: list[str] | None
     unprinted: list[str]
     detail: str | None
+    # «ДР-1»: the stop's cause alone, without the «Надрукувати решту» advice
+    # `detail` carries for the screens built before the run card.
+    cause: str | None = None
 
 
 async def _refuse_unless_ready(db: AsyncSession, printer: PrinterRecord) -> None:
@@ -178,6 +230,7 @@ async def _await_run(
     unprinted: list[str] = []
     cause: str | None = None
     timed_out = False
+    observer = RUN_OBSERVER.get()
 
     async def _guard() -> None:
         nonlocal timed_out
@@ -188,15 +241,22 @@ async def _await_run(
     guard = asyncio.create_task(_guard())
     try:
         for serial, future in zip(serials, futures, strict=True):
+            if observer is not None:
+                await observer.label(serial, LABEL_SENT)
             try:
                 await future
                 printed.append(serial)
+                if observer is not None:
+                    await observer.label(serial, LABEL_PRINTED)
             # Every failure is one unprinted label, whatever it was: a dead
             # station, a head out of paper, a switched-off card.
             except Exception as exc:
                 unprinted.append(serial)
-                if cause is None:
+                state = failure_state(exc)
+                if cause is None and state != LABEL_NOT_SENT:
                     cause = _cause_of(exc, printed, timed_out)
+                if observer is not None:
+                    await observer.label(serial, state, str(exc))
     finally:
         guard.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -224,6 +284,31 @@ def _cause_of(exc: Exception, printed: list[str], timed_out: bool) -> str:
     return CAUSE_STOPPED.format(number=serial_for_people(printed[-1]))
 
 
+async def refuse_unless_printable(
+    db: AsyncSession, printer: PrinterRecord | None = None
+) -> PrinterRecord:
+    """The machine a run would print on, refused now if it cannot print at all.
+
+    The same refusals `queue_unit_labels` opens with, callable before a serial
+    is minted («ДР-1», P-166 D8): no such printer (404), a card switched off
+    (409), a device node missing or a station PC not answering (503).
+    """
+    if printer is None:
+        try:
+            printer = printer_for_kind(UNIT_QR_KIND)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Такого принтера немає") from exc
+
+    if not printer.is_active:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Принтер «{printer.label_uk}» вимкнений у налаштуваннях картки",
+        )
+
+    await _refuse_unless_ready(db, printer)
+    return printer
+
+
 async def queue_unit_labels(
     db: AsyncSession,
     serials: list[str],
@@ -246,19 +331,7 @@ async def queue_unit_labels(
     printer of its own and the plant-wide one the `unit_qr` kind names prints
     for it — which is exactly what happened for every table before «М-1».
     """
-    if printer is None:
-        try:
-            printer = printer_for_kind(UNIT_QR_KIND)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Такого принтера немає") from exc
-
-    if not printer.is_active:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Принтер «{printer.label_uk}» вимкнений у налаштуваннях картки",
-        )
-
-    await _refuse_unless_ready(db, printer)
+    printer = await refuse_unless_printable(db, printer)
 
     date_text = f"{made_on:%d.%m.%Y}"
     jobs = [
@@ -289,6 +362,9 @@ async def queue_unit_labels(
         return LabelRun(printer.code, printer.label_uk, None, [], None)
 
     run_id = secrets.token_hex(8)
+    observer = RUN_OBSERVER.get()
+    if observer is not None:
+        await observer.begin(run_id)
     loop = asyncio.get_running_loop()
     futures: list[asyncio.Future] = []
     for serial, ezpl_bytes in zip(serials, jobs, strict=True):
@@ -315,4 +391,4 @@ async def queue_unit_labels(
         f"[ДРУК] Принтер столу «{printer.label_uk}»: надруковано {len(printed)} "
         f"із {len(serials)} етикеток виробу «{battery.name}»"
     )
-    return LabelRun(printer.code, printer.label_uk, printed, unprinted, detail)
+    return LabelRun(printer.code, printer.label_uk, printed, unprinted, detail, cause)

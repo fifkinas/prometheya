@@ -65,6 +65,7 @@ from services import catalog_tuning_service, telegram_service
 from services import changes as changes_service
 from services.health_service import floor_quiet as floor_quiet_read
 from services.health_service import health_snapshot
+from services.label_run import recover_after_restart as recover_label_runs
 from services.printer_service import condition_poller, print_worker
 from services.production_service import close_stale_bindings
 from services.scheduler_service import scheduler, start_scheduler
@@ -170,6 +171,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # with yesterday's rows open, a dead backend does not.
         except Exception as exc:
             logger.warning("[СИСТЕМА] Столи минулої зміни не звільнено: %s", exc)
+
+    # «ДР-1» (P-166 D9): a label run still `printing` belonged to the process
+    # that just died with its print jobs. It becomes `stopped`, its label in
+    # hand `unconfirmed`, and the table's card does the rest. Before the print
+    # worker starts, so no run of this process can be mistaken for one.
+    try:
+        recovered = await recover_label_runs()
+        if recovered:
+            logger.info("[СИСТЕМА] Запусків друку, зупинених перезапуском: %s", recovered)
+    except Exception as exc:
+        logger.warning("[СИСТЕМА] Запуски друку після перезапуску не перевірено: %s", exc)
 
     printer_task = asyncio.create_task(print_worker())
     condition_task: asyncio.Task[None] | None = None
@@ -802,6 +814,15 @@ CONSTRAINT_MESSAGES = {
     "ck_label_runs_requested": "За один запуск друкують від 1 до 200 етикеток",
     "ck_label_runs_printed": "Надрукованих етикеток не може бути більше, ніж замовлених",
     "ck_label_runs_source": "Невідоме джерело друку",
+    # «ДР-1»: a run's state and every numbered label of it.
+    "ck_label_runs_state": "Невідомий стан запуску друку",
+    "ck_label_runs_confirm_mode": "Невідомий спосіб підтвердження друку",
+    "ck_label_run_items_position": "Номер наклейки в запуску — від 1 до 200",
+    "ck_label_run_items_state": "Невідомий стан наклейки в запуску",
+    "ck_label_run_items_confirmed_by": (
+        "Підтвердити можна лише надруковану наклейку, і лише принтером, людиною чи скануванням"
+    ),
+    "uq_label_run_items_run_serial": "Цей номер уже є в цьому запуску друку",
     # Batch «О», item «О-7»: the state the Godex reports about itself. Both
     # sentences are read in the printer card, so they name the field rather than
     # the code -- a director editing a row has no reason to know the literals.
@@ -1130,6 +1151,14 @@ CONSTRAINT_MESSAGES = {
         "Стіл, з якого надіслано друк, не знайдено — оновіть сторінку стола і надрукуйте ще раз"
     ),
     "fk_label_runs_actor": "Вашу картку не знайдено — увійдіть ще раз і повторіть друк",
+    "fk_label_runs_parent": "Запуск друку, який передруковують, не знайдено — оновіть сторінку",
+    "fk_label_runs_battery": (
+        "Виріб, для якого друкують наклейки, не знайдено — оновіть сторінку стола"
+    ),
+    "fk_label_runs_order": (
+        "Замовлення, за яким друкують наклейки, не знайдено — оновіть сторінку стола"
+    ),
+    "fk_label_run_items_run": "Запуск друку не знайдено — оновіть сторінку стола",
     # «Ставки зарплати»: who added, re-priced or wrote off a rate.
     "fk_pay_rate_amounts_set_by_id": (
         "Вашу картку не знайдено — увійдіть ще раз і збережіть суму ставки повторно"

@@ -387,6 +387,26 @@ class UnitsBody(BaseModel):
     expected_worker_id: int | None = None
     # The pick by order («У-4»): the run's units carry it. Absent = «За виробом».
     order_id: int | None = None
+    # «ДР-1»: the run card's opt-in. True = answer at once with the run and
+    # print in the background; absent = wait for the run, today's answer.
+    follow: bool = False
+
+
+class RunWallBody(BaseModel):
+    """Stop / continue / close a run at the wall («ДР-1»).
+
+    `uncertain_printed` answers «Наклейка № … вийшла цілою?» for the label that
+    was in the printer when it stopped; None = not answered.
+    """
+
+    workplace_code: str
+    uncertain_printed: bool | None = None
+
+
+class RunPhoneBody(BaseModel):
+    """The phone's twin: the caller's binding is the table."""
+
+    uncertain_printed: bool | None = None
 
 
 class PickModeBody(BaseModel):
@@ -476,6 +496,8 @@ class MyUnitsBody(BaseModel):
 
     battery_id: int | None = None
     quantity: int
+    # «ДР-1»: the run card's opt-in, as on the wall's `UnitsBody`.
+    follow: bool = False
 
 
 class BindBody(BaseModel):
@@ -975,6 +997,7 @@ async def create_units(body: UnitsBody, db: AsyncSession = Depends(get_db)) -> d
             body.quantity,
             expected_worker_id=body.expected_worker_id,
             order_id=body.order_id,
+            follow=body.follow,
         )
     )
 
@@ -992,6 +1015,41 @@ async def finish_run(run_id: int, body: ReprintBody, db: AsyncSession = Depends(
     own scan list, and a label that never came out has nothing to repeat.
     """
     return _ok(await production.finish_run(db, run_id, workplace_code=body.workplace_code))
+
+
+@router.get("/table-run", dependencies=[_station])
+async def get_table_run(workplace_code: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """The table's unfinished run («ДР-1», P-166 D3), asked when the station opens."""
+    return _ok(await production.table_label_run(db, workplace_code=workplace_code))
+
+
+@router.get("/runs/{run_id}", dependencies=[_station])
+async def get_run(run_id: int, workplace_code: str, db: AsyncSession = Depends(get_db)) -> dict:
+    """One run of this table, label by label -- asked every second while it prints."""
+    return _ok(await production.label_run_card(db, run_id, workplace_code=workplace_code))
+
+
+@router.post("/runs/{run_id}/stop", dependencies=[_station, _units_rate])
+async def stop_run(run_id: int, body: RunWallBody, db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(await production.stop_label_run(db, run_id, workplace_code=body.workplace_code))
+
+
+@router.post("/runs/{run_id}/continue", dependencies=[_station, _units_rate])
+async def continue_run(run_id: int, body: RunWallBody, db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(
+        await production.continue_label_run(
+            db, run_id, body.uncertain_printed, workplace_code=body.workplace_code
+        )
+    )
+
+
+@router.post("/runs/{run_id}/close", dependencies=[_station, _units_rate])
+async def close_run(run_id: int, body: RunWallBody, db: AsyncSession = Depends(get_db)) -> dict:
+    return _ok(
+        await production.close_label_run(
+            db, run_id, body.uncertain_printed, workplace_code=body.workplace_code
+        )
+    )
 
 
 @router.post("/scan", dependencies=[_station, _refusals, _scan_rate, _scan_addr_rate])
@@ -1169,7 +1227,11 @@ async def get_my_table_unit_states(
 async def create_my_table_units(
     body: MyUnitsBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
 ) -> dict:
-    return _ok(await production.my_table_units(db, user, body.battery_id, body.quantity))
+    return _ok(
+        await production.my_table_units(
+            db, user, body.battery_id, body.quantity, follow=body.follow
+        )
+    )
 
 
 @router.post("/my-table/units/{serial}/reprint", dependencies=[_my_table_rate])
@@ -1185,6 +1247,48 @@ async def finish_my_table_run(
 ) -> dict:
     """«Надрукувати решту» from the phone — the run's own author, at its own table."""
     return _ok(await production.finish_run(db, run_id, actor=user))
+
+
+@router.get("/my-table/run")
+async def get_my_table_run(
+    db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
+) -> dict:
+    """The phone's twin of `/table-run`: the people at that table see its run."""
+    return _ok(await production.table_label_run(db, actor=user))
+
+
+@router.get("/my-table/runs/{run_id}")
+async def get_my_table_run_card(
+    run_id: int, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
+) -> dict:
+    return _ok(await production.label_run_card(db, run_id, actor=user))
+
+
+@router.post("/my-table/runs/{run_id}/stop", dependencies=[_my_table_rate])
+async def stop_my_table_run(
+    run_id: int, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
+) -> dict:
+    return _ok(await production.stop_label_run(db, run_id, actor=user))
+
+
+@router.post("/my-table/runs/{run_id}/continue", dependencies=[_my_table_rate])
+async def continue_my_table_run(
+    run_id: int,
+    body: RunPhoneBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(bind_gate),
+) -> dict:
+    return _ok(await production.continue_label_run(db, run_id, body.uncertain_printed, actor=user))
+
+
+@router.post("/my-table/runs/{run_id}/close", dependencies=[_my_table_rate])
+async def close_my_table_run(
+    run_id: int,
+    body: RunPhoneBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(bind_gate),
+) -> dict:
+    return _ok(await production.close_label_run(db, run_id, body.uncertain_printed, actor=user))
 
 
 # =============================================================================

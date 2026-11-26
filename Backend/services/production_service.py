@@ -38,10 +38,10 @@ import os
 import re
 from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
-from typing import Any, Literal, NamedTuple, cast
+from typing import Any, Literal, NamedTuple
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, CursorResult, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy import text as sa_text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -107,6 +107,7 @@ from services import (
     credit_reads,
     day_plan,
     exported_day,
+    label_run,
     norms_service,
     order_made,
     premium,
@@ -1831,22 +1832,29 @@ async def create_units(
     source: str = "station",
     expected_worker_id: int | None = None,
     order_id: int | None = None,
+    follow: bool = False,
 ) -> dict[str, Any]:
     """Mint `quantity` serials at an assembly table and print one label each.
 
     One `nextval` per unit, never a Python max+1: two assembly stations minting
-    in the same second must not collide on the unique index. The labels are
-    printed BEFORE the commit, so a printer refusal (404/409/503/422 from
-    `unit_labels`) rolls the units back; the sequence numbers it burnt are
-    gone, which is right for a serial. `created_by_id` is whoever holds the
-    assembly table, when anybody does.
+    in the same second must not collide on the unique index. `created_by_id`
+    is whoever holds the assembly table, when anybody does.
 
-    **The transaction is open across the run, and on a station printer that is
-    minutes, not milliseconds** («М-1», 17.09.2026). The rows are this run's
-    own — nothing else writes a serial before its commit — the caller's binding
-    is read without a row lock so a displacing bind never waits on paper, and
-    one assembly table prints at a time. The cost is one pooled connection for
-    at most `RUN_BUDGET_SECONDS`.
+    **Minted first, printed after** («ДР-1», P-166 D2, 26.11.2026). One short
+    transaction holds the order check, the serials, the units, the run and its
+    numbered labels (`services/label_run.py`), and commits; only then does the
+    run print, each label's state committed as it changes. The order item's
+    lock therefore lasts milliseconds, not the minutes a station printer
+    takes. A refusal before the first label (404/409/503/422 from
+    `unit_labels`) closes the run, which erases its units -- the sequence
+    numbers stay burnt, which is right for a serial. A printer that is printing
+    another table's run refuses this one (`label_run.claim_printer`, D8).
+
+    `follow` is the opt-in of the run card (ДР-2): the printer is asked before
+    a serial is minted, a table with an unfinished run is refused, and the
+    answer comes at once with the run (`run`), which then prints in the
+    background. Without it the call waits for the run as it always did and
+    answers in the shape the screens before the run card read.
 
     `actor` is the phone's session on the cabinet path, where the person who
     presses the button is by definition the person bound to the table; the
@@ -1956,6 +1964,11 @@ async def create_units(
             raise ConflictError(TABLE_FREED)
         raise ConflictError(TABLE_CHANGED_HANDS.format(name=maker.full_name))
     printer = await _printer_for_table(db, workplace)
+    if follow:
+        printer = await unit_labels.refuse_unless_printable(db, printer)
+        await label_run.refuse_if_undecided(db, workplace.id)
+    printer_code = label_run.printer_code_of(printer)
+    await label_run.claim_printer(db, printer_code, workplace.id)
     serials: list[str] = []
     for _ in range(quantity):
         n = (await db.execute(sa_text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one()
@@ -1983,30 +1996,21 @@ async def create_units(
     await db.flush()
 
     snapshot = battery_dict(battery)
-    try:
-        run = await unit_labels.queue_unit_labels(db, serials, battery, today_kyiv(), printer)
-    except HTTPException:
-        await db.rollback()
-        raise
-    if run.printed is not None and not run.printed:
-        # Not one label came out, so there is nothing in the shop carrying any
-        # of these numbers: the honest end is the one the caller already gets
-        # from a refusal -- the units go, the sequence numbers stay burnt.
-        await db.rollback()
-        raise HTTPException(status_code=503, detail=NOTHING_PRINTED.format(cause=run.detail or ""))
-    run_row = await _record_label_run(
+    run_row = await label_run.open_run(
         db,
-        workplace=workplace,
-        printer_code=run.printer_code,
-        run=run,
-        requested=len(serials),
+        workplace_id=workplace.id,
+        printer_code=printer_code,
+        serials=serials,
         actor_id=maker.id if maker is not None else None,
         source=source,
+        battery_id=battery.id,
+        order_id=order.id if order is not None else None,
+        created_at=now,
     )
-    # Read before the commit, like the serial below it: the session expires
-    # every instance on commit, and the id is what «Надрукувати решту» is
-    # addressed by — a second query for a number already in hand.
     run_id = run_row.id
+    topics = [_station_topic(workplace.code), "production"]
+    made_on = today_kyiv()
+    # The short transaction ends here: the order item's lock goes with it.
     await db.commit()
 
     logger.info(
@@ -2016,8 +2020,7 @@ async def create_units(
         workplace_code,
         f" for order {order_id}" if order_id is not None else "",
     )
-    await _notify([_station_topic(workplace.code), "production"], "units")
-    return {
+    minted: dict[str, Any] = {
         "units": [{"serial": serial} for serial in serials],
         "battery": snapshot,
         "order_id": order_id,
@@ -2025,6 +2028,29 @@ async def create_units(
         # None for a run by article.
         "order_left": order_left,
         "run_id": run_id,
+    }
+    if follow:
+        view = await label_run.run_view(db, run_row)
+        label_run.spawn(
+            run_id, printer, [(battery.id, made_on, serials)], on_refusal="close", topics=topics
+        )
+        await _notify(topics, "units")
+        return {**minted, "printer_label": view["printer_label"], "run": view}
+
+    run = await label_run.execute(
+        db, run_id, printer, [label_run.Group(battery, made_on, serials)], on_refusal="close"
+    )
+    if (
+        run.printed is not None
+        and not run.printed
+        and await label_run.close_if_nothing_printed(db, run_id, run.detail)
+    ):
+        # Not one label came out and none may have: closing the run erased
+        # its units, so the sentence «Номери не створено» stays true.
+        raise HTTPException(status_code=503, detail=NOTHING_PRINTED.format(cause=run.detail or ""))
+    await _notify(topics, "units")
+    return {
+        **minted,
         "printer_label": run.printer_label,
         "printed": run.printed,
         "unprinted": run.unprinted,
@@ -2055,6 +2081,11 @@ async def finish_run(
     Addressed by table for the wall and by person for the phone: on the wall
     anybody standing at that station may finish its run; on a phone only the
     person whose run it was, at the table it was run at.
+
+    A run minted since «ДР-1» carries numbered labels, and «Надрукувати решту»
+    is then «Продовжити друк» of P-166 D6: the SAME run goes on, no second row
+    (`_finish_item_run`). The label that was in the printer when it stopped
+    is printed again, as this button always did -- it never asked.
     """
     run_row = await db.get(LabelRun, run_id)
     if run_row is None:
@@ -2070,6 +2101,9 @@ async def finish_run(
         if binding is None or binding.workplace_id != run_row.workplace_id:
             raise NotFoundError(NO_SUCH_RUN)
         workplace = await _active_workplace_by_id(db, run_row.workplace_id)
+
+    if await label_run.has_items(db, run_id):
+        return await _finish_item_run(db, run_id, workplace)
 
     owed: list[str] = list(run_row.unprinted or [])
     if not owed:
@@ -2134,6 +2168,135 @@ async def finish_run(
     }
 
 
+async def _finish_item_run(db: AsyncSession, run_id: int, workplace: Workplace) -> dict[str, Any]:
+    """«Надрукувати решту» on a numbered run: the same run goes on, waited for."""
+    run = await label_run.locked_run(db, run_id)
+    if run is None:
+        raise NotFoundError(NO_SUCH_RUN)
+    if run.state == label_run.RUN_DONE:
+        raise ConflictError(RUN_ALREADY_WHOLE)
+    printer = await _printer_for_table(db, workplace)
+    groups = await label_run.prepare_continue(db, run, came_out=None, uncertain_is_owed=True)
+    if not groups:
+        raise ConflictError(RUN_ALREADY_WHOLE)
+    result = await label_run.execute(db, run_id, printer, groups, on_refusal="stop")
+    sent = [serial for group in groups for serial in group.serials]
+    await _notify([_station_topic(workplace.code), "production"], "units")
+    return {
+        "run_id": run_id,
+        "printer_label": result.printer_label,
+        "printed": result.printed if result.printed is not None else sent,
+        "unprinted": result.unprinted,
+        "detail": result.detail,
+    }
+
+
+# =============================================================================
+# The run card's server half («ДР-1», P-166 D3 and D6)
+# =============================================================================
+
+
+async def _run_at(db: AsyncSession, run_id: int, workplace: Workplace) -> LabelRun:
+    """A numbered run of this table, or the 404 every other table gets."""
+    run = await db.get(LabelRun, run_id, populate_existing=True)
+    if run is None or run.workplace_id != workplace.id or run.state is None:
+        raise NotFoundError(NO_SUCH_RUN)
+    return run
+
+
+async def _run_table(
+    db: AsyncSession, workplace_code: str | None, actor: Worker | None
+) -> Workplace:
+    """The wall names its table; a phone's table is its binding -- the people at it."""
+    if workplace_code is not None:
+        return await _active_workplace(db, workplace_code)
+    if actor is None:
+        raise NotFoundError(NO_SUCH_RUN)
+    _binding, workplace = await _my_table(db, actor)
+    return workplace
+
+
+async def label_run_card(
+    db: AsyncSession, run_id: int, *, workplace_code: str | None = None, actor: Worker | None = None
+) -> dict[str, Any]:
+    """`GET /runs/{id}`: the run as the card draws it, asked every second while it prints."""
+    workplace = await _run_table(db, workplace_code, actor)
+    return await label_run.run_view(db, await _run_at(db, run_id, workplace))
+
+
+async def table_label_run(
+    db: AsyncSession, *, workplace_code: str | None = None, actor: Worker | None = None
+) -> dict[str, Any]:
+    """The table's unfinished run, so a reload or a second screen shows the same card."""
+    workplace = await _run_table(db, workplace_code, actor)
+    run = await label_run.open_run_of(db, workplace.id)
+    return {"run": None if run is None else await label_run.run_view(db, run)}
+
+
+async def stop_label_run(
+    db: AsyncSession, run_id: int, *, workplace_code: str | None = None, actor: Worker | None = None
+) -> dict[str, Any]:
+    """«Зупинити друк»: after the label in hand (D6)."""
+    workplace = await _run_table(db, workplace_code, actor)
+    await _run_at(db, run_id, workplace)
+    run = await label_run.locked_run(db, run_id)
+    assert run is not None  # noqa: S101 -- read a line above, never deleted
+    await label_run.stop_run(db, run)
+    await _notify([_station_topic(workplace.code), "production"], "units")
+    return await label_run.run_view(db, await _run_at(db, run_id, workplace))
+
+
+async def continue_label_run(
+    db: AsyncSession,
+    run_id: int,
+    came_out: bool | None,
+    *,
+    workplace_code: str | None = None,
+    actor: Worker | None = None,
+) -> dict[str, Any]:
+    """«Продовжити друк»: the same run goes on from its owed labels, in the background.
+
+    The label that may have paper is answered first (`came_out`); the printer
+    is asked before anything is sent again, as before a new run.
+    """
+    workplace = await _run_table(db, workplace_code, actor)
+    await _run_at(db, run_id, workplace)
+    printer = await unit_labels.refuse_unless_printable(db, await _printer_for_table(db, workplace))
+    run = await label_run.locked_run(db, run_id)
+    assert run is not None  # noqa: S101 -- read a line above, never deleted
+    groups = await label_run.prepare_continue(db, run, came_out=came_out, uncertain_is_owed=False)
+    topics = [_station_topic(workplace.code), "production"]
+    if groups:
+        label_run.spawn(
+            run_id,
+            printer,
+            [(group.battery.id, group.made_on, group.serials) for group in groups],
+            on_refusal="stop",
+            topics=topics,
+        )
+    await _notify(topics, "units")
+    return await label_run.run_view(db, await _run_at(db, run_id, workplace))
+
+
+async def close_label_run(
+    db: AsyncSession,
+    run_id: int,
+    came_out: bool | None,
+    *,
+    workplace_code: str | None = None,
+    actor: Worker | None = None,
+) -> dict[str, Any]:
+    """«Не друкувати решту»: the never-sent labels' units erased, the uncertain one kept."""
+    workplace = await _run_table(db, workplace_code, actor)
+    await _run_at(db, run_id, workplace)
+    run = await label_run.locked_run(db, run_id)
+    assert run is not None  # noqa: S101 -- read a line above, never deleted
+    outcome = await label_run.close_run(db, run, came_out=came_out)
+    await _notify([_station_topic(workplace.code), "production"], "units")
+    view = await label_run.run_view(db, await _run_at(db, run_id, workplace))
+    return {**view, "erased": outcome["erased"]}
+
+
 async def reprint_unit(
     db: AsyncSession, serial: str, workplace_code: str, source: str = "station"
 ) -> dict[str, Any]:
@@ -2159,18 +2322,23 @@ async def reprint_unit(
     )
 
     worker = await _credited_worker(db, workplace.id)
-    db.add(
-        StageEvent(
-            unit_id=unit.id,
-            stage="reprint",
-            pass_no=unit.rework_pass,
-            worker_id=worker.id if worker is not None else None,
-            specialization_code=worker.specialization if worker is not None else None,
-            workplace_id=workplace.id,
-            scanned_at=now_kyiv(),
-            source="station",
+    # «ДР-1» (P-166 D7): a reprint is an event only when its label is counted.
+    # A reprint that printed nothing used to land in the person's scan list
+    # as a label printed twice. `printed is None` is the server's own printer,
+    # which is never awaited -- queued is all that is ever known there.
+    if run.printed is None or unit.serial in run.printed:
+        db.add(
+            StageEvent(
+                unit_id=unit.id,
+                stage="reprint",
+                pass_no=unit.rework_pass,
+                worker_id=worker.id if worker is not None else None,
+                specialization_code=worker.specialization if worker is not None else None,
+                workplace_id=workplace.id,
+                scanned_at=now_kyiv(),
+                source="station",
+            )
         )
-    )
     run_row = await _record_label_run(
         db,
         workplace=workplace,
@@ -2761,19 +2929,8 @@ async def erase_labels(
             )
         )
     await db.flush()
-    await db.execute(
-        delete(StageEvent)
-        .where(StageEvent.unit_id.in_(ids), StageEvent.stage == "reprint")
-        .execution_options(synchronize_session=False)
-    )
-    gone = await db.execute(
-        delete(BatteryUnit)
-        .where(BatteryUnit.id.in_(ids), BatteryUnit.current_stage == "discarded")
-        .execution_options(synchronize_session=False)
-    )
-    # A DELETE always comes back as a CursorResult; the base `Result` the
-    # session is declared to return is the one that has no rowcount.
-    erased = int(cast("CursorResult[Any]", gone).rowcount)
+    # The bin's delete, shared with the close of a label run («ДР-1»).
+    erased = await label_run.delete_binned_units(db, ids)
     if erased != len(ids):
         raise ConflictError(ERASE_COUNT_CHANGED.format(found=erased, expected=expected))
 
@@ -5231,7 +5388,11 @@ async def tables_for(
 
 
 async def my_table_units(
-    db: AsyncSession, worker: Worker, battery_id: int | None, quantity: int
+    db: AsyncSession,
+    worker: Worker,
+    battery_id: int | None,
+    quantity: int,
+    follow: bool = False,
 ) -> dict[str, Any]:
     """Mint and print from the phone, at the table this person holds.
 
@@ -5244,7 +5405,7 @@ async def my_table_units(
     if workplace.station_kind != "assembly":
         raise ConflictError(PHONE_NOT_ASSEMBLY.format(label=workplace.label_uk))
     return await create_units(
-        db, workplace.code, battery_id, quantity, actor=worker, source="phone"
+        db, workplace.code, battery_id, quantity, actor=worker, source="phone", follow=follow
     )
 
 
