@@ -80,6 +80,23 @@ const spread = (values: number[]) => Math.max(...values) - Math.min(...values);
 
 const FORECAST_ROW = 'e2e_Зварник Прогнозний';
 
+/**
+ * Seat the «forecast» welder after the backend is up. The seed writes his seat
+ * before the stack boots, and the boot's `close_stale_bindings` («О-9»,
+ * docs/stations.md) frees every seat taken before today's 06:00 Kyiv, so a
+ * run at night met a free table. Taken here it is a seat of today, after the
+ * boot, at any hour; by day the seed's seat is still his and this keeps it.
+ */
+test.beforeAll(async ({ browser }) => {
+    const seed = readSeed();
+    const page = await phoneAt(browser, seed.people.forecast.cookie, 390, 844);
+    const response = await page.request.post('/api/v1/production/bind', {
+        data: { workplace_code: seed.workplaces.forecast.code },
+    });
+    expect(response.status(), await response.text()).toBe(200);
+    await page.context().close();
+});
+
 for (const [width, height] of [
     [360, 800],
     [390, 844],

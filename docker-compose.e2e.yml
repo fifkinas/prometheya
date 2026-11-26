@@ -44,9 +44,9 @@ x-backend-env: &backend-env
   # the network below, so the backend sees 172.29.77.1 and not a 192.168.0.x
   # address. Without this line the STATION and BIND gates refuse every station
   # and phone request the flows make. Private and this network only.
-  # The third octet is E2E_SUBNET_OCTET (Frontend/e2e/stack.ts), the same
-  # one the network below is built on.
-  FACTORY_LAN_CIDRS: 127.0.0.0/8,::1/128,172.29.${E2E_SUBNET_OCTET:-77}.0/24
+  # The first three octets are E2E_SUBNET (Frontend/e2e/stack.ts), the same
+  # ones the network below is built on.
+  FACTORY_LAN_CIDRS: 127.0.0.0/8,::1/128,${E2E_SUBNET:-172.29.77}.0/24
   # The production value: nginx reaches the backend from 172.29.77.0/24.
   TRUSTED_PROXY_CIDRS: 127.0.0.0/8,::1/128,172.16.0.0/12
   PRINTER_DEVICE: MOCK
@@ -181,7 +181,7 @@ networks:
     # 172.17-172.20 networks docker already hands out on this machine.
     ipam:
       config:
-        - subnet: 172.29.${E2E_SUBNET_OCTET:-77}.0/24
+        - subnet: ${E2E_SUBNET:-172.29.77}.0/24
 
 volumes:
   e2e-pgdata:

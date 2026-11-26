@@ -39,7 +39,9 @@ test('the director signs in with the password and the Telegram step, and the pan
     // route let the director through, not only that the tab was clicked.
     await expect(page.getByRole('heading', { name: 'Сервер', exact: true })).toBeVisible();
 
-    await tabs.getByRole('tab', { name: /^Система/ }).click();
-    await expect(tabs.getByRole('tab', { name: /^Система/, selected: true })).toBeVisible();
+    // Since «Р-27d» (f5f59425) the server's load lives on the «Стан» tab of
+    // «Система»; the section no longer has a tab named after itself.
+    await tabs.getByRole('tab', { name: /^Стан/ }).click();
+    await expect(tabs.getByRole('tab', { name: /^Стан/, selected: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Навантаження сервера' })).toBeVisible();
 });

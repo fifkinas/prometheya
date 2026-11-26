@@ -123,6 +123,9 @@ async function mark(page: Page): Promise<void> {
     });
 }
 
+/** The home door's check, whose 401 without a home cookie is its designed answer. */
+const HOME_CHECK = '/api/v1/home/check';
+
 const FIVE = ['Люди', 'Виробництво', 'Якість', 'Склад', 'Система'] as const;
 
 test('a section switch keeps the shell on screen, and a click on the open one does nothing', async ({
@@ -134,7 +137,10 @@ test('a section switch keeps the shell on screen, and a click on the open one do
     await page.addInitScript(watchTheShell);
     const errors: string[] = [];
     page.on('console', (message) => {
-        if (message.type() === 'error') errors.push(message.text());
+        if (message.type() !== 'error') return;
+        // Sign-in page asks the home door («СК-45»); with no home cookie 401 is its designed answer.
+        if (message.location().url.endsWith(HOME_CHECK) && message.text().includes('401')) return;
+        errors.push(message.text());
     });
     page.on('pageerror', (error) => errors.push(String(error)));
 
