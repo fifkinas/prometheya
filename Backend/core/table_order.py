@@ -86,6 +86,40 @@ def scheme_ranks(items: Iterable[Any] | None) -> dict[int, tuple[int, int, int, 
     return ranks
 
 
+def zones_in_reading_order(items: Iterable[Any] | None) -> list[dict[str, Any]]:
+    """The scheme's zones as the eye meets them: top to bottom, then left to right."""
+    listed = [item for item in items or [] if isinstance(item, dict)]
+    zones = [(index, item) for index, item in enumerate(listed) if item.get("kind") == "zone"]
+    return [
+        zone
+        for _, zone in sorted(
+            zones,
+            key=lambda pair: (int(pair[1].get("y") or 0), int(pair[1].get("x") or 0), pair[0]),
+        )
+    ]
+
+
+def zone_by_table(items: Iterable[Any] | None) -> dict[int, dict[str, Any] | None]:
+    """«Я-20»: every table the scheme places, by workplace id, and the zone it stands in.
+
+    The zone is `scheme_ranks`'s (the centre, the topmost zone); None for a
+    table on the scheme outside every zone. A table the scheme does not place
+    is absent -- it is in «Прибрані».
+    """
+    listed = [item for item in items or [] if isinstance(item, dict)]
+    zones = [(index, item) for index, item in enumerate(listed) if item.get("kind") == "zone"]
+    found: dict[int, dict[str, Any] | None] = {}
+    for item in listed:
+        if item.get("kind") != "workplace":
+            continue
+        workplace_id = (item.get("payload") or {}).get("workplace_id")
+        if not isinstance(workplace_id, int) or isinstance(workplace_id, bool):
+            continue
+        zone_index = _zone_index(zones, item)
+        found[workplace_id] = listed[zone_index] if zone_index is not None else None
+    return found
+
+
 def _row_id(row: Any) -> int:
     return int(row.id)
 

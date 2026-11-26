@@ -37,9 +37,9 @@ API = "/api/v1/production"
 WAN = {"X-Forwarded-For": "203.0.113.7"}
 KIOSK_PASSWORD = "correct-horse-battery"
 OFF_LAN = (
-    "Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції."
+    "Цей стіл приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi пристрою."
 )
-LOCKED = "Станцію заблоковано. Введіть пароль планшета."
+LOCKED = "Стіл заблоковано. Введіть пароль планшета."
 STALE_COOKIE = "Пароль планшета змінено. Попросіть бригадира ввести новий."
 
 STATION_ROUTES = [
@@ -719,7 +719,7 @@ async def test_an_unknown_kind_is_refused(client, make_worker, auth_cookie):
     )
 
     assert resp.status_code == 422
-    assert resp.json()["detail"] == "Невідомий тип робочого місця"
+    assert resp.json()["detail"] == "Невідомий етап столу"
 
 
 async def is_on(db, workplace_id: int) -> bool:

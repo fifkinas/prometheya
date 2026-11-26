@@ -357,7 +357,7 @@ RETENTION_KINDS: tuple[RetentionKind, ...] = (
     RetentionKind(
         code="absent_devices",
         label_uk="Зниклі пристрої столів",
-        explain_uk="Станції без принтера, яких не бачили довше за вікно",
+        explain_uk="Пристрої столів без принтера, яких не бачили довше за вікно",
         group=TECHNICAL,
         floor=7,
         ceiling=365,

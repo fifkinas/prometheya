@@ -465,7 +465,7 @@ async def test_a_badge_needs_the_station(client, db, make_worker):
     resp = await client.post(STATION_BADGE, json={"code": CODE, "workplace_code": table.code})
 
     assert resp.status_code == 401
-    assert resp.json()["detail"] == "Станцію заблоковано. Введіть пароль планшета."
+    assert resp.json()["detail"] == "Стіл заблоковано. Введіть пароль планшета."
     assert await sessions_of(db, worker) == []
 
 

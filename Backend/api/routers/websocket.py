@@ -122,8 +122,10 @@ async def _wearing_somebody_elses_screen(websocket: WebSocket) -> bool:
 
 # «СК-23»: the station has no table to draw a code for -- its cookie is bound
 # to none and the socket subscribed to no station, or the page named another.
-TABLE_QR_NO_TABLE = "Станція не знає свого стола — оновіть сторінку або прив'яжіть її в «Пристроях»"
-TABLE_QR_OTHER_TABLE = "Ця станція прив'язана до іншого стола — оновіть сторінку"
+TABLE_QR_NO_TABLE = (
+    "Пристрій не знає свого стола — оновіть сторінку або прив'яжіть його в «Пристроях»"
+)
+TABLE_QR_OTHER_TABLE = "Цей пристрій прив'язаний до іншого стола — оновіть сторінку"
 
 
 def _table_of_socket(websocket: WebSocket, kiosk_cookie: str | None) -> str | None:

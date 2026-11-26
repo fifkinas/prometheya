@@ -46,6 +46,7 @@ from core.security import (
     FLOOR_PROOF_REFUSAL,
     KIOSK_COOKIE_PARAMS,
     KIOSK_SESSION_EXPIRE_MINUTES,
+    RequireAnyPermission,
     RequirePermission,
     RequireProgrammer,
     cookie_session_subject,
@@ -65,6 +66,7 @@ from database.config import get_db
 from database.models import Worker
 from services import (
     canvas_service,
+    device_admin,
     norm_balance,
     order_reads,
     production_reads,
@@ -356,6 +358,11 @@ _workplace_view_rate = Depends(
 )
 _view = RequirePermission(Permission.VIEW_PRODUCTION)
 _manage = RequirePermission(Permission.MANAGE_PRODUCTION)
+# «Я-20»: what stands on each table is read by the table's card on «Розподіл»
+# and «Столи» and by the picker on «Пристрої» -- three doors, one read.
+_table_devices = RequireAnyPermission(
+    Permission.VIEW_PRODUCTION, Permission.MANAGE_PRODUCTION, Permission.MANAGE_DEVICES
+)
 # «КЯ-4»: the corrections of the book — the defect shelf's three acts and
 # «Зарахувати іншому». «Старший» holds this one and not `_manage`.
 _correct = RequirePermission(Permission.CORRECT_PRODUCTION)
@@ -544,6 +551,13 @@ class WorkplaceCreateBody(BaseModel):
     station_kind: str | None = None
     # Empty or absent both mean «anyone», which is what a new table is.
     allowed_posts: list[str] | None = None
+    version: int | None = None
+
+
+class WorkplacePlaceBody(BaseModel):
+    """«Повернути на схему» («Я-20» D4): the zone, and the scheme version the page read."""
+
+    zone_item_id: str
     version: int | None = None
 
 
@@ -1314,6 +1328,17 @@ async def get_workplaces(db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.list_workplaces(db))
 
 
+@router.get("/workplaces/devices", dependencies=[Depends(_table_devices)])
+async def get_table_devices(db: AsyncSession = Depends(get_db)) -> dict:
+    """Every table with its zone, what stands on it and its printer, in the scheme's order.
+
+    «Я-20» / «Я-21»: the table's card, the list «Столи» and the picker
+    «Поставити на стіл…» read this; the zones carry the code, name and stage a
+    new table there starts with.
+    """
+    return _ok(await device_admin.tables_with_devices(db))
+
+
 @router.get("/printers", dependencies=[Depends(_manage)])
 async def get_table_printers(db: AsyncSession = Depends(get_db)) -> dict:
     """The printers a table may be pointed at, for the «Столи» card's select.
@@ -1373,6 +1398,21 @@ async def remove_workplace(
     while a plan seats somebody there, or while somebody works at it.
     """
     return _ok(await canvas_service.remove_table(db, user, workplace_id))
+
+
+@router.post("/workplaces/{workplace_id}/place")
+async def place_workplace(
+    workplace_id: int,
+    body: WorkplacePlaceBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_manage),
+) -> dict:
+    """«Повернути на схему» («Я-20» D4): a table from «Прибрані» stands in the zone named."""
+    return _ok(
+        await canvas_service.place_table(
+            db, user, workplace_id, body.zone_item_id, version=body.version
+        )
+    )
 
 
 @router.get("/workplaces/qr-sheet.png", dependencies=[Depends(_manage)])

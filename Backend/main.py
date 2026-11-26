@@ -561,7 +561,7 @@ CONSTRAINT_MESSAGES = {
     ),
     "uq_workplaces_code": "Стіл із таким кодом уже існує",
     "ck_workplaces_code": "Код столу — латиниця, цифри й підкреслення, до 16 символів",
-    "ck_workplaces_station_kind": "Невідомий тип робочого місця",
+    "ck_workplaces_station_kind": "Невідомий етап столу",
     "ck_workplaces_first_on": (
         "Увімкнений стіл має пам'ятати, коли його ввімкнули вперше — увімкніть стіл ще раз"
     ),

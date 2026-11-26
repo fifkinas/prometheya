@@ -817,7 +817,7 @@ async def sheet(
         raise PeriodTooWideError(EXPORT_TOO_MANY.format(cap=f"{EXPORT_CAP:,}".replace(",", " ")))
     mask = await stealth_mask(db, viewer)
     outside = await scope_mask(db, scope)
-    headers = ["Час", "Стіл", "Людина", "Номер або текст", "Клас", "Двері", "Що сказала станція"]
+    headers = ["Час", "Стіл", "Людина", "Номер або текст", "Клас", "Двері", "Що відповів стіл"]
     lines = [
         [
             to_kyiv(refusal.at).strftime("%d.%m.%Y %H:%M:%S"),
