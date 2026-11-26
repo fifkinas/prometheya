@@ -411,7 +411,9 @@ function TableCard({
                     options={KIND_OPTIONS}
                     value={row.station_kind ?? ''}
                     disabled={update.isPending}
-                    onChange={(event) => update.mutate({ station_kind: kindOf(event.target.value) })}
+                    onChange={(event) =>
+                        update.mutate({ station_kind: kindOf(event.target.value) })
+                    }
                 />
             ) : (
                 <p className="m-0 pl-1 text-sm text-ink-muted">

@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { devicesApi, type DevicesPage } from '@/api/devices.api';
+import { devicesApi } from '@/api/devices.api';
 import { foremanApi } from '@/api/foreman.api';
 import { ApiError } from '@/api/client';
 import {
@@ -204,7 +204,7 @@ beforeEach(() => {
         cards_without_pc: [],
         tablets: [],
         pages: null,
-    } as unknown as DevicesPage);
+    });
     tablesAre([WELD_ROW]);
     vi.mocked(productionApi.createWorkplace).mockResolvedValue({
         id: 2,

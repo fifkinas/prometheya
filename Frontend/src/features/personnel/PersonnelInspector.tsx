@@ -738,7 +738,11 @@ function SchemeInspector(props: SchemeInspectorProps) {
                 </TableInspector>
             ) : (
                 <>
-                    {item.kind === 'workplace' ? <PaperTableNote /> : <HallDrawnSection {...props} />}
+                    {item.kind === 'workplace' ? (
+                        <PaperTableNote />
+                    ) : (
+                        <HallDrawnSection {...props} />
+                    )}
                     <Button
                         variant="outline"
                         size="sm"

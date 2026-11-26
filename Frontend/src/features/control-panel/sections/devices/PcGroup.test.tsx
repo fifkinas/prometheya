@@ -104,10 +104,12 @@ const PUT = 'Поставити на стіл…';
 async function offered(user: ReturnType<typeof userEvent.setup>, label: string) {
     await user.click(screen.getByRole('combobox', { name: label }));
     const list = screen.getByRole('listbox', { name: label });
-    return within(list).getAllByRole('option').map((option) => ({
-        text: option.textContent,
-        inactive: option.getAttribute('aria-disabled') === 'true',
-    }));
+    return within(list)
+        .getAllByRole('option')
+        .map((option) => ({
+            text: option.textContent,
+            inactive: option.getAttribute('aria-disabled') === 'true',
+        }));
 }
 
 async function pick(user: ReturnType<typeof userEvent.setup>, label: string, typed: string) {

@@ -55,7 +55,11 @@ const HEAD = 'px-3 py-2 font-semibold';
  * The QR sheet links stay in the header — a sheet is a PNG the browser
  * prints, one link per page past 35 tables.
  */
-export default function WorkplacesCard({ canManageDevices = false }: { canManageDevices?: boolean }) {
+export default function WorkplacesCard({
+    canManageDevices = false,
+}: {
+    canManageDevices?: boolean;
+}) {
     const queryClient = useQueryClient();
     const toast = useToast();
     const [query, setQuery] = useState('');

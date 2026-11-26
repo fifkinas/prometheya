@@ -20,7 +20,9 @@ export const foldForMatch = (text: string): string => text.toLowerCase().replace
 export function tableMatches(table: { code: string; label_uk: string }, text: string): boolean {
     const needle = foldForMatch(text);
     if (needle === '') return true;
-    return foldForMatch(table.code).includes(needle) || foldForMatch(table.label_uk).includes(needle);
+    return (
+        foldForMatch(table.code).includes(needle) || foldForMatch(table.label_uk).includes(needle)
+    );
 }
 
 /** A device by what it is: «Планшет 2», «ПК station-1». */
@@ -72,7 +74,11 @@ export function printerState(printer: TablePrinterState): {
         case 'revoked':
             return { text: 'ПК відкликано, принтер недоступний', tone: 'danger', broken: true };
         case 'no_pc':
-            return { text: 'ПК принтера прибрано, принтер недоступний', tone: 'danger', broken: true };
+            return {
+                text: 'ПК принтера прибрано, принтер недоступний',
+                tone: 'danger',
+                broken: true,
+            };
         case 'pending':
             return { text: 'ПК принтера ще не підключено', tone: 'warning', broken: true };
         case 'server':

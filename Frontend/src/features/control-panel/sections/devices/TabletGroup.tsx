@@ -112,7 +112,9 @@ function TabletMove({
                 canCreate={canCreate}
                 disabled={disabled}
                 disabledReason="Команду надіслано — дочекайтеся відповіді планшета."
-                onPut={(toCode) => devicesApi.moveTablet(tablet.id, toCode, tablet.kiosk_id ?? null)}
+                onPut={(toCode) =>
+                    devicesApi.moveTablet(tablet.id, toCode, tablet.kiosk_id ?? null)
+                }
             />
         </div>
     );

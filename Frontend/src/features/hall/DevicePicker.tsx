@@ -141,7 +141,14 @@ export default function DevicePicker({
     }
     if (busy) {
         return (
-            <Input label="Поставити пристрій…" inputSize="sm" value={text} disabled readOnly hint="Надсилаємо…" />
+            <Input
+                label="Поставити пристрій…"
+                inputSize="sm"
+                value={text}
+                disabled
+                readOnly
+                hint="Надсилаємо…"
+            />
         );
     }
 

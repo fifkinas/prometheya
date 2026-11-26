@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { devicesApi, type DevicesPage } from '@/api/devices.api';
+import { devicesApi } from '@/api/devices.api';
 import type { PersonnelItem } from '@/api/personnel.api';
 import {
     productionApi,
@@ -127,7 +127,7 @@ beforeEach(() => {
         cards_without_pc: [],
         tablets: [],
         pages: null,
-    } as unknown as DevicesPage);
+    });
     vi.mocked(productionApi.getTablePrinters).mockResolvedValue({
         printers: [{ id: 4, label_uk: 'Принтер столу «Складання 1_2»', is_active: true }],
         fallback_label: null,
