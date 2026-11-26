@@ -643,8 +643,9 @@ with the cause the run actually met — the printer stopped answering after labe
 one that **did** come out, which is where a person finds their place in the stack), the printer is
 not taking data, or the run took longer than four minutes. «Надрукувати решту» is **one route**
 (`POST …/runs/{id}/finish`, on the phone and on the wall), not k reprints: it re-dispatches the
-owed serials as a run of their own, shrinks the original row's `unprinted`, and writes **no**
-`stage_event`. k reprints would have written k false «reprint» rows into that person's own scan
+owed serials and writes **no** `stage_event` — since «ДР-1» as the SAME run, its owed labels
+sent again (a run written before «ДР-1», with no labels of its own, still re-dispatches as a run of
+its own and shrinks the original row's `unprinted`). k reprints would have written k false «reprint» rows into that person's own scan
 list for labels that never came out once. The per-row «Передрукувати» stays the real reprint, for
 a label that came out and got damaged — and both reprint entry points now resolve the printer from
 the **asking** table, so a scuffed label reprinted at welding comes off the machine the person is
@@ -656,13 +657,13 @@ bin's way — the same end for the caller, sequence numbers burnt — unless a l
 
 ### Two orphans, written down rather than papered over
 
-- **The ack that never arrives.** The label is on the roll, the network dies before the ack. If no
-  other ack of that run arrived, the transaction rolls back and the serial on that piece of paper
-  is in no table: scanned later it answers «Виріб … не знайдено», and the person bins it and
-  prints again.
-- **A backend restart mid-run.** The outboxes are in memory and die with the process; the request
-  dies with it too, so the phone shows a connection error rather than a sentence. Nothing was
-  committed. Same repair.
+- **The ack that never arrives.** The label is on the roll, the network dies before the ack. Before
+  «ДР-1» the transaction rolled back and the serial on that paper was in no table. Since «ДР-1» the
+  run is committed before it prints: that label is `unconfirmed`, its unit is kept through a close,
+  and the table answers whether it came out whole.
+- **A backend restart mid-run.** The outboxes are in memory and die with the process, and the
+  request with it. Before «ДР-1» nothing was committed; since, the start-up stops the run
+  («Сервер перезапустився під час друку») and the label in hand is `unconfirmed` (D9 below).
 - **A blocking write used to hang forever, and no longer does (М-13, 18.09.2026).** A Godex out of
   paper, head open or paused does not refuse a write: it stops consuming it. `send_to_hardware`
   opened the node in blocking mode, so the worker thread waited on that write for the life of the
@@ -690,7 +691,8 @@ every unit label at the assembly bench is this one.
 
 ### What is recorded
 
-`label_runs` holds one row per run, never per label: the table, the printer code, the label kind,
+`label_runs` holds one row per run (and, since «ДР-1», `label_run_items` one row per label of a
+unit run — below): the table, the printer code, the label kind,
 the person who asked (NULL for a kiosk with nobody bound), `requested`, `printed` (NULL for a
 `usb` run — the server's own machines never ack, and a number nobody measured is not written),
 `unprinted` (NULL once the run is complete) and `source` (`station`, `phone` or `panel`). It
