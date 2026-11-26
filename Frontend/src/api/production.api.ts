@@ -183,6 +183,12 @@ export const TablePrinterSchema = z.object({
     own: z.boolean(),
     state: PrinterStateSchema,
     detail: z.string().nullable(),
+    /**
+     * «ПГ-1»: the header strip's form of `detail` («Принтер: ПК вимкнений з 17:41»).
+     * Optional: a server from before it sends none, and the strip then draws
+     * the old line.
+     */
+    short: z.string().nullish(),
     last_seen_at: z.string().nullable(),
 });
 export type TablePrinter = z.infer<typeof TablePrinterSchema>;

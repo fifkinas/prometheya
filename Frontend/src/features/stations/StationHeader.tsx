@@ -194,8 +194,18 @@ export default function StationHeader({
         strip = homing;
     } else if (printer && !printerOk) {
         // Which cable to check, when the table's printer will not print.
-        strip = (
-            <p className="min-w-0 truncate font-semibold text-warning">{printerLine(printer)}</p>
+        // «ПГ-1»: the server's short form, whole — the strip cut «…Пер…» on
+        // 26.11.2026 and the repair never reached the person. The sentence
+        // with its repair is drawn whole in the body. A server without
+        // `short` gets the old line, cut as before.
+        strip = printer.short ? (
+            <p data-testid="printer-strip" className="min-w-0 font-semibold text-warning">
+                {printer.short}
+            </p>
+        ) : (
+            <p data-testid="printer-strip" className="min-w-0 truncate font-semibold text-warning">
+                {printerLine(printer)}
+            </p>
         );
     } else if (view.batch) {
         // «Р-27»: the last print job on an assembly table. The time estimate

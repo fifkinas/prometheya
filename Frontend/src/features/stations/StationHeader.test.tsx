@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
 import { ApiError, NetworkError } from '@/api/client';
-import { productionApi, type StationView } from '@/api/production.api';
+import { productionApi, TablePrinterSchema, type StationView } from '@/api/production.api';
 
 import { deliver, resetOutboxForTests } from './scanOutbox';
 import { breakText, lastPrintText, minutesText } from './stationDayText';
@@ -590,5 +590,43 @@ describe('StationHeader — the outbox («СК-20»)', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+// «ПГ-1»: the longest sentence the server writes — a revoked PC with a long name.
+const LONGEST =
+    'Принтер столу «Місце Збирання 1_1» не друкує: ПК столу «Збирання 1_1 біля вікна» прибрано з системи 21.11. Покличте адміністратора: Панель → Пристрої → ПК «Збирання 1_1 біля вікна» → «Зареєструвати знову».';
+
+describe('the printer strip («ПГ-1»)', () => {
+    const notReady = {
+        label_uk: 'Принтер столу «Місце Збирання 1_1»',
+        own: true,
+        state: 'agent_offline' as const,
+        detail: LONGEST,
+        short: 'Принтер: ПК прибрано з системи',
+        last_seen_at: null,
+    };
+    const assembly = (printer: StationView['printer']) =>
+        makeStationView(
+            { code: 'asm_1', station_kind: 'assembly', label_uk: 'Місце Збирання 1_1' },
+            { printer },
+        );
+
+    it('draws the short form whole, with no ellipsis over it', () => {
+        renderHeader(assembly(notReady));
+
+        const strip = screen.getByTestId('printer-strip');
+        expect(strip).toHaveTextContent(/^Принтер: ПК прибрано з системи$/);
+        expect(strip.className).not.toMatch(/truncate|line-clamp|text-ellipsis/);
+    });
+
+    it('draws the old line for a server that sends no short form', () => {
+        const { short: _dropped, ...stale } = notReady;
+        const parsed = TablePrinterSchema.parse(stale);
+
+        renderHeader(assembly(parsed));
+
+        expect(parsed.short).toBeUndefined();
+        expect(screen.getByTestId('printer-strip')).toHaveTextContent(LONGEST);
     });
 });

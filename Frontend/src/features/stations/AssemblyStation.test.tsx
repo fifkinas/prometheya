@@ -933,4 +933,75 @@ describe('AssemblyStation', () => {
             ),
         ).toBeInTheDocument();
     });
+
+    // ── «ПГ-1»: the printer that will not print, said whole ─────────────────
+
+    describe('a table printer that is not ready', () => {
+        const LONGEST =
+            'Принтер столу «Місце Збирання 1_1» не друкує: ПК столу «Збирання 1_1 біля вікна» прибрано з системи 21.11. Покличте адміністратора: Панель → Пристрої → ПК «Збирання 1_1 біля вікна» → «Зареєструвати знову».';
+        const notReady: StationView['printer'] = {
+            label_uk: 'Принтер столу «Місце Збирання 1_1»',
+            own: true,
+            state: 'agent_offline',
+            detail: LONGEST,
+            short: 'Принтер: ПК прибрано з системи',
+            last_seen_at: null,
+        };
+
+        it('draws the whole sentence in the body, never clamped', async () => {
+            renderStation({ printer: notReady });
+
+            const notice = await screen.findByTestId('printer-not-ready');
+            expect(notice).toHaveTextContent(LONGEST);
+            for (const element of [notice, ...notice.querySelectorAll('*')]) {
+                expect(element.className).not.toMatch(
+                    /truncate|line-clamp|text-ellipsis|(^|\s)h-\[|max-h-/,
+                );
+            }
+        });
+
+        it('keeps the print button pressable, so the first press after the repair prints', async () => {
+            const createUnits = vi.spyOn(productionApi, 'createUnits').mockResolvedValue(run(['0000000017']));
+            const user = userEvent.setup();
+            renderStation({ printer: notReady });
+
+            await user.click(await screen.findByRole('button', { name: '13S4P Ebike' }));
+            fireEvent.change(screen.getByLabelText('Кількість етикеток'), {
+                target: { value: '1' },
+            });
+            await tickAll(user);
+            const print = screen.getByRole('button', { name: 'Друкувати 1 етикетку' });
+            expect(print).toBeEnabled();
+            await user.click(print);
+
+            expect(createUnits).toHaveBeenCalled();
+        });
+
+        it('says the refusal once when it is the sentence the body already draws', async () => {
+            vi.spyOn(productionApi, 'createUnits').mockRejectedValue(
+                new ApiError(503, { detail: LONGEST }),
+            );
+            const user = userEvent.setup();
+            renderStation({ printer: notReady });
+
+            await user.click(await screen.findByRole('button', { name: '13S4P Ebike' }));
+            fireEvent.change(screen.getByLabelText('Кількість етикеток'), {
+                target: { value: '1' },
+            });
+            await tickAll(user);
+            await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
+
+            await waitFor(() => expect(productionApi.createUnits).toHaveBeenCalled());
+            expect(screen.getAllByText(LONGEST)).toHaveLength(1);
+        });
+
+        it('draws nothing for a printer that is ready', async () => {
+            renderStation({
+                printer: { ...notReady, state: 'ok', detail: null, short: null },
+            });
+
+            await screen.findByRole('button', { name: '13S4P Ebike' });
+            expect(screen.queryByTestId('printer-not-ready')).toBeNull();
+        });
+    });
 });

@@ -219,12 +219,19 @@ export default function RunConfirmCard({
                                 </p>
                             )}
                         </fieldset>
-                        {error && (
-                            <p role="alert" className="text-st-body font-semibold text-danger">
-                                {error}
-                            </p>
-                        )}
                     </div>
+
+                    {/* «ПГ-1»: the refusal is pinned with the controls, never
+                        at the foot of the scroll box where its repair was the
+                        part cut off (26.11.2026). It wraps whole. */}
+                    {error && (
+                        <p
+                            role="alert"
+                            className="shrink-0 break-words text-st-body font-semibold text-danger"
+                        >
+                            {error}
+                        </p>
+                    )}
 
                     <div className="flex shrink-0 flex-col gap-[0.6vmin] border-t border-line pt-[1vmin]">
                         <label htmlFor="station-quantity" className="overline">
