@@ -58,7 +58,7 @@ function LoginCaption({ qr }: { qr: StationLoginQr }) {
         <p className="text-st-body text-ink-muted">
             {qr.sessionId
                 ? 'Код оновлюється сам'
-                : "Код з'явиться, щойно станція з'єднається з сервером"}
+                : "Код з'явиться, щойно стіл з'єднається з сервером"}
         </p>
     );
 }

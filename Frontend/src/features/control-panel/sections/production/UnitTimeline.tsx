@@ -256,7 +256,7 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
                 Виріб <span className="tnum font-mono">{serialForPeople(e.serial)}</span> («
                 {e.battery_name}») видалено назавжди як тестовий {kyivDayClock(e.erased_at)} (
                 {e.erased_by_name ?? 'невідомо'}). Надрукував {e.printed_by_name ?? 'невідомо'}{' '}
-                {kyivDayClock(e.printed_at)}. Номер більше не діє — станція відхилить його скан.
+                {kyivDayClock(e.printed_at)}. Номер більше не діє — стіл відхилить його скан.
             </p>
         );
     }

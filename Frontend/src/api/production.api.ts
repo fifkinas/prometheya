@@ -113,6 +113,8 @@ export const WorkplaceSchema = z.object({
      * a fixture written before it must still parse.
      */
     allowed_posts: z.array(z.string()).nullable().default(null),
+    /** The sentence a change came back with (a printer dropped with the stage, «Я-19» D9). */
+    notice: z.string().nullish(),
 });
 export type Workplace = z.infer<typeof WorkplaceSchema>;
 
@@ -958,6 +960,77 @@ export const RemovedTableSchema = z.object({
     hall: HallDocumentSchema,
 });
 export type RemovedTable = z.infer<typeof RemovedTableSchema>;
+
+/**
+ * «Я-20» / «Я-21»: what stands on a table. A tablet's state is its own
+ * (`online` / `offline`); a PC page's is its PC's badge (`online`, `offline`,
+ * `pending`, `revoked`).
+ */
+export const TableDeviceSchema = z.object({
+    kind: z.enum(['tablet', 'pc']),
+    id: z.string(),
+    name: z.string(),
+    state: z.string(),
+    seen_at: z.string().nullable(),
+    battery: z.number().int().nullable(),
+    plugged: z.boolean().nullable(),
+});
+export type TableDevice = z.infer<typeof TableDeviceSchema>;
+
+/**
+ * The table's own printer and the one state its card says: a PC card takes its
+ * PC's badge (`revoked` is the revoked-PC case), `no_pc` is a card whose PC is
+ * gone, `server` a card the server writes to itself.
+ */
+export const TablePrinterStateSchema = z.object({
+    id: z.number().int(),
+    label_uk: z.string(),
+    is_active: z.boolean(),
+    state: z.string(),
+    seen_at: z.string().nullable(),
+});
+export type TablePrinterState = z.infer<typeof TablePrinterStateSchema>;
+
+export const TableWithDevicesSchema = z.object({
+    id: z.number().int(),
+    code: z.string(),
+    label_uk: z.string(),
+    station_kind: StationKindSchema.nullable(),
+    is_active: z.boolean(),
+    on_scheme: z.boolean(),
+    zone: z.object({ id: z.string(), label: z.string() }).nullable(),
+    held: z.boolean(),
+    devices: z.array(TableDeviceSchema),
+    printer: TablePrinterStateSchema.nullable(),
+    refusals: z.object({ tablet: z.string().nullable(), pc: z.string().nullable() }),
+    here: z.object({ tablet: z.string(), pc: z.string() }),
+});
+export type TableWithDevices = z.infer<typeof TableWithDevicesSchema>;
+
+/** A zone of the scheme and what a new table there starts with («Я-21» D6). */
+export const HallZoneOfferSchema = z.object({
+    id: z.string(),
+    label: z.string(),
+    letter: z.string().nullable(),
+    stage: StationKindSchema.nullable(),
+    suggested_code: z.string().nullable(),
+    suggested_label: z.string().nullable(),
+});
+export type HallZoneOffer = z.infer<typeof HallZoneOfferSchema>;
+
+export const TablesWithDevicesSchema = z.object({
+    zones: z.array(HallZoneOfferSchema),
+    tables: z.array(TableWithDevicesSchema),
+});
+export type TablesWithDevices = z.infer<typeof TablesWithDevicesSchema>;
+
+/** «Повернути на схему» («Я-20» D4): the table's new box and the saved scheme. */
+export const PlacedTableSchema = z.object({
+    item: HallItemSchema,
+    hall: HallDocumentSchema,
+    notice: z.string().nullable(),
+});
+export type PlacedTable = z.infer<typeof PlacedTableSchema>;
 
 /**
  * The machines a table may be pointed at, and the one that prints without a pointer.
@@ -2287,6 +2360,24 @@ export const productionApi = {
             `${BASE}/workplaces/${encodeURIComponent(String(id))}`,
         );
         return validate(RemovedTableSchema, res.data, 'production/workplaces/remove');
+    },
+
+    /** «Я-20»: every table with its zone, devices and printer, in the scheme's order. */
+    getTableDevices: async (): Promise<TablesWithDevices> => {
+        const res = await api.get<Envelope>(`${BASE}/workplaces/devices`);
+        return validate(TablesWithDevicesSchema, res.data, 'production/workplaces/devices');
+    },
+
+    /** «Повернути на схему» («Я-20» D4): a table from «Прибрані» stands in a zone again. */
+    placeWorkplace: async (
+        id: number,
+        body: { zone_item_id: string; version?: number },
+    ): Promise<PlacedTable> => {
+        const res = await api.post<Envelope>(
+            `${BASE}/workplaces/${encodeURIComponent(String(id))}/place`,
+            body,
+        );
+        return validate(PlacedTableSchema, res.data, 'production/workplaces/place');
     },
 
     /**

@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import {
@@ -9,7 +8,8 @@ import {
     type TabletAct,
 } from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Badge, Button, Card, CardHeader, Select, useConfirm, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, useConfirm, useToast } from '@/components/ui';
+import TablePicker from '@/features/hall/TablePicker';
 import { kioskIdLine } from '@/features/stations/kioskIdentity';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
@@ -84,69 +84,49 @@ function commandConfirm(
 }
 
 /**
- * «Поставити на стіл…» / «Перенести на стіл…» («СК-38»), the PC row's two
- * fields (`PageMove`) rather than a modal: a table and a press. The press only
- * sends, and names the kiosk identity the row showed («СК-29»); the line under
- * the tablet says what became of it. The choice is cleared when the server has
- * taken the press and kept for a second try when it has refused.
+ * «Поставити на стіл…» / «Перенести на стіл…» («СК-38», «Я-21»): the table
+ * picker, whose pick is the press. The press only sends, and names the kiosk
+ * identity the row showed («СК-29»); the line under the tablet says what
+ * became of it.
  */
 function TabletMove({
     tablet,
     tables,
     disabled,
+    canCreate,
 }: {
     tablet: StationTablet;
     tables: readonly TableRef[];
     disabled: boolean;
+    canCreate: boolean;
 }) {
-    const queryClient = useQueryClient();
-    const toast = useToast();
-    const [target, setTarget] = useState('');
-    const reread = () => void queryClient.invalidateQueries({ queryKey: staffKeys.devices() });
-    const move = useMutation({
-        mutationFn: (toCode: string) =>
-            devicesApi.moveTablet(tablet.id, toCode, tablet.kiosk_id ?? null),
-        onSuccess: () => {
-            setTarget('');
-            reread();
-        },
-        onError: (error) => {
-            toast.error(stationErrorText(error), 8000);
-            reread();
-        },
-    });
     const seated = tablet.workplace !== null;
-    const options = tables
-        .filter((table) => table.code !== tablet.workplace?.code)
-        .map((table) => ({ value: table.code, label: `${table.label_uk} (${table.code})` }));
-
     return (
-        <div className="flex flex-wrap items-end gap-2">
-            <div className="min-w-0 basis-64">
-                <Select
-                    label={seated ? 'Перенести на стіл…' : 'Поставити на стіл…'}
-                    aria-label={`${seated ? 'Перенести' : 'Поставити'} на стіл: ${tablet.name}`}
-                    selectSize="sm"
-                    options={[{ value: '', label: 'Оберіть стіл' }, ...options]}
-                    value={target}
-                    disabled={disabled}
-                    onChange={(event) => setTarget(event.target.value)}
-                />
-            </div>
-            <Button
-                variant="outline"
-                size="sm"
-                disabled={disabled || target === ''}
-                isLoading={move.isPending}
-                onClick={() => move.mutate(target)}
-            >
-                {seated ? 'Перенести' : 'Поставити'}
-            </Button>
+        <div className="min-w-0 max-w-md">
+            <TablePicker
+                label={seated ? 'Перенести на стіл…' : 'Поставити на стіл…'}
+                deviceKind="tablet"
+                deviceName={tablet.name}
+                currentCode={tablet.workplace?.code ?? null}
+                fallback={tables}
+                canCreate={canCreate}
+                disabled={disabled}
+                disabledReason="Команду надіслано — дочекайтеся відповіді планшета."
+                onPut={(toCode) => devicesApi.moveTablet(tablet.id, toCode, tablet.kiosk_id ?? null)}
+            />
         </div>
     );
 }
 
-function TabletRow({ tablet, tables }: { tablet: StationTablet; tables: readonly TableRef[] }) {
+function TabletRow({
+    tablet,
+    tables,
+    canCreate,
+}: {
+    tablet: StationTablet;
+    tables: readonly TableRef[];
+    canCreate: boolean;
+}) {
     const queryClient = useQueryClient();
     const toast = useToast();
     const confirm = useConfirm();
@@ -316,7 +296,14 @@ function TabletRow({ tablet, tables }: { tablet: StationTablet; tables: readonly
                         {command.text}
                     </span>
                 )}
-                {online && <TabletMove tablet={tablet} tables={tables} disabled={waiting} />}
+                {online && (
+                    <TabletMove
+                        tablet={tablet}
+                        tables={tables}
+                        disabled={waiting}
+                        canCreate={canCreate}
+                    />
+                )}
             </div>
             <div className="flex flex-wrap gap-2">
                 {online && (
@@ -393,10 +380,13 @@ export default function TabletGroup({
     tablets,
     tables,
     canManageSystem = false,
+    canManageProduction = false,
 }: {
     tablets: readonly StationTablet[];
     tables: readonly TableRef[];
     canManageSystem?: boolean;
+    /** «Я-21»: the picker's «Створити стіл…» needs the right to make tables. */
+    canManageProduction?: boolean;
 }) {
     return (
         <Card padding="md" className="min-w-0">
@@ -412,7 +402,12 @@ export default function TabletGroup({
             ) : (
                 <ul className="m-0 list-none divide-y divide-line p-0">
                     {tablets.map((tablet) => (
-                        <TabletRow key={tablet.id} tablet={tablet} tables={tables} />
+                        <TabletRow
+                            key={tablet.id}
+                            tablet={tablet}
+                            tables={tables}
+                            canCreate={canManageProduction}
+                        />
                     ))}
                 </ul>
             )}

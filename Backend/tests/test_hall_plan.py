@@ -1240,6 +1240,7 @@ async def test_each_table_names_its_zone_devices_printer_and_refusals_in_scheme_
         registered_at=datetime.now(UTC),
         registered_by_name="x",
         revoked_at=datetime.now(UTC),
+        revoked_by_name="x",
         address="10.20.0.33",
     )
     db.add(revoked)

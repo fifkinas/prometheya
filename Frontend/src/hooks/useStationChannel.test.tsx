@@ -122,7 +122,7 @@ describe('useStationChannel', () => {
         socket.receive({
             type: 'subscribe_error',
             topic: STATION,
-            message: 'Станцію заблоковано. Введіть пароль планшета.',
+            message: 'Стіл заблоковано. Введіть пароль планшета.',
         });
 
         expect(result.current).toBe(false);

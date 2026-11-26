@@ -312,6 +312,7 @@ export default function PanelItemBody({
             attDate={ctx.attDate}
             setAttDate={ctx.setAttDate}
             canManage={can('manage_production')}
+            canManageDevices={can('manage_devices')}
             canCorrect={can('correct_production')}
             canErase={can('erase_labels')}
             onOpenScheme={ctx.openScheme}
@@ -561,6 +562,7 @@ export default function PanelItemBody({
                             {has('devices') && (
                                 <DevicesTab
                                     canManageSystem={can('manage_system')}
+                                    canManageProduction={can('manage_production')}
                                     onOpenPrinters={
                                         ctx.opens('printers')
                                             ? () => ctx.goToTab('system', 'printers')

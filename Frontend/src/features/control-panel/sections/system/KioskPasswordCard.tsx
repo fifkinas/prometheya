@@ -94,7 +94,7 @@ export default function KioskPasswordCard({ canEmergencyReset }: { canEmergencyR
                               ? `, востаннє змінювався ${formatFullDate(status.updated_at.slice(0, 10))}`
                               : ''
                       }. Планшет питає його один раз і тримає рік.`
-                    : 'Пароль не встановлено — усі планшети і станції заблоковано, доки його не встановлять.'}
+                    : 'Пароль не встановлено — усі планшети і столи заблоковано, доки його не встановлять.'}
             </p>
 
             <div className="flex max-w-sm flex-col gap-3">

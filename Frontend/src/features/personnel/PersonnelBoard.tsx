@@ -38,6 +38,7 @@ import {
     type HallDocument,
     type HallItem,
     type HallItemKind,
+    type RemovedTable,
 } from '@/api/production.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { doorKeys, personnelKeys } from '@/api/queryKeys';
@@ -258,6 +259,7 @@ export default function PersonnelBoard({
         <DayBoard
             seesAttendance={permissions.includes('view_all_logs')}
             canScheme={permissions.includes('manage_production')}
+            canDevices={permissions.includes('manage_devices')}
             embedded={embedded}
             {...(onOpenCard && { onOpenCard })}
             {...(initialMode && { initialMode })}
@@ -281,6 +283,7 @@ function DayBoard({
 }: {
     seesAttendance: boolean;
     canScheme: boolean;
+    canDevices: boolean;
     embedded: boolean;
     onOpenCard?: (workerId: number) => void;
     initialMode?: BoardMode;
@@ -335,6 +338,7 @@ function DayBoard({
 function BoardScreen({
     seesAttendance,
     canScheme,
+    canDevices,
     embedded,
     onOpenCard,
     day,
@@ -349,6 +353,8 @@ function BoardScreen({
 }: {
     seesAttendance: boolean;
     canScheme: boolean;
+    /** «Я-20»: MANAGE_DEVICES — a table's card may put a device on it. */
+    canDevices: boolean;
     embedded: boolean;
     onOpenCard?: (workerId: number) => void;
     day: string | null;
@@ -865,37 +871,21 @@ function BoardScreen({
         onError: schemeError,
     });
 
-    const toggle = useMutation({
-        mutationFn: (table: BoardTable) =>
-            productionApi.updateWorkplace(table.id, { is_active: !table.is_active }),
-        onMutate: () => setSchemeFailure(null),
-        onError: (error) => setSchemeFailure(stationErrorText(error)),
-        onSettled: refreshTables,
-    });
-
-    // «Я-19» D2: a sticker printed for a table that is off switches it on. The
-    // switch is a write of its own (the card's GET changes nothing), so the
-    // tab is opened inside the press — a popup blocker allows that one — and
-    // pointed at the card only once the table is on.
-    const sticker = useMutation({
-        mutationFn: ({ table }: { table: BoardTable; tab: Window | null }) =>
-            table.is_active ? Promise.resolve(null) : productionApi.switchOnForSticker(table.id),
-        onMutate: () => setSchemeFailure(null),
-        onSuccess: (_on, { table, tab }) => {
-            const url = productionApi.workplaceQrUrl(table.id);
-            if (tab) tab.location.href = url;
-            else window.open(url, '_blank', 'noopener');
-        },
-        onError: (error, { tab }) => {
-            tab?.close();
-            setSchemeFailure(stationErrorText(error));
-        },
-        onSettled: refreshTables,
-    });
-    const openSticker = (table: BoardTable) => {
-        const tab = window.open('', '_blank');
-        if (tab) tab.opener = null;
-        sticker.mutate({ table, tab });
+    // «Я-20» D8: the table's card deleted the table or took it off the scheme on
+    // the server; the draft drops the box and is rebased onto the version that
+    // answer carries, so the person's other unsaved edits stay unsaved.
+    const tableRemoved = (itemId: string, result: RemovedTable) => {
+        schemeSaved(result.hall);
+        onSchemeDraft((current) =>
+            current
+                ? {
+                      ...current,
+                      base: result.hall.version,
+                      items: current.items.filter((item) => item.id !== itemId),
+                  }
+                : current,
+        );
+        setSchemeSelectedId(null);
     };
 
     const addHall = (kind: HallItemKind, fixture?: FixtureKind) => {
@@ -1098,12 +1088,6 @@ function BoardScreen({
             <PersonnelInspector
                 mode="scheme"
                 item={schemeSelected}
-                table={
-                    typeof schemeSelected.payload.workplace_id === 'number'
-                        ? tablesById.get(schemeSelected.payload.workplace_id)
-                        : undefined
-                }
-                live={liveAt(schemeSelected.payload.workplace_id)}
                 posts={tables.data?.posts ?? []}
                 onPatch={schemePatch}
                 onRemove={(id) => {
@@ -1112,10 +1096,8 @@ function BoardScreen({
                 }}
                 onRestack={(id, where) => editScheme((current) => restack(current, id, where))}
                 onDone={() => setSchemeSelectedId(null)}
-                onToggleActive={(table) => toggle.mutate(table)}
-                toggling={toggle.isPending}
-                onSticker={openSticker}
-                stickering={sticker.isPending}
+                canDevices={canDevices}
+                onTableRemoved={tableRemoved}
             />
         ) : null
     ) : picking ? (
@@ -1151,6 +1133,8 @@ function BoardScreen({
             stub={over.stubs.get(selected.id)}
             live={liveAt(selected.payload.workplace_id)}
             zone={selected.kind === 'workplace' ? zoneOfCard(selected) : undefined}
+            canProduction={canScheme}
+            canDevices={canDevices}
         />
     ) : null;
 
@@ -1652,7 +1636,7 @@ function BoardScreen({
                                 картка. Тягніть картку, щоб пересунути, квадрат у куті — щоб змінити
                                 розмір. Рамка рахує людей, чиї картки стоять у ній. Столи стоять
                                 там, де їх поставлено на схемі залу: картка людини, кинута на стіл,
-                                закріплює стіл за нею, і станція тоді пускає лише її. Стрілки
+                                закріплює стіл за нею, і стіл тоді пускає лише її. Стрілки
                                 пересувають вибране, Delete прибирає його з дошки. Дошка
                                 зберігається сама.
                             </p>

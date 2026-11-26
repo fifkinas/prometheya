@@ -50,7 +50,7 @@ const LOGIN_CARD = { name: 'Код стола' } as const;
 const CODE_TITLE = 'QR-код стола для входу з телефону';
 const GET_TABLE_QR = (code: string) => ({ action: 'get_table_qr', workplace_code: code });
 
-const LOCKED = 'Станцію заблоковано. Введіть пароль планшета.';
+const LOCKED = 'Стіл заблоковано. Введіть пароль планшета.';
 const ROTATED = 'Пароль планшета змінено. Попросіть бригадира ввести новий.';
 
 /** The other table of the homing cases: the one a sticker moves this PC to. */
@@ -518,7 +518,7 @@ describe('StationApp', () => {
         await screen.findByRole('heading', { name: 'Зварювання 1' });
         act(() => channel.listener?.onOpen?.((payload) => channel.sent.push(payload)));
         const sentence =
-            "Станція не знає свого стола — оновіть сторінку або прив'яжіть її в «Пристроях»";
+            "Пристрій не знає свого стола — оновіть сторінку або прив'яжіть його в «Пристроях»";
 
         act(() => channel.listener?.onMessage?.({ type: 'table_qr_error', message: sentence }));
 
@@ -778,7 +778,7 @@ describe('StationApp: the PC that knows no table yet («О-4c», «О-4d»)', ()
 
     it('says the server’s own sentence when the sticker’s table refuses', async () => {
         const offLan =
-            'Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції.';
+            'Цей стіл приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi пристрою.';
         vi.spyOn(productionApi, 'getStation').mockRejectedValue(
             new ApiError(403, { detail: offLan }),
         );

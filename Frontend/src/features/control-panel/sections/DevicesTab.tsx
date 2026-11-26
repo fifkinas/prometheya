@@ -124,7 +124,15 @@ function ServerGroup({
  * hairpin every page arrives as one address, so until split DNS every page
  * is here — movable all the same, by its own id.
  */
-function PagesWithoutPc({ pages, tables }: { pages: StationPage[]; tables: TableRef[] }) {
+function PagesWithoutPc({
+    pages,
+    tables,
+    canCreate,
+}: {
+    pages: StationPage[];
+    tables: TableRef[];
+    canCreate: boolean;
+}) {
     return (
         <Card padding="md" className="min-w-0">
             <CardHeader
@@ -151,6 +159,7 @@ function PagesWithoutPc({ pages, tables }: { pages: StationPage[]; tables: Table
                             move={(toCode, kioskId) =>
                                 devicesApi.movePage(page.device_id, toCode, kioskId)
                             }
+                            canCreate={canCreate}
                         />
                     </li>
                 ))}
@@ -185,10 +194,13 @@ function PagesWithoutPc({ pages, tables }: { pages: StationPage[]; tables: Table
 export default function DevicesTab({
     onOpenPrinters,
     canManageSystem = false,
+    canManageProduction = false,
 }: {
     onOpenPrinters?: (() => void) | undefined;
     /** P-154 D5: «Сервісний PIN планшетів» is MANAGE_SYSTEM's, as the server's route is. */
     canManageSystem?: boolean;
+    /** «Я-21»: «Створити стіл…» in the table picker is MANAGE_PRODUCTION's. */
+    canManageProduction?: boolean;
 } = {}) {
     const toast = useToast();
     const actions = usePcActions();
@@ -265,18 +277,24 @@ export default function DevicesTab({
                                 pagesAvailable={data.pages?.available ?? null}
                                 tables={data.tables ?? []}
                                 unmatchedPages={(data.pages?.without_pc.length ?? 0) > 0}
+                                canManageProduction={canManageProduction}
                             />
                         ))
                     )}
 
                     {data.pages && data.pages.without_pc.length > 0 && (
-                        <PagesWithoutPc pages={data.pages.without_pc} tables={data.tables ?? []} />
+                        <PagesWithoutPc
+                            pages={data.pages.without_pc}
+                            tables={data.tables ?? []}
+                            canCreate={canManageProduction}
+                        />
                     )}
 
                     <TabletGroup
                         tablets={data.tablets}
                         tables={data.tables ?? []}
                         canManageSystem={canManageSystem}
+                        canManageProduction={canManageProduction}
                     />
 
                     <TouchesTable />

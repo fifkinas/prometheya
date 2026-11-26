@@ -1,9 +1,9 @@
-import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { devicesApi, type StationPage, type TableRef } from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Button, Select, useToast } from '@/components/ui';
+import { Button, useToast } from '@/components/ui';
+import TablePicker from '@/features/hall/TablePicker';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import {
@@ -23,8 +23,8 @@ import {
 /**
  * The table a PC's page shows, and «Перенести на стіл…» («О-4b» door 2).
  *
- * Two fields in the row, not a modal: a table and a press. The press only
- * sends; the page moves itself on its next beat, within a minute, and the
+ * The table picker of «Я-21» in the row, not a modal: a pick is the press,
+ * and the press only sends; the page moves itself on its next beat, within a minute, and the
  * line says «надіслано» until that beat reports the new table — the durable
  * proof a toast would not be. A refusal (a table somebody holds, Redis down)
  * is the server's sentence in a toast, and the choice stays for a second try.
@@ -67,6 +67,7 @@ export default function PageMove({
     tables,
     move,
     unmatchedPages = false,
+    canCreate = false,
 }: {
     /** What the field is about, for its accessible name: the PC's name or the page's address. */
     subject: string;
@@ -77,26 +78,15 @@ export default function PageMove({
     move: (toCode: string, kioskId: string | null) => Promise<unknown>;
     /** Pages beat that no PC row matched by address — «Сторінки без ПК у списку». */
     unmatchedPages?: boolean;
+    /** «Я-21»: the picker's «Створити стіл…» needs the right to make tables. */
+    canCreate?: boolean;
 }) {
     const queryClient = useQueryClient();
     const toast = useToast();
-    const [target, setTarget] = useState('');
 
     // «СК-29»: a refused press re-reads the row as well — «Рядок ПК оновився»
     // means the row on screen is not the page any more.
     const reread = () => void queryClient.invalidateQueries({ queryKey: staffKeys.devices() });
-    const send = useMutation({
-        mutationFn: (toCode: string) => move(toCode, page?.kiosk_id ?? null),
-        onSuccess: () => {
-            setTarget('');
-            reread();
-        },
-        onError: (error) => {
-            toast.error(stationErrorText(error), 8000);
-            reread();
-        },
-    });
-
     const bind = useMutation({
         mutationFn: (seen: StationPage & { code: string }) =>
             devicesApi.bindPage(seen.device_id, {
@@ -120,9 +110,6 @@ export default function PageMove({
               ? PAGE_NOT_MATCHED
               : PAGE_NOT_SEEN
           : null;
-    const options = tables
-        .filter((table) => table.code !== page?.code)
-        .map((table) => ({ value: table.code, label: `${table.label_uk} (${table.code})` }));
     const blocked = reason !== null || pending;
     const quiet = page && reason === null ? quietLine(page) : null;
     const queued = page && reason === null ? outboxLine(page) : null;
@@ -161,27 +148,18 @@ export default function PageMove({
                     {binding ? BIND_SENT : MOVE_SENT}
                 </span>
             )}
-            <div className="flex flex-wrap items-end gap-2">
-                <div className="min-w-0 basis-64">
-                    <Select
-                        label="Перенести на стіл…"
-                        aria-label={`Перенести на стіл: ${subject}`}
-                        selectSize="sm"
-                        options={[{ value: '', label: 'Оберіть стіл' }, ...options]}
-                        value={target}
-                        disabled={blocked}
-                        onChange={(event) => setTarget(event.target.value)}
-                    />
-                </div>
-                <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={blocked || target === ''}
-                    isLoading={send.isPending}
-                    onClick={() => send.mutate(target)}
-                >
-                    Перенести
-                </Button>
+            <div className="min-w-0 max-w-md">
+                <TablePicker
+                    label={page?.code ? 'Перенести на стіл…' : 'Поставити на стіл…'}
+                    deviceKind="pc"
+                    deviceName={`ПК ${subject}`}
+                    currentCode={page?.code ?? null}
+                    fallback={tables}
+                    canCreate={canCreate}
+                    disabled={blocked}
+                    disabledReason={reason ?? undefined}
+                    onPut={(toCode) => move(toCode, page?.kiosk_id ?? null)}
+                />
             </div>
         </div>
     );

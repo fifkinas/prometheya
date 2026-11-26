@@ -38,6 +38,8 @@ interface ProductionPanelProps {
     attDate: string;
     /** manage_production — the «Столи» tab and the bin. */
     canManage: boolean;
+    /** «Я-20»: manage_devices — «Поставити пристрій…» in a table's card. */
+    canManageDevices?: boolean;
     /**
      * correct_production («КЯ-4», 25.10.2026) — the defect shelf's exits and
      * the corrections on «Знайти виріб». Its own right: «Старший» holds it
@@ -109,6 +111,7 @@ function isEmptyDay(d: ProductionDashboard): boolean {
 export default function ProductionPanel({
     attDate,
     canManage,
+    canManageDevices = false,
     canCorrect = false,
     canErase,
     onOpenScheme,
@@ -312,7 +315,7 @@ export default function ProductionPanel({
                         <ScanRouteCard />
                         <PrintedLabelsCard />
                         <LabelBinCard canErase={canErase} />
-                        <WorkplacesCard />
+                        <WorkplacesCard canManageDevices={canManageDevices} />
                     </div>
                 </TabPanel>
             )}
