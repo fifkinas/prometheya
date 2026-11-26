@@ -630,10 +630,9 @@ For an `agent` printer `queue_unit_labels` stops being fire-and-forget: one job 
 inside nginx's `proxy_read_timeout` (300 s): **fail-fast** — the first failure or timeout aborts
 the run, and its still-queued jobs are resolved with the abort instead of paying 15 s each; a
 **wall-clock budget** of `RUN_BUDGET_SECONDS` (240 s); and the 200-label cap the route already
-had. The mint transaction stays open across the run — the rows are the run's own, the caller's
-binding is read without `lock=True` so that a displacing bind never waits on a print, and the cost
-is one pooled connection for at most four minutes. That is said out loud here because the code's
-own «queued before the commit» line reads like a millisecond.
+had. ~~The mint transaction stays open across the run~~ — since «ДР-1» (26.11.2026) the run is
+minted and committed first and printed after, so no transaction and no order-item lock spans the
+print; see «A run is numbered labels» below.
 
 A run that stops half-way commits what came out and **owes** the rest. The answer carries
 `printed`, `unprinted` and one sentence:
@@ -651,8 +650,9 @@ a label that came out and got damaged — and both reprint entry points now reso
 the **asking** table, so a scuffed label reprinted at welding comes off the machine the person is
 standing at.
 
-Zero acks roll the whole run back, sequence numbers burnt — which is what a serial sequence is
-for.
+Zero acks used to roll the whole run back; since «ДР-1» they close it, which erases its units the
+bin's way — the same end for the caller, sequence numbers burnt — unless a label may have paper
+(below).
 
 ### Two orphans, written down rather than papered over
 
@@ -697,6 +697,81 @@ the person who asked (NULL for a kiosk with nobody bound), `requested`, `printed
 answers «who printed 300 labels at 03:00», which nothing could answer before: `create_print_log`
 is only ever called from the staff-badge path. `PrintLog` is untouched and still means what it
 meant.
+
+### A run is numbered labels («ДР-1», 26.11.2026)
+
+24.11.2026: five runs, seventeen labels, every one acked by the table's PC and written «printed» —
+one label on the table. The ack means «the bytes reached `/dev/usb/lpN`», not paper; and the run
+was one row with two numbers, printed inside the mint's open transaction, so nothing said which
+label was where when it stopped and the order item stayed locked for the whole run. P-166 (the
+plan) decides the cure; «ДР-1» is its server half, `services/label_run.py`. Unit runs only
+(`unit_qr`): every other sticker keeps its path.
+
+**Minted first, printed after (D2).** `create_units` holds the order check under the item lock, the
+serials, the units, the run and one `label_run_items` row per label in one short transaction and
+commits; then the run prints. A second table on the same order waits milliseconds, not the first
+table's whole run — it is refused with the number at once if the first run took the last labels.
+
+**The states.** A label (`label_run_items.state`, position 1…n): `queued` → `sent` (the one in the
+printer's hands, written before it is awaited) → `printed`; or `failed` (the transport refused it —
+no paper for certain: no PC, no printer on it, a card switched off), `unconfirmed` (it was in the
+printer when the fault, the timeout or the restart came — maybe paper), back to `queued` (the run
+was aborted before it was sent), `dropped` (the run was closed without it). Each state is
+committed the moment it changes, through `unit_labels.RUN_OBSERVER` — `queue_unit_labels` keeps
+its signature. `confirmed_by` on a printed label: `ack` until «ДР-3» (the completed write or the
+agent's ack is all this wave knows), `person` (answered at the table), `scan` (scanned at a later
+step: it provably exists); `printer` arrives with «ДР-3». The run (`label_runs.state`): `printing`
+→ `done`, or `stopped` (a fault, «Зупинити друк», a restart — `stop_detail` says which) → the
+table decides → `printing` again or `closed`. `confirm_mode` is `ack` on an agent run and NULL on
+the server's own printers, which are never awaited (their labels stay `sent`, the run `done`).
+`printed` and `unprinted` on the run are kept in step for the readers written before.
+
+**One run per printer (D8).** Inside the mint, under an advisory lock on the printer's code, a
+printer already `printing` another table's run refuses this one: «На цьому принтері зараз друкує
+стіл «…»: 37 із 100» (`printer_busy`) — no queueing behind it. The same table is not refused; its
+screens print in turn as they always did.
+
+**Stop, continue, close (D6).** `POST /runs/{id}/stop` aborts the labels behind the one in hand
+(the queue's own run abort) and the run settles `stopped`. `POST /runs/{id}/continue` sends the
+SAME run's owed labels again — no second run row; a label that is `unconfirmed` is answered first
+(`uncertain_printed`: true = printed by the person, false = owed), otherwise 409
+`run_answer_first` «Спершу скажіть, чи вийшла цілою наклейка № …». `POST /runs/{id}/close` decides
+the rest is not printed: the `queued` and `failed` labels become `dropped`, and their units are
+binned and deleted by the bin's own delete («П-8», `label_run.delete_binned_units`, shared with
+`erase_labels`), so the order's «made» and the stack on the table agree. **A label that may have
+paper is never erased by the system** — an `unconfirmed` label keeps its unit through a close. No
+`erased_labels` tombstone is written for a dropped label: a tombstone counts in «надруковано» as
+spent paper, and a dropped label never was. The old `…/finish` is «continue» for a numbered run:
+the same run, the label in hand reprinted without asking — the old screen never asked.
+
+**A restart (D9).** At boot (`main.py`, before the print worker starts) every run still `printing`
+belonged to a process that is gone: it becomes `stopped` with «Сервер перезапустився під час
+друку», its `sent` label `unconfirmed`.
+
+**The night.** `label_run.close_undecided` at 23:40 (`job_guard` «Закриття зупинених запусків
+друку») closes every stopped run nobody decided, the way «Не друкувати решту» does, and sends one
+Telegram message to `MANAGE_PRODUCTION` (kind `label_runs_closed`) with a line per run: the table,
+when, printed k of n, how many numbers were erased, how many labels stay uncertain.
+
+**The reads (D3).** `GET /runs/{id}?workplace_code=` (the wall) and `GET /my-table/runs/{id}` (the
+phone): the run with its counts (`printed`, `left`, `owed`), `in_hand`, `uncertain`, `stop_detail`
+and the labels in order. `GET /table-run?workplace_code=` and `GET /my-table/run`: the table's
+unfinished run (`printing` or `stopped`) or `null`, so a reload or a second screen shows the same
+card. On the phone the rights are the people at that table (the binding).
+
+**The opt-in: `follow`.** ДР-1 deploys before the run card (ДР-2), so the screens built before it
+must see nothing change. `POST /units` and `POST /my-table/units` without `follow` wait for the run
+and answer today's shape (`printed`, `unprinted`, `detail` — a run that printed nothing and has no
+uncertain label is still the 503 «Жодної етикетки не надруковано»; with an uncertain one the run
+stays `stopped` and the answer is the partial one). With **`"follow": true`** in the body the
+printer is asked before a serial is minted, a table with an unfinished run is refused
+(`run_undecided`), and the answer comes at once — the mint's fields plus `run` (the read above,
+`state = 'printing'`); the run prints in a background task with its own session and nothing the
+answer depends on. `continue` always prints in the background; the card follows by `GET /runs/{id}`.
+
+**A reprint** (`…/units/{serial}/reprint`) writes its `reprint` event only when its label is counted
+(`printed` contains it, or the server's own printer, which is never awaited); a reprint that printed
+nothing used to land in the person's scan list as a label printed twice.
 
 ### Since «С»: the PC is the row, the job names its printer, and MOCK refuses
 

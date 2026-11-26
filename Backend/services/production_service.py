@@ -1850,7 +1850,7 @@ async def create_units(
     numbers stay burnt, which is right for a serial. A printer that is printing
     another table's run refuses this one (`label_run.claim_printer`, D8).
 
-    `follow` is the opt-in of the run card (ДР-2): the printer is asked before
+    `follow` is the opt-in of the run card («ДР-2»): the printer is asked before
     a serial is minted, a table with an unfinished run is refused, and the
     answer comes at once with the run (`run`), which then prints in the
     background. Without it the call waits for the run as it always did and
@@ -2266,6 +2266,10 @@ async def continue_label_run(
     assert run is not None  # noqa: S101 -- read a line above, never deleted
     groups = await label_run.prepare_continue(db, run, came_out=came_out, uncertain_is_owed=False)
     topics = [_station_topic(workplace.code), "production"]
+    # The answer is read before the print starts: from here on the run is
+    # the background task's, and the request touches the database no more.
+    view = await label_run.run_view(db, await _run_at(db, run_id, workplace))
+    await db.commit()
     if groups:
         label_run.spawn(
             run_id,
@@ -2275,7 +2279,7 @@ async def continue_label_run(
             topics=topics,
         )
     await _notify(topics, "units")
-    return await label_run.run_view(db, await _run_at(db, run_id, workplace))
+    return view
 
 
 async def close_label_run(

@@ -21,7 +21,14 @@ from sqlalchemy import select
 import services.production_service as production
 from core.security import FLOOR_PROOF_REFUSAL
 from core.timeutils import now_kyiv
-from database.models import BatteryConfig, BatteryUnit, LabelRun, StageEvent, Workplace
+from database.models import (
+    BatteryConfig,
+    BatteryUnit,
+    LabelRun,
+    LabelRunItem,
+    StageEvent,
+    Workplace,
+)
 from database.models import WorkplaceBinding as Binding
 from services import unit_labels
 from services.unit_labels import LabelRun as Run
@@ -325,7 +332,16 @@ async def test_a_run_that_stopped_half_way_is_finished_by_its_own_author(
     # The id the phone presses «Надрукувати решту» with is the one the mint
     # answered — the screen holds a number, not a search through the table.
     assert minted["run_id"] == row.id
-    row.unprinted = [serials[1]]
+    # The second label's transport refused it: the run stopped owing it.
+    second = (
+        await db.execute(
+            select(LabelRunItem).where(
+                LabelRunItem.run_id == row.id, LabelRunItem.serial == serials[1]
+            )
+        )
+    ).scalar_one()
+    second.state, second.confirmed_by = "failed", None
+    row.state, row.unprinted = "stopped", [serials[1]]
     await db.flush()
     printer.clear()
 
@@ -337,12 +353,12 @@ async def test_a_run_that_stopped_half_way_is_finished_by_its_own_author(
     assert resp.json()["data"]["printed"] == [serials[1]]
     assert printer[0]["serials"] == [serials[1]]
     rows = await runs_at(db, table)
-    # The debt is cleared on the first row and the retry is a run of its own.
-    assert rows[-2].unprinted is None
-    assert (rows[-1].requested, rows[-1].source) == (1, "phone")
-    # The retry answers its OWN id: a run asked twice leaves the screen on the
-    # newest debt, never on the row that is already settled.
-    assert resp.json()["data"]["run_id"] == rows[-1].id
+    # «ДР-1» (P-166 D6): «Надрукувати решту» is «Продовжити друк» -- the SAME
+    # run goes on, no second row (before «ДР-1» the retry was a run of its own).
+    assert len(rows) == 1
+    assert resp.json()["data"]["run_id"] == row.id
+    await db.refresh(rows[0])
+    assert (rows[0].state, rows[0].unprinted, rows[0].printed) == ("done", None, 2)
     # A first print is not a reprint: no scan event was invented for it.
     assert (
         await db.execute(

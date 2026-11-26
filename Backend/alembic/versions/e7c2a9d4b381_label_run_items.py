@@ -115,9 +115,7 @@ def upgrade() -> None:
     op.add_column(RUNS, sa.Column("battery_id", sa.Integer(), nullable=True))
     op.add_column(RUNS, sa.Column("order_id", sa.Integer(), nullable=True))
     op.add_column(RUNS, sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True))
-    op.create_foreign_key(
-        FK_RUN_PARENT, RUNS, RUNS, ["parent_run_id"], ["id"], ondelete="SET NULL"
-    )
+    op.create_foreign_key(FK_RUN_PARENT, RUNS, RUNS, ["parent_run_id"], ["id"], ondelete="SET NULL")
     op.create_foreign_key(
         FK_RUN_BATTERY, RUNS, "battery_configs", ["battery_id"], ["id"], ondelete="SET NULL"
     )
