@@ -8,6 +8,7 @@ import {
     layerByPid,
     partRows,
     publishButton,
+    reasonWords,
     ruleFor,
     screenStateOf,
 } from './tuningLogic';
@@ -34,6 +35,7 @@ function aGroup(overrides: Partial<TuningGroup>): TuningGroup {
         draft: false,
         was: null,
         members: [],
+        reasons: [],
         ...overrides,
     };
 }
@@ -162,6 +164,32 @@ describe('partRows and the pid lookups', () => {
         expect(layers.get(8)).toBe('holder');
         expect(groupOfPid(GROUPS, 12)?.part).toBe('look:I05');
         expect(groupOfPid(GROUPS, 99)).toBeNull();
+    });
+});
+
+describe('reasonWords («Р-25h»)', () => {
+    const GROUP = aGroup({
+        pids: [1, 2, 3, 4, 5, 6],
+        reasons: [
+            { pid: 1, kind: 'name', name: null },
+            { pid: 2, kind: 'ancestor', name: 'XT90H-F with cover' },
+            { pid: 3, kind: 'material', name: 'solder' },
+            { pid: 4, kind: 'rule', name: null },
+            { pid: 5, kind: 'other', name: null },
+        ],
+    });
+
+    it('says each kind in the words the editor prints', () => {
+        expect(reasonWords(GROUP, 1)).toBe('за назвою');
+        expect(reasonWords(GROUP, 2)).toBe('за деталлю вище: XT90H-F with cover');
+        expect(reasonWords(GROUP, 3)).toBe('за матеріалом: solder');
+        expect(reasonWords(GROUP, 4)).toBe('ваше правило');
+    });
+
+    it('says nothing for «Інше» or a part the server gave no reason for', () => {
+        expect(reasonWords(GROUP, 5)).toBeNull();
+        expect(reasonWords(GROUP, 6)).toBeNull();
+        expect(reasonWords(aGroup({}), 1)).toBeNull();
     });
 });
 

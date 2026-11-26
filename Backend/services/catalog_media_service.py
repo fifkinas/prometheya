@@ -786,8 +786,28 @@ def _stamp_root(
     # order), so the same file, rules and views give the same bytes.
     if views is not None:
         extras["stage_views"] = stage_views.effective(views)
+        # «Р-25h»: which order of asking placed the layers above, so a model
+        # stamped by an older one is found and rewritten once at start-up.
+        extras["classifier"] = battery_layers.CLASSIFIER_VERSION
     else:
         extras.pop("stage_views", None)
+        extras.pop("classifier", None)
+
+
+def stamped_classifier(gltf: Mapping[str, Any]) -> int:
+    """The classifier version a battery file was stamped by («Р-25h»).
+
+    1 for a file without the key: it was stamped before the version existed,
+    by the order that still had `difference` → «Холдер» — or never stamped.
+    """
+    extras = gltf.get("extras")
+    value = extras.get("classifier") if isinstance(extras, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else 1
+
+
+def stamped_classifier_of(content: bytes, encoding: str = "gzip") -> int:
+    """`stamped_classifier` of a stored model — synchronous, call it in a thread."""
+    return stamped_classifier(read_stored(content, encoding).gltf)
 
 
 def prepare_model(

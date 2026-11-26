@@ -134,6 +134,29 @@ export interface PartRow {
     own: boolean;
 }
 
+/**
+ * Why one part is in its layer, as the one-part editor says it («Р-25h»):
+ * «за назвою», «за деталлю вище: …», «за матеріалом: …», «ваше правило».
+ * Null when nothing placed it («Інше» says so itself) or the server sent no
+ * reason for this part.
+ */
+export function reasonWords(group: TuningGroup, pid: number): string | null {
+    const reason = group.reasons.find((entry) => entry.pid === pid);
+    if (!reason) return null;
+    switch (reason.kind) {
+        case 'name':
+            return 'за назвою';
+        case 'ancestor':
+            return reason.name ? `за деталлю вище: ${reason.name}` : null;
+        case 'material':
+            return reason.name ? `за матеріалом: ${reason.name}` : null;
+        case 'rule':
+            return 'ваше правило';
+        case 'other':
+            return null;
+    }
+}
+
 export function partRows(group: TuningGroup): PartRow[] {
     const members = new Map(group.members.map((member) => [member.pid, member]));
     return [...group.pids]

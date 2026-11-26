@@ -37,10 +37,11 @@ from services import model_jobs
 
 pytestmark = pytest.mark.db
 
-# The names the battery classifier knows, as test_catalog_media.py takes them
-# from the owner's export: cells, strip, holder.
+# The names the battery classifier knows, as test_catalog_media.py takes them:
+# cells and strip from the owner's export, the holder by its family word
+# (`Difference` says nothing by itself since «Р-25h»).
 CELL_NAME = "Cell_21700 _Sams_50S"
-HOLDER_NAME = "Difference"
+HOLDER_NAME = "Holder"
 STRIP_NAME = "kvadrat_1"
 
 GLB = {"Content-Type": "model/gltf-binary"}

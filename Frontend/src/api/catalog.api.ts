@@ -328,6 +328,19 @@ export const TuningMemberSchema = TuningSideSchema.extend({
 export type TuningMember = z.infer<typeof TuningMemberSchema>;
 
 /**
+ * Why one part is in its layer («Р-25h»): by its own name, by the part above
+ * it (`name` is that part's CAD name), by its material (`name` is the
+ * material), by a person's rule, or nothing placed it («Інше»).
+ */
+export const TuningReasonSchema = z.object({
+    pid: z.number(),
+    kind: z.enum(['name', 'ancestor', 'material', 'rule', 'other']),
+    name: z.string().nullable(),
+});
+
+export type TuningReason = z.infer<typeof TuningReasonSchema>;
+
+/**
  * One row of the tree: the parts sharing one key, AS THEY WILL BE once the
  * drafts are live, in display order. `pids` are glTF node indices.
  */
@@ -346,6 +359,8 @@ export const TuningGroupSchema = z.object({
     draft: z.boolean(),
     was: TuningSideSchema.nullable(),
     members: z.array(TuningMemberSchema),
+    // One per part, in `pids` order. Empty only from a server older than «Р-25h».
+    reasons: z.array(TuningReasonSchema).default([]),
 });
 
 export type TuningGroup = z.infer<typeof TuningGroupSchema>;

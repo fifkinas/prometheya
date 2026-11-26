@@ -97,6 +97,7 @@ function aGroup(overrides: Partial<TuningGroup>): TuningGroup {
         draft: false,
         was: null,
         members: [],
+        reasons: [],
         ...overrides,
     };
 }
@@ -430,6 +431,47 @@ describe('editing in place', () => {
             match_key: '[Color I05]',
             layer_code: 'holder',
         });
+    });
+
+    it('says why one opened part is in its layer, and nothing for a part nothing placed', async () => {
+        vi.mocked(catalogApi.getTuning).mockResolvedValue(
+            aTuning({
+                groups: [
+                    CELLS,
+                    {
+                        ...NAMELESS,
+                        reasons: [
+                            { pid: 3, kind: 'other', name: null },
+                            { pid: 4, kind: 'ancestor', name: 'XT90H-F with cover' },
+                            { pid: 5, kind: 'other', name: null },
+                        ],
+                    },
+                ],
+            }),
+        );
+        show();
+        await userEvent.click(
+            await screen.findByRole('button', {
+                name: 'Розгорнути 3 деталі «без назви ([Color I05])»',
+            }),
+        );
+        await userEvent.click(
+            screen.getByRole('button', {
+                name: 'Перейменувати одну деталь «без назви ([Color I05])», вузол 4',
+            }),
+        );
+        expect(
+            screen.getByText('Чому в цьому шарі: за деталлю вище: XT90H-F with cover'),
+        ).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Скасувати' }));
+        await userEvent.click(
+            screen.getByRole('button', {
+                name: 'Перейменувати одну деталь «без назви ([Color I05])», вузол 3',
+            }),
+        );
+        expect(screen.getByText(/Діє лише для цього файлу моделі/)).toBeInTheDocument();
+        expect(screen.queryByText(/Чому в цьому шарі/)).toBeNull();
     });
 
     it('names one opened part by its node, for this file only', async () => {

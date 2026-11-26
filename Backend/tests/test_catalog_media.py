@@ -49,11 +49,13 @@ CHUNK_JSON = 0x4E4F534A
 CHUNK_BIN = 0x004E4942
 
 # The seven layers, in the order the checkboxes are drawn, and the CAD name that
-# resolves to each. Taken from the owner's export, not invented: `Difference` is
-# the holder (his decision of 05.09.2026 -- that IS the checkbox label), and
-# `kvadrat_` is a prefix rather than a name because the strip is cut per pack.
+# resolves to each. Taken from the owner's export, not invented, but for the
+# holder: the first export's `Difference` was the holder (his decision of
+# 05.09.2026), and since «Р-25h» that CAD artefact name says nothing by itself,
+# so the holder here is named by its family word. `kvadrat_` is a prefix rather
+# than a name because the strip is cut per pack.
 CELL_NAME = "Cell_21700 _Sams_50S"
-HOLDER_NAME = "Difference"
+HOLDER_NAME = "Holder"
 STRIP_NAME = "kvadrat_1"
 
 
@@ -638,12 +640,15 @@ class TestTheSecondCadTree:
                 ]
             )
         )
-        assert result.unresolved == []
+        # «Р-25h», deliberately: `Difference` straight under the assembly has
+        # no part above it and a material that names nothing, so the CAD
+        # artefact name lands in «Інше» and is listed, where it was «Холдер».
+        assert result.unresolved == ["Difference"]
         assert result.unresolved_nameless == []
         assert result.by_material == 1
         # «Ж-2c»: the family words never touch a name the exact table knows.
         assert result.by_family == 0
-        assert result.unknown_parts == []
+        assert result.unknown_parts == ["Difference"]
         assert sorted(result.assignments.values()) == sorted(
             [
                 "cells",
@@ -653,7 +658,7 @@ class TestTheSecondCadTree:
                 "power",
                 "insulation",
                 "solder",
-                "holder",
+                "other",
                 "solder",
             ]
         )
