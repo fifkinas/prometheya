@@ -97,7 +97,13 @@ export const WorkplaceSchema = z.object({
     station_kind: StationKindSchema.nullable(),
     label_uk: z.string(),
     is_active: z.boolean(),
-    display_order: z.number().int(),
+    /**
+     * When the table first worked («Я-19» D1); null is «never». Until then its
+     * code may change and `can_delete` is true. Defaulted: a fixture written
+     * before «Я-19» must still parse.
+     */
+    first_on_at: z.string().nullable().default(null),
+    can_delete: z.boolean().default(false),
     /**
      * Who may take this table («О-4»), by post code. Null is «anyone», which
      * is what every table says until a foreman narrows one — and `[]` never
@@ -926,16 +932,32 @@ export const HallDocumentSchema = z.object({
 });
 export type HallDocument = z.infer<typeof HallDocumentSchema>;
 
-/** What «Створити всі заготовки» did («Я-7»): rows made switched off, rows linked, codes skipped. */
-export const HallMintSchema = z.object({
-    created: z.number().int(),
-    linked: z.number().int(),
-    skipped: z.array(z.string()),
+/**
+ * A table the server made where it stands («Я-19» D7): the row, its box on the
+ * scheme (null when no zone carries the code's letter), the saved scheme after
+ * it, and the sentence when the table went to a zone's corner or off the scheme.
+ */
+export const CreatedTableSchema = z.object({
+    id: z.number().int(),
+    code: z.string(),
+    station_kind: StationKindSchema.nullable(),
+    label_uk: z.string(),
+    is_active: z.boolean(),
+    first_on_at: z.string().nullable(),
+    can_delete: z.boolean(),
+    allowed_posts: z.array(z.string()).nullable().default(null),
+    item: HallItemSchema.nullable(),
+    hall: HallDocumentSchema,
+    notice: z.string().nullable(),
 });
-export type HallMint = z.infer<typeof HallMintSchema>;
+export type CreatedTable = z.infer<typeof CreatedTableSchema>;
 
-export const HallMintedSchema = HallDocumentSchema.extend({ minted: HallMintSchema });
-export type HallMinted = z.infer<typeof HallMintedSchema>;
+/** «Видалити стіл» deleted it; «Прибрати зі схеми» only took it off and switched it off. */
+export const RemovedTableSchema = z.object({
+    deleted: z.boolean(),
+    hall: HallDocumentSchema,
+});
+export type RemovedTable = z.infer<typeof RemovedTableSchema>;
 
 /**
  * The machines a table may be pointed at, and the one that prints without a pointer.
@@ -1703,13 +1725,21 @@ export interface FloorDefectBody {
 /** The same from the holder's phone: the open binding is the table. */
 export type MyTableDefectBody = Omit<FloorDefectBody, 'workplace_code'>;
 
+/**
+ * A new table («Я-19» D7); every key may be left out. The scheme names its zone
+ * and the point; «Столи» sends a code and the server reads the zone from its
+ * letter. `version` is the scheme version the caller drew over.
+ */
 export interface CreateWorkplaceBody {
-    code: string;
-    station_kind: StationKind | null;
-    label_uk: string;
-    display_order?: number;
+    zone_item_id?: string;
+    x?: number;
+    y?: number;
+    code?: string;
+    label_uk?: string;
+    station_kind?: StationKind | null;
     /** Who may take the table. Absent and null both mean «anyone» («О-4»). */
     allowed_posts?: string[] | null;
+    version?: number;
 }
 
 /**
@@ -1719,10 +1749,11 @@ export interface CreateWorkplaceBody {
  * table's own printer and sends its labels back to the plant's machine.
  */
 export type UpdateWorkplaceBody = Partial<{
+    /** Only until the table first works («Я-19» D1). */
+    code: string;
     station_kind: StationKind | null;
     label_uk: string;
     is_active: boolean;
-    display_order: number;
     printer_id: number | null;
     /**
      * The restriction, rewritten whole («О-4»). `[]` and null both open the
@@ -2245,9 +2276,28 @@ export const productionApi = {
         return validateList(WorkplaceWithBindingSchema, res.data ?? [], 'production/workplaces');
     },
 
-    createWorkplace: async (body: CreateWorkplaceBody): Promise<Workplace> => {
+    createWorkplace: async (body: CreateWorkplaceBody): Promise<CreatedTable> => {
         const res = await api.post<Envelope>(`${BASE}/workplaces`, body);
-        return validate(WorkplaceSchema, res.data, 'production/workplaces/create');
+        return validate(CreatedTableSchema, res.data, 'production/workplaces/create');
+    },
+
+    /** «Видалити стіл» / «Прибрати зі схеми» («Я-19» D8): the server picks which. */
+    removeWorkplace: async (id: number): Promise<RemovedTable> => {
+        const res = await api.delete<Envelope>(
+            `${BASE}/workplaces/${encodeURIComponent(String(id))}`,
+        );
+        return validate(RemovedTableSchema, res.data, 'production/workplaces/remove');
+    },
+
+    /**
+     * A sticker for a table that is off switches it on first («Я-19» D2) — a
+     * write of its own, because the card's GET changes nothing.
+     */
+    switchOnForSticker: async (id: number): Promise<Workplace> => {
+        const res = await api.post<Envelope>(
+            `${BASE}/workplaces/${encodeURIComponent(String(id))}/switch-on-for-sticker`,
+        );
+        return validate(WorkplaceSchema, res.data, 'production/workplaces/switch-on');
     },
 
     updateWorkplace: async (id: number, patch: UpdateWorkplaceBody): Promise<Workplace> => {
@@ -2278,8 +2328,8 @@ export const productionApi = {
     },
 
     /**
-     * Fill an empty plan from the hall workbook; its benches become rows,
-     * switched off. `replace` with the version seen («Я-2»)
+     * Fill an empty plan from the hall workbook; every table it draws becomes
+     * a row, switched off («Я-19»). `replace` with the version seen («Я-2»)
      * («Перезаповнити зі схеми заводу») replaces a drawing that is not
      * empty with the workbook's.
      */
@@ -2289,16 +2339,6 @@ export const productionApi = {
             replace ? { replace: true, version: replace.version } : undefined,
         );
         return validate(HallDocumentSchema, res.data, 'production/hall/seed');
-    },
-
-    /**
-     * «Створити всі заготовки» («Я-7»): every table still on paper on the saved
-     * scheme becomes a row, switched off. Names the version it was pressed
-     * over; an older one comes back as a 409 with `code` `stale_version`.
-     */
-    mintPaperTables: async (version: number): Promise<HallMinted> => {
-        const res = await api.post<Envelope>(`${BASE}/hall/mint-paper`, { version });
-        return validate(HallMintedSchema, res.data, 'production/hall/mint-paper');
     },
 
     getSettings: async (): Promise<ProductionSettings> => {

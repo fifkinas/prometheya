@@ -6,20 +6,15 @@ import type { StaffMember } from '@/api/admin.api';
 import type { BoardTable, BoardTables, LiveSeat, PersonnelItem } from '@/api/personnel.api';
 import {
     FixtureKindSchema,
-    productionApi,
-    StationKindSchema,
     WallMaterialSchema,
     WallThicknessSchema,
     type HallItem,
-    type StationKind,
 } from '@/api/production.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar, Badge, Button, Input, Select, type SelectOption } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
 import {
-    CODE_RULE,
-    codeIsValid,
     FIXTURE_WORDS,
     MATERIAL_WORDS,
     rotateItem,
@@ -27,7 +22,7 @@ import {
     tintVar,
     ZONE_TINTS,
 } from '@/features/hall/hallCodes';
-import { STATION_KIND_LABELS, stationKindLabel } from '@/features/production/stageLabels';
+import { stationKindLabel } from '@/features/production/stageLabels';
 import {
     addColumn,
     addRow,
@@ -114,10 +109,11 @@ interface SchemeInspectorProps {
     onRemove: (id: string) => void;
     onRestack: (id: string, where: 'front' | 'back') => void;
     onDone: () => void;
-    onCreateTable: (item: HallItem) => void;
-    creating: boolean;
     onToggleActive: (table: BoardTable) => void;
     toggling: boolean;
+    /** «Я-19» D2: the table's sticker; a table that is off is switched on first. */
+    onSticker: (table: BoardTable) => void;
+    stickering: boolean;
 }
 
 type PersonnelInspectorProps = BoardInspectorProps | SchemeInspectorProps;
@@ -640,11 +636,6 @@ const WHO_CHOICES: readonly (readonly [Who, string])[] = [
 // «Схема» («Я-2»): the hall's items — moved here from the hall's own page
 // =============================================================================
 
-const STATION_OPTIONS: SelectOption[] = [
-    { value: '', label: 'Без етапу' },
-    ...StationKindSchema.options.map((kind) => ({ value: kind, label: STATION_KIND_LABELS[kind] })),
-];
-
 const HALL_KIND_WORDS: Record<HallItem['kind'], string> = {
     room: 'Приміщення',
     zone: 'Зона',
@@ -889,14 +880,12 @@ function HallTableSection({
     item,
     table,
     live,
-    onPatch,
-    onCreateTable,
-    creating,
     onToggleActive,
     toggling,
+    onSticker,
+    stickering,
 }: SchemeInspectorProps) {
     const p = item.payload;
-    const [touched, setTouched] = useState(false);
 
     if (typeof p.workplace_id === 'number') {
         if (!table) {
@@ -941,80 +930,32 @@ function HallTableSection({
                     >
                         {table.is_active ? 'Вимкнути стіл' : 'Увімкнути стіл'}
                     </Button>
-                    <a
-                        href={productionApi.workplaceQrUrl(table.id)}
-                        target="_blank"
-                        rel="noopener"
-                        className="inline-flex min-h-11 items-center gap-2 rounded-md border border-line px-3 text-sm text-ink hover:bg-surface-hover md:min-h-9"
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onSticker(table)}
+                        disabled={stickering}
                     >
                         <QrCode size={16} aria-hidden="true" />
-                        Наклейка стола
-                    </a>
+                        {table.is_active ? 'Наклейка стола' : 'Увімкнути й надрукувати наклейку'}
+                    </Button>
                 </div>
                 {!table.is_active && (
                     <p className="m-0 text-xs text-ink-muted">
                         Вимкнений стіл не приймає сканувань і не друкується на аркуші QR-кодів.
+                        Наклейка для нього спершу вмикає стіл.
                     </p>
                 )}
             </div>
         );
     }
 
-    // A table still on paper.
-    const code = p.planned_code ?? '';
-    const codeError = touched && !codeIsValid(code) ? CODE_RULE : undefined;
+    // A table on paper drawn by a page older than «Я-19»: the server refuses
+    // to save it, and this says why and what to do.
     return (
-        <div className="flex flex-col gap-3">
-            <p className="m-0 text-sm text-ink-muted">
-                Заготовка: цього стола ще немає в книзі залу. На плані на неї вже можна посадити
-                людину; станція з&apos;явиться після «Створити стіл». Кнопка «Створити всі
-                заготовки» над схемою створює столи з усіх заготовок одразу — вимкненими.
-            </p>
-            <Input
-                label="Код стола"
-                hint="Надрукується на наклейці й більше не зміниться."
-                value={code}
-                maxLength={16}
-                error={codeError}
-                onChange={(e) => {
-                    setTouched(true);
-                    onPatch({
-                        ...item,
-                        payload: { ...p, planned_code: e.target.value.trim().toLowerCase() },
-                    });
-                }}
-            />
-            <Input
-                label="Назва"
-                value={p.label_uk ?? ''}
-                maxLength={LABEL_MAX}
-                onChange={(e) => onPatch({ ...item, payload: { ...p, label_uk: e.target.value } })}
-            />
-            <Select
-                label="Етап"
-                options={STATION_OPTIONS}
-                value={p.station_kind ?? ''}
-                onChange={(e) => {
-                    const parsed = StationKindSchema.safeParse(e.target.value);
-                    const kind: StationKind | null = parsed.success ? parsed.data : null;
-                    onPatch({ ...item, payload: { ...p, station_kind: kind } });
-                }}
-            />
-            <Button
-                size="sm"
-                onClick={() => {
-                    setTouched(true);
-                    if (codeIsValid(code)) onCreateTable(item);
-                }}
-                disabled={creating}
-                className="self-start"
-            >
-                Створити стіл
-            </Button>
-            <p className="m-0 text-xs text-ink-muted">
-                Створений стіл одразу приймає сканування, як доданий на «Столи». Схема
-                запам&apos;ятає його після «Зберегти схему».
-            </p>
-        </div>
+        <p role="alert" className="m-0 text-sm text-danger">
+            Заготовок більше немає: кожен стіл на схемі — справжній стіл. Приберіть цей елемент і
+            додайте стіл кнопкою «Стіл».
+        </p>
     );
 }

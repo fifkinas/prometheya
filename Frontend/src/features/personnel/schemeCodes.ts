@@ -1,4 +1,4 @@
-import type { HallItem, HallMint, HallSeed, ZoneColor } from '@/api/production.api';
+import type { HallItem, HallSeed, ZoneColor } from '@/api/production.api';
 import type { BoardTable, LiveSeat, PersonnelItem } from '@/api/personnel.api';
 import type { HallTable } from '@/features/hall/HallCanvas';
 import { bounds, newItemId, type Box, type CanvasItem } from '@/features/hall/hallCodes';
@@ -259,27 +259,6 @@ export function seededLine(seeded: HallSeed, refill: boolean): string {
         `${seeded.tables} у списку столів${made.length > 0 ? ` (${made.join(', ')})` : ''}, ` +
         `${seeded.planned} ${stubs}.`
     );
-}
-
-// =============================================================================
-// «Я-7»: «Створити всі заготовки» — every paper table a row, switched off
-// =============================================================================
-
-/** How many tables of the scheme are still on paper: a code, no row. */
-export function paperTables(items: readonly HallItem[]): number {
-    return items.filter(
-        (item) =>
-            item.kind === 'workplace' &&
-            item.payload.planned_code != null &&
-            item.payload.workplace_id == null,
-    ).length;
-}
-
-/** The sentence after the press, from the server's own counts. */
-export function mintedLine(minted: HallMint): string {
-    const line = `Створено вимкнених столів: ${minted.created}; прив’язано наявних: ${minted.linked}`;
-    if (minted.skipped.length === 0) return `${line}.`;
-    return `${line}; пропущено (код не за правилом): ${minted.skipped.join(', ')}.`;
 }
 
 // =============================================================================

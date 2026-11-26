@@ -21,6 +21,7 @@ from sqlalchemy import text as sa_text
 import services.production_service as production
 from api.routers.production import router as production_router
 from api.routers.production import workplace_scan_subject
+from core import table_order
 from core.defects import DEFECT_STAGES
 from core.permissions import Permission
 from core.ratelimit import RateLimit
@@ -68,6 +69,8 @@ MANAGE_ROUTES = [
     ("PUT", "/workplaces/1", {"label_uk": "x"}),
     ("GET", "/workplaces/qr-sheet.png", None),
     ("GET", "/workplaces/1/qr.png", None),
+    ("POST", "/workplaces/1/switch-on-for-sticker", None),
+    ("DELETE", "/workplaces/1", None),
     ("PUT", "/current-battery", {"battery_id": None}),
 ]
 # «КЯ-4»: moved off MANAGE_PRODUCTION onto CORRECT_PRODUCTION, plus the three
@@ -413,7 +416,8 @@ async def test_the_shift_lead_views_and_manages(client, db, make_worker, auth_co
         "station_kind",
         "label_uk",
         "is_active",
-        "display_order",
+        "first_on_at",
+        "can_delete",
         "binding",
         "printer_id",
         "printer_label",
@@ -619,7 +623,10 @@ async def test_a_table_is_created_listed_and_changed_by_key(
     table = created.json()["data"]
     assert table["code"] == code.lower()
     assert table["label_uk"] == "Зварка 9"
-    assert table["display_order"] == 9999
+    # «Я-19» D1: a new table is off and has never worked.
+    assert table["is_active"] is False
+    assert table["first_on_at"] is None
+    assert table["can_delete"] is True
 
     changed = await client.put(
         f"{API}/workplaces/{table['id']}",
@@ -630,7 +637,7 @@ async def test_a_table_is_created_listed_and_changed_by_key(
     after = changed.json()["data"]
     assert after["label_uk"] == "Зварка дев'ять"
     assert after["station_kind"] == "welding"
-    assert after["is_active"] is True
+    assert after["is_active"] is False
 
     switched = await client.put(
         f"{API}/workplaces/{table['id']}", json={"is_active": False}, headers=auth_cookie(lead)
@@ -670,7 +677,7 @@ async def test_a_table_is_created_listed_and_changed_by_key(
     assert f"station:{code.lower()}/workplaces" in signals.log
 
 
-@pytest.mark.parametrize("code", ["стіл_1", "a" * 17, "", "has space"])
+@pytest.mark.parametrize("code", ["стіл_1", "a" * 17, "has space"])
 async def test_a_code_outside_the_rule_is_refused_with_it(client, make_worker, auth_cookie, code):
     lead = await make_worker("shift_lead")
 
@@ -697,7 +704,9 @@ async def test_a_second_table_with_the_same_code_is_refused_by_the_index(
     )
 
     assert resp.status_code == 409
-    assert resp.json()["detail"] == "Стіл із таким кодом уже існує"
+    assert resp.json()["detail"] == (
+        f"Код «{taken.code}» уже має стіл «{taken.label_uk}» — оберіть інший код."
+    )
 
 
 async def test_an_unknown_kind_is_refused(client, make_worker, auth_cookie):
@@ -711,6 +720,242 @@ async def test_an_unknown_kind_is_refused(client, make_worker, auth_cookie):
 
     assert resp.status_code == 422
     assert resp.json()["detail"] == "Невідомий тип робочого місця"
+
+
+async def is_on(db, workplace_id: int) -> bool:
+    return bool(
+        (
+            await db.execute(select(Workplace.is_active).where(Workplace.id == workplace_id))
+        ).scalar_one()
+    )
+
+
+async def make_never_on(db, kind: str | None = "welding") -> Workplace:
+    """A table created off that has never worked («Я-19» D1)."""
+    workplace = await make_workplace(db, kind, active=False)
+    workplace.first_on_at = None
+    await db.flush()
+    return workplace
+
+
+async def test_a_code_changes_before_the_first_switch_on_and_is_refused_after(
+    client, db, make_worker, auth_cookie
+):
+    """«Я-19» D1: until a table first works its code is nobody's yet."""
+    lead = await make_worker("shift_lead")
+    table = await make_never_on(db)
+    new_code = f"n_{uuid.uuid4().hex[:8]}"
+
+    renamed = await client.put(
+        f"{API}/workplaces/{table.id}", json={"code": new_code}, headers=auth_cookie(lead)
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["data"]["code"] == new_code
+
+    on = await client.put(
+        f"{API}/workplaces/{table.id}", json={"is_active": True}, headers=auth_cookie(lead)
+    )
+    assert on.status_code == 200, on.text
+    assert on.json()["data"]["first_on_at"] is not None
+    assert on.json()["data"]["can_delete"] is False
+
+    frozen = await client.put(
+        f"{API}/workplaces/{table.id}", json={"code": "n_other"}, headers=auth_cookie(lead)
+    )
+    assert frozen.status_code == 409
+    assert frozen.json()["detail"] == production.CODE_FROZEN.format(code=new_code)
+
+
+async def test_a_code_already_taken_is_refused_on_a_rename(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    taken = await make_workplace(db)
+    table = await make_never_on(db)
+
+    resp = await client.put(
+        f"{API}/workplaces/{table.id}", json={"code": taken.code}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == production.CODE_TAKEN_BY.format(
+        code=taken.code, label=taken.label_uk
+    )
+
+
+async def test_the_stage_does_not_change_under_somebody_seated(
+    client, db, make_worker, auth_cookie
+):
+    """«Я-19» D9: his scans would change meaning mid-shift."""
+    from database.models import WorkplaceBinding
+
+    lead = await make_worker("shift_lead")
+    table = await make_workplace(db, "welding")
+    sitter = await make_worker(tg_chat_id="3901901")
+    db.add(WorkplaceBinding(workplace_id=table.id, worker_id=sitter.id, bound_at=now_kyiv()))
+    await db.flush()
+
+    resp = await client.put(
+        f"{API}/workplaces/{table.id}",
+        json={"station_kind": "soldering"},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == (
+        f"За столом працює {sitter.full_name}. Звільніть стіл — тоді етап можна змінити."
+    )
+    await db.refresh(table)
+    assert table.station_kind == "welding"
+    # The same stage sent again is no change, and passes.
+    same = await client.put(
+        f"{API}/workplaces/{table.id}",
+        json={"station_kind": "welding", "label_uk": "Зварка 7"},
+        headers=auth_cookie(lead),
+    )
+    assert same.status_code == 200, same.text
+
+
+async def test_a_table_moved_off_assembly_loses_its_printer_and_says_so(
+    client, db, make_worker, auth_cookie
+):
+    """«Я-19» D9: only an assembly table prints."""
+    from database.models import Printer
+    from services.printer_service import TRANSPORT_AGENT
+
+    lead = await make_worker("shift_lead")
+    printer = Printer(
+        code=f"ya19_{uuid.uuid4().hex[:6]}",
+        label_uk="Принтер столу збирання",
+        usb_serial="",
+        device_fallback="MOCK",
+        width_mm=58,
+        height_mm=40,
+        gap_mm=3,
+        darkness=12,
+        speed=4,
+        transport=TRANSPORT_AGENT,
+    )
+    db.add(printer)
+    table = await make_workplace(db, "assembly")
+    await db.flush()
+    table.printer_id = printer.id
+    await db.flush()
+
+    resp = await client.put(
+        f"{API}/workplaces/{table.id}", json={"station_kind": "testing"}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["printer_id"] is None
+    assert data["notice"] == (
+        "Принтер «Принтер столу збирання» знято зі столу: друкує лише стіл збирання."
+    )
+    await db.refresh(table)
+    assert table.printer_id is None
+
+
+async def test_the_sticker_of_an_off_table_switches_it_on_by_a_post_and_the_get_never_does(
+    client, db, make_worker, auth_cookie
+):
+    """«Я-19» D2: a sticker printed for an off table switches it on -- by a write, not a GET."""
+    lead = await make_worker("shift_lead")
+    table = await make_never_on(db)
+    await db.commit()
+
+    for query in ("", "?turn_on=true", "?turn_on=1&on=yes"):
+        card = await client.get(
+            f"{API}/workplaces/{table.id}/qr.png{query}", headers=auth_cookie(lead)
+        )
+        assert card.status_code == 409, card.text
+        assert await is_on(db, table.id) is False
+
+    on = await client.post(
+        f"{API}/workplaces/{table.id}/switch-on-for-sticker", headers=auth_cookie(lead)
+    )
+    assert on.status_code == 200, on.text
+    assert on.json()["data"]["is_active"] is True
+    card = await client.get(f"{API}/workplaces/{table.id}/qr.png", headers=auth_cookie(lead))
+    assert card.status_code == 200, card.text
+
+    lines = (
+        (
+            await db.execute(
+                select(AdminActionLog.description).where(
+                    AdminActionLog.description.contains(table.code),
+                    AdminActionLog.description.contains("наклейки"),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert lines == [f"Увімкнено стіл «{table.label_uk}» ({table.code}) для друку його наклейки"]
+
+
+async def test_the_sticker_switch_on_refuses_a_foreign_origin_like_every_write(
+    client, db, make_worker, auth_cookie
+):
+    from core.origin import FOREIGN_ORIGIN_DETAIL
+
+    lead = await make_worker("shift_lead")
+    table = await make_never_on(db)
+    await db.commit()
+
+    resp = await client.post(
+        f"{API}/workplaces/{table.id}/switch-on-for-sticker",
+        headers={**auth_cookie(lead), "Origin": "https://evil.example"},
+    )
+
+    assert resp.status_code == 403
+    assert resp.json() == {"detail": FOREIGN_ORIGIN_DETAIL}
+    assert await is_on(db, table.id) is False
+
+
+async def test_the_tables_come_in_the_scheme_s_order_with_a1_2_before_a1_10(
+    client, db, make_worker, auth_cookie
+):
+    """«Я-19» D5: zones in reading order, natural code order inside a zone, the rest after."""
+    from database.models import CanvasDocument
+
+    lead = await make_worker("shift_lead")
+    tag = uuid.uuid4().hex[:4]
+    rows = {}
+    for code in (f"a{tag}1_10", f"a{tag}1_2", f"w{tag}1_1", f"z{tag}9_9"):
+        row = Workplace(code=code, station_kind=None, label_uk=f"Стіл {code}", is_active=True)
+        db.add(row)
+        rows[code] = row
+    await db.flush()
+
+    def box(item_id: str, row: Workplace, x: int, y: int) -> dict:
+        return {
+            "id": item_id,
+            "kind": "workplace",
+            "x": x,
+            "y": y,
+            "w": 80,
+            "h": 40,
+            "z": 2,
+            "payload": {"workplace_id": row.id},
+        }
+
+    hall = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "hall"))
+    ).scalar_one()
+    zone = {"kind": "zone", "w": 400, "h": 200, "z": 0}
+    hall.items = [
+        # The welding zone is drawn first but stands lower: reading order puts it second.
+        {**zone, "id": "zone-w", "x": 0, "y": 400, "payload": {"letter": "w"}},
+        {**zone, "id": "zone-a", "x": 0, "y": 0, "payload": {"letter": "a"}},
+        box("wp-w", rows[f"w{tag}1_1"], 40, 440),
+        box("wp-a10", rows[f"a{tag}1_10"], 40, 40),
+        box("wp-a2", rows[f"a{tag}1_2"], 200, 40),
+    ]
+    await db.commit()
+
+    listed = await client.get(f"{API}/workplaces", headers=auth_cookie(lead))
+
+    codes = [row["code"] for row in listed.json()["data"] if row["code"] in rows]
+    assert codes == [f"a{tag}1_2", f"a{tag}1_10", f"w{tag}1_1", f"z{tag}9_9"]
 
 
 async def test_the_qr_sheet_is_a_png_that_is_never_cached(client, db, make_worker, auth_cookie):
@@ -753,8 +998,10 @@ async def test_a_shop_past_one_sheet_is_printed_page_by_page(
     assert second.status_code == 200, second.text
     assert first.headers["x-page-count"] == "2"
     assert second.headers["x-page-count"] == "2"
-    assert [code for code, _ in printed[0]] == [table.code for table in tables[:35]]
-    assert [code for code, _ in printed[1]] == [table.code for table in tables[35:]]
+    # «Я-19» D5: tables the scheme does not place come in natural code order.
+    in_order = sorted(tables, key=lambda table: (table_order.natural_key(table.code), table.id))
+    assert [code for code, _ in printed[0]] == [table.code for table in in_order[:35]]
+    assert [code for code, _ in printed[1]] == [table.code for table in in_order[35:]]
     assert len(printed[1]) == 21
     assert first.content != second.content
 

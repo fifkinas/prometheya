@@ -19,10 +19,12 @@ grid (40 px, the workbook's cell). The hall's kinds:
     `w` welding, `a` assembly, `p` packing …), and its `posts` («Я-4»,
     «Посади за замовчуванням») the posts every table inside it takes when its
     own card names nobody (`day_plan.rules_of`);
-  * `workplace` -- a table. Either it names its `workplaces` row by id (the
-    row is the one truth about code, label, kind and who sits there), or it is
-    a table still on paper: a `planned_code` and, optionally, the label and
-    kind «Створити стіл» will give the row;
+  * `workplace` -- a table: it names its `workplaces` row by id (the row is
+    the one truth about code, label, kind and who sits there). Since «Я-19»
+    (26.11.2026, plan P-161 D1) there is no table on paper: the server creates
+    the row the moment a table is drawn (`create_table`), switched off, and a
+    save that carries a `planned_code` is refused -- the schema refuses it too
+    (`ck_canvas_documents_hall_no_paper`);
   * `feeder`, `rack` -- furniture with a label and no row;
   * `wall`, `door`, `window` -- a line from (x, y) to (x + w, y + h), so w and
     h may be negative there and nowhere else. A wall carries its `material`
@@ -85,6 +87,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core import hall_codes, table_order
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.plural import plural
@@ -96,12 +99,18 @@ from database.models import (
     CanvasDocument,
     Role,
     Specialization,
+    StationTablet,
     Worker,
     Workplace,
     WorkplaceBinding,
 )
-from services import day_plan
-from services.production_service import JOURNAL_ACTION, clean_workplace
+from services import day_plan, station_pages, station_tablets
+from services.production_service import (
+    JOURNAL_ACTION,
+    _clean_posts,
+    clean_workplace,
+    workplace_dict,
+)
 from services.ws_manager import manager
 
 HALL = "hall"
@@ -179,10 +188,26 @@ DUPLICATE_ITEM_ID = "Два елементи {gen} мають однаковий
 UNKNOWN_KIND = "невідомий вид «{kind}»"
 NO_SUCH_TABLE = "Стола №{workplace_id} немає — оновіть сторінку, його могли вимкнути чи змінити."
 TABLE_TWICE = "Стіл «{label}» стоїть на схемі двічі — залиште одне місце."
-PLANNED_TWICE = "Код «{code}» на схемі двічі — у кожного стола свій код."
-PLANNED_TAKEN = (
-    "Код «{code}» уже має стіл «{label}», і він стоїть на схемі — у заготовки має бути інший код."
+# «Я-19»: a table on paper no longer exists. A page that still draws one is
+# older than the server.
+NO_PAPER_TABLES = (
+    "заготовок більше немає — кожен стіл на схемі справжній; оновіть сторінку "
+    "й додайте стіл кнопкою «Стіл»"
 )
+# «Я-19» D7: where a new table goes, and what stops it.
+NO_SUCH_ZONE = "Такої зони на збереженій схемі немає — збережіть схему й спробуйте ще раз."
+NO_CODE_NO_ZONE = "Введіть код стола або додайте стіл на схемі, усередині потрібної зони."
+OFF_SCHEME = (
+    "Стіл створено поза схемою: на схемі немає зони з його літерою — поставте його на схему."
+)
+ZONE_WITHOUT_LETTER = "У зони «{zone}» немає літери — введіть код стола."
+CODE_TAKEN = "Код «{code}» уже має стіл «{label}» — оберіть інший код."
+PUT_IN_CORNER = "Стіл поставлено в кут зони — переставте його на схемі."
+# «Я-19» D8: taking a table away.
+TABLE_HAS_DEVICE = "На столі стоїть {device} — спершу зніміть його."
+TABLE_PLANNED = "За цим столом заплановано людей на {dates} — спершу пересадіть їх."
+TABLE_SEATED_REMOVE = "За столом працює {name}. Звільніть стіл — тоді його можна прибрати."
+DEFAULT_PLAN_WORDS = "«Типовий план»"
 STALE_VERSION = (
     "{acc} вже зберіг {name} о {time} (версія {version}). Ваші зміни не записано — "
     "завантажте нову версію й повторіть."
@@ -376,17 +401,18 @@ async def board_tables(db: AsyncSession) -> dict[str, Any]:
     """What the board's table cards read live («И-6d»): every table, where the hall puts it.
 
     The label, the code and whether the table is on come from `workplaces`
-    (one truth, as `person` reads the roster); `hall` is the table's box on the
+    (one truth, as `person` reads the roster), in the scheme's order
+    (`core.table_order`); `hall` is the table's box on the
     hall plan, or null when the hall does not place it -- the «Схема» mode
     offers «Поставити» for the tables that are on and have none. `posts` are
     the codes a card or a zone may name.
     """
-    rows = (
-        (await db.execute(select(Workplace).order_by(Workplace.display_order, Workplace.id)))
-        .scalars()
-        .all()
-    )
     hall = await _find(db, HALL)
+    # «Я-19» D5: the scheme's order, one helper for every list of tables.
+    rows = table_order.order(
+        (await db.execute(select(Workplace))).scalars().all(),
+        hall.items if hall is not None else None,
+    )
     boxes: dict[int, dict[str, int]] = {}
     for item in (hall.items if hall is not None else None) or []:
         payload = item.get("payload") or {}
@@ -407,6 +433,8 @@ async def board_tables(db: AsyncSession) -> dict[str, Any]:
                 "label_uk": row.label_uk,
                 "station_kind": row.station_kind,
                 "is_active": row.is_active,
+                # «Я-19» D8: a table that never worked may be deleted outright.
+                "can_delete": row.first_on_at is None,
                 "hall": boxes.get(row.id),
             }
             for row in rows
@@ -541,22 +569,11 @@ def _hall_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         }
 
     if kind == "workplace":
-        workplace_id = payload.get("workplace_id")
-        planned = payload.get("planned_code")
-        if (workplace_id is None) == (planned is None):
-            raise ValueError("стіл має або посилатися на стіл із бази, або мати код заготовки")
-        if workplace_id is not None:
-            return {"workplace_id": _id_field(payload, "workplace_id")}
-        if not isinstance(planned, str) or not _CODE_RE.fullmatch(planned):
-            raise ValueError("код заготовки — латиниця, цифри й підкреслення, до 16 символів")
-        kind_value = payload.get("station_kind")
-        if kind_value is not None and kind_value not in STATION_KINDS:
-            raise ValueError("невідомий тип робочого місця")
-        return {
-            "planned_code": planned,
-            "label_uk": _text(payload, "label_uk", LABEL_MAX, required=False),
-            "station_kind": kind_value,
-        }
+        if "planned_code" in payload:
+            raise ValueError(NO_PAPER_TABLES)
+        if payload.get("workplace_id") is None:
+            raise ValueError("стіл має посилатися на стіл із бази")
+        return {"workplace_id": _id_field(payload, "workplace_id")}
 
     if kind in ("feeder", "rack"):
         return {"label": _text(payload, "label", LABEL_MAX, required=True)}
@@ -693,33 +710,16 @@ def _item(n: int, raw: Any, profile: CanvasProfile | None = None) -> dict[str, A
 async def _check_tables(
     db: AsyncSession, items: list[dict[str, Any]], previous: Sequence[Any] = ()
 ) -> None:
-    """The tables against `workplaces`.
+    """The tables against `workplaces`: each a real row, each once.
 
-    A table still on paper whose code has since been given a row -- somebody
-    created it on «Столи» while the plan was open -- is linked to that row
-    here rather than refused, unless the row already stands on the plan.
     A zone's posts («Я-4») must be posts of the directory, as a card's are.
     """
     await _check_known_posts(
         db, [code for item in items if item["kind"] == "zone" for code in item["payload"]["posts"]]
     )
-    tables = [item for item in items if item["kind"] == "workplace"]
-    linked_ids = [t["payload"]["workplace_id"] for t in tables if "workplace_id" in t["payload"]]
-    planned_codes = [t["payload"]["planned_code"] for t in tables if "planned_code" in t["payload"]]
-
-    rows = (
-        (
-            await db.execute(
-                select(Workplace).where(
-                    (Workplace.id.in_(linked_ids)) | (Workplace.code.in_(planned_codes))
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
+    linked_ids = [item["payload"]["workplace_id"] for item in items if item["kind"] == "workplace"]
+    rows = (await db.execute(select(Workplace).where(Workplace.id.in_(linked_ids)))).scalars()
     by_id = {row.id: row for row in rows}
-    by_code = {row.code: row for row in rows}
 
     placed: set[int] = set()
     for workplace_id in linked_ids:
@@ -729,22 +729,6 @@ async def _check_tables(
         if workplace_id in placed:
             raise ValidationError(TABLE_TWICE.format(label=row.label_uk))
         placed.add(workplace_id)
-
-    codes: set[str] = set()
-    for table in tables:
-        code = table["payload"].get("planned_code")
-        if code is None:
-            continue
-        if code in codes:
-            raise ValidationError(PLANNED_TWICE.format(code=code))
-        codes.add(code)
-        row = by_code.get(code)
-        if row is None:
-            continue
-        if row.id in placed:
-            raise ValidationError(PLANNED_TAKEN.format(code=code, label=row.label_uk))
-        table["payload"] = {"workplace_id": row.id}
-        placed.add(row.id)
 
 
 async def _check_known_posts(db: AsyncSession, codes: Sequence[str]) -> None:
@@ -1008,18 +992,15 @@ def _stale(document: CanvasDocument, profile: CanvasProfile | None = None) -> Co
     )
 
 
-def _count_tables(items: list[dict[str, Any]]) -> tuple[int, int]:
-    """(tables standing in the hall, tables still on paper)."""
-    tables = [item for item in items if item["kind"] == "workplace"]
-    linked = sum(1 for item in tables if "workplace_id" in item["payload"])
-    return linked, len(tables) - linked
+def _count_tables(items: list[dict[str, Any]]) -> int:
+    """How many tables stand in the hall."""
+    return sum(1 for item in items if item["kind"] == "workplace")
 
 
 def _hall_journal(document: CanvasDocument, items: list[dict[str, Any]]) -> str:
-    linked, planned = _count_tables(items)
     return (
         f"Зберіг схему залу: версія {document.version}, елементів {len(items)}, "
-        f"столів {linked}, заготовок {planned}"
+        f"столів {_count_tables(items)}"
     )
 
 
@@ -1115,8 +1096,6 @@ async def save_document(
         document.version += 1
     document.updated_by_name = actor.full_name
     document.updated_at = now_kyiv()
-    if key == HALL:
-        await _rekey_plans(db, actor, before, items)
     if await _journal_due(profile, actor):
         db.add(
             AdminActionLog(
@@ -1136,98 +1115,6 @@ async def save_document(
     elif key == HALL:
         await _scheme_saved(db, before, items)
     return view
-
-
-async def _rekey_plans(
-    db: AsyncSession,
-    actor: Worker,
-    before: Sequence[Any],
-    after: Sequence[dict[str, Any]],
-) -> int:
-    """The plans' cards follow a stub that became a table (review D3, 17.10.2026).
-
-    The one place a card's `planned_code` turns into its row's `workplace_id`:
-    the hall save (or the refill) in which the scheme's stub became that table
-    («Створити стіл», then «Зберегти схему»). «Типовий план» and every day's
-    own plan holding the code are rewritten in the same transaction, each with
-    its version bumped, so a screen open on one of them reloads rather than
-    saving the stub back. A plan that already names the row keeps its stub
-    card as it is -- two cards for one table would refuse its next save.
-
-    Returns how many plans were rewritten.
-    """
-    was_stub = {
-        (entry.get("payload") or {}).get("planned_code")
-        for entry in before
-        if isinstance(entry, dict) and entry.get("kind") == "workplace"
-    } - {None}
-    ids = {
-        item["payload"]["workplace_id"]
-        for item in after
-        if item["kind"] == "workplace" and "workplace_id" in item["payload"]
-    }
-    if not was_stub or not ids:
-        return 0
-    still = {
-        item["payload"]["planned_code"]
-        for item in after
-        if item["kind"] == "workplace" and "planned_code" in item["payload"]
-    }
-    became = {
-        code: workplace_id
-        for workplace_id, code in (
-            await db.execute(
-                select(Workplace.id, Workplace.code).where(
-                    Workplace.id.in_(ids), Workplace.code.in_(was_stub)
-                )
-            )
-        ).all()
-        if code not in still
-    }
-    if not became:
-        return 0
-    documents = (
-        (
-            await db.execute(
-                select(CanvasDocument)
-                .where(
-                    (CanvasDocument.doc_key == PERSONNEL)
-                    | CanvasDocument.doc_key.startswith(day_plan.DAY_PREFIX)
-                )
-                .order_by(CanvasDocument.doc_key)
-                .with_for_update()
-            )
-        )
-        .scalars()
-        .all()
-    )
-    rewritten = 0
-    for document in documents:
-        items = [entry for entry in (document.items or []) if isinstance(entry, dict)]
-        named = {
-            (entry.get("payload") or {}).get("workplace_id")
-            for entry in items
-            if entry.get("kind") == "workplace"
-        }
-        changed = False
-        kept: list[dict[str, Any]] = []
-        for entry in items:
-            payload = entry.get("payload") or {}
-            workplace_id = became.get(payload.get("planned_code"))
-            if entry.get("kind") == "workplace" and workplace_id and workplace_id not in named:
-                rest = {k: v for k, v in payload.items() if k != "planned_code"}
-                entry = {**entry, "payload": {"workplace_id": workplace_id, **rest}}
-                named.add(workplace_id)
-                changed = True
-            kept.append(entry)
-        if not changed:
-            continue
-        document.items = kept
-        document.version += 1
-        document.updated_by_name = actor.full_name
-        document.updated_at = now_kyiv()
-        rewritten += 1
-    return rewritten
 
 
 async def _plan_saved(
@@ -1292,12 +1179,14 @@ async def seed_hall(
     then the whole drawing is the workbook's again -- nothing drawn by hand is
     merged in. The rows are never touched beyond what a first seed does.
 
-    The tables the workbook numbers as soldering and welding benches become
-    `workplaces` rows here, switched off: a row that is off is on no QR sheet
-    and takes no scan, so nothing on the floor changes until the owner switches
-    a bench on. A code that already has a row is linked, not duplicated, and
-    that row is left exactly as it was. Every other table stays on paper
-    (`planned_code`) until somebody presses «Створити стіл» on it.
+    Every table the workbook draws becomes a `workplaces` row here, switched
+    off and never on (`first_on_at` NULL): a row that is off is on no QR sheet
+    and takes no scan, so nothing on the floor changes until somebody switches
+    a table on or puts a device on it. Since «Я-19» there is no table on paper,
+    so the layout's `planned_code` is only the file's own spelling of the code
+    and every table is minted, not only the benches. A code that already has a
+    row is linked, not duplicated, and that row is left exactly as it was
+    (`INSERT … ON CONFLICT`, invariant 8).
     """
     document = await _document(db, HALL, lock=True)
     if document.items and not replace:
@@ -1309,53 +1198,53 @@ async def seed_hall(
     before = list(document.items or [])
 
     layout = load_hall_layout()
-    minted_codes = [
-        item["payload"]["planned_code"]
-        for item in layout
-        if item["kind"] == "workplace" and item["payload"].get("mint")
-    ]
-    existing = {
-        row.code: row
-        for row in (
-            await db.execute(select(Workplace).where(Workplace.code.in_(minted_codes)))
-        ).scalars()
-    }
-
-    created: list[Workplace] = []
-    linked = 0
+    fields_by_code: dict[str, dict[str, Any]] = {}
     for item in layout:
         payload = item["payload"]
-        if item["kind"] != "workplace" or not payload.get("mint"):
-            payload.pop("mint", None)
+        payload.pop("mint", None)
+        if item["kind"] != "workplace":
             continue
-        code = payload["planned_code"]
-        row = existing.get(code)
-        if row is None:
-            row = Workplace(
-                code=code,
-                station_kind=payload.get("station_kind"),
-                label_uk=payload["label_uk"],
-                is_active=False,
-            )
-            db.add(row)
-            created.append(row)
-        else:
-            linked += 1
-        item["_row"] = row
-    await db.flush()
+        fields = clean_workplace(
+            payload["planned_code"], payload.get("station_kind"), payload.get("label_uk") or ""
+        )
+        fields_by_code[payload["planned_code"]] = fields
 
+    created = 0
+    if fields_by_code:
+        created = len(
+            (
+                await db.execute(
+                    pg_insert(Workplace)
+                    .values(
+                        [
+                            {**fields, "is_active": False, "first_on_at": None}
+                            for fields in fields_by_code.values()
+                        ]
+                    )
+                    .on_conflict_do_nothing(constraint="uq_workplaces_code")
+                    .returning(Workplace.id)
+                )
+            ).all()
+        )
+    clean_codes = [fields["code"] for fields in fields_by_code.values()]
+    by_clean = {
+        row.code: row.id
+        for row in await db.execute(
+            select(Workplace.code, Workplace.id).where(Workplace.code.in_(clean_codes))
+        )
+    }
     for item in layout:
-        row = item.pop("_row", None)
-        if row is not None:
-            item["payload"] = {"workplace_id": row.id}
+        if item["kind"] == "workplace":
+            code = fields_by_code[item["payload"]["planned_code"]]["code"]
+            item["payload"] = {"workplace_id": by_clean[code]}
+    linked = len(fields_by_code) - created
 
     items = await clean_items(db, layout)
     document.items = items
     document.version += 1
     document.updated_by_name = actor.full_name
     document.updated_at = now_kyiv()
-    await _rekey_plans(db, actor, before, items)
-    on_plan, on_paper = _count_tables(items)
+    on_plan = _count_tables(items)
     db.add(
         AdminActionLog(
             admin_name=actor.full_name,
@@ -1363,20 +1252,14 @@ async def seed_hall(
             description=(
                 f"{'Перезаповнив' if before else 'Заповнив'} схему залу з книги залу: "
                 f"елементів {len(items)}, "
-                f"створено вимкнених столів {len(created)}, прив'язано наявних {linked}, "
-                f"заготовок {on_paper}"
+                f"створено вимкнених столів {created}, прив'язано наявних {linked}"
             ),
         )
     )
     await db.commit()
     await db.refresh(document)
     view = document_dict(document)
-    view["seeded"] = {
-        "created": len(created),
-        "linked": linked,
-        "tables": on_plan,
-        "planned": on_paper,
-    }
+    view["seeded"] = {"created": created, "linked": linked, "tables": on_plan, "planned": 0}
 
     await _notify("workplaces")
     await _scheme_saved(db, before, items)
@@ -1384,99 +1267,338 @@ async def seed_hall(
 
 
 async def mint_paper_tables(db: AsyncSession, actor: Worker, *, version: int) -> dict[str, Any]:
-    """«Створити всі заготовки» («Я-7», 24.10.2026): every table on paper becomes a row.
+    """«Створити всі заготовки» («Я-7»): nothing to do since «Я-19».
 
-    Each `planned_code` on the saved scheme gets its `workplaces` row,
-    **switched off** like the seed's benches -- a row that is off is on no QR
-    sheet and takes no scan, so nothing on the floor changes until somebody
-    switches a table on in «Столи». The stage and the name are the paper's
-    (the name falls back to the code). A code that already has a row is
-    linked and that row left exactly as it was; a code the table rule refuses
-    is skipped and named, never failing the rest.
+    The migration `d4a9e2c7b158` made every table on paper a row, and the
+    schema keeps paper off the scheme, so the press has nothing left to mint.
+    The route stays one release for a page older than the server, answering
+    what the press always answered when nothing was on paper: the document as
+    it is, its version unchanged. The release after removes the route.
+    """
+    document = await _document(db, HALL)
+    if version != document.version:
+        raise _stale(document)
+    view = document_dict(document)
+    view["minted"] = {"created": 0, "linked": 0, "skipped": []}
+    return view
 
-    The press names the version it was made over, as a save does: the hall
-    document is locked first, so two presses at once run one after the other
-    and the second meets the 409. The rows go in by `INSERT … ON CONFLICT` on
-    the code (invariant 8), so a table created on «Столи» in the same second
-    is linked, not duplicated. Nothing on paper is no error: the document
-    comes back as it is, its version unchanged.
+
+# =============================================================================
+# «Я-19»: the server creates a table where it stands, and takes it away
+# =============================================================================
+
+
+def _zones_in_reading_order(items: Sequence[Any]) -> list[dict[str, Any]]:
+    zones = [item for item in items if isinstance(item, dict) and item.get("kind") == "zone"]
+    return sorted(zones, key=lambda zone: (int(zone.get("y") or 0), int(zone.get("x") or 0)))
+
+
+def _zone_for(
+    items: Sequence[Any], zone_item_id: str | None, code: str | None
+) -> dict[str, Any] | None:
+    """The zone a new table goes into: named by its item id, or by the code's letter.
+
+    A zone named and not on the saved scheme is refused -- the page drew over a
+    scheme that has changed. A code whose letter no zone carries gives None:
+    the table is made off the scheme («Поза схемою»), never refused for it.
+    """
+    if zone_item_id is not None:
+        for item in items:
+            if (
+                isinstance(item, dict)
+                and item.get("kind") == "zone"
+                and item.get("id") == zone_item_id
+            ):
+                return item
+        raise ValidationError(NO_SUCH_ZONE)
+    letter = hall_codes.letter_of_code(code or "")
+    for zone in _zones_in_reading_order(items):
+        if letter is not None and (zone.get("payload") or {}).get("letter") == letter:
+            return zone
+    return None
+
+
+def _new_item_id(items: Sequence[Any], code: str) -> str:
+    taken = {item.get("id") for item in items if isinstance(item, dict)}
+    base = f"wp-{code}"
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}-{n}" in taken:
+        n += 1
+    return f"{base}-{n}"
+
+
+async def create_table(
+    db: AsyncSession,
+    actor: Worker,
+    *,
+    zone_item_id: str | None = None,
+    x: int | None = None,
+    y: int | None = None,
+    code: str | None = None,
+    label_uk: str | None = None,
+    station_kind: str | None = None,
+    kind_given: bool = False,
+    allowed_posts: list[str] | None = None,
+    version: int | None = None,
+) -> dict[str, Any]:
+    """A new table: its row and its place on the hall's scheme, in one transaction (P-161 D7).
+
+    The zone is named by its item id (the scheme) or, for the «Столи» form
+    that knows only a code, read from the code's letter -- the first zone with
+    that letter in reading order. Without a code the zone's letter suggests
+    one (`hall_codes.suggest_code`); the stage follows the letter unless the
+    caller said one (`kind_given`), and the name starts as «Пайка 1_3». With
+    `x` and `y` the table stands there (snapped to the half-cell grid);
+    without them it takes the first free cell of the zone, and a full zone
+    gives its corner and the sentence that says so -- placement never refuses.
+    A code whose letter no zone carries makes the table off the scheme, and
+    the sentence says that too. The row is created switched off and never on
+    (D1).
+
+    `version`, when given, is the scheme version the caller drew over; a newer
+    one is the 409 a save meets. The document is locked first, its version
+    bumped and the floor told, as a save does. The answer is the table's row
+    (the shape `PUT /workplaces/{id}` answers) plus `item`, `hall` and
+    `notice`.
     """
     document = await _document(db, HALL, lock=True)
-    if version != document.version:
+    if version is not None and version != document.version:
         raise _stale(document)
     before = list(document.items or [])
 
-    skipped: list[str] = []
-    fields_by_code: dict[str, dict[str, Any]] = {}
-    for entry in before:
-        payload = entry.get("payload") or {}
-        code = payload.get("planned_code")
-        if entry.get("kind") != "workplace" or code is None:
-            continue
-        try:
-            fields = clean_workplace(
-                code, payload.get("station_kind"), payload.get("label_uk") or code
+    typed = (code or "").strip()
+    if typed:
+        # The code's own rule first, so a bad code reads as the code's fault.
+        clean_workplace(typed, station_kind if kind_given else None, label_uk or typed)
+    zone = _zone_for(before, zone_item_id, typed or None)
+    zone_payload = (zone or {}).get("payload") or {}
+    letter = zone_payload.get("letter") if zone is not None else hall_codes.letter_of_code(typed)
+    if not typed:
+        if zone is None:
+            raise ValidationError(NO_CODE_NO_ZONE)
+        if not letter:
+            raise ValidationError(ZONE_WITHOUT_LETTER.format(zone=zone_payload.get("label") or ""))
+        taken = (await db.execute(select(Workplace.code))).scalars().all()
+        typed = hall_codes.suggest_code(letter, taken)
+    kind = station_kind if kind_given else hall_codes.stage_of_letter(letter)
+    clean_code = typed.lower()
+    name = (label_uk or "").strip() or hall_codes.default_label(letter, clean_code)
+    fields = clean_workplace(clean_code, kind, name)
+
+    row_id = (
+        await db.execute(
+            pg_insert(Workplace)
+            .values(
+                **fields,
+                is_active=False,
+                first_on_at=None,
+                allowed_posts=await _clean_posts(db, allowed_posts),
             )
-        except ValidationError:
-            skipped.append(str(code))
-            continue
-        fields_by_code[code] = fields
-
-    if not fields_by_code:
-        # Nothing on paper, or nothing the rule lets through: no write at all.
-        view = document_dict(document)
-        view["minted"] = {"created": 0, "linked": 0, "skipped": skipped}
-        return view
-
-    created = len(
-        (
-            await db.execute(
-                pg_insert(Workplace)
-                .values([{**fields, "is_active": False} for fields in fields_by_code.values()])
-                .on_conflict_do_nothing(constraint="uq_workplaces_code")
-                .returning(Workplace.id)
-            )
-        ).all()
-    )
-    clean_codes = [fields["code"] for fields in fields_by_code.values()]
-    rows = await db.execute(
-        select(Workplace.code, Workplace.id).where(Workplace.code.in_(clean_codes))
-    )
-    by_clean: dict[str, int] = {row.code: row.id for row in rows}
-    ids = {code: by_clean[fields["code"]] for code, fields in fields_by_code.items()}
-    linked = len(ids) - created
-
-    minted = [
-        (
-            {**entry, "payload": {"workplace_id": ids[entry["payload"]["planned_code"]]}}
-            if entry.get("kind") == "workplace"
-            and (entry.get("payload") or {}).get("planned_code") in ids
-            else entry
+            .on_conflict_do_nothing(constraint="uq_workplaces_code")
+            .returning(Workplace.id)
         )
-        for entry in before
-    ]
-    items = await clean_items(db, minted)
-    document.items = items
-    document.version += 1
-    document.updated_by_name = actor.full_name
-    document.updated_at = now_kyiv()
-    await _rekey_plans(db, actor, before, items)
+    ).scalar_one_or_none()
+    if row_id is None:
+        holder = (
+            await db.execute(select(Workplace.label_uk).where(Workplace.code == fields["code"]))
+        ).scalar_one_or_none()
+        raise ConflictError(CODE_TAKEN.format(code=fields["code"], label=holder or fields["code"]))
+
+    notice: str | None = None
+    item: dict[str, Any] | None = None
+    items = before
+    if zone is None:
+        notice = OFF_SCHEME
+        where = "поза схемою залу"
+    else:
+        if x is not None and y is not None:
+            at = (hall_codes.snap(x), hall_codes.snap(y))
+        else:
+            cell = hall_codes.free_cell(zone, before)
+            if cell is None:
+                cell = (int(zone.get("x") or 0), int(zone.get("y") or 0))
+                notice = PUT_IN_CORNER
+            at = cell
+        item = {
+            "id": _new_item_id(before, fields["code"]),
+            "kind": "workplace",
+            "x": at[0],
+            "y": at[1],
+            "w": hall_codes.TABLE_W,
+            "h": hall_codes.TABLE_H,
+            "z": max([0, *(int(i.get("z") or 0) for i in before if isinstance(i, dict))]) + 1,
+            "payload": {"workplace_id": row_id},
+        }
+        items = await clean_items(db, [*before, item])
+        document.items = items
+        document.version += 1
+        document.updated_by_name = actor.full_name
+        document.updated_at = now_kyiv()
+        where = f"у зоні «{zone_payload.get('label') or ''}» на схемі залу"
     db.add(
         AdminActionLog(
             admin_name=actor.full_name,
             action_type=JOURNAL_ACTION,
-            description=(
-                "Створив столи із заготовок схеми залу: "
-                f"створено вимкнених столів {created}, прив'язано наявних {linked}, "
-                f"пропущено {len(skipped)}"
-            ),
+            description=f"Додано стіл «{fields['label_uk']}» ({fields['code']}) {where}, вимкнений",
         )
     )
     await db.commit()
     await db.refresh(document)
-    view = document_dict(document)
-    view["minted"] = {"created": created, "linked": linked, "skipped": skipped}
+    row = await db.get(Workplace, row_id)
+    view = {
+        **(workplace_dict(row) if row is not None else {"id": row_id, **fields}),
+        "printer_id": None,
+        "printer_label": None,
+        "item": item,
+        "hall": document_dict(document),
+        "notice": notice,
+    }
+    await _notify("workplaces")
+    if item is not None:
+        await _scheme_saved(db, before, items)
+    return view
 
+
+async def _devices_on(db: AsyncSession, row: Workplace) -> list[str]:
+    """What stands on a table now, in words: its tablets and the PC pages showing it."""
+    tablets = (
+        (await db.execute(select(StationTablet).where(StationTablet.workplace_id == row.id)))
+        .scalars()
+        .all()
+    )
+    words = [f"планшет «{station_tablets.tablet_name(tablet)}»" for tablet in tablets]
+    pages = await station_pages.read_pages()
+    for page in pages.by_id.values():
+        if page.code == row.code:
+            words.append(f"ПК «{page.address or page.device_id[:12]}»")
+    return words
+
+
+async def _planned_on(db: AsyncSession, workplace_id: int) -> list[str]:
+    """The plans that seat somebody at this table, as words: «Типовий план» and the dates."""
+    documents = (
+        (
+            await db.execute(
+                select(CanvasDocument)
+                .where(
+                    (CanvasDocument.doc_key == PERSONNEL)
+                    | CanvasDocument.doc_key.startswith(day_plan.DAY_PREFIX, autoescape=True)
+                )
+                .order_by(CanvasDocument.doc_key)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    found: list[str] = []
+    for document in documents:
+        for entry in document.items or []:
+            if not isinstance(entry, dict) or entry.get("kind") != "workplace":
+                continue
+            payload = entry.get("payload") or {}
+            if payload.get("workplace_id") == workplace_id and payload.get("people"):
+                day = day_plan.day_of(document.doc_key)
+                found.append(day.strftime("%d.%m.%Y") if day else DEFAULT_PLAN_WORDS)
+                break
+    return found
+
+
+async def _strip_cards(db: AsyncSession, actor: Worker, workplace_id: int) -> None:
+    """A deleted table's cards leave every plan (they seat nobody -- that was refused)."""
+    documents = (
+        (
+            await db.execute(
+                select(CanvasDocument)
+                .where(
+                    (CanvasDocument.doc_key == PERSONNEL)
+                    | CanvasDocument.doc_key.startswith(day_plan.DAY_PREFIX, autoescape=True)
+                )
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for document in documents:
+        items = list(document.items or [])
+        kept = [
+            entry
+            for entry in items
+            if not (
+                isinstance(entry, dict)
+                and entry.get("kind") == "workplace"
+                and (entry.get("payload") or {}).get("workplace_id") == workplace_id
+            )
+        ]
+        if len(kept) == len(items):
+            continue
+        document.items = kept
+        document.version += 1
+        document.updated_by_name = actor.full_name
+        document.updated_at = now_kyiv()
+
+
+async def remove_table(db: AsyncSession, actor: Worker, workplace_id: int) -> dict[str, Any]:
+    """«Видалити стіл» / «Прибрати зі схеми» (P-161 D8), the server deciding which by `first_on_at`.
+
+    A table that has never worked is deleted -- its row and its item, and the
+    empty cards plans held for it. A table that has worked leaves the scheme
+    and is switched off, its history intact; it waits in «Прибрані». Either is
+    refused while a device stands on it, while a plan seats somebody there,
+    or while somebody works at it.
+    """
+    row = await db.get(Workplace, workplace_id)
+    if row is None:
+        raise NotFoundError(NO_SUCH_TABLE.format(workplace_id=workplace_id))
+    document = await _document(db, HALL, lock=True)
+
+    devices = await _devices_on(db, row)
+    if devices:
+        raise ConflictError(TABLE_HAS_DEVICE.format(device=", ".join(devices)))
+    planned = await _planned_on(db, row.id)
+    if planned:
+        raise ConflictError(TABLE_PLANNED.format(dates=", ".join(planned)))
+    seated = (
+        await db.execute(
+            select(Worker.full_name)
+            .join(WorkplaceBinding, WorkplaceBinding.worker_id == Worker.id)
+            .where(WorkplaceBinding.workplace_id == row.id, WorkplaceBinding.released_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if seated is not None:
+        raise ConflictError(TABLE_SEATED_REMOVE.format(name=seated))
+
+    before = list(document.items or [])
+    items = [
+        entry
+        for entry in before
+        if not (
+            isinstance(entry, dict)
+            and entry.get("kind") == "workplace"
+            and (entry.get("payload") or {}).get("workplace_id") == row.id
+        )
+    ]
+    if len(items) != len(before):
+        document.items = items
+        document.version += 1
+        document.updated_by_name = actor.full_name
+        document.updated_at = now_kyiv()
+
+    deleted = row.first_on_at is None
+    label, code = row.label_uk, row.code
+    if deleted:
+        await _strip_cards(db, actor, row.id)
+        await db.delete(row)
+        said = f"Видалено стіл «{label}» ({code}): він ще не працював"
+    else:
+        row.is_active = False
+        said = f"Прибрано стіл «{label}» ({code}) зі схеми залу й вимкнено"
+    db.add(AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL_ACTION, description=said))
+    await db.commit()
+    await db.refresh(document)
+    view = {"deleted": deleted, "hall": document_dict(document)}
     await _notify("workplaces")
     await _scheme_saved(db, before, items)
     return view

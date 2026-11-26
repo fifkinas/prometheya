@@ -124,7 +124,8 @@ const PLACE: Workplace = {
     station_kind: 'welding',
     label_uk: 'Зварка 1_2',
     is_active: true,
-    display_order: 0,
+    first_on_at: null,
+    can_delete: false,
     allowed_posts: null,
 };
 

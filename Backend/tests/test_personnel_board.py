@@ -21,7 +21,6 @@ from sqlalchemy import select, text
 
 from api.routers.personnel import BOARD_REFUSAL
 from core.schemas import post_label
-from core.timeutils import now_kyiv as canvas_now
 from database.models import AdminActionLog, CanvasDocument
 from services import canvas_service
 
@@ -675,7 +674,8 @@ async def test_a_card_for_a_table_on_paper_is_kept_by_its_code(
 ):
     lead = await make_worker("shift_lead")
     person_ = await make_worker("worker")
-    await ya_scheme(db, [hall_table("h-p", 80, 80, planned_code="p9_9", label_uk="Упаковка 9_9")])
+    # «Я-19»: the scheme holds no table on paper any more; a card a plan still
+    # names by code (the migration re-keys every one it can) keeps its own box.
 
     resp = await client.put(
         API,
@@ -692,7 +692,7 @@ async def test_a_card_for_a_table_on_paper_is_kept_by_its_code(
         "note": None,
         "assigned_by_id": {str(person_.id): lead.id},
     }
-    assert (stub["x"], stub["y"]) == (80, 80)
+    assert (stub["x"], stub["y"]) == (1000, 1000)
 
 
 @pytest.mark.parametrize(
@@ -715,12 +715,11 @@ async def test_a_card_names_its_table_by_one_key_only(client, make_worker, auth_
 
 
 async def test_a_board_save_never_re_keys_a_card_on_paper(client, db, make_worker, auth_cookie):
-    """Review D3: the board keeps the stub while the scheme still holds it."""
+    """Review D3: a board save keeps a card by code as it is; only the migration re-keys."""
     from database.models import Workplace
 
     lead = await make_worker("shift_lead")
     code = f"p_{uuid.uuid4().hex[:8]}"
-    await ya_scheme(db, [hall_table("h-p", 80, 80, planned_code=code, label_uk="Нова")])
     first = await client.put(
         API, json={"version": 0, "items": [desk(planned_code=code)]}, headers=auth_cookie(lead)
     )
@@ -734,164 +733,6 @@ async def test_a_board_save_never_re_keys_a_card_on_paper(client, db, make_worke
 
     assert resp.status_code == 200, resp.text
     (stub,) = resp.json()["data"]["items"]
-    assert stub["payload"]["planned_code"] == code
-    assert "workplace_id" not in stub["payload"]
-    assert (stub["x"], stub["y"]) == (80, 80)
-
-
-async def test_the_hall_save_that_makes_a_stub_a_table_re_keys_every_plan(
-    client, db, make_worker, auth_cookie
-):
-    """Review D3: «Типовий план» and every day's plan follow the stub to its row."""
-    from database.models import Workplace
-
-    lead = await make_worker("shift_lead")
-    sitter = await make_worker("worker")
-    code = f"p_{uuid.uuid4().hex[:8]}"
-    stub_item = hall_table("h-p", 80, 80, planned_code=code, label_uk="Нова", station_kind=None)
-    await ya_scheme(db, [stub_item])
-    day_key = "personnel_2031_03_14"
-    for key in ("personnel", day_key):
-        row = (
-            await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == key))
-        ).scalar_one_or_none()
-        items = [desk(planned_code=code, people=[sitter.id] if key == day_key else [])]
-        if row is None:
-            db.add(CanvasDocument(doc_key=key, items=items, version=1, updated_at=canvas_now()))
-        else:
-            row.items = items
-            row.version += 1
-    await db.flush()
-    versions = {
-        key: (
-            await db.execute(select(CanvasDocument.version).where(CanvasDocument.doc_key == key))
-        ).scalar_one()
-        for key in ("personnel", day_key)
-    }
-    made = Workplace(code=code, station_kind=None, label_uk="Нова", is_active=True)
-    db.add(made)
-    await db.flush()
-    hall = (
-        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "hall"))
-    ).scalar_one()
-
-    resp = await client.put(
-        HALL_API,
-        json={
-            "version": hall.version,
-            "items": [{**stub_item, "payload": {"workplace_id": made.id}}],
-        },
-        headers=auth_cookie(lead),
-    )
-
-    assert resp.status_code == 200, resp.text
-    for key in ("personnel", day_key):
-        row = (
-            await db.execute(
-                select(CanvasDocument)
-                .where(CanvasDocument.doc_key == key)
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one()
-        (card,) = row.items
-        assert card["payload"]["workplace_id"] == made.id
-        assert "planned_code" not in card["payload"]
-        assert row.version == versions[key] + 1
-        assert row.updated_by_name == lead.full_name
-    day = (
-        await db.execute(select(CanvasDocument.items).where(CanvasDocument.doc_key == day_key))
-    ).scalar_one()
-    assert day[0]["payload"]["people"] == [sitter.id]
-
-
-async def _plan_holding(db, key: str, items: list[dict]) -> int:
-    """The plan document `key` with exactly these items; its version after the write."""
-    row = (
-        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == key))
-    ).scalar_one_or_none()
-    if row is None:
-        row = CanvasDocument(doc_key=key, items=items, version=1, updated_at=canvas_now())
-        db.add(row)
-    else:
-        row.items = items
-        row.version += 1
-    await db.flush()
-    return row.version
-
-
-async def _plan_now(db, key: str) -> CanvasDocument:
-    return (
-        await db.execute(
-            select(CanvasDocument)
-            .where(CanvasDocument.doc_key == key)
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one()
-
-
-async def test_the_refill_re_keys_a_plan_card_whose_stub_the_workbook_mints(
-    client, db, make_worker, auth_cookie
-):
-    """Review D3, the refill's path: a stub the workbook makes a bench follows it to its row."""
-    from database.models import Workplace
-
-    lead = await make_worker("shift_lead")
-    # `s4_8` is a soldering bench in `hall_layout.json`: the seed links or mints its row.
-    await ya_scheme(db, [hall_table("h-p", 80, 80, planned_code="s4_8", label_uk="Пайка 4_8")])
-    before = await _plan_holding(db, "personnel", [desk(planned_code="s4_8")])
-    hall = await _plan_now(db, "hall")
-
-    resp = await client.post(
-        f"{HALL_API}/seed",
-        json={"replace": True, "version": hall.version},
-        headers=auth_cookie(lead),
-    )
-
-    assert resp.status_code == 200, resp.text
-    bench = (await db.execute(select(Workplace).where(Workplace.code == "s4_8"))).scalar_one()
-    plan = await _plan_now(db, "personnel")
-    (card,) = plan.items
-    assert card["payload"]["workplace_id"] == bench.id
-    assert "planned_code" not in card["payload"]
-    assert plan.version == before + 1
-    assert plan.updated_by_name == lead.full_name
-
-
-async def test_the_re_key_leaves_a_plan_that_already_names_the_row(
-    client, db, make_worker, auth_cookie
-):
-    """Two cards for one table would refuse the plan's next save: the stub card stays as it is."""
-    from database.models import Workplace
-
-    lead = await make_worker("shift_lead")
-    sitter = await make_worker("worker")
-    code = f"p_{uuid.uuid4().hex[:8]}"
-    stub_item = hall_table("h-p", 80, 80, planned_code=code, label_uk="Нова", station_kind=None)
-    await ya_scheme(db, [stub_item])
-    made = Workplace(code=code, station_kind=None, label_uk="Нова", is_active=True)
-    db.add(made)
-    await db.flush()
-    items = [
-        desk("wp-1", workplace_id=made.id, people=[sitter.id]),
-        desk("wp-2", x=1400, planned_code=code),
-    ]
-    before = await _plan_holding(db, "personnel", items)
-    hall = await _plan_now(db, "hall")
-
-    resp = await client.put(
-        HALL_API,
-        json={
-            "version": hall.version,
-            "items": [{**stub_item, "payload": {"workplace_id": made.id}}],
-        },
-        headers=auth_cookie(lead),
-    )
-
-    assert resp.status_code == 200, resp.text
-    plan = await _plan_now(db, "personnel")
-    assert plan.version == before
-    named, stub = plan.items
-    assert named["payload"] == {**items[0]["payload"]}
     assert stub["payload"]["planned_code"] == code
     assert "workplace_id" not in stub["payload"]
 

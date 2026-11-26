@@ -380,7 +380,6 @@ async def test_the_move_says_why_it_cannot_go(db, client, make_worker, auth_cook
     assert (unseen.status_code, unseen.json()["detail"]) == (409, station_pages.PAGE_NOT_SEEN)
     await beat(client)
     assert (await move(agent.id, "pb_1")).status_code == 422, "already there"
-    assert (await move(agent.id, "pb_off")).status_code == 422, "a switched-off table"
     assert (await move(agent.id, "pb_404")).status_code == 404
     assert (await move(agent.id, "PB 1")).status_code == 422, "not a table code"
 
@@ -391,6 +390,12 @@ async def test_the_move_says_why_it_cannot_go(db, client, make_worker, auth_cook
     down = await move(agent.id, "pb_1")
     assert (down.status_code, down.json()["detail"]) == (409, station_pages.PAGES_UNAVAILABLE)
     monkeypatch.undo()
+
+    # «Я-19» D2: a switched-off table is no refusal any more; the PC put on it
+    # switches it on, in the move's own journal line.
+    assert (await move(agent.id, "pb_off")).status_code == 200, "a switched-off table"
+    on = await db.scalar(select(Workplace.is_active).where(Workplace.code == "pb_off"))
+    assert on is True
 
 
 @pytest.mark.asyncio

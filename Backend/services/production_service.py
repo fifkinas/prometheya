@@ -47,6 +47,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core import table_order
 from core.battery_colors import color_of
 from core.credit import charged_scan, debit_times
 from core.defects import DEFECT_STAGES, PRODUCER_EVENT, QC_STAGE, clean_reason, producer_stage
@@ -315,6 +316,14 @@ DEFECT_ALERT_WINDOW_OUT_OF_RANGE = (
 )
 REFUSAL_STREAK_OUT_OF_RANGE = "Відмов поспіль для сигналу — від 2 до 10. Введіть ціле число."
 RETIRED_NO_STICKER = "Стіл вимкнено — наклейка не друкується."
+# «Я-19» D1/D9: what may change on a table, and when.
+CODE_FROZEN = (
+    "Стіл {code} уже працював — його код надруковано на наклейці й записано в скануваннях, "
+    "тож змінити його не можна."
+)
+CODE_TAKEN_BY = "Код «{code}» уже має стіл «{label}» — оберіть інший код."
+STAGE_UNDER_SOMEBODY = "За столом працює {name}. Звільніть стіл — тоді етап можна змінити."
+PRINTER_TAKEN_OFF = "Принтер «{label}» знято зі столу: друкує лише стіл збирання."
 NO_STAGES_HERE = "На цьому столі не сканують етапи — це стіл «{label}»."
 NO_CURRENT_BATTERY = (
     "Поточний виріб не вибрано. "
@@ -616,12 +625,30 @@ def workplace_dict(workplace: Workplace) -> dict[str, Any]:
         "station_kind": workplace.station_kind,
         "label_uk": workplace.label_uk,
         "is_active": workplace.is_active,
-        "display_order": workplace.display_order,
+        # «Я-19» D1/D8: when the table first worked; NULL is «never», and a
+        # table that never worked may change its code and be deleted outright.
+        "first_on_at": _iso(workplace.first_on_at),
+        "can_delete": workplace.first_on_at is None,
         # NULL is «anyone», which is what every table says until a foreman
         # narrows one; the panel draws the list, the station screen draws the
         # labels, and both read this one key.
         "allowed_posts": workplace.allowed_posts,
     }
+
+
+def switch_on(workplace: Workplace) -> bool:
+    """Switch a table on and remember the first time («Я-19» D1); True when it was off.
+
+    Every door that turns a table on comes through here -- the panel's switch,
+    a device put on it (D2), a sticker printed for it -- so `first_on_at` is
+    stamped once, by whichever came first, and the schema's
+    `ck_workplaces_first_on` never meets an undated table that is on.
+    """
+    was_off = not workplace.is_active
+    workplace.is_active = True
+    if workplace.first_on_at is None:
+        workplace.first_on_at = now_kyiv()
+    return was_off
 
 
 def _workplace_ref(workplace: Workplace) -> dict[str, str]:
@@ -1302,6 +1329,15 @@ async def _notify(topics: Iterable[str], reason: str) -> None:
 
 def _station_topic(code: str) -> str:
     return f"station:{code}"
+
+
+async def table_switched(code: str) -> None:
+    """Tell the table's screen and the panels that a table changed; after a commit.
+
+    For a door outside this module that switches a table on («Я-19» D2: a
+    device put on an off table).
+    """
+    await _notify([_station_topic(code), "production"], "workplaces")
 
 
 # =============================================================================
@@ -4717,9 +4753,14 @@ async def idle_seats(db: AsyncSession, now: datetime | None = None) -> tuple[int
                 Workplace.is_active.is_(True),
                 *on_the_floor_today(),
             )
-            .order_by(Workplace.display_order, Workplace.code)
         )
     ).all()
+    rows = table_order.order(
+        rows,
+        await table_order.hall_items(db),
+        id_of=lambda row: row[4].id,
+        code_of=lambda row: row[4].code,
+    )
 
     seats: list[IdleSeat] = []
     for binding_id, bound_at, last_scan, worker, workplace in rows:
@@ -5312,10 +5353,8 @@ async def tables_for(
     `on_plan` says which tables it places, so the phone can put the rest under
     «Поза схемою».
     """
-    workplaces = (
-        (await db.execute(select(Workplace).order_by(Workplace.display_order, Workplace.id)))
-        .scalars()
-        .all()
+    workplaces = await table_order.ordered(
+        db, (await db.execute(select(Workplace))).scalars().all()
     )
     rows = (
         await db.execute(
@@ -5491,11 +5530,9 @@ def clean_workplace(code: str, station_kind: str | None, label_uk: str) -> dict[
 
 
 async def list_workplaces(db: AsyncSession) -> list[dict[str, Any]]:
-    """Every table in sheet order, with whoever holds it and what it prints on."""
-    workplaces = (
-        (await db.execute(select(Workplace).order_by(Workplace.display_order, Workplace.id)))
-        .scalars()
-        .all()
+    """Every table in the scheme's order (`core.table_order`), with its holder and its printer."""
+    workplaces = await table_order.ordered(
+        db, (await db.execute(select(Workplace))).scalars().all()
     )
     rows = (
         await db.execute(
@@ -5633,34 +5670,6 @@ async def list_table_printers(db: AsyncSession) -> dict[str, Any]:
     }
 
 
-async def create_workplace(
-    db: AsyncSession,
-    actor: Worker,
-    code: str,
-    station_kind: str | None,
-    label_uk: str,
-    display_order: int | None = None,
-    allowed_posts: list[str] | None = None,
-) -> dict[str, Any]:
-    """A new table, switched on. The fields obey `clean_workplace`."""
-    fields = clean_workplace(code, station_kind, label_uk)
-    clean_code = fields["code"]
-    workplace = Workplace(
-        **fields,
-        is_active=True,
-        display_order=display_order if display_order is not None else 9999,
-        allowed_posts=await _clean_posts(db, allowed_posts),
-    )
-    db.add(workplace)
-    await db.flush()
-    _journal(db, actor, f"Додано стіл «{workplace.label_uk}» ({workplace.code})")
-    view = workplace_dict(workplace)
-    await db.commit()
-
-    await _notify([_station_topic(clean_code), "production"], "workplaces")
-    return view
-
-
 async def _point_at_printer(db: AsyncSession, workplace: Workplace, printer_id: int | None) -> str:
     """Send this table's unit labels to a machine of its own, or back to the plant's.
 
@@ -5691,13 +5700,28 @@ async def update_workplace(
 ) -> dict[str, Any]:
     """Change only the keys given: an absent key is «не чіпати».
 
-    The code never changes — it is printed on a laminated sticker. A table is
-    switched off rather than deleted, because where a scan happened outlives
-    the furniture.
+    The code changes only until the table first works («Я-19» D1): after that
+    it is printed on a laminated sticker and written into every scan. A table
+    that has worked is switched off rather than deleted, because where a scan
+    happened outlives the furniture.
+
+    The stage does not change under somebody seated (D9): his scans would
+    change meaning mid-shift. Moving a table off assembly takes its printer
+    away, because only an assembly table prints, and the answer's `notice`
+    says so.
     """
     workplace = await db.get(Workplace, workplace_id)
     if workplace is None:
         raise NotFoundError(WORKPLACE_NOT_FOUND)
+
+    notice: str | None = None
+    if "station_kind" in changes and _clean_kind(changes["station_kind"]) != workplace.station_kind:
+        seated = await _open_binding_at(db, workplace.id)
+        if seated is not None:
+            person = await db.get(Worker, seated.worker_id) if seated.worker_id else None
+            raise ConflictError(
+                STAGE_UNDER_SOMEBODY.format(name=person.full_name if person else "людина")
+            )
 
     # A table switched off answers `INACTIVE_WORKPLACE` to every scan and every
     # bind, so its occupant would meet that sentence mid-shift with no way to
@@ -5720,18 +5744,36 @@ async def update_workplace(
             retired_seat = person.full_name if person is not None else None
 
     said: list[str] = []
+    if "code" in changes and changes["code"] is not None:
+        code = clean_workplace(changes["code"], workplace.station_kind, workplace.label_uk)["code"]
+        if code != workplace.code:
+            if workplace.first_on_at is not None:
+                raise ConflictError(CODE_FROZEN.format(code=workplace.code))
+            holder = (
+                await db.execute(select(Workplace.label_uk).where(Workplace.code == code))
+            ).scalar_one_or_none()
+            if holder is not None:
+                raise ConflictError(CODE_TAKEN_BY.format(code=code, label=holder))
+            said.append(f"код {workplace.code} → {code}")
+            workplace.code = code
     if "station_kind" in changes:
         workplace.station_kind = kind = _clean_kind(changes["station_kind"])
         said.append(f"тип «{_KIND_LABELS[kind]}»" if kind else "без типу")
+        if kind != "assembly" and workplace.printer_id is not None:
+            printer = await db.get(Printer, workplace.printer_id)
+            workplace.printer_id = None
+            label = printer.label_uk if printer is not None else str(workplace.printer_id)
+            notice = PRINTER_TAKEN_OFF.format(label=label)
+            said.append(f"знято принтер «{label}»")
     if "label_uk" in changes:
         workplace.label_uk = _clean_label(changes["label_uk"])
         said.append(f"назва «{workplace.label_uk}»")
     if "is_active" in changes and changes["is_active"] is not None:
-        workplace.is_active = bool(changes["is_active"])
+        if changes["is_active"]:
+            switch_on(workplace)
+        else:
+            workplace.is_active = False
         said.append("увімкнено" if workplace.is_active else "вимкнено")
-    if "display_order" in changes and changes["display_order"] is not None:
-        workplace.display_order = int(changes["display_order"])
-        said.append(f"порядок {workplace.display_order}")
     if "printer_id" in changes:
         said.append(await _point_at_printer(db, workplace, changes["printer_id"]))
     if "allowed_posts" in changes:
@@ -5745,6 +5787,7 @@ async def update_workplace(
         **workplace_dict(workplace),
         "printer_id": workplace.printer_id,
         "printer_label": None,
+        "notice": notice,
     }
     if workplace.printer_id is not None:
         printer = await db.get(Printer, workplace.printer_id)
@@ -5772,6 +5815,35 @@ def qr_base_url() -> str:
     return os.getenv("PUBLIC_BASE_URL", "").strip() or DEFAULT_PUBLIC_BASE_URL
 
 
+async def switch_on_for_sticker(
+    db: AsyncSession, actor: Worker, workplace_id: int
+) -> dict[str, Any]:
+    """A sticker asked for a table that is off switches it on first («Я-19» D2).
+
+    A write of its own (POST), never a side effect of the card's GET: a GET
+    passes the foreign-Origin check that guards writes, so a link opened in a
+    logged-in manager's browser must not be able to switch a table on. The
+    page calls this, then fetches the card. A table already on is left alone
+    and nothing is journaled.
+    """
+    workplace = await db.get(Workplace, workplace_id)
+    if workplace is None:
+        raise NotFoundError(WORKPLACE_NOT_FOUND)
+    turned_on = switch_on(workplace)
+    if turned_on:
+        _journal(
+            db,
+            actor,
+            f"Увімкнено стіл «{workplace.label_uk}» ({workplace.code}) для друку його наклейки",
+        )
+    await db.flush()
+    view = workplace_dict(workplace)
+    await db.commit()
+    if turned_on:
+        await _notify([_station_topic(workplace.code), "production"], "workplaces")
+    return view
+
+
 async def qr_card_png(db: AsyncSession, workplace_id: int, actor: Worker) -> bytes:
     """One table's own card, for a sticker that has worn out («М-4», 17.09.2026).
 
@@ -5780,6 +5852,10 @@ async def qr_card_png(db: AsyncSession, workplace_id: int, actor: Worker) -> byt
     claim: whether the office printer put ink on paper is a fact nobody here is
     told. `printer_code` names the browser for the same reason — the machine
     that prints a sticker is not a machine this system has ever heard of.
+
+    No state changes here beyond the audit row: a table that is off is
+    refused, and the page switches it on first through
+    `switch_on_for_sticker` («Я-19» D2), a POST.
     """
     workplace = await db.get(Workplace, workplace_id)
     if workplace is None:
@@ -5813,21 +5889,15 @@ async def qr_sheet_png(db: AsyncSession, page: int = 1) -> tuple[bytes, int]:
     """One page of the active tables' QR codes, and how many pages there are.
 
     A shop past one sheet is printed on several («О-3», 19.09.2026): the
-    tables are paged in sheet order, `PAGE_SIZE` to a page, and the caller asks
+    tables are paged in the scheme's order (`core.table_order`), `PAGE_SIZE` to a page, and the caller asks
     for one page at a time. A page past the end refuses instead of handing back
     an empty sheet — an empty sheet reads as «this shop has no tables», and a
     refusal names how many there really are.
     """
-    pairs = [
-        (code, label)
-        for code, label in (
-            await db.execute(
-                select(Workplace.code, Workplace.label_uk)
-                .where(Workplace.is_active.is_(True))
-                .order_by(Workplace.display_order, Workplace.id)
-            )
-        ).all()
-    ]
+    active = (
+        (await db.execute(select(Workplace).where(Workplace.is_active.is_(True)))).scalars().all()
+    )
+    pairs = [(row.code, row.label_uk) for row in await table_order.ordered(db, active)]
     pages = page_count(len(pairs))
     if page < 1 or page > pages:
         raise NotFoundError(NO_SUCH_PAGE.format(page=page, pages=pages))

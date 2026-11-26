@@ -349,16 +349,29 @@ async def test_the_table_it_leaves_while_somebody_holds_it_is_refused(
     assert resp.json()["detail"] == tablets.MOVE_OCCUPIED.format(label="Зварювання 1")
 
 
-async def test_a_switched_off_table_is_refused(db, client, make_worker, auth_cookie):
+async def test_a_tablet_put_on_an_off_table_switches_it_on_in_one_journal_line(
+    db, client, make_worker, auth_cookie
+):
+    """«Я-19» D2: putting a device on a table is the decision that it works."""
     boss = await a_boss(make_worker, auth_cookie, "3810009")
     await a_table(db)
-    await a_table(db, "a1_0", "Збирання 1", is_active=False)
+    target = await a_table(db, "a1_0", "Збирання 1", is_active=False, first_on_at=None)
     await seated_beat(client, "w1_0", kiosk(table="w1_0"))
+    before = len(await journal(db))
 
     resp = await press(client, (await the_row(db)).id, "a1_0", boss)
 
-    assert resp.status_code == 422
-    assert resp.json()["detail"] == tablets.MOVE_TABLE_OFF.format(label="Збирання 1")
+    assert resp.status_code == 200, resp.text
+    on, first = (
+        await db.execute(
+            select(Workplace.is_active, Workplace.first_on_at).where(Workplace.id == target.id)
+        )
+    ).one()
+    assert on is True
+    assert first is not None
+    lines = (await journal(db))[before:]
+    assert len(lines) == 1
+    assert lines[0].endswith("на стіл «Збирання 1» і ввімкнув цей стіл")
 
 
 async def test_the_table_it_already_shows_and_a_table_nobody_has_are_refused(

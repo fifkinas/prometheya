@@ -16,7 +16,6 @@ import {
     restack,
     rotateItem,
     suggestCode,
-    TABLE_NEEDS_A_ZONE,
     tablesOffPlan,
     takenCodes,
     zoneAt,
@@ -41,7 +40,8 @@ const table = (id: number, code: string, active = true): WorkplaceWithBinding =>
     station_kind: 'soldering',
     label_uk: `Стіл ${code}`,
     is_active: active,
-    display_order: 9999,
+    first_on_at: null,
+    can_delete: false,
     allowed_posts: null,
     binding: null,
     printer_id: null,
@@ -75,42 +75,9 @@ describe('zoneAt and makeItem', () => {
         expect(zoneAt(overlap, 10, 10)?.id).toBe('top');
     });
 
-    it('codes a new table by the zone it lands in and names it by the letter', () => {
-        const made = makeItem('workplace', 30, 30, items, new Set(['s1_1', 's1_2']));
-
-        expect(typeof made).not.toBe('string');
-        const item = made as HallItem;
-        expect(item.payload).toEqual({
-            planned_code: 's1_3',
-            label_uk: 'Пайка 1_3',
-            station_kind: 'soldering',
-        });
-        // «Я-3»: a new table is two cells by one.
-        expect([item.x, item.y, item.w, item.h]).toEqual([40, 40, 80, 40]);
-    });
-
-    it('makes a table in zone «p» a packing table («ЗВ-3»)', () => {
-        const packing = [zone('p', 'p', 0, 0)];
-        const item = makeItem('workplace', 10, 10, packing, new Set()) as HallItem;
-        expect(item.payload.station_kind).toBe('packing');
-        expect(item.payload.label_uk).toBe('Упаковка 1_1');
-    });
-
-    it('gives a balancer table no stage: it scans nothing until somebody says so', () => {
-        const balancer = [zone('b', 'b', 0, 0)];
-        const item = makeItem('workplace', 10, 10, balancer, new Set()) as HallItem;
-        expect(item.payload.station_kind).toBeNull();
-        expect(item.payload.label_uk).toBe('Балансир 1_1');
-    });
-
-    it('refuses a table outside every zone, or in a zone with no letter, with the sentence', () => {
-        expect(makeItem('workplace', 600, 600, items, new Set())).toBe(TABLE_NEEDS_A_ZONE);
-        expect(makeItem('workplace', 810, 10, items, new Set())).toBe(TABLE_NEEDS_A_ZONE);
-    });
-
     it('puts a new zone under everything and anything else on top', () => {
-        const newZone = makeItem('zone', 0, 0, items, new Set()) as HallItem;
-        const rack = makeItem('rack', 0, 0, items, new Set()) as HallItem;
+        const newZone = makeItem('zone', 0, 0, items);
+        const rack = makeItem('rack', 0, 0, items);
         expect(newZone.z).toBe(0);
         expect(rack.z).toBe(1);
         expect(rack.id).toBe('rack-1');
@@ -278,32 +245,30 @@ describe('pinchView', () => {
 describe('the floor plan’s new things («Я-3»)', () => {
     const none: HallItem[] = [];
     const add = (...args: Parameters<typeof makeItem>) => {
-        const made = makeItem(...args);
-        if (typeof made === 'string') throw new Error(made);
-        return made;
+        return makeItem(...args);
     };
 
     it('adds a room, a window, a door, a zone and each piece of equipment at its own size', () => {
-        const room = add('room', 0, 0, none, new Set());
+        const room = add('room', 0, 0, none);
         expect([room.w, room.h, room.payload.material, room.payload.thickness]).toEqual([
             480,
             320,
             'concrete',
             'thick',
         ]);
-        const window = add('window', 0, 0, none, new Set());
+        const window = add('window', 0, 0, none);
         expect([window.w, window.h]).toEqual([80, 0]);
-        const tunnel = add('fixture', 0, 0, none, new Set(), 'tunnel');
+        const tunnel = add('fixture', 0, 0, none, 'tunnel');
         expect([tunnel.w, tunnel.h, tunnel.payload.kind, tunnel.payload.label]).toEqual([
             40,
             320,
             'tunnel',
             'Тунель',
         ]);
-        const column = add('fixture', 0, 0, none, new Set(), 'column');
+        const column = add('fixture', 0, 0, none, 'column');
         expect([column.w, column.h]).toEqual([40, 40]);
-        expect(add('door', 0, 0, none, new Set()).payload.swing).toBe('left');
-        expect(add('zone', 0, 0, none, new Set()).payload.color).toBe('graphite');
+        expect(add('door', 0, 0, none).payload.swing).toBe('left');
+        expect(add('zone', 0, 0, none).payload.color).toBe('graphite');
     });
 
     it('offers six equipment tools and draws a window as a line', () => {

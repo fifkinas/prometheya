@@ -552,12 +552,15 @@ async def send_move(
     source: Workplace | None,
     target: Workplace,
     actor: Worker,
+    *,
+    turned_on: bool = False,
 ) -> dict:
     """Queue the move the refusals have let through; the next beat takes it («СК-38»).
 
     The press is journaled under the person who pressed; the sentence that says
     the tablet moved is written when the page answers (`answer`), because until
-    then nothing has moved.
+    then nothing has moved. `turned_on` («Я-19» D2): the same press switched
+    the target table on, and the one line says both.
     """
     name = tablet_name(tablet)
     command = _Command(
@@ -577,7 +580,10 @@ async def send_move(
         AdminActionLog(
             admin_name=actor.full_name,
             action_type=JOURNAL,
-            description=f"Надіслав планшет «{name}»{_where(source)} на стіл «{target.label_uk}»",
+            description=(
+                f"Надіслав планшет «{name}»{_where(source)} на стіл «{target.label_uk}»"
+                + (" і ввімкнув цей стіл" if turned_on else "")
+            ),
         )
     )
     await db.commit()

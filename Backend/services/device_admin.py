@@ -53,6 +53,7 @@ from database.models import (
     WorkplaceBinding,
 )
 from services import (
+    production_service,
     station_commands,
     station_pages,
     station_tablets,
@@ -710,12 +711,18 @@ _TABLET_WORDS = _MoveWords(
 
 async def _refuse_move(
     db: AsyncSession, from_code: str | None, to_code: str, words: _MoveWords
-) -> tuple[Workplace | None, Workplace]:
+) -> tuple[Workplace | None, Workplace, bool]:
     """The table refusals of a move, one copy for a PC and a tablet; the two tables if none.
 
     Both tables are checked for a person, the bench's rule: the target, because
     the screen would arrive on somebody else's work, and the one it leaves,
     because a person working there would lose the screen their scans go to.
+
+    A target that is off is no longer a refusal («Я-19» D2): putting a device
+    on a table is the decision that it works, so the table is switched on in
+    the same press -- only once nothing else refuses -- and the third value
+    says so, for the one journal line that names both. `words.table_off`
+    stays for a page older than the server.
     """
     target = (
         await db.execute(select(Workplace).where(Workplace.code == to_code))
@@ -724,8 +731,6 @@ async def _refuse_move(
         raise NotFoundError(NO_SUCH_TABLE)
     if target.code == from_code:
         raise ValidationError(words.already_there.format(label=target.label_uk))
-    if not target.is_active:
-        raise ValidationError(words.table_off.format(label=target.label_uk))
     # A screen that knows no table yet («О-4c») leaves none, so only the target is asked.
     source = (
         (
@@ -737,7 +742,8 @@ async def _refuse_move(
     for table in (source, target):
         if table is not None and await _held(db, table.id):
             raise ConflictError(words.occupied.format(label=table.label_uk), code="table_occupied")
-    return source, target
+    turned_on = production_service.switch_on(target)
+    return source, target, turned_on
 
 
 async def _move(
@@ -754,15 +760,26 @@ async def _move(
     refused with `PAGE_CHANGED` when the admin saw another one.
     """
     _same_page(page, kiosk_id)
-    source, target = await _refuse_move(db, page.code, to_code, _PC_WORDS)
+    source, target, turned_on = await _refuse_move(db, page.code, to_code, _PC_WORDS)
 
     await station_pages.send_move(page.device_id, target.code, page.kiosk_id)
+    switched = " і ввімкнув цей стіл" if turned_on else ""
     if page.code is None:
-        _log(db, actor, f"Поставив ПК «{label}» за стіл «{target.label_uk}» (ПК ще не знав стола)")
+        _log(
+            db,
+            actor,
+            f"Поставив ПК «{label}» за стіл «{target.label_uk}»{switched} (ПК ще не знав стола)",
+        )
     else:
         was = source.label_uk if source is not None else page.code
-        _log(db, actor, f"Переніс ПК «{label}» зі столу «{was}» на стіл «{target.label_uk}»")
+        _log(
+            db,
+            actor,
+            f"Переніс ПК «{label}» зі столу «{was}» на стіл «{target.label_uk}»{switched}",
+        )
     await db.commit()
+    if turned_on:
+        await production_service.table_switched(target.code)
     await _repaint()
     logger.info(f"[ПРИСТРОЇ] {actor.full_name} moves PC {label}: {page.code} -> {target.code}")
     return {"device_id": page.device_id, "move_to": target.code}
@@ -789,10 +806,13 @@ async def move_tablet(
     if kiosk_id != kid:
         raise ValidationError(TABLET_CHANGED)
     shown = await db.get(Workplace, tablet.workplace_id) if tablet.workplace_id else None
-    source, target = await _refuse_move(
+    source, target, turned_on = await _refuse_move(
         db, shown.code if shown is not None else None, to_code, _TABLET_WORDS
     )
-    return await station_tablets.send_move(db, tablet, source, target, actor)
+    sent = await station_tablets.send_move(db, tablet, source, target, actor, turned_on=turned_on)
+    if turned_on:
+        await production_service.table_switched(target.code)
+    return sent
 
 
 async def shell_act(

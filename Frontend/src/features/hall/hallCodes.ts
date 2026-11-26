@@ -403,45 +403,28 @@ export const TABLE_H = GRID;
 export const TABLE_NEEDS_A_ZONE =
     'Клацніть на схемі всередині зони, куди ставите стіл: код стола підказує літера зони.';
 
+/** «Я-19»: the server places a new table in a zone of the SAVED scheme. */
+export const ZONE_NOT_SAVED = 'Спершу збережіть схему з цією зоною — тоді додайте в неї стіл.';
+
 /**
- * A new item where the person last clicked. A table is a table on paper: its
- * code is the next free one in the zone under the point, its name and stage
- * follow the zone's letter, and it gets a row only when somebody presses
- * «Створити стіл». A table outside every zone is refused with the sentence
- * above rather than given a code nobody chose.
+ * A new item where the person last clicked. Never a table since «Я-19»: a
+ * table is a row from the first press, so the server makes it and its box
+ * (`POST /workplaces`, `core/hall_codes.py` owns its code, name and stage) and
+ * there is no table on paper to draw here.
  */
 export function makeItem(
-    kind: HallItemKind,
+    kind: Exclude<HallItemKind, 'workplace'>,
     x: number,
     y: number,
     items: readonly HallItem[],
-    taken: ReadonlySet<string>,
     fixture: FixtureKind = 'other',
-): HallItem | string {
+): HallItem {
     const z =
         kind === 'zone' || kind === 'room'
             ? Math.min(0, ...items.map((item) => item.z))
             : Math.max(0, ...items.map((item) => item.z)) + 1;
     const base = { id: newItemId(kind, items), kind, x: snap(x), y: snap(y), z };
     switch (kind) {
-        case 'workplace': {
-            const zone = zoneAt(items, x, y);
-            const letter = zone?.payload.letter;
-            if (!letter) return TABLE_NEEDS_A_ZONE;
-            const code = suggestCode(letter, taken);
-            const place = code.slice(letter.length);
-            const words = LETTER_WORDS[letter];
-            return {
-                ...base,
-                w: TABLE_W,
-                h: TABLE_H,
-                payload: {
-                    planned_code: code,
-                    label_uk: words ? `${words} ${place}` : code,
-                    station_kind: LETTER_KINDS[letter] ?? null,
-                },
-            };
-        }
         case 'zone':
             return {
                 ...base,

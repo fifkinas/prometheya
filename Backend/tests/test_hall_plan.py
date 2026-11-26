@@ -4,7 +4,7 @@ The hall plan («О-5», 26.09.2026): one drawing of the shop floor, saved whole
 What is pinned here: who may read and who may save; that a save names the
 version it was drawn over and a stale one is refused with who saved last;
 every rule an item keeps, each with the sentence the constructor shows; that a
-table on the plan is a `workplaces` row or a code still on paper, never both;
+table on the plan is a `workplaces` row and never a code on paper («Я-19»);
 and the workbook seed -- the committed layout file and what pressing
 «Заповнити з книги залу» does to `workplaces`.
 """
@@ -13,7 +13,8 @@ import copy
 import re
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 
 from database.models import AdminActionLog, CanvasDocument, Workplace
 from services import canvas_service
@@ -240,7 +241,7 @@ async def test_a_save_replaces_the_drawing_bumps_the_version_and_is_journaled(
     lead = await make_worker("shift_lead")
     table = await make_table(db, "s9_1")
     version = await hall_version(db)
-    items = [ZONE, table_item(table), PLANNED, WALL, NOTE]
+    items = [ZONE, table_item(table), WALL, NOTE]
 
     resp = await client.put(
         API, json={"version": version, "items": items}, headers=auth_cookie(lead)
@@ -253,7 +254,6 @@ async def test_a_save_replaces_the_drawing_bumps_the_version_and_is_journaled(
     assert [item["id"] for item in data["items"]] == [
         "zone-s",
         "wp-1",
-        "wp-p1_1",
         "wall-1",
         "note-1",
     ]
@@ -263,9 +263,7 @@ async def test_a_save_replaces_the_drawing_bumps_the_version_and_is_journaled(
             select(AdminActionLog.description).where(AdminActionLog.admin_name == lead.full_name)
         )
     ).scalar_one()
-    assert journal == (
-        f"Зберіг схему залу: версія {version + 1}, елементів 5, столів 1, заготовок 1"
-    )
+    assert journal == (f"Зберіг схему залу: версія {version + 1}, елементів 4, столів 1")
     assert signals == ["production/hall"]
 
 
@@ -374,19 +372,7 @@ def bad(field: str, value, item: dict | None = None) -> dict:
         (bad("payload.label", ""), "немає «label»"),
         (bad("payload.label", "Д" * 61), "«label» довший за 60 символів"),
         (bad("payload.letter", "S"), "літера ділянки — від однієї до трьох малих латинських літер"),
-        (
-            bad("payload.workplace_id", 7, PLANNED),
-            "стіл має або посилатися на стіл із бази, або мати код заготовки",
-        ),
-        (
-            bad("payload.planned_code", None, PLANNED),
-            "стіл має або посилатися на стіл із бази, або мати код заготовки",
-        ),
-        (
-            bad("payload.planned_code", "P1-1", PLANNED),
-            "код заготовки — латиниця, цифри й підкреслення, до 16 символів",
-        ),
-        (bad("payload.station_kind", "sewing", PLANNED), "невідомий тип робочого місця"),
+        ({**PLANNED, "payload": {}}, "стіл має посилатися на стіл із бази"),
         (bad("payload.text", "т" * 301, NOTE), "«text» довший за 300 символів"),
         (bad("payload.color", "red"), "невідомий колір зони «red»"),
         (bad("payload.material", "wood", WALL), "невідомий матеріал стіни «wood»"),
@@ -478,51 +464,35 @@ async def test_a_table_placed_twice_is_refused(client, db, make_worker, auth_coo
     assert resp.json()["detail"] == "Стіл «Стіл s9_3» стоїть на схемі двічі — залиште одне місце."
 
 
-async def test_one_planned_code_twice_is_refused(client, db, make_worker, auth_cookie):
+async def test_a_hall_save_with_a_table_on_paper_is_refused(client, db, make_worker, auth_cookie):
+    """«Я-19»: a page older than the server still draws a stub; the save names the repair."""
     lead = await make_worker("shift_lead")
-    twin = {**PLANNED, "id": "wp-other"}
+    version = await hall_version(db)
+    before = (await db.execute(select(Workplace.id))).scalars().all()
 
     resp = await client.put(
-        API,
-        json={"version": await hall_version(db), "items": [PLANNED, twin]},
-        headers=auth_cookie(lead),
-    )
-
-    assert resp.status_code == 422
-    assert resp.json()["detail"] == "Код «p1_1» на схемі двічі — у кожного стола свій код."
-
-
-async def test_a_planned_code_that_has_since_got_a_row_is_linked_to_it(
-    client, db, make_worker, auth_cookie
-):
-    lead = await make_worker("shift_lead")
-    row = await make_table(db, "p1_1")
-
-    resp = await client.put(
-        API, json={"version": await hall_version(db), "items": [PLANNED]}, headers=auth_cookie(lead)
-    )
-
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["data"]["items"][0]["payload"] == {"workplace_id": row.id}
-
-
-async def test_a_planned_code_whose_row_already_stands_on_the_plan_is_refused(
-    client, db, make_worker, auth_cookie
-):
-    lead = await make_worker("shift_lead")
-    row = await make_table(db, "p1_1")
-
-    resp = await client.put(
-        API,
-        json={"version": await hall_version(db), "items": [table_item(row), PLANNED]},
-        headers=auth_cookie(lead),
+        API, json={"version": version, "items": [NOTE, PLANNED]}, headers=auth_cookie(lead)
     )
 
     assert resp.status_code == 422
     assert resp.json()["detail"] == (
-        "Код «p1_1» уже має стіл «Стіл p1_1», і він стоїть на схемі — "
-        "у заготовки має бути інший код."
+        "Елемент №2 схеми має неправильну будову: заготовок більше немає — кожен стіл на "
+        "схемі справжній; оновіть сторінку й додайте стіл кнопкою «Стіл»."
     )
+    assert await hall_version(db) == version
+    assert (await db.execute(select(Workplace.id))).scalars().all() == before
+
+
+async def test_the_schema_keeps_paper_off_the_hall(db):
+    """The rule lives in the schema too (invariant 9): a write past the service fails."""
+    with pytest.raises(IntegrityError, match="ck_canvas_documents_hall_no_paper"):
+        await db.execute(
+            text(
+                "UPDATE canvas_documents SET items = CAST(:items AS jsonb) WHERE doc_key = 'hall'"
+            ),
+            {"items": '[{"id": "wp-x", "kind": "workplace", "payload": {"planned_code": "x1"}}]'},
+        )
+    await db.rollback()
 
 
 # --------------------------------------------------------------------------
@@ -661,12 +631,16 @@ def test_the_layout_tables_never_overlap():
 
 
 def test_every_layout_item_keeps_the_item_rules():
+    """The file spells a table by its code; the seed mints it a row (`workplace_id`)."""
     for n, item in enumerate(canvas_service.load_hall_layout(), start=1):
+        if item["kind"] == "workplace":
+            assert item["payload"]["planned_code"]
+            item = {**item, "payload": {"workplace_id": n}}
         clean = canvas_service._item(n, item)
         assert clean["id"] == item["id"]
 
 
-async def test_the_seed_fills_an_empty_hall_and_mints_the_benches_switched_off(
+async def test_the_seed_fills_an_empty_hall_and_mints_every_table_switched_off(
     client, db, make_worker, auth_cookie, signals
 ):
     lead = await make_worker("shift_lead")
@@ -680,9 +654,10 @@ async def test_the_seed_fills_an_empty_hall_and_mints_the_benches_switched_off(
     assert data["version"] == version + 1
     assert len(data["items"]) == 140
     seeded = data["seeded"]
-    assert seeded["created"] + seeded["linked"] == 56
-    assert seeded["tables"] == 56
-    assert seeded["planned"] == 44
+    # «Я-19»: no table on paper -- the benches and the stubs alike are rows.
+    assert seeded["created"] + seeded["linked"] == 100
+    assert seeded["tables"] == 100
+    assert seeded["planned"] == 0
     rows = {
         row.code: row
         for row in (
@@ -691,10 +666,11 @@ async def test_the_seed_fills_an_empty_hall_and_mints_the_benches_switched_off(
     }
     assert len(rows) == seeded["created"]
     assert all(not row.is_active for row in rows.values())
-    assert {row.station_kind for row in rows.values()} <= {"soldering", "welding"}
+    assert all(row.first_on_at is None for row in rows.values())
     if "w1_4" in rows:
         assert rows["w1_4"].label_uk == "Зварка 1_4"
     assert not any("mint" in item["payload"] for item in data["items"])
+    assert not any("planned_code" in item["payload"] for item in data["items"])
     assert signals == ["production/workplaces"]
 
 
@@ -804,9 +780,7 @@ async def test_a_refill_over_a_seeded_scheme_links_every_row_and_duplicates_none
     lead = await make_worker("shift_lead")
     first = await client.post(f"{API}/seed", headers=auth_cookie(lead))
     assert first.status_code == 200, first.text
-    # A stub made real between the two seeds: the refill links it by its code.
-    made = await make_table(db, "p1_1")
-    await db.commit()
+    made = (await db.execute(select(Workplace).where(Workplace.code == "p1_1"))).scalar_one()
     rows_before = (await db.execute(select(Workplace.code))).scalars().all()
 
     again = await client.post(
@@ -818,14 +792,14 @@ async def test_a_refill_over_a_seeded_scheme_links_every_row_and_duplicates_none
     assert again.status_code == 200, again.text
     data = again.json()["data"]
     assert data["seeded"]["created"] == 0
-    assert data["seeded"]["linked"] == 56
+    assert data["seeded"]["linked"] == 100
     rows_after = (await db.execute(select(Workplace.code))).scalars().all()
     assert sorted(rows_after) == sorted(rows_before)
     assert len(set(rows_after)) == len(rows_after)
     items = {item["id"]: item for item in data["items"]}
     assert items["wp-p1_1"]["payload"] == {"workplace_id": made.id}
     linked = [i["payload"]["workplace_id"] for i in data["items"] if "workplace_id" in i["payload"]]
-    assert len(linked) == len(set(linked)) == 57
+    assert len(linked) == len(set(linked)) == 100
 
 
 async def test_a_zone_takes_exactly_twenty_posts(client, db, make_worker, auth_cookie):
@@ -849,28 +823,37 @@ async def test_a_zone_takes_exactly_twenty_posts(client, db, make_worker, auth_c
 
 
 # --------------------------------------------------------------------------
-# «Створити всі заготовки» («Я-7», 24.10.2026)
+# «Створити всі заготовки» («Я-7») after «Я-19»: one release doing nothing
 # --------------------------------------------------------------------------
 
 
-def paper(code: str, label: str | None, kind: str | None, x: int = 40) -> dict:
-    return {
-        "id": f"wp-{code}",
-        "kind": "workplace",
-        "x": x,
-        "y": 40,
-        "w": 80,
-        "h": 40,
-        "z": 2,
-        "payload": {"planned_code": code, "label_uk": label, "station_kind": kind},
-    }
+async def test_mint_paper_answers_the_document_unchanged(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    version = await hall_version(db)
+    rows = (await db.execute(select(Workplace.id))).scalars().all()
+
+    resp = await client.post(
+        f"{API}/mint-paper", json={"version": version}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["minted"] == {"created": 0, "linked": 0, "skipped": []}
+    assert data["version"] == version
+    assert await hall_version(db) == version
+    assert (await db.execute(select(Workplace.id))).scalars().all() == rows
+
+    stale = await client.post(
+        f"{API}/mint-paper", json={"version": version - 1}, headers=auth_cookie(lead)
+    )
+    assert stale.status_code == 409
 
 
-PAPER = [
-    paper("ya7_a1", "Збирання 1", "assembly", 40),
-    paper("ya7_p1", "Пакування 1", None, 200),
-    paper("ya7_r1", None, None, 360),
-]
+# --------------------------------------------------------------------------
+# «Я-19» D7: the server creates a table where it stands
+# --------------------------------------------------------------------------
+
+WORKPLACES = "/api/v1/production/workplaces"
 
 
 async def drawn(client, db, lead, auth_cookie, items: list[dict]) -> int:
@@ -881,162 +864,258 @@ async def drawn(client, db, lead, auth_cookie, items: list[dict]) -> int:
     return int(resp.json()["data"]["version"])
 
 
-async def test_mint_turns_every_paper_table_into_a_row_switched_off(
+def _overlap(a: dict, b: dict) -> bool:
+    return (
+        a["x"] < b["x"] + b["w"]
+        and b["x"] < a["x"] + a["w"]
+        and a["y"] < b["y"] + b["h"]
+        and b["y"] < a["y"] + a["h"]
+    )
+
+
+def _inside(zone: dict, box: dict) -> bool:
+    return (
+        zone["x"] <= box["x"]
+        and box["x"] + box["w"] <= zone["x"] + zone["w"]
+        and zone["y"] <= box["y"]
+        and box["y"] + box["h"] <= zone["y"] + zone["h"]
+    )
+
+
+async def test_a_table_made_without_a_place_stands_inside_its_zone_and_overlaps_nothing(
     client, db, make_worker, auth_cookie, signals
 ):
     lead = await make_worker("shift_lead")
-    version = await drawn(client, db, lead, auth_cookie, [ZONE, *PAPER])
+    neighbour = await make_table(db, "s9_40")
+    first = {**table_item(neighbour, "wp-n"), "x": 0, "y": 0, "w": 80, "h": 40}
+    version = await drawn(client, db, lead, auth_cookie, [ZONE, first])
 
     resp = await client.post(
-        f"{API}/mint-paper", json={"version": version}, headers=auth_cookie(lead)
+        WORKPLACES,
+        json={"zone_item_id": "zone-s", "version": version},
+        headers=auth_cookie(lead),
     )
 
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
-    assert data["version"] == version + 1
-    assert data["minted"] == {"created": 3, "linked": 0, "skipped": []}
-    rows = {
-        row.code: row
-        for row in (
-            await db.execute(select(Workplace).where(Workplace.code.like("ya7_%")))
-        ).scalars()
-    }
-    assert set(rows) == {"ya7_a1", "ya7_p1", "ya7_r1"}
-    assert not any(row.is_active for row in rows.values())
-    assert rows["ya7_a1"].station_kind == "assembly"
-    assert rows["ya7_p1"].station_kind is None
-    assert rows["ya7_p1"].label_uk == "Пакування 1"
-    # A paper table without a name takes its code, as «Створити стіл» does.
-    assert rows["ya7_r1"].label_uk == "ya7_r1"
-    items = {item["id"]: item for item in data["items"]}
-    for code, row in rows.items():
-        assert items[f"wp-{code}"]["payload"] == {"workplace_id": row.id}
-    assert items["zone-s"] == ZONE
-    journal = (
-        (
-            await db.execute(
-                select(AdminActionLog.description).where(
-                    AdminActionLog.admin_name == lead.full_name,
-                    AdminActionLog.description.like("Створив столи із заготовок%"),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    assert journal == [
-        "Створив столи із заготовок схеми залу: "
-        "створено вимкнених столів 3, прив'язано наявних 0, пропущено 0"
-    ]
+    assert re.fullmatch(r"s\d+_\d+", data["code"])
+    assert data["station_kind"] == "soldering"
+    assert data["label_uk"].startswith("Пайка ")
+    assert data["is_active"] is False
+    assert data["first_on_at"] is None
+    assert data["notice"] is None
+    item = data["item"]
+    assert item["payload"] == {"workplace_id": data["id"]}
+    assert _inside(ZONE, item)
+    assert not _overlap(item, first)
+    assert data["hall"]["version"] == version + 1
+    assert await hall_version(db) == version + 1
+    saved = (
+        await db.execute(select(CanvasDocument.items).where(CanvasDocument.doc_key == "hall"))
+    ).scalar_one()
+    assert item in saved
     assert "production/workplaces" in signals
 
 
-async def test_mint_links_a_code_that_already_has_a_row_and_leaves_it_alone(
-    client, db, make_worker, auth_cookie
-):
+async def test_a_full_zone_gives_its_corner_and_the_sentence(client, db, make_worker, auth_cookie):
     lead = await make_worker("shift_lead")
-    version = await drawn(client, db, lead, auth_cookie, PAPER)
-    # Created on «Столи» while the scheme stood open: on, with its own name and stage.
-    existing = await make_table(db, "ya7_p1", active=True)
+    small = {**ZONE, "w": 80, "h": 40}
+    taker = await make_table(db, "s9_41")
+    seat = {**table_item(taker, "wp-t"), "x": 0, "y": 0, "w": 80, "h": 40}
+    version = await drawn(client, db, lead, auth_cookie, [small, seat])
 
     resp = await client.post(
-        f"{API}/mint-paper", json={"version": version}, headers=auth_cookie(lead)
+        WORKPLACES,
+        json={"zone_item_id": "zone-s", "code": "s9_42", "version": version},
+        headers=auth_cookie(lead),
     )
 
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
-    assert data["minted"] == {"created": 2, "linked": 1, "skipped": []}
-    items = {item["id"]: item for item in data["items"]}
-    assert items["wp-ya7_p1"]["payload"] == {"workplace_id": existing.id}
-    await db.refresh(existing)
-    assert (existing.is_active, existing.label_uk, existing.station_kind) == (
-        True,
-        "Стіл ya7_p1",
-        "soldering",
-    )
-    codes = (
-        (await db.execute(select(Workplace.code).where(Workplace.code == "ya7_p1"))).scalars().all()
-    )
-    assert codes == ["ya7_p1"]
+    assert (data["item"]["x"], data["item"]["y"]) == (0, 0)
+    assert data["notice"] == "Стіл поставлено в кут зони — переставте його на схемі."
 
 
-async def test_mint_over_an_older_version_is_refused_and_creates_nothing(
+async def test_a_table_at_a_given_place_lands_on_the_grid(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    version = await drawn(client, db, lead, auth_cookie, [ZONE])
+
+    resp = await client.post(
+        WORKPLACES,
+        json={"zone_item_id": "zone-s", "x": 131, "y": 49, "version": version},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["data"]["item"]["x"], resp.json()["data"]["item"]["y"]) == (140, 40)
+
+
+async def test_a_create_over_an_older_scheme_or_a_gone_zone_is_refused(
     client, db, make_worker, auth_cookie
 ):
     lead = await make_worker("shift_lead")
-    version = await drawn(client, db, lead, auth_cookie, PAPER)
+    version = await drawn(client, db, lead, auth_cookie, [ZONE])
+    rows = (await db.execute(select(Workplace.id))).scalars().all()
+
+    stale = await client.post(
+        WORKPLACES,
+        json={"zone_item_id": "zone-s", "version": version - 1},
+        headers=auth_cookie(lead),
+    )
+    gone = await client.post(
+        WORKPLACES,
+        json={"zone_item_id": "zone-x", "version": version},
+        headers=auth_cookie(lead),
+    )
+
+    assert stale.status_code == 409
+    assert gone.status_code == 422
+    assert gone.json()["detail"] == canvas_service.NO_SUCH_ZONE
+    assert (await db.execute(select(Workplace.id))).scalars().all() == rows
+
+
+async def test_a_code_whose_letter_no_zone_carries_makes_the_table_off_the_scheme(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    version = await drawn(client, db, lead, auth_cookie, [ZONE])
 
     resp = await client.post(
-        f"{API}/mint-paper", json={"version": version - 1}, headers=auth_cookie(lead)
+        WORKPLACES, json={"code": "k9_1", "label_uk": "Стіл k"}, headers=auth_cookie(lead)
     )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["item"] is None
+    assert data["notice"] == canvas_service.OFF_SCHEME
+    assert await hall_version(db) == version
+
+
+# --------------------------------------------------------------------------
+# «Я-19» D8: «Видалити стіл» and «Прибрати зі схеми»
+# --------------------------------------------------------------------------
+
+
+async def never_on(db, code: str) -> Workplace:
+    row = await make_table(db, code, active=False)
+    row.first_on_at = None
+    await db.flush()
+    return row
+
+
+async def test_a_table_that_never_worked_is_deleted_row_and_item(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    row = await never_on(db, "s9_50")
+    row_id = row.id
+    await drawn(client, db, lead, auth_cookie, [ZONE, table_item(row)])
+
+    resp = await client.delete(f"{WORKPLACES}/{row_id}", headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["deleted"] is True
+    assert [item["id"] for item in data["hall"]["items"]] == ["zone-s"]
+    assert (
+        await db.execute(select(Workplace.id).where(Workplace.id == row_id))
+    ).scalar_one_or_none() is None
+
+
+async def test_a_table_that_worked_only_leaves_the_scheme_and_is_switched_off(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    row = await make_table(db, "s9_51")
+    await drawn(client, db, lead, auth_cookie, [ZONE, table_item(row)])
+
+    resp = await client.delete(f"{WORKPLACES}/{row.id}", headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["deleted"] is False
+    assert [item["id"] for item in data["hall"]["items"]] == ["zone-s"]
+    on, first = (
+        await db.execute(
+            select(Workplace.is_active, Workplace.first_on_at).where(Workplace.id == row.id)
+        )
+    ).one()
+    assert on is False
+    assert first is not None
+
+
+async def test_removal_is_refused_while_a_tablet_stands_on_the_table(
+    client, db, make_worker, auth_cookie
+):
+    from core.timeutils import now_kyiv
+    from database.models import StationTablet
+
+    lead = await make_worker("shift_lead")
+    row = await never_on(db, "s9_52")
+    db.add(
+        StationTablet(
+            device_id="ya19-tablet-01",
+            workplace_id=row.id,
+            model="SM-X230",
+            label_uk="Планшет пайки",
+            last_seen_at=now_kyiv(),
+        )
+    )
+    await db.flush()
+
+    resp = await client.delete(f"{WORKPLACES}/{row.id}", headers=auth_cookie(lead))
 
     assert resp.status_code == 409
-    assert resp.json()["code"] == "stale_version"
-    assert resp.json()["detail"].startswith("Схему вже зберіг")
-    assert await hall_version(db) == version
-    left = (await db.execute(select(Workplace.code).where(Workplace.code.like("ya7_%")))).all()
-    assert left == []
-
-
-async def test_mint_with_nothing_on_paper_writes_nothing(client, db, make_worker, auth_cookie):
-    lead = await make_worker("shift_lead")
-    version = await drawn(client, db, lead, auth_cookie, [ZONE, NOTE])
-
-    resp = await client.post(
-        f"{API}/mint-paper", json={"version": version}, headers=auth_cookie(lead)
+    assert resp.json()["detail"] == (
+        "На столі стоїть планшет «Планшет пайки» — спершу зніміть його."
     )
-
-    assert resp.status_code == 200, resp.text
-    data = resp.json()["data"]
-    assert data["version"] == version
-    assert data["minted"] == {"created": 0, "linked": 0, "skipped": []}
-    assert await hall_version(db) == version
+    assert (await db.execute(select(Workplace.id).where(Workplace.id == row.id))).scalar_one()
 
 
-async def test_mint_re_keys_a_plan_card_standing_on_a_paper_table(
+async def test_removal_is_refused_while_a_day_plan_seats_somebody_there(
     client, db, make_worker, auth_cookie
 ):
-    """Review D3, the third path: a typical-plan card on a stub follows it to its new row."""
     lead = await make_worker("shift_lead")
-    version = await drawn(client, db, lead, auth_cookie, PAPER)
-    card = {
-        "id": "wp-1",
-        "kind": "workplace",
-        "x": 1000,
-        "y": 1000,
-        "w": 200,
-        "h": 200,
-        "z": 0,
-        "payload": {"planned_code": "ya7_a1", "people": [], "posts": [], "note": None},
-    }
-    plan = (
-        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "personnel"))
-    ).scalar_one_or_none()
-    if plan is None:
-        plan = CanvasDocument(
-            doc_key="personnel", items=[card], version=1, updated_at=canvas_service.now_kyiv()
+    row = await never_on(db, "s9_53")
+    person = await make_worker("worker")
+    db.add(
+        CanvasDocument(
+            doc_key="personnel_2031_03_14",
+            items=[
+                {
+                    "id": "card-1",
+                    "kind": "workplace",
+                    "x": 0,
+                    "y": 0,
+                    "w": 80,
+                    "h": 40,
+                    "z": 1,
+                    "payload": {
+                        "workplace_id": row.id,
+                        "people": [person.id],
+                        "posts": [],
+                        "note": None,
+                    },
+                }
+            ],
+            version=1,
         )
-        db.add(plan)
-    else:
-        plan.items = [card]
-        plan.version += 1
+    )
     await db.flush()
-    plan_version = plan.version
 
-    resp = await client.post(
-        f"{API}/mint-paper", json={"version": version}, headers=auth_cookie(lead)
+    resp = await client.delete(f"{WORKPLACES}/{row.id}", headers=auth_cookie(lead))
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == (
+        "За цим столом заплановано людей на 14.03.2031 — спершу пересадіть їх."
     )
 
-    assert resp.status_code == 200, resp.text
-    row = (await db.execute(select(Workplace).where(Workplace.code == "ya7_a1"))).scalar_one()
-    plan = (
-        await db.execute(
-            select(CanvasDocument)
-            .where(CanvasDocument.doc_key == "personnel")
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one()
-    (moved,) = plan.items
-    assert moved["payload"]["workplace_id"] == row.id
-    assert "planned_code" not in moved["payload"]
-    assert plan.version == plan_version + 1
+
+async def test_the_board_tables_say_which_may_be_deleted(db):
+    fresh = await never_on(db, "s9_54")
+    worked = await make_table(db, "s9_55")
+
+    tables = {row["id"]: row for row in (await canvas_service.board_tables(db))["tables"]}
+
+    assert tables[fresh.id]["can_delete"] is True
+    assert tables[worked.id]["can_delete"] is False

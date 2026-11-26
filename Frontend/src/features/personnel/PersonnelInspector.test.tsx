@@ -47,10 +47,10 @@ function renderScheme(item: HallItem, over: { table?: BoardTable } = {}) {
         onRemove: vi.fn(),
         onRestack: vi.fn(),
         onDone: vi.fn(),
-        onCreateTable: vi.fn(),
-        creating: false,
         onToggleActive: vi.fn(),
         toggling: false,
+        onSticker: vi.fn(),
+        stickering: false,
     };
     render(<PersonnelInspector {...props} />);
     return props;
@@ -107,18 +107,31 @@ describe('PersonnelInspector in «Схема»', () => {
         });
     });
 
-    it('offers «Створити стіл» on a table still on paper', () => {
+    it('has no «Створити стіл» any more: a table on paper from an old page is named for removal', () => {
         const stub = hall('workplace', {
             planned_code: 'p1_1',
             label_uk: 'Упаковка 1_1',
             station_kind: null,
         });
-        const props = renderScheme(stub);
+        renderScheme(stub);
 
-        expect(screen.getByLabelText('Код стола')).toHaveValue('p1_1');
-        fireEvent.click(screen.getByRole('button', { name: 'Створити стіл' }));
-        expect(props.onCreateTable).toHaveBeenCalledWith(stub);
-        expect(screen.getByRole('button', { name: /Прибрати зі схеми/ })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Створити стіл' })).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(/Заготовок більше немає/);
+    });
+
+    it('prints the sticker of a table that is on, and switches an off one on first', () => {
+        const props = renderScheme(hall('workplace', { workplace_id: 7 }), { table: TABLE });
+        fireEvent.click(screen.getByRole('button', { name: 'Наклейка стола' }));
+        expect(props.onSticker).toHaveBeenCalledWith(TABLE);
+    });
+
+    it('names the switch on the sticker button of a table that is off', () => {
+        renderScheme(hall('workplace', { workplace_id: 7 }), {
+            table: { ...TABLE, is_active: false },
+        });
+        expect(
+            screen.getByRole('button', { name: 'Увімкнути й надрукувати наклейку' }),
+        ).toBeInTheDocument();
     });
 
     it('acts on the row of a table that stands in the hall', () => {

@@ -35,6 +35,7 @@ import xlsxwriter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core import table_order
 from core.schemas import post_label
 from core.timeutils import now_kyiv
 from database.models import Worker, Workplace
@@ -90,11 +91,8 @@ async def collect(db: AsyncSession, day: date | None, author: Worker) -> Export:
         and isinstance((item.get("payload") or {}).get("planned_code"), str)
     ]
 
-    tables = (
-        (await db.execute(select(Workplace).order_by(Workplace.display_order, Workplace.id)))
-        .scalars()
-        .all()
-    )
+    # «Я-19» D5: the scheme's order, the same as every other list of tables.
+    tables = table_order.order((await db.execute(select(Workplace))).scalars().all(), scheme)
     roster = (
         (
             await db.execute(

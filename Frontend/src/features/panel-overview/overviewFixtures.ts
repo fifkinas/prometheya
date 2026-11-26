@@ -239,7 +239,7 @@ export function hall(): HallDocument {
 }
 
 export function workplaces(day: string): WorkplaceWithBinding[] {
-    return TABLES.map((table, index) => {
+    return TABLES.map((table) => {
         const seat = SEATS.find(([code]) => code === table.code);
         return {
             id: table.id,
@@ -247,7 +247,8 @@ export function workplaces(day: string): WorkplaceWithBinding[] {
             station_kind: table.kind,
             label_uk: table.label,
             is_active: true,
-            display_order: index,
+            first_on_at: null,
+            can_delete: false,
             allowed_posts: null,
             binding: seat
                 ? {
