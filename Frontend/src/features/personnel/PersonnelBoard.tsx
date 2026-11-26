@@ -879,9 +879,7 @@ function BoardScreen({
     // pointed at the card only once the table is on.
     const sticker = useMutation({
         mutationFn: ({ table }: { table: BoardTable; tab: Window | null }) =>
-            table.is_active
-                ? Promise.resolve(null)
-                : productionApi.switchOnForSticker(table.id),
+            table.is_active ? Promise.resolve(null) : productionApi.switchOnForSticker(table.id),
         onMutate: () => setSchemeFailure(null),
         onSuccess: (_on, { table, tab }) => {
             const url = productionApi.workplaceQrUrl(table.id);
