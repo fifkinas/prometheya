@@ -669,6 +669,14 @@ Open rows of this batch: `docs/roadmap.md`, the same heading.
 |---|---|---|---|
 | ДР-1 | The server: every label of a run is a row (`label_run_items`: queued → sent → printed / failed / unconfirmed / dropped, and who confirmed it); units are minted in a short transaction and printed in the background — a second table on the same order no longer waits for the whole run; stop, continue the same run, close (never-sent units erased by the label bin); recovery after a restart; one run per printer; `GET /runs/{id}`. A migration with nothing to repair. Built 26.11.2026 (`c9379edd`, `3695066e`, `30d36c4e`; migration `e7c2a9d4b381`, rehearsed on a plant dump before `main`): `services/label_run.py` — every unit label of a run is a `label_run_items` row (queued → sent → printed / failed / unconfirmed / dropped, `confirmed_by = ack` until «ДР-3»); the units are minted and committed first, the run prints in the background; stop, «continue» on the SAME run, close (never-sent units erased, the item row keeps the serial as `dropped`); one run per printer for another table (`printer_busy`); start-up recovery; the 23:40 close of stopped runs (`label_runs_closed`). Today's screens are unchanged: without the body field `"follow": true` the units call still waits for the run and answers in today's shape, so «ДР-1» deploys before «ДР-2». Deployed 26.11.2026 (run 437, 1.02.41). | deployed | 26.11.2026 |
 
+## Batch ПГ — the table's printer is ready, or somebody is told (26.11.2026)
+
+Open rows of this batch: `docs/roadmap.md`, the same heading.
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| ПГ-1 | The not-ready sentence names the cause, the PC and the date and is never cut (strip: a short form; body: whole); a revoked PC is said as revoked; Telegram tells the system and production holders when a person takes a table whose printer is not ready, when a print is refused for it, and ten minutes after the shift start for the planned tables (plan P-168 D1–D3; owner 26.11.2026, a photo of the a1_1 tablet). Built 26.11.2026: `print_agent_service.not_ready_cause` / `not_ready_short`, the table printer block's optional `short`, `PrinterNotReadyNotice` in the assembly body, `services/table_printer_alert.py` (kind `table_printer_not_ready`, Redis dedup per table and cause for 2 h, no migration). Deployed 26.11.2026 (run 438, 1.02.42). | deployed | 26.11.2026 |
+
 ## Batch И — infrastructure
 
 Open rows of this batch: `docs/roadmap.md`, the same heading.
