@@ -85,7 +85,7 @@ export default function TablePicker({
                     on_scheme: table.on_scheme ?? false,
                 });
                 const last = groups[groups.length - 1];
-                if (last && last.heading === heading) last.items.push(table);
+                if (last?.heading === heading) last.items.push(table);
                 else groups.push({ heading, items: [table] });
             }
             return groups;

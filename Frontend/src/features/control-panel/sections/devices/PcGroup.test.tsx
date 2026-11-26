@@ -36,6 +36,20 @@ vi.mock('@/api/devices.api', async (importOriginal) => {
     return { ...actual, devicesApi: { movePc: vi.fn(), renamePc: vi.fn(), bindPage: vi.fn() } };
 });
 
+// The table picker («Я-21») reads the tables with what stands on them; this
+// file is about the PC's row, so that read is refused and the picker offers
+// the tables «Пристрої» already knows.
+vi.mock('@/api/production.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/production.api')>();
+    return {
+        ...actual,
+        productionApi: {
+            ...actual.productionApi,
+            getTableDevices: vi.fn(() => Promise.reject(new Error('not in this file'))),
+        },
+    };
+});
+
 const TABLES: TableRef[] = [
     { code: '1_2', label_uk: 'Складання 1' },
     { code: '1_3', label_uk: 'Складання 2' },
@@ -83,8 +97,25 @@ function renderRow(pc: StationPc, available: boolean | null = true) {
     return render(<Harness pc={pc} available={available} />, { wrapper });
 }
 
-const moveField = () => screen.getByLabelText('Перенести на стіл: Збирання 1');
-const moveButton = () => screen.getByRole('button', { name: 'Перенести' });
+const MOVE = 'Перенести на стіл…';
+const PUT = 'Поставити на стіл…';
+
+/** The rows the picker offers once it opens, by their text. */
+async function offered(user: ReturnType<typeof userEvent.setup>, label: string) {
+    await user.click(screen.getByRole('combobox', { name: label }));
+    const list = screen.getByRole('listbox', { name: label });
+    return within(list).getAllByRole('option').map((option) => ({
+        text: option.textContent,
+        inactive: option.getAttribute('aria-disabled') === 'true',
+    }));
+}
+
+async function pick(user: ReturnType<typeof userEvent.setup>, label: string, typed: string) {
+    const field = screen.getByRole('combobox', { name: label });
+    await user.click(field);
+    await user.type(field, typed);
+    await user.click(screen.getAllByRole('option')[0]!);
+}
 
 beforeEach(() => {
     vi.mocked(devicesApi.movePc).mockReset();
@@ -92,17 +123,20 @@ beforeEach(() => {
 });
 
 describe('PcGroup: the page and its move', () => {
-    it('names the table the page shows, and offers every other active table', () => {
+    it('names the table the page shows, and offers every table, its own one greyed', async () => {
+        const user = userEvent.setup();
         renderRow(stationPc({ page: aPage() }));
 
         expect(
             screen.getByText('Сторінка: стіл «Складання 1», бачили 12 с тому'),
         ).toBeInTheDocument();
-        const options = within(moveField())
-            .getAllByRole('option')
-            .map((option) => option.textContent);
-        expect(options).toEqual(['Оберіть стіл', 'Складання 2 (1_3)', 'Паяння 1 (sold_1)']);
-        expect(moveButton()).toBeDisabled();
+        const rows = await offered(user, MOVE);
+        expect(rows.map((row) => row.inactive)).toEqual([true, false, false, true]);
+        expect(rows[0]?.text).toContain('1_2 · Складання 1');
+        expect(rows[0]?.text).toContain('Пристрій уже стоїть за цим столом.');
+        expect(rows[1]?.text).toContain('1_3 · Складання 2');
+        expect(rows[2]?.text).toContain('sold_1 · Паяння 1');
+        expect(rows[3]?.text).toContain('Створити стіл…');
     });
 
     it('sends the move for the chosen table', async () => {
@@ -110,8 +144,7 @@ describe('PcGroup: the page and its move', () => {
         const user = userEvent.setup();
         renderRow(stationPc({ page: aPage() }));
 
-        await user.selectOptions(moveField(), 'sold_1');
-        await user.click(moveButton());
+        await pick(user, MOVE, 'sold');
 
         expect(devicesApi.movePc).toHaveBeenCalledWith(1, 'sold_1', null);
     });
@@ -122,8 +155,8 @@ describe('PcGroup: the page and its move', () => {
         expect(screen.getByRole('status')).toHaveTextContent(
             'Перенесення надіслано — сторінка перейде за хвилину',
         );
-        expect(moveField()).toBeDisabled();
-        expect(moveButton()).toBeDisabled();
+        expect(screen.getByLabelText(MOVE)).toBeDisabled();
+        expect(screen.queryByRole('combobox', { name: MOVE })).toBeNull();
     });
 
     it('says the page was not seen, and moves nothing', () => {
@@ -132,36 +165,36 @@ describe('PcGroup: the page and its move', () => {
         expect(
             screen.getByText('Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі'),
         ).toBeInTheDocument();
-        expect(moveField()).toBeDisabled();
+        expect(screen.getByLabelText(PUT)).toBeDisabled();
     });
 
     it('disables the move with the reason when Redis cannot say where the page is', () => {
         renderRow(stationPc({ page: null }), false);
 
         expect(screen.getByText('Стіл сторінки невідомий — Redis недоступний')).toBeInTheDocument();
-        expect(moveField()).toBeDisabled();
-        expect(moveButton()).toBeDisabled();
+        expect(screen.getByLabelText(PUT)).toBeDisabled();
     });
 
-    it('shows the server sentence when the move is refused', async () => {
+    it('shows the server sentence when the move is refused, and keeps the text', async () => {
         const refusal = 'Спершу звільніть стіл «Паяння 1», потім переносьте ПК.';
         vi.mocked(devicesApi.movePc).mockRejectedValue(new ApiError(409, { detail: refusal }));
         const user = userEvent.setup();
         renderRow(stationPc({ page: aPage() }));
 
-        await user.selectOptions(moveField(), 'sold_1');
-        await user.click(moveButton());
+        await pick(user, MOVE, 'sold');
 
         expect(await screen.findByText(refusal)).toBeInTheDocument();
-        expect(moveField()).toHaveValue('sold_1');
+        expect(screen.getByRole('combobox', { name: MOVE })).toHaveValue('sold');
     });
 
     it('says nothing about pages for a PC that never enrolled, or from an older server', () => {
         const { unmount } = renderRow(stationPc({ state: 'pending', page: null }));
-        expect(screen.queryByLabelText('Перенести на стіл: Збирання 1')).toBeNull();
+        expect(screen.queryByLabelText(MOVE)).toBeNull();
+        expect(screen.queryByLabelText(PUT)).toBeNull();
         unmount();
         renderRow(stationPc({ page: null }), null);
-        expect(screen.queryByLabelText('Перенести на стіл: Збирання 1')).toBeNull();
+        expect(screen.queryByLabelText(MOVE)).toBeNull();
+        expect(screen.queryByLabelText(PUT)).toBeNull();
     });
 });
 
@@ -169,21 +202,14 @@ describe('PcGroup: a PC whose page knows no table yet («О-4c»)', () => {
     const unseated = () =>
         aPage({ code: null, label_uk: null, state_uk: 'ПК ще не знає свого стола' });
 
-    it('says so instead of «not seen», and offers every active table', () => {
+    it('says so instead of «not seen», and offers every table', async () => {
+        const user = userEvent.setup();
         renderRow(stationPc({ page: unseated() }));
 
         expect(screen.getByText('ПК ще не знає свого стола, бачили 12 с тому')).toBeInTheDocument();
         expect(screen.queryByText(/Сторінку не бачили/)).toBeNull();
-        const options = within(moveField())
-            .getAllByRole('option')
-            .map((option) => option.textContent);
-        expect(options).toEqual([
-            'Оберіть стіл',
-            'Складання 1 (1_2)',
-            'Складання 2 (1_3)',
-            'Паяння 1 (sold_1)',
-        ]);
-        expect(moveField()).toBeEnabled();
+        const rows = await offered(user, PUT);
+        expect(rows.map((row) => row.inactive)).toEqual([false, false, false, true]);
     });
 
     it('seats it at the chosen table', async () => {
@@ -191,8 +217,7 @@ describe('PcGroup: a PC whose page knows no table yet («О-4c»)', () => {
         const user = userEvent.setup();
         renderRow(stationPc({ page: unseated() }));
 
-        await user.selectOptions(moveField(), '1_2');
-        await user.click(moveButton());
+        await pick(user, PUT, '12');
 
         expect(devicesApi.movePc).toHaveBeenCalledWith(1, '1_2', null);
     });
@@ -353,8 +378,7 @@ describe('PcGroup: the kiosk identity the admin compares («СК-29»)', () => {
         const user = userEvent.setup();
         renderRow(stationPc({ page: aPage({ kiosk_id: 'k7Qx2mZpLw9' }) }));
 
-        await user.selectOptions(moveField(), 'sold_1');
-        await user.click(moveButton());
+        await pick(user, MOVE, 'sold');
         expect(devicesApi.movePc).toHaveBeenCalledWith(1, 'sold_1', 'k7Qx2mZpLw9');
 
         await user.click(screen.getByRole('button', { name: 'Закріпити за столом «Складання 1»' }));

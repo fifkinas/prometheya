@@ -157,7 +157,6 @@ export default function PageMove({
                     fallback={tables}
                     canCreate={canCreate}
                     disabled={blocked}
-                    disabledReason={reason ?? undefined}
                     onPut={(toCode) => move(toCode, page?.kiosk_id ?? null)}
                 />
             </div>

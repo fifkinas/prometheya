@@ -225,8 +225,8 @@ function TableCard({
 
     // «Я-19» D2: the tab is opened inside the press (a popup blocker allows
     // that one) and pointed at the card once the table is on.
-    const sticker = useMutation({
-        mutationFn: (_tab: Window | null) =>
+    const sticker = useMutation<unknown, Error, Window | null>({
+        mutationFn: () =>
             row.is_active ? Promise.resolve(null) : productionApi.switchOnForSticker(row.id),
         onMutate: () => setFailure(null),
         onSuccess: (_on, tab) => {

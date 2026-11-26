@@ -116,7 +116,6 @@ export default function WorkplacesCard({ canManageDevices = false }: { canManage
 
     const row = ({ table, facts }: Line, away: boolean) => (
         // The code cell carries the keyboard's way in; the row is a wider target.
-        // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
         <tr
             key={table.id}
             className="cursor-pointer border-t border-line align-middle hover:bg-surface-hover"
@@ -157,7 +156,6 @@ export default function WorkplacesCard({ canManageDevices = false }: { canManage
             </td>
             {away && (
                 // The return is chosen in the row itself: a zone and a press.
-                // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
                 <td className={`${CELL} text-right`} onClick={(event) => event.stopPropagation()}>
                     {returning?.id === table.id ? (
                         <span className="flex flex-wrap items-end justify-end gap-2">

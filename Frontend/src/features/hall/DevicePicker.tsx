@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { devicesApi, type DevicesPage } from '@/api/devices.api';
@@ -98,7 +98,10 @@ export default function DevicePicker({
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
     const read = useQuery(devicesQuery());
-    const offers = read.data ? offersOf(read.data, tableCode) : [];
+    const offers = useMemo(
+        () => (read.data ? offersOf(read.data, tableCode) : []),
+        [read.data, tableCode],
+    );
 
     const match = useCallback(
         (typed: string): readonly ComboboxGroup<DeviceOffer>[] => {
