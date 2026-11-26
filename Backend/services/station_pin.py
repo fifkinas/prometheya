@@ -39,6 +39,7 @@ from core.sessions import open_session
 from core.timeutils import now_kyiv
 from database.models import AdminActionLog, Worker, WorkerSession
 from services import worker_journal
+from services.removed_numbers import resolve_typed_number
 
 # The plan's refusal, word for word. It names both places a PIN is set, which
 # is the repair for every one of the four failures it stands for.
@@ -149,9 +150,8 @@ async def authenticate(db: AsyncSession, payroll_number: str, pin: str) -> Worke
     number = (payroll_number or "").strip()
     worker: Worker | None = None
     if number and len(number) <= NUMBER_MAX:
-        worker = (
-            await db.execute(select(Worker).where(Worker.unique_code == number))
-        ).scalar_one_or_none()
+        # A merged duplicate's number names the card that stayed («ДЛ-1b»).
+        worker = await resolve_typed_number(db, number)
 
     stored = worker.station_pin_hash if worker is not None else None
     candidate = pin or ""

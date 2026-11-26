@@ -1436,12 +1436,15 @@ class VoidedAttendance(Base):
         Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
     )
     voided_by_name: Mapped[str] = mapped_column(String, nullable=False)
-    # Which of the two buttons: one person's day, or everybody's.
+    # Which act removed it: one person's day, everybody's, a merge of two
+    # cards of one person (the losing mark of a shift both cards had), or an
+    # empty card removed with its absences and untouched prefills («ДЛ-1b»).
     reason: Mapped[str] = mapped_column(String(16), nullable=False)
 
     __table_args__ = (
         CheckConstraint(
-            "reason IN ('reset_worker', 'reset_day')", name="ck_voided_attendances_reason"
+            "reason IN ('reset_worker', 'reset_day', 'merge', 'empty_card')",
+            name="ck_voided_attendances_reason",
         ),
         # One person's voided days, the way a dossier screen would read them.
         Index("ix_voided_attendances_worker_date", "worker_id", "work_date"),
@@ -7231,4 +7234,109 @@ class OffboardingStep(Base):
             "due_at",
             postgresql_where=sa_text("status = 'open'"),
         ),
+    )
+
+
+class WorkerRemoval(Base):
+    """A card that is gone, and what went with it («ДЛ-1b», P-159 D8).
+
+    Two acts remove a person's card, and only these two: the merge of a
+    duplicate into the card that stays (`kind = 'merged'`) and the removal of
+    a card typed by mistake that holds nothing a person did (`kind = 'empty'`)
+    — `services/worker_merge.py`. A person with a history is never deleted
+    (P-159 D12).
+
+    `unique_code` is the payroll number this removal keeps out of circulation,
+    unique here so it is never issued again
+    (`auth_service.get_next_worker_code_async` skips it), and the number a
+    typed lookup follows to the kept card (`services/removed_numbers.py`) —
+    but only when no card at all holds it. NULL means the removal keeps no
+    number: the card had none, or another card holds it (all four of
+    18.11.2026 were held again by then). The number as it was is always in
+    `plan["number"]`. `removed_worker_id` is a plain integer:
+    the card it names no longer exists, and the four cards removed by hand on
+    18.11.2026 were filed without it. `plan` is what the act did — the count
+    per table, the rows kept aside, and the removed card's own columns without
+    a single secret (no hash, no token, no chat id).
+    """
+
+    __tablename__ = "worker_removals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    removed_worker_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    unique_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    full_name: Mapped[str] = mapped_column(String, nullable=False, server_default="")
+    kept_worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_worker_removals_kept", ondelete="SET NULL"),
+        nullable=True,
+    )
+    removed_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_worker_removals_removed_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+    removed_by_name: Mapped[str] = mapped_column(String, nullable=False, server_default="")
+    removed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    plan: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=sa_text("'{}'::jsonb")
+    )
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('merged', 'empty')", name="ck_worker_removals_kind"),
+        CheckConstraint(
+            "unique_code IS NULL OR btrim(unique_code) <> ''", name="ck_worker_removals_code"
+        ),
+        # An empty card had no twin; a merged one names the card that stayed
+        # until that card is itself gone (SET NULL).
+        CheckConstraint(
+            "kind = 'merged' OR kept_worker_id IS NULL", name="ck_worker_removals_kept"
+        ),
+        UniqueConstraint("unique_code", name="uq_worker_removals_code"),
+        Index("ix_worker_removals_kept", "kept_worker_id"),
+    )
+
+
+class WorkerDistinctPair(Base):
+    """Two cards somebody said are two people («ДЛ-1a» D5, the table «ДЛ-1b»).
+
+    Written when a create or a rename goes past the similar-people warning
+    with «Це інша людина» (`similar_people.record_distinct_pair`), so the
+    standing list «Можливі дублі» (P-159 D9) does not raise the pair again.
+    The smaller id first, so one pair is one row. A merge repoints the
+    duplicate's pairs onto the kept card first (P-159 amendment 1, A5) and
+    files the pair of the two cards themselves in the tombstone; an empty
+    card removed takes its pairs with it (CASCADE).
+    """
+
+    __tablename__ = "worker_distinct_pairs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    worker_a_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_worker_distinct_pairs_a", ondelete="CASCADE"),
+        nullable=False,
+    )
+    worker_b_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_worker_distinct_pairs_b", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_worker_distinct_pairs_created_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_by_name: Mapped[str] = mapped_column(String, nullable=False, server_default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("worker_a_id < worker_b_id", name="ck_worker_distinct_pairs_order"),
+        UniqueConstraint("worker_a_id", "worker_b_id", name="uq_worker_distinct_pairs"),
+        Index("ix_worker_distinct_pairs_b", "worker_b_id"),
     )

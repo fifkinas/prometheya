@@ -35,6 +35,7 @@ from services.auth_service import resolve_telegram_ticket
 from services.foreman_service import confirm_session, deny_session, undo_promotion_password
 from services.foreman_warehouse import CONFIRMED_STAMP
 from services.notification_prefs import filter_workers
+from services.removed_numbers import resolve_typed_number
 from services.role_service import workers_with_permission
 from services.telegram_service import (
     escape_html,
@@ -1032,8 +1033,11 @@ async def process_id_step(message):
         unique_code = message.text.strip()
 
         async with AsyncSessionLocal() as db:
-            res_w = await db.execute(select(Worker).where(Worker.unique_code == unique_code))
-            worker = res_w.scalar_one_or_none()
+            # A merged duplicate's number names the card that stayed («ДЛ-1b»);
+            # the PIN step then reads that card by its own number.
+            worker = await resolve_typed_number(db, unique_code)
+            if worker is not None and worker.unique_code:
+                unique_code = str(worker.unique_code)
 
             # Everyone whose login NEEDS the second factor must be able to link
             # it. This list used to be three hardcoded roles, which locked out

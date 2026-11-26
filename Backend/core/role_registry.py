@@ -144,15 +144,18 @@ FULL_AUTHORITY_RANK = 6
 # here, always over a person strictly below the actor.
 SUPERVISOR_RANK = 5
 
-# The two rights no rank-5 or rank-6 bundle holds except «Програміст»: erasing
+# The three rights no rank-5 or rank-6 bundle holds except «Програміст»: erasing
 # the journal (maintenance, not management — the journal is the record of what
 # management did) and handing out the order partner's post («У-1», the owner's
-# «посада, яку може призначати лише програміст»). The rule «rank 5 and up hold
+# «посада, яку може призначати лише програміст»), and merging two cards of one
+# person («ДЛ-1b»: it moves pay rows and has no undo). The rule «rank 5 and up hold
 # every right but these» is tested over the whole enum (`test_permissions.py`),
 # so a right seeded to the director and forgotten on the shift lead fails CI.
 PROGRAMMER_ONLY_PERMISSIONS: tuple[Permission, ...] = (
     Permission.DELETE_ACTION_LOGS,
     Permission.ASSIGN_EXTERNAL_POSTS,
+    # «ДЛ-1b» (P-159 D10): merging duplicates and removing empty cards.
+    Permission.MERGE_WORKERS,
 )
 
 # The one right the two owners hold and the shift lead does not («И-5b»,
@@ -384,6 +387,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_ACCESSES,
             # 13.11.2026, «БХ-1»: the posts of «Інше», rank 5 and up.
             Permission.ASSIGN_OFFICE_POSTS,
+            # 25.11.2026, «ДЛ-1b»: the merge of duplicates. This bundle only.
+            Permission.MERGE_WORKERS,
         ],
     ),
     # The person who settles the working day, one step under the two who own

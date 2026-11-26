@@ -292,3 +292,41 @@ def test_the_similar_read_carries_the_create_routes_gates_exactly():
 
     found = {(method, path): gated for method, path, gated in _routes(app.routes)}
     assert found[("GET", "/api/v1/admin/workers/similar")] is True
+
+
+def test_the_merge_and_the_empty_card_removal_are_behind_merge_workers_alone():
+    """«ДЛ-1b» (P-159 D10): the three routes that delete a card read one right, the programmer's.
+
+    A merge moves pay rows and has no undo, so each route carries exactly
+    `RequirePermission(MERGE_WORKERS)` — not a wider right beside it, not a
+    rank instead of it.
+    """
+    from api.routers import admin
+    from core.permissions import Permission
+
+    base = admin.router.prefix
+    expected = {
+        ("GET", f"{base}/workers/{{worker_id}}/merge-preview"),
+        ("POST", f"{base}/workers/{{worker_id}}/merge"),
+        ("POST", f"{base}/workers/{{worker_id}}/remove-empty"),
+    }
+    for method, path in expected:
+        [route] = [
+            r
+            for r in admin.router.routes
+            if isinstance(r, APIRoute) and r.path == path and method in r.methods
+        ]
+        gates = [
+            call
+            for call in _calls(route.dependant)
+            if isinstance(
+                call, RequirePermission | RequireAnyPermission | RequireRank | RequireProgrammer
+            )
+        ]
+        assert len(gates) == 1, (method, path, gates)
+        assert isinstance(gates[0], RequirePermission)
+        assert gates[0].required_permission == Permission.MERGE_WORKERS, (method, path)
+
+    found = {(method, path): gated for method, path, gated in _routes(app.routes)}
+    for method, path in expected:
+        assert found[(method, path)] is True, (method, path)

@@ -86,6 +86,7 @@ from services.label_render import (
     rows_from_pairs,
     unit_qr_items,
 )
+from services.removed_numbers import resolve_typed_number
 
 # The one entry point every caller still uses. Behind it the worker fans jobs
 # out to one queue per printer, so a run of a hundred box labels cannot hold up
@@ -1008,11 +1009,9 @@ async def _assert_target_on_roster(
 
 async def _target_on_the_floor(db: AsyncSession, target_code: str) -> Worker:
     """The person this payroll number names, or the 404 nobody's name is in."""
-    target = (
-        await db.execute(
-            select(Worker).where(Worker.unique_code == target_code, *on_the_floor_today())
-        )
-    ).scalar_one_or_none()
+    # A merged duplicate's number names the card that stayed («ДЛ-1b»), under
+    # the same «on the floor today» filter as a live number.
+    target = await resolve_typed_number(db, target_code, *on_the_floor_today())
     if target is None:
         raise HTTPException(status_code=404, detail="Працівника з таким номером не знайдено")
     return target
