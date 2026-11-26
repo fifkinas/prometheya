@@ -505,19 +505,32 @@ class IdleThresholdBody(BaseModel):
 
 
 class WorkplaceCreateBody(BaseModel):
-    code: str
+    """A new table and its place on the scheme («Я-19» D7); every key may be left out.
+
+    The zone is named by its item id, or read from the code's letter when only
+    a code is sent («Столи»). Without `x`/`y` the table takes the zone's first
+    free cell; without a code the zone's letter suggests one; a `station_kind`
+    sent (null included) overrides the stage the letter gives. `version` is the
+    scheme version the caller drew over.
+    """
+
+    zone_item_id: str | None = None
+    x: int | None = None
+    y: int | None = None
+    code: str | None = None
+    label_uk: str | None = None
     station_kind: str | None = None
-    label_uk: str
-    display_order: int | None = None
     # Empty or absent both mean «anyone», which is what a new table is.
     allowed_posts: list[str] | None = None
+    version: int | None = None
 
 
 class WorkplaceUpdateBody(BaseModel):
+    # «Я-19» D1: only until the table first works.
+    code: str | None = None
     station_kind: str | None = None
     label_uk: str | None = None
     is_active: bool | None = None
-    display_order: int | None = None
     # Null is a real answer here and not «не чіпати»: the key's presence is what
     # the route reads (`model_fields_set`), so sending null detaches the table's
     # own printer and sends its labels back to the plant's machine.
@@ -1224,17 +1237,38 @@ async def get_post_options(db: AsyncSession = Depends(get_db)) -> dict:
 async def create_workplace(
     body: WorkplaceCreateBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
 ) -> dict:
+    """A new table, switched off, standing where the scheme puts it («Я-19» D7).
+
+    Never refused for want of room: a full zone gives its corner and `notice`
+    says so. Refused for a code already taken or a zone that is not there.
+    """
     return _ok(
-        await production.create_workplace(
+        await canvas_service.create_table(
             db,
             user,
-            body.code,
-            body.station_kind,
-            body.label_uk,
-            body.display_order,
-            body.allowed_posts,
+            zone_item_id=body.zone_item_id,
+            x=body.x,
+            y=body.y,
+            code=body.code,
+            label_uk=body.label_uk,
+            station_kind=body.station_kind,
+            kind_given="station_kind" in body.model_fields_set,
+            allowed_posts=body.allowed_posts,
+            version=body.version,
         )
     )
+
+
+@router.delete("/workplaces/{workplace_id}")
+async def remove_workplace(
+    workplace_id: int, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    """«Видалити стіл» or «Прибрати зі схеми» («Я-19» D8) -- the server picks by `first_on_at`.
+
+    `deleted` says which happened. Refused while a device stands on the table,
+    while a plan seats somebody there, or while somebody works at it.
+    """
+    return _ok(await canvas_service.remove_table(db, user, workplace_id))
 
 
 @router.get("/workplaces/qr-sheet.png", dependencies=[Depends(_manage)])
@@ -1256,15 +1290,21 @@ async def get_qr_sheet(page: int = Query(1, ge=1), db: AsyncSession = Depends(ge
 
 @router.get("/workplaces/{workplace_id}/qr.png", dependencies=[_card_rate])
 async def get_qr_card(
-    workplace_id: int, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+    workplace_id: int,
+    turn_on: bool = Query(False),
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_manage),
 ) -> Response:
     """One table's card, for a sticker that wore out on the floor.
 
     Not enveloped and never cached, like the sheet: a name edited a minute ago
     must be on the card printed now. Rate-limited on its own bucket because
     every call renders a 100 mm page at 300 dpi and writes an audit row.
+
+    `turn_on=true` («Я-19» D2): the card of a table that is off switches it on
+    in the same press; without it such a table is refused, as before.
     """
-    png = await production.qr_card_png(db, workplace_id, user)
+    png = await production.qr_card_png(db, workplace_id, user, turn_on=turn_on)
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
@@ -1302,7 +1342,7 @@ async def seed_hall(
     db: AsyncSession = Depends(get_db),
     user: Worker = Depends(_manage),
 ) -> dict:
-    """Fill an empty plan from the workbook; the benches it numbers become rows, switched off.
+    """Fill an empty plan from the workbook; every table it draws becomes a row, switched off.
 
     With `replace` and the version seen, a drawing that is not empty is
     replaced by the workbook's whole -- the confirm on the page says so.
@@ -1315,9 +1355,11 @@ async def seed_hall(
 async def mint_paper_tables(
     body: MintBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
 ) -> dict:
-    """Every table still on paper becomes a row, switched off («Я-7»).
+    """Kept one release for a page older than the server («Я-19»): nothing is on paper.
 
-    A press over an older version is a 409 naming who saved last, as a save is.
+    The migration `d4a9e2c7b158` made every table on paper a row; the press
+    answers the document unchanged. A press over an older version is still a
+    409 naming who saved last. The release after «Я-19» removes the route.
     """
     return _ok(await canvas_service.mint_paper_tables(db, user, version=body.version))
 
