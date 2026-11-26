@@ -423,6 +423,15 @@ const assemblyBound = (): StationView =>
         { code: 'asm_1', station_kind: 'assembly', label_uk: 'Збирання 1' },
         { current_battery: CURRENT, binding: { ...BINDING, post_label: 'Збиральник' } },
     );
+/** «ПГ-1»: a revoked table PC with a long name — the longest not-ready sentence. */
+const PRINTER_REMOVED: NonNullable<StationView['printer']> = {
+    label_uk: 'Принтер столу «Місце Збирання 1_1»',
+    own: true,
+    state: 'agent_offline',
+    detail: 'Принтер столу «Місце Збирання 1_1» не друкує: ПК столу «Збирання 1_1 біля вікна» прибрано з системи 21.11. Покличте адміністратора: Панель → Пристрої → ПК «Збирання 1_1 біля вікна» → «Зареєструвати знову».',
+    short: 'Принтер: ПК прибрано з системи',
+    last_seen_at: null,
+};
 /** The «ВТК» table, free or with the packer at it, and the day's verdicts so far. */
 const vtkView = (bound: boolean): StationView =>
     makeStationView(
@@ -570,6 +579,31 @@ for (const viewport of VIEWPORTS) {
                 ).toBeVisible();
                 await expect(page.getByLabel('Кількість етикеток')).toBeVisible();
                 await proveOneScreen(page, name('assembly-pick'), 'station-root', unanswered);
+            });
+
+            test('station: the assembly table whose printer PC was removed', async ({ page }) => {
+                // «ПГ-1»: the longest sentence the server writes, whole in the
+                // body, its short form whole in the strip, the run card still
+                // on one screen with its print button.
+                const unanswered = await mockStation(page, {
+                    station: ok({ ...assemblyBound(), printer: PRINTER_REMOVED }),
+                });
+                await page.goto('/station/asm_1');
+                await page.getByRole('button', { name: `Поточний на заводі: ${ARTICLE}` }).click();
+                await expect(page.getByTestId('printer-not-ready')).toHaveText(
+                    PRINTER_REMOVED.detail ?? '',
+                );
+                await expect(page.getByTestId('printer-not-ready')).toBeInViewport({ ratio: 1 });
+                await expect(page.getByTestId('printer-strip')).toHaveText(
+                    PRINTER_REMOVED.short ?? '',
+                );
+                await expect(page.getByLabel('Кількість етикеток')).toBeVisible();
+                await proveOneScreen(
+                    page,
+                    name('assembly-printer-removed'),
+                    'station-root',
+                    unanswered,
+                );
             });
 
             test('ВТК: free table, the login code is the work area', async ({ page }) => {

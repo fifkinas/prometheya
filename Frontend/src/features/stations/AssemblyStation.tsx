@@ -2,7 +2,12 @@ import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '@/api/client';
-import { productionApi, type CreateUnitsResult, type StationView } from '@/api/production.api';
+import {
+    productionApi,
+    type CreateUnitsResult,
+    type StationView,
+    type TablePrinter,
+} from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { LoadFailed } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
@@ -13,6 +18,7 @@ import BatchPanel from './BatchPanel';
 import { lastSerialOf } from './floorDefect';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import OrderPicker from './OrderPicker';
+import PrinterNotReadyNotice from './PrinterNotReadyNotice';
 import RunConfirmCard from './RunConfirmCard';
 import {
     count,
@@ -62,6 +68,15 @@ const HELD_ROW = { text: 'Очікує', reprintable: true, tone: 'gone' } as co
 
 /** «У-8»: the server's tag for a run against an order whose article is printed in full. */
 const ORDER_ITEM_FULL = 'order_item_full';
+
+/**
+ * «ПГ-1»: the run's refusal, unless it is the printer sentence the body
+ * already draws whole above the card — one sentence said once.
+ */
+function runError(error: string | null, printer: TablePrinter | null): string | null {
+    if (error && printer?.detail && error === printer.detail) return null;
+    return error;
+}
 
 /** «У-8»: one article of an order printed in full — what the notice and the batch head say. */
 interface OrderFull {
@@ -574,6 +589,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
 
                 {(pane === 'orders' || pane === 'battery') && (
                     <div className="flex h-full min-h-0 flex-1 flex-col gap-[2vmin]">
+                        {/* «ПГ-1»: why the printer will not print, whole,
+                            above whatever the run card makes give way. */}
+                        <PrinterNotReadyNotice printer={view.printer} />
                         {orderNotice}
                         {/* «Р-27»: the list until a run is picked, then the
                             card alone with room for its picture and its
@@ -703,7 +721,10 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                     key={`${subject.key}#${runCount}`}
                                     subject={subject}
                                     printing={create.isPending}
-                                    error={create.isError ? stationErrorText(create.error) : null}
+                                    error={runError(
+                                        create.isError ? stationErrorText(create.error) : null,
+                                        view.printer,
+                                    )}
                                     onPrint={(quantity) =>
                                         create.mutate({
                                             batteryId: subject.batteryId,

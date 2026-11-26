@@ -347,6 +347,26 @@ describe('TableTab', () => {
         ).toBeInTheDocument();
     });
 
+    it('draws the longest not-ready sentence whole, never clamped («ПГ-1»)', async () => {
+        const longest =
+            'Принтер столу «Складання 1» не друкує: ПК столу «Збирання 1_1 біля вікна» прибрано з системи 21.11. Покличте адміністратора: Панель → Пристрої → ПК «Збирання 1_1 біля вікна» → «Зареєструвати знову».';
+        renderTab(
+            table({
+                printer: {
+                    ...ONLINE,
+                    state: 'agent_offline',
+                    detail: longest,
+                    short: 'Принтер: ПК прибрано з системи',
+                },
+            }),
+        );
+
+        const line = await screen.findByText(longest);
+        expect(line.className).not.toMatch(/truncate|line-clamp|text-ellipsis|(^|\s)h-\[|max-h-/);
+        // The phone gives the whole sentence, not the strip's short form.
+        expect(screen.queryByText('Принтер: ПК прибрано з системи')).toBeNull();
+    });
+
     it('gives a welder their own scans at this table and no print form', async () => {
         renderTab(
             table({

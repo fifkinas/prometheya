@@ -647,6 +647,25 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="station_watch.watch_stations",
         audience_note="MANAGE_SYSTEM holders; 5 min silent, 06–19 Mon–Sat, once per silence",
     ),
+    # «ПГ-1» (P-168 D3): the alert follows the need, not the silence -- a person
+    # at a table whose own printer cannot print. The floor's errand as much as
+    # the system's, so both rights; one chat is told once.
+    NotificationKind(
+        code="table_printer_not_ready",
+        label_uk="Принтер столу не готовий, а за столом працюють",
+        importance=IMPORTANT,
+        offered_to=(Permission.MANAGE_SYSTEM, Permission.MANAGE_PRODUCTION),
+        mutable=True,
+        sent_by=(
+            "table_printer_alert.after_seat, table_printer_alert.after_refusal, "
+            "table_printer_alert.check_shift_start"
+        ),
+        audience_note=(
+            "MANAGE_SYSTEM and MANAGE_PRODUCTION holders, one chat once; a seat or a refused "
+            "print at a table with its own printer card, once per table and cause in 2 h; "
+            "start of shift + 10 min, Mon–Sat, one list a day"
+        ),
+    ),
     # ---- The warehouse.
     NotificationKind(
         code="warehouse_confirm",

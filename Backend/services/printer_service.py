@@ -280,9 +280,14 @@ class PrinterUnreachableError(OSError):
 
 
 def unreachable_sentence(label: str, address: str | None) -> str:
-    """What a person reads when a network printer does not answer."""
+    """What a person reads when a network printer does not answer.
+
+    A label that already names the printer («Принтер столу «Збирання 2»») is
+    said as it is, never wrapped in a second «Принтер «…»» («ПГ-1»).
+    """
+    subject = label if label.strip().lower().startswith("принтер") else f"Принтер «{label}»"
     return (
-        f"Принтер «{label}» ({address}) не відповідає на порту {TCP_PORT} — "
+        f"{subject} ({address}) не відповідає на порту {TCP_PORT} — "
         "перевірте кабель Ethernet і живлення принтера."
     )
 
@@ -2401,6 +2406,10 @@ async def refuse_unless_ready(db: AsyncSession, printer: PrinterRecord) -> dict[
         agent, probe = await agent_and_state(db, printer)
         refusal = not_ready_detail(printer.label_uk, agent, probe["state"])
         if refusal is not None:
+            # «ПГ-1», P-168 D3: the refusal is told to the floor too; never raises.
+            from services.table_printer_alert import after_refusal
+
+            await after_refusal(printer)
             raise HTTPException(status_code=503, detail=refusal)
     elif printer.transport == TRANSPORT_TCP:
         # «Т-3»: asked now, not left to the queue -- the press is the proof the

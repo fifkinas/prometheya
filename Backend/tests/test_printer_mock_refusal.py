@@ -139,7 +139,7 @@ async def test_a_station_pc_configured_for_mock_is_its_own_state_and_refuses(db,
     assert got is not None and got.id == agent.id
     assert probe["state"] == agents.PROBE_AGENT_MOCK
     assert agents.not_ready_detail(LABEL, agent, probe["state"]) == (
-        "Принтер столу «Принтер столу «Збирання 1»» працює в емуляції (MOCK): папір не вийде. "
+        "Принтер столу «Збирання 1» працює в емуляції (MOCK): папір не вийде. "
         "Підключіть Godex до ПК столу і прикріпіть його: Принтери → Принтери столів."
     )
 

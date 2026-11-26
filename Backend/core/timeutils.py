@@ -56,6 +56,22 @@ def to_kyiv(dt: datetime | None) -> datetime | None:
     return dt.astimezone(KYIV_TZ)
 
 
+def kyiv_day_clock(seen: datetime, now: datetime) -> str:
+    """«09:53» for a moment of today, «01.11 о 09:53» for an earlier day.
+
+    Lives here rather than in `station_watch` («ПГ-1», 26.11.2026) so that the
+    printer sentences of `print_agent_service`, which `station_watch` imports,
+    can say the same words without a cycle. A clock without its date read as
+    this morning's outage twice: Monday's 06:00 message on 02.11.2026, and the
+    a1_1 tablet on 26.11.2026 saying «востаннє о 17:41» about 24.11.
+    A naive value is UTC, as everywhere in this module.
+    """
+    local = to_kyiv(seen)
+    if local.date() == to_kyiv(now).date():
+        return local.strftime("%H:%M")
+    return local.strftime("%d.%m о %H:%M")
+
+
 def as_aware(dt: datetime | None) -> datetime:
     """A sort key: None becomes the earliest possible timestamp."""
     return to_kyiv(dt) or EPOCH

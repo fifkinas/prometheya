@@ -28,6 +28,10 @@ from sqlalchemy import select
 from core.logger import logger
 from core.permissions import Permission
 from core.timeutils import KYIV_TZ
+
+# «ПГ-1»: the helper moved to `core.timeutils` so the printer sentences can read
+# it; the old name stays importable for the callers and tests that use it.
+from core.timeutils import kyiv_day_clock as silent_since
 from database.config import AsyncSessionLocal
 from database.models import PrintAgent, StationTablet, Workplace
 from services import tablet_screen
@@ -48,20 +52,6 @@ def in_watch_hours(now: datetime) -> bool:
     local = now.astimezone(KYIV_TZ)
     start, end = STATION_WATCH_HOURS
     return local.weekday() in STATION_WATCH_WEEKDAYS and start <= local.hour < end
-
-
-def silent_since(seen: datetime, now: datetime) -> str:
-    """«09:53» for a silence that began today, «01.11 о 09:53» for an earlier day.
-
-    The watch sleeps on Sunday and overnight, so its first minute of a morning
-    reports what went quiet before it: on 02.11.2026 Monday's 06:00 message said
-    «з 10:15» about Sunday and read as this morning's outage. The same words as
-    the panel's `kyivDayClock`, so one machine is not described two ways.
-    """
-    local = seen.astimezone(KYIV_TZ)
-    if local.date() == now.astimezone(KYIV_TZ).date():
-        return local.strftime("%H:%M")
-    return local.strftime("%d.%m о %H:%M")
 
 
 async def watch_stations(now: datetime | None = None) -> int:
