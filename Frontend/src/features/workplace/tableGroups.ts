@@ -130,7 +130,8 @@ export function asCanvasTable(table: TakeableTable): WorkplaceWithBinding {
         station_kind: table.station_kind,
         label_uk: table.label_uk,
         is_active: table.is_active,
-        display_order: 0,
+        first_on_at: null,
+        can_delete: false,
         allowed_posts: null,
         binding: table.occupant
             ? {

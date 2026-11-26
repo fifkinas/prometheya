@@ -260,17 +260,9 @@ async def test_the_zone_column_reads_the_scheme_and_a_card_on_paper_is_listed_by
             "z": 1,
             "payload": {"workplace_id": free_in_zone.id},
         },
-        {
-            "id": "h-p",
-            "kind": "workplace",
-            "x": 3200,
-            "y": 3040,
-            "w": 40,
-            "h": 40,
-            "z": 1,
-            "payload": {"planned_code": "w9_9", "label_uk": "Зварка 9_9", "station_kind": None},
-        },
     ]
+    # «Я-19»: the scheme holds no table on paper; a plan's card by code (one the
+    # migration could not re-key) still stands in the book by its code.
     await write_plan(db, "hall", scheme)
     stub = {
         "id": "wp-stub",
@@ -293,7 +285,7 @@ async def test_the_zone_column_reads_the_scheme_and_a_card_on_paper_is_listed_by
 
     rows = [row[1:5] for row in rows_of(book["План 14.03.2031"])]
     assert ["Зварка", in_zone.label_uk, in_zone.code, "Зонний Павло"] in rows
-    assert ["Зварка", "Зварка 9_9", "w9_9 (заготовка)", "Майбутній Степан"] in rows
+    assert [None, "w9_9", "w9_9 (заготовка)", "Майбутній Степан"] in rows
     unplaced = [row[1] for row in rows_of(book["Без стола"])]
     assert "Майбутній Степан" not in unplaced
     free = [row[1:] for row in rows_of(book["Вільні столи"])]

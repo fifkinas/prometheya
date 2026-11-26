@@ -108,7 +108,8 @@ beforeEach(() => {
             station_kind: 'welding',
             label_uk: 'Зварювання 1',
             is_active: true,
-            display_order: 10,
+            first_on_at: null,
+            can_delete: false,
             allowed_posts: null,
             binding: {
                 worker_id: 4,
@@ -127,8 +128,18 @@ beforeEach(() => {
         station_kind: 'soldering',
         label_uk: 'Паяння 1',
         is_active: true,
-        display_order: 9999,
+        first_on_at: null,
+        can_delete: false,
         allowed_posts: null,
+        item: null,
+        hall: {
+            key: 'hall',
+            version: 1,
+            items: [],
+            updated_by_name: null,
+            updated_at: null,
+        },
+        notice: null,
     });
 });
 
@@ -179,7 +190,8 @@ describe('WorkplacesCard', () => {
                 station_kind: 'welding' as const,
                 label_uk: `Стіл ${index + 1}`,
                 is_active: index < 36,
-                display_order: index,
+                first_on_at: null,
+                can_delete: false,
                 allowed_posts: null,
                 binding: null,
                 printer_id: null,
@@ -210,7 +222,8 @@ describe('WorkplacesCard', () => {
             station_kind: 'soldering',
             label_uk: 'Паяння 1',
             is_active: true,
-            display_order: 20,
+            first_on_at: null,
+            can_delete: false,
             allowed_posts: null,
         };
         const [weld] = await productionApi.getWorkplaces();
@@ -279,7 +292,8 @@ describe('WorkplacesCard', () => {
                 station_kind: 'soldering',
                 label_uk: 'Паяння 2',
                 is_active: false,
-                display_order: 30,
+                first_on_at: null,
+                can_delete: false,
                 allowed_posts: null,
                 binding: null,
                 printer_id: null,
@@ -326,7 +340,8 @@ describe('WorkplacesCard pointing a table at a printer', () => {
                 station_kind: 'assembly',
                 label_uk: 'Складання 1',
                 is_active: true,
-                display_order: 5,
+                first_on_at: null,
+                can_delete: false,
                 allowed_posts: null,
                 binding: null,
                 printer_id: printerId,
@@ -339,7 +354,8 @@ describe('WorkplacesCard pointing a table at a printer', () => {
             station_kind: 'assembly',
             label_uk: 'Складання 1',
             is_active: true,
-            display_order: 5,
+            first_on_at: null,
+            can_delete: false,
             allowed_posts: null,
         });
         renderPanel(true);
@@ -425,7 +441,8 @@ describe('WorkplacesCard pointing a table at a printer', () => {
                 station_kind: 'welding',
                 label_uk: 'Зварювання 9',
                 is_active: false,
-                display_order: 9,
+                first_on_at: null,
+                can_delete: false,
                 allowed_posts: null,
                 binding: null,
                 printer_id: null,
@@ -488,7 +505,8 @@ describe('WorkplacesCard, who works at a table', () => {
             station_kind: 'welding',
             label_uk: 'Зварювання 1',
             is_active: true,
-            display_order: 10,
+            first_on_at: null,
+            can_delete: false,
             allowed_posts: ['welder', 'packer'],
         });
 
@@ -537,7 +555,8 @@ describe('WorkplacesCard, who works at a table', () => {
             station_kind: 'welding',
             label_uk: 'Зварювання 1',
             is_active: true,
-            display_order: 10,
+            first_on_at: null,
+            can_delete: false,
             allowed_posts: ['welder'],
         });
 
@@ -560,7 +579,8 @@ describe('WorkplacesCard, who works at a table', () => {
                 station_kind: 'welding',
                 label_uk: 'Зварювання 1',
                 is_active: true,
-                display_order: 10,
+                first_on_at: null,
+                can_delete: false,
                 allowed_posts: ['welder'],
                 binding: null,
                 printer_id: null,
@@ -573,7 +593,8 @@ describe('WorkplacesCard, who works at a table', () => {
             station_kind: 'welding',
             label_uk: 'Зварювання 1',
             is_active: true,
-            display_order: 10,
+            first_on_at: null,
+            can_delete: false,
             allowed_posts: null,
         });
         renderPanel(true);
@@ -607,7 +628,8 @@ const WELD: Workplace = {
     station_kind: 'welding',
     label_uk: 'Зварювання 1',
     is_active: true,
-    display_order: 10,
+    first_on_at: null,
+    can_delete: false,
     allowed_posts: null,
 };
 

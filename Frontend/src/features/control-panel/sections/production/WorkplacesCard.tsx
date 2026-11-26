@@ -121,7 +121,12 @@ export default function WorkplacesCard() {
             setLabel('');
             setKind('');
             setFailure(null);
-            toast.success(`Стіл «${workplace.label_uk}» додано.`);
+            // «Я-19» D1: a new table is off until somebody switches it on or
+            // puts a device on it; the server's sentence says where it stands.
+            toast.success(
+                `Стіл «${workplace.label_uk}» додано вимкненим.` +
+                    (workplace.notice ? ` ${workplace.notice}` : ''),
+            );
         },
         onError: (err) => setFailure(stationErrorText(err)),
         onSettled: refresh,

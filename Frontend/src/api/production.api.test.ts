@@ -62,7 +62,8 @@ const WORKPLACE = {
     station_kind: 'welding',
     label_uk: 'Зварювання 1',
     is_active: true,
-    display_order: 10,
+    first_on_at: null,
+    can_delete: false,
     // «О-4»: null is «anyone», which is what every table says until a foreman
     // narrows one. The round-trip below is what keeps the key in the contract.
     allowed_posts: null,

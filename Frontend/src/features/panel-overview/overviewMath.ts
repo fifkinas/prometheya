@@ -9,6 +9,7 @@ import {
     resolveAttendanceStatus,
 } from '@/features/control-panel/sections/director.utils';
 import { LETTER_WORDS, drawingOrder, zoneAt } from '@/features/hall/hallCodes';
+import { orderTables } from '@/features/hall/tableOrder';
 import { hasStarted } from '@/lib/date';
 import { plural } from '@/lib/plural';
 import { compareWorkers } from '@/lib/roles';
@@ -288,9 +289,8 @@ export function computeHall(
     const seatedByKind: Record<string, number> = {};
     let seated = 0;
     let free = 0;
-    const sortedTables = [...workplaces].sort(
-        (a, b) => a.display_order - b.display_order || a.code.localeCompare(b.code, 'uk'),
-    );
+    // «Я-19» D5: the scheme's order, the twin of the server's `core.table_order`.
+    const sortedTables = orderTables(workplaces, items);
     for (const table of sortedTables) {
         const zone = zoneOf(table.id);
         const key = zone?.id ?? NO_ZONE;

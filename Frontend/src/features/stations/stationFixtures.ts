@@ -25,7 +25,8 @@ export function makeStationView(
         station_kind: 'welding',
         label_uk: 'Зварювання 1',
         is_active: true,
-        display_order: 1,
+        first_on_at: null,
+        can_delete: false,
         allowed_posts: null,
         ...workplace,
     };

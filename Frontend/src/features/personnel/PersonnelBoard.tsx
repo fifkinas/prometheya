@@ -60,11 +60,12 @@ import {
     restack,
     SNAP,
     tablesOffPlan,
-    takenCodes,
+    TABLE_NEEDS_A_ZONE,
     tintVar,
     tintWash,
     zoneAt,
     zoneColorAt,
+    ZONE_NOT_SAVED,
     zoomAbout,
     type Box,
     type CanvasItem,
@@ -76,7 +77,6 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { useMotionAllowed } from '@/hooks/useMotionAllowed';
 import { todayKyivISO } from '@/lib/date';
-import { plural } from '@/lib/plural';
 import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
 import BoardItemView from './BoardItemView';
 import { createAutosave, type SaveStatus } from './boardAutosave';
@@ -108,13 +108,11 @@ import {
     clearedCard,
     DRAFT_DROPPED,
     hallTables,
-    mintedLine,
     modeFromAddress,
     offSchemeLine,
     keepScheme,
     keptScheme,
     overScheme,
-    paperTables,
     printPages,
     restoredDraft,
     seededLine,
@@ -830,42 +828,34 @@ function BoardScreen({
         onError: schemeError,
     });
 
-    // «Я-7»: every table still on paper on the SAVED scheme becomes a row, switched off.
-    const mint = useMutation({
-        mutationFn: (version: number) => productionApi.mintPaperTables(version),
+    // «Я-19» D7: «Стіл» asks the server, which makes the row and its box on the
+    // SAVED scheme in one transaction; the draft is rebased onto the version
+    // that answer carries, so the person's unsaved edits stay unsaved.
+    const addTable = useMutation({
+        mutationFn: (body: { zone: string; x: number; y: number; version: number }) =>
+            productionApi.createWorkplace({
+                zone_item_id: body.zone,
+                x: body.x,
+                y: body.y,
+                version: body.version,
+            }),
         onMutate: () => {
             setSchemeFailure(null);
             setSchemeStale(null);
             setSeedNote(null);
         },
-        onSuccess: (minted) => {
-            schemeSaved(minted);
-            onSchemeDraft(null);
-            setSeedNote(mintedLine(minted.minted));
+        onSuccess: (made) => {
+            schemeSaved(made.hall);
+            const item = made.item;
+            onSchemeDraft((current) =>
+                current && item
+                    ? { ...current, base: made.hall.version, items: [...current.items, item] }
+                    : current,
+            );
+            if (item) setSchemeSelectedId(item.id);
+            if (made.notice) setSeedNote(made.notice);
         },
         onError: schemeError,
-    });
-
-    const createTable = useMutation({
-        mutationFn: (item: HallItem) =>
-            productionApi.createWorkplace({
-                code: item.payload.planned_code ?? '',
-                station_kind: item.payload.station_kind ?? null,
-                label_uk: (item.payload.label_uk ?? '').trim() || (item.payload.planned_code ?? ''),
-            }),
-        onMutate: () => setSchemeFailure(null),
-        onSuccess: (row, item) => {
-            // The table now exists; the scheme points at it from the next save.
-            editScheme((current) =>
-                current.map((existing) =>
-                    existing.id === item.id
-                        ? { ...existing, payload: { workplace_id: row.id } }
-                        : existing,
-                ),
-            );
-        },
-        onError: (error) => setSchemeFailure(stationErrorText(error)),
-        onSettled: refreshTables,
     });
 
     const toggle = useMutation({
@@ -876,20 +866,56 @@ function BoardScreen({
         onSettled: refreshTables,
     });
 
+    // «Я-19» D2: a sticker printed for a table that is off switches it on. The
+    // switch is a write of its own (the card's GET changes nothing), so the
+    // tab is opened inside the press — a popup blocker allows that one — and
+    // pointed at the card only once the table is on.
+    const sticker = useMutation({
+        mutationFn: ({ table }: { table: BoardTable; tab: Window | null }) =>
+            table.is_active
+                ? Promise.resolve(null)
+                : productionApi.switchOnForSticker(table.id),
+        onMutate: () => setSchemeFailure(null),
+        onSuccess: (_on, { table, tab }) => {
+            const url = productionApi.workplaceQrUrl(table.id);
+            if (tab) tab.location.href = url;
+            else window.open(url, '_blank', 'noopener');
+        },
+        onError: (error, { tab }) => {
+            tab?.close();
+            setSchemeFailure(stationErrorText(error));
+        },
+        onSettled: refreshTables,
+    });
+    const openSticker = (table: BoardTable) => {
+        const tab = window.open('', '_blank');
+        if (tab) tab.opener = null;
+        sticker.mutate({ table, tab });
+    };
+
     const addHall = (kind: HallItemKind, fixture?: FixtureKind) => {
         const at = target();
-        const made = makeItem(
-            kind,
-            at.x,
-            at.y,
-            schemeItems,
-            takenCodes(schemeItems, tableList),
-            fixture,
-        );
-        if (typeof made === 'string') {
-            setSchemeFailure(made);
+        if (kind === 'workplace') {
+            // A table is a row from the first press («Я-19»): it needs a zone that
+            // is already saved, and the server places it there.
+            const zone = zoneAt(schemeItems, at.x, at.y);
+            if (!zone) {
+                setSchemeFailure(TABLE_NEEDS_A_ZONE);
+                return;
+            }
+            if (!savedHall.some((item) => item.id === zone.id)) {
+                setSchemeFailure(ZONE_NOT_SAVED);
+                return;
+            }
+            addTable.mutate({
+                zone: zone.id,
+                x: at.x,
+                y: at.y,
+                version: schemeDraft?.base ?? schemeVersion,
+            });
             return;
         }
+        const made = makeItem(kind, at.x, at.y, schemeItems, fixture);
         setSchemeFailure(null);
         editScheme((current) => [...current, made]);
         setSchemeSelectedId(made.id);
@@ -931,26 +957,14 @@ function BoardScreen({
                       // counts are said after the fill, from what it did.
                       message:
                           'На схему ляжуть приміщення, зони, фідери, стелажі, обладнання й столи з «СХЕМА ЗАЛУ НАРЯД.xlsx». ' +
-                          'Столи пайки й зварки одразу з’являться в списку столів — вимкненими: вони не ' +
-                          'приймають сканувань і не друкуються, доки їх не ввімкнуть. Видалити стіл потім ' +
-                          'не можна, лише вимкнути. Решта столів лишаться заготовками до «Створити стіл».',
+                          'Усі столи одразу з’являться в списку столів — вимкненими: вони не ' +
+                          'приймають сканувань і не друкуються, доки їх не ввімкнуть або не поставлять ' +
+                          'на них пристрій.',
                       confirmLabel: 'Заповнити схему',
                       cancelLabel: 'Не зараз',
                   },
         );
         if (yes) seed.mutate(replace);
-    };
-
-    const mintPaper = async () => {
-        const count = paperTables(savedHall);
-        const yes = await confirm({
-            title: `Створити ${count} ${plural(count, 'стіл', 'столи', 'столів')} із заготовок?`,
-            message:
-                'Усі будуть вимкнені — на станціях і в QR їх не буде, доки ви не ввімкнете їх у «Столи».',
-            confirmLabel: 'Створити столи',
-            cancelLabel: 'Не зараз',
-        });
-        if (yes) mint.mutate(schemeVersion);
     };
 
     const discardScheme = async () => {
@@ -1093,10 +1107,10 @@ function BoardScreen({
                 }}
                 onRestack={(id, where) => editScheme((current) => restack(current, id, where))}
                 onDone={() => setSchemeSelectedId(null)}
-                onCreateTable={(item) => createTable.mutate(item)}
-                creating={createTable.isPending}
                 onToggleActive={(table) => toggle.mutate(table)}
                 toggling={toggle.isPending}
+                onSticker={openSticker}
+                stickering={sticker.isPending}
             />
         ) : null
     ) : picking ? (
@@ -1171,7 +1185,6 @@ function BoardScreen({
     const offLine = offSchemeLine(over.offScheme, cardLabel);
     const schemeNewer = schemeDraft !== null && schemeVersion > schemeDraft.base;
     const schemeChanges = schemeDraft?.changes ?? 0;
-    const paperCount = paperTables(savedHall);
 
     const saveLine = <SaveLine status={status} doc={doc} onRetry={() => autosave.flush()} />;
     return (
@@ -1317,21 +1330,6 @@ function BoardScreen({
                                   ? 'Перезаповнити зі схеми заводу'
                                   : 'Заповнити з книги залу'}
                         </Button>
-                        {paperCount > 0 && (
-                            <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={
-                                    mint.isPending || schemeChanges > 0 || schemeStale !== null
-                                }
-                                title={schemeChanges > 0 ? 'Спершу збережіть схему' : undefined}
-                                onClick={() => void mintPaper()}
-                            >
-                                {mint.isPending
-                                    ? 'Створюємо…'
-                                    : `Створити всі заготовки (${paperCount})`}
-                            </Button>
-                        )}
                         <span className="ml-auto flex flex-wrap items-center gap-2">
                             <span className="text-xs text-ink-muted">
                                 <SchemeLine changes={schemeChanges} scheme={savedScheme} />

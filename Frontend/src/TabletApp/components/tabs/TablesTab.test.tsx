@@ -40,7 +40,8 @@ const WELDING: WorkplaceWithBinding = {
     station_kind: 'welding',
     label_uk: 'Зварювання 1',
     is_active: true,
-    display_order: 10,
+    first_on_at: null,
+    can_delete: false,
     allowed_posts: null,
     binding: {
         worker_id: 4,
@@ -59,7 +60,8 @@ const SOLDERING: WorkplaceWithBinding = {
     station_kind: 'soldering',
     label_uk: 'Паяння 1',
     is_active: true,
-    display_order: 20,
+    first_on_at: null,
+    can_delete: false,
     allowed_posts: null,
     binding: null,
     printer_id: null,
@@ -153,7 +155,8 @@ describe('TablesTab', () => {
             station_kind: 'soldering',
             label_uk: 'Паяння 1',
             is_active: true,
-            display_order: 20,
+            first_on_at: null,
+            can_delete: false,
             allowed_posts: ['solderer', 'connector_solderer'],
         });
         renderTab();
