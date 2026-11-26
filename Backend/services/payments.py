@@ -296,9 +296,7 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         receipt = paid.get(day.work_date)
         cancelled = voided.get(day.work_date)
         if first <= day.work_date <= last:
-            month_days.append(
-                _day_view(day, amount, rate, receipt, markers, cancelled, receipts)
-            )
+            month_days.append(_day_view(day, amount, rate, receipt, markers, cancelled, receipts))
         if receipt is None:
             unpaid.append(_day_view(day, amount, rate, None, markers, cancelled))
             debt_hours += day.hours
