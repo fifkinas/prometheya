@@ -29,8 +29,8 @@ export function compareCodes(a: string, b: string): number {
     const left = naturalKey(a);
     const right = naturalKey(b);
     for (let i = 0; i < Math.min(left.length, right.length); i += 1) {
-        const x = left[i]!;
-        const y = right[i]!;
+        const x = left[i] ?? '';
+        const y = right[i] ?? '';
         if (typeof x !== typeof y) return typeof x === 'string' ? -1 : 1;
         if (x < y) return -1;
         if (x > y) return 1;
@@ -77,7 +77,7 @@ export function orderTables<T extends { id: number; code: string }>(
         const ra = ranks.get(a.id) ?? off;
         const rb = ranks.get(b.id) ?? off;
         for (let i = 0; i < 4; i += 1) {
-            const d = ra[i]! - rb[i]!;
+            const d = (ra[i] ?? 0) - (rb[i] ?? 0);
             if (d !== 0) return d;
         }
         return compareCodes(a.code, b.code) || a.id - b.id;
