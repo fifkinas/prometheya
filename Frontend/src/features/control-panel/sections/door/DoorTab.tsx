@@ -9,8 +9,8 @@ import {
     Button,
     Card,
     CardHeader,
+    DateField,
     EmptyState,
-    Input,
     Skeleton,
     useToast,
 } from '@/components/ui';
@@ -236,12 +236,11 @@ export default function DoorTab({ canImport }: { canImport: boolean }) {
                 />
                 <div className="mt-4 flex flex-wrap items-end gap-4">
                     <div className="w-44">
-                        <Input
-                            type="date"
+                        <DateField
                             label="Дата"
                             value={day}
                             max={today}
-                            onChange={(event) => setDay(event.target.value)}
+                            onChange={(iso) => setDay(iso ?? '')}
                         />
                     </div>
                     {importDoor}
@@ -393,21 +392,19 @@ export default function DoorTab({ canImport }: { canImport: boolean }) {
                 />
                 <div className="mt-4 flex flex-wrap items-end gap-4">
                     <div className="w-44">
-                        <Input
-                            type="date"
+                        <DateField
                             label="Від"
                             value={from}
                             max={today}
-                            onChange={(e) => setFrom(e.target.value)}
+                            onChange={(iso) => setFrom(iso ?? '')}
                         />
                     </div>
                     <div className="w-44">
-                        <Input
-                            type="date"
+                        <DateField
                             label="До"
                             value={to}
                             max={today}
-                            onChange={(e) => setTo(e.target.value)}
+                            onChange={(iso) => setTo(iso ?? '')}
                         />
                     </div>
                     <Button

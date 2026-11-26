@@ -9,6 +9,7 @@ import {
     Button,
     Card,
     Collapsible,
+    DateField,
     EmptyState,
     Input,
     useConfirm,
@@ -524,19 +525,17 @@ export default function WorkerPaymentsPanel({
                                         >
                                             Очистити
                                         </Button>
-                                        <Input
+                                        <DateField
                                             label="З дати"
                                             inputSize="sm"
-                                            type="date"
                                             value={rangeFrom}
-                                            onChange={(e) => setRangeFrom(e.target.value)}
+                                            onChange={(iso) => setRangeFrom(iso ?? '')}
                                         />
-                                        <Input
+                                        <DateField
                                             label="По дату"
                                             inputSize="sm"
-                                            type="date"
                                             value={rangeTo}
-                                            onChange={(e) => setRangeTo(e.target.value)}
+                                            onChange={(iso) => setRangeTo(iso ?? '')}
                                         />
                                         <Button
                                             variant="secondary"

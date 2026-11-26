@@ -41,7 +41,14 @@ import {
 } from '@/api/production.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { doorKeys, personnelKeys } from '@/api/queryKeys';
-import { Button, FullScreenLoader, LoadFailed, Skeleton, useConfirm } from '@/components/ui';
+import {
+    Button,
+    DateField,
+    FullScreenLoader,
+    LoadFailed,
+    Skeleton,
+    useConfirm,
+} from '@/components/ui';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import {
     resolveAttendanceStatus,
@@ -1239,17 +1246,20 @@ function BoardScreen({
                         </DayButton>
                     );
                 })}
-                <label className="ml-1 flex items-center gap-2 text-xs text-ink-muted">
-                    Інший день
-                    <input
-                        type="date"
-                        value={day ?? ''}
-                        onChange={(e) => {
-                            if (e.target.value) onDay(e.target.value);
-                        }}
-                        className="min-h-11 rounded-md border border-line bg-surface px-2 text-sm text-ink md:min-h-8"
-                    />
-                </label>
+                <div className="ml-1 flex items-center gap-2 text-xs text-ink-muted">
+                    <span>Інший день</span>
+                    <div className="w-40">
+                        <DateField
+                            inputSize="sm"
+                            aria-label="Інший день"
+                            value={day}
+                            onChange={(iso) => {
+                                // An emptied field keeps the chosen day; the field draws it back.
+                                if (iso) onDay(iso);
+                            }}
+                        />
+                    </div>
+                </div>
                 {day !== null && !schemeMode && (
                     <span className="ml-auto flex flex-wrap gap-2">
                         <Button

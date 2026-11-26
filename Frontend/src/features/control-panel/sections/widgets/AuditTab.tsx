@@ -5,7 +5,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { directorApi, type ActionLog, type ActionLogPeriod } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { actionLogsQuery } from '@/features/panel/queries/director';
-import { Button, Card, EmptyState, Input, Pagination } from '@/components/ui';
+import { Button, Card, DateField, EmptyState, Input, Pagination } from '@/components/ui';
 import { todayKyivISO } from '@/lib/date';
 import { serialNeedle } from '@/lib/serial';
 
@@ -288,27 +288,25 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
                     <div className="flex items-center gap-2 whitespace-nowrap">
                         <span className="text-sm text-ink-muted">від</span>
                         <div className="w-40">
-                            <Input
-                                type="date"
+                            <DateField
                                 inputSize="sm"
                                 aria-label="Період від"
                                 value={dateFrom}
                                 max={dateTo || today}
-                                onChange={(e) => editFrom(e.target.value)}
+                                onChange={(iso) => editFrom(iso ?? '')}
                             />
                         </div>
                     </div>
                     <div className="flex items-center gap-2 whitespace-nowrap">
                         <span className="text-sm text-ink-muted">до</span>
                         <div className="w-40">
-                            <Input
-                                type="date"
+                            <DateField
                                 inputSize="sm"
                                 aria-label="Період до"
                                 value={dateTo}
                                 min={dateFrom || undefined}
                                 max={today}
-                                onChange={(e) => editTo(e.target.value)}
+                                onChange={(iso) => editTo(iso ?? '')}
                             />
                         </div>
                     </div>

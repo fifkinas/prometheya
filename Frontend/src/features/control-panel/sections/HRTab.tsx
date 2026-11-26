@@ -7,6 +7,7 @@ import {
     Badge,
     Button,
     Card,
+    DateField,
     EmptyState,
     Input,
     StatCard,
@@ -379,18 +380,20 @@ export default function HRTab({
         <div className="flex min-w-0 flex-col gap-5">
             <Card padding="md">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
-                    <label className="flex min-w-0 flex-col gap-2">
-                        <span className="flex items-center gap-2 text-sm font-semibold text-ink">
-                            <CalendarDays size={16} aria-hidden="true" />
-                            Явка за день
-                        </span>
-                        <input
-                            type="date"
+                    <div className="min-w-0">
+                        <DateField
+                            label={
+                                <>
+                                    <CalendarDays size={16} aria-hidden="true" />
+                                    Явка за день
+                                </>
+                            }
+                            labelClassName="flex items-center gap-2 text-sm font-semibold text-ink"
+                            inputSize="sm"
                             value={attDate}
-                            onChange={(e) => setAttDate(e.target.value)}
-                            className="min-w-0 max-w-full rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
+                            onChange={(iso) => setAttDate(iso ?? '')}
                         />
-                    </label>
+                    </div>
                     {canDownload && (
                         <Button
                             variant="secondary"

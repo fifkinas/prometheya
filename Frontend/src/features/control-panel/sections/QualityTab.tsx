@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CalendarRange } from 'lucide-react';
 
-import { Button, Card, CardHeader, EmptyState, StatCard } from '@/components/ui';
+import { Button, Card, CardHeader, DateField, EmptyState, StatCard } from '@/components/ui';
 import { directorApi } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { daysAgoLocalISO, todayLocalISO } from '@/lib/date';
@@ -151,23 +151,25 @@ export default function QualityTab({ canManage, canManageProduction, part }: Qua
                             Період
                         </span>
                         <div className="flex flex-wrap items-center gap-2">
-                            <input
-                                type="date"
-                                aria-label="Початок періоду"
-                                value={from}
-                                max={to}
-                                onChange={(e) => setFrom(e.target.value)}
-                                className="min-w-0 rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
-                            />
+                            <div className="w-40">
+                                <DateField
+                                    inputSize="sm"
+                                    aria-label="Початок періоду"
+                                    value={from}
+                                    max={to}
+                                    onChange={(iso) => setFrom(iso ?? '')}
+                                />
+                            </div>
                             <span className="text-ink-muted">—</span>
-                            <input
-                                type="date"
-                                aria-label="Кінець періоду"
-                                value={to}
-                                min={from}
-                                onChange={(e) => setTo(e.target.value)}
-                                className="min-w-0 rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
-                            />
+                            <div className="w-40">
+                                <DateField
+                                    inputSize="sm"
+                                    aria-label="Кінець періоду"
+                                    value={to}
+                                    min={from}
+                                    onChange={(iso) => setTo(iso ?? '')}
+                                />
+                            </div>
                         </div>
                     </div>
                     <div className="flex flex-wrap gap-2">

@@ -8,6 +8,7 @@ import {
     Badge,
     Button,
     Card,
+    DateField,
     Input,
     PhotoCropEditor,
     Select,
@@ -586,12 +587,11 @@ export default function RegisterWorkerPanel({
                         />
                     )}
 
-                    <Input
+                    <DateField
                         label="Дата виходу (необов’язково)"
-                        type="date"
                         min={todayLocalISO()}
                         value={startsOn}
-                        onChange={(e) => setStartsOn(e.target.value)}
+                        onChange={(iso) => setStartsOn(iso ?? '')}
                         hint="Порожнє поле — людина вже працює. З майбутньою датою вона чекатиме в архіві й вийде в усі списки того ранку"
                     />
 

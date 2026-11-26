@@ -1,6 +1,6 @@
 import { CalendarDays } from 'lucide-react';
 
-import { Card } from '@/components/ui';
+import { Card, DateField } from '@/components/ui';
 import { todayKyivISO } from '@/lib/date';
 
 interface CabinetDayFieldProps {
@@ -19,21 +19,24 @@ interface CabinetDayFieldProps {
 export function CabinetDayField({ day, onChange }: CabinetDayFieldProps) {
     return (
         <Card padding="md">
-            <label className="flex max-w-full min-w-0 flex-col gap-2 sm:max-w-[280px]">
-                <span className="flex items-center gap-2 text-sm font-semibold text-ink">
-                    <CalendarDays size={16} aria-hidden="true" />
-                    Дані за день
-                </span>
-                <input
-                    type="date"
+            <div className="max-w-full min-w-0 sm:max-w-[280px]">
+                <DateField
+                    label={
+                        <>
+                            <CalendarDays size={16} aria-hidden="true" />
+                            Дані за день
+                        </>
+                    }
+                    labelClassName="flex items-center gap-2 text-sm font-semibold text-ink"
+                    inputSize="sm"
                     value={day}
                     max={todayKyivISO()}
-                    onChange={(e) => {
-                        if (e.target.value) onChange(e.target.value);
+                    onChange={(iso) => {
+                        // An emptied field keeps the day on screen; the field draws it back.
+                        if (iso) onChange(iso);
                     }}
-                    className="max-w-full min-w-0 rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
                 />
-            </label>
+            </div>
         </Card>
     );
 }

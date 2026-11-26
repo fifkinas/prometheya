@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 
-import { Card, TabPanel, Tabs } from '@/components/ui';
+import { Card, DateField, TabPanel, Tabs } from '@/components/ui';
 import type { RosterStatusFilter } from '@/features/control-panel/sections/director.utils';
 
 import type { StaffMember } from '@/api/admin.api';
@@ -274,18 +274,20 @@ export default function MainTab({
             {!fitsWindow && (
                 <>
                     <Card padding="md">
-                        <label className="flex min-w-0 max-w-full flex-col gap-2 sm:max-w-[280px]">
-                            <span className="flex items-center gap-2 text-sm font-semibold text-ink">
-                                <CalendarDays size={16} aria-hidden="true" />
-                                Дані за день
-                            </span>
-                            <input
-                                type="date"
+                        <div className="min-w-0 max-w-full sm:max-w-[280px]">
+                            <DateField
+                                label={
+                                    <>
+                                        <CalendarDays size={16} aria-hidden="true" />
+                                        Дані за день
+                                    </>
+                                }
+                                labelClassName="flex items-center gap-2 text-sm font-semibold text-ink"
+                                inputSize="sm"
                                 value={attDate}
-                                onChange={(e) => setAttDate(e.target.value)}
-                                className="min-w-0 max-w-full rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
+                                onChange={(iso) => setAttDate(iso ?? '')}
                             />
-                        </label>
+                        </div>
                     </Card>
 
                     <MyAttendanceCard />

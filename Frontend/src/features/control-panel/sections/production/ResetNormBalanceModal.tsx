@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { productionChartsApi } from '@/api/productionCharts.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Button, Input, Modal, useToast } from '@/components/ui';
+import { Button, DateField, Modal, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { daysBeforeISO, formatFullDate, todayKyivISO } from '@/lib/date';
 
@@ -76,12 +76,11 @@ export default function ResetNormBalanceModal({ workerId, onClose }: ResetNormBa
         >
             <div className="flex flex-col gap-3">
                 <div className="w-44">
-                    <Input
-                        type="date"
+                    <DateField
                         label="Рахувати з"
                         value={resetFrom}
                         max={tomorrow}
-                        onChange={(event) => setResetFrom(event.target.value)}
+                        onChange={(iso) => setResetFrom(iso ?? '')}
                     />
                 </div>
                 <div className="flex flex-col gap-1">

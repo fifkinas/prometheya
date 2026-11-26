@@ -2,7 +2,16 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LogOut, Printer, QrCode, TrendingUp } from 'lucide-react';
 
-import { Badge, Button, Card, CardHeader, Input, useConfirm, useToast } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Card,
+    CardHeader,
+    DateField,
+    Input,
+    useConfirm,
+    useToast,
+} from '@/components/ui';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { postOptions, staffApi } from '@/api/staff.api';
@@ -288,12 +297,11 @@ export function AdminDashboard({
                     />
 
                     <div className="flex flex-col gap-4">
-                        <Input
+                        <DateField
                             label="Дата звіту"
-                            type="date"
                             inputSize="lg"
                             value={reportDate}
-                            onChange={(e) => setReportDate(e.target.value)}
+                            onChange={(iso) => setReportDate(iso ?? '')}
                         />
                         <Button
                             variant="primary"

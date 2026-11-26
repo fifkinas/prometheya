@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { staffApi, type WorkerPayRate } from '@/api/staff.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Button, Input, useToast } from '@/components/ui';
+import { Button, DateField, Input, useToast } from '@/components/ui';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { PER_HOUR, perHour } from '@/lib/money';
 
@@ -168,12 +168,11 @@ export default function PersonPayRate({ workerId }: PersonPayRateProps) {
                             value={amount}
                             onChange={(e) => setAmount(e.target.value)}
                         />
-                        <Input
+                        <DateField
                             label="Діє з"
-                            type="date"
                             inputSize="sm"
                             value={validFrom}
-                            onChange={(e) => setValidFrom(e.target.value)}
+                            onChange={(iso) => setValidFrom(iso ?? '')}
                         />
                         <Input
                             label="Примітка"
@@ -220,12 +219,11 @@ export default function PersonPayRate({ workerId }: PersonPayRateProps) {
                     }}
                 >
                     <div className="w-44">
-                        <Input
+                        <DateField
                             label="Діє з"
-                            type="date"
                             inputSize="sm"
                             value={validFrom}
-                            onChange={(e) => setValidFrom(e.target.value)}
+                            onChange={(iso) => setValidFrom(iso ?? '')}
                         />
                     </div>
                     <Button

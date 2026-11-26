@@ -17,6 +17,7 @@ import {
     Button,
     Card,
     CardHeader,
+    DateField,
     Input,
     Select,
     Skeleton,
@@ -385,12 +386,11 @@ function Shortage({ order }: { order: OrderDetail }) {
         >
             <div className="flex flex-wrap items-end gap-3">
                 <div className="w-48">
-                    <Input
-                        type="date"
+                    <DateField
                         label="Довеземо до"
                         inputSize="sm"
                         value={eta}
-                        onChange={(e) => setEta(e.target.value)}
+                        onChange={(iso) => setEta(iso ?? '')}
                     />
                 </div>
                 <div className="min-w-0 flex-1 basis-64">

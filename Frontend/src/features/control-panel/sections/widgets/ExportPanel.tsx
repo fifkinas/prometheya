@@ -14,6 +14,7 @@ import {
     Button,
     Card,
     CardHeader,
+    DateField,
     Input,
     Modal,
     Switch,
@@ -335,11 +336,10 @@ export default function ExportPanel({
             <div className="flex flex-col gap-5">
                 <div className="flex flex-wrap items-end gap-3">
                     <div className="w-full max-w-[170px]">
-                        <Input
+                        <DateField
                             label="Дата"
-                            type="date"
                             value={exportDate}
-                            onChange={(e) => setExportDate(e.target.value)}
+                            onChange={(iso) => setExportDate(iso ?? '')}
                         />
                     </div>
 
@@ -407,19 +407,17 @@ export default function ExportPanel({
                 <div className="flex flex-col gap-2 border-t border-line pt-4">
                     <div className="flex flex-wrap items-end gap-3">
                         <div className="w-full max-w-[170px]">
-                            <Input
+                            <DateField
                                 label="Від"
-                                type="date"
                                 value={bookStart}
-                                onChange={(e) => setBookStart(e.target.value)}
+                                onChange={(iso) => setBookStart(iso ?? '')}
                             />
                         </div>
                         <div className="w-full max-w-[170px]">
-                            <Input
+                            <DateField
                                 label="До"
-                                type="date"
                                 value={bookEnd}
-                                onChange={(e) => setBookEnd(e.target.value)}
+                                onChange={(iso) => setBookEnd(iso ?? '')}
                             />
                         </div>
                         {canExportSalary && (

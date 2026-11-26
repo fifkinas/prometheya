@@ -4,7 +4,7 @@ import { FileSpreadsheet } from 'lucide-react';
 
 import { directorApi, type Material, type Warehouse, type WarehouseMove } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Button, Input, Select } from '@/components/ui';
+import { Button, DateField, Select } from '@/components/ui';
 import { amount as quantityWords } from '@/features/control-panel/sections/orders/amount';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { serialForPeople } from '@/lib/serial';
@@ -144,27 +144,25 @@ export default function MovesPanel({ materials, warehouses }: MovesPanelProps) {
                     <div className="flex items-center gap-2 whitespace-nowrap">
                         <span className="text-sm text-ink-muted">від</span>
                         <div className="w-40">
-                            <Input
-                                type="date"
+                            <DateField
                                 inputSize="sm"
                                 aria-label="Період від"
                                 value={dateFrom}
                                 max={dateTo || today}
-                                onChange={(e) => edit(setDateFrom)(e.target.value)}
+                                onChange={(iso) => edit(setDateFrom)(iso ?? '')}
                             />
                         </div>
                     </div>
                     <div className="flex items-center gap-2 whitespace-nowrap">
                         <span className="text-sm text-ink-muted">до</span>
                         <div className="w-40">
-                            <Input
-                                type="date"
+                            <DateField
                                 inputSize="sm"
                                 aria-label="Період до"
                                 value={dateTo}
                                 min={dateFrom || undefined}
                                 max={today}
-                                onChange={(e) => edit(setDateTo)(e.target.value)}
+                                onChange={(iso) => edit(setDateTo)(iso ?? '')}
                             />
                         </div>
                     </div>

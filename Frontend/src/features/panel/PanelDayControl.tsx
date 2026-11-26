@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 
-import { Button } from '@/components/ui';
+import { Button, DateField } from '@/components/ui';
 import { useMotionAllowed } from '@/hooks/useMotionAllowed';
 
 import { dayWords, dayWordsShort, shiftDay, usePanelDay } from './panelDay';
@@ -111,18 +111,19 @@ export default function PanelDayControl({ time, row = false }: PanelDayControlPr
                             >
                                 <ChevronLeft size={18} aria-hidden="true" />
                             </button>
-                            <input
-                                type="date"
-                                value={day}
-                                max={today}
-                                aria-label="День, за який показано дані"
-                                onChange={(e) => {
-                                    const picked = e.target.value;
-                                    // A typed day after today is no day to show.
-                                    if (picked && picked <= today) setDay(picked);
-                                }}
-                                className="tnum h-11 min-w-0 flex-1 rounded-md border border-line bg-surface px-2 text-sm text-ink"
-                            />
+                            <div className="min-w-0 flex-1">
+                                <DateField
+                                    inputSize="sm"
+                                    value={day}
+                                    max={today}
+                                    aria-label="День, за який показано дані"
+                                    onChange={(picked) => {
+                                        // A typed day after today is no day to show; the
+                                        // field draws the shown day back.
+                                        if (picked && picked <= today) setDay(picked);
+                                    }}
+                                />
+                            </div>
                             <button
                                 type="button"
                                 className={STEP}

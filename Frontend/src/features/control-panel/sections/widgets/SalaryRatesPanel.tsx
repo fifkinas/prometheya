@@ -4,7 +4,7 @@ import { Wallet } from 'lucide-react';
 
 import { directorApi, type PayRateRow } from '@/api/director.api';
 import { directorKeys, staffKeys } from '@/api/queryKeys';
-import { Button, Card, CardHeader, Input, Skeleton, useToast } from '@/components/ui';
+import { Button, Card, CardHeader, DateField, Input, Skeleton, useToast } from '@/components/ui';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { PER_HOUR, perHour } from '@/lib/money';
 
@@ -172,12 +172,11 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                 />
             </div>
             <div className="w-44">
-                <Input
+                <DateField
                     label="Діє з"
-                    type="date"
                     inputSize="sm"
                     value={validFrom}
-                    onChange={(e) => setValidFrom(e.target.value)}
+                    onChange={(iso) => setValidFrom(iso ?? '')}
                 />
             </div>
             <Button
@@ -447,12 +446,11 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                                 />
                             </div>
                             <div className="w-44">
-                                <Input
+                                <DateField
                                     label="Діє з"
-                                    type="date"
                                     inputSize="sm"
                                     value={validFrom}
-                                    onChange={(e) => setValidFrom(e.target.value)}
+                                    onChange={(iso) => setValidFrom(iso ?? '')}
                                 />
                             </div>
                             <Button

@@ -198,4 +198,68 @@ describe('DateField', () => {
         await user.tab();
         expect(field()).toHaveAccessibleDescription(UNREADABLE_DAY);
     });
+    it('reports a whole «дд.мм.рррр» as it is typed, as the browser’s field did, and once only', async () => {
+        const user = userEvent.setup();
+        const onChange = vi.fn();
+        render(<Harness onChange={onChange} />);
+        await user.type(field(), '12.12.202');
+        expect(onChange).not.toHaveBeenCalled();
+        await user.type(field(), '6');
+        expect(onChange).toHaveBeenCalledTimes(1);
+        expect(onChange).toHaveBeenLastCalledWith('2026-12-12');
+        await user.tab();
+        expect(onChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('a day the caller refuses goes back to the day it kept', async () => {
+        const user = userEvent.setup();
+        function Keeper() {
+            const [day, setDay] = useState('2026-11-20');
+            return (
+                <DateField
+                    aria-label="День"
+                    value={day}
+                    max="2026-11-26"
+                    onChange={(iso) => {
+                        // A filter that keeps an empty field and a future day out.
+                        if (iso && iso <= '2026-11-26') setDay(iso);
+                    }}
+                />
+            );
+        }
+        render(<Keeper />);
+        const day = screen.getByLabelText('День');
+        await user.clear(day);
+        await user.tab();
+        expect(day).toHaveValue('20.11.2026');
+        await user.clear(day);
+        await user.type(day, '01.01.2030');
+        expect(day).toHaveValue('20.11.2026');
+        await user.clear(day);
+        await user.type(day, '25.11.2026');
+        expect(day).toHaveValue('25.11.2026');
+    });
+
+    it('takes an empty string as an empty field and reports nothing for it', async () => {
+        const user = userEvent.setup();
+        const onChange = vi.fn();
+        render(<DateField aria-label="Від" value="" onChange={onChange} />);
+        const from = screen.getByLabelText('Від');
+        expect(from).toHaveValue('');
+        await user.click(from);
+        await user.tab();
+        expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('passes `max` to the picker, and a disabled field neither types nor offers the calendar', () => {
+        proto.showPicker = vi.fn();
+        const { container, rerender } = render(
+            <DateField aria-label="По" value={null} max="2026-11-25" onChange={vi.fn()} />,
+        );
+        expect(container.querySelector('input[type="date"]')).toHaveAttribute('max', '2026-11-25');
+        rerender(<DateField aria-label="По" value={null} disabled required onChange={vi.fn()} />);
+        expect(screen.getByLabelText('По')).toBeDisabled();
+        expect(screen.getByLabelText('По')).toBeRequired();
+        expect(screen.queryByRole('button', { name: 'Обрати дату в календарі' })).toBeNull();
+    });
 });

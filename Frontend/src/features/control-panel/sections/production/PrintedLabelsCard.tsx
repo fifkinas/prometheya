@@ -4,7 +4,7 @@ import { Printer } from 'lucide-react';
 
 import { productionApi, type PrintedLabels, type PrintedRun } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Badge, Button, Card, CardHeader, Skeleton } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, DateField, Skeleton } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { daysBeforeISO, daysInRange, todayKyivISO } from '@/lib/date';
 import { kyivDayClock } from './kyivClock';
@@ -184,21 +184,23 @@ export default function PrintedLabelsCard() {
 
             <div className="mb-4 flex flex-col gap-3 border-b border-line pb-4 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex flex-wrap items-center gap-2">
-                    <input
-                        type="date"
-                        aria-label="Початок періоду"
-                        value={range.start}
-                        onChange={(e) => setEdge('start', e.target.value)}
-                        className="min-w-0 rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink outline-none transition-colors focus:border-accent"
-                    />
+                    <div className="w-40">
+                        <DateField
+                            inputSize="sm"
+                            aria-label="Початок періоду"
+                            value={range.start}
+                            onChange={(iso) => setEdge('start', iso ?? '')}
+                        />
+                    </div>
                     <span className="text-ink-muted">—</span>
-                    <input
-                        type="date"
-                        aria-label="Кінець періоду"
-                        value={range.end}
-                        onChange={(e) => setEdge('end', e.target.value)}
-                        className="min-w-0 rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink outline-none transition-colors focus:border-accent"
-                    />
+                    <div className="w-40">
+                        <DateField
+                            inputSize="sm"
+                            aria-label="Кінець періоду"
+                            value={range.end}
+                            onChange={(iso) => setEdge('end', iso ?? '')}
+                        />
+                    </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
                     {PRESETS.map((item) => (
