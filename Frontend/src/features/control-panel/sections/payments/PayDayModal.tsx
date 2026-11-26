@@ -209,6 +209,17 @@ export default function PayDayModal({
                             <Banknote size={16} aria-hidden="true" />
                             Оплачено: {money(day.receipt.amount)} за {hours(day.receipt.hours)}
                         </div>
+                        {/* «Щ-7» D4: the whole receipt names exactly the days it
+                            settled, so a receipt with gaps never reads as the
+                            whole stretch paid. Absent from an older server. */}
+                        {day.receipt.days_phrase && (
+                            <div className="text-xs text-ink-muted">
+                                Чек №{day.payout_id}: {day.receipt.days} дн. —{' '}
+                                {day.receipt.days_phrase}
+                                {day.receipt.total !== undefined &&
+                                    ` · ${money(day.receipt.total)}`}
+                            </div>
+                        )}
                         {receiptDiffers && (
                             <div className="text-xs text-ink-muted">
                                 Табель тепер каже {hours(day.hours)}. Виплата не зміниться, різниця

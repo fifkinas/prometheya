@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
     NO_FILTERS,
     dayHeading,
+    dayRuns,
+    daysPhrase,
     filtersActive,
     periodLabel,
     periodProblem,
@@ -114,5 +116,41 @@ describe('visibleTotals', () => {
 
     it('is nought for no rows', () => {
         expect(visibleTotals([])).toEqual({ periodAmount: 0, debtAmount: 0, debtDays: 0 });
+    });
+});
+
+/** «Щ-7»: the same cases as the server's `tests/test_days_phrase.py`. */
+describe('daysPhrase', () => {
+    const nov = (...days: number[]) => days.map((d) => `2026-11-${String(d).padStart(2, '0')}`);
+    const newYear = ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02'];
+
+    it.each([
+        ['one day', nov(14), '14.11.2026'],
+        ['a run', nov(3, 4, 5, 6, 7), '03.11–07.11.2026'],
+        ['three runs', nov(3, 4, 5, 10, 14, 15), '03.11–05.11, 10.11, 14.11–15.11.2026'],
+        [
+            'eight runs',
+            nov(1, 3, 5, 7, 9, 11, 13, 15),
+            '01.11, 03.11, 05.11, 07.11, 09.11, 11.11.2026 … і ще 2 дн. ' +
+                '(усього 8 дн. з 01.11.2026 по 15.11.2026)',
+        ],
+        ['a run across the new year', newYear, '30.12.2026–02.01.2027'],
+        [
+            'two years, every date with its year',
+            ['2026-12-28', ...newYear],
+            '28.12.2026, 30.12.2026–02.01.2027',
+        ],
+        ['unsorted, a duplicate', nov(5, 3, 4, 4), '03.11–05.11.2026'],
+        ['nothing', [], ''],
+    ])('%s', (_name, dates, phrase) => {
+        expect(daysPhrase(dates)).toBe(phrase);
+    });
+
+    it('runs by the calendar, not by working days', () => {
+        // A Friday and the Monday after are two runs: no schedule is consulted.
+        expect(dayRuns(nov(20, 23))).toEqual([
+            ['2026-11-20', '2026-11-20'],
+            ['2026-11-23', '2026-11-23'],
+        ]);
     });
 });

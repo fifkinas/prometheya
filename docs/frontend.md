@@ -2139,20 +2139,56 @@ the dossier and as a dialog opened out of the payments grid — because «скі
   one — and the POST carries dates, never an amount.
 - **Nothing is typed by default («Щ», 16.10.2026).** The two rate inputs went:
   each day carries `rate` (amount, label, source) from the server, the debt
-  carries `by_rate`, and above «Оплатити зараз» the panel draws one line per rate
+  carries `by_rate`, and under «Розрахувати зараз» the panel draws one line per rate
   in the selection — «Висока 180 ₴/год × 56 год = 10 080 ₴» — grouped from the
   ticked days (`rateLines`), then «Разом». An unpaid row reads «8 год × 180
   ₴/год (Висока)» and wraps rather than truncates at 375 px. The one field left
   is the owner's answer (B): «Інша сума для цих днів, ₴/год», empty by default;
   filled, the POST sends `rate_override`, the preview «Попередньо: 16 год ×
   200 ₴/год = 3 200 ₴ — сервер перерахує» is the only arithmetic in the
-  browser, the button over ticked days names the same figure («Оплатити
-  вибрані: 2 дн. — попередньо 4 500 ₴»), and the receipt line is frozen
+  browser, the bar over the picked days names the same figure («Оплатити
+  2 дн. · попередньо 4 500 ₴»), and the receipt line is frozen
   «вручну». Nothing typed is ignored (`readOverride`): empty, a number > 0 with
   at most two decimals, or the line under the field «Введіть суму більшу за
   нуль (не більше двох знаків після коми) або залиште поле порожнім» with
   «Оплатити» disabled. The toast repeats the receipt's header (`rates`).
   Calendar cells print the day's sum through `money()`.
+- **The calendar is the picker («Щ-7», P-162, 26.11.2026).** The owner pressed
+  a day on the calendar and got the day's correction: the picker stood below,
+  where he did not look. Now, for whoever pays, an owed cell is a toggle
+  (`aria-pressed`, «Обрати день … до оплати»): a press puts the day into the
+  payment — `ring-2 ring-accent` and a tick in the corner, never colour alone —
+  and the next takes it out. A paid day still opens its receipt; an absent or
+  blank day still opens the correction for `override_attendance`; an owed
+  day's correction moved to its row under the calendar, «Змінити». The tick
+  list and the calendar are one `selected` set. **Mouse and pen sweep:** press
+  and drag, and every owed day the pointer crosses (`onPointerEnter`) takes the
+  state the first one got; a released pen capture lets the cells hear it, a
+  `pointerup` anywhere ends it, and the click after the same press is not
+  counted twice (`detail` 0 is a keyboard press and always toggles). Shift +
+  press extends from the last pressed day over the owed days between, paid ones
+  passed over. **A finger only taps** — a calendar that swallowed the finger
+  would stop a phone from scrolling, so `pointerType === 'touch'` starts
+  nothing and the range on a phone is «З дати» / «По дату» (a long-press
+  sweep on the phone is a named follow-up, not built). **The bar** under the
+  calendar: «До оплати: 3 дн. · 3 600 ₴» and «Оплатити 3 дн. · 3 600 ₴», the
+  sum of the picked days' `amount` from the same read (a backend test holds it
+  equal to the receipt's total); nothing picked — the button is inactive and
+  the line reads «Оберіть дні в календарі або нижче». There is no «pay the
+  whole debt» default any more: «Обрати всі» is that. «Розрахувати зараз»
+  folds the rate lines, «Разом» and «Інша сума для цих днів», and never folds a
+  typed amount out of sight. **The days are named as they are:**
+  `core/days_phrase.days_phrase` and its twin `daysPhrase` — one day
+  «14.11.2026», a run «03.11–07.11.2026», runs with gaps «03.11–05.11, 10.11,
+  14.11–15.11.2026» (the year once when one year, every date with its year
+  otherwise), more than six runs the first six and «… і ще N дн. (усього n дн.
+  з … по …)»; calendar runs, never working days. It is in the journal line
+  and the person's journal («Оплачено «…»: 3 дн. за 17.11–18.11, 20.11.2026,
+  …»), the toast (`days_phrase` from the route, which keeps `period`), the
+  confirm («{ПІБ}: 3 дн. — 17.11–18.11, 20.11.2026», then «До оплати: …») and
+  the receipt of a paid day (`receipt.days_phrase`, `days`, `total` — «Чек №…:
+  3 дн. — … · 3 600 ₴»). The Excel sheets name a report period and did not
+  change.
 - **«Ставка» on top (`PersonPayRate`, behind `canPay`).** «За посадою: Висока
   180 ₴/год» or «Особиста: 200 ₴/год з 01.10.2026», the next entry if one is
   dated later, and two inline forms: «Задати особисту ставку» (amount, «Діє з»
@@ -2190,7 +2226,7 @@ the dossier and as a dialog opened out of the payments grid — because «скі
   aside rather than answer «нікого» under a dropdown that no longer offers it.
 - **Both screens are behind `export_salary`**, the same right as the payroll
   workbook, because this is salary information. The nav entry, the «Оплати» tab
-  in the dossier and on a «Люди» card, and the «Оплатити зараз» button are all
+  in the dossier and on a «Люди» card, and the bar's «Оплатити» are all
   gated on it; a holder of the right minus the button does not exist, but a
   reader who can see a debt and not settle it does — `canPay` draws the panel
   without the rate fields.

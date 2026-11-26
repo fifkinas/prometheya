@@ -54,7 +54,20 @@ export const PayDaySchema = z.object({
      * beside the timesheet's figures when they disagree — a day corrected
      * after payment — because the difference is the fact worth arguing about.
      */
-    receipt: z.object({ hours: z.number(), amount: z.number() }).nullable(),
+    receipt: z
+        .object({
+            hours: z.number(),
+            amount: z.number(),
+            /**
+             * «Щ-7»: the whole receipt the day belongs to — its days named as
+             * calendar runs, their count, the sum handed over. Optional, so a
+             * rolled-back server still validates and the line is left out.
+             */
+            days: z.number().optional(),
+            days_phrase: z.string().optional(),
+            total: z.number().optional(),
+        })
+        .nullable(),
     /**
      * Who put the mark on this day, and when («Р-12»).
      *
