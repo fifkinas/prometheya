@@ -196,10 +196,10 @@ NO_PAPER_TABLES = (
 )
 # «Я-19» D7: where a new table goes, and what stops it.
 NO_SUCH_ZONE = "Такої зони на збереженій схемі немає — збережіть схему й спробуйте ще раз."
-NO_ZONE_FOR_LETTER = (
-    "На схемі немає зони з літерою «{letter}» — додайте стіл на схемі, усередині потрібної зони."
+NO_CODE_NO_ZONE = "Введіть код стола або додайте стіл на схемі, усередині потрібної зони."
+OFF_SCHEME = (
+    "Стіл створено поза схемою: на схемі немає зони з його літерою — поставте його на схему."
 )
-NO_LETTER_FOR_CODE = "Код «{code}» не починається з літери зони — додайте стіл на схемі."
 ZONE_WITHOUT_LETTER = "У зони «{zone}» немає літери — введіть код стола."
 CODE_TAKEN = "Код «{code}» уже має стіл «{label}» — оберіть інший код."
 PUT_IN_CORNER = "Стіл поставлено в кут зони — переставте його на схемі."
@@ -1293,8 +1293,15 @@ def _zones_in_reading_order(items: Sequence[Any]) -> list[dict[str, Any]]:
     return sorted(zones, key=lambda zone: (int(zone.get("y") or 0), int(zone.get("x") or 0)))
 
 
-def _zone_for(items: Sequence[Any], zone_item_id: str | None, code: str | None) -> dict[str, Any]:
-    """The zone a new table goes into: named by its item id, or by the code's letter."""
+def _zone_for(
+    items: Sequence[Any], zone_item_id: str | None, code: str | None
+) -> dict[str, Any] | None:
+    """The zone a new table goes into: named by its item id, or by the code's letter.
+
+    A zone named and not on the saved scheme is refused -- the page drew over a
+    scheme that has changed. A code whose letter no zone carries gives None:
+    the table is made off the scheme («Поза схемою»), never refused for it.
+    """
     if zone_item_id is not None:
         for item in items:
             if (
@@ -1305,12 +1312,10 @@ def _zone_for(items: Sequence[Any], zone_item_id: str | None, code: str | None) 
                 return item
         raise ValidationError(NO_SUCH_ZONE)
     letter = hall_codes.letter_of_code(code or "")
-    if letter is None:
-        raise ValidationError(NO_LETTER_FOR_CODE.format(code=code or ""))
     for zone in _zones_in_reading_order(items):
-        if (zone.get("payload") or {}).get("letter") == letter:
+        if letter is not None and (zone.get("payload") or {}).get("letter") == letter:
             return zone
-    raise ValidationError(NO_ZONE_FOR_LETTER.format(letter=letter))
+    return None
 
 
 def _new_item_id(items: Sequence[Any], code: str) -> str:
@@ -1340,47 +1345,47 @@ async def create_table(
 ) -> dict[str, Any]:
     """A new table: its row and its place on the hall's scheme, in one transaction (P-161 D7).
 
-    The zone is named by its item id (the scheme, the device picker's quick
-    form) or, for the «Столи» form that knows only a code, read from the
-    code's letter -- the first zone with that letter in reading order. Without
-    a code the zone's letter suggests one (`hall_codes.suggest_code`); the
-    stage follows the letter unless the caller said one (`kind_given`), and
-    the name starts as «Пайка 1_3». With `x` and `y` the table stands there
-    (snapped to the half-cell grid); without them it takes the first free cell
-    of the zone, and a full zone gives its corner and the sentence that says
-    so -- it never refuses. The row is created switched off and never on (D1).
+    The zone is named by its item id (the scheme) or, for the «Столи» form
+    that knows only a code, read from the code's letter -- the first zone with
+    that letter in reading order. Without a code the zone's letter suggests
+    one (`hall_codes.suggest_code`); the stage follows the letter unless the
+    caller said one (`kind_given`), and the name starts as «Пайка 1_3». With
+    `x` and `y` the table stands there (snapped to the half-cell grid);
+    without them it takes the first free cell of the zone, and a full zone
+    gives its corner and the sentence that says so -- placement never refuses.
+    A code whose letter no zone carries makes the table off the scheme, and
+    the sentence says that too. The row is created switched off and never on
+    (D1).
 
     `version`, when given, is the scheme version the caller drew over; a newer
     one is the 409 a save meets. The document is locked first, its version
-    bumped and the floor told, as a save does.
+    bumped and the floor told, as a save does. The answer is the table's row
+    (the shape `PUT /workplaces/{id}` answers) plus `item`, `hall` and
+    `notice`.
     """
     document = await _document(db, HALL, lock=True)
     if version is not None and version != document.version:
         raise _stale(document)
     before = list(document.items or [])
 
-    zone = _zone_for(before, zone_item_id, code)
-    zone_payload = zone.get("payload") or {}
-    letter = zone_payload.get("letter")
-    if code is None or not code.strip():
+    typed = (code or "").strip()
+    if typed:
+        # The code's own rule first, so a bad code reads as the code's fault.
+        clean_workplace(typed, station_kind if kind_given else None, label_uk or typed)
+    zone = _zone_for(before, zone_item_id, typed or None)
+    zone_payload = (zone or {}).get("payload") or {}
+    letter = zone_payload.get("letter") if zone is not None else hall_codes.letter_of_code(typed)
+    if not typed:
+        if zone is None:
+            raise ValidationError(NO_CODE_NO_ZONE)
         if not letter:
             raise ValidationError(ZONE_WITHOUT_LETTER.format(zone=zone_payload.get("label") or ""))
         taken = (await db.execute(select(Workplace.code))).scalars().all()
-        code = hall_codes.suggest_code(letter, taken)
+        typed = hall_codes.suggest_code(letter, taken)
     kind = station_kind if kind_given else hall_codes.stage_of_letter(letter)
-    clean_code = (code or "").strip().lower()
+    clean_code = typed.lower()
     name = (label_uk or "").strip() or hall_codes.default_label(letter, clean_code)
     fields = clean_workplace(clean_code, kind, name)
-
-    notice: str | None = None
-    if x is not None and y is not None:
-        at = (hall_codes.snap(x), hall_codes.snap(y))
-    else:
-        cell = hall_codes.free_cell(zone, before)
-        if cell is None:
-            cell = (int(zone.get("x") or 0), int(zone.get("y") or 0))
-            notice = PUT_IN_CORNER
-        at = cell
 
     row_id = (
         await db.execute(
@@ -1401,43 +1406,58 @@ async def create_table(
         ).scalar_one_or_none()
         raise ConflictError(CODE_TAKEN.format(code=fields["code"], label=holder or fields["code"]))
 
-    item = {
-        "id": _new_item_id(before, fields["code"]),
-        "kind": "workplace",
-        "x": at[0],
-        "y": at[1],
-        "w": hall_codes.TABLE_W,
-        "h": hall_codes.TABLE_H,
-        "z": max([0, *(int(i.get("z") or 0) for i in before if isinstance(i, dict))]) + 1,
-        "payload": {"workplace_id": row_id},
-    }
-    items = await clean_items(db, [*before, item])
-    document.items = items
-    document.version += 1
-    document.updated_by_name = actor.full_name
-    document.updated_at = now_kyiv()
-    zone_words = zone_payload.get("label") or ""
+    notice: str | None = None
+    item: dict[str, Any] | None = None
+    items = before
+    if zone is None:
+        notice = OFF_SCHEME
+        where = "поза схемою залу"
+    else:
+        if x is not None and y is not None:
+            at = (hall_codes.snap(x), hall_codes.snap(y))
+        else:
+            cell = hall_codes.free_cell(zone, before)
+            if cell is None:
+                cell = (int(zone.get("x") or 0), int(zone.get("y") or 0))
+                notice = PUT_IN_CORNER
+            at = cell
+        item = {
+            "id": _new_item_id(before, fields["code"]),
+            "kind": "workplace",
+            "x": at[0],
+            "y": at[1],
+            "w": hall_codes.TABLE_W,
+            "h": hall_codes.TABLE_H,
+            "z": max([0, *(int(i.get("z") or 0) for i in before if isinstance(i, dict))]) + 1,
+            "payload": {"workplace_id": row_id},
+        }
+        items = await clean_items(db, [*before, item])
+        document.items = items
+        document.version += 1
+        document.updated_by_name = actor.full_name
+        document.updated_at = now_kyiv()
+        where = f"у зоні «{zone_payload.get('label') or ''}» на схемі залу"
     db.add(
         AdminActionLog(
             admin_name=actor.full_name,
             action_type=JOURNAL_ACTION,
-            description=(
-                f"Додано стіл «{fields['label_uk']}» ({fields['code']}) у зоні «{zone_words}» "
-                "на схемі залу, вимкнений"
-            ),
+            description=f"Додано стіл «{fields['label_uk']}» ({fields['code']}) {where}, вимкнений",
         )
     )
     await db.commit()
     await db.refresh(document)
     row = await db.get(Workplace, row_id)
     view = {
-        "workplace": workplace_dict(row) if row is not None else {"id": row_id, **fields},
+        **(workplace_dict(row) if row is not None else {"id": row_id, **fields}),
+        "printer_id": None,
+        "printer_label": None,
         "item": item,
         "hall": document_dict(document),
         "notice": notice,
     }
     await _notify("workplaces")
-    await _scheme_saved(db, before, items)
+    if item is not None:
+        await _scheme_saved(db, before, items)
     return view
 
 

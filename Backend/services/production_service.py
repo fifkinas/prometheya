@@ -5650,9 +5650,36 @@ def qr_base_url() -> str:
     return os.getenv("PUBLIC_BASE_URL", "").strip() or DEFAULT_PUBLIC_BASE_URL
 
 
-async def qr_card_png(
-    db: AsyncSession, workplace_id: int, actor: Worker, *, turn_on: bool = False
-) -> bytes:
+async def switch_on_for_sticker(
+    db: AsyncSession, actor: Worker, workplace_id: int
+) -> dict[str, Any]:
+    """A sticker asked for a table that is off switches it on first («Я-19» D2).
+
+    A write of its own (POST), never a side effect of the card's GET: a GET
+    passes the foreign-Origin check that guards writes, so a link opened in a
+    logged-in manager's browser must not be able to switch a table on. The
+    page calls this, then fetches the card. A table already on is left alone
+    and nothing is journaled.
+    """
+    workplace = await db.get(Workplace, workplace_id)
+    if workplace is None:
+        raise NotFoundError(WORKPLACE_NOT_FOUND)
+    turned_on = switch_on(workplace)
+    if turned_on:
+        _journal(
+            db,
+            actor,
+            f"Увімкнено стіл «{workplace.label_uk}» ({workplace.code}) для друку його наклейки",
+        )
+    await db.flush()
+    view = workplace_dict(workplace)
+    await db.commit()
+    if turned_on:
+        await _notify([_station_topic(workplace.code), "production"], "workplaces")
+    return view
+
+
+async def qr_card_png(db: AsyncSession, workplace_id: int, actor: Worker) -> bytes:
     """One table's own card, for a sticker that has worn out («М-4», 17.09.2026).
 
     The row it leaves says `printed = 1` because one card was rendered and
@@ -5661,29 +5688,19 @@ async def qr_card_png(
     told. `printer_code` names the browser for the same reason — the machine
     that prints a sticker is not a machine this system has ever heard of.
 
-    `turn_on` («Я-19» D2): a sticker printed for a table that is off switches
-    it on in the same press, and the journal says both. The caller asks for it
-    by name -- this is a GET, and a GET that changes a table without being told
-    to would switch one on from a prefetch.
+    No state changes here beyond the audit row: a table that is off is
+    refused, and the page switches it on first through
+    `switch_on_for_sticker` («Я-19» D2), a POST.
     """
     workplace = await db.get(Workplace, workplace_id)
     if workplace is None:
         raise NotFoundError(WORKPLACE_NOT_FOUND)
-    turned_on = False
     # A code never changes, so an old sticker keeps working — but a switched-off
     # table answers `INACTIVE_WORKPLACE` to every scan and every bind, and a
     # freshly laminated sticker for one is paper spent on a refusal. The sheet
     # already skips inactive tables; the card says why («О-9», 19.09.2026).
     if not workplace.is_active:
-        if not turn_on:
-            raise ConflictError(RETIRED_NO_STICKER)
-        switch_on(workplace)
-        _journal(
-            db,
-            actor,
-            f"Увімкнено стіл «{workplace.label_uk}» ({workplace.code}) друком його наклейки",
-        )
-        turned_on = True
+        raise ConflictError(RETIRED_NO_STICKER)
 
     png = await asyncio.to_thread(render_qr_card, workplace.code, workplace.label_uk, qr_base_url())
     db.add(
@@ -5700,8 +5717,6 @@ async def qr_card_png(
         )
     )
     await db.commit()
-    if turned_on:
-        await _notify([_station_topic(workplace.code), "production"], "workplaces")
     return png
 
 

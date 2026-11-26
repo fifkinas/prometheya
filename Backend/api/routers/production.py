@@ -1290,10 +1290,7 @@ async def get_qr_sheet(page: int = Query(1, ge=1), db: AsyncSession = Depends(ge
 
 @router.get("/workplaces/{workplace_id}/qr.png", dependencies=[_card_rate])
 async def get_qr_card(
-    workplace_id: int,
-    turn_on: bool = Query(False),
-    db: AsyncSession = Depends(get_db),
-    user: Worker = Depends(_manage),
+    workplace_id: int, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
 ) -> Response:
     """One table's card, for a sticker that wore out on the floor.
 
@@ -1301,11 +1298,23 @@ async def get_qr_card(
     must be on the card printed now. Rate-limited on its own bucket because
     every call renders a 100 mm page at 300 dpi and writes an audit row.
 
-    `turn_on=true` («Я-19» D2): the card of a table that is off switches it on
-    in the same press; without it such a table is refused, as before.
+    A GET changes no table: one that is off is refused, and the page switches
+    it on first with `POST /workplaces/{id}/switch-on-for-sticker`.
     """
-    png = await production.qr_card_png(db, workplace_id, user, turn_on=turn_on)
+    png = await production.qr_card_png(db, workplace_id, user)
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/workplaces/{workplace_id}/switch-on-for-sticker")
+async def switch_on_for_sticker(
+    workplace_id: int, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    """«Я-19» D2: a sticker printed for a table that is off switches it on -- a write, not a GET.
+
+    The foreign-Origin check covers it as it covers every write; the journal
+    says the sticker turned the table on.
+    """
+    return _ok(await production.switch_on_for_sticker(db, user, workplace_id))
 
 
 @router.put("/workplaces/{workplace_id}")
