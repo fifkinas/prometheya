@@ -3,17 +3,21 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { devicesApi } from '@/api/devices.api';
 import { foremanApi } from '@/api/foreman.api';
 import { ApiError } from '@/api/client';
 import {
     productionApi,
     type BindResult,
     type SeatablePerson,
+    type TableWithDevices,
     type Workplace,
+    type WorkplaceWithBinding,
 } from '@/api/production.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { CODE_UNTIL_FIRST_ON } from '@/features/hall/TableInspector';
 import ProductionPanel from './ProductionPanel';
 import {
     DAY,
@@ -32,8 +36,12 @@ vi.mock('@/api/production.api', async (importOriginal) => {
             ...actual.productionApi,
             getDashboard: vi.fn(),
             getWorkplaces: vi.fn(),
+            getTableDevices: vi.fn(),
             createWorkplace: vi.fn(),
             updateWorkplace: vi.fn(),
+            placeWorkplace: vi.fn(),
+            removeWorkplace: vi.fn(),
+            switchOnForSticker: vi.fn(),
             getSettings: vi.fn(),
             setCurrentBattery: vi.fn(),
             getTablePrinters: vi.fn(),
@@ -50,10 +58,14 @@ vi.mock('@/api/production.api', async (importOriginal) => {
         },
     };
 });
+vi.mock('@/api/devices.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/devices.api')>();
+    return { ...actual, devicesApi: { ...actual.devicesApi, getDevices: vi.fn() } };
+});
 vi.mock('@/api/foreman.api', () => ({ foremanApi: { getActiveBatteries: vi.fn() } }));
 vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: vi.fn(() => false) }));
 
-function renderPanel(canManage: boolean, canErase = false) {
+function renderPanel(canManage: boolean, canErase = false, canManageDevices = false) {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -66,9 +78,94 @@ function renderPanel(canManage: boolean, canErase = false) {
             </QueryClientProvider>
         </MemoryRouter>
     );
-    return render(<ProductionPanel attDate={DAY} canManage={canManage} canErase={canErase} />, {
-        wrapper,
+    return render(
+        <ProductionPanel
+            attDate={DAY}
+            canManage={canManage}
+            canErase={canErase}
+            canManageDevices={canManageDevices}
+        />,
+        { wrapper },
+    );
+}
+
+const WELD_ROW: WorkplaceWithBinding = {
+    id: 1,
+    code: 'weld_1',
+    station_kind: 'welding',
+    label_uk: 'Зварювання 1',
+    is_active: true,
+    first_on_at: null,
+    can_delete: false,
+    allowed_posts: null,
+    binding: {
+        worker_id: 4,
+        full_name: 'Коваль Марія',
+        post_label: 'Зварник',
+        photo_version: null,
+        bound_at: '2026-09-11T05:02:00Z',
+    },
+    printer_id: null,
+    printer_label: null,
+};
+
+const ZONE_S = {
+    id: 'zone-s',
+    label: 'Пайка',
+    letter: 's',
+    stage: 'soldering' as const,
+    suggested_code: 's1_4',
+    suggested_label: 'Пайка 1_4',
+};
+
+/** What the devices read says about a table: on the scheme, in no zone, nothing on it. */
+function factsOf(
+    table: Pick<Workplace, 'id' | 'code' | 'label_uk' | 'station_kind' | 'is_active'>,
+    over: Partial<TableWithDevices> = {},
+): TableWithDevices {
+    return {
+        id: table.id,
+        code: table.code,
+        label_uk: table.label_uk,
+        station_kind: table.station_kind,
+        is_active: table.is_active,
+        on_scheme: true,
+        zone: null,
+        held: false,
+        devices: [],
+        printer: null,
+        refusals: { tablet: null, pc: null },
+        here: {
+            tablet: 'Планшет уже стоїть за цим столом.',
+            pc: 'ПК уже стоїть за цим столом.',
+        },
+        ...over,
+    };
+}
+
+/** The list of tables and the devices read, answered together. */
+function tablesAre(rows: WorkplaceWithBinding[], facts?: TableWithDevices[]) {
+    vi.mocked(productionApi.getWorkplaces).mockResolvedValue(rows);
+    vi.mocked(productionApi.getTableDevices).mockResolvedValue({
+        zones: [ZONE_S],
+        tables: facts ?? rows.map((row) => factsOf(row)),
     });
+}
+
+const row = (over: Partial<WorkplaceWithBinding>): WorkplaceWithBinding => ({
+    ...WELD_ROW,
+    binding: null,
+    ...over,
+});
+
+/** «Столи», then the card of one table, opened by its code. */
+async function openTable(code: string, label: string) {
+    await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+    await userEvent.click(await screen.findByRole('button', { name: `Відкрити стіл ${code}` }));
+    const card = await screen.findByRole('dialog', { name: `Стіл «${label}»` });
+    // The card reads the table itself; it is ready once its stage field is.
+    await within(card).findByLabelText('Етап');
+    return card;
 }
 
 beforeEach(() => {
@@ -101,35 +198,22 @@ beforeEach(() => {
         },
         { code: 'packer', label_uk: 'Пакувальник', is_trainee: false, trade: null },
     ]);
-    vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
-        {
-            id: 1,
-            code: 'weld_1',
-            station_kind: 'welding',
-            label_uk: 'Зварювання 1',
-            is_active: true,
-            first_on_at: null,
-            can_delete: false,
-            allowed_posts: null,
-            binding: {
-                worker_id: 4,
-                full_name: 'Коваль Марія',
-                post_label: 'Зварник',
-                photo_version: null,
-                bound_at: '2026-09-11T05:02:00Z',
-            },
-            printer_id: null,
-            printer_label: null,
-        },
-    ]);
+    vi.mocked(devicesApi.getDevices).mockResolvedValue({
+        server: { printers: [], attached_unbound: [] },
+        pcs: [],
+        cards_without_pc: [],
+        tablets: [],
+        pages: null,
+    });
+    tablesAre([WELD_ROW]);
     vi.mocked(productionApi.createWorkplace).mockResolvedValue({
         id: 2,
-        code: 'sold_1',
+        code: 's1_4',
         station_kind: 'soldering',
-        label_uk: 'Паяння 1',
-        is_active: true,
+        label_uk: 'Пайка 1_4',
+        is_active: false,
         first_on_at: null,
-        can_delete: false,
+        can_delete: true,
         allowed_posts: null,
         item: null,
         hall: {
@@ -143,7 +227,7 @@ beforeEach(() => {
     });
 });
 
-describe('WorkplacesCard', () => {
+describe('WorkplacesCard, the list («Я-20» D4)', () => {
     it('is not there without manage_production', async () => {
         renderPanel(false);
 
@@ -152,51 +236,108 @@ describe('WorkplacesCard', () => {
         expect(productionApi.getWorkplaces).not.toHaveBeenCalled();
     });
 
-    it('lists the tables with who holds each, links the QR sheet and adds a table', async () => {
+    it('lists the tables with who holds each and links the QR sheet', async () => {
         renderPanel(true);
 
         await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
 
         expect(await screen.findByText('Зварювання 1')).toBeInTheDocument();
         expect(screen.getByText('Коваль Марія')).toBeInTheDocument();
-        expect(screen.getByText('з 08:02')).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Відкрити аркуш QR-кодів' })).toHaveAttribute(
             'href',
             expect.stringMatching(/^\/api\/v1\/production\/workplaces\/qr-sheet\.png/),
         );
+    });
 
-        await userEvent.type(screen.getByLabelText('Код'), 'sold_1');
-        await userEvent.type(screen.getByLabelText('Назва на станції'), 'Паяння 1');
-        await userEvent.selectOptions(screen.getByLabelText('Етап'), 'soldering');
+    it('stands the tables in the scheme’s order, a1_2 before a1_10, with zone, stage and devices', async () => {
+        const rows = [
+            row({ id: 10, code: 'a1_10', label_uk: 'Складання 1_10', station_kind: 'assembly' }),
+            row({ id: 2, code: 'a1_2', label_uk: 'Складання 1_2', station_kind: 'assembly' }),
+        ];
+        const zone = { id: 'zone-a', label: 'Складання' };
+        tablesAre(rows, [
+            factsOf(rows[1]!, {
+                zone,
+                devices: [
+                    {
+                        kind: 'tablet',
+                        id: '3',
+                        name: 'Планшет 3',
+                        state: 'online',
+                        seen_at: null,
+                        battery: 80,
+                        plugged: true,
+                    },
+                ],
+            }),
+            factsOf(rows[0]!, { zone }),
+        ]);
+        renderPanel(true);
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+
+        const codes = await screen.findAllByRole('button', { name: /^Відкрити стіл / });
+        expect(codes.map((button) => button.textContent)).toEqual(['a1_2', 'a1_10']);
+        const first = codes[0]!.closest('tr')!;
+        expect(first).toHaveTextContent('Складання');
+        expect(first).toHaveTextContent('Збірка');
+        expect(first).toHaveTextContent('Планшет 3');
+    });
+
+    it('finds a table by its name typed together, «пайка13», and by its code, «s13»', async () => {
+        tablesAre([
+            row({ id: 3, code: 's1_3', label_uk: 'Пайка 1_3', station_kind: 'soldering' }),
+            row({ id: 4, code: 'w1_1', label_uk: 'Зварка 1_1' }),
+        ]);
+        renderPanel(true);
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+        await screen.findByText('Пайка 1_3');
+
+        await userEvent.type(screen.getByLabelText('Пошук'), 'пайка13');
+        expect(screen.getByText('Пайка 1_3')).toBeInTheDocument();
+        expect(screen.queryByText('Зварка 1_1')).not.toBeInTheDocument();
+
+        await userEvent.clear(screen.getByLabelText('Пошук'));
+        await userEvent.type(screen.getByLabelText('Пошук'), 's13');
+        expect(screen.getByText('Пайка 1_3')).toBeInTheDocument();
+        expect(screen.queryByText('Зварка 1_1')).not.toBeInTheDocument();
+    });
+
+    it('adds a table with the quick form, the zone’s code and name already in it', async () => {
+        renderPanel(true);
+        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+        await screen.findByText('Зварювання 1');
+
         await userEvent.click(screen.getByRole('button', { name: 'Додати стіл' }));
+        expect(await screen.findByLabelText('Код столу')).toHaveValue('s1_4');
+        expect(screen.getByLabelText('Назва')).toHaveValue('Пайка 1_4');
+        await userEvent.click(screen.getByRole('button', { name: 'Створити стіл' }));
 
         await waitFor(() =>
             expect(productionApi.createWorkplace).toHaveBeenCalledWith({
-                code: 'sold_1',
+                zone_item_id: 'zone-s',
+                code: 's1_4',
+                label_uk: 'Пайка 1_4',
                 station_kind: 'soldering',
-                label_uk: 'Паяння 1',
             }),
         );
+        expect(
+            await screen.findByText('Стіл «Пайка 1_4» (s1_4) створено вимкненим.'),
+        ).toBeInTheDocument();
     });
 
     it('splits the sheet into pages once the shop outgrows one', async () => {
         // 36 tables that scan and one switched off: 35 cards on the first
         // sheet, one on the second, and the dead table on neither — so it
         // cannot add a page either.
-        vi.mocked(productionApi.getWorkplaces).mockResolvedValue(
-            Array.from({ length: 37 }, (_, index) => ({
-                id: index + 1,
-                code: `t_${index}`,
-                station_kind: 'welding' as const,
-                label_uk: `Стіл ${index + 1}`,
-                is_active: index < 36,
-                first_on_at: null,
-                can_delete: false,
-                allowed_posts: null,
-                binding: null,
-                printer_id: null,
-                printer_label: null,
-            })),
+        tablesAre(
+            Array.from({ length: 37 }, (_, index) =>
+                row({
+                    id: index + 1,
+                    code: `t_${index}`,
+                    label_uk: `Стіл ${index + 1}`,
+                    is_active: index < 36,
+                }),
+            ),
         );
         renderPanel(true);
 
@@ -215,64 +356,53 @@ describe('WorkplacesCard', () => {
         ).not.toBeInTheDocument();
     });
 
-    it('flips one table without disturbing the row being edited', async () => {
-        const sold: Workplace = {
-            id: 2,
-            code: 'sold_1',
-            station_kind: 'soldering',
-            label_uk: 'Паяння 1',
-            is_active: true,
-            first_on_at: null,
-            can_delete: false,
-            allowed_posts: null,
-        };
-        const [weld] = await productionApi.getWorkplaces();
-        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
-            weld!,
-            { ...sold, binding: null, printer_id: null, printer_label: null },
-        ]);
-        let finish: (value: Workplace) => void = () => undefined;
-        vi.mocked(productionApi.updateWorkplace).mockReturnValue(
-            new Promise<Workplace>((resolve) => {
-                finish = resolve;
-            }),
-        );
+    it('keeps the tables off the scheme under «Прибрані» and returns one into a zone', async () => {
+        const away = row({ id: 6, code: 's9_60', label_uk: 'Стіл s9_60', is_active: false });
+        tablesAre([WELD_ROW, away], [factsOf(WELD_ROW), factsOf(away, { on_scheme: false })]);
+        vi.mocked(productionApi.placeWorkplace).mockResolvedValue({
+            item: {
+                id: 'table-6',
+                kind: 'workplace',
+                x: 0,
+                y: 0,
+                w: 80,
+                h: 40,
+                z: 0,
+                payload: { workplace_id: 6 },
+            },
+            hall: { key: 'hall', version: 4, items: [], updated_by_name: null, updated_at: null },
+            notice: null,
+        });
         renderPanel(true);
-
         await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
-        await userEvent.click(await screen.findByRole('button', { name: 'Змінити стіл weld_1' }));
-        const name = screen.getByLabelText('Назва столу weld_1');
-        await userEvent.clear(name);
-        await userEvent.type(name, 'Зварювання А');
 
-        await userEvent.click(screen.getByRole('switch', { name: 'Стіл Паяння 1 увімкнено' }));
-        expect(productionApi.updateWorkplace).toHaveBeenCalledWith(2, { is_active: false });
+        const group = await screen.findByRole('region', { name: 'Прибрані' });
+        expect(within(group).getByText('Стіл s9_60')).toBeInTheDocument();
+        expect(within(group).queryByText('Зварювання 1')).not.toBeInTheDocument();
 
-        // In flight, only its own switch waits; the other row's edit is untouched.
-        expect(screen.getByRole('switch', { name: 'Стіл Паяння 1 увімкнено' })).toBeDisabled();
-        expect(screen.getByRole('switch', { name: 'Стіл Зварювання 1 увімкнено' })).toBeEnabled();
-        expect(screen.getByRole('button', { name: 'Зберегти' })).toBeEnabled();
-
-        finish({ ...sold, is_active: false });
+        await userEvent.click(within(group).getByRole('button', { name: 'Повернути на схему' }));
+        expect(within(group).getByLabelText('Зона для столу s9_60')).toHaveValue('zone-s');
+        await userEvent.click(within(group).getByRole('button', { name: 'Поставити в зону' }));
 
         await waitFor(() =>
-            expect(screen.getByRole('switch', { name: 'Стіл Паяння 1 увімкнено' })).toBeEnabled(),
+            expect(productionApi.placeWorkplace).toHaveBeenCalledWith(6, {
+                zone_item_id: 'zone-s',
+            }),
         );
-        expect(screen.getByLabelText('Назва столу weld_1')).toHaveValue('Зварювання А');
     });
+});
 
+describe('WorkplacesCard, the table’s card («Я-20» D3)', () => {
     it('names the occupant before it switches a busy table off', async () => {
         renderPanel(true);
+        const card = await openTable('weld_1', 'Зварювання 1');
 
-        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
-        await screen.findByText('Зварювання 1');
-
-        await userEvent.click(screen.getByRole('switch', { name: 'Стіл Зварювання 1 увімкнено' }));
+        await userEvent.click(within(card).getByRole('button', { name: 'Вимкнути стіл' }));
 
         // Since «О-4» the switch-off releases the occupant and ends his station
         // session, and flipping it back on does not seat him again -- so the
         // question is asked before the request, not after it.
-        const question = await screen.findByRole('dialog', { name: /Вимкнути стіл/ });
+        const question = await screen.findByRole('dialog', { name: /Вимкнути стіл «/ });
         expect(question).toHaveTextContent('Коваль Марія втратить це місце');
         expect(question).toHaveTextContent('Увімкнення столу назад його не поверне');
         expect(productionApi.updateWorkplace).not.toHaveBeenCalled();
@@ -285,96 +415,166 @@ describe('WorkplacesCard', () => {
     });
 
     it('switches an empty table on without asking anything', async () => {
-        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
-            {
-                id: 3,
-                code: 'sold_2',
-                station_kind: 'soldering',
-                label_uk: 'Паяння 2',
-                is_active: false,
-                first_on_at: null,
-                can_delete: false,
-                allowed_posts: null,
-                binding: null,
-                printer_id: null,
-                printer_label: null,
-            },
-        ]);
-        renderPanel(true);
-
-        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
-        await userEvent.click(
-            await screen.findByRole('switch', { name: 'Стіл Паяння 2 увімкнено' }),
+        tablesAre([row({ id: 3, code: 'sold_2', label_uk: 'Паяння 2', is_active: false })]);
+        vi.mocked(productionApi.updateWorkplace).mockResolvedValue(
+            row({ id: 3, code: 'sold_2', label_uk: 'Паяння 2' }),
         );
+        renderPanel(true);
+        const card = await openTable('sold_2', 'Паяння 2');
 
-        // Switching on spends nobody's seat, and the table is empty besides.
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        await userEvent.click(within(card).getByRole('button', { name: 'Увімкнути стіл' }));
+
+        expect(screen.queryByRole('dialog', { name: /Вимкнути/ })).not.toBeInTheDocument();
         await waitFor(() =>
             expect(productionApi.updateWorkplace).toHaveBeenCalledWith(3, { is_active: true }),
         );
+    });
+
+    it('lets the code change before the first switch-on, and only the name after', async () => {
+        vi.mocked(productionApi.updateWorkplace).mockResolvedValue(row({ code: 'w1_1' }));
+        renderPanel(true);
+        const card = await openTable('weld_1', 'Зварювання 1');
+
+        const code = within(card).getByLabelText('Код столу');
+        expect(within(card).getByText(new RegExp(CODE_UNTIL_FIRST_ON))).toBeInTheDocument();
+        await userEvent.clear(code);
+        await userEvent.type(code, 'W1_1');
+        await userEvent.click(within(card).getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(productionApi.updateWorkplace).toHaveBeenCalledWith(1, { code: 'w1_1' }),
+        );
+    });
+
+    it('reads the code of a table that has worked, with no field to change it', async () => {
+        tablesAre([{ ...WELD_ROW, first_on_at: '2026-11-20T06:00:00Z' }]);
+        renderPanel(true);
+        const card = await openTable('weld_1', 'Зварювання 1');
+
+        expect(within(card).queryByLabelText('Код столу')).not.toBeInTheDocument();
+        expect(within(card).queryByText(new RegExp(CODE_UNTIL_FIRST_ON))).not.toBeInTheDocument();
+        expect(within(card).getByLabelText('Назва')).toHaveValue('Зварювання 1');
+    });
+
+    it('offers «Видалити стіл» to a table that never worked and «Прибрати зі схеми» to one that did', async () => {
+        tablesAre([row({ can_delete: true })]);
+        vi.mocked(productionApi.removeWorkplace).mockResolvedValue({
+            deleted: true,
+            hall: { key: 'hall', version: 5, items: [], updated_by_name: null, updated_at: null },
+        });
+        const { unmount } = renderPanel(true);
+        let card = await openTable('weld_1', 'Зварювання 1');
+
+        expect(within(card).queryByRole('button', { name: 'Прибрати зі схеми' })).toBeNull();
+        await userEvent.click(within(card).getByRole('button', { name: 'Видалити стіл' }));
+        const question = await screen.findByRole('dialog', { name: /Видалити стіл «/ });
+        expect(question).toHaveTextContent('код weld_1 звільниться');
+        await userEvent.click(within(question).getByRole('button', { name: 'Видалити стіл' }));
+        await waitFor(() => expect(productionApi.removeWorkplace).toHaveBeenCalledWith(1));
+        unmount();
+
+        tablesAre([row({ can_delete: false })]);
+        renderPanel(true);
+        card = await openTable('weld_1', 'Зварювання 1');
+        expect(within(card).queryByRole('button', { name: 'Видалити стіл' })).toBeNull();
+        expect(within(card).getByRole('button', { name: 'Прибрати зі схеми' })).toBeInTheDocument();
+    });
+
+    it('shows the devices on the table, and offers to put one only with manage_devices', async () => {
+        tablesAre(
+            [WELD_ROW],
+            [
+                factsOf(WELD_ROW, {
+                    devices: [
+                        {
+                            kind: 'tablet',
+                            id: '3',
+                            name: 'Планшет 3',
+                            state: 'online',
+                            seen_at: null,
+                            battery: 64,
+                            plugged: false,
+                        },
+                    ],
+                }),
+            ],
+        );
+        const { unmount } = renderPanel(true, false, false);
+        let card = await openTable('weld_1', 'Зварювання 1');
+
+        const section = within(card).getByRole('region', { name: 'Пристрої на столі' });
+        expect(await within(section).findByText('Планшет 3')).toBeInTheDocument();
+        expect(within(section).getByText("на зв'язку")).toBeInTheDocument();
+        expect(within(section).getByText('заряд 64 %')).toBeInTheDocument();
+        expect(within(section).queryByLabelText('Поставити пристрій…')).toBeNull();
+        unmount();
+
+        renderPanel(true, false, true);
+        card = await openTable('weld_1', 'Зварювання 1');
+        expect(
+            await within(card).findByRole('combobox', { name: 'Поставити пристрій…' }),
+        ).toBeInTheDocument();
+    });
+
+    it('says a printer on a revoked PC cannot print, whatever its own card says', async () => {
+        const asm = row({
+            id: 7,
+            code: 'asm_1',
+            station_kind: 'assembly',
+            label_uk: 'Складання 1',
+            printer_id: 4,
+            printer_label: 'Принтер столу «Складання 1»',
+        });
+        tablesAre(
+            [asm],
+            [
+                factsOf(asm, {
+                    printer: {
+                        id: 4,
+                        label_uk: 'Принтер столу «Складання 1»',
+                        is_active: true,
+                        state: 'revoked',
+                        seen_at: null,
+                    },
+                }),
+            ],
+        );
+        renderPanel(true);
+        const card = await openTable('asm_1', 'Складання 1');
+
+        const printer = within(card).getByRole('region', { name: 'Принтер' });
+        expect(
+            await within(printer).findByText('ПК відкликано, принтер недоступний'),
+        ).toBeInTheDocument();
     });
 });
 
 /**
  * Where a table's labels come out, and the sticker that names the table («М»).
  *
- * The select is the whole of «М-6» on this card: a table with a machine of its
- * own prints an arm's length from the person, a table without one prints in
- * the server room. Emptying the field does not read as what it does — the
- * labels do not stop, they move — so that one direction asks first and names
- * the machine that would print instead.
- *
- * The «Наклейка» link is the other half: a code is stored, an image is not, so
- * a sticker somebody scuffed is reprinted from the row it belongs to rather
- * than by running the whole plant's sheet again.
+ * A table with a machine of its own prints an arm's length from the person, a
+ * table without one prints in the server room. Emptying the field does not
+ * read as what it does — the labels do not stop, they move — so that one
+ * direction asks first and names the machine that would print instead.
  */
 describe('WorkplacesCard pointing a table at a printer', () => {
-    /** The weld bench that ships in the fixture, plus an assembly table with a machine. */
     async function withAnAssemblyTable(printerId: number | null = 4) {
-        const [weld] = await productionApi.getWorkplaces();
-        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
-            weld!,
-            {
-                id: 7,
-                code: 'asm_1',
-                station_kind: 'assembly',
-                label_uk: 'Складання 1',
-                is_active: true,
-                first_on_at: null,
-                can_delete: false,
-                allowed_posts: null,
-                binding: null,
-                printer_id: printerId,
-                printer_label: printerId === null ? null : 'Принтер столу «Складання 1»',
-            },
-        ]);
-        vi.mocked(productionApi.updateWorkplace).mockResolvedValue({
+        const asm = row({
             id: 7,
             code: 'asm_1',
             station_kind: 'assembly',
             label_uk: 'Складання 1',
-            is_active: true,
-            first_on_at: null,
-            can_delete: false,
-            allowed_posts: null,
+            printer_id: printerId,
+            printer_label: printerId === null ? null : 'Принтер столу «Складання 1»',
         });
+        tablesAre([WELD_ROW, asm]);
+        vi.mocked(productionApi.updateWorkplace).mockResolvedValue(asm);
         renderPanel(true);
-        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
-        return screen.findByLabelText('Принтер столу asm_1');
+        const card = await openTable('asm_1', 'Складання 1');
+        const select = within(card).getByLabelText('Принтер столу');
+        await waitFor(() => expect(select).toBeEnabled());
+        return select;
     }
-
-    it('gives every table its own sticker to reprint', async () => {
-        await withAnAssemblyTable();
-
-        expect(await screen.findByRole('link', { name: 'Наклейка столу weld_1' })).toHaveAttribute(
-            'href',
-            '/api/v1/production/workplaces/1/qr.png',
-        );
-        expect(screen.getByRole('link', { name: 'Наклейка столу asm_1' })).toHaveAttribute(
-            'href',
-            '/api/v1/production/workplaces/7/qr.png',
-        );
-    });
 
     it('offers the machines to a table that mints labels and to no other', async () => {
         const select = await withAnAssemblyTable();
@@ -385,8 +585,13 @@ describe('WorkplacesCard pointing a table at a printer', () => {
         expect(
             screen.getByRole('option', { name: 'Принтер столу «Складання 2» (вимкнений)' }),
         ).toBeInTheDocument();
-        expect(screen.queryByLabelText('Принтер столу weld_1')).toBeNull();
-        expect(screen.getByText('не друкує етикетки виробів')).toBeInTheDocument();
+    });
+
+    it('has no printer section on a table that does not mint labels', async () => {
+        renderPanel(true);
+        const card = await openTable('weld_1', 'Зварювання 1');
+
+        expect(within(card).queryByRole('region', { name: 'Принтер' })).toBeNull();
     });
 
     it('moves a table to another machine without asking — walking to it is the undo', async () => {
@@ -397,7 +602,7 @@ describe('WorkplacesCard pointing a table at a printer', () => {
         await waitFor(() =>
             expect(productionApi.updateWorkplace).toHaveBeenCalledWith(7, { printer_id: 9 }),
         );
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('dialog', { name: /Зняти принтер/ })).toBeNull();
     });
 
     it('asks before taking the machine away, and names where the paper would come out', async () => {
@@ -425,68 +630,70 @@ describe('WorkplacesCard pointing a table at a printer', () => {
         await waitFor(() =>
             expect(productionApi.updateWorkplace).toHaveBeenCalledWith(7, { printer_id: 4 }),
         );
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('dialog', { name: /Зняти принтер/ })).toBeNull();
+    });
+});
+
+describe('WorkplacesCard, the table’s sticker («Я-19» D2)', () => {
+    const tab = () => {
+        const opened = { location: { href: '' }, opener: {}, close: vi.fn() };
+        vi.spyOn(window, 'open').mockReturnValue(opened as unknown as Window);
+        return opened;
+    };
+    afterEach(() => vi.mocked(window.open).mockRestore());
+
+    it('opens the sticker of a table that is on', async () => {
+        const opened = tab();
+        renderPanel(true);
+        const card = await openTable('weld_1', 'Зварювання 1');
+
+        await userEvent.click(within(card).getByRole('button', { name: 'Наклейка столу' }));
+
+        await waitFor(() =>
+            expect(opened.location.href).toBe('/api/v1/production/workplaces/1/qr.png'),
+        );
+        expect(productionApi.switchOnForSticker).not.toHaveBeenCalled();
     });
 
-    it('offers no sticker for a table that is switched off', async () => {
-        // A code never changes, so an old sticker keeps working — but a
-        // switched-off table answers every scan with a refusal, and a freshly
-        // laminated card for one is paper spent on it («О-9»).
-        const [weld] = await productionApi.getWorkplaces();
-        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
-            weld!,
-            {
-                id: 8,
-                code: 'weld_9',
-                station_kind: 'welding',
-                label_uk: 'Зварювання 9',
-                is_active: false,
-                first_on_at: null,
-                can_delete: false,
-                allowed_posts: null,
-                binding: null,
-                printer_id: null,
-                printer_label: null,
-            },
-        ]);
+    it('switches a table that is off on first, and says so on the button', async () => {
+        const opened = tab();
+        tablesAre([row({ id: 8, code: 'weld_9', label_uk: 'Зварювання 9', is_active: false })]);
+        vi.mocked(productionApi.switchOnForSticker).mockResolvedValue(
+            row({ id: 8, code: 'weld_9', label_uk: 'Зварювання 9' }),
+        );
         renderPanel(true);
-        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+        const card = await openTable('weld_9', 'Зварювання 9');
 
-        expect(
-            await screen.findByRole('link', { name: 'Наклейка столу weld_1' }),
-        ).toBeInTheDocument();
-        expect(screen.queryByRole('link', { name: /Наклейка столу weld_9/ })).toBeNull();
-        expect(
-            screen.getByLabelText('Наклейка столу weld_9: стіл вимкнено — наклейка не друкується'),
-        ).toHaveAttribute('aria-disabled', 'true');
+        await userEvent.click(
+            within(card).getByRole('button', { name: 'Увімкнути стіл і надрукувати наклейку' }),
+        );
+
+        await waitFor(() => expect(productionApi.switchOnForSticker).toHaveBeenCalledWith(8));
+        await waitFor(() =>
+            expect(opened.location.href).toBe('/api/v1/production/workplaces/8/qr.png'),
+        );
     });
 });
 
 describe('WorkplacesCard, who works at a table', () => {
-    /** Open «Хто працює» on the welding table the beforeEach block sets up. */
+    /** Open «Хто працює» from the card of the welding table the beforeEach block sets up. */
     async function openAccess() {
         renderPanel(true);
-        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
-        await userEvent.click(
-            await screen.findByRole('button', { name: 'Хто працює за столом weld_1' }),
-        );
+        const card = await openTable('weld_1', 'Зварювання 1');
+        await userEvent.click(within(card).getByRole('button', { name: 'Змінити' }));
         return screen.findByRole('dialog', { name: /Хто працює за столом/ });
     }
 
     it('says a table nobody narrowed is open to everyone', async () => {
         renderPanel(true);
-        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+        const card = await openTable('weld_1', 'Зварювання 1');
 
-        expect(
-            await screen.findByRole('button', { name: 'Хто працює за столом weld_1' }),
-        ).toHaveTextContent('Будь-хто');
+        expect(within(card).getByText('Будь-хто')).toBeInTheDocument();
     });
 
     it('ticks what the server calls that trade, not a list written here', async () => {
         // The dictionary answers who is a solderer, so the preset reaches both
-        // solderer posts and neither the welder nor the packer. What the save
-        // then writes is the next test's business — this one is about the
-        // dictionary, which is why the preset is not spelled out in the client.
+        // solderer posts and neither the welder nor the packer.
         const dialog = await openAccess();
 
         await userEvent.click(within(dialog).getByRole('button', { name: 'Паяльники' }));
@@ -500,13 +707,7 @@ describe('WorkplacesCard, who works at a table', () => {
     it('saves the ticked posts in the dictionary order, and says so afterwards', async () => {
         const dialog = await openAccess();
         vi.mocked(productionApi.updateWorkplace).mockResolvedValue({
-            id: 1,
-            code: 'weld_1',
-            station_kind: 'welding',
-            label_uk: 'Зварювання 1',
-            is_active: true,
-            first_on_at: null,
-            can_delete: false,
+            ...WELD_ROW,
             allowed_posts: ['welder', 'packer'],
         });
 
@@ -550,13 +751,7 @@ describe('WorkplacesCard, who works at a table', () => {
     it('asks nothing when the list still has the post of whoever is there', async () => {
         const dialog = await openAccess();
         vi.mocked(productionApi.updateWorkplace).mockResolvedValue({
-            id: 1,
-            code: 'weld_1',
-            station_kind: 'welding',
-            label_uk: 'Зварювання 1',
-            is_active: true,
-            first_on_at: null,
-            can_delete: false,
+            ...WELD_ROW,
             allowed_posts: ['welder'],
         });
 
@@ -572,38 +767,13 @@ describe('WorkplacesCard, who works at a table', () => {
     });
 
     it('reopens a narrowed table to everyone', async () => {
-        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
-            {
-                id: 1,
-                code: 'weld_1',
-                station_kind: 'welding',
-                label_uk: 'Зварювання 1',
-                is_active: true,
-                first_on_at: null,
-                can_delete: false,
-                allowed_posts: ['welder'],
-                binding: null,
-                printer_id: null,
-                printer_label: null,
-            },
-        ]);
-        vi.mocked(productionApi.updateWorkplace).mockResolvedValue({
-            id: 1,
-            code: 'weld_1',
-            station_kind: 'welding',
-            label_uk: 'Зварювання 1',
-            is_active: true,
-            first_on_at: null,
-            can_delete: false,
-            allowed_posts: null,
-        });
+        tablesAre([row({ allowed_posts: ['welder'] })]);
+        vi.mocked(productionApi.updateWorkplace).mockResolvedValue(row({}));
         renderPanel(true);
-        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+        const card = await openTable('weld_1', 'Зварювання 1');
 
-        const cell = await screen.findByRole('button', { name: 'Хто працює за столом weld_1' });
-        expect(cell).toHaveTextContent('Зварник');
-
-        await userEvent.click(cell);
+        expect(await within(card).findByText('Зварник')).toBeInTheDocument();
+        await userEvent.click(within(card).getByRole('button', { name: 'Змінити' }));
         const dialog = await screen.findByRole('dialog', { name: /Хто працює за столом/ });
         await userEvent.click(within(dialog).getByRole('button', { name: 'Будь-хто' }));
         await userEvent.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
@@ -619,7 +789,7 @@ describe('WorkplacesCard, who works at a table', () => {
 });
 
 // --------------------------------------------------------------------------
-// «Р-18»: seating somebody without a phone, releasing a table, the threshold
+// «Р-18»: seating somebody without a phone, releasing a table
 // --------------------------------------------------------------------------
 
 const WELD: Workplace = {
@@ -672,15 +842,24 @@ describe("WorkplacesCard, seating on somebody's behalf", () => {
         vi.mocked(productionApi.getSeatable).mockResolvedValue(SEATABLE);
     });
 
-    async function openSeat(name: string) {
+    async function openSeat(action: 'Посадити' | 'Пересадити') {
         renderPanel(true);
-        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
-        await userEvent.click(await screen.findByRole('button', { name }));
+        const card = await openTable('weld_1', 'Зварювання 1');
+        await userEvent.click(within(card).getByRole('button', { name: action }));
         return screen.findByRole('dialog', { name: /Посадити за стіл/ });
     }
 
+    it('says who sits at the table now, and since when', async () => {
+        renderPanel(true);
+        const card = await openTable('weld_1', 'Зварювання 1');
+
+        expect(
+            within(card).getByText('Зараз за столом: Коваль Марія, з 08:02'),
+        ).toBeInTheDocument();
+    });
+
     it('lists who may be seated, says who holds another table, and finds by number', async () => {
-        const dialog = await openSeat('Посадити за стіл weld_1');
+        const dialog = await openSeat('Пересадити');
 
         expect(await within(dialog).findByText('Бойко Іван')).toBeInTheDocument();
         expect(within(dialog).getByText('№ 031 · Зварник')).toBeInTheDocument();
@@ -703,7 +882,7 @@ describe("WorkplacesCard, seating on somebody's behalf", () => {
         vi.mocked(productionApi.seat)
             .mockResolvedValueOnce(bound({ result: 'occupied', binding: null, occupant: MARIA }))
             .mockResolvedValueOnce(bound());
-        const dialog = await openSeat('Посадити за стіл weld_1');
+        const dialog = await openSeat('Пересадити');
 
         await userEvent.click(await within(dialog).findByText('Бойко Іван'));
 
@@ -723,13 +902,11 @@ describe("WorkplacesCard, seating on somebody's behalf", () => {
     });
 
     it('seats at once where nobody sits, and names the table it emptied', async () => {
-        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
-            { ...WELD, binding: null, printer_id: null, printer_label: null },
-        ]);
+        tablesAre([row({})]);
         vi.mocked(productionApi.seat).mockResolvedValue(
             bound({ moved_from: { code: 'sold_1', label_uk: 'Паяння 1' } }),
         );
-        const dialog = await openSeat('Посадити за стіл weld_1');
+        const dialog = await openSeat('Посадити');
 
         await userEvent.click(await within(dialog).findByText('Бойко Іван'));
 
@@ -741,31 +918,11 @@ describe("WorkplacesCard, seating on somebody's behalf", () => {
         expect(productionApi.seat).toHaveBeenCalledTimes(1);
     });
 
-    it('says the table changed hands between the question and the answer', async () => {
-        vi.mocked(productionApi.seat)
-            .mockResolvedValueOnce(bound({ result: 'occupied', binding: null, occupant: MARIA }))
-            .mockResolvedValueOnce(
-                bound({
-                    result: 'occupied',
-                    binding: null,
-                    occupant: { ...MARIA, worker_id: 9, full_name: 'Шпак Жанна' },
-                }),
-            );
-        const dialog = await openSeat('Посадити за стіл weld_1');
-        await userEvent.click(await within(dialog).findByText('Бойко Іван'));
-        const question = await screen.findByRole('dialog', { name: /зараз Коваль Марія/ });
-        await userEvent.click(within(question).getByRole('button', { name: 'Пересадити' }));
-
-        expect(
-            await screen.findByText(/За столом «Зварювання 1» тепер Шпак Жанна/),
-        ).toBeInTheDocument();
-    });
-
     it('puts the refusal of a narrowed table on the card, word for word', async () => {
         vi.mocked(productionApi.seat).mockRejectedValue(
             new ApiError(409, { detail: 'За столом «Зварювання 1» працюють лише: Зварник.' }),
         );
-        const dialog = await openSeat('Посадити за стіл weld_1');
+        const dialog = await openSeat('Пересадити');
 
         await userEvent.click(await within(dialog).findByText('Гнатюк Олена'));
 
@@ -780,9 +937,9 @@ describe("WorkplacesCard, seating on somebody's behalf", () => {
             workplace: WELD,
         });
         renderPanel(true);
-        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
+        const card = await openTable('weld_1', 'Зварювання 1');
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Звільнити стіл weld_1' }));
+        await userEvent.click(within(card).getByRole('button', { name: 'Звільнити' }));
 
         const question = await screen.findByRole('dialog', {
             name: 'Звільнити стіл «Зварювання 1»?',
@@ -799,19 +956,12 @@ describe("WorkplacesCard, seating on somebody's behalf", () => {
     });
 
     it('offers neither to a table that is switched off', async () => {
-        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
-            { ...WELD, is_active: false, binding: null, printer_id: null, printer_label: null },
-        ]);
+        tablesAre([row({ is_active: false })]);
         renderPanel(true);
-        await userEvent.click(screen.getByRole('tab', { name: 'Столи' }));
-        await screen.findByText('Зварювання 1');
+        const card = await openTable('weld_1', 'Зварювання 1');
 
-        expect(
-            screen.queryByRole('button', { name: 'Посадити за стіл weld_1' }),
-        ).not.toBeInTheDocument();
-        expect(
-            screen.queryByRole('button', { name: 'Звільнити стіл weld_1' }),
-        ).not.toBeInTheDocument();
+        expect(within(card).queryByRole('button', { name: 'Посадити' })).toBeNull();
+        expect(within(card).queryByRole('button', { name: 'Звільнити' })).toBeNull();
     });
 });
 

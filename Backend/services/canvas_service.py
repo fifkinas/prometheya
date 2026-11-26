@@ -207,6 +207,8 @@ PUT_IN_CORNER = "Стіл поставлено в кут зони — перес
 TABLE_HAS_DEVICE = "На столі стоїть {device} — спершу зніміть його."
 TABLE_PLANNED = "За цим столом заплановано людей на {dates} — спершу пересадіть їх."
 TABLE_SEATED_REMOVE = "За столом працює {name}. Звільніть стіл — тоді його можна прибрати."
+# «Я-20» D4: «Повернути на схему» from «Прибрані».
+TABLE_ALREADY_PLACED = "Стіл «{label}» уже стоїть на схемі залу."
 DEFAULT_PLAN_WORDS = "«Типовий план»"
 STALE_VERSION = (
     "{acc} вже зберіг {name} о {time} (версія {version}). Ваші зміни не записано — "
@@ -1599,6 +1601,75 @@ async def remove_table(db: AsyncSession, actor: Worker, workplace_id: int) -> di
     await db.commit()
     await db.refresh(document)
     view = {"deleted": deleted, "hall": document_dict(document)}
+    await _notify("workplaces")
+    await _scheme_saved(db, before, items)
+    return view
+
+
+async def place_table(
+    db: AsyncSession,
+    actor: Worker,
+    workplace_id: int,
+    zone_item_id: str,
+    version: int | None = None,
+) -> dict[str, Any]:
+    """«Повернути на схему» (P-161 D4): a table from «Прибрані» stands in a zone again.
+
+    The same placement a new table gets (D7): the first free cell of the zone,
+    or its corner with the sentence that says so -- never refused for room.
+    The document is locked, its version bumped and the floor told, as a save
+    does. The table stays as it is otherwise: off, if it was off -- going back
+    on the scheme is furniture, switching it on is a decision of its own.
+    """
+    row = await db.get(Workplace, workplace_id)
+    if row is None:
+        raise NotFoundError(NO_SUCH_TABLE.format(workplace_id=workplace_id))
+    document = await _document(db, HALL, lock=True)
+    if version is not None and version != document.version:
+        raise _stale(document)
+    before = list(document.items or [])
+    if any(
+        isinstance(entry, dict)
+        and entry.get("kind") == "workplace"
+        and (entry.get("payload") or {}).get("workplace_id") == row.id
+        for entry in before
+    ):
+        raise ConflictError(TABLE_ALREADY_PLACED.format(label=row.label_uk))
+    zone = _zone_for(before, zone_item_id, None)
+    if zone is None:
+        raise ValidationError(NO_SUCH_ZONE)
+    notice: str | None = None
+    cell = hall_codes.free_cell(zone, before)
+    if cell is None:
+        cell = (int(zone.get("x") or 0), int(zone.get("y") or 0))
+        notice = PUT_IN_CORNER
+    item = {
+        "id": _new_item_id(before, row.code),
+        "kind": "workplace",
+        "x": cell[0],
+        "y": cell[1],
+        "w": hall_codes.TABLE_W,
+        "h": hall_codes.TABLE_H,
+        "z": max([0, *(int(i.get("z") or 0) for i in before if isinstance(i, dict))]) + 1,
+        "payload": {"workplace_id": row.id},
+    }
+    items = await clean_items(db, [*before, item])
+    document.items = items
+    document.version += 1
+    document.updated_by_name = actor.full_name
+    document.updated_at = now_kyiv()
+    zone_label = (zone.get("payload") or {}).get("label") or ""
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL_ACTION,
+            description=f"Повернуто стіл «{row.label_uk}» ({row.code}) на схему залу, "
+            f"у зону «{zone_label}»",
+        )
+    )
+    await db.commit()
+    await db.refresh(document)
+    view = {"item": item, "hall": document_dict(document), "notice": notice}
     await _notify("workplaces")
     await _scheme_saved(db, before, items)
     return view

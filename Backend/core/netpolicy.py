@@ -96,9 +96,9 @@ WORKER_LOGIN_LAN_ONLY_DETAIL = "Вхід працівників можливий
 # differ: the first is the tablet's own password screen, the second means the
 # password was rotated and a foreman has to bring the new one.
 STATION_OFF_LAN_DETAIL = (
-    "Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції."
+    "Цей стіл приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi пристрою."
 )
-STATION_LOCKED_DETAIL = "Станцію заблоковано. Введіть пароль планшета."
+STATION_LOCKED_DETAIL = "Стіл заблоковано. Введіть пароль планшета."
 # M2-21a: no kiosk password in force, so no typed word opens the lock screen.
 KIOSK_UNSET_DETAIL = (
     "Пароль планшетів ще не встановлено. Попросіть керівника встановити його "

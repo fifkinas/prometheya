@@ -172,7 +172,7 @@ export default function ReconciliationPeriodRefusals({
                                 <th className="py-1 pr-3 font-medium">Людина</th>
                                 <th className="py-1 pr-3 font-medium">Номер або текст</th>
                                 <th className="py-1 pr-3 font-medium">Клас</th>
-                                <th className="py-1 font-medium">Що сказала станція</th>
+                                <th className="py-1 font-medium">Що відповів стіл</th>
                             </tr>
                         </thead>
                         <tbody>

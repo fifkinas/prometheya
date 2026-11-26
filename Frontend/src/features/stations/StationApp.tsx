@@ -238,7 +238,7 @@ export default function StationApp() {
                 <p role="alert" className={STATE_TITLE}>
                     {stationErrorText(error)}
                 </p>
-                <p className={STATE_TEXT}>Станція сама спробує ще раз за пів хвилини.</p>
+                <p className={STATE_TEXT}>Стіл сам спробує ще раз за пів хвилини.</p>
                 <StationButton
                     isLoading={station.isFetching}
                     onClick={() => void station.refetch()}

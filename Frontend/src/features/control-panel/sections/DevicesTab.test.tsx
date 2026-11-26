@@ -62,9 +62,19 @@ vi.mock('@/api/devices.api', async (importOriginal) => {
     };
 });
 
-vi.mock('@/api/production.api', () => ({
-    productionApi: { getWorkplaces: vi.fn() },
-}));
+vi.mock('@/api/production.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/production.api')>();
+    return {
+        ...actual,
+        // The table picker («Я-21») reads the tables with what stands on them;
+        // refused here, it offers the tables this page already knows.
+        productionApi: {
+            ...actual.productionApi,
+            getWorkplaces: vi.fn(),
+            getTableDevices: vi.fn(() => Promise.reject(new Error('not in this file'))),
+        },
+    };
+});
 
 vi.mock('@/hooks/useDashboardChannel', () => ({ useDashboardChannel: vi.fn(() => false) }));
 
@@ -756,15 +766,19 @@ describe('DevicesTab — the two acts from the site', () => {
                     tables: TABLES,
                 }),
             );
+            const user = userEvent.setup();
             renderTab();
 
             expect(await screen.findByText('ще не закріплений за столом')).toBeInTheDocument();
             expect(screen.getByText('Пристрій abc123')).toBeInTheDocument();
+            await user.click(screen.getByRole('combobox', { name: 'Поставити на стіл…' }));
+            const list = screen.getByRole('listbox', { name: 'Поставити на стіл…' });
             expect(
-                screen.getByRole('combobox', { name: 'Поставити на стіл: SM-X230' }),
+                within(list).getByRole('option', { name: /1_1 · Збирання 1/ }),
             ).toBeInTheDocument();
-            expect(screen.getByRole('option', { name: 'Збирання 1 (1_1)' })).toBeInTheDocument();
-            expect(screen.getByRole('button', { name: 'Поставити' })).toBeDisabled();
+            expect(
+                within(list).getByRole('option', { name: /w1_0 · Зварювання 1/ }),
+            ).toBeInTheDocument();
         });
 
         it('a seated tablet moves to another table, naming the identity the row showed', async () => {
@@ -774,20 +788,28 @@ describe('DevicesTab — the two acts from the site', () => {
             const user = userEvent.setup();
             renderTab();
 
-            const field = await screen.findByRole('combobox', {
-                name: 'Перенести на стіл: SM-X230',
-            });
-            expect(screen.queryByRole('option', { name: 'Збирання 1 (1_1)' })).toBeNull();
-            await user.selectOptions(field, 'w1_0');
-            await user.click(screen.getByRole('button', { name: 'Перенести' }));
+            const field = await screen.findByRole('combobox', { name: 'Перенести на стіл…' });
+            await user.click(field);
+            // The table it stands at is offered greyed, with the reason.
+            const list = screen.getByRole('listbox', { name: 'Перенести на стіл…' });
+            expect(within(list).getByRole('option', { name: /1_1 · Збирання 1/ })).toHaveAttribute(
+                'aria-disabled',
+                'true',
+            );
+            await user.type(field, 'w10');
+            await user.click(screen.getByRole('option', { name: /w1_0 · Зварювання 1/ }));
 
             await waitFor(() =>
                 expect(devicesApi.moveTablet).toHaveBeenCalledWith(7, 'w1_0', 'abc123xyz'),
             );
-            await waitFor(() => expect(field).toHaveValue(''));
+            await waitFor(() =>
+                expect(screen.getByRole('combobox', { name: 'Перенести на стіл…' })).toHaveValue(
+                    '',
+                ),
+            );
         });
 
-        it('a refused move says the server sentence and keeps the choice', async () => {
+        it('a refused move says the server sentence and keeps the text', async () => {
             vi.mocked(devicesApi.getDevices).mockResolvedValue(
                 page({ tablets: [tablet({ kiosk_id: 'abc123xyz' })], tables: TABLES }),
             );
@@ -799,18 +821,16 @@ describe('DevicesTab — the two acts from the site', () => {
             const user = userEvent.setup();
             renderTab();
 
-            const field = await screen.findByRole('combobox', {
-                name: 'Перенести на стіл: SM-X230',
-            });
-            await user.selectOptions(field, 'w1_0');
-            await user.click(screen.getByRole('button', { name: 'Перенести' }));
+            const field = await screen.findByRole('combobox', { name: 'Перенести на стіл…' });
+            await user.type(field, 'w10');
+            await user.click(screen.getByRole('option', { name: /w1_0 · Зварювання 1/ }));
 
             expect(
                 await screen.findByText(
                     'Спершу звільніть стіл «Зварювання 1», потім переносьте планшет.',
                 ),
             ).toBeInTheDocument();
-            expect(field).toHaveValue('w1_0');
+            expect(screen.getByRole('combobox', { name: 'Перенести на стіл…' })).toHaveValue('w10');
         });
 
         it('says where a move is going, and offers nothing while it is on its way', async () => {
@@ -837,9 +857,8 @@ describe('DevicesTab — the two acts from the site', () => {
             expect(
                 await screen.findByText(/«Перенести на стіл «Зварювання 1»».*надіслано/),
             ).toBeInTheDocument();
-            expect(
-                screen.getByRole('combobox', { name: 'Перенести на стіл: SM-X230' }),
-            ).toBeDisabled();
+            expect(screen.getByLabelText('Перенести на стіл…')).toBeDisabled();
+            expect(screen.queryByRole('combobox', { name: 'Перенести на стіл…' })).toBeNull();
         });
 
         it('a tablet off the line offers no move', async () => {
@@ -849,7 +868,7 @@ describe('DevicesTab — the two acts from the site', () => {
             renderTab();
 
             await screen.findByRole('button', { name: 'Забути' });
-            expect(screen.queryByRole('button', { name: 'Перенести' })).toBeNull();
+            expect(screen.queryByLabelText('Перенести на стіл…')).toBeNull();
         });
     });
 

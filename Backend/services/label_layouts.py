@@ -260,7 +260,7 @@ def clean_items(kind: str, raw: Any) -> list[dict[str, Any]]:
 
     if kind == UNIT_QR_KIND and QR_FIELD not in seen:
         raise ValidationError(
-            "На етикетці виробу має бути QR-код: за ним виріб читають усі станції після цієї"
+            "На етикетці виробу має бути QR-код: за ним виріб читають усі столи після цього"
         )
     return cleaned
 

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 
-import { ConfirmProvider } from '@/components/ui';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { StaffMember } from '@/api/admin.api';
@@ -47,6 +47,9 @@ vi.mock('@/api/production.api', async (importOriginal) => {
             seedHall: vi.fn(),
             createWorkplace: vi.fn(),
             updateWorkplace: vi.fn(),
+            getWorkplaces: vi.fn(),
+            getTableDevices: vi.fn(),
+            getPostOptions: vi.fn(),
         },
     };
 });
@@ -140,7 +143,9 @@ function renderBoard(props: { embedded?: boolean; onOpenCard?: (workerId: number
     const wrapper = ({ children }: { children: ReactNode }) => (
         <MemoryRouter>
             <QueryClientProvider client={client}>
-                <ConfirmProvider>{children}</ConfirmProvider>
+                <ToastProvider>
+                    <ConfirmProvider>{children}</ConfirmProvider>
+                </ToastProvider>
             </QueryClientProvider>
         </MemoryRouter>
     );
@@ -161,6 +166,25 @@ beforeEach(() => {
     vi.mocked(directorApi.getLiveAttendance).mockResolvedValue([]);
     vi.mocked(personnelApi.getDays).mockResolvedValue([]);
     vi.mocked(personnelApi.getTables).mockResolvedValue({ tables: [], posts: [] });
+    // «Я-20»: a table's card reads the table itself; table 7 is the one the
+    // board's tests draw.
+    vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
+        {
+            id: 7,
+            code: 's1_1',
+            label_uk: 'Пайка 1_1',
+            station_kind: 'soldering',
+            is_active: true,
+            first_on_at: null,
+            can_delete: false,
+            allowed_posts: null,
+            binding: null,
+            printer_id: null,
+            printer_label: null,
+        },
+    ]);
+    vi.mocked(productionApi.getTableDevices).mockResolvedValue({ zones: [], tables: [] });
+    vi.mocked(productionApi.getPostOptions).mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -829,7 +853,7 @@ describe('PersonnelBoard and its days', () => {
         const personX = () =>
             container.querySelector('[data-hall-item="person-1"]')?.getAttribute('x');
 
-        fireEvent.click(screen.getByRole('radio', { name: 'Посади…' }));
+        fireEvent.click(await screen.findByRole('radio', { name: 'Посади…' }));
         // The chip says «Будь-хто» beside the radio of that name.
         expect(screen.queryByText('Закріплено: Бондар І. П.')).not.toBeInTheDocument();
         expect(screen.getAllByText('Будь-хто')).toHaveLength(2);
@@ -943,7 +967,7 @@ describe('PersonnelBoard over the hall’s scheme', () => {
         );
         drag(container, 'table-7', 200, 120);
 
-        expect(screen.getByText('Хто може сісти')).toBeInTheDocument();
+        expect(await screen.findByText('Хто може сісти')).toBeInTheDocument();
         expect(container.querySelector('[data-hall-item="table-7"]')?.getAttribute('x')).toBe(
             '400',
         );

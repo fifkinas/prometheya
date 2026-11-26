@@ -173,7 +173,7 @@ export default function PersonScans({ workerId, attDate, canCorrect = false }: P
             {events.length === 0 ? (
                 <p className="text-sm text-ink-muted">
                     За {formatFullDate(attDate)} сканувань немає: людина не була закріплена за
-                    столом або станції цього дня не працювали.
+                    столом або столи цього дня не працювали.
                 </p>
             ) : (
                 <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">

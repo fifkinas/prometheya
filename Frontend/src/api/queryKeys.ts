@@ -585,6 +585,9 @@ export const productionKeys = {
     /** One table's screen, per workplace code — a `station:<code>` topic moves only it. */
     station: (code: string) => ['production', 'station', code] as const,
     workplaces: () => ['production', 'workplaces'] as const,
+    /** «Я-20»: what stands on each table (GET /production/workplaces/devices).
+        Under `workplaces`, so whatever refreshes the tables refreshes this too. */
+    tableDevices: () => ['production', 'workplaces', 'devices'] as const,
     /** The hall plan («О-5», GET /production/hall). Under `production`, so the
         topic that moves the tables moves the plan too. */
     hall: () => ['production', 'hall'] as const,

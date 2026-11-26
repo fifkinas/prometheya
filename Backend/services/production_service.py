@@ -335,7 +335,7 @@ NO_CURRENT_BATTERY = (
 NO_SUCH_BATTERY = "Такої батареї немає в довіднику — виберіть картку зі списку"
 ALREADY_PASSED = "Цей етап для цього номера вже відсканований"
 WORKPLACE_CODE_RULE = "Код столу — латиниця, цифри й підкреслення, до 16 символів"
-UNKNOWN_STATION_KIND = "Невідомий тип робочого місця"
+UNKNOWN_STATION_KIND = "Невідомий етап столу"
 
 # --- Sentences this lane wrote (reported to the owner as NEW COPY) ---
 

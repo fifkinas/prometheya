@@ -26,6 +26,8 @@ export interface ComboboxGroup<T> {
 export interface ComboboxAction {
     label: ReactNode;
     onSelect: () => void;
+    /** Why the row cannot be chosen, said under it -- a right the person lacks. */
+    reason?: string | null | undefined;
 }
 
 export interface ComboboxProps<T> {
@@ -120,7 +122,9 @@ export function Combobox<T>({
             }
             parts.push(section);
         });
-        if (open && action) flat.push({ kind: 'action', id: `${generated}-action`, reason: null });
+        if (open && action) {
+            flat.push({ kind: 'action', id: `${generated}-action`, reason: action.reason ?? null });
+        }
         return { rows: flat, sections: parts };
     }, [open, match, value, action, generated, optionKey, inactiveReason]);
 

@@ -459,6 +459,174 @@ async def list_devices(db: AsyncSession) -> dict:
     }
 
 
+# A table's printer card that lives on no PC and on no server port: it prints nowhere.
+PRINTER_NO_PC = "no_pc"
+# A card the server itself writes to (USB on the server, or the network).
+PRINTER_SERVER = "server"
+
+
+def _printer_on_table(
+    card: Printer | None, agents: dict[int, PrintAgent], now: datetime
+) -> dict | None:
+    """The table's own printer and the one state the card of a table says of it («Я-20»).
+
+    An agent card takes its PC's badge -- so the `a1_0` case, a card on a PC
+    that was revoked, reads `revoked`, and the table's card says why the
+    printer is out of reach. The server's own cards are not probed here: the
+    table card is read on every open, and a probe per open is the cost
+    «Пристрої» pays once.
+    """
+    if card is None:
+        return None
+    if card.transport == TRANSPORT_AGENT:
+        agent = agents.get(card.agent_id) if card.agent_id is not None else None
+        state = pc_state(agent, now) if agent is not None else PRINTER_NO_PC
+        seen_at = agent.last_seen_at if agent is not None else None
+    else:
+        state, seen_at = PRINTER_SERVER, None
+    return {
+        "id": card.id,
+        "label_uk": card.label_uk,
+        "is_active": card.is_active,
+        "state": state,
+        "seen_at": seen_at,
+    }
+
+
+async def tables_with_devices(db: AsyncSession) -> dict:
+    """Every table with what stands on it, in the scheme's order («Я-20», «Я-21»).
+
+    The one read behind the table's card, the list «Столи» and the picker
+    «Поставити на стіл…»: per table the zone it stands in (None outside every
+    zone, `on_scheme` false in «Прибрані»), its devices -- the tablets that
+    show it and the PC pages beating at it, the same two `canvas_service`
+    refuses a removal for -- with each one's state, its own printer with its
+    state, and the sentence a move of a tablet or a PC onto it is refused
+    with while somebody holds it (`_refuse_move`'s words, formatted here so the
+    picker shows them before the press). Beside the tables, the scheme's
+    zones with the code, name and stage a new table there starts with
+    (`core.hall_codes`, the server's one copy).
+
+    No secrets and nothing a person did: names, states and times only, which
+    is why the floor's readers may ask for it as well as «Пристрої».
+    """
+    from core import hall_codes, table_order
+
+    items = await table_order.hall_items(db)
+    rows = list((await db.execute(select(Workplace))).scalars())
+    tables = table_order.order(rows, items)
+    zone_of = table_order.zone_by_table(items)
+    held = set(
+        (
+            await db.execute(
+                select(WorkplaceBinding.workplace_id).where(WorkplaceBinding.released_at.is_(None))
+            )
+        ).scalars()
+    )
+    now = datetime.now(UTC)
+    agents = {a.id: a for a in (await db.execute(select(PrintAgent))).scalars()}
+    cards = {p.id: p for p in (await db.execute(select(Printer))).scalars()}
+
+    devices: dict[int, list[dict]] = {}
+    tablets = (
+        await db.execute(select(StationTablet).where(StationTablet.workplace_id.is_not(None)))
+    ).scalars()
+    for tablet in sorted(tablets, key=lambda t: (station_tablets.tablet_name(t), t.id)):
+        devices.setdefault(int(tablet.workplace_id or 0), []).append(
+            {
+                "kind": "tablet",
+                "id": str(tablet.id),
+                "name": station_tablets.tablet_name(tablet),
+                "state": station_tablets.tablet_state(tablet),
+                "seen_at": tablet.last_seen_at,
+                "battery": tablet.battery,
+                "plugged": tablet.plugged,
+            }
+        )
+
+    pages = await station_pages.read_pages()
+    seen = Counter(a.address for a in agents.values() if a.address)
+    ambiguous = {address for address, n in seen.items() if n > 1}
+    agent_of_page: dict[str, PrintAgent] = {}
+    for each in agents.values():
+        found = station_pages.match(pages, each.address, ambiguous)
+        if found is not None:
+            agent_of_page[found.device_id] = each
+    by_code = {t.code: t.id for t in tables}
+    for page in sorted(pages.by_id.values(), key=lambda p: (p.address or "", p.device_id)):
+        if page.code is None or page.code not in by_code:
+            continue
+        owner = agent_of_page.get(page.device_id)
+        devices.setdefault(by_code[page.code], []).append(
+            {
+                "kind": "pc",
+                "id": page.device_id,
+                "name": pc_name(owner) if owner else (page.address or page.device_id[:12]),
+                # A page in Redis beat within its three minutes; its PC says the rest.
+                "state": pc_state(owner, now) if owner else PC_ONLINE,
+                "seen_at": owner.last_seen_at if owner else page.seen_at,
+                "battery": None,
+                "plugged": None,
+            }
+        )
+
+    taken = [t.code for t in tables]
+    zones = []
+    for zone in table_order.zones_in_reading_order(items):
+        payload = zone.get("payload") or {}
+        letter = payload.get("letter") or None
+        code = hall_codes.suggest_code(letter, taken) if letter else None
+        zones.append(
+            {
+                "id": zone.get("id"),
+                "label": payload.get("label") or "",
+                "letter": letter,
+                "stage": hall_codes.stage_of_letter(letter),
+                "suggested_code": code,
+                "suggested_label": hall_codes.default_label(letter, code) if code else None,
+            }
+        )
+
+    def zone_view(table: Workplace) -> dict | None:
+        zone = zone_of.get(table.id)
+        if zone is None:
+            return None
+        return {"id": zone.get("id"), "label": (zone.get("payload") or {}).get("label") or ""}
+
+    return {
+        "zones": zones,
+        "tables": [
+            {
+                "id": t.id,
+                "code": t.code,
+                "label_uk": t.label_uk,
+                "station_kind": t.station_kind,
+                "is_active": t.is_active,
+                "on_scheme": t.id in zone_of,
+                "zone": zone_view(t),
+                "held": t.id in held,
+                "devices": devices.get(t.id, []),
+                "printer": _printer_on_table(
+                    cards.get(t.printer_id) if t.printer_id is not None else None, agents, now
+                ),
+                "refusals": {
+                    "tablet": station_tablets.MOVE_OCCUPIED.format(label=t.label_uk)
+                    if t.id in held
+                    else None,
+                    "pc": station_pages.TABLE_OCCUPIED.format(label=t.label_uk)
+                    if t.id in held
+                    else None,
+                },
+                "here": {
+                    "tablet": station_tablets.MOVE_ALREADY_THERE.format(label=t.label_uk),
+                    "pc": station_pages.ALREADY_THERE.format(label=t.label_uk),
+                },
+            }
+            for t in tables
+        ],
+    }
+
+
 async def touch_days(db: AsyncSession, days: int) -> list[dict]:
     """«Дотики за 14 днів» («Т-6a»): the pilot's two numbers per day, per table.
 

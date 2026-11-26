@@ -50,7 +50,7 @@ export interface StationLoginQr {
     locked: boolean;
     /**
      * The server's sentence when it will not draw this table's code
-     * («Станція не знає свого стола…» and the like), shown in the code's
+     * («Пристрій не знає свого стола…» and the like), shown in the code's
      * place as it came.
      */
     error: string | null;
@@ -131,7 +131,7 @@ function createLoginQr(workplaceCode: string, out: Outputs) {
                     out.error(
                         typeof message.message === 'string' && message.message !== ''
                             ? message.message
-                            : 'Станція не отримала код стола — оновіть сторінку',
+                            : 'Пристрій не отримав код стола — оновіть сторінку',
                     );
                     break;
                 case 'qr_claimed':

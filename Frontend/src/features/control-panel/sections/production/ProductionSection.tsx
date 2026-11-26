@@ -8,6 +8,8 @@ interface ProductionSectionProps {
     attDate: string;
     setAttDate: (date: string) => void;
     canManage: boolean;
+    /** «Я-20»: a table's card offers «Поставити пристрій…» with manage_devices. */
+    canManageDevices?: boolean;
     canCorrect: boolean;
     canErase: boolean;
     /** «Р-27d» 3d-3: the section's tab this is; the date is drawn only where a day is read. */
@@ -29,6 +31,7 @@ export default function ProductionSection({
     attDate,
     setAttDate,
     canManage,
+    canManageDevices = false,
     canCorrect,
     canErase,
     tab,
@@ -60,6 +63,7 @@ export default function ProductionSection({
             <ProductionPanel
                 attDate={attDate}
                 canManage={canManage}
+                canManageDevices={canManageDevices}
                 canCorrect={canCorrect}
                 canErase={canErase}
                 tab={tab}

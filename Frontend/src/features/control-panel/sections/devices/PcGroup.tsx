@@ -192,6 +192,7 @@ export default function PcGroup({
     pagesAvailable = null,
     tables = [],
     unmatchedPages = false,
+    canManageProduction = false,
 }: {
     pc: StationPc;
     actions: PcActions;
@@ -202,6 +203,8 @@ export default function PcGroup({
     tables?: readonly TableRef[];
     /** Pages beat that matched no PC row («Сторінки без ПК у списку»). */
     unmatchedPages?: boolean;
+    /** «Я-21»: the table picker's «Створити стіл…» needs the right to make tables. */
+    canManageProduction?: boolean;
 }) {
     const queryClient = useQueryClient();
     const toast = useToast();
@@ -311,6 +314,7 @@ export default function PcGroup({
                                     devicesApi.movePc(pc.agent_id, toCode, kioskId)
                                 }
                                 unmatchedPages={unmatchedPages}
+                                canCreate={canManageProduction}
                             />
                         )}
                     {pc.touches_today && (

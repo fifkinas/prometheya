@@ -11,6 +11,7 @@ and the workbook seed -- the committed layout file and what pressing
 
 import copy
 import re
+import uuid
 
 import pytest
 from sqlalchemy import select, text
@@ -1119,3 +1120,208 @@ async def test_the_board_tables_say_which_may_be_deleted(db):
 
     assert tables[fresh.id]["can_delete"] is True
     assert tables[worked.id]["can_delete"] is False
+
+
+# --------------------------------------------------------------------------
+# «Я-20» D4: «Повернути на схему»
+# --------------------------------------------------------------------------
+
+
+async def test_a_table_put_away_goes_back_into_the_zone_and_stays_off(
+    client, db, make_worker, auth_cookie, signals
+):
+    lead = await make_worker("shift_lead")
+    row = await make_table(db, "s9_60", active=False)
+    version = await drawn(client, db, lead, auth_cookie, [ZONE])
+
+    resp = await client.post(
+        f"{WORKPLACES}/{row.id}/place",
+        json={"zone_item_id": "zone-s", "version": version},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["item"]["payload"] == {"workplace_id": row.id}
+    assert _inside(ZONE, data["item"])
+    assert data["notice"] is None
+    assert data["hall"]["version"] == version + 1
+    assert await hall_version(db) == version + 1
+    assert (
+        await db.execute(select(Workplace.is_active).where(Workplace.id == row.id))
+    ).scalar_one() is False
+    lines = (
+        (
+            await db.execute(
+                select(AdminActionLog.description).where(
+                    AdminActionLog.description.contains("s9_60")
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert "Повернуто стіл «Стіл s9_60» (s9_60) на схему залу, у зону «Пайка»" in lines
+    assert "production/workplaces" in signals
+
+
+async def test_a_table_already_on_the_scheme_is_not_placed_twice(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    row = await make_table(db, "s9_61")
+    version = await drawn(client, db, lead, auth_cookie, [ZONE, table_item(row)])
+
+    twice = await client.post(
+        f"{WORKPLACES}/{row.id}/place",
+        json={"zone_item_id": "zone-s", "version": version},
+        headers=auth_cookie(lead),
+    )
+    stale = await client.post(
+        f"{WORKPLACES}/{row.id}/place",
+        json={"zone_item_id": "zone-s", "version": version - 1},
+        headers=auth_cookie(lead),
+    )
+
+    assert twice.status_code == 409
+    assert twice.json()["detail"] == "Стіл «Стіл s9_61» уже стоїть на схемі залу."
+    assert stale.status_code == 409
+    assert await hall_version(db) == version
+
+
+async def test_placing_a_table_is_refused_to_a_senior(client, db, make_worker, auth_cookie):
+    row = await make_table(db, "s9_62", active=False)
+
+    resp = await client.post(
+        f"{WORKPLACES}/{row.id}/place",
+        json={"zone_item_id": "zone-s"},
+        headers=auth_cookie(await make_worker("senior")),
+    )
+
+    assert resp.status_code == 403
+
+
+# --------------------------------------------------------------------------
+# «Я-20» / «Я-21»: what stands on each table
+# --------------------------------------------------------------------------
+
+
+async def test_the_devices_read_is_the_floor_s_and_never_a_line_worker_s(
+    client, make_worker, auth_cookie
+):
+    refused = await client.get(
+        f"{WORKPLACES}/devices", headers=auth_cookie(await make_worker("worker"))
+    )
+    read = await client.get(
+        f"{WORKPLACES}/devices", headers=auth_cookie(await make_worker("senior"))
+    )
+
+    assert refused.status_code == 403
+    assert read.status_code == 200, read.text
+
+
+async def test_each_table_names_its_zone_devices_printer_and_refusals_in_scheme_order(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from database.models import PrintAgent, Printer, StationTablet, WorkplaceBinding
+    from services import station_pages
+    from services.printer_service import TRANSPORT_AGENT
+
+    lead = await make_worker("shift_lead")
+    seated = await make_worker("worker")
+    ten = await make_table(db, "s9_10")
+    two = await make_table(db, "s9_2")
+    away = await make_table(db, "s9_70", active=False)
+    revoked = PrintAgent(
+        label_uk="",
+        hostname="station-3",
+        registered_at=datetime.now(UTC),
+        registered_by_name="x",
+        revoked_at=datetime.now(UTC),
+        revoked_by_name="x",
+        address="10.20.0.33",
+    )
+    db.add(revoked)
+    await db.flush()
+    card = Printer(
+        code=f"ya20_{uuid.uuid4().hex[:6]}",
+        label_uk="Принтер столу s9_2",
+        usb_serial="",
+        device_fallback="MOCK",
+        width_mm=58,
+        height_mm=40,
+        gap_mm=3,
+        darkness=12,
+        speed=4,
+        transport=TRANSPORT_AGENT,
+        agent_id=revoked.id,
+    )
+    db.add(card)
+    await db.flush()
+    two.printer_id = card.id
+    db.add(
+        StationTablet(
+            device_id="ya20-tablet-01",
+            workplace_id=ten.id,
+            model="SM-X230",
+            label_uk="Планшет 1",
+            battery=80,
+            plugged=True,
+            last_seen_at=datetime.now(UTC),
+        )
+    )
+    db.add(WorkplaceBinding(workplace_id=ten.id, worker_id=seated.id))
+    await db.flush()
+    page = station_pages.Page(
+        device_id="ya20-page-1",
+        code="s9_2",
+        address="10.20.0.33",
+        seen_at=datetime.now(UTC),
+    )
+
+    async def pages():
+        return station_pages.Pages(
+            available=True, by_id={page.device_id: page}, by_address={"10.20.0.33": page.device_id}
+        )
+
+    monkeypatch.setattr(station_pages, "read_pages", pages)
+    await drawn(
+        client,
+        db,
+        lead,
+        auth_cookie,
+        [ZONE, table_item(ten, "wp-10"), {**table_item(two, "wp-2"), "x": 200}],
+    )
+
+    resp = await client.get(f"{WORKPLACES}/devices", headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    mine = [t for t in data["tables"] if t["id"] in {ten.id, two.id, away.id}]
+    assert [t["code"] for t in mine] == ["s9_2", "s9_10", "s9_70"]
+    first, second, third = mine
+    assert first["zone"] == {"id": "zone-s", "label": "Пайка"}
+    assert first["on_scheme"] is True
+    assert third["on_scheme"] is False
+    assert third["zone"] is None
+    assert first["printer"]["state"] == "revoked"
+    assert first["printer"]["label_uk"] == "Принтер столу s9_2"
+    assert [(d["kind"], d["id"], d["state"]) for d in first["devices"]] == [
+        ("pc", "ya20-page-1", "revoked")
+    ]
+    assert first["refusals"] == {"tablet": None, "pc": None}
+    assert [(d["kind"], d["name"], d["battery"]) for d in second["devices"]] == [
+        ("tablet", "Планшет 1", 80)
+    ]
+    assert second["held"] is True
+    assert second["refusals"] == {
+        "tablet": "Спершу звільніть стіл «Стіл s9_10», потім переносьте планшет.",
+        "pc": "Спершу звільніть стіл «Стіл s9_10», потім переносьте ПК.",
+    }
+    zone = next(z for z in data["zones"] if z["id"] == "zone-s")
+    assert zone["letter"] == "s"
+    assert zone["stage"] == "soldering"
+    assert re.fullmatch(r"s\d+_\d+", zone["suggested_code"])
+    assert zone["suggested_label"].startswith("Пайка ")
