@@ -4381,10 +4381,23 @@ class Workplace(Base):
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=sa_text("true"), nullable=False
     )
-    # Unordered tables sort after every ordered one, the roles' UNORDERED_ROLE
-    # idea: a table added without a place goes to the end of the sheet.
+    # DEAD since «Я-19» (26.11.2026): no screen ever wrote it (every row 9999)
+    # and nothing reads it any more -- every list of tables is in the scheme's
+    # order (`core/table_order.py`). The column stays until a later migration
+    # drops it; nothing may start reading it again.
     display_order: Mapped[int] = mapped_column(
         Integer, default=9999, server_default=sa_text("9999"), nullable=False
+    )
+    # When the table was first switched on («Я-19», plan P-161 D1). NULL is a
+    # table that has never worked: still a draft of itself, its code may change
+    # and it may be deleted. Once set it is never cleared -- the code is then on
+    # stickers and in history for ever. Every door that switches a table on
+    # stamps it (`production_service.switch_on`); the server default is for a
+    # row written by hand or by an older script, which is presumed to have
+    # worked: a hand-made row is fixed rather than deletable. The service writes
+    # NULL explicitly for the table it creates switched off.
+    first_on_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=True
     )
 
     # The printer that stands at this table. NULL is «no printer of its own» --
@@ -4417,6 +4430,9 @@ class Workplace(Base):
             "station_kind IS NULL OR station_kind IN "
             "('assembly', 'welding', 'soldering', 'testing', 'packing')",
             name="ck_workplaces_station_kind",
+        ),
+        CheckConstraint(
+            "is_active = false OR first_on_at IS NOT NULL", name="ck_workplaces_first_on"
         ),
     )
 
@@ -4538,6 +4554,12 @@ class CanvasDocument(Base):
         CheckConstraint("doc_key ~ '^[a-z][a-z0-9_]{0,31}$'", name="ck_canvas_documents_key"),
         CheckConstraint("jsonb_typeof(items) = 'array'", name="ck_canvas_documents_items"),
         CheckConstraint("version >= 1", name="ck_canvas_documents_version"),
+        # «Я-19»: a table drawn on the hall's scheme is a `workplaces` row, so
+        # no item of the hall document names a table on paper any more.
+        CheckConstraint(
+            "doc_key <> 'hall' OR NOT (items @? '$[*].payload.planned_code')",
+            name="ck_canvas_documents_hall_no_paper",
+        ),
     )
 
 
