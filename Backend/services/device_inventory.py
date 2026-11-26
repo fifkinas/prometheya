@@ -43,7 +43,7 @@ from core.devices import (
 )
 from core.logger import logger
 from core.permissions import Permission
-from database.models import PrintAgent, Printer, StationDevice, Workplace
+from database.models import PrintAgent, Printer, StationDevice, Worker, Workplace
 from services.print_agent_service import MAX_REPORT_BYTES, pc_name, sanitise_report
 from services.printer_service import TRANSPORT_AGENT
 
@@ -61,7 +61,9 @@ class Notice:
     """One message decided inside a poll, sent after it."""
 
     code: str
-    audience: Permission
+    # Several rights for one errand («ПГ-1»): a person holding two of them is
+    # still one chat and gets the message once.
+    audience: Permission | tuple[Permission, ...]
     text: str
 
 
@@ -379,8 +381,12 @@ async def deliver(db: AsyncSession, notices: list[Notice]) -> None:
     from services.telegram_service import notify_chats
 
     for notice in notices:
-        audience = await workers_with_permission(db, notice.audience)
-        chat_ids = await filter_chats(db, notice.code, audience)
+        rights = notice.audience if isinstance(notice.audience, tuple) else (notice.audience,)
+        people: dict[int, Worker] = {}
+        for right in rights:
+            for person in await workers_with_permission(db, right):
+                people[person.id] = person
+        chat_ids = await filter_chats(db, notice.code, people.values())
         if not chat_ids:
             continue
 

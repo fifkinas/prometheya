@@ -111,9 +111,7 @@ def pc_name(agent: PrintAgent) -> str:
 # sentence the person at the table can act on.
 AGENT_STALLED = "write stalled"
 AGENT_NOT_ATTACHED = "printer not attached"
-NOT_ATTACHED_DETAIL = (
-    "{printer} не підключено до ПК — перевірте кабель USB і живлення принтера."
-)
+NOT_ATTACHED_DETAIL = "{printer} не підключено до ПК — перевірте кабель USB і живлення принтера."
 
 
 class AgentPrintError(OSError):
@@ -347,8 +345,7 @@ def printer_words(label: str) -> str:
 
 
 AGENT_PENDING_DETAIL = (
-    "{printer} ще не зареєстровано. Зареєструйте агент кодом із панелі: "
-    "Принтери → Принтери столів."
+    "{printer} ще не зареєстровано. Зареєструйте агент кодом із панелі: Принтери → Принтери столів."
 )
 # «ПГ-1», P-168 D1: a silent PC, one that never answered, and one removed from
 # the system are three errands, so three sentences -- each names the PC, says
@@ -663,7 +660,9 @@ async def dispatch(
                 f"кришку головки і паузу на принтері."
             ) from None
         if AGENT_NOT_ATTACHED in str(exc):
-            raise AgentPrintError(NOT_ATTACHED_DETAIL.format(printer=printer_words(label))) from None
+            raise AgentPrintError(
+                NOT_ATTACHED_DETAIL.format(printer=printer_words(label))
+            ) from None
         raise
     finally:
         _futures.pop(job_id, None)

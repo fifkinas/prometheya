@@ -168,6 +168,11 @@ async def _refuse_unless_ready(db: AsyncSession, printer: PrinterRecord) -> None
         agent, probe_state = await agent_and_state(db, printer)
         refusal = not_ready_detail(printer.label_uk, agent, probe_state["state"])
         if refusal is not None:
+            # «ПГ-1», P-168 D3: the person at the table reads the refusal, and
+            # the floor hears of it; never raises.
+            from services.table_printer_alert import after_refusal
+
+            await after_refusal(printer)
             raise HTTPException(status_code=503, detail=refusal)
         return
 

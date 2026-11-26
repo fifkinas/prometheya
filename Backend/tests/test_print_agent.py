@@ -622,8 +622,7 @@ async def test_a_head_that_stopped_taking_bytes_names_paper_and_not_the_cable(mo
     # the head cover or the pause button, and not the cable it would otherwise
     # send somebody to check.
     assert str(raised.value) == (
-        f"{LABEL} не приймає дані: "
-        f"перевірте папір, кришку головки і паузу на принтері."
+        f"{LABEL} не приймає дані: перевірте папір, кришку головки і паузу на принтері."
     )
     await told
 

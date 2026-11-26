@@ -19,7 +19,7 @@ import services.production_service as production
 from core import printer_registry as registry
 from core.printer_registry import PrinterRecord
 from core.timeutils import KYIV_TZ
-from database.models import Printer, PrintAgent, Workplace
+from database.models import PrintAgent, Printer, Workplace
 from database.models import WorkplaceBinding as Binding
 from services import station_watch
 
@@ -190,7 +190,7 @@ def test_a_network_printer_is_named_once_too():
     sentence = ps.unreachable_sentence("Принтер столу «Збирання 2»", "192.168.0.60")
 
     assert sentence.startswith("Принтер столу «Збирання 2» (192.168.0.60)")
-    assert sentence.count("Принтер") == 2  # the subject, and «живлення принтера»
+    assert sentence.count("Принтер столу") == 1
 
 
 # --------------------------------------------------------------------------
