@@ -32,6 +32,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from core.days_phrase import days_phrase
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.money import hryvnia, per_hour
 from core.post_groups import POST_GROUP_LABELS
@@ -154,6 +155,27 @@ async def _marker_names(db: AsyncSession, days: Sequence[WorkedDay]) -> dict[int
     return {row.id: row.full_name for row in rows}
 
 
+def _receipts_of(paid: dict[date, PaidDay]) -> dict[int, dict]:
+    """Each live receipt whole, by payout id: its days named, their count, its sum.
+
+    «Щ-7» (P-162 D4): a paid day's receipt names exactly the days it settled,
+    so a receipt with gaps never reads as the whole stretch paid. Built from
+    the person's live lines already loaded — one receipt belongs to one person
+    and a live receipt's lines are all live, so nothing is missing from it.
+    """
+    grouped: dict[int, list[PaidDay]] = {}
+    for line in paid.values():
+        grouped.setdefault(line.payout_id, []).append(line)
+    return {
+        payout_id: {
+            "days": len(lines),
+            "days_phrase": days_phrase(line.work_date for line in lines),
+            "total": sum((line.amount for line in lines), Decimal(0)),
+        }
+        for payout_id, lines in grouped.items()
+    }
+
+
 def _frozen_rate(paid: PaidDay) -> dict | None:
     """The rate a receipt line was priced with; None on a line paid before «Щ»."""
     if paid.rate_amount is None:
@@ -168,6 +190,7 @@ def _day_view(
     paid: PaidDay | None,
     markers: dict[int, str],
     voided: list[dict] | None = None,
+    receipts: dict[int, dict] | None = None,
 ) -> dict:
     """One calendar cell: what was worked, what it is worth, whether it is settled.
 
@@ -192,7 +215,13 @@ def _day_view(
         "paid": paid is not None,
         "payout_id": paid.payout_id if paid is not None else None,
         "receipt": (
-            {"hours": paid.hours.quantize(Decimal("0.01")), "amount": paid.amount}
+            {
+                "hours": paid.hours.quantize(Decimal("0.01")),
+                "amount": paid.amount,
+                # «Щ-7»: the whole receipt this day belongs to — which days,
+                # how many, and the sum handed over for all of them.
+                **(receipts or {}).get(paid.payout_id, {}),
+            }
             if paid is not None
             else None
         ),
@@ -235,6 +264,7 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     pricing = await load_pricing(db, [worker_id])
     paid = await _paid_by_date(db, worker_id)
     voided = await _voided_by_date(db, worker_id)
+    receipts = _receipts_of(paid)
     # Absences are drawn only for the month on screen: they explain a gap in
     # the calendar, and a gap is only visible where the calendar is. The debt,
     # by contrast, stays unbounded — an absent day owes nothing and never
@@ -266,7 +296,9 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         receipt = paid.get(day.work_date)
         cancelled = voided.get(day.work_date)
         if first <= day.work_date <= last:
-            month_days.append(_day_view(day, amount, rate, receipt, markers, cancelled))
+            month_days.append(
+                _day_view(day, amount, rate, receipt, markers, cancelled, receipts)
+            )
         if receipt is None:
             unpaid.append(_day_view(day, amount, rate, None, markers, cancelled))
             debt_hours += day.hours
@@ -437,15 +469,19 @@ async def pay_days(
         raise ConflictError(f"Ці дні вже оплачені: {shown}")
 
     first_day, last_day = wanted[0], wanted[-1]
+    # `period` stays first–last for the callers that read it; every sentence
+    # names the days as they are («Щ-7», P-162 D4), so a receipt with gaps
+    # never reads as the whole stretch settled.
     period = (
         f"{first_day:%d.%m.%Y}"
         if first_day == last_day
         else f"{first_day:%d.%m.%Y}–{last_day:%d.%m.%Y}"
     )
+    named = days_phrase(wanted)
     hours = sum((day.hours for day, _, _ in priced), Decimal(0))
     if override is not None:
         settled = (
-            f"Оплачено «{worker.full_name}»: {len(wanted)} дн. за {period}, {hryvnia(total)}, "
+            f"Оплачено «{worker.full_name}»: {len(wanted)} дн. за {named}, {hryvnia(total)}, "
             f"за сумою, введеною вручну: {per_hour(override.amount)} "
             f"(за списком було б {hryvnia(list_total)})"
         )
@@ -453,7 +489,7 @@ async def pay_days(
     else:
         header = f"ставки: {rates_sentence((rate, day.hours) for day, rate, _ in priced)}"
         settled = (
-            f"Оплачено «{worker.full_name}»: {len(wanted)} дн. за {period}, "
+            f"Оплачено «{worker.full_name}»: {len(wanted)} дн. за {named}, "
             f"{hryvnia(total)} ({header})"
         )
     db.add(
@@ -484,6 +520,7 @@ async def pay_days(
         "days": len(wanted),
         "total_amount": total,
         "period": period,
+        "days_phrase": named,
         # The receipt's header, derived from its lines.
         "rates": header,
     }

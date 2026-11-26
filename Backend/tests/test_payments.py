@@ -338,6 +338,66 @@ class TestPayingThem:
         # for anything unnamed is forever.
         assert entry.keep_forever is True
 
+    async def test_the_journal_line_of_a_gapped_payment_lists_the_runs(
+        self, db, make_worker, make_post, worked
+    ):
+        """«Щ-7» (P-162 D4): four days out of eight never read as all eight paid."""
+        await make_post("pay_p6g", is_high_rate=False)
+        foreman = await make_worker("sub_admin")
+        boss = await make_worker("super_admin")
+        person = await make_worker("worker", specialization="pay_p6g")
+        chosen = [days_ago(9), days_ago(8), days_ago(5), days_ago(2)]
+        for day in (*chosen, days_ago(7), days_ago(6)):
+            await worked(foreman, person, day)
+
+        result = await payments.pay_days(db, person.id, chosen, boss)
+
+        first, second, third, last = chosen
+        if first.year == last.year:
+            named = f"{first:%d.%m}–{second:%d.%m}, {third:%d.%m}, {last:%d.%m}.{last.year}"
+        else:
+            named = (
+                f"{first:%d.%m.%Y}–{second:%d.%m.%Y}, {third:%d.%m.%Y}, {last:%d.%m.%Y}"
+            )
+        assert result["days_phrase"] == named
+        # The route keeps first–last for the callers that read it.
+        assert result["period"] == f"{first:%d.%m.%Y}–{last:%d.%m.%Y}"
+        entry = (
+            (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Оплати")))
+            .scalars()
+            .all()[-1]
+        )
+        assert f"4 дн. за {named}, " in entry.description
+        assert result["period"] not in entry.description
+
+    async def test_the_picked_days_sum_is_the_receipts_total(
+        self, db, make_worker, make_post, worked
+    ):
+        """«Щ-7» D3: the bar adds the picked days' `amount` from the read; the
+        server prices the receipt. Two rates in one pick, and the two agree."""
+        await make_post("pay_p6s", is_high_rate=False)
+        await make_post("pay_p6t", is_high_rate=True)
+        foreman = await make_worker("sub_admin")
+        boss = await make_worker("super_admin")
+        person = await make_worker("worker", specialization="pay_p6s")
+        await worked(foreman, person, days_ago(6), minutes=450)
+        await worked(foreman, person, days_ago(4), spec_code="pay_p6t")
+        await worked(foreman, person, days_ago(3))
+        picked = {days_ago(6).isoformat(), days_ago(3).isoformat(), days_ago(4).isoformat()}
+
+        read = await payments.worker_payments(db, person.id, today_kyiv())
+        bar = sum((d["amount"] for d in read["unpaid"] if d["date"] in picked), Decimal(0))
+        result = await payments.pay_days(
+            db, person.id, [date.fromisoformat(d) for d in picked], boss
+        )
+
+        assert result["total_amount"] == bar
+        after = await payments.worker_payments(db, person.id, days_ago(3))
+        receipt = next(d for d in after["days"] if d["date"] == days_ago(3).isoformat())["receipt"]
+        assert receipt["total"] == bar
+        assert receipt["days"] == 3
+        assert receipt["days_phrase"] == result["days_phrase"]
+
     async def test_the_receipt_does_not_move_when_the_day_is_corrected_later(
         self, db, make_worker, make_post, worked
     ):
@@ -623,7 +683,14 @@ class TestFlexiblePayments:
         data = await payments.worker_payments(db, person.id, today_kyiv())
         settled = next(d for d in data["days"] if d["date"] == day.isoformat())
         assert settled["hours"] == Decimal("4.00")
-        assert settled["receipt"] == {"hours": Decimal("8.00"), "amount": Decimal("1200.00")}
+        assert settled["receipt"] == {
+            "hours": Decimal("8.00"),
+            "amount": Decimal("1200.00"),
+            # «Щ-7»: the whole receipt the day belongs to.
+            "days": 1,
+            "days_phrase": f"{day:%d.%m.%Y}",
+            "total": Decimal("1200.00"),
+        }
         # An unpaid day has no receipt to show.
         unpaid_views = data["unpaid"]
         assert all(d["receipt"] is None for d in unpaid_views)

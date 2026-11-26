@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -106,6 +106,18 @@ const twoOwed = () =>
         debt: { days: 2, hours: 16, amount: 2880, oldest: '2026-08-03', by_rate: [] },
     });
 
+/** «Щ-7» D1: a press on an owed day of the calendar picks it. */
+const pick = async (date: string) =>
+    userEvent.click(await screen.findByRole('button', { name: `Обрати день ${date} до оплати` }));
+
+/** The bar's button once days are picked — «Оплатити 2 дн. · 2 880 ₴». */
+const payBar = (days: number) =>
+    screen.getByRole('button', { name: new RegExp(`^Оплатити ${days} дн\\. · `) });
+
+/** «Розрахувати зараз»: the lines, «Разом» and «Інша сума для цих днів». */
+const openTally = async () =>
+    userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
+
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(payload());
@@ -124,13 +136,14 @@ describe('WorkerPaymentsPanel', () => {
         expect(
             await screen.findByText('Власні години та оплату править керівник.'),
         ).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Оплатити зараз' })).toBeNull();
+        expect(screen.queryByRole('button', { name: /^Оплатити/ })).toBeNull();
+        expect(screen.queryByText('Оберіть дні в календарі або нижче')).toBeNull();
     });
 
     it('says nothing of the kind on anybody else’s card', async () => {
         renderPanel(true, true);
 
-        expect(await screen.findByRole('button', { name: 'Оплатити зараз' })).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: 'Оплатити' })).toBeInTheDocument();
         expect(screen.queryByText('Власні години та оплату править керівник.')).toBeNull();
     });
 
@@ -151,15 +164,14 @@ describe('WorkerPaymentsPanel', () => {
         renderPanel();
 
         expect(await screen.findByText('Усі відпрацьовані дні оплачені')).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: /Оплатити зараз/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /^Оплатити/ })).not.toBeInTheDocument();
     });
 
-    it('lists the unpaid days one by one when asked to work the total out', async () => {
+    it('lists the unpaid days one by one under the calendar', async () => {
         renderPanel();
-        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
 
         expect(
-            screen.getByText(/04\.08 · Зварник · 8 год × 180\s₴\/год \(Висока\)/),
+            await screen.findByText(/04\.08 · Зварник · 8 год × 180\s₴\/год \(Висока\)/),
         ).toBeInTheDocument();
     });
 
@@ -167,7 +179,8 @@ describe('WorkerPaymentsPanel', () => {
         vi.mocked(directorApi.payWorkerDays).mockResolvedValue(PAID);
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: /Оплатити зараз/ }));
+        await pick('04.08.2026');
+        await userEvent.click(payBar(1));
         await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
 
         await waitFor(() =>
@@ -179,7 +192,7 @@ describe('WorkerPaymentsPanel', () => {
     it('offers no rate fields, only the one-off amount', async () => {
         renderPanel();
 
-        await screen.findByText(/Не оплачено/);
+        await openTally();
         expect(screen.queryByLabelText('Висока ставка')).not.toBeInTheDocument();
         expect(screen.getByLabelText(/Інша сума для цих днів/)).toBeInTheDocument();
     });
@@ -188,9 +201,11 @@ describe('WorkerPaymentsPanel', () => {
         vi.mocked(directorApi.payWorkerDays).mockResolvedValue(PAID);
         renderPanel();
 
-        await userEvent.type(await screen.findByLabelText(/Інша сума для цих днів/), '200');
+        await pick('04.08.2026');
+        await openTally();
+        await userEvent.type(screen.getByLabelText(/Інша сума для цих днів/), '200');
         expect(screen.getByText(/Попередньо: 8 год × 200/)).toHaveTextContent('1 600');
-        await userEvent.click(screen.getByRole('button', { name: /Оплатити зараз/ }));
+        await userEvent.click(payBar(1));
         await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
 
         await waitFor(() =>
@@ -203,18 +218,21 @@ describe('WorkerPaymentsPanel', () => {
     it('leaves the field empty: each day at its own rate, the button open', async () => {
         renderPanel();
 
-        await screen.findByText(/Не оплачено/);
+        await pick('04.08.2026');
+        await openTally();
         expect(screen.getByText('Порожньо — кожен день за своєю ставкою')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: /Оплатити зараз/ })).toBeEnabled();
+        expect(payBar(1)).toBeEnabled();
     });
 
     it('takes a comma and two decimals as a price', async () => {
         renderPanel();
 
-        await userEvent.type(await screen.findByLabelText(/Інша сума для цих днів/), '200,50');
+        await pick('04.08.2026');
+        await openTally();
+        await userEvent.type(screen.getByLabelText(/Інша сума для цих днів/), '200,50');
         expect(screen.getByText(/Попередньо: 8 год × 200,5/)).toBeInTheDocument();
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-        expect(screen.getByRole('button', { name: /Оплатити зараз/ })).toBeEnabled();
+        expect(payBar(1)).toBeEnabled();
     });
 
     it.each(['0', 'двісті', '200,555'])(
@@ -222,12 +240,14 @@ describe('WorkerPaymentsPanel', () => {
         async (typed) => {
             renderPanel();
 
-            await userEvent.type(await screen.findByLabelText(/Інша сума для цих днів/), typed);
+            await pick('04.08.2026');
+            await openTally();
+            await userEvent.type(screen.getByLabelText(/Інша сума для цих днів/), typed);
             expect(screen.getByRole('alert')).toHaveTextContent(
                 'Введіть суму більшу за нуль (не більше двох знаків після коми) або залиште поле порожнім',
             );
             expect(screen.queryByText(/Попередньо/)).not.toBeInTheDocument();
-            expect(screen.getByRole('button', { name: /Оплатити зараз/ })).toBeDisabled();
+            expect(payBar(1)).toBeDisabled();
             expect(directorApi.payWorkerDays).not.toHaveBeenCalled();
         },
     );
@@ -240,11 +260,11 @@ describe('WorkerPaymentsPanel', () => {
         );
         renderPanel();
 
-        expect(await screen.findByText(/Висока 180 ₴\/год × 8 год/)).toBeInTheDocument();
+        await openTally();
+        expect(screen.getByText(/Висока 180 ₴\/год × 8 год/)).toBeInTheDocument();
         expect(screen.getByText(/Звичайна 150 ₴\/год × 8 год/)).toBeInTheDocument();
         expect(screen.getByText('Разом').nextSibling).toHaveTextContent('2 640');
 
-        await userEvent.click(screen.getByRole('button', { name: 'Розрахувати зараз' }));
         await userEvent.click(screen.getAllByRole('checkbox')[1]!);
         expect(screen.queryByText(/Висока 180 ₴\/год ×/)).not.toBeInTheDocument();
         expect(screen.getByText('Разом за обрані дні').nextSibling).toHaveTextContent('1 200');
@@ -256,7 +276,8 @@ describe('WorkerPaymentsPanel', () => {
         );
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: /Оплатити зараз/ }));
+        await pick('04.08.2026');
+        await userEvent.click(payBar(1));
         await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
 
         expect(await screen.findByText('Ці дні вже оплачені: 04.08.2026')).toBeInTheDocument();
@@ -266,7 +287,8 @@ describe('WorkerPaymentsPanel', () => {
         renderPanel(false);
 
         expect(await screen.findByText(/Не оплачено/)).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: /Оплатити зараз/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /^Оплатити/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /^Обрати день/ })).not.toBeInTheDocument();
         expect(screen.queryByLabelText(/Інша сума/)).not.toBeInTheDocument();
         expect(screen.queryByText('Ставка')).not.toBeInTheDocument();
     });
@@ -410,64 +432,58 @@ describe('picking the days to pay', () => {
         vi.mocked(directorApi.payWorkerDays).mockResolvedValue({ ...PAID, period: '03.08.2026' });
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
-        await userEvent.click(screen.getAllByRole('checkbox')[0]!);
-        await userEvent.click(screen.getByRole('button', { name: /Оплатити вибрані: 1 дн\./ }));
+        await userEvent.click((await screen.findAllByRole('checkbox'))[0]!);
+        await userEvent.click(payBar(1));
         await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
 
         await waitFor(() =>
             expect(directorApi.payWorkerDays).toHaveBeenCalledWith(7, ['2026-08-03'], {}),
         );
-        // The selection is spent: the next press offers the whole debt again.
-        expect(await screen.findByRole('button', { name: 'Оплатити зараз' })).toBeInTheDocument();
+        // The selection is spent: nothing is picked, so nothing is offered.
+        expect(await screen.findByRole('button', { name: 'Оплатити' })).toBeDisabled();
+        expect(screen.getByText('Оберіть дні в календарі або нижче')).toBeInTheDocument();
     });
 
     it('names the one-off sum on the button when the field holds one, the list sum otherwise', async () => {
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
+        await openTally();
         await userEvent.click(screen.getAllByRole('checkbox')[0]!);
         await userEvent.click(screen.getAllByRole('checkbox')[1]!);
         expect(
-            screen.getByRole('button', { name: /Оплатити вибрані: 2 дн\. — 2\s880\s₴/ }),
+            screen.getByRole('button', { name: /^Оплатити 2 дн\. · 2\s880\s₴$/ }),
         ).toBeInTheDocument();
 
         await userEvent.type(screen.getByLabelText(/Інша сума для цих днів/), '281,25');
         expect(
             screen.getByRole('button', {
-                name: /Оплатити вибрані: 2 дн\. — попередньо 4\s500\s₴/,
+                name: /^Оплатити 2 дн\. · попередньо 4\s500\s₴$/,
             }),
         ).toBeEnabled();
 
         await userEvent.clear(screen.getByLabelText(/Інша сума для цих днів/));
         await userEvent.type(screen.getByLabelText(/Інша сума для цих днів/), '0');
-        expect(screen.getByRole('button', { name: /Оплатити вибрані: 2 дн\./ })).toBeDisabled();
+        expect(payBar(2)).toBeDisabled();
     });
 
     it('offers the whole selection through «Обрати всі» and takes it back through «Очистити»', async () => {
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
-        await userEvent.click(screen.getByRole('button', { name: 'Обрати всі' }));
-        expect(
-            screen.getByRole('button', { name: /Оплатити вибрані: 2 дн\./ }),
-        ).toBeInTheDocument();
+        await userEvent.click(await screen.findByRole('button', { name: 'Обрати всі' }));
+        expect(payBar(2)).toBeInTheDocument();
 
         await userEvent.click(screen.getByRole('button', { name: 'Очистити' }));
-        expect(screen.getByRole('button', { name: 'Оплатити зараз' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Оплатити' })).toBeDisabled();
     });
 
     it('adds a stretch of days by its two dates', async () => {
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
-        enterDay(screen.getByLabelText('З дати'), '2026-08-03');
+        enterDay(await screen.findByLabelText('З дати'), '2026-08-03');
         enterDay(screen.getByLabelText('По дату'), '2026-08-04');
         await userEvent.click(screen.getByRole('button', { name: 'Додати період (2 дн.)' }));
 
-        expect(
-            screen.getByRole('button', { name: /Оплатити вибрані: 2 дн\./ }),
-        ).toBeInTheDocument();
+        expect(payBar(2)).toBeInTheDocument();
     });
 
     it('keeps the ticks when the server refuses: the days are still owed', async () => {
@@ -476,15 +492,12 @@ describe('picking the days to pay', () => {
         );
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
-        await userEvent.click(screen.getAllByRole('checkbox')[0]!);
-        await userEvent.click(screen.getByRole('button', { name: /Оплатити вибрані: 1 дн\./ }));
+        await userEvent.click((await screen.findAllByRole('checkbox'))[0]!);
+        await userEvent.click(payBar(1));
         await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
 
         expect(await screen.findByText('Ці дні вже оплачені: 03.08.2026')).toBeInTheDocument();
-        expect(
-            screen.getByRole('button', { name: /Оплатити вибрані: 1 дн\./ }),
-        ).toBeInTheDocument();
+        expect(payBar(1)).toBeInTheDocument();
     });
 });
 
@@ -497,8 +510,9 @@ describe('a day opened from the calendar', () => {
         });
         renderPanel(true, true);
 
+        // «Щ-7» D1: an owed day's correction lives at its row.
         await userEvent.click(
-            await screen.findByRole('button', { name: 'Відкрити день 04.08.2026' }),
+            await screen.findByRole('button', { name: 'Змінити день 04.08.2026' }),
         );
         const hoursField = screen.getByLabelText('Годин:');
         await userEvent.clear(hoursField);
@@ -534,7 +548,7 @@ describe('a day opened from the calendar', () => {
         renderPanel(true, true);
 
         await userEvent.click(
-            await screen.findByRole('button', { name: 'Відкрити день 04.08.2026' }),
+            await screen.findByRole('button', { name: 'Змінити день 04.08.2026' }),
         );
 
         expect(screen.getByText(/Відмітив Шпак Жанна/)).toBeInTheDocument();
@@ -549,7 +563,7 @@ describe('a day opened from the calendar', () => {
         renderPanel(true, true);
 
         await userEvent.click(
-            await screen.findByRole('button', { name: 'Відкрити день 04.08.2026' }),
+            await screen.findByRole('button', { name: 'Змінити день 04.08.2026' }),
         );
 
         expect(screen.getByText(/Хто відмітив — не записано/)).toBeInTheDocument();
@@ -626,7 +640,7 @@ describe('a day opened from the calendar', () => {
         renderPanel(true, true);
 
         await userEvent.click(
-            await screen.findByRole('button', { name: 'Відкрити день 03.08.2026' }),
+            await screen.findByRole('button', { name: 'Змінити день 03.08.2026' }),
         );
 
         const line = screen.getByText(/Чек №12:/);
@@ -650,10 +664,199 @@ describe('a day opened from the calendar', () => {
         vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(twoOwed());
         renderPanel(false, false);
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
+        await screen.findByText(/Не оплачено/);
         expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /^Змінити день/ })).not.toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: 'Відкрити день 04.08.2026' }),
         ).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Щ-7» (P-162): the calendar is where the days to pay are picked — a press
+ * per day, a mouse or pen sweep, Shift to extend, a finger only taps; the bar
+ * under it names the days and the sum it will pay.
+ */
+describe('the calendar is the picker («Щ-7»)', () => {
+    /** 03 owed, 04 paid, 05 and 06 owed — a sweep has a paid day to pass over. */
+    const gapped = () => {
+        const owed = [
+            day('2026-08-03'),
+            day('2026-08-05', { amount: 1200 }),
+            day('2026-08-06', { amount: 1000 }),
+        ];
+        return payload({
+            days: [
+                owed[0]!,
+                day('2026-08-04', {
+                    paid: true,
+                    payout_id: 9,
+                    receipt: {
+                        hours: 8,
+                        amount: 1440,
+                        days: 3,
+                        days_phrase: '01.08, 02.08, 04.08.2026',
+                        total: 4320,
+                    },
+                }),
+                owed[1]!,
+                owed[2]!,
+            ],
+            unpaid: owed,
+            debt: { days: 3, hours: 24, amount: 3640, oldest: '2026-08-03', by_rate: [] },
+        });
+    };
+    const cell = (date: string) =>
+        screen.getByRole('button', { name: `Обрати день ${date} до оплати` });
+
+    beforeEach(() => {
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(gapped());
+    });
+
+    it('ticks an owed day and its row with one press, and takes both back with the next', async () => {
+        renderPanel(true, true);
+
+        await pick('03.08.2026');
+        expect(cell('03.08.2026')).toHaveAttribute('aria-pressed', 'true');
+        // The tick in the corner: the pick is never carried by colour alone.
+        expect(within(cell('03.08.2026')).getByTestId('cell-tick')).toBeInTheDocument();
+        expect(screen.getAllByRole('checkbox')[0]).toBeChecked();
+        // The press picked; it did not open the day's correction.
+        expect(screen.queryByRole('button', { name: /Перезаписати явку/ })).toBeNull();
+
+        await pick('03.08.2026');
+        expect(cell('03.08.2026')).toHaveAttribute('aria-pressed', 'false');
+        expect(within(cell('03.08.2026')).queryByTestId('cell-tick')).toBeNull();
+        expect(screen.getAllByRole('checkbox')[0]).not.toBeChecked();
+    });
+
+    it('follows the tick list on the calendar: one selection', async () => {
+        renderPanel();
+
+        await userEvent.click((await screen.findAllByRole('checkbox'))[1]!);
+        expect(cell('05.08.2026')).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('opens the receipt of a paid day, naming exactly the days it settled', async () => {
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Відкрити день 04.08.2026' }),
+        );
+        expect(screen.getByText(/Оплачено:/)).toBeInTheDocument();
+        expect(screen.getByText(/Чек №9: 3 дн\. — 01\.08, 02\.08, 04\.08\.2026/)).toHaveTextContent(
+            '4 320',
+        );
+    });
+
+    it('picks the two owed days of a drag over owed, paid, owed — and opens nothing', async () => {
+        renderPanel();
+        await screen.findByText(/Не оплачено/);
+
+        fireEvent.pointerDown(cell('03.08.2026'), { pointerType: 'mouse', button: 0 });
+        fireEvent.pointerEnter(screen.getByRole('button', { name: 'Відкрити день 04.08.2026' }), {
+            pointerType: 'mouse',
+        });
+        fireEvent.pointerEnter(cell('05.08.2026'), { pointerType: 'mouse' });
+        fireEvent.pointerUp(window, { pointerType: 'mouse' });
+        // After the release a crossing changes nothing.
+        fireEvent.pointerEnter(cell('06.08.2026'), { pointerType: 'mouse' });
+
+        expect(cell('03.08.2026')).toHaveAttribute('aria-pressed', 'true');
+        expect(cell('05.08.2026')).toHaveAttribute('aria-pressed', 'true');
+        expect(cell('06.08.2026')).toHaveAttribute('aria-pressed', 'false');
+        expect(screen.queryByText(/Оплачено:/)).toBeNull();
+        expect(screen.getByTestId('pay-bar-sum')).toHaveTextContent('До оплати: 2 дн. · 2 640 ₴');
+    });
+
+    it('unpicks along a drag that starts on a picked day', async () => {
+        renderPanel();
+        await pick('03.08.2026');
+        await pick('05.08.2026');
+
+        fireEvent.pointerDown(cell('03.08.2026'), { pointerType: 'mouse', button: 0 });
+        fireEvent.pointerEnter(cell('05.08.2026'), { pointerType: 'mouse' });
+        fireEvent.pointerUp(window, { pointerType: 'mouse' });
+
+        expect(cell('03.08.2026')).toHaveAttribute('aria-pressed', 'false');
+        expect(cell('05.08.2026')).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('never starts a sweep from a finger: a touch only taps', async () => {
+        renderPanel();
+        await screen.findByText(/Не оплачено/);
+
+        fireEvent.pointerDown(cell('03.08.2026'), { pointerType: 'touch', button: 0 });
+        fireEvent.pointerEnter(cell('05.08.2026'), { pointerType: 'touch' });
+        fireEvent.pointerUp(window, { pointerType: 'touch' });
+        expect(cell('03.08.2026')).toHaveAttribute('aria-pressed', 'false');
+        expect(cell('05.08.2026')).toHaveAttribute('aria-pressed', 'false');
+
+        // The tap's click is what picks the day.
+        fireEvent.click(cell('03.08.2026'), { detail: 1 });
+        expect(cell('03.08.2026')).toHaveAttribute('aria-pressed', 'true');
+        expect(cell('05.08.2026')).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('extends from the last pressed day with Shift, passing over the paid one', async () => {
+        renderPanel();
+        await pick('03.08.2026');
+
+        fireEvent.pointerDown(cell('06.08.2026'), {
+            pointerType: 'mouse',
+            button: 0,
+            shiftKey: true,
+        });
+        fireEvent.pointerUp(window, { pointerType: 'mouse' });
+
+        expect(cell('03.08.2026')).toHaveAttribute('aria-pressed', 'true');
+        expect(cell('05.08.2026')).toHaveAttribute('aria-pressed', 'true');
+        expect(cell('06.08.2026')).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByTestId('pay-bar-sum')).toHaveTextContent('До оплати: 3 дн. · 3 640 ₴');
+    });
+
+    it('holds the bar inactive with nothing picked, and says where to pick', async () => {
+        renderPanel();
+
+        expect(await screen.findByText('Оберіть дні в календарі або нижче')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Оплатити' })).toBeDisabled();
+    });
+
+    it('carries the picked days and their sum into the confirm and the toast', async () => {
+        vi.mocked(directorApi.payWorkerDays).mockResolvedValue({
+            ...PAID,
+            days: 2,
+            total_amount: 2440,
+            period: '03.08.2026–06.08.2026',
+            days_phrase: '03.08, 06.08.2026',
+            rates: 'ставки: Висока 180 ₴/год × 16 год',
+        });
+        renderPanel();
+
+        await pick('03.08.2026');
+        await pick('06.08.2026');
+        // The bar's sum is the sum of the picked days' amounts as the server sent them.
+        expect(screen.getByTestId('pay-bar-sum')).toHaveTextContent('До оплати: 2 дн. · 2 440 ₴');
+        await userEvent.click(payBar(2));
+
+        const dialog = await screen.findByRole('dialog');
+        expect(
+            within(dialog).getByText('Іваненко Іван Іванович: 2 дн. — 03.08, 06.08.2026'),
+        ).toBeInTheDocument();
+        expect(within(dialog).getByText(/До оплати: 2\s440\s₴\./)).toBeInTheDocument();
+        expect(within(dialog).queryByText(/лише обрані дні/)).toBeNull();
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Оплатити' }));
+
+        await waitFor(() =>
+            expect(directorApi.payWorkerDays).toHaveBeenCalledWith(
+                7,
+                ['2026-08-03', '2026-08-06'],
+                {},
+            ),
+        );
+        expect(
+            await screen.findByText(/Оплачено 2 дн\. за 03\.08, 06\.08\.2026 — 2\s440\s₴/),
+        ).toBeInTheDocument();
     });
 });

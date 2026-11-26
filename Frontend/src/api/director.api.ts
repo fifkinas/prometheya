@@ -2737,6 +2737,11 @@ export const directorApi = {
             days: number;
             total_amount: number;
             period: string;
+            /**
+             * «Щ-7»: the days as calendar runs — «03.11–05.11, 10.11.2026».
+             * Optional, so a rolled-back server's answer still validates.
+             */
+            days_phrase?: string;
             /** The receipt's header, derived from its lines («Щ»). */
             rates: string;
         }>(`/api/v1/director/payments/worker/${workerId}`, {

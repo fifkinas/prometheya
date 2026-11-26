@@ -316,3 +316,66 @@ export function visibleTotals(
     }
     return { periodAmount: period / 100, debtAmount: debt / 100, debtDays: days };
 }
+
+/** More runs than this and `daysPhrase` stops listing — the server's `MAX_RUNS`. */
+const MAX_RUNS = 6;
+
+/** Whole days from the epoch for an ISO date, by UTC so no clock change moves it. */
+function epochDay(iso: string): number {
+    const [year, month, day] = iso.split('-').map(Number);
+    return Math.round(Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1) / 86_400_000);
+}
+
+/** The dates as calendar runs, oldest first; duplicates count once. */
+export function dayRuns(dates: readonly string[]): [string, string][] {
+    const runs: [string, string][] = [];
+    for (const iso of [...new Set(dates)].sort()) {
+        const last = runs[runs.length - 1];
+        if (last && epochDay(iso) - epochDay(last[1]) === 1) last[1] = iso;
+        else runs.push([iso, iso]);
+    }
+    return runs;
+}
+
+/** «14.11» or «14.11.2026» from an ISO date. */
+function shortDate(iso: string, withYear: boolean): string {
+    const [year, month, day] = iso.split('-');
+    return withYear ? `${day}.${month}.${year}` : `${day}.${month}`;
+}
+
+/**
+ * «03.11–05.11, 10.11, 14.11.2026» — the days of one payment as they are
+ * («Щ-7», P-162 D4): the twin of the server's `core/days_phrase.days_phrase`,
+ * tested on the same cases, so the confirm and the journal line name one
+ * receipt in one sentence. The year once at the end when every day is in one
+ * year; every date carries it otherwise. More than six runs: the first six,
+ * then the count and the bounds. Runs are by the calendar, never by the
+ * person's working days.
+ */
+export function daysPhrase(dates: readonly string[]): string {
+    const days = [...new Set(dates)].sort();
+    const first = days[0];
+    const last = days[days.length - 1];
+    if (!first || !last) return '';
+    const runs = dayRuns(days);
+    const oneYear = first.slice(0, 4) === last.slice(0, 4);
+    const shown = runs.slice(0, MAX_RUNS);
+    let text = shown
+        .map(([start, end]) =>
+            start === end
+                ? shortDate(start, !oneYear)
+                : `${shortDate(start, !oneYear)}–${shortDate(end, !oneYear)}`,
+        )
+        .join(', ');
+    if (oneYear) text = `${text}.${first.slice(0, 4)}`;
+    if (runs.length > MAX_RUNS) {
+        const shownDays = shown.reduce(
+            (sum, [start, end]) => sum + epochDay(end) - epochDay(start) + 1,
+            0,
+        );
+        text =
+            `${text} … і ще ${days.length - shownDays} дн. ` +
+            `(усього ${days.length} дн. з ${shortDate(first, true)} по ${shortDate(last, true)})`;
+    }
+    return text;
+}

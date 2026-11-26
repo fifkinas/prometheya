@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Banknote, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { Banknote, Check, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 
 import { directorApi, type PayDay } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
@@ -22,6 +22,7 @@ import PremiumPerson from '@/features/control-panel/sections/payments/PremiumPer
 import {
     WEEKDAY_LABELS,
     dayMonth,
+    daysPhrase,
     hours,
     monthLabel,
     monthStart,
@@ -145,10 +146,14 @@ function readOverride(typed: string): Override {
  *   priced at it on the server and frozen «вручну»; its preview line is the
  *   only arithmetic here, and it says «сервер перерахує».
  *
- * The selection (batch «Г4») rides on top without changing the default: nothing
- * ticked means «Оплатити зараз» pays everything owed, exactly as before, and a
- * ticked subset narrows the same confirmed payment to the days named — the
- * owner's «оплатити 14-те і 24-те окремо».
+ * The selection is the payment («Щ-7», P-162): a press on an owed day of the
+ * calendar ticks it, a mouse or pen drag sweeps a run, Shift + press extends
+ * from the last pressed day, and the tick list under the calendar is the same
+ * selection as rows with their amounts. The bar under the calendar names the
+ * days and the sum and pays exactly them; nothing picked, nothing to pay —
+ * «Обрати всі» is the whole debt. A finger only taps: a calendar that
+ * swallowed the finger would stop a phone from scrolling, so the range on a
+ * phone is the «З дати» / «По дату» pair.
  */
 export default function WorkerPaymentsPanel({
     workerId,
@@ -178,6 +183,28 @@ export default function WorkerPaymentsPanel({
     const confirm = useConfirm();
     const toast = useToast();
     const queryClient = useQueryClient();
+    // «Щ-7» D2: a mouse or pen press-and-drag in flight — every owed day the
+    // pointer crosses takes the state the first one got. Null when no drag.
+    const sweep = useRef<{ on: boolean } | null>(null);
+    // The last owed day pressed on the calendar, where Shift + press extends from.
+    const anchor = useRef<string | null>(null);
+    // The day a mouse or pen press already toggled, so the click that follows
+    // the same press does not toggle it back.
+    const pressed = useRef<string | null>(null);
+
+    useEffect(() => {
+        // Released anywhere — over another cell, outside the calendar, or
+        // taken by the browser — the drag is over.
+        const end = () => {
+            sweep.current = null;
+        };
+        window.addEventListener('pointerup', end);
+        window.addEventListener('pointercancel', end);
+        return () => {
+            window.removeEventListener('pointerup', end);
+            window.removeEventListener('pointercancel', end);
+        };
+    }, []);
 
     const query = useQuery({
         queryKey: directorKeys.workerPayments(workerId, month),
@@ -196,8 +223,9 @@ export default function WorkerPaymentsPanel({
                 ...(typedOverride !== null ? { rateOverride: typedOverride } : {}),
             }),
         onSuccess: (result) => {
+            // The days as they are («Щ-7» D4); `period` from an older server.
             toast.success(
-                `Оплачено ${result.days} дн. за ${result.period} — ${money(result.total_amount)} (${result.rates})`,
+                `Оплачено ${result.days} дн. за ${result.days_phrase ?? result.period} — ${money(result.total_amount)} (${result.rates})`,
             );
             // Only on success (invariant 29): a refused payment leaves the
             // ticks standing, because the days are still owed.
@@ -265,33 +293,95 @@ export default function WorkerPaymentsPanel({
         });
     };
 
-    // A subset when days are ticked; the whole debt when none are.
-    const paying = selectedDays.length > 0 ? selectedDays : data.unpaid;
-    const lines = rateLines(paying);
-    const payingHours = paying.reduce((sum, day) => sum + day.hours, 0);
-    const payingAmount = paying.reduce((sum, day) => sum + day.amount, 0);
-    // What the button names is what will be paid: the one-off amount's preview
+    /** Puts the named days into the payment, or takes them out. */
+    const setDays = (dates: readonly string[], on: boolean) => {
+        setSelected((prev) => {
+            const next = new Set(prev);
+            for (const date of dates) {
+                if (on) next.add(date);
+                else next.delete(date);
+            }
+            return next;
+        });
+    };
+
+    // «Щ-7» D2 on an owed cell. Mouse and pen only: a touch press starts
+    // nothing here, the tap's click toggles the day and the page still scrolls.
+    const pressOwed = (iso: string, event: React.PointerEvent<HTMLButtonElement>) => {
+        pressed.current = null;
+        if (event.pointerType === 'touch' || event.button !== 0) return;
+        // A pen keeps the pointer on the cell it pressed; let the cells it
+        // crosses hear it.
+        const cell = event.currentTarget;
+        if (cell.hasPointerCapture?.(event.pointerId)) cell.releasePointerCapture(event.pointerId);
+        pressed.current = iso;
+        const from = anchor.current;
+        if (event.shiftKey && from && from !== iso) {
+            // Every owed day between the two takes the state the last pressed one has.
+            const [low, high] = from < iso ? [from, iso] : [iso, from];
+            setDays(
+                data.unpaid
+                    .filter((owed) => owed.date >= low && owed.date <= high)
+                    .map((owed) => owed.date),
+                selected.has(from),
+            );
+        } else {
+            const on = !selected.has(iso);
+            setDays([iso], on);
+            sweep.current = { on };
+        }
+        anchor.current = iso;
+    };
+
+    const crossOwed = (iso: string, event: React.PointerEvent<HTMLButtonElement>) => {
+        if (!sweep.current || event.pointerType === 'touch') return;
+        setDays([iso], sweep.current.on);
+    };
+
+    const clickOwed = (iso: string, event: React.MouseEvent<HTMLButtonElement>) => {
+        // `detail` 0 is a keyboard press; anything else after a mouse or pen
+        // press on this same day was already counted by the press.
+        const counted = event.detail !== 0 && pressed.current === iso;
+        pressed.current = null;
+        if (counted) return;
+        toggleSelected(iso);
+        anchor.current = iso;
+    };
+
+    // What the reckoning reads: the picked days, or the whole debt when none
+    // are picked — the lines then answer «what is owed» and pay nothing.
+    const reckoned = selectedDays.length > 0 ? selectedDays : data.unpaid;
+    const lines = rateLines(reckoned);
+    const reckonedAmount = reckoned.reduce((sum, day) => sum + day.amount, 0);
+    const selectedHours = selectedDays.reduce((sum, day) => sum + day.hours, 0);
+    // What the bar names is what will be paid: the one-off amount's preview
     // when the field holds one (the server's figure may differ by kopiyky, so
     // it says «попередньо» as the preview line does), the list's sum otherwise.
     const selectedSum =
         typedOverride !== null
-            ? `попередньо ${money(payingHours * typedOverride)}`
+            ? `попередньо ${money(selectedHours * typedOverride)}`
             : money(selectedAmount);
+    // A typed one-off amount is never folded out of sight: it prices the payment.
+    const tallyOpen = showTally || override.trim() !== '';
 
     const settle = async () => {
-        const dates = paying.map((day) => day.date);
+        const dates = selectedDays.map((day) => day.date);
         if (dates.length === 0 || overrideInvalid) return;
         const ok = await confirm({
             title: `Оплатити ${dates.length} дн.?`,
             message: (
-                <span>
-                    {data.worker.full_name}, з {formatFullDate(dates[0] ?? '')} по{' '}
-                    {formatFullDate(dates[dates.length - 1] ?? '')}
-                    {selectedDays.length > 0 && ' (лише обрані дні)'}.{' '}
-                    {typedOverride !== null
-                        ? `Сума, введена вручну: ${perHour(typedOverride)} за кожну годину.`
-                        : 'Кожен день — за ставкою, що діяла того дня.'}{' '}
-                    Суму порахує сервер.
+                <span className="flex flex-col gap-2">
+                    {/* «Щ-7» D4/D6: the exact days and the sum, never first–last. */}
+                    <b className="text-ink">
+                        {data.worker.full_name}: {dates.length} дн. — {daysPhrase(dates)}
+                    </b>
+                    <span>До оплати: {selectedSum}.</span>
+                    <span>
+                        {typedOverride !== null
+                            ? `Сума, введена вручну: ${perHour(typedOverride)} за кожну годину.`
+                            : 'Кожен день — за ставкою, що діяла того дня.'}{' '}
+                        Суму порахує сервер.
+                    </span>
                 </span>
             ),
             confirmLabel: 'Оплатити',
@@ -330,8 +420,8 @@ export default function WorkerPaymentsPanel({
                 </Button>
             </div>
 
-            {/* CALENDAR */}
-            <div>
+            {/* CALENDAR — `select-none`: a mouse sweep must not select text */}
+            <div className="select-none">
                 <div className="mb-1 grid grid-cols-7 gap-1">
                     {WEEKDAY_LABELS.map((label) => (
                         <div key={label} className="text-center text-xs text-ink-muted">
@@ -348,6 +438,9 @@ export default function WorkerPaymentsPanel({
                             {week.map((cell, index) => {
                                 const day = cell.iso ? byDate.get(cell.iso) : undefined;
                                 const reason = cell.iso ? byAbsence.get(cell.iso) : undefined;
+                                // «Щ-7» D1: an owed day is a pick for whoever pays.
+                                const owed = day !== undefined && !day.paid;
+                                const picked = owed && cell.iso !== null && selected.has(cell.iso);
                                 // Four states and four looks, because the
                                 // question is which of them a day is: paid,
                                 // worked-and-owed, settled as absent, or not
@@ -357,14 +450,24 @@ export default function WorkerPaymentsPanel({
                                     look = 'border-success/30 bg-success/15 text-success';
                                 else if (day) look = 'border-warning/40 bg-warning/15 text-warning';
                                 else if (reason) look = 'border-line bg-surface text-ink-subtle';
-                                if (cell.iso && selected.has(cell.iso))
-                                    look += ' ring-2 ring-accent';
+                                if (picked) look += ' ring-2 ring-accent';
                                 // The panel's day, outlined — the selection keeps the ring.
                                 const panelDay = cell.iso !== null && cell.iso === shownDay;
                                 if (panelDay) look += ' outline-2 outline-offset-1 outline-ink';
 
                                 const body = cell.day !== null && (
                                     <>
+                                        {/* The pick is a tick as well as a ring,
+                                            never carried by colour alone. */}
+                                        {picked && (
+                                            <span
+                                                aria-hidden="true"
+                                                data-testid="cell-tick"
+                                                className="absolute top-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-on-accent"
+                                            >
+                                                <Check size={11} strokeWidth={3} />
+                                            </span>
+                                        )}
                                         <div className="text-xs font-semibold">{cell.day}</div>
                                         {day && (
                                             <div className="text-[10px] leading-tight sm:text-[11px]">
@@ -383,16 +486,35 @@ export default function WorkerPaymentsPanel({
                                     </>
                                 );
 
-                                // A cell opens for correction when the viewer
-                                // may correct days at all, or to read a
-                                // receipt when the day is settled. Otherwise
-                                // it is a reading, not a control.
-                                const opens =
-                                    cell.iso !== null && (canOverride || day?.paid === true);
-                                const classes = `min-h-[54px] rounded-md border px-0.5 py-1 text-center sm:px-1 ${
+                                const classes = `relative min-h-[54px] rounded-md border px-0.5 py-1 text-center sm:px-1 ${
                                     cell.iso ? look : 'border-transparent'
                                 }`;
 
+                                if (owed && canPay && cell.iso) {
+                                    const iso = cell.iso;
+                                    return (
+                                        <button
+                                            key={iso}
+                                            type="button"
+                                            className={classes}
+                                            aria-label={`Обрати день ${formatFullDate(iso)} до оплати`}
+                                            aria-pressed={picked}
+                                            aria-current={panelDay ? 'date' : undefined}
+                                            onPointerDown={(event) => pressOwed(iso, event)}
+                                            onPointerEnter={(event) => crossOwed(iso, event)}
+                                            onClick={(event) => clickOwed(iso, event)}
+                                        >
+                                            {body}
+                                        </button>
+                                    );
+                                }
+
+                                // A paid day opens its receipt for anyone who
+                                // sees it; any other day opens for correction
+                                // when the viewer may correct days. Otherwise
+                                // it is a reading, not a control.
+                                const opens =
+                                    cell.iso !== null && (canOverride || day?.paid === true);
                                 if (opens && cell.iso) {
                                     const iso = cell.iso;
                                     return (
@@ -425,6 +547,37 @@ export default function WorkerPaymentsPanel({
                 </div>
             </div>
 
+            {/* THE BAR («Щ-7» D3): what the press will pay, named before it is pressed */}
+            {canPay && data.debt.days > 0 && (
+                <Card padding="sm" surface="raised">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        {selectedDays.length > 0 ? (
+                            <span className="font-semibold" data-testid="pay-bar-sum">
+                                До оплати: {selectedDays.length} дн. · {selectedSum}
+                            </span>
+                        ) : (
+                            <span className="text-sm text-ink-muted">
+                                Оберіть дні в календарі або нижче
+                            </span>
+                        )}
+                        <Button
+                            variant="success"
+                            size="sm"
+                            className="w-full sm:w-auto"
+                            onClick={() => void settle()}
+                            isLoading={pay.isPending}
+                            // The reason is the line beside it, or the line under the field.
+                            disabled={selectedDays.length === 0 || overrideInvalid}
+                        >
+                            <Banknote size={16} aria-hidden="true" />
+                            {selectedDays.length > 0
+                                ? `Оплатити ${selectedDays.length} дн. · ${selectedSum}`
+                                : 'Оплатити'}
+                        </Button>
+                    </div>
+                </Card>
+            )}
+
             {/* THE DEBT */}
             <Card padding="sm" surface="raised">
                 {data.debt.days === 0 ? (
@@ -440,7 +593,7 @@ export default function WorkerPaymentsPanel({
                             </span>
                             <Badge tone="warning">{money(data.debt.amount)}</Badge>
                         </div>
-                        {canPay && (
+                        {canPay && tallyOpen && (
                             <div className="flex flex-col gap-1 text-sm">
                                 {lines.map((line) => (
                                     <div
@@ -459,7 +612,7 @@ export default function WorkerPaymentsPanel({
                                         Разом
                                         {selectedDays.length > 0 ? ' за обрані дні' : ''}
                                     </span>
-                                    <span className="font-semibold">{money(payingAmount)}</span>
+                                    <span className="font-semibold">{money(reckonedAmount)}</span>
                                 </div>
                                 <Input
                                     label={`Інша сума для цих днів, ${PER_HOUR}`}
@@ -470,137 +623,129 @@ export default function WorkerPaymentsPanel({
                                     hint="Порожньо — кожен день за своєю ставкою"
                                     error={overrideInvalid ? OVERRIDE_INVALID : undefined}
                                 />
-                                {typedOverride !== null && (
+                                {typedOverride !== null && selectedDays.length > 0 && (
                                     <div className="text-xs text-ink-muted">
-                                        Попередньо: {hours(payingHours)} × {perHour(typedOverride)}{' '}
-                                        = {money(payingHours * typedOverride)} — сервер перерахує
+                                        Попередньо: {hours(selectedHours)} ×{' '}
+                                        {perHour(typedOverride)} ={' '}
+                                        {money(selectedHours * typedOverride)} — сервер перерахує
                                     </div>
                                 )}
                             </div>
                         )}
-                        <div className="flex flex-wrap gap-2">
-                            <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setShowTally((open) => !open)}
-                            >
-                                {showTally ? 'Згорнути розрахунок' : 'Розрахувати зараз'}
-                            </Button>
-                            {canPay && (
+                        {canPay && (
+                            <div className="flex flex-wrap gap-2">
                                 <Button
-                                    variant="success"
+                                    variant="ghost"
                                     size="sm"
-                                    onClick={() => void settle()}
-                                    isLoading={pay.isPending}
-                                    // The reason is the line under the field.
-                                    disabled={overrideInvalid}
+                                    onClick={() => setShowTally((open) => !open)}
                                 >
-                                    <Banknote size={16} aria-hidden="true" />
-                                    {selectedDays.length > 0
-                                        ? `Оплатити вибрані: ${selectedDays.length} дн. — ${selectedSum}`
-                                        : 'Оплатити зараз'}
+                                    {tallyOpen ? 'Згорнути розрахунок' : 'Розрахувати зараз'}
                                 </Button>
-                            )}
-                        </div>
-                        {showTally && (
-                            <div className="flex flex-col gap-2 border-t border-line pt-2">
-                                {canPay && (
-                                    <div className="flex flex-wrap items-end gap-2">
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            onClick={() =>
-                                                setSelected(
-                                                    new Set(data.unpaid.map((day) => day.date)),
-                                                )
-                                            }
-                                        >
-                                            Обрати всі
-                                        </Button>
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            disabled={selectedDays.length === 0}
-                                            onClick={() => setSelected(new Set())}
-                                        >
-                                            Очистити
-                                        </Button>
-                                        <DateField
-                                            label="З дати"
-                                            inputSize="sm"
-                                            value={rangeFrom}
-                                            onChange={(iso) => setRangeFrom(iso ?? '')}
-                                        />
-                                        <DateField
-                                            label="По дату"
-                                            inputSize="sm"
-                                            value={rangeTo}
-                                            onChange={(iso) => setRangeTo(iso ?? '')}
-                                        />
-                                        <Button
-                                            variant="secondary"
-                                            size="sm"
-                                            disabled={rangeDays.length === 0}
-                                            onClick={() =>
-                                                setSelected((prev) => {
-                                                    const next = new Set(prev);
-                                                    for (const day of rangeDays) next.add(day.date);
-                                                    return next;
-                                                })
-                                            }
-                                        >
-                                            Додати період
-                                            {rangeDays.length > 0 && ` (${rangeDays.length} дн.)`}
-                                        </Button>
-                                    </div>
-                                )}
-                                <div className="flex flex-col gap-1">
-                                    {data.unpaid.map((day) =>
-                                        canPay ? (
-                                            <label
-                                                key={day.date}
-                                                className="flex cursor-pointer items-start justify-between gap-2 text-sm"
-                                            >
-                                                <span className="flex min-w-0 items-start gap-2">
-                                                    <input
-                                                        type="checkbox"
-                                                        className="accent-accent"
-                                                        checked={selected.has(day.date)}
-                                                        onChange={() => toggleSelected(day.date)}
-                                                    />
-                                                    {/* Wraps rather than truncates: at 375 px the
-                                                        cut fell on the rate, the one thing the
-                                                        line is there to say. */}
-                                                    <span className="min-w-0 break-words text-ink-muted">
-                                                        {dayMonth(day.date)} · {day.spec_label} ·{' '}
-                                                        {dayRate(day)}
-                                                    </span>
-                                                </span>
-                                                <span className="font-semibold">
-                                                    {money(day.amount)}
-                                                </span>
-                                            </label>
-                                        ) : (
-                                            <div
-                                                key={day.date}
-                                                className="flex items-start justify-between gap-2 text-sm"
-                                            >
-                                                <span className="min-w-0 break-words text-ink-muted">
-                                                    {dayMonth(day.date)} · {day.spec_label} ·{' '}
-                                                    {dayRate(day)}
-                                                </span>
-                                                <span className="font-semibold">
-                                                    {money(day.amount)}
-                                                </span>
-                                            </div>
-                                        ),
-                                    )}
-                                </div>
                             </div>
                         )}
                     </div>
                 )}
             </Card>
+
+            {/* THE DAYS OWED: the same selection as rows with their amounts */}
+            {data.unpaid.length > 0 && (
+                <div className="flex flex-col gap-2 border-t border-line pt-3">
+                    {canPay && (
+                        <div className="flex flex-wrap items-end gap-2">
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() =>
+                                    setSelected(new Set(data.unpaid.map((owed) => owed.date)))
+                                }
+                            >
+                                Обрати всі
+                            </Button>
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={selectedDays.length === 0}
+                                onClick={() => setSelected(new Set())}
+                            >
+                                Очистити
+                            </Button>
+                            <DateField
+                                label="З дати"
+                                inputSize="sm"
+                                value={rangeFrom}
+                                onChange={(iso) => setRangeFrom(iso ?? '')}
+                            />
+                            <DateField
+                                label="По дату"
+                                inputSize="sm"
+                                value={rangeTo}
+                                onChange={(iso) => setRangeTo(iso ?? '')}
+                            />
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={rangeDays.length === 0}
+                                onClick={() =>
+                                    setDays(
+                                        rangeDays.map((owed) => owed.date),
+                                        true,
+                                    )
+                                }
+                            >
+                                Додати період
+                                {rangeDays.length > 0 && ` (${rangeDays.length} дн.)`}
+                            </Button>
+                        </div>
+                    )}
+                    <div className="flex flex-col gap-1">
+                        {data.unpaid.map((owed) => {
+                            // Wraps rather than truncates: at 375 px the cut
+                            // fell on the rate, the one thing the line says.
+                            const text = (
+                                <span className="min-w-0 break-words text-ink-muted">
+                                    {dayMonth(owed.date)} · {owed.spec_label} · {dayRate(owed)}
+                                </span>
+                            );
+                            return (
+                                <div
+                                    key={owed.date}
+                                    className="flex items-start justify-between gap-2 text-sm"
+                                >
+                                    {canPay ? (
+                                        <label className="flex min-w-0 cursor-pointer items-start gap-2">
+                                            <input
+                                                type="checkbox"
+                                                className="mt-0.5 accent-accent"
+                                                checked={selected.has(owed.date)}
+                                                onChange={() => toggleSelected(owed.date)}
+                                            />
+                                            {text}
+                                        </label>
+                                    ) : (
+                                        text
+                                    )}
+                                    <span className="flex shrink-0 items-start gap-3">
+                                        <span className="font-semibold">{money(owed.amount)}</span>
+                                        {/* «Щ-7» D1: an owed day's correction
+                                            lives at its row — the press on the
+                                            calendar picks the day for payment. */}
+                                        {canOverride && (
+                                            <button
+                                                type="button"
+                                                className="font-semibold text-accent-text hover:underline"
+                                                aria-label={`Змінити день ${formatFullDate(owed.date)}`}
+                                                onClick={() => setEditingDate(owed.date)}
+                                            >
+                                                Змінити
+                                            </button>
+                                        )}
+                                    </span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
 
             {/* «ПР-3»: the second pay line — the same block as the premium
                 section of «Оплати», behind the right its routes ask for.
