@@ -280,9 +280,14 @@ class PrinterUnreachableError(OSError):
 
 
 def unreachable_sentence(label: str, address: str | None) -> str:
-    """What a person reads when a network printer does not answer."""
+    """What a person reads when a network printer does not answer.
+
+    A label that already names the printer («Принтер столу «Збирання 2»») is
+    said as it is, never wrapped in a second «Принтер «…»» («ПГ-1»).
+    """
+    subject = label if label.strip().lower().startswith("принтер") else f"Принтер «{label}»"
     return (
-        f"Принтер «{label}» ({address}) не відповідає на порту {TCP_PORT} — "
+        f"{subject} ({address}) не відповідає на порту {TCP_PORT} — "
         "перевірте кабель Ethernet і живлення принтера."
     )
 

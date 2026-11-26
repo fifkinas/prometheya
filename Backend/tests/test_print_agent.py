@@ -551,7 +551,7 @@ async def test_a_card_attached_to_no_pc_names_the_repair():
     with pytest.raises(agents.AgentPrintError) as raised:
         await agents.dispatch(None, "st_x", LABEL, b"^L\r\nE\r\n", "0000000001")
 
-    assert str(raised.value) == agents.NO_PC_DETAIL.format(label=LABEL)
+    assert str(raised.value) == agents.NO_PC_DETAIL.format(printer=LABEL)
     assert not agents._outbox
 
 
@@ -622,7 +622,7 @@ async def test_a_head_that_stopped_taking_bytes_names_paper_and_not_the_cable(mo
     # the head cover or the pause button, and not the cable it would otherwise
     # send somebody to check.
     assert str(raised.value) == (
-        f"Принтер столу «{LABEL}» не приймає дані: "
+        f"{LABEL} не приймає дані: "
         f"перевірте папір, кришку головки і паузу на принтері."
     )
     await told
@@ -637,7 +637,7 @@ async def test_a_printer_the_pc_does_not_see_names_the_cable(monkeypatch):
         await agents.dispatch(PC, "st_x", LABEL, b"^L\r\nE\r\n", "0000000001", serial="254607F6")
 
     assert str(raised.value) == (
-        f"Принтер столу «{LABEL}» не підключено до ПК — перевірте кабель USB і живлення принтера."
+        f"{LABEL} не підключено до ПК — перевірте кабель USB і живлення принтера."
     )
     await told
 
@@ -745,12 +745,15 @@ def test_each_refusal_names_the_hand_that_repairs_it():
     agent = PrintAgent(registered_by_name="Тест", key_hash="a" * 64)
     alive(agent)
 
-    pending = agents.not_ready_detail(LABEL, None, agents.PROBE_AGENT_PENDING)
+    unenrolled = PrintAgent(registered_by_name="Тест")
+    pending = agents.not_ready_detail(LABEL, unenrolled, agents.PROBE_AGENT_PENDING)
+    no_pc = agents.not_ready_detail(LABEL, None, agents.PROBE_AGENT_PENDING)
     offline = agents.not_ready_detail(LABEL, agent, agents.PROBE_AGENT_OFFLINE)
     no_device = agents.not_ready_detail(LABEL, agent, agents.PROBE_AGENT_NO_DEVICE)
 
     assert "Зареєструйте агент кодом із панелі" in pending
-    assert "Перевірте, чи увімкнений ПК столу і принтер." in offline
+    assert "Прикріпіть його: Принтери → Принтери столів." in no_pc
+    assert "Увімкніть ПК столу і перевірте мережевий кабель" in offline
     assert agents.offline_since(agent) in offline
     assert "Перевірте кабель USB і живлення принтера." in no_device
     assert agents.not_ready_detail(LABEL, agent, ps.PROBE_SERIAL) is None
@@ -805,7 +808,7 @@ async def test_a_station_printer_that_is_not_answering_mints_nothing(db):
     # button can read it: a job that fails in the queue fails where nobody at
     # the assembly table is looking.
     assert raised.value.status_code == 503
-    assert "не на зв'язку" in raised.value.detail
+    assert "вимкнений або без мережі" in raised.value.detail
     assert agents.outbox_depth(agent.id) == 0
 
 
@@ -817,7 +820,7 @@ async def test_a_pending_agent_refuses_the_run_with_the_code_to_type(db):
         await unit_labels.queue_unit_labels(db, serials(1), a_battery(), DAY, printer=record)
 
     assert raised.value.status_code == 503
-    assert raised.value.detail == agents.AGENT_PENDING_DETAIL.format(label=LABEL)
+    assert raised.value.detail == agents.AGENT_PENDING_DETAIL.format(printer=LABEL)
 
 
 @pytest.mark.db
@@ -831,7 +834,9 @@ async def test_a_pc_that_cannot_see_its_printer_refuses_the_run(db):
         await unit_labels.queue_unit_labels(db, serials(1), a_battery(), DAY, printer=record)
 
     assert raised.value.status_code == 503
-    assert raised.value.detail == agents.AGENT_NO_DEVICE_DETAIL.format(label=LABEL)
+    assert raised.value.detail == agents.AGENT_NO_DEVICE_DETAIL.format(
+        printer=LABEL, pc=agents.pc_name(agent)
+    )
 
 
 @pytest.mark.db

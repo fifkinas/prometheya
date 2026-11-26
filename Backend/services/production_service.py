@@ -132,7 +132,7 @@ from services.admin_posts import RETIRED_POST
 from services.defect_service import get_defect_reasons
 from services.foreman_service import on_the_floor_today, print_reach_of, reaches
 from services.post_roles import post_trade, post_trades
-from services.print_agent_service import agent_and_state, not_ready_detail
+from services.print_agent_service import agent_and_state, not_ready_detail, not_ready_short
 from services.printer_service import (
     PROBE_SERIAL,
     PROBE_UNREACHABLE,
@@ -532,6 +532,9 @@ NO_LABEL_PRINTER = (
     "Принтер для етикеток виробів не налаштовано. "
     "Попросіть директора призначити принтер у розділі «Принтери»."
 )
+# «ПГ-1», P-168 D2: the station header strip's one line for the same two states.
+NO_LABEL_PRINTER_SHORT = "Принтер: не налаштовано"
+UNREACHABLE_SHORT = "Принтер: немає зв'язку"
 # The refusal a person outside a table's list reads on both doors -- the phone
 # scanning the sticker and the PIN keypad at the table. It names the posts the
 # foreman allowed, the post the person wears, and the two ways out: ask for the
@@ -5191,6 +5194,7 @@ async def printer_state(db: AsyncSession, workplace: Workplace) -> dict[str, Any
                 "own": False,
                 "state": PRINTER_NONE,
                 "detail": NO_LABEL_PRINTER,
+                "short": NO_LABEL_PRINTER_SHORT,
                 "last_seen_at": None,
             }
     if printer.transport == TRANSPORT_TCP:
@@ -5205,6 +5209,7 @@ async def printer_state(db: AsyncSession, workplace: Workplace) -> dict[str, Any
             "detail": unreachable_sentence(printer.label_uk, printer.address)
             if unreachable
             else None,
+            "short": UNREACHABLE_SHORT if unreachable else None,
             "last_seen_at": None,
         }
     if printer.transport != TRANSPORT_AGENT:
@@ -5213,6 +5218,7 @@ async def printer_state(db: AsyncSession, workplace: Workplace) -> dict[str, Any
             "own": own,
             "state": PRINTER_READY,
             "detail": None,
+            "short": None,
             "last_seen_at": None,
         }
 
@@ -5223,6 +5229,9 @@ async def printer_state(db: AsyncSession, workplace: Workplace) -> dict[str, Any
         "own": own,
         "state": PRINTER_READY if state == PROBE_SERIAL else state,
         "detail": not_ready_detail(printer.label_uk, agent, state),
+        # «ПГ-1», P-168 D2: the header strip's words; the body draws `detail`
+        # whole. Optional on the wire -- a tab built before it ignores it.
+        "short": not_ready_short(agent, state),
         "last_seen_at": _iso(agent.last_seen_at) if agent is not None else None,
     }
 

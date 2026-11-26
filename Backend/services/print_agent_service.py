@@ -94,7 +94,7 @@ MAX_JOB_BYTES = 256 * 1024
 # existing `PROBE_SERIAL` rather than a fourth new word: the panel's card means
 # «this is the real device» by it, and that is exactly what the agent reported.
 PROBE_AGENT_PENDING = "agent_pending"  # a row in the panel, no agent enrolled yet
-PROBE_AGENT_OFFLINE = "agent_offline"  # revoked, or no poll for OFFLINE_AFTER_SECONDS
+PROBE_AGENT_OFFLINE = "agent_offline"  # revoked, never polled or silent: not_ready_cause
 PROBE_AGENT_NO_DEVICE = "agent_no_device"  # the PC answers and does not see the printer
 # «С-2»: the PC answers and its agent is configured to emulate. Printing
 # «succeeds» and no paper comes out -- the 26.09.2026 silence at table 1_1.
@@ -112,7 +112,7 @@ def pc_name(agent: PrintAgent) -> str:
 AGENT_STALLED = "write stalled"
 AGENT_NOT_ATTACHED = "printer not attached"
 NOT_ATTACHED_DETAIL = (
-    "Принтер столу «{label}» не підключено до ПК — перевірте кабель USB і живлення принтера."
+    "{printer} не підключено до ПК — перевірте кабель USB і живлення принтера."
 )
 
 
@@ -333,63 +333,166 @@ async def probe_agent_printer(db: AsyncSession, printer: Printer | PrinterRecord
     return (await agent_and_state(db, printer))[1]
 
 
+def printer_words(label: str) -> str:
+    """The card's label as the subject of a sentence, «Принтер столу» said once.
+
+    A station card is created as «Принтер столу «Місце Збирання 1_1»», and the
+    sentences used to wrap it once more, so the a1_1 tablet named its printer
+    twice on 26.11.2026 («ПГ-1»). A label that already names the printer is
+    said as it is; any other label is wrapped.
+    """
+    if label.strip().lower().startswith("принтер"):
+        return label
+    return f"Принтер столу «{label}»"
+
+
 AGENT_PENDING_DETAIL = (
-    "Принтер столу «{label}» ще не зареєстровано. Зареєструйте агент кодом із панелі: "
+    "{printer} ще не зареєстровано. Зареєструйте агент кодом із панелі: "
     "Принтери → Принтери столів."
 )
-AGENT_OFFLINE_DETAIL = (
-    "Принтер столу «{label}» не на зв'язку (востаннє о {seen}). "
-    "Перевірте, чи увімкнений ПК столу і принтер."
+# «ПГ-1», P-168 D1: a silent PC, one that never answered, and one removed from
+# the system are three errands, so three sentences -- each names the PC, says
+# since when, and ends with the repair. 26.11.2026 lost a day to one wording
+# for a switched-off box and a revoked one.
+AGENT_SILENT_DETAIL = (
+    "{printer} не друкує: ПК столу «{pc}» вимкнений або без мережі з {since}. "
+    "Увімкніть ПК столу і перевірте мережевий кабель — друк запрацює за хвилину."
+)
+AGENT_NEVER_DETAIL = (
+    "{printer} не друкує: ПК столу «{pc}» ще жодного разу не вийшов на зв'язок. "
+    "Увімкніть ПК столу і перевірте мережевий кабель."
+)
+AGENT_REVOKED_DETAIL = (
+    "{printer} не друкує: ПК столу «{pc}» прибрано з системи {day}. "
+    "Покличте адміністратора: Панель → Пристрої → ПК «{pc}» → «Зареєструвати знову»."
 )
 AGENT_NO_DEVICE_DETAIL = (
-    "ПК столу «{label}» на зв'язку, але не бачить принтер. "
+    "{printer}: ПК столу «{pc}» на зв'язку, але не бачить принтер. "
     "Перевірте кабель USB і живлення принтера."
 )
 # A station card whose PC was forgotten, or never attached («С-2»).
 NO_PC_DETAIL = (
-    "Принтер столу «{label}» не прикріплено до жодного ПК. "
-    "Прикріпіть його: Принтери → Принтери столів."
+    "{printer} не прикріплено до жодного ПК. Прикріпіть його: Принтери → Принтери столів."
 )
 # «С-2»: the agent emulates, so a run would «print» and nothing would come out.
 AGENT_MOCK_DETAIL = (
-    "Принтер столу «{label}» працює в емуляції (MOCK): папір не вийде. "
+    "{printer} працює в емуляції (MOCK): папір не вийде. "
     "Підключіть Godex до ПК столу і прикріпіть його: Принтери → Принтери столів."
 )
 
+# Why a station printer is not ready, one word per errand. The alert
+# («ПГ-1» D3) keys its two-hour silence on (table, cause), so another cause at
+# the same table is another message.
+CAUSE_PENDING = "pending"  # a PC row with no agent enrolled yet
+CAUSE_NO_PC = "no_pc"  # the card hangs on no PC at all
+CAUSE_SILENT = "silent"  # enrolled, answered once, quiet past OFFLINE_AFTER_SECONDS
+CAUSE_NEVER = "never"  # enrolled and never polled
+CAUSE_REVOKED = "revoked"  # removed from the system in the panel
+CAUSE_NO_DEVICE = "no_device"  # the PC answers and does not see the printer
+CAUSE_MOCK = "mock"  # the PC emulates where emulation is not allowed
 
-def not_ready_detail(label: str, agent: PrintAgent | None, state: str) -> str | None:
-    """Why this station printer cannot print right now, or None if it can.
+# P-168 D2: the header strip's words. The strip is one line on a 1024-px
+# tablet; the body below it carries the whole sentence, so these name the
+# cause and nothing else.
+SHORT_BY_CAUSE = {
+    CAUSE_PENDING: "Принтер: ПК не зареєстровано",
+    CAUSE_NO_PC: "Принтер: не прикріплено до ПК",
+    CAUSE_SILENT: "Принтер: ПК вимкнений з {since}",
+    CAUSE_NEVER: "Принтер: ПК не виходив на зв'язок",
+    CAUSE_REVOKED: "Принтер: ПК прибрано з системи",
+    CAUSE_NO_DEVICE: "Принтер: ПК не бачить принтер",
+    CAUSE_MOCK: "Принтер: емуляція, папір не вийде",
+}
 
-    One place for three callers -- the panel's test print, a label run, and the
-    phone's «Стіл» tab -- because a person told two different things about one
-    switched-off PC learns nothing from either. Each sentence names the cause
-    and the hand that repairs it: a code to type, a PC to switch on, a cable to
-    check.
+
+def not_ready_cause(agent: PrintAgent | None, state: str) -> str | None:
+    """Which of the errands above stands between this printer and paper, or None.
+
+    `agent_state` keeps `agent_offline` for a silent, a never-heard and a
+    revoked PC alike -- the frontend's state enum is closed, and a new value
+    would fail the parse on every tab that has not reloaded (P-168 D1). The
+    split lives here and in the sentence. A None agent is a card on no PC:
+    `agent_for_printer` answers None only for that.
     """
     if state == PROBE_AGENT_PENDING:
-        return AGENT_PENDING_DETAIL.format(label=label)
+        return CAUSE_NO_PC if agent is None else CAUSE_PENDING
     if state == PROBE_AGENT_OFFLINE:
-        return AGENT_OFFLINE_DETAIL.format(label=label, seen=offline_since(agent))
+        if agent is not None and agent.revoked_at is not None:
+            return CAUSE_REVOKED
+        if agent is None or agent.last_seen_at is None:
+            return CAUSE_NEVER
+        return CAUSE_SILENT
     if state == PROBE_AGENT_NO_DEVICE:
-        return AGENT_NO_DEVICE_DETAIL.format(label=label)
+        return CAUSE_NO_DEVICE
     if state == PROBE_AGENT_MOCK:
         from services.printer_service import emulation_allowed
 
         if not emulation_allowed():
-            return AGENT_MOCK_DETAIL.format(label=label)
+            return CAUSE_MOCK
     return None
 
 
-def offline_since(agent: PrintAgent | None) -> str:
-    """«востаннє о 14:32» for the refusal sentences, or «ніколи»."""
+def not_ready_detail(
+    label: str, agent: PrintAgent | None, state: str, now: datetime | None = None
+) -> str | None:
+    """Why this station printer cannot print right now, or None if it can.
+
+    One place for every caller -- the panel's test print, a label run, the
+    station screen and the phone's «Стіл» tab, and the Telegram alert --
+    because a person told two different things about one switched-off PC
+    learns nothing from either. Each sentence names the cause, the PC, since
+    when, and the hand that repairs it.
+    """
+    cause = not_ready_cause(agent, state)
+    if cause is None:
+        return None
+    printer = printer_words(label)
+    pc = pc_name(agent) if agent is not None else ""
+    if cause == CAUSE_PENDING:
+        return AGENT_PENDING_DETAIL.format(printer=printer)
+    if cause == CAUSE_NO_PC:
+        return NO_PC_DETAIL.format(printer=printer)
+    if cause == CAUSE_SILENT:
+        return AGENT_SILENT_DETAIL.format(printer=printer, pc=pc, since=offline_since(agent, now))
+    if cause == CAUSE_NEVER:
+        return AGENT_NEVER_DETAIL.format(printer=printer, pc=pc)
+    if cause == CAUSE_REVOKED:
+        return AGENT_REVOKED_DETAIL.format(printer=printer, pc=pc, day=revoked_day(agent))
+    if cause == CAUSE_NO_DEVICE:
+        return AGENT_NO_DEVICE_DETAIL.format(printer=printer, pc=pc)
+    return AGENT_MOCK_DETAIL.format(printer=printer)
+
+
+def not_ready_short(
+    agent: PrintAgent | None, state: str, now: datetime | None = None
+) -> str | None:
+    """The header strip's form of `not_ready_detail`, or None when the printer is ready."""
+    cause = not_ready_cause(agent, state)
+    if cause is None:
+        return None
+    return SHORT_BY_CAUSE[cause].format(since=offline_since(agent, now))
+
+
+def offline_since(agent: PrintAgent | None, now: datetime | None = None) -> str:
+    """«17:41» for a silence that began today, «24.11 о 17:41» otherwise, or «ніколи».
+
+    The date is the point: the a1_1 tablet on 26.11.2026 said «востаннє о 17:41»
+    about a PC switched off on 24.11, and it read as an hour ago.
+    """
     if agent is None or agent.last_seen_at is None:
         return "ніколи"
-    seen = agent.last_seen_at
-    if seen.tzinfo is None:
-        seen = seen.replace(tzinfo=UTC)
-    from core.timeutils import KYIV_TZ
+    from core.timeutils import kyiv_day_clock
 
-    return seen.astimezone(KYIV_TZ).strftime("%H:%M")
+    return kyiv_day_clock(agent.last_seen_at, now or datetime.now(UTC))
+
+
+def revoked_day(agent: PrintAgent | None) -> str:
+    """«21.11» -- the day this PC was removed from the system."""
+    if agent is None or agent.revoked_at is None:
+        return ""
+    from core.timeutils import to_kyiv
+
+    return to_kyiv(agent.revoked_at).strftime("%d.%m")
 
 
 # ==========================================
@@ -514,11 +617,11 @@ async def dispatch(
     The whole point of an agent is that the far end can say whether paper moved.
     """
     if agent_id is None:
-        raise AgentPrintError(NO_PC_DETAIL.format(label=label))
+        raise AgentPrintError(NO_PC_DETAIL.format(printer=printer_words(label)))
     if run_is_aborted(run_id):
-        raise AgentPrintError(f"Принтер столу «{label}» не відповідає — решту запуску скасовано.")
+        raise AgentPrintError(f"{printer_words(label)} не відповідає — решту запуску скасовано.")
     if len(ezpl_bytes) > MAX_JOB_BYTES:
-        raise AgentPrintError(f"Завдання для принтера столу «{label}» завелике.")
+        raise AgentPrintError(f"{printer_words(label)}: завдання завелике.")
 
     job_id = secrets.token_hex(16)
     loop = asyncio.get_running_loop()
@@ -543,7 +646,7 @@ async def dispatch(
         if run_id is not None:
             abort_run(run_id)
         raise AgentPrintError(
-            f"Принтер столу «{label}» не відповів за {int(ACK_TIMEOUT_SECONDS)} секунд. "
+            f"{printer_words(label)} не відповів за {int(ACK_TIMEOUT_SECONDS)} секунд. "
             f"Перевірте кабель принтера і ПК столу."
         ) from None
     except AgentPrintError as exc:
@@ -556,11 +659,11 @@ async def dispatch(
         # printer is unplugged or switched off, and the cable is the repair.
         if AGENT_STALLED in str(exc):
             raise AgentPrintError(
-                f"Принтер столу «{label}» не приймає дані: перевірте папір, "
+                f"{printer_words(label)} не приймає дані: перевірте папір, "
                 f"кришку головки і паузу на принтері."
             ) from None
         if AGENT_NOT_ATTACHED in str(exc):
-            raise AgentPrintError(NOT_ATTACHED_DETAIL.format(label=label)) from None
+            raise AgentPrintError(NOT_ATTACHED_DETAIL.format(printer=printer_words(label))) from None
         raise
     finally:
         _futures.pop(job_id, None)
