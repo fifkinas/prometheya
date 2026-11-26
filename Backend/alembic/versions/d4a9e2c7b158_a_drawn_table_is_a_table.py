@@ -1,7 +1,7 @@
 """«Я-19»: a table drawn on the hall's scheme is a table; when it was first switched on.
 
 Revision ID: d4a9e2c7b158
-Revises: c8e3f1a7d529
+Revises: e7c2a9d4b381
 Create Date: 2026-11-26
 
 Plan P-161 D1 and D10 (26.11.2026). Until now a table on the hall's scheme was
@@ -62,7 +62,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "d4a9e2c7b158"
-down_revision: str | None = "c8e3f1a7d529"
+down_revision: str | None = "e7c2a9d4b381"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

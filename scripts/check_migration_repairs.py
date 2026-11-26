@@ -699,12 +699,12 @@ BEFORE_PRINT_MODE = "d2a6f9c4e817"
 BEFORE_WORKER_REMOVALS = "b4e8a2d6c915"
 
 # «Я-19» (d4a9e2c7b158): a table drawn on the hall's scheme is a table. [79/80]
-# goes down to c8e3f1a7d529 and first plants a stub whose code is not a code --
+# goes down to e7c2a9d4b381 («ДР-1») and first plants a stub whose code is not a code --
 # the migration must stop with the list and leave the scheme as it was -- then
 # the real damage: two stubs to mint, a stub over a row that already has its
 # code (spelled with a capital and a space), a dated plan keyed by the stubs
 # and a second day that already names the row; `verify_hall_tables` says the rest.
-BEFORE_HALL_TABLES = "c8e3f1a7d529"
+BEFORE_HALL_TABLES = "e7c2a9d4b381"
 HALL_TABLES_ZONE = {
     "id": "y19-zone",
     "kind": "zone",
