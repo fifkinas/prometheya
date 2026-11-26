@@ -623,6 +623,30 @@ bad states before a single serial is minted, in a sentence that names the cause 
 nothing is queued for later, because a label that prints at 06:00 with nobody there is paper on
 the floor.
 
+### The not-ready sentence and its short form («ПГ-1», 26.11.2026)
+
+`print_agent_service.not_ready_detail` is the one sentence for the test print, a label run, the
+station screen, the phone's «Стіл» tab and the Telegram alert. The state on the wire stays one of
+the closed enum's words — `agent_offline` covers a silent, a never-heard and a revoked PC, because
+a new value would fail the parse on every tab that has not reloaded — and
+`not_ready_cause` splits it for the words: `silent`, `never`, `revoked`, `pending`, `no_pc`
+(the card hangs on no PC: `agent_for_printer` answers None), `no_device`, `mock`.
+
+- The card's label is said once: `printer_words` leaves a label that already begins «Принтер» as
+  it is and wraps any other in «Принтер столу «…»» — the a1_1 tablet read the label twice.
+- The PC is named by `pc_name` (its site name, else its hostname); a silence carries its date
+  when it began on another day (`core.timeutils.kyiv_day_clock`, the helper `station_watch`
+  shares: «17:41» today, «24.11 о 17:41» otherwise); a revoked PC says «прибрано з системи
+  21.11» and where to re-enrol it, never «не на зв'язку».
+- Every sentence ends with the repair, and is never cut: the table printer block
+  (`production_service.printer_state`) carries an optional `short` — «Принтер: ПК вимкнений з
+  {since}», «Принтер: ПК прибрано з системи», «Принтер: немає зв'язку» for a network printer —
+  which the station header strip draws whole, while the assembly body draws `detail` whole in
+  `PrinterNotReadyNotice` (wrapping, no clamp, no fixed height, a state rather than a toast). The
+  print button stays pressable, so the first press after the repair prints. A tab from before
+  `short` ignores the field and draws the old line.
+- `unreachable_sentence` follows the same rule for a network printer's label.
+
 ### A run that is awaited, and a run that stops half-way
 
 For an `agent` printer `queue_unit_labels` stops being fire-and-forget: one job per serial with a

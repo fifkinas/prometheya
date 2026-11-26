@@ -961,7 +961,9 @@ describe('AssemblyStation', () => {
         });
 
         it('keeps the print button pressable, so the first press after the repair prints', async () => {
-            const createUnits = vi.spyOn(productionApi, 'createUnits').mockResolvedValue(run(['0000000017']));
+            const createUnits = vi
+                .spyOn(productionApi, 'createUnits')
+                .mockResolvedValue(run(['0000000017']));
             const user = userEvent.setup();
             renderStation({ printer: notReady });
 
