@@ -5,7 +5,7 @@ import { Download } from 'lucide-react';
 import { productionApi, type DashboardPerson, type RefusalsQuery } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import type { PeriodRefusals } from '@/api/refusals.schema';
-import { Button, Input, Select, Skeleton, useToast, type SelectOption } from '@/components/ui';
+import { Button, DateField, Select, type SelectOption, Skeleton, useToast } from '@/components/ui';
 import { REFUSAL_REASONS, refusalBreakdown, refusalWord } from '@/features/production/refusals';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { daysBeforeISO, todayKyivISO } from '@/lib/date';
@@ -218,23 +218,21 @@ export default function ReconciliationPeriodRefusals({
             </h3>
             <div className="flex flex-wrap items-end gap-3">
                 <div className="w-40">
-                    <Input
+                    <DateField
                         label="Від"
-                        type="date"
                         inputSize="sm"
                         value={start}
                         max={today}
-                        onChange={(e) => setStart(e.target.value)}
+                        onChange={(iso) => setStart(iso ?? '')}
                     />
                 </div>
                 <div className="w-40">
-                    <Input
+                    <DateField
                         label="До"
-                        type="date"
                         inputSize="sm"
                         value={end}
                         max={today}
-                        onChange={(e) => setEnd(e.target.value)}
+                        onChange={(iso) => setEnd(iso ?? '')}
                     />
                 </div>
                 <div className="w-48">

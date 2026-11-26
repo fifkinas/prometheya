@@ -95,8 +95,8 @@ describe('the payroll workbook', () => {
 
         await user.click(await screen.findByRole('button', { name: /Розрахунок ЗП/ }));
         const dialog = await screen.findByRole('dialog');
-        await user.type(screen.getByLabelText('Від:'), '2026-08-01');
-        await user.type(screen.getByLabelText('До:'), '2026-08-31');
+        await user.type(screen.getByLabelText('Від:'), '01.08.2026');
+        await user.type(screen.getByLabelText('До:'), '31.08.2026');
         await user.click(screen.getByRole('button', { name: 'Завантажити Excel' }));
 
         // Two arguments and no rates: the server prices the workbook from the
@@ -558,7 +558,7 @@ describe('a period that is not a month', () => {
         await waitFor(() => expect(directorApi.getPaymentsPeriod).toHaveBeenCalledTimes(1));
         const from = screen.getByLabelText('Від');
         await user.clear(from);
-        await user.type(from, '2020-01-01');
+        await user.type(from, '01.01.2020');
 
         expect(await screen.findByText(/Період — не більше 92 днів/)).toBeInTheDocument();
         expect(directorApi.getPaymentsPeriod).toHaveBeenCalledTimes(1);
@@ -571,7 +571,7 @@ describe('a period that is not a month', () => {
         await user.click(await screen.findByRole('button', { name: 'Період' }));
         const from = screen.getByLabelText('Від');
         await user.clear(from);
-        await user.type(from, '2099-01-01');
+        await user.type(from, '01.01.2099');
 
         expect(
             await screen.findByText(

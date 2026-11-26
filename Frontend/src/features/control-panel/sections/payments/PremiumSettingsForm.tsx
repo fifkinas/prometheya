@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { premiumApi, type PremiumSettings } from '@/api/premium.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Button, Input, useToast } from '@/components/ui';
+import { Button, DateField, Input, useToast } from '@/components/ui';
 import {
     COEFFICIENT_INVALID,
     THRESHOLD_INVALID,
@@ -88,11 +88,10 @@ export default function PremiumSettingsForm({ settings }: PremiumSettingsFormPro
                     onChange={(e) => setThreshold(e.target.value)}
                     error={readT === null ? THRESHOLD_INVALID : undefined}
                 />
-                <Input
+                <DateField
                     label="Премія діє з"
-                    type="date"
                     value={from}
-                    onChange={(e) => setFrom(e.target.value)}
+                    onChange={(iso) => setFrom(iso ?? '')}
                     hint={from ? 'Дні до цієї дати премії не дають' : 'Порожньо — премію вимкнено'}
                 />
             </div>

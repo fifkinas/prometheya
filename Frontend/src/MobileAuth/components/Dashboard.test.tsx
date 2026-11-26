@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useSearchParams } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { Dashboard } from './Dashboard';
 import { authApi, type MyProduction, type MyTable } from '@/api/authService';
@@ -11,6 +11,7 @@ import { ApiError, NetworkError } from '@/api/client';
 import { authKeys } from '@/api/queryKeys';
 import type { WorkerStats } from '@/api/stats.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { enterDay, lendShowPicker, pickerOf, typedDay } from '@/test/dateField';
 
 /**
  * The worker cabinet, after it became three tabs (03.09.2026).
@@ -397,20 +398,19 @@ describe('Dashboard day picker', () => {
         const { onDayChange } = renderCabinet();
         await openDays();
 
-        // fireEvent rather than userEvent.type: a native date field in jsdom
-        // takes a whole value at once, as a phone's date wheel hands one over.
-        fireEvent.change(screen.getByLabelText(/Дані за день/), {
-            target: { value: '2026-08-12' },
-        });
+        // The whole «дд.мм.рррр» at once, as a paste or the last digit typed:
+        // the field reports the day on the spot, as the native field did.
+        enterDay(screen.getByLabelText(/Дані за день/), '2026-08-12');
 
         await waitFor(() => expect(onDayChange).toHaveBeenCalledWith('2026-08-12'));
     });
 
     it('offers no day that has not happened yet', async () => {
+        onTestFinished(lendShowPicker());
         renderCabinet();
         await openDays();
 
-        expect(screen.getByLabelText(/Дані за день/)).toHaveAttribute('max');
+        expect(pickerOf(screen.getByLabelText(/Дані за день/))).toHaveAttribute('max');
     });
 
     it('keeps the day when the screens are switched', async () => {
@@ -420,7 +420,7 @@ describe('Dashboard day picker', () => {
         for (const tab of ['Друк', 'Сьогодні', 'Табель']) {
             await user.click(screen.getByRole('tab', { name: tab }));
         }
-        expect(screen.getByLabelText(/Дані за день/)).toHaveValue('2026-08-12');
+        expect(screen.getByLabelText(/Дані за день/)).toHaveValue(typedDay('2026-08-12'));
     });
 
     it('names the day the counters are about instead of calling it today', async () => {
@@ -440,10 +440,11 @@ describe('Dashboard day picker', () => {
             month: '2-digit',
             day: '2-digit',
         }).format(new Date());
+        onTestFinished(lendShowPicker());
         renderCabinet();
         await openDays();
 
-        expect(screen.getByLabelText(/Дані за день/)).toHaveAttribute('max', kyivToday);
+        expect(pickerOf(screen.getByLabelText(/Дані за день/))).toHaveAttribute('max', kyivToday);
     });
 });
 

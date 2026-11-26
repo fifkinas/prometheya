@@ -1525,6 +1525,19 @@ through a hidden date input only where `showPicker` exists. The field's own
 sentence wins over the server's `error`; both are tied by
 `aria-describedby`.
 
+Since «Р-27q» (26.11.2026) every date field of the app is a `DateField` — the
+filters and report periods, «Діє з», «Дата виходу», the worker cabinet's day;
+only `type="time"` fields stay native. It takes `max` (to the picker, as
+`min`; a typed day past it is the caller's to judge), `aria-label` for a
+filter bar with no visible label, `disabled`, `required`, `highlight` (the
+`Input` warning ring), a `ReactNode` label (an icon before the words) and
+`inputSize` `sm` / `md` / `lg`. `''` reads as an empty field, so a caller that
+keeps an empty date as `''` passes it straight in and writes `iso ?? ''` back.
+Timing is the native field's: a whole «дд.мм.рррр» is reported as its last
+digit is typed, anything shorter on leaving or Enter. A caller may refuse a day
+(a day picker that keeps an empty field or a future day out simply does not
+set it): the field draws the value the caller kept back into the text.
+
 ### `OrderNo` — an order's number as a sign
 
 `sections/orders/OrderNo.tsx`: «№» in the interface sans face, a no-break

@@ -1,10 +1,11 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 import PanelDayControl from './PanelDayControl';
 import { PanelDayContext, resolveDay, storeDay, type ChosenDay } from './panelDay';
+import { enterDay, lendShowPicker, pickerOf, typedDay } from '@/test/dateField';
 
 const TODAY = '2026-11-17';
 
@@ -53,6 +54,7 @@ describe('PanelDayControl', () => {
 
     it('refuses a day after today', async () => {
         const user = userEvent.setup();
+        onTestFinished(lendShowPicker());
         render(<Harness />);
 
         await user.click(dayButton());
@@ -60,10 +62,12 @@ describe('PanelDayControl', () => {
         const field = screen.getByLabelText('День, за який показано дані', {
             selector: 'input',
         });
-        expect(field).toHaveAttribute('max', TODAY);
-        fireEvent.change(field, { target: { value: '2026-11-20' } });
+        expect(pickerOf(field)).toHaveAttribute('max', TODAY);
+        enterDay(field, '2026-11-20');
 
         expect(screen.getByTestId('shown')).toHaveTextContent(TODAY);
+        // The refused day does not stay in the field: it draws the shown day back.
+        expect(field).toHaveValue(typedDay(TODAY));
     });
 
     it('says «не сьогодні» on a chosen day, and «Сьогодні» in the bar takes it back', async () => {

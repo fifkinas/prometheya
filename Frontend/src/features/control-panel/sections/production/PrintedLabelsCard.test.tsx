@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import { productionApi, type PrintedRun } from '@/api/production.api';
 
 import PrintedLabelsCard from './PrintedLabelsCard';
 import { emptyPrinted } from './productionFixtures';
+import { enterDay } from '@/test/dateField';
 
 vi.mock('@/api/production.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/production.api')>();
@@ -175,9 +176,7 @@ describe('PrintedLabelsCard', () => {
         await screen.findByText('За цей період етикетки виробів не друкували.');
         api.mockClear();
 
-        fireEvent.change(screen.getByLabelText('Кінець періоду'), {
-            target: { value: '2026-09-19' },
-        });
+        enterDay(screen.getByLabelText('Кінець періоду'), '2026-09-19');
 
         expect(screen.getByRole('alert')).toHaveTextContent(
             'Кінець періоду раніший за початок. Поміняйте дати місцями.',
@@ -190,9 +189,7 @@ describe('PrintedLabelsCard', () => {
         await screen.findByText('За цей період етикетки виробів не друкували.');
         api.mockClear();
 
-        fireEvent.change(screen.getByLabelText('Початок періоду'), {
-            target: { value: '2026-01-01' },
-        });
+        enterDay(screen.getByLabelText('Початок періоду'), '2026-01-01');
 
         expect(screen.getByRole('alert').textContent).toContain(
             'Проміжок довший за 92 днів (263).',

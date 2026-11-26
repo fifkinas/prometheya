@@ -12,7 +12,7 @@
  * three blocks of month-closing machinery.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,6 +21,7 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import ExportPanel from './ExportPanel';
 import { ApiError } from '@/api/client';
 import { directorApi, type DayExportState } from '@/api/director.api';
+import { enterDay } from '@/test/dateField';
 
 vi.mock('@/api/director.api', () => ({
     directorApi: {
@@ -547,8 +548,8 @@ describe('ExportPanel period day-book', () => {
         vi.mocked(directorApi.downloadDayBook).mockResolvedValue(undefined);
         renderPanel();
 
-        fireEvent.change(screen.getByLabelText('Від'), { target: { value: '2026-07-01' } });
-        fireEvent.change(screen.getByLabelText('До'), { target: { value: '2026-09-30' } });
+        enterDay(screen.getByLabelText('Від'), '2026-07-01');
+        enterDay(screen.getByLabelText('До'), '2026-09-30');
         await user.click(screen.getByRole('button', { name: 'Явка і виробіток за період' }));
 
         await waitFor(() =>
@@ -660,8 +661,8 @@ describe('ExportPanel employment toggles', () => {
         );
         renderPanel(true, true);
         const period = screen.getByRole('group', { name: 'Оформлення за період' });
-        fireEvent.change(screen.getByLabelText('Від'), { target: { value: '2026-07-01' } });
-        fireEvent.change(screen.getByLabelText('До'), { target: { value: '2026-09-30' } });
+        enterDay(screen.getByLabelText('Від'), '2026-07-01');
+        enterDay(screen.getByLabelText('До'), '2026-09-30');
 
         await user.click(within(period).getByRole('button', { name: 'Офіційні' }));
         await user.click(within(period).getByRole('button', { name: 'Стажери' }));

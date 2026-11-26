@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import { ApiError } from '@/api/client';
 import { directorApi, type ActionLog } from '@/api/director.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { todayKyivISO } from '@/lib/date';
+import { enterDay, typedDay } from '@/test/dateField';
 
 vi.mock('@/api/director.api', () => ({
     directorApi: {
@@ -391,8 +392,8 @@ describe('AuditTab — a period and its workbook', () => {
     });
 
     const setDates = (from: string, to: string) => {
-        fireEvent.change(screen.getByLabelText('Період від'), { target: { value: from } });
-        fireEvent.change(screen.getByLabelText('Період до'), { target: { value: to } });
+        enterDay(screen.getByLabelText('Період від'), from);
+        enterDay(screen.getByLabelText('Період до'), to);
     };
 
     it('keeps «Excel за період» disabled and says why until a period is applied', async () => {
@@ -409,13 +410,13 @@ describe('AuditTab — a period and its workbook', () => {
         expect(excel).toBeDisabled();
         expect(screen.getByText('Оберіть період')).toBeInTheDocument();
 
-        fireEvent.change(screen.getByLabelText('Період від'), { target: { value: '2026-10-01' } });
+        enterDay(screen.getByLabelText('Період від'), '2026-10-01');
         expect(excel).toBeDisabled();
         expect(screen.getByText('Оберіть період')).toBeInTheDocument();
 
         // Both days typed but not applied: the list still shows the newest
         // lines, so the file would not be what the screen shows.
-        fireEvent.change(screen.getByLabelText('Період до'), { target: { value: '2026-10-20' } });
+        enterDay(screen.getByLabelText('Період до'), '2026-10-20');
         expect(excel).toBeDisabled();
         expect(screen.getByText('Натисніть «Застосувати»')).toBeInTheDocument();
         expect(screen.queryByText('Оберіть період')).not.toBeInTheDocument();
@@ -424,7 +425,7 @@ describe('AuditTab — a period and its workbook', () => {
         await waitFor(() => expect(excel).toBeEnabled());
         expect(screen.queryByText('Натисніть «Застосувати»')).not.toBeInTheDocument();
 
-        fireEvent.change(screen.getByLabelText('Період до'), { target: { value: '2026-10-21' } });
+        enterDay(screen.getByLabelText('Період до'), '2026-10-21');
         expect(excel).toBeDisabled();
         expect(screen.getByText('Натисніть «Застосувати»')).toBeInTheDocument();
     });
@@ -492,7 +493,7 @@ describe('AuditTab — a period and its workbook', () => {
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
         // A new «до» typed but not applied: the file waits for «Застосувати».
-        fireEvent.change(screen.getByLabelText('Період до'), { target: { value: '2026-10-25' } });
+        enterDay(screen.getByLabelText('Період до'), '2026-10-25');
         expect(excel).toBeDisabled();
         await user.click(screen.getByRole('button', { name: 'Застосувати' }));
         await waitFor(() => expect(excel).toBeEnabled());
@@ -521,8 +522,10 @@ describe('AuditTab — a period and its workbook', () => {
 
         await user.click(screen.getByRole('button', { name: 'Весь час' }));
 
-        await waitFor(() => expect(screen.getByLabelText('Період від')).toHaveValue('2026-08-01'));
-        expect(screen.getByLabelText('Період до')).toHaveValue(todayKyivISO());
+        await waitFor(() =>
+            expect(screen.getByLabelText('Період від')).toHaveValue(typedDay('2026-08-01')),
+        );
+        expect(screen.getByLabelText('Період до')).toHaveValue(typedDay(todayKyivISO()));
         expect(directorApi.getActionLogsForPeriod).toHaveBeenCalledWith('', todayKyivISO());
         expect(await screen.findByText('Дія за весь час')).toBeInTheDocument();
         // The period closed on the first line's day, so the file is the list.

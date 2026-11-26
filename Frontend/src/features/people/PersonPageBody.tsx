@@ -7,12 +7,13 @@ import {
     Badge,
     Button,
     Card,
+    DateField,
     EmptyState,
     Input,
     Select,
+    type TabItem,
     TabPanel,
     Tabs,
-    type TabItem,
 } from '@/components/ui';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
 import DossierDoorLine from '@/features/control-panel/sections/dossier/DossierDoorLine';
@@ -457,13 +458,12 @@ export default function PersonPageBody({
                         {/* «Ж-9b»: the day the paper counts the kind from — a
                         list by «Оформлення» for a past day reads it. */}
                         {d.employmentKnown && d.editData.employment_kind && (
-                            <Input
+                            <DateField
                                 label="Діє з"
-                                type="date"
                                 inputSize="sm"
                                 max={d.kindSinceMax}
                                 value={d.kindSince}
-                                onChange={(e) => d.setKindSince(e.target.value)}
+                                onChange={(iso) => d.setKindSince(iso ?? '')}
                                 hint={
                                     d.kindSinceHint ??
                                     'З якого дня діє оформлення за документами. Не пізніше сьогодні'
@@ -494,14 +494,13 @@ export default function PersonPageBody({
                         {/* «Працює з»: the first day already worked — no future;
                         a first day still to come is «Дата виходу» below. */}
                         {d.sinceKnown && (
-                            <Input
+                            <DateField
                                 label="Працює з"
-                                type="date"
                                 inputSize="sm"
                                 max={todayLocalISO()}
                                 highlight={missing('employed_since')}
                                 value={d.editData.employed_since ?? ''}
-                                onChange={(e) => d.patchEdit({ employed_since: e.target.value })}
+                                onChange={(iso) => d.patchEdit({ employed_since: iso ?? '' })}
                                 hint="Перший робочий день. Заповнено з першої відмітки явки, якщо вона є"
                             />
                         )}
@@ -511,13 +510,12 @@ export default function PersonPageBody({
                         archive until that day (owner, 27.08.2026). A start
                         entered by mistake stays cancellable while it is set. */}
                         {canEditContacts && !hasStarted(d.worker.starts_on, todayLocalISO()) && (
-                            <Input
+                            <DateField
                                 label="Дата виходу"
-                                type="date"
                                 inputSize="sm"
                                 min={todayLocalISO()}
                                 value={d.editData.starts_on ?? ''}
-                                onChange={(e) => d.patchEdit({ starts_on: e.target.value })}
+                                onChange={(iso) => d.patchEdit({ starts_on: iso ?? '' })}
                                 hint="Людина в архіві до цього дня. Порожньо — вивести на роботу зараз"
                             />
                         )}

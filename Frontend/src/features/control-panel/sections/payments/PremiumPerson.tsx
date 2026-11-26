@@ -4,7 +4,16 @@ import { Banknote, Loader2 } from 'lucide-react';
 
 import { premiumApi, type PremiumReceipt } from '@/api/premium.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Badge, Button, EmptyState, Input, Modal, useConfirm, useToast } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    DateField,
+    EmptyState,
+    Input,
+    Modal,
+    useConfirm,
+    useToast,
+} from '@/components/ui';
 import { dayMonth, hours } from '@/features/control-panel/sections/payments/payments.utils';
 import {
     dayPercentText,
@@ -187,14 +196,13 @@ export default function PremiumPerson({ workerId }: PremiumPersonProps) {
                         ? `Період з ${dayMonth(period.start)} — після останньої премії, дати «Премія діє з» або скидання балансу`
                         : settings.off_text}
                 </p>
-                <Input
+                <DateField
                     label="По"
                     inputSize="sm"
-                    type="date"
                     value={end}
                     max={yesterday}
-                    onChange={(e) => {
-                        if (e.target.value) setEnd(e.target.value);
+                    onChange={(iso) => {
+                        if (iso) setEnd(iso);
                     }}
                 />
             </div>

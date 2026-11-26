@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { productionChartsApi, type PersonNormBalance as Balance } from '@/api/productionCharts.api';
 import { ToastProvider } from '@/components/ui';
 import { daysBeforeISO, todayKyivISO } from '@/lib/date';
+import { typedDay } from '@/test/dateField';
 
 import PersonNormBalance from './PersonNormBalance';
 import type { ChartSpec } from './chartSeries';
@@ -219,7 +220,7 @@ describe('PersonNormBalance («КЯ-5», «КЯ-6»)', () => {
         const dialog = await screen.findByRole('dialog');
         const save = within(dialog).getByRole('button', { name: 'Скинути баланс' });
         expect(within(dialog).getByLabelText('Рахувати з')).toHaveValue(
-            daysBeforeISO(todayKyivISO(), -1),
+            typedDay(daysBeforeISO(todayKyivISO(), -1)),
         );
         expect(save).toBeDisabled();
 

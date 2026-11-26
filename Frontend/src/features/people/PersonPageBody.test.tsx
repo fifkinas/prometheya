@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import { foremanApi } from '@/api/foreman.api';
 import { staffApi, type SystemRolesPayload } from '@/api/staff.api';
 import { PanelDayContext } from '@/features/panel/panelDay';
 import { formatFullDate, todayLocalISO } from '@/lib/date';
+import { enterDay, typedDay } from '@/test/dateField';
 
 // The module's own exports stay: `dayExportedFrom` reads a «Х-9» refusal.
 vi.mock('@/api/director.api', async (importOriginal) => {
@@ -2163,7 +2164,7 @@ describe('the person page and the fields the HR card carried', () => {
 
         const field = await screen.findByLabelText('Дата виходу');
         await userEvent.clear(field);
-        await userEvent.type(field, STARTS_LATER);
+        await userEvent.type(field, typedDay(STARTS_LATER));
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
@@ -2176,7 +2177,7 @@ describe('the person page and the fields the HR card carried', () => {
         renderDossier({ canEditContacts: true, worker: { ...worker, starts_on: STARTS_SOON } });
 
         const field = await screen.findByLabelText('Дата виходу');
-        expect(field).toHaveValue(STARTS_SOON);
+        expect(field).toHaveValue(typedDay(STARTS_SOON));
         await userEvent.clear(field);
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
@@ -2200,7 +2201,7 @@ describe('the person page and the fields the HR card carried', () => {
         });
 
         await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'official');
-        await userEvent.type(screen.getByLabelText('Працює з'), '2019-04-01');
+        await userEvent.type(screen.getByLabelText('Працює з'), '01.04.2019');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
@@ -2481,8 +2482,8 @@ describe('PersonPageBody «Діє з»', () => {
         renderDossier({ worker: filed, canEditContacts: true });
 
         const since = await screen.findByLabelText('Діє з');
-        expect(since).toHaveValue('2026-09-01');
-        fireEvent.change(since, { target: { value: '2026-08-20' } });
+        expect(since).toHaveValue(typedDay('2026-09-01'));
+        enterDay(since, '2026-08-20');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
@@ -2508,7 +2509,7 @@ describe('PersonPageBody «Діє з»', () => {
         renderDossier({ worker: filed, canEditContacts: true });
 
         await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'official');
-        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-10-05' } });
+        enterDay(screen.getByLabelText('Діє з'), '2026-10-05');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
@@ -2528,12 +2529,12 @@ describe('PersonPageBody «Діє з»', () => {
         renderDossier({ worker: filed, canEditContacts: true });
 
         await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'official');
-        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-08-20' } });
+        enterDay(screen.getByLabelText('Діє з'), '2026-08-20');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         expect(await screen.findByText(refusal)).toBeInTheDocument();
         expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
-        expect(screen.getByLabelText('Діє з')).toHaveValue('2026-08-20');
+        expect(screen.getByLabelText('Діє з')).toHaveValue(typedDay('2026-08-20'));
         expect(screen.getByRole('button', { name: 'Зберегти' })).toBeEnabled();
     });
 
@@ -2586,9 +2587,7 @@ describe('PersonPageBody «Оформлення» history', () => {
     it('shows how far a typed date moves «Діє з» before it is saved', async () => {
         renderDossier({ worker: changed, canEditContacts: true });
 
-        fireEvent.change(await screen.findByLabelText('Діє з'), {
-            target: { value: '2026-11-06' },
-        });
+        enterDay(await screen.findByLabelText('Діє з'), '2026-11-06');
 
         expect(
             screen.getByText('Було з 07.10.2026 — стане з 06.11.2026: на 30 днів пізніше'),
@@ -2612,7 +2611,7 @@ describe('PersonPageBody «Оформлення» history', () => {
         ).toBeInTheDocument();
         expect(adminApi.undoEmploymentChange).toHaveBeenCalledWith(7);
         expect(screen.getByLabelText('Оформлення')).toHaveValue('unofficial');
-        expect(screen.getByLabelText('Діє з')).toHaveValue('2026-09-17');
+        expect(screen.getByLabelText('Діє з')).toHaveValue(typedDay('2026-09-17'));
         expect(screen.getByText('Неофіційно з 17.09.2026')).toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: 'Скасувати останню зміну' }),
@@ -2633,7 +2632,7 @@ describe('PersonPageBody «Оформлення» history', () => {
 
         expect(await screen.findByText(refusal)).toBeInTheDocument();
         expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
-        expect(screen.getByLabelText('Діє з')).toHaveValue('2026-10-07');
+        expect(screen.getByLabelText('Діє з')).toHaveValue(typedDay('2026-10-07'));
     });
 
     it('redraws the line from the block the save answers', async () => {
@@ -2651,7 +2650,7 @@ describe('PersonPageBody «Оформлення» history', () => {
         renderDossier({ worker: changed, canEditContacts: true });
 
         await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'trainee');
-        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-11-01' } });
+        enterDay(screen.getByLabelText('Діє з'), '2026-11-01');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         expect(

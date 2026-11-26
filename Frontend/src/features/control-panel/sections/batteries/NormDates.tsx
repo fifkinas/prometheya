@@ -17,7 +17,7 @@
  */
 
 import type { BatteryNorms, NormCorrection, NormTask } from '@/api/director.api';
-import { Input } from '@/components/ui';
+import { DateField } from '@/components/ui';
 import { formatFullDate, formatStartDate, todayKyivISO } from '@/lib/date';
 
 /** A row at the floor of the record has no date of its own: the seed. */
@@ -72,13 +72,12 @@ export function NormSince({ task, changed, since, correction, value, onChange }:
     const chosen = value || today;
     return (
         <div className="mt-2">
-            <Input
+            <DateField
                 label={`Нова норма ${NORM_TASK_LABEL[task]} діє з`}
-                type="date"
                 inputSize="sm"
                 max={today}
                 value={chosen}
-                onChange={(e) => onChange(e.target.value)}
+                onChange={(iso) => onChange(iso ?? '')}
                 hint={
                     chosen < today
                         ? 'Виправлення заднім числом: дні з цієї дати перерахуються за новою нормою, раніші — ні'

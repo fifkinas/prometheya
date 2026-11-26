@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { productionChartsApi, type ProductionCharts } from '@/api/productionCharts.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Button, Card, CardHeader, Input, Select, Skeleton } from '@/components/ui';
+import { Button, Card, CardHeader, DateField, Select, Skeleton } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { daysBeforeISO, formatFullDate, formatStartDate, todayKyivISO } from '@/lib/date';
 
@@ -324,23 +324,21 @@ export default function ChartsView() {
                 {span === 'own' && (
                     <>
                         <div className="w-40">
-                            <Input
+                            <DateField
                                 label="Від"
-                                type="date"
                                 inputSize="sm"
                                 value={ownStart}
                                 max={today}
-                                onChange={(e) => setOwnStart(e.target.value)}
+                                onChange={(iso) => setOwnStart(iso ?? '')}
                             />
                         </div>
                         <div className="w-40">
-                            <Input
+                            <DateField
                                 label="До"
-                                type="date"
                                 inputSize="sm"
                                 value={ownEnd}
                                 max={today}
-                                onChange={(e) => setOwnEnd(e.target.value)}
+                                onChange={(iso) => setOwnEnd(iso ?? '')}
                             />
                         </div>
                     </>

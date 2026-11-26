@@ -4,7 +4,7 @@ import { Download } from 'lucide-react';
 
 import { productivityApi, type ProductivityPerson } from '@/api/productivity.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Button, Input, Skeleton, useToast } from '@/components/ui';
+import { Button, DateField, Input, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { todayKyivISO } from '@/lib/date';
 
@@ -53,23 +53,21 @@ export default function ProductivityView({
         <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-end gap-3">
                 <div className="w-40">
-                    <Input
+                    <DateField
                         label="Від"
-                        type="date"
                         inputSize="sm"
                         value={start}
                         max={today}
-                        onChange={(e) => setStart(e.target.value)}
+                        onChange={(iso) => setStart(iso ?? '')}
                     />
                 </div>
                 <div className="w-40">
-                    <Input
+                    <DateField
                         label="До"
-                        type="date"
                         inputSize="sm"
                         value={end}
                         max={today}
-                        onChange={(e) => setEnd(e.target.value)}
+                        onChange={(iso) => setEnd(iso ?? '')}
                     />
                 </div>
                 <div className="min-w-0 flex-1 basis-48">

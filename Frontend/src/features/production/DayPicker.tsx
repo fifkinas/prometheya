@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
+import { DateField } from '@/components/ui';
 import { neighbourDays } from '@/features/production/dayStrip';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 
@@ -40,14 +41,18 @@ export default function DayPicker({ day, onChange, days }: DayPickerProps) {
             >
                 <ChevronLeft size={18} aria-hidden="true" />
             </button>
-            <input
-                type="date"
-                value={day}
-                max={todayKyivISO()}
-                onChange={(e) => e.target.value && onChange(e.target.value)}
-                aria-label="День, який показати"
-                className="tnum h-9 rounded-md border border-line bg-surface px-2 text-sm text-ink"
-            />
+            <div className="w-40">
+                <DateField
+                    inputSize="sm"
+                    value={day}
+                    max={todayKyivISO()}
+                    onChange={(iso) => {
+                        // An emptied field keeps the day on screen; the field draws it back.
+                        if (iso) onChange(iso);
+                    }}
+                    aria-label="День, який показати"
+                />
+            </div>
             <button
                 type="button"
                 className={arrow}

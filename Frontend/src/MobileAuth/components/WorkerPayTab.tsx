@@ -10,6 +10,7 @@ import {
     Button,
     Card,
     CardHeader,
+    DateField,
     EmptyState,
     Modal,
     StatCard,
@@ -483,19 +484,16 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                     a day that has not happened, and a picker offering one
                     invites the refusal. */}
                 {disputeNeedsDay && (
-                    <label className="mb-4 flex flex-col gap-2">
-                        <span className="text-sm font-semibold text-ink">
-                            Який день ви оскаржуєте?
-                        </span>
-                        <input
-                            type="date"
+                    <div className="mb-4">
+                        <DateField
+                            label="Який день ви оскаржуєте?"
+                            labelClassName="text-sm font-semibold text-ink"
                             aria-label="Який день ви оскаржуєте"
-                            value={disputeDay ?? ''}
+                            value={disputeDay}
                             max={todayKyivISO()}
-                            onChange={(e) => setDisputeDay(e.target.value)}
-                            className="w-full rounded-md border border-line bg-surface-raised p-3 text-base text-ink outline-none focus:border-accent"
+                            onChange={(iso) => setDisputeDay(iso ?? '')}
                         />
-                    </label>
+                    </div>
                 )}
 
                 {/* Required, and the button says so by being disabled rather

@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { WorkerPayTab } from './WorkerPayTab';
 import { authApi } from '@/api/authService';
 import type { MyPay } from '@/api/authService';
 import type { WorkerRequest } from '@/api/payments.schema';
 import { ToastProvider } from '@/components/ui';
+import { enterDay, lendShowPicker, pickerOf } from '@/test/dateField';
 
 /**
  * «Скільки я заробив, скільки мені винні, і як про це спитати» — on a phone.
@@ -217,7 +218,7 @@ describe('WorkerPayTab', () => {
         await user.type(screen.getByLabelText('Що не так із цим днем'), 'Я працював');
         expect(screen.getByText('Надіслати оскарження').closest('button')).toBeDisabled();
 
-        fireEvent.change(picker, { target: { value: '2026-08-27' } });
+        enterDay(picker, '2026-08-27');
         await user.click(screen.getByText('Надіслати оскарження'));
 
         await waitFor(() =>
@@ -240,10 +241,14 @@ describe('WorkerPayTab', () => {
             month: '2-digit',
             day: '2-digit',
         }).format(new Date());
+        onTestFinished(lendShowPicker());
         renderTab();
 
         await user.click(await screen.findByText('Оскаржити інший день'));
-        expect(screen.getByLabelText('Який день ви оскаржуєте')).toHaveAttribute('max', kyivToday);
+        expect(pickerOf(screen.getByLabelText('Який день ви оскаржуєте'))).toHaveAttribute(
+            'max',
+            kyivToday,
+        );
 
         await user.click(screen.getByRole('button', { name: 'Закрити' }));
         await user.click((await screen.findAllByText('Оскаржити день'))[0]!);

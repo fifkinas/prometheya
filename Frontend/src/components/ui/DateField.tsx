@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 
 import { todayKyivISO } from '@/lib/date';
@@ -12,8 +12,16 @@ export interface DateFieldProps {
     onValidityChange?: ((valid: boolean) => void) | undefined;
     /** Passed to the browser's picker and used for the year of «дд.мм» only — no past-date verdict. */
     min?: string | undefined;
+    /** Passed to the browser's picker only, as `min` is — a typed day past it is the caller's to judge. */
+    max?: string | undefined;
     id?: string;
-    label?: string;
+    label?: ReactNode;
+    /** The field's name for a screen reader where no visible label is drawn (a filter bar). */
+    'aria-label'?: string | undefined;
+    disabled?: boolean | undefined;
+    required?: boolean | undefined;
+    /** «The field you were sent here to fill in» — the `Input` primitive's warning ring. */
+    highlight?: boolean | undefined;
     hint?: string | undefined;
     /** The owner's error (a server refusal); the field's own «unreadable» error wins over it. */
     error?: string | undefined;
@@ -21,13 +29,17 @@ export interface DateFieldProps {
     /** Overrides for a form whose labels and notes sit above the primitive's 11/12 px. */
     labelClassName?: string;
     noteClassName?: string;
-    inputSize?: 'sm' | 'md';
+    inputSize?: 'sm' | 'md' | 'lg';
 }
 
 const SIZES = {
     sm: 'min-h-11 pl-4 pr-12 py-2.5 text-sm rounded-md md:min-h-0',
     md: 'pl-5 pr-14 py-3.5 text-base rounded-md',
+    lg: 'pl-6 pr-14 py-4 text-lg rounded-lg',
 };
+
+/** A whole «дд.мм.рррр» — the moment the browser's own field reported its day too. */
+const COMPLETE = /^\d{2}\.\d{2}\.\d{4}$/;
 
 const canPick = (): boolean =>
     typeof HTMLInputElement !== 'undefined' &&
@@ -45,14 +57,26 @@ const canPick = (): boolean =>
  * button, opened by `showPicker()` — a picked day cannot be misread, whatever
  * language the month names are in. Where `showPicker` is missing the button is
  * not drawn and the field still types.
+ *
+ * Timing follows the native field it replaces: a day is reported the moment
+ * its last digit makes a whole «дд.мм.рррр», and otherwise on leaving or
+ * Enter. A caller may refuse a day (a filter that keeps an empty field or a
+ * future day out): the value it keeps is drawn back into the text, as the
+ * native field redrew its controlled value. `''` reads as an empty field, so a
+ * caller that keeps an empty date as `''` can pass it straight through.
  */
 export function DateField({
     value,
     onChange,
     onValidityChange,
     min,
+    max,
     id,
     label,
+    'aria-label': ariaLabel,
+    disabled = false,
+    required,
+    highlight = false,
     hint,
     error,
     onBlur,
@@ -66,16 +90,31 @@ export function DateField({
     const picker = useRef<HTMLInputElement>(null);
     const [text, setText] = useState(() => dayText(value));
     const [unreadable, setUnreadable] = useState(false);
-    const [shown, setShown] = useState(value);
-    const pickable = canPick();
+    const current = value || null;
+    const [shown, setShown] = useState(current);
+    const pickable = canPick() && !disabled;
 
     // A new value from outside (the offered term, a restored draft, a repeated
     // order) redraws the text and clears the field's own error.
-    if (value !== shown) {
-        setShown(value);
-        setText(dayText(value));
+    if (current !== shown) {
+        setShown(current);
+        setText(dayText(current));
         setUnreadable(false);
     }
+
+    // The day last reported. The caller's answer lands in the same render (an
+    // event batches both): a value other than the reported day means the caller
+    // refused it, and the text goes back to the day it kept.
+    const [reported, setReported] = useState<string | null | undefined>(undefined);
+    if (reported !== undefined) {
+        setReported(undefined);
+        if (reported !== current) setText(dayText(current));
+    }
+    const report = (iso: string | null) => {
+        if (iso === current) return;
+        setReported(iso);
+        onChange(iso);
+    };
 
     const validity = useRef(onValidityChange);
     useEffect(() => {
@@ -99,7 +138,7 @@ export function DateField({
         setUnreadable(false);
         const iso = reading.kind === 'day' ? reading.iso : null;
         setText(dayText(iso));
-        if (iso !== value) onChange(iso);
+        report(iso);
     };
 
     const ownError = unreadable ? UNREADABLE_DAY : undefined;
@@ -120,12 +159,23 @@ export function DateField({
                     autoComplete="off"
                     placeholder="дд.мм.рррр"
                     value={text}
+                    aria-label={ariaLabel}
+                    disabled={disabled}
+                    required={required}
                     aria-invalid={shownError ? true : undefined}
                     aria-describedby={shownError || hint ? noteId : undefined}
                     onChange={(e) => {
                         const after = e.target.value;
                         const caret = e.target.selectionStart ?? after.length;
-                        setText(typeDay(text, after, caret >= after.length));
+                        const next = typeDay(text, after, caret >= after.length);
+                        setText(next);
+                        if (COMPLETE.test(next)) {
+                            const reading = readDay(next, todayKyivISO(), min);
+                            if (reading.kind === 'day') {
+                                setUnreadable(false);
+                                report(reading.iso);
+                            }
+                        }
                     }}
                     onKeyDown={(e) => {
                         if (e.key === 'Enter') read();
@@ -136,9 +186,13 @@ export function DateField({
                     }}
                     className={[
                         'w-full border bg-surface-raised text-ink tabular-nums transition-colors',
-                        'placeholder:text-ink-subtle',
+                        'placeholder:text-ink-subtle disabled:cursor-not-allowed disabled:opacity-50',
                         SIZES[inputSize],
-                        shownError ? 'border-danger' : 'border-line focus:border-accent',
+                        shownError
+                            ? 'border-danger'
+                            : highlight
+                              ? 'border-warning ring-2 ring-warning/20 focus:border-accent'
+                              : 'border-line focus:border-accent',
                     ].join(' ')}
                 />
                 {pickable && (
@@ -149,7 +203,7 @@ export function DateField({
                             onClick={() => {
                                 const box = picker.current;
                                 if (!box) return;
-                                box.value = value ?? '';
+                                box.value = current ?? '';
                                 try {
                                     box.showPicker();
                                 } catch {
@@ -166,12 +220,13 @@ export function DateField({
                             tabIndex={-1}
                             aria-hidden="true"
                             min={min}
-                            defaultValue={value ?? ''}
+                            max={max}
+                            defaultValue={current ?? ''}
                             onChange={(e) => {
                                 const iso = e.target.value || null;
                                 setText(dayText(iso));
                                 setUnreadable(false);
-                                if (iso !== value) onChange(iso);
+                                report(iso);
                             }}
                             className="pointer-events-none absolute right-0 bottom-0 h-px w-11 opacity-0"
                         />

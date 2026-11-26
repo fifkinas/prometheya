@@ -1,7 +1,7 @@
 import { EyeOff } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
-import { Input, Select } from '@/components/ui';
+import { DateField, Input, Select } from '@/components/ui';
 import { todayLocalISO } from '@/lib/date';
 
 interface DossierVisibilityProps {
@@ -117,17 +117,15 @@ export default function DossierVisibility({
                         value={form.stealth_reason ?? ''}
                         onChange={(e) => onChange({ stealth_reason: e.target.value })}
                     />
-                    <Input
+                    <DateField
                         label="Стелс до дати (порожньо — безстроково):"
-                        type="date"
                         inputSize="sm"
                         disabled={stealthLocked}
                         min={todayLocalISO()}
-                        value={form.stealth_until ?? ''}
-                        // '' is how a date input says "cleared", and the
-                        // server needs that as null, not as an empty
-                        // string it would try to parse.
-                        onChange={(e) => onChange({ stealth_until: e.target.value || null })}
+                        value={form.stealth_until ?? null}
+                        // A cleared field reports null, which is what the
+                        // server needs — never an empty string to parse.
+                        onChange={(iso) => onChange({ stealth_until: iso })}
                     />
                     <p className="text-xs text-ink-muted">
                         Наступного дня після вказаної дати стелс знімається сам, а вам прийде

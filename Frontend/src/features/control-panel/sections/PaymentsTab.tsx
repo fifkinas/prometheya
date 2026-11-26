@@ -10,12 +10,13 @@ import {
     Card,
     CardHeader,
     Collapsible,
+    DateField,
     EmptyState,
     Input,
     Modal,
     Select,
-    StatCard,
     type SelectOption,
+    StatCard,
 } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import PremiumPanel from '@/features/control-panel/sections/payments/PremiumPanel';
@@ -333,21 +334,19 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                         {mode === 'period' && (
                             <>
                                 <div className="w-40">
-                                    <Input
+                                    <DateField
                                         label="Від"
-                                        type="date"
                                         inputSize="sm"
                                         value={periodStart}
-                                        onChange={(e) => setPeriodStart(e.target.value)}
+                                        onChange={(iso) => setPeriodStart(iso ?? '')}
                                     />
                                 </div>
                                 <div className="w-40">
-                                    <Input
+                                    <DateField
                                         label="До"
-                                        type="date"
                                         inputSize="sm"
                                         value={periodEnd}
-                                        onChange={(e) => setPeriodEnd(e.target.value)}
+                                        onChange={(iso) => setPeriodEnd(iso ?? '')}
                                     />
                                 </div>
                             </>
@@ -753,21 +752,19 @@ ${marked}`
                 )}
 
                 <div className="flex flex-col gap-4">
-                    <Input
+                    <DateField
                         label="Від:"
-                        type="date"
                         value={salaryStart}
-                        onChange={(e) => {
-                            setSalaryStart(e.target.value);
+                        onChange={(iso) => {
+                            setSalaryStart(iso ?? '');
                             setSalaryError(null);
                         }}
                     />
-                    <Input
+                    <DateField
                         label="До:"
-                        type="date"
                         value={salaryEnd}
-                        onChange={(e) => {
-                            setSalaryEnd(e.target.value);
+                        onChange={(iso) => {
+                            setSalaryEnd(iso ?? '');
                             setSalaryError(null);
                         }}
                     />

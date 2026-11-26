@@ -12,8 +12,8 @@ import {
     Badge,
     Button,
     Card,
+    DateField,
     EmptyState,
-    Input,
     Select,
     Skeleton,
     useToast,
@@ -120,27 +120,25 @@ export default function ChangesTab() {
                             <div className="flex items-center gap-2 whitespace-nowrap">
                                 <span className="text-sm text-ink-muted">від</span>
                                 <div className="w-40">
-                                    <Input
-                                        type="date"
+                                    <DateField
                                         inputSize="sm"
                                         aria-label="Період від"
                                         value={filter.from}
                                         max={filter.to || today}
-                                        onChange={(e) => set({ from: e.target.value })}
+                                        onChange={(iso) => set({ from: iso ?? '' })}
                                     />
                                 </div>
                             </div>
                             <div className="flex items-center gap-2 whitespace-nowrap">
                                 <span className="text-sm text-ink-muted">до</span>
                                 <div className="w-40">
-                                    <Input
-                                        type="date"
+                                    <DateField
                                         inputSize="sm"
                                         aria-label="Період до"
                                         value={filter.to}
                                         min={filter.from || undefined}
                                         max={today}
-                                        onChange={(e) => set({ to: e.target.value })}
+                                        onChange={(iso) => set({ to: iso ?? '' })}
                                     />
                                 </div>
                             </div>
