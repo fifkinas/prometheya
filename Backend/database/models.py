@@ -5119,6 +5119,35 @@ class LabelRun(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
+    # «ДР-1» (P-166 D1, 26.11.2026): a unit run minted since then is a list of
+    # numbered labels (`label_run_items`) with a state of its own --
+    # `printing`, `stopped` (a fault, a stop at the table or a restart; the
+    # table decides), `done`, `closed` (decided: the rest was not printed).
+    # NULL on every row written before, and on every run that is not a unit
+    # run. `stop_detail` is the cause in words; `confirm_mode` says what
+    # «printed» rests on -- `ack` (the bytes reached the PC's printer node)
+    # or, from «ДР-3», `printer` (the printer said «ready» after the label);
+    # NULL where nothing confirms anything (the server's own printers).
+    state: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    stop_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confirm_mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    parent_run_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("label_runs.id", name="fk_label_runs_parent", ondelete="SET NULL"),
+        nullable=True,
+    )
+    battery_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_label_runs_battery", ondelete="SET NULL"),
+        nullable=True,
+    )
+    order_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("production_orders.id", name="fk_label_runs_order", ondelete="SET NULL"),
+        nullable=True,
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     __table_args__ = (
         CheckConstraint("requested BETWEEN 1 AND 200", name="ck_label_runs_requested"),
         CheckConstraint(
@@ -5128,8 +5157,75 @@ class LabelRun(Base):
             "source IN ('station', 'phone', 'panel', 'tablet')",
             name="ck_label_runs_source",
         ),
+        CheckConstraint(
+            "state IS NULL OR state IN ('printing', 'stopped', 'done', 'closed')",
+            name="ck_label_runs_state",
+        ),
+        CheckConstraint(
+            "confirm_mode IS NULL OR confirm_mode IN ('printer', 'ack')",
+            name="ck_label_runs_confirm_mode",
+        ),
         Index("ix_label_runs_created", "created_at"),
         Index("ix_label_runs_actor_created", "actor_worker_id", "created_at"),
+        # «One run per printer» and «the table's unfinished run» (P-166 D3, D8)
+        # read only the few open rows, never the history.
+        Index(
+            "ix_label_runs_printing_printer",
+            "printer_code",
+            postgresql_where=sa_text("state = 'printing'"),
+        ),
+        Index(
+            "ix_label_runs_open_workplace",
+            "workplace_id",
+            postgresql_where=sa_text("state IN ('printing', 'stopped')"),
+        ),
+    )
+
+
+class LabelRunItem(Base):
+    """One numbered label of a unit run, and what became of it («ДР-1», P-166 D1).
+
+    `position` is the label's place in the run, 1…n, the order it is printed
+    in. `state`: `queued` (not handed to the printer yet), `sent` (in the
+    printer's hands -- at most one per run), `printed`, `failed` (the
+    transport refused it: no paper for certain), `unconfirmed` (it was in the
+    printer when the fault or the restart came: maybe paper -- the system
+    never erases such a label), `dropped` (the run was closed without it; its
+    unit was erased by the label bin's own delete). `confirmed_by` says how
+    «printed» is known: `ack`, `printer`, `person`, `scan`.
+
+    `serial` is a text copy, not a key to `battery_units`: a dropped label's
+    unit is gone and its row here is all that says the number was minted.
+    """
+
+    __tablename__ = "label_run_items"
+
+    run_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("label_runs.id", name="fk_label_run_items_run", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    position: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    serial: Mapped[str] = mapped_column(String(10), nullable=False)
+    state: Mapped[str] = mapped_column(String(12), nullable=False)
+    confirmed_by: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("position BETWEEN 1 AND 200", name="ck_label_run_items_position"),
+        CheckConstraint(
+            "state IN ('queued', 'sent', 'printed', 'failed', 'unconfirmed', 'dropped')",
+            name="ck_label_run_items_state",
+        ),
+        CheckConstraint(
+            "confirmed_by IS NULL OR (state = 'printed' "
+            "AND confirmed_by IN ('printer', 'ack', 'person', 'scan'))",
+            name="ck_label_run_items_confirmed_by",
+        ),
+        UniqueConstraint("run_id", "serial", name="uq_label_run_items_run_serial"),
+        Index("ix_label_run_items_serial", "serial"),
     )
 
 

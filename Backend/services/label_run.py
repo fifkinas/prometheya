@@ -1,0 +1,1005 @@
+"""A unit-label run as numbered labels, each with its own state («ДР-1», P-166).
+
+24.11.2026: five runs, seventeen labels, every one acknowledged by the table's
+PC -- and one label on the table. A run was one row with two numbers and an
+open transaction around the whole print; nothing said which label was where
+when it stopped, and the order item stayed locked until the last label.
+
+From «ДР-1» a unit run is minted first and printed after (P-166 D2):
+
+* `create_units` mints the serials, the units, the run (`state = 'printing'`)
+  and one `label_run_items` row per label (`queued`) in one short transaction
+  and commits. `claim_printer` refuses a second table on a printer that is
+  already printing (D8) under an advisory lock on the printer's code.
+* `execute` prints. `unit_labels.queue_unit_labels` keeps its signature; the
+  progress comes through `unit_labels.RUN_OBSERVER`, and every label's state
+  is committed the moment it changes: `sent` when it is the one in the
+  printer's hands, then `printed` (`confirmed_by = 'ack'` until «ДР-3» -- the
+  completed write or the agent's ack is all this wave knows), `failed` (the
+  transport refused it: no paper for certain), `unconfirmed` (it was in the
+  printer when the fault came: maybe paper), or back to `queued` (the run was
+  aborted before it was sent). A run ends `done` or `stopped`.
+* `stop_run` stops after the label in hand: the queue's own abort refuses the
+  labels still waiting, and the one in the printer finishes (D6).
+* `continue_run` sends the SAME run's owed labels again -- no second run row.
+  An `unconfirmed` label is answered first: «вийшла цілою» makes it printed
+  (`confirmed_by = 'person'`), «ні» makes it owed.
+* `close_run` decides the rest is not printed: the labels that never reached
+  the printer (`queued`, `failed`) become `dropped` and their units are binned
+  and deleted by the bin's own delete («П-8», `delete_binned_units`), so the
+  order's «made» and the stack on the table agree. A label that may have
+  paper (`unconfirmed`) is never erased by the system: its unit stays.
+* `recover_after_restart` (D9, at boot): every run still `printing` belonged
+  to a process that is gone -- it becomes `stopped` with
+  «Сервер перезапустився під час друку», its `sent` label `unconfirmed`.
+* `close_undecided` (the nightly job): a run stopped and decided by nobody is
+  closed the same way, one line per run in the job's Telegram report.
+
+No tombstone (`erased_labels`) is written for a dropped label: a tombstone
+counts in «надруковано» as spent paper, and a dropped label was never paper.
+
+This module must not import `production_service`, which imports it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import html
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any, Literal, cast
+
+from fastapi import HTTPException
+from sqlalchemy import CursorResult, delete, func, select, update
+from sqlalchemy import text as sa_text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.errors import ConflictError
+from core.logger import logger
+from core.permissions import Permission
+from core.printer_registry import UNIT_QR_KIND, PrinterRecord, printer_for, printer_for_kind
+from core.serials import serial_for_people
+from core.timeutils import now_kyiv, to_kyiv
+from database.config import AsyncSessionLocal
+from database.models import (
+    BatteryConfig,
+    BatteryUnit,
+    LabelRun,
+    LabelRunItem,
+    StageEvent,
+    Workplace,
+)
+from services import unit_labels
+from services.print_agent_service import abort_run
+
+# Its own session for a run printed in the background: the request that
+# minted it has answered and closed its own. A test swaps this for a session
+# on its connection (`tests/conftest.py`), as it does `scan_refusals`'.
+open_session = AsyncSessionLocal
+
+# The run's states (`ck_label_runs_state`).
+RUN_PRINTING = "printing"
+RUN_STOPPED = "stopped"
+RUN_DONE = "done"
+RUN_CLOSED = "closed"
+
+# The label's states (`ck_label_run_items_state`).
+QUEUED = unit_labels.LABEL_NOT_SENT
+SENT = unit_labels.LABEL_SENT
+PRINTED = unit_labels.LABEL_PRINTED
+FAILED = unit_labels.LABEL_FAILED
+UNCONFIRMED = unit_labels.LABEL_UNCONFIRMED
+DROPPED = "dropped"
+
+# Until «ДР-3» the only proof of a printed label is the completed write.
+CONFIRM_ACK = "ack"
+
+# The labels a stopped run still owes the table, and the ones a close drops.
+_OWED = (QUEUED, FAILED, UNCONFIRMED)
+_NEVER_SENT = (QUEUED, FAILED)
+
+PRINTER_BUSY = "На цьому принтері зараз друкує стіл «{table}»: {done} із {total}"
+PRINTER_BUSY_CODE = "printer_busy"
+RESTARTED = "Сервер перезапустився під час друку"
+STOPPED_AT_TABLE = "Друк зупинено кнопкою «Зупинити друк»"
+PRINT_BROKE = "Друк перервався через помилку сервера: {error}"
+CLOSED_AT_NIGHT = "Запуск закрито вночі: ніхто не вирішив, друкувати решту чи ні"
+RUN_UNDECIDED = (
+    "На цьому столі є незавершений запуск друку: надруковано {done} із {total}. "
+    "Продовжте його або не друкуйте решту — тоді можна почати новий."
+)
+RUN_UNDECIDED_CODE = "run_undecided"
+RUN_STILL_PRINTING = "Запуск ще друкується — спершу зупиніть його."
+RUN_NOT_PRINTING = "Цей запуск уже не друкується."
+RUN_IS_CLOSED = "Цей запуск друку вже закрито."
+RUN_IS_WHOLE = "У цьому запуску все надруковано — продовжувати чи закривати нічого."
+ANSWER_FIRST = "Спершу скажіть, чи вийшла цілою наклейка {number}."
+ANSWER_FIRST_CODE = "run_answer_first"
+
+# Who binned a dropped label's unit, for the one moment before it is deleted.
+_BINNED_BY = "Запуск друку закрито"
+
+# The nightly job's Telegram kind (`core/notification_kinds.py`).
+CLOSED_KIND = "label_runs_closed"
+
+# A lock key per printer, so two tables minting for one machine at once
+# serialise on the D8 check instead of both finding it free.
+_CLAIM_LOCK = "SELECT pg_advisory_xact_lock(hashtext(:key))"
+
+
+@dataclass
+class _Live:
+    """A run this process is printing right now."""
+
+    token: str | None = None
+    stop: bool = False
+
+
+# The runs this process is printing, by `label_runs.id`. A run that is
+# `printing` in the database and absent here belongs to a process that is
+# gone (D9) -- or, between the commit and `spawn`, to the request minting it.
+_LIVE: dict[int, _Live] = {}
+_TASKS: dict[int, asyncio.Task[None]] = {}
+
+
+def _printer_label(code: str) -> str:
+    try:
+        return printer_for(code).label_uk
+    except KeyError:
+        return code
+
+
+def printer_code_of(printer: PrinterRecord | None) -> str:
+    """The code of the machine a run would print on; None = the plant's own.
+
+    Refused the way `queue_unit_labels` refuses it, before anything is minted.
+    """
+    if printer is not None:
+        return printer.code
+    try:
+        return printer_for_kind(UNIT_QR_KIND).code
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Такого принтера немає") from exc
+
+
+# =============================================================================
+# Minting the run
+# =============================================================================
+
+
+async def claim_printer(db: AsyncSession, printer_code: str, workplace_id: int) -> None:
+    """Refuse a second table on a printer that is printing (P-166 D8).
+
+    Inside the mint's transaction, under an advisory lock on the printer's
+    code held to its commit: a second table asking at the same moment waits
+    for the first commit and then finds the run. The same table is not
+    refused here -- its own screens print in turn, as they always have; a
+    table's unfinished run is the opt-in path's question (`open_run_of`).
+    """
+    await db.execute(sa_text(_CLAIM_LOCK), {"key": f"label_run:{printer_code}"})
+    busy = (
+        await db.execute(
+            select(LabelRun.id, LabelRun.requested, Workplace.label_uk)
+            .outerjoin(Workplace, Workplace.id == LabelRun.workplace_id)
+            .where(
+                LabelRun.state == RUN_PRINTING,
+                LabelRun.printer_code == printer_code,
+                LabelRun.workplace_id.is_distinct_from(workplace_id),
+            )
+            .order_by(LabelRun.id)
+            .limit(1)
+        )
+    ).first()
+    if busy is None:
+        return
+    done = (await _counts(db, busy.id))[PRINTED]
+    raise ConflictError(
+        PRINTER_BUSY.format(table=busy.label_uk or "—", done=done, total=busy.requested),
+        code=PRINTER_BUSY_CODE,
+    )
+
+
+async def open_run(
+    db: AsyncSession,
+    *,
+    workplace_id: int,
+    printer_code: str,
+    serials: list[str],
+    actor_id: int | None,
+    source: str,
+    battery_id: int,
+    order_id: int | None,
+    created_at: datetime,
+) -> LabelRun:
+    """The run and its numbered labels, flushed inside the mint's transaction.
+
+    `created_at` is the units' own moment: the station's «last batch» read
+    matches a run to the units made at or before it (`station_day`).
+    """
+    row = LabelRun(
+        workplace_id=workplace_id,
+        printer_code=printer_code,
+        label_kind=UNIT_QR_KIND,
+        actor_worker_id=actor_id,
+        requested=len(serials),
+        printed=None,
+        unprinted=None,
+        source=source,
+        created_at=created_at,
+        state=RUN_PRINTING,
+        battery_id=battery_id,
+        order_id=order_id,
+    )
+    db.add(row)
+    await db.flush()
+    db.add_all(
+        [
+            LabelRunItem(run_id=row.id, position=position, serial=serial, state=QUEUED)
+            for position, serial in enumerate(serials, start=1)
+        ]
+    )
+    await db.flush()
+    return row
+
+
+# =============================================================================
+# Printing it
+# =============================================================================
+
+
+class _Observer:
+    """Writes each label's state the moment `queue_unit_labels` reports it."""
+
+    def __init__(self, db: AsyncSession, run_id: int) -> None:
+        self.db = db
+        self.run_id = run_id
+        self.seen: dict[str, str] = {}
+
+    async def begin(self, token: str) -> None:
+        live = _LIVE.setdefault(self.run_id, _Live())
+        live.token = token
+        if live.stop:
+            abort_run(token)
+
+    async def label(self, serial: str, state: str, error: str | None = None) -> None:
+        self.seen[serial] = state
+        moment = now_kyiv()
+        values: dict[str, Any] = {"state": state}
+        if state == SENT:
+            values["sent_at"] = moment
+        else:
+            values["done_at"] = moment
+            values["error"] = error
+        if state == PRINTED:
+            values["confirmed_by"] = CONFIRM_ACK
+        await self.db.execute(
+            update(LabelRunItem)
+            .where(LabelRunItem.run_id == self.run_id, LabelRunItem.serial == serial)
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        await self.db.commit()
+
+
+@dataclass
+class Group:
+    """One `queue_unit_labels` call: the labels of one article and one day."""
+
+    battery: BatteryConfig
+    made_on: date
+    serials: list[str] = field(default_factory=list)
+
+
+async def execute(
+    db: AsyncSession,
+    run_id: int,
+    printer: PrinterRecord | None,
+    groups: list[Group],
+    *,
+    on_refusal: Literal["close", "stop"],
+) -> unit_labels.LabelRun:
+    """Print the run's queued labels and settle the run. Commits as it goes.
+
+    A refusal before the first label (`HTTPException` from `queue_unit_labels`
+    -- no such printer, a card switched off, a PC not answering) left no
+    paper: a fresh run is closed (`on_refusal='close'`, its units erased), a
+    continued one goes back to `stopped` with the refusal as its cause. Either
+    way the refusal is raised again for the caller to answer. Any other error
+    stops the run with its label in hand `unconfirmed`, and is raised again.
+    """
+    live = _LIVE.setdefault(run_id, _Live())
+    observer = _Observer(db, run_id)
+    marker = unit_labels.RUN_OBSERVER.set(observer)
+    printed: list[str] | None = []
+    unprinted: list[str] = []
+    cause: str | None = None
+    detail: str | None = None
+    printer_code = printer.code if printer is not None else ""
+    printer_label = printer.label_uk if printer is not None else ""
+    sent: list[str] = []
+    try:
+        for group in groups:
+            result = await unit_labels.queue_unit_labels(
+                db, group.serials, group.battery, group.made_on, printer
+            )
+            sent.extend(group.serials)
+            printer_code, printer_label = result.printer_code, result.printer_label
+            if result.printed is None:
+                printed = None
+            elif printed is not None:
+                printed.extend(result.printed)
+            unprinted.extend(result.unprinted)
+            cause = cause or result.cause or (result.detail if result.unprinted else None)
+            detail = detail or result.detail
+            if result.unprinted:
+                break
+    except HTTPException as exc:
+        await db.rollback()
+        if on_refusal == "close":
+            await _close(db, run_id, detail=str(exc.detail))
+        else:
+            await _back_to_stopped(db, run_id, str(exc.detail))
+        raise
+    except Exception as exc:
+        await db.rollback()
+        await _halt(db, run_id, PRINT_BROKE.format(error=str(exc)[:300]))
+        raise
+    finally:
+        unit_labels.RUN_OBSERVER.reset(marker)
+        _LIVE.pop(run_id, None)
+
+    # Labels of a later group that never reached the queue are still owed.
+    sent_set = set(sent)
+    for group in groups:
+        unprinted.extend(s for s in group.serials if s not in sent_set)
+
+    await _settle(
+        db,
+        run_id,
+        sent=sent,
+        printed=printed,
+        unprinted=unprinted,
+        seen=observer.seen,
+        cause=STOPPED_AT_TABLE if live.stop and unprinted else cause,
+    )
+    if unprinted and detail is None:
+        total = sum(len(group.serials) for group in groups)
+        detail = unit_labels.PARTIAL_RUN.format(
+            done=total - len(unprinted), total=total, cause=cause or ""
+        )
+    return unit_labels.LabelRun(printer_code, printer_label, printed, unprinted, detail, cause)
+
+
+async def _settle(
+    db: AsyncSession,
+    run_id: int,
+    *,
+    sent: list[str],
+    printed: list[str] | None,
+    unprinted: list[str],
+    seen: dict[str, str],
+    cause: str | None,
+) -> None:
+    """Write what each sent label became, then the run's own state and counts.
+
+    The observer has written most of it already; this is the reconciliation
+    from the answer itself, which is all a test double or the server's own
+    printers (which are not awaited: `printed is None`) report.
+    """
+    moment = now_kyiv()
+    owed = set(unprinted)
+    if printed is None:
+        # The server's own USB or network printer: the bytes were queued and
+        # nothing will ever say more. `sent` is the truth.
+        await db.execute(
+            update(LabelRunItem)
+            .where(LabelRunItem.run_id == run_id, LabelRunItem.serial.in_(sent))
+            .values(state=SENT, sent_at=moment)
+            .execution_options(synchronize_session=False)
+        )
+    else:
+        done = [s for s in printed if seen.get(s) != PRINTED]
+        if done:
+            await db.execute(
+                update(LabelRunItem)
+                .where(LabelRunItem.run_id == run_id, LabelRunItem.serial.in_(done))
+                .values(state=PRINTED, confirmed_by=CONFIRM_ACK, done_at=moment, error=None)
+                .execution_options(synchronize_session=False)
+            )
+        sent_set = set(sent)
+        by_state: dict[str, list[str]] = {}
+        for serial in owed:
+            state = seen.get(serial)
+            if serial not in sent_set:
+                # A later group the run never reached.
+                state = QUEUED
+            elif state not in (QUEUED, FAILED, UNCONFIRMED):
+                state = FAILED
+            by_state.setdefault(state, []).append(serial)
+        for state, serials in by_state.items():
+            await db.execute(
+                update(LabelRunItem)
+                .where(LabelRunItem.run_id == run_id, LabelRunItem.serial.in_(serials))
+                .values(state=state, confirmed_by=None)
+                .execution_options(synchronize_session=False)
+            )
+
+    counts = await _counts(db, run_id)
+    still = await _serials_in(db, run_id, _OWED)
+    values: dict[str, Any] = {
+        "printed": None if printed is None else counts[PRINTED],
+        "unprinted": still or None,
+        "confirm_mode": None if printed is None else CONFIRM_ACK,
+    }
+    if still:
+        values.update(state=RUN_STOPPED, stop_detail=cause, finished_at=None)
+    else:
+        values.update(state=RUN_DONE, stop_detail=None, finished_at=moment)
+    await db.execute(
+        update(LabelRun)
+        .where(LabelRun.id == run_id)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+
+
+async def _back_to_stopped(db: AsyncSession, run_id: int, cause: str) -> None:
+    """A continued run refused before its first label: owed as it was."""
+    still = await _serials_in(db, run_id, _OWED)
+    await db.execute(
+        update(LabelRun)
+        .where(LabelRun.id == run_id)
+        .values(state=RUN_STOPPED, stop_detail=cause, unprinted=still or None)
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+
+
+async def _halt(db: AsyncSession, run_id: int, cause: str) -> int:
+    """Stop a run whose printing is gone: its label in hand becomes `unconfirmed`.
+
+    The restart's path (D9) and an error nobody foresaw. Returns how many
+    labels were in hand.
+    """
+    moment = now_kyiv()
+    in_hand = cast(
+        "CursorResult[Any]",
+        await db.execute(
+            update(LabelRunItem)
+            .where(LabelRunItem.run_id == run_id, LabelRunItem.state == SENT)
+            .values(state=UNCONFIRMED, done_at=moment, error=cause)
+            .execution_options(synchronize_session=False)
+        ),
+    ).rowcount
+    still = await _serials_in(db, run_id, _OWED)
+    counts = await _counts(db, run_id)
+    await db.execute(
+        update(LabelRun)
+        .where(LabelRun.id == run_id)
+        .values(
+            state=RUN_STOPPED if still else RUN_DONE,
+            stop_detail=cause if still else None,
+            unprinted=still or None,
+            printed=counts[PRINTED],
+            finished_at=None if still else moment,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return int(in_hand or 0)
+
+
+# =============================================================================
+# The background run (the opt-in path)
+# =============================================================================
+
+
+def spawn(
+    run_id: int,
+    printer: PrinterRecord | None,
+    groups: list[tuple[int, date, list[str]]],
+    *,
+    on_refusal: Literal["close", "stop"],
+    topics: list[str],
+) -> None:
+    """Print a committed run in a task of its own; the request answers at once.
+
+    `groups` is (battery id, the day the units were made, serials): the
+    battery is read again in the task's own session. The run is registered as
+    live before the task starts, so a «Зупинити» pressed in the first
+    millisecond is not taken for an orphan.
+    """
+    _LIVE.setdefault(run_id, _Live())
+
+    async def run() -> None:
+        try:
+            async with open_session() as session:
+                loaded: list[Group] = []
+                for battery_id, made_on, serials in groups:
+                    battery = await session.get(BatteryConfig, battery_id)
+                    if battery is None:
+                        await _halt(session, run_id, PRINT_BROKE.format(error=battery_id))
+                        return
+                    loaded.append(Group(battery, made_on, list(serials)))
+                await execute(session, run_id, printer, loaded, on_refusal=on_refusal)
+        except HTTPException as exc:
+            logger.info("[ДРУК] Запуск %s не почався: %s", run_id, exc.detail)
+        except Exception:
+            logger.exception("[ДРУК] Запуск %s перервався", run_id)
+        finally:
+            _LIVE.pop(run_id, None)
+            await _signal(topics)
+
+    task = asyncio.create_task(run())
+    _TASKS[run_id] = task
+    task.add_done_callback(lambda _t: _TASKS.pop(run_id, None))
+
+
+async def wait(run_id: int) -> None:
+    """Until the background print of this run is over -- for tests."""
+    task = _TASKS.get(run_id)
+    if task is not None:
+        with contextlib.suppress(Exception):
+            await task
+
+
+async def _signal(topics: list[str]) -> None:
+    from services.ws_manager import manager
+
+    for topic in dict.fromkeys(topics):
+        try:
+            await manager.notify_topic(topic, "units")
+        except Exception as exc:
+            logger.warning("[ДРУК] Сигнал %s не надіслано: %s", topic, exc)
+
+
+# =============================================================================
+# Stop, continue, close
+# =============================================================================
+
+
+async def locked_run(db: AsyncSession, run_id: int) -> LabelRun | None:
+    return (
+        await db.execute(
+            select(LabelRun)
+            .where(LabelRun.id == run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+
+
+async def stop_run(db: AsyncSession, run: LabelRun) -> None:
+    """Stop after the label in hand (D6). Idempotent on a run already stopped.
+
+    A run this process is printing is aborted through the queue's own run
+    token: the labels behind the one in the printer are refused at once and
+    come back `queued`; `execute` then settles the run `stopped`. A run that
+    is `printing` with no live print behind it is an orphan (a process gone
+    before the boot recovery ran) and is stopped here.
+    """
+    if run.state == RUN_STOPPED:
+        return
+    if run.state != RUN_PRINTING:
+        raise ConflictError(RUN_NOT_PRINTING)
+    live = _LIVE.get(run.id)
+    if live is not None:
+        live.stop = True
+        if live.token is not None:
+            abort_run(live.token)
+        await db.commit()
+        return
+    await _halt(db, run.id, STOPPED_AT_TABLE)
+
+
+async def answer_uncertain(db: AsyncSession, run_id: int, came_out: bool | None) -> str | None:
+    """Apply the person's answer about the label that may have paper.
+
+    Returns the serial still uncertain (no answer given), or None.
+    """
+    uncertain = await _serials_in(db, run_id, (UNCONFIRMED,))
+    if not uncertain:
+        return None
+    if came_out is None:
+        return uncertain[0]
+    moment = now_kyiv()
+    await db.execute(
+        update(LabelRunItem)
+        .where(LabelRunItem.run_id == run_id, LabelRunItem.state == UNCONFIRMED)
+        .values(
+            state=PRINTED if came_out else FAILED,
+            confirmed_by="person" if came_out else None,
+            done_at=moment,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return None
+
+
+async def prepare_continue(
+    db: AsyncSession, run: LabelRun, *, came_out: bool | None, uncertain_is_owed: bool
+) -> list[Group]:
+    """Turn a stopped run back to `printing` and hand back what to send again.
+
+    `uncertain_is_owed` is the old screen's «Надрукувати решту», which never
+    asked about the label in hand: it reprints it, as it always did. The new
+    card asks first (`ANSWER_FIRST`). A label whose unit was erased or binned
+    since is dropped rather than printed; a label scanned at a later step
+    provably exists and is counted printed by that scan.
+    """
+    if run.state == RUN_PRINTING:
+        raise ConflictError(RUN_STILL_PRINTING)
+    if run.state == RUN_CLOSED:
+        raise ConflictError(RUN_IS_CLOSED)
+    pending = await answer_uncertain(db, run.id, came_out)
+    if pending is not None and not uncertain_is_owed:
+        raise ConflictError(
+            ANSWER_FIRST.format(number=serial_for_people(pending)), code=ANSWER_FIRST_CODE
+        )
+    owed = await _serials_in(db, run.id, _OWED if uncertain_is_owed else _NEVER_SENT)
+    units = {
+        unit.serial: unit
+        for unit in (
+            await db.execute(select(BatteryUnit).where(BatteryUnit.serial.in_(owed)))
+        ).scalars()
+    }
+    gone = [s for s in owed if s not in units or units[s].current_stage == "discarded"]
+    scanned = [
+        s for s in owed if s in units and units[s].current_stage not in ("printed", "discarded")
+    ]
+    moment = now_kyiv()
+    if gone:
+        await _set(db, run.id, gone, state=DROPPED, done_at=moment)
+    if scanned:
+        await _set(db, run.id, scanned, state=PRINTED, confirmed_by="scan", done_at=moment)
+    again = [s for s in owed if s not in gone and s not in scanned]
+    if not again:
+        # The answer or the bin settled the last owed label: the run is whole
+        # (or, with only an unanswered label left, stays stopped for it).
+        if pending is None:
+            await _finish_quietly(db, run.id)
+        else:
+            await db.commit()
+        return []
+
+    await claim_printer(db, run.printer_code, run.workplace_id or 0)
+    await _set(db, run.id, again, state=QUEUED, error=None, sent_at=None, done_at=None)
+    run.state = RUN_PRINTING
+    run.stop_detail = None
+    groups: dict[tuple[int, date], Group] = {}
+    for serial in again:
+        unit = units[serial]
+        made_on = to_kyiv(unit.created_at).date()
+        key = (unit.battery_id, made_on)
+        if key not in groups:
+            battery = await db.get(BatteryConfig, unit.battery_id)
+            assert battery is not None  # noqa: S101 -- battery_id is RESTRICT, NOT NULL
+            groups[key] = Group(battery, made_on)
+        groups[key].serials.append(serial)
+    await db.commit()
+    return list(groups.values())
+
+
+async def _finish_quietly(db: AsyncSession, run_id: int) -> None:
+    """Nothing is owed any more: the run is whole."""
+    counts = await _counts(db, run_id)
+    await db.execute(
+        update(LabelRun)
+        .where(LabelRun.id == run_id)
+        .values(
+            state=RUN_DONE,
+            stop_detail=None,
+            unprinted=None,
+            printed=counts[PRINTED],
+            finished_at=now_kyiv(),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+
+
+async def close_run(db: AsyncSession, run: LabelRun, *, came_out: bool | None) -> dict[str, int]:
+    """«Не друкувати решту» (D6): the person's answer first, then the close."""
+    if run.state == RUN_PRINTING:
+        raise ConflictError(RUN_STILL_PRINTING)
+    if run.state == RUN_CLOSED:
+        raise ConflictError(RUN_IS_CLOSED)
+    if run.state == RUN_DONE:
+        raise ConflictError(RUN_IS_WHOLE)
+    await answer_uncertain(db, run.id, came_out)
+    return await _close(db, run.id, detail=run.stop_detail)
+
+
+async def _close(db: AsyncSession, run_id: int, *, detail: str | None) -> dict[str, int]:
+    """Close a run: what never reached the printer is dropped and its unit erased.
+
+    Units still `printed` (paper nobody has scanned) are binned and deleted by
+    the bin's own delete; a unit already scanned somewhere has its label, so
+    its item is counted printed by that scan. An `unconfirmed` label keeps its
+    unit -- the system never erases a label that may exist. Commits.
+    """
+    moment = now_kyiv()
+    never = await _serials_in(db, run_id, _NEVER_SENT)
+    units = list(
+        (
+            await db.execute(
+                select(BatteryUnit)
+                .where(BatteryUnit.serial.in_(never))
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    scanned = [u.serial for u in units if u.current_stage not in ("printed", "discarded")]
+    erasable = [u for u in units if u.current_stage in ("printed", "discarded")]
+    for unit in erasable:
+        unit.current_stage = "discarded"
+        unit.discarded_at = unit.discarded_at or moment
+        unit.discarded_by_name = unit.discarded_by_name or _BINNED_BY
+    await db.flush()
+    erased = await delete_binned_units(db, [u.id for u in erasable])
+    if scanned:
+        await _set(db, run_id, scanned, state=PRINTED, confirmed_by="scan", done_at=moment)
+    dropped = [s for s in never if s not in scanned]
+    if dropped:
+        await _set(db, run_id, dropped, state=DROPPED, done_at=moment)
+    counts = await _counts(db, run_id)
+    await db.execute(
+        update(LabelRun)
+        .where(LabelRun.id == run_id)
+        .values(
+            state=RUN_CLOSED,
+            stop_detail=detail,
+            unprinted=None,
+            printed=counts[PRINTED],
+            finished_at=moment,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return {"dropped": len(dropped), "erased": erased, "uncertain": counts[UNCONFIRMED]}
+
+
+async def close_if_nothing_printed(db: AsyncSession, run_id: int, detail: str | None) -> bool:
+    """The old call's zero-print end: close the run unless a label may have paper.
+
+    Before «ДР-1» a run with not one label out was rolled back whole, and the
+    screens built then answer it with «Номери не створено». That stays true
+    only when no label is `unconfirmed`; with one, the run stays `stopped`
+    for the table (or the night) to decide, and False is returned.
+    """
+    if await _serials_in(db, run_id, (UNCONFIRMED,)):
+        return False
+    await _close(db, run_id, detail=detail)
+    return True
+
+
+async def delete_binned_units(db: AsyncSession, ids: list[int]) -> int:
+    """The bin's own delete («П-8»): the units' `reprint` events, then the units.
+
+    Only a unit still `discarded` goes: the condition is re-read by the DELETE
+    itself, so a unit scanned or restored a moment ago stays. Shared by
+    `production_service.erase_labels` and the close of a run.
+    """
+    if not ids:
+        return 0
+    await db.execute(
+        delete(StageEvent)
+        .where(StageEvent.unit_id.in_(ids), StageEvent.stage == "reprint")
+        .execution_options(synchronize_session=False)
+    )
+    gone = await db.execute(
+        delete(BatteryUnit)
+        .where(BatteryUnit.id.in_(ids), BatteryUnit.current_stage == "discarded")
+        .execution_options(synchronize_session=False)
+    )
+    # A DELETE always comes back as a CursorResult; the base `Result` the
+    # session is declared to return is the one that has no rowcount.
+    return int(cast("CursorResult[Any]", gone).rowcount)
+
+
+# =============================================================================
+# Reads
+# =============================================================================
+
+
+async def _counts(db: AsyncSession, run_id: int) -> Counter[str]:
+    rows = await db.execute(
+        select(LabelRunItem.state, func.count())
+        .where(LabelRunItem.run_id == run_id)
+        .group_by(LabelRunItem.state)
+    )
+    return Counter({str(state): int(n) for state, n in rows.tuples()})
+
+
+async def _serials_in(db: AsyncSession, run_id: int, states: tuple[str, ...]) -> list[str]:
+    return list(
+        (
+            await db.execute(
+                select(LabelRunItem.serial)
+                .where(LabelRunItem.run_id == run_id, LabelRunItem.state.in_(states))
+                .order_by(LabelRunItem.position)
+            )
+        ).scalars()
+    )
+
+
+async def _set(db: AsyncSession, run_id: int, serials: list[str], **values: Any) -> None:
+    await db.execute(
+        update(LabelRunItem)
+        .where(LabelRunItem.run_id == run_id, LabelRunItem.serial.in_(serials))
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def has_items(db: AsyncSession, run_id: int) -> bool:
+    """A run minted since «ДР-1» -- the ones before carry only two numbers."""
+    return (
+        await db.scalar(select(LabelRunItem.position).where(LabelRunItem.run_id == run_id).limit(1))
+    ) is not None
+
+
+async def run_view(db: AsyncSession, run: LabelRun) -> dict[str, Any]:
+    """The run as the station's card draws it (D3): counts, the label in hand, the list."""
+    items = list(
+        (
+            await db.execute(
+                select(LabelRunItem)
+                .where(LabelRunItem.run_id == run.id)
+                .order_by(LabelRunItem.position)
+            )
+        ).scalars()
+    )
+    counts = Counter(item.state for item in items)
+    in_hand = next((item.serial for item in items if item.state == SENT), None)
+    uncertain = next((item.serial for item in items if item.state == UNCONFIRMED), None)
+    workplace_code = (
+        await db.scalar(select(Workplace.code).where(Workplace.id == run.workplace_id))
+        if run.workplace_id is not None
+        else None
+    )
+    return {
+        "run_id": run.id,
+        "state": run.state,
+        "workplace_code": workplace_code,
+        "printer_code": run.printer_code,
+        "printer_label": _printer_label(run.printer_code),
+        "battery_id": run.battery_id,
+        "order_id": run.order_id,
+        "requested": run.requested,
+        "printed": counts[PRINTED],
+        "left": counts[QUEUED] + counts[SENT],
+        "owed": counts[QUEUED] + counts[FAILED],
+        "in_hand": in_hand,
+        "uncertain": uncertain,
+        "dropped": counts[DROPPED],
+        "stop_detail": run.stop_detail,
+        "confirm_mode": run.confirm_mode,
+        "created_at": run.created_at.isoformat() if run.created_at else None,
+        "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+        "labels": [
+            {
+                "position": item.position,
+                "serial": item.serial,
+                "state": item.state,
+                "confirmed_by": item.confirmed_by,
+            }
+            for item in items
+        ],
+    }
+
+
+async def open_run_of(db: AsyncSession, workplace_id: int) -> LabelRun | None:
+    """The table's unfinished run (`printing` or `stopped`), the newest one."""
+    return (
+        await db.execute(
+            select(LabelRun)
+            .where(
+                LabelRun.workplace_id == workplace_id,
+                LabelRun.state.in_((RUN_PRINTING, RUN_STOPPED)),
+            )
+            .order_by(LabelRun.id.desc())
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+
+
+async def refuse_if_undecided(db: AsyncSession, workplace_id: int) -> None:
+    """A table with an unfinished run decides it before it starts another (D6)."""
+    run = await open_run_of(db, workplace_id)
+    if run is None:
+        return
+    done = (await _counts(db, run.id))[PRINTED]
+    raise ConflictError(
+        RUN_UNDECIDED.format(done=done, total=run.requested), code=RUN_UNDECIDED_CODE
+    )
+
+
+# =============================================================================
+# The restart (D9) and the night
+# =============================================================================
+
+
+async def recover_after_restart(db: AsyncSession | None = None) -> int:
+    """At boot: every run still `printing` is `stopped`, its label in hand `unconfirmed`.
+
+    The print jobs lived in this process's memory and died with it; the run's
+    rows are all that is left, and the card at the table does the rest.
+    """
+    if db is None:
+        async with open_session() as session:
+            return await recover_after_restart(session)
+    ids = [
+        run_id
+        for run_id in (
+            await db.execute(select(LabelRun.id).where(LabelRun.state == RUN_PRINTING))
+        ).scalars()
+        if run_id not in _LIVE
+    ]
+    for run_id in ids:
+        await _halt(db, run_id, RESTARTED)
+    return len(ids)
+
+
+async def close_undecided(db: AsyncSession | None = None) -> int:
+    """The nightly close of every stopped run nobody decided (D6). Re-raises.
+
+    Closed the way «Не друкувати решту» closes it: the labels that never
+    reached the printer are dropped and their units erased; a label that may
+    have paper keeps its unit. One line per run in one Telegram message to
+    whoever runs production.
+    """
+    if db is None:
+        async with open_session() as session:
+            return await close_undecided(session)
+    runs = list(
+        (
+            await db.execute(
+                select(LabelRun, Workplace.label_uk)
+                .outerjoin(Workplace, Workplace.id == LabelRun.workplace_id)
+                .where(LabelRun.state == RUN_STOPPED)
+                .order_by(LabelRun.id)
+            )
+        ).tuples()
+    )
+    lines: list[str] = []
+    for run, table in runs:
+        run_id, requested, made_at = run.id, run.requested, run.created_at
+        locked = await locked_run(db, run_id)
+        if locked is None or locked.state != RUN_STOPPED:
+            await db.commit()
+            continue
+        outcome = await _close(db, run_id, detail=CLOSED_AT_NIGHT)
+        printed = (await _counts(db, run_id))[PRINTED]
+        line = (
+            f"• Стіл «{html.escape(table or '—')}», запуск від "
+            f"{to_kyiv(made_at):%d.%m %H:%M}: надруковано {printed} із {requested}; "
+            f"не надруковано й стерто {outcome['dropped']}"
+        )
+        if outcome["uncertain"]:
+            line += f"; невідомо, чи вийшли: {outcome['uncertain']} (номери залишено)"
+        lines.append(line)
+    if lines:
+        logger.info("[ДРУК] Уночі закрито зупинених запусків: %s", len(lines))
+        await _report(db, lines)
+    return len(lines)
+
+
+async def _report(db: AsyncSession, lines: list[str]) -> None:
+    from services.notification_prefs import filter_chats
+    from services.role_service import workers_with_permission
+    from services.telegram_service import notify_chats
+
+    audience = await workers_with_permission(db, Permission.MANAGE_PRODUCTION)
+    chats = await filter_chats(db, CLOSED_KIND, audience)
+    if not chats:
+        return
+    text = "<b>Уночі закрито зупинені запуски друку наклейок</b>\n\n" + "\n".join(lines)
+    await notify_chats(chats, text)

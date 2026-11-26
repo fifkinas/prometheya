@@ -508,11 +508,15 @@ async def client(db: AsyncSession) -> AsyncClient:
         finally:
             await session.close()
 
-    from services import scan_refusals
+    from services import label_run, scan_refusals
 
     app.dependency_overrides[get_db] = override_get_db
     kept_session = scan_refusals.open_session
     scan_refusals.open_session = refusal_session  # type: ignore[assignment]
+    # «ДР-1»: a run printed in the background opens its own session the same
+    # way; a test awaits `label_run.wait(run_id)` before it reads the result.
+    kept_run_session = label_run.open_session
+    label_run.open_session = refusal_session  # type: ignore[assignment]
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app),
@@ -522,6 +526,7 @@ async def client(db: AsyncSession) -> AsyncClient:
             yield ac
     finally:
         scan_refusals.open_session = kept_session
+        label_run.open_session = kept_run_session  # type: ignore[assignment]
         app.dependency_overrides.pop(get_db, None)
 
 

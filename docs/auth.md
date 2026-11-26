@@ -2644,6 +2644,7 @@ the resolve test is there so the column cannot rot again.
 | `quality_person` | Частка браку людини вища за поріг | routine | `SUBMIT_REPORTS`, narrowed by reach; `MANAGE_PRODUCTION` hears everybody; never about oneself | yes | `quality_alerts.check_defect` (once a person a day) |
 | `quality_article` | Частка браку виробу вища за поріг | routine | `MANAGE_PRODUCTION` | yes | `quality_alerts.check_defect` (once an article a day) |
 | `refusal_streak` | Стіл кілька разів поспіль відмовив у скануванні | routine | `SUBMIT_REPORTS` reaching the table's holder, `MANAGE_PRODUCTION`; a free table: `MANAGE_PRODUCTION` | yes | `quality_alerts.check_streak` (once a streak) |
+| `label_runs_closed` | Уночі закрито зупинені запуски друку наклейок | routine | `MANAGE_PRODUCTION` | yes | `label_run.close_undecided` (23:40, one message a night, only when a stopped run was closed; «ДР-1», `docs/printing.md`) |
 | `worker_request_new` | Новий запит працівника | routine | `EXPORT_SALARY` | yes | `worker_requests._tell_the_office` |
 | `worker_request_answer` | Відповідь на ваш запит | important | — | **no** | `worker_requests._tell_the_worker` |
 | `post_added` | Нова посада у довіднику | routine | `MANAGE_POSTS` | yes | `admin_posts.create_specialization` |

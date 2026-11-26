@@ -340,9 +340,11 @@ async def test_a_run_by_article_is_not_capped(db, printer):
 async def test_two_tables_cannot_print_the_same_last_labels(monkeypatch):
     """Two sessions that really commit (docs/testing.md, the concurrency exception).
 
-    The first table's run holds the item's row lock while its labels print;
-    the second is started, asserted to be blocked, and only then is the first
-    let through — so the interleaving is forced, not hoped for.
+    Since «ДР-1» (P-166 D2) the run is minted and committed BEFORE it prints:
+    the item's row lock lasts the mint, not the labels. So the first table's
+    run is held inside its print, and the second -- asked while the first is
+    still printing -- is refused at once with the number, without waiting
+    for the first table's whole run (before «ДР-1» it waited on the lock).
     """
     gate = asyncio.Event()
     entered = asyncio.Event()
@@ -380,17 +382,18 @@ async def test_two_tables_cannot_print_the_same_last_labels(monkeypatch):
             production.create_units(first_db, table_code, card_id, 3, order_id=order_id)
         )
         await asyncio.wait_for(entered.wait(), timeout=10)
-        second = asyncio.create_task(
-            production.create_units(second_db, table_code, card_id, 1, order_id=order_id)
-        )
-        await asyncio.sleep(BLOCKED)
-        assert not second.done(), "the second table must wait on the item's row lock"
+        # The first run is printing; the second does not wait for it.
+        with pytest.raises(ConflictError) as refused:
+            await asyncio.wait_for(
+                production.create_units(second_db, table_code, card_id, 1, order_id=order_id),
+                timeout=BLOCKED * 5,
+            )
+        assert refused.value.code == "order_item_full"
+        assert not first.done(), "the first run is still printing"
+        await second_db.rollback()
 
         gate.set()
         assert (await asyncio.wait_for(first, timeout=10))["order_left"] == 0
-        with pytest.raises(ConflictError) as refused:
-            await asyncio.wait_for(second, timeout=10)
-        assert refused.value.code == "order_item_full"
         assert len(calls) == 1
     finally:
         gate.set()
