@@ -29,6 +29,10 @@ from decimal import Decimal
 
 from sqlalchemy import select, update
 
+# isort: split
+# The Backend's own modules, resolved from Backend/ at run time. The split keeps
+# this block apart whether ruff runs from Backend/ (first-party) or from the
+# repo root with --config Backend/pyproject.toml (third-party).
 from core.badges import badge_hash, new_badge_code
 from core.passwords import hash_secret, password_too_short
 from core.security import create_session_token, session_expire_minutes

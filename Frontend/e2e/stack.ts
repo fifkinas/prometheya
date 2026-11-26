@@ -15,9 +15,10 @@ export const COMPOSE_FILE = path.join(REPO_ROOT, 'docker-compose.e2e.yml');
 /**
  * The four things a machine may need to move, read here and nowhere else
  * («CI-2»): `E2E_PROJECT`, `E2E_FRONTEND_PORT`, `E2E_BACKEND_PORT` and
- * `E2E_SUBNET_OCTET`. The defaults are the stack as documented; a machine
- * where 3099/8099 are taken (Hyper-V reserves both on some Windows hosts), or
- * where another stack already holds 172.29.77.0/24, sets them, and compose()
+ * `E2E_SUBNET` (the older `E2E_SUBNET_OCTET` still works). The defaults are
+ * the stack as documented; a machine where 3099/8099 are taken (Hyper-V
+ * reserves both on some Windows hosts), or where another network already
+ * holds 172.29.77.0/24 or the whole 172.29.0.0/16, sets them, and compose()
  * hands them to docker-compose.e2e.yml, which interpolates the ports, the
  * image tags, FRONTEND_URL, the subnet and FACTORY_LAN_CIDRS from them.
  */
@@ -37,8 +38,25 @@ if (!PROJECT.includes('e2e')) {
 }
 export const FRONTEND_PORT = env('E2E_FRONTEND_PORT', '3099');
 export const BACKEND_PORT = env('E2E_BACKEND_PORT', '8099');
-/** 172.29.{octet}.0/24, the network FACTORY_LAN_CIDRS has to name. */
-export const SUBNET_OCTET = env('E2E_SUBNET_OCTET', '77');
+/**
+ * The first three octets of the stack's /24, the network FACTORY_LAN_CIDRS has
+ * to name: `E2E_SUBNET`, else `172.29.{E2E_SUBNET_OCTET}`, else `172.29.77`.
+ * It must lie inside 172.16.0.0/12, because the stack keeps the production
+ * TRUSTED_PROXY_CIDRS and the backend would not trust nginx outside it.
+ */
+export const SUBNET = env('E2E_SUBNET', `172.29.${env('E2E_SUBNET_OCTET', '77')}`);
+{
+    const octets = SUBNET.split('.');
+    const valid =
+        octets.length === 3 &&
+        octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255);
+    const second = Number(octets[1]);
+    if (!valid || octets[0] !== '172' || second < 16 || second > 31) {
+        throw new Error(
+            `E2E_SUBNET=${SUBNET} is not the first three octets of a /24 inside 172.16.0.0/12.`,
+        );
+    }
+}
 /** Loopback only, and clear of 80/443/3000, which the local app holds. */
 export const BASE_URL = `http://localhost:${FRONTEND_PORT}`;
 /**
@@ -128,7 +146,7 @@ export function compose(
             E2E_PROJECT: PROJECT,
             E2E_FRONTEND_PORT: FRONTEND_PORT,
             E2E_BACKEND_PORT: BACKEND_PORT,
-            E2E_SUBNET_OCTET: SUBNET_OCTET,
+            E2E_SUBNET: SUBNET,
             ...extra,
         },
         encoding: 'utf8',
