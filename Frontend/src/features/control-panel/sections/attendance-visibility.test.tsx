@@ -24,6 +24,7 @@ import type { LiveAttendanceMark, LiveAttendanceRow } from '@/api/director.api';
 import type { StaffMember } from '@/api/admin.api';
 import { todayLocalISO } from '@/lib/date';
 import { expectNoA11yViolations } from '@/test/a11y';
+import { typedDay } from '@/test/dateField';
 
 // The calendar's one call to the outside world. Everything else in this file is
 // pure rendering, so this is the whole mock surface.
@@ -768,11 +769,11 @@ describe('HRTab day and export', () => {
         const { setAttDate } = renderHR();
 
         const field = screen.getByLabelText('Явка за день');
-        expect(field).toHaveValue('2026-08-20');
+        expect(field).toHaveValue(typedDay('2026-08-20'));
 
         await user.clear(field);
-        await user.type(field, '2026-08-14');
-        expect(setAttDate).toHaveBeenCalled();
+        await user.type(field, '14.08.2026');
+        expect(setAttDate).toHaveBeenLastCalledWith('2026-08-14');
     });
 
     it('offers the Excel button only to a session that may download', () => {

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -9,6 +9,7 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import BatteriesTab from './BatteriesTab';
 import { directorApi, type BatteryCell, type BatteryConfig } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
+import { enterDay } from '@/test/dateField';
 
 vi.mock('@/api/director.api', () => ({
     directorApi: {
@@ -402,7 +403,7 @@ describe('BatteriesTab', () => {
         const since = screen.getByLabelText(/Нова норма паяння діє з/);
         // A date field takes a whole date or nothing: typed key by key it is
         // empty in between, so the value is set the way a picker sets it.
-        fireEvent.change(since, { target: { value: '2026-10-20' } });
+        enterDay(since, '2026-10-20');
         await user.click(screen.getByRole('button', { name: /Зберегти/ }));
 
         await waitFor(() =>

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { directorApi, type PayRateRow, type PayRatesList } from '@/api/director.api';
 import { ToastProvider } from '@/components/ui';
 import SalaryRatesPanel from './SalaryRatesPanel';
+import { enterDay } from '@/test/dateField';
 
 vi.mock('@/api/director.api', () => ({
     directorApi: {
@@ -108,7 +109,7 @@ describe('SalaryRatesPanel — the list «Щ»', () => {
         await userEvent.click(await screen.findByRole('button', { name: 'Додати ставку' }));
         await userEvent.type(screen.getByLabelText('Назва ставки'), 'Майстер');
         await userEvent.type(screen.getByLabelText(/^Сума/), '220');
-        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-10-20' } });
+        enterDay(screen.getByLabelText('Діє з'), '2026-10-20');
         await userEvent.click(screen.getByRole('button', { name: 'Додати ставку' }));
 
         await waitFor(() =>
@@ -123,7 +124,7 @@ describe('SalaryRatesPanel — the list «Щ»', () => {
         const high = await rateBody('Висока');
         await userEvent.click(high.getByRole('button', { name: 'Змінити суму' }));
         await userEvent.type(screen.getByLabelText(/^Сума/), '195,50');
-        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-12-01' } });
+        enterDay(screen.getByLabelText('Діє з'), '2026-12-01');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти суму' }));
 
         await waitFor(() =>

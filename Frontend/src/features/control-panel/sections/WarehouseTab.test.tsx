@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
@@ -14,6 +14,7 @@ import {
     type WarehousePerson,
 } from '@/api/director.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { enterDay } from '@/test/dateField';
 
 vi.mock('@/api/director.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/director.api')>();
@@ -441,9 +442,9 @@ describe('«Рухи» — the filters and the file', () => {
         expect(excel).toBeDisabled();
         expect(screen.getByText('Оберіть період')).toBeInTheDocument();
 
-        fireEvent.change(screen.getByLabelText('Період від'), { target: { value: '2026-10-01' } });
+        enterDay(screen.getByLabelText('Період від'), '2026-10-01');
         expect(excel).toBeDisabled();
-        fireEvent.change(screen.getByLabelText('Період до'), { target: { value: '2026-10-20' } });
+        enterDay(screen.getByLabelText('Період до'), '2026-10-20');
         expect(excel).toBeEnabled();
         expect(screen.queryByText('Оберіть період')).not.toBeInTheDocument();
     });
@@ -454,10 +455,8 @@ describe('«Рухи» — the filters and the file', () => {
         );
         await openMoves();
 
-        fireEvent.change(await screen.findByLabelText('Період від'), {
-            target: { value: '2026-01-01' },
-        });
-        fireEvent.change(screen.getByLabelText('Період до'), { target: { value: '2026-10-20' } });
+        enterDay(await screen.findByLabelText('Період від'), '2026-01-01');
+        enterDay(screen.getByLabelText('Період до'), '2026-10-20');
         await userEvent.click(screen.getByRole('button', { name: /Excel за період/ }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent('Період не більше 92 днів');

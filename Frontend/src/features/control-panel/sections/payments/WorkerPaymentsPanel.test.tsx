@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import WorkerPaymentsPanel from './WorkerPaymentsPanel';
 import { directorApi, type WorkerPayments } from '@/api/director.api';
 import { staffApi, type WorkerPayRate } from '@/api/staff.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { enterDay } from '@/test/dateField';
 
 // The schemas and `dayExportedFrom` stay real: the day modal reads a refusal
 // through them («Х-9»).
@@ -287,7 +288,7 @@ describe("the person's rate", () => {
             await screen.findByRole('button', { name: 'Задати особисту ставку' }),
         );
         await userEvent.type(screen.getByLabelText(/^Сума/), '200');
-        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-10-01' } });
+        enterDay(screen.getByLabelText('Діє з'), '2026-10-01');
         await userEvent.type(screen.getByLabelText('Примітка'), 'за стаж');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти особисту ставку' }));
 
@@ -321,7 +322,7 @@ describe("the person's rate", () => {
         expect(await screen.findByText('Особиста: 200 ₴/год з 01.10.2026')).toBeInTheDocument();
         expect(screen.getByText(/Історія ставки \(1\)/)).toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Повернути ставку посади' }));
-        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-11-01' } });
+        enterDay(screen.getByLabelText('Діє з'), '2026-11-01');
         await userEvent.click(
             screen.getByRole('button', { name: 'Повернути ставку посади з 01.11.2026' }),
         );
@@ -460,8 +461,8 @@ describe('picking the days to pay', () => {
         renderPanel();
 
         await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
-        fireEvent.change(screen.getByLabelText('З дати'), { target: { value: '2026-08-03' } });
-        fireEvent.change(screen.getByLabelText('По дату'), { target: { value: '2026-08-04' } });
+        enterDay(screen.getByLabelText('З дати'), '2026-08-03');
+        enterDay(screen.getByLabelText('По дату'), '2026-08-04');
         await userEvent.click(screen.getByRole('button', { name: 'Додати період (2 дн.)' }));
 
         expect(

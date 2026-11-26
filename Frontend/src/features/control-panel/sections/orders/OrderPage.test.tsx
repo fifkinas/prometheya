@@ -477,7 +477,7 @@ describe('OrderPage', () => {
         expect(within(arrivals).getByText('Нова пошта, ТТН 2045')).toBeInTheDocument();
 
         await user.click(screen.getByRole('button', { name: 'Вказати, коли довеземо' }));
-        await user.type(screen.getByLabelText('Довеземо до'), '2026-10-15');
+        await user.type(screen.getByLabelText('Довеземо до'), '15.10.2026');
         await user.type(screen.getByLabelText('Що і як довеземо'), 'стрічку везе пошта');
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
 
@@ -516,7 +516,7 @@ describe('OrderPage', () => {
             }),
         );
         await user.click(await screen.findByRole('button', { name: 'Вказати, коли довеземо' }));
-        await user.type(screen.getByLabelText('Довеземо до'), '2026-09-01');
+        await user.type(screen.getByLabelText('Довеземо до'), '01.09.2026');
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
         expect(await screen.findByRole('alert')).toHaveTextContent(
             'Дата довезення не може бути в минулому',
