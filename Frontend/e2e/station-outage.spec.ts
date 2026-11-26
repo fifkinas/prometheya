@@ -21,10 +21,24 @@ const QUEUED_TEXT =
 /** The outage the plan's acceptance names (P-32, D9): long enough to queue a burst. */
 const OUTAGE_MS = 20_000;
 
+/** The hour on the plant's clock, whatever zone the host runs in. */
+function kyivHour(): number {
+    const hour = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Kyiv',
+        hour: '2-digit',
+        hourCycle: 'h23',
+    }).format(new Date());
+    return Number(hour);
+}
+
 test('five scans beeped while the backend is down are kept amber, then sent and credited when it is back («СК-20»)', async ({
     page,
     browser,
 }) => {
+    test.skip(
+        kyivHour() < 6,
+        'Before 06:00 Kyiv the backend restart frees the table by design (О-9, docs/stations.md:1116), so nobody is credited.',
+    );
     test.setTimeout(240_000);
     const seed = readSeed();
     const welder = seed.people.welder;
