@@ -621,7 +621,8 @@ describe('the printer strip («ПГ-1»)', () => {
     });
 
     it('draws the old line for a server that sends no short form', () => {
-        const { short: _dropped, ...stale } = notReady;
+        const stale: Record<string, unknown> = { ...notReady };
+        delete stale.short;
         const parsed = TablePrinterSchema.parse(stale);
 
         renderHeader(assembly(parsed));
