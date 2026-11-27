@@ -19,7 +19,7 @@ import type {
 import type { BadgeTone, SelectOption } from '@/components/ui';
 import { plural } from '@/lib/plural';
 
-import { kyivClock, kyivDate, kyivDayClock } from '../production/kyivClock';
+import { kyivClock, kyivDate, kyivDay, kyivDayClock } from '../production/kyivClock';
 
 /**
  * The words «Пристрої» and «Принтери столів» both say («С-3», 27.09.2026).
@@ -30,7 +30,8 @@ import { kyivClock, kyivDate, kyivDayClock } from '../production/kyivClock';
  * two different faults.
  */
 
-type PcFacts = Pick<StationPc, 'state' | 'last_seen_at' | 'revoked_at' | 'revoked_by_name'>;
+type PcFacts = Pick<StationPc, 'state' | 'last_seen_at' | 'revoked_at' | 'revoked_by_name'> &
+    Partial<Pick<StationPc, 'knock'>>;
 
 export const PC_TONE: Record<PcState, BadgeTone> = {
     pending: 'warning',
@@ -65,10 +66,37 @@ export function pcRepair(pc: PcFacts): string | null {
         case 'offline':
             return 'Перевірте, чи увімкнений ПК і чи є в нього мережа.';
         case 'revoked':
-            return 'Цей ПК не друкує і не звітує. «Зареєструвати знову» видасть новий код.';
+            return revokedLine(pc);
         case 'online':
             return null;
     }
+}
+
+/**
+ * «ПГ-2», P-168 D4: a revoked PC that is on and knocking, or one that is not.
+ * The knock is the server's memory of the last refused poll (25 minutes).
+ */
+export function revokedLine(pc: PcFacts): string {
+    const day = pc.revoked_at ? ` ${kyivDay(pc.revoked_at)}` : '';
+    if (pc.knock) {
+        return `Прибрано з системи${day}. ПК увімкнений і просить доступ — востаннє о ${kyivClock(pc.knock.at)}, адреса ${pc.knock.ip}.`;
+    }
+    return `Прибрано з системи${day}. ПК не на зв'язку.`;
+}
+
+/** The button that undoes «Відкликати», the key unchanged. */
+export const RESTORE_WORD = 'Повернути ПК';
+
+/** Under the buttons of a revoked PC: when the one press is the wrong one. */
+export const RESTORE_CAUTION =
+    'Якщо ключ цього ПК міг потрапити до чужих рук — не повертайте, а зареєструйте знову: це видасть новий ключ.';
+
+/** «ПГ-4», P-168 D5: the sticker that says whose box it is. */
+export const STICKER_WORD = 'Надрукувати наклейку на ПК';
+
+/** The success line, in the words «Тестовий друк» says its own («З-0»). */
+export function stickerSent(text: string, printer: string): string {
+    return `Наклейку «${text}» відправлено на «${printer}»`;
 }
 
 /**

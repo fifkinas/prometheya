@@ -44,7 +44,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.printer_registry import PrinterRecord
-from core.redis_client import redis_client
+from core.redis_client import redis_client, redis_get_str
 from database.models import PrintAgent, Printer, StationDevice
 
 logger = logging.getLogger(f"prometheya.{__name__}")
@@ -80,6 +80,14 @@ ENROLL_PREFIX = "agent_enroll:"
 # 32 random bytes, urlsafe-base64. See `_hash_key` for why this is sha256 and
 # not bcrypt.
 KEY_BYTES = 32
+
+# «ПГ-2», P-168 D4: a revoked PC that is switched on keeps polling and is
+# refused each time -- 26.11.2026's station-1 knocked for five days and only
+# its own journal saw it. The refusal leaves `{at, ip}` here for 25 minutes:
+# two retry periods and slack, so a PC that stops knocking is silent again
+# on the panel within half an hour.
+KNOCK_PREFIX = "agent:knock:"
+KNOCK_TTL_SECONDS = 25 * 60
 
 # The agent's report is stored as JSON and rendered as a badge. A cap, because
 # a field this server never reads should not be able to grow a row.
@@ -361,7 +369,7 @@ AGENT_NEVER_DETAIL = (
 )
 AGENT_REVOKED_DETAIL = (
     "{printer} не друкує: ПК столу «{pc}» прибрано з системи {day}. "
-    "Покличте адміністратора: Панель → Пристрої → ПК «{pc}» → «Зареєструвати знову»."
+    "Покличте адміністратора: Панель → Пристрої → ПК «{pc}» → «Повернути ПК»."
 )
 AGENT_NO_DEVICE_DETAIL = (
     "{printer}: ПК столу «{pc}» на зв'язку, але не бачить принтер. "
@@ -490,6 +498,53 @@ def revoked_day(agent: PrintAgent | None) -> str:
     from core.timeutils import to_kyiv
 
     return to_kyiv(agent.revoked_at).strftime("%d.%m")
+
+
+# ==========================================
+# THE KNOCK OF A REVOKED PC («ПГ-2»)
+# ==========================================
+
+
+def _knock_key(agent_id: int) -> str:
+    return f"{KNOCK_PREFIX}{agent_id}"
+
+
+async def note_knock(agent_id: int, ip: str, now: datetime | None = None) -> None:
+    """Remember that a revoked PC asked to be let in, and from where.
+
+    Best effort and never raising: it is called from inside a refusal, and the
+    refusal must stay exactly what it is whatever Redis does.
+    """
+    record = {"at": (now or datetime.now(UTC)).isoformat(), "ip": ip}
+    try:
+        await redis_client.set(_knock_key(agent_id), json.dumps(record), ex=KNOCK_TTL_SECONDS)
+    except Exception as e:  # Redis down costs the panel's line, never the 401
+        logger.warning(f"agent:knock:{agent_id} could not be written to Redis: {e}")
+
+
+async def read_knock(agent_id: int) -> dict | None:
+    """`{at, ip}` of the last refused poll within 25 minutes, or None.
+
+    None also when Redis cannot say: the row then reads «не на зв'язку», the
+    one of the two sentences that promises nothing.
+    """
+    try:
+        raw = await redis_get_str(_knock_key(agent_id))
+    except Exception as e:
+        logger.warning(f"agent:knock:{agent_id} could not be read from Redis: {e}")
+        return None
+    if not raw:
+        return None
+    try:
+        record = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(record, dict):
+        return None
+    at, ip = record.get("at"), record.get("ip")
+    if not isinstance(at, str) or not isinstance(ip, str):
+        return None
+    return {"at": at, "ip": ip}
 
 
 # ==========================================

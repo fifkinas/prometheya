@@ -22,6 +22,7 @@ import EnrollmentPanel from './devices/EnrollmentPanel';
 import NotFromPlant from './devices/NotFromPlant';
 import PageMove from './devices/PageMove';
 import PcGroup from './devices/PcGroup';
+import type { StickerPrinter } from './devices/PcSticker';
 import PhonesCard from './devices/PhonesCard';
 import TabletGroup from './devices/TabletGroup';
 import TouchesTable from './devices/TouchesTable';
@@ -29,6 +30,22 @@ import { usePcActions } from './devices/usePcActions';
 import { WAKER_DOWN, cardState, tablesLine } from './devices/words';
 
 /** «Відкрити «Принтери»» — the tab that adds a PC and makes a card for a bare printer. */
+/**
+ * «ПГ-4»: every active printer card on the page, the server's first, then each
+ * PC's — the machines «Надрукувати наклейку на ПК» may send to. A card that is
+ * switched off is left out: the server would refuse it anyway.
+ */
+function activePrinters(page: DevicesPage): StickerPrinter[] {
+    const cards = [...page.server.printers, ...page.pcs.flatMap((pc) => pc.printers)];
+    const found = new Map<string, StickerPrinter>();
+    for (const card of cards) {
+        if (card.is_active && !found.has(card.code)) {
+            found.set(card.code, { code: card.code, label_uk: card.label_uk });
+        }
+    }
+    return [...found.values()];
+}
+
 function OpenPrinters({ onOpen }: { onOpen: () => void }) {
     return (
         <Button variant="secondary" size="sm" onClick={onOpen} className="shrink-0">
@@ -215,6 +232,7 @@ export default function DevicesTab({
     useDashboardChannel(staffKeys.devices(), true, 'devices');
 
     const data = page.data;
+    const stickerPrinters = data ? activePrinters(data) : [];
     const shownElsewhere =
         actions.shownCode !== null &&
         !(data?.pcs ?? []).some((pc) => pc.agent_id === actions.shownCode?.agent_id);
@@ -286,6 +304,7 @@ export default function DevicesTab({
                                 tables={data.tables ?? []}
                                 unmatchedPages={(data.pages?.without_pc.length ?? 0) > 0}
                                 canManageProduction={canManageProduction}
+                                stickerPrinters={stickerPrinters}
                             />
                         ))
                     )}

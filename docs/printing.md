@@ -637,7 +637,7 @@ a new value would fail the parse on every tab that has not reloaded — and
 - The PC is named by `pc_name` (its site name, else its hostname); a silence carries its date
   when it began on another day (`core.timeutils.kyiv_day_clock`, the helper `station_watch`
   shares: «17:41» today, «24.11 о 17:41» otherwise); a revoked PC says «прибрано з системи
-  21.11» and where to re-enrol it, never «не на зв'язку».
+  21.11» and where to return it («Повернути ПК» since «ПГ-2», `docs/stations.md`), never «не на зв'язку».
 - Every sentence ends with the repair, and is never cut: the table printer block
   (`production_service.printer_state`) carries an optional `short` — «Принтер: ПК вимкнений з
   {since}», «Принтер: ПК прибрано з системи», «Принтер: немає зв'язку» for a network printer —

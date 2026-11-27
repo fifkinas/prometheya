@@ -733,10 +733,23 @@ async def revoke_print_agent(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
-    """Stop that station printing. Reversible with a new code, not by undoing this."""
+    """Stop that station printing. Undone by «Повернути ПК» (`/restore`) or a new code."""
     return {
         "status": "success",
         "data": await printer_admin_service.revoke_agent(db, agent_id, current_user),
+    }
+
+
+@router.post("/printers/agents/{agent_id}/restore", dependencies=[_printer_admin_rate])
+async def restore_print_agent(
+    agent_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """«Повернути ПК» («ПГ-2»): undo a revoke, the key unchanged; the revoke's own right."""
+    return {
+        "status": "success",
+        "data": await printer_admin_service.restore_agent(db, agent_id, current_user),
     }
 
 

@@ -45,6 +45,13 @@ export function kyivDayClock(iso: string | null | undefined): string {
     return at ? `${DAY.format(at)} о ${TIME.format(at)}` : iso;
 }
 
+/** «21.11» — the Kyiv day without the year or the time. */
+export function kyivDay(iso: string | null | undefined): string {
+    if (!iso) return '—';
+    const at = parse(iso);
+    return at ? DAY.format(at) : iso;
+}
+
 const DATE = new Intl.DateTimeFormat('uk-UA', {
     timeZone: 'Europe/Kyiv',
     day: '2-digit',

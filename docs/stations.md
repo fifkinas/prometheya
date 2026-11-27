@@ -1318,6 +1318,7 @@ bench is now the first line of the acceptance list in `scripts/station-kiosk/ins
 1. «After Power Loss → Power On»
 2. «S5 Wake on LAN → Enable»
 3. «S5 Maximum Power Savings → Disable»
+4. наклейка «ПК столу · …» на корпусі — not a BIOS line: «Пристрої» → the PC → «Надрукувати наклейку на ПК» («ПГ-4», below), stuck on the box before it goes under the table
 
 Whether HP's defaults already allow the wake is what proof (D) answers; «After Power Loss» is needed in either case for a hall whose strips are switched off for the night (card В-133 — answered «не знаю» on 27.11, so it stays on the list).
 
@@ -1331,6 +1332,20 @@ Whether HP's defaults already allow the wake is what proof (D) answers; «After 
 | B | A clean power-off (root) → «Увімкнути ПК» | the PC polls within two minutes | | |
 | C | A four-second press on the button → «Увімкнути ПК» | the PC polls within two minutes | | |
 | D | The plug out for 10 s and back | the box starts by itself; if not → «Увімкнути ПК»; if neither → that box needs the BIOS visit | | |
+
+## Return: a revoked PC comes back in one press («ПГ-2», plan P-168 D4)
+
+**Why.** station-1 was revoked on 21.11.2026, stood switched on with its printer plugged in, and was refused every ten minutes for five days — seen only in its own journal. Its key had never left the plant, so the only way back, «Зареєструвати знову», cost a person at the box with a new code for nothing. It was returned on 26.11 by a hand-written UPDATE.
+
+**The knock.** A poll with a revoked PC's key is still a 401 with `AGENT_REVOKED_DETAIL`; before it, `print_agent_service.note_knock` writes Redis `agent:knock:{agent_id}` = `{at, ip}` for 25 minutes. Best effort: a Redis failure is logged and the refusal is the same. An unknown key leaves nothing — there is no row to say it about. Both PC lists (`GET /admin/devices`, `GET /admin/printers/agents`) carry `knock` on a revoked row only (optional; a stale knock on a returned PC is not shown), and the row says «Прибрано з системи 21.11. ПК увімкнений і просить доступ — востаннє о 21:52, адреса 192.0.2.45.» or, without a knock, «Прибрано з системи 21.11. ПК не на зв'язку.»
+
+**«Повернути ПК».** `POST /admin/printers/agents/{id}/restore`, the revoke's own guard (`MANAGE_PRINTERS`, the `printer_admin` bucket). It clears `revoked_at`, `revoked_by_name` (the pair `ck_print_agents_revoked_pair` holds together) and `offline_notified_at`, keeps `key_hash`, and journals «Повернув агента ПК «…»» under «Принтери». The PC is accepted at its next retry, within ten minutes. A row with no stored key, or one that is not revoked, is a 409: «Цей ПК не зареєстровано — видайте новий код.» No confirmation — «Відкликати» undoes it — and no success toast: the row's own state is the proof. On a knocking row the button is the first act; on a silent one it stands after «Зареєструвати знову». Every revoked row carries «Якщо ключ цього ПК міг потрапити до чужих рук — не повертайте, а зареєструйте знову: це видасть новий ключ.» — the return trusts the old key, the new code replaces it. The station's refusal (`not_ready_detail`) now ends «… Покличте адміністратора: Панель → Пристрої → ПК «{pc}» → «Повернути ПК».» Tests: `tests/test_agent_restore.py`, `devices/PcRestore.test.tsx`.
+
+## The PC's sticker («ПГ-4», plan P-168 D5)
+
+**Why.** The station's refusal names its PC, and the box under the table said nothing. «Пристрої» → a PC → «Надрукувати наклейку на ПК» prints one sticker «ПК столу · {pc}» (`pc_name`: the site name, else the hostname) on a printer the person picks from the page's active cards, the PC's own card first.
+
+**Nothing new is laid out.** `services/pc_sticker.py` puts the line through `plan_label` with no rows — the search every sticker uses — so it is centred at the largest multiplier the roll holds; the bytes are `ezpl_items` (cp1251 text commands, queued at that machine's code as a `test` job through `refuse_unless_ready` and `print_and_wait`, the checks «Тестовий друк» makes), and the preview (`GET /admin/devices/pcs/{id}/sticker?printer_code=`, a base64 PNG) is `render_items` of the same list. `POST` the same path prints and journals «Надрукував наклейку «…» на принтері «…»» under «Пристрої»; both are `MANAGE_DEVICES`. One line only — a name broken over two lines on a box reads as two names — so a roll too narrow is a 422: «Наклейка «ПК столу · …» не вміщається в один рядок на рулоні 30 × 20 мм. Оберіть принтер із ширшою наклейкою.» On today's rolls that is every 30 × 20 table printer; the 58 × 40 holds a PC name of 16 characters, the 65 × 20 of 19. Tests: `tests/test_pc_sticker.py` (the bytes and the preview from one item list), `devices/PcSticker.test.tsx`.
 
 ## The assembly printer on the assembly PC
 

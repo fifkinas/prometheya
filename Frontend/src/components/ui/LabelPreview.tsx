@@ -10,7 +10,8 @@ type PreviewRequest = Parameters<typeof staffApi.previewLabel>[0];
  * draws it in a fixed-width face, the printer's letters are proportional, so
  * margins and columns on paper are not what the screen shows.
  */
-const APPROXIMATE_PREVIEW_NOTE = 'Перегляд приблизний: у шрифті принтера літери мають різну ширину';
+export const APPROXIMATE_PREVIEW_NOTE =
+    'Перегляд приблизний: у шрифті принтера літери мають різну ширину';
 
 /**
  * The label, as it will come off the roll.

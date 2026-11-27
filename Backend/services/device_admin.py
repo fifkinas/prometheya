@@ -67,6 +67,7 @@ from services.print_agent_service import (
     agent_state,
     mint_enrollment_code,
     pc_name,
+    read_knock,
 )
 from services.printer_admin_service import (
     STATION_ROLLS,
@@ -728,6 +729,8 @@ async def _station_pcs(db: AsyncSession, printers: list[Printer]) -> tuple[list[
     pcs = []
     for agent in agents:
         report = agent.last_report if isinstance(agent.last_report, dict) else {}
+        # «ПГ-2»: a revoked PC that is on and asking, read from its last refusal.
+        knock = await read_knock(agent.id) if agent.revoked_at is not None else None
         units = [u for u in report.get("kiosk_units") or [] if isinstance(u, str)]
         own_cards = cards_by_agent.get(agent.id, [])
         own_devices = sorted(devices_by_agent.get(agent.id, []), key=_device_order)
@@ -747,6 +750,7 @@ async def _station_pcs(db: AsyncSession, printers: list[Printer]) -> tuple[list[
                 "enrolled_at": agent.enrolled_at,
                 "revoked_at": agent.revoked_at,
                 "revoked_by_name": agent.revoked_by_name,
+                "knock": knock,
                 "uptime_seconds": report.get("uptime_seconds"),
                 "kiosk_units": [
                     {
