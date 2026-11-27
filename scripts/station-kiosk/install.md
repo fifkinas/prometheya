@@ -23,7 +23,7 @@ What it decides by itself:
 - **A planted symlink steers nothing.** The script is re-run by design, so it refuses a target that is a symlink, writes beside a target under a `mktemp` name rather than a fixed one, and writes a file under `/home/station` (the kiosk user's own directory) as `station`, not as root.
 - It ends with the checks of section 8 that need no person, read-only, and names what failed.
 
-What it does not do: the BIOS (section 0), the Debian installer (section 1), the router's DHCP reservation, the tablet password at the first start (section 6), the sticker that homes the PC, and the acceptance by a person — section 8 items 2–8 and the twelve rows of 7c. The sections below stay the specification: `setup.sh` follows them, and a decision changes here first.
+What it does not do: the BIOS (section 0), the Debian installer (section 1), the router's DHCP reservation, the tablet password at the first start (section 6), the sticker that homes the PC, and the acceptance by a person — section 8 items 2–8 and the thirteen rows of 7c. The sections below stay the specification: `setup.sh` follows them, and a decision changes here first.
 
 ## Before you start
 
@@ -706,17 +706,17 @@ Whether to install it is the owner's call, not the installer's.
 
 ## 7c. Robustness — what happens when somebody does the wrong thing
 
-Twelve checks, each with the fix that belongs in the image and the test that proves it. Written
+Thirteen checks, each with the fix that belongs in the image and the test that proves it. Written
 18.09.2026 after the owner asked for «максимальная защита дураков»: boot straight into Debian, work
 with no monitor, survive a pulled cable and a pulled plug. Run the table once on the bench and once
 on the floor; a station that fails a row goes to its table anyway if the shop needs it, but the row
 is written down.
 
-Four of the twelve are already in this page and are listed here so the table is complete: the GRUB
+Four of the thirteen are already in this page and are listed here so the table is complete: the GRUB
 menu (section 1), sleep and suspend masked (section 7), `Restart=always` in the unit, and the VT
 lock (section 7). The rest are below.
 
-**A station installed before these rows existed** gets rows 1, 2, 6–7, 8–9 and 11 in one run:
+**A station installed before these rows existed** gets rows 1, 2, 6–7, 8–9, 11 and 13 in one run:
 copy `scripts/station-kiosk/robustness.sh` to it and run `sudo bash robustness.sh` at a keyboard or
 over SSH, typing the admin password yourself. It writes each file whole, so a second run changes
 nothing, and it restarts logind and the kiosk at the end — between shifts. station-1 had none of
@@ -738,6 +738,18 @@ seconds later.
 | 10 | closes Chromium (Alt+F4, Ctrl+W), or it crashes | back in five seconds | the unit, `Restart=always` + `RestartSec=5` |
 | 11 | lets an update replace Chromium under the running instance | the old binary serves until 03:30, then the new one | below, the nightly restart timer |
 | 12 | presses Ctrl+Alt+F2 or Ctrl+Alt+Backspace, plugs in a USB stick, right-clicks the desktop | nothing | section 7, `DontVTSwitch` / `DontZap`, no automounter, the empty Openbox menu |
+| 13 | switches the PC off (a four-second press, a clean power-off) and nobody is at the plant | «Пристрої» → «Увімкнути ПК» switches it on; the row reads «Вмикання по мережі: готове» | below, row 13 — plus the BIOS list in `docs/stations.md` «Wake» |
+
+**Row 13 — the wired card wakes by the network** («ПГ-3a», plan P-168 D6.2). The row writes one
+drop-in, `/etc/systemd/network/99-default.link.d/50-prometheya-wake.conf` (`[Link]` +
+`WakeOnLan=magic`) — a drop-in to the distro's `99-default.link` and never a link file of its own,
+which would replace the default for the card, lose `NamePolicy`, rename it `eth0` and take the box
+off the network. Before it ends it proves itself with `udevadm test-builtin net_setup_link` per
+wired card: the card keeps its name, `99-default.link` is still the file, the drop-in is listed;
+otherwise the file is taken back out and the row exits non-zero naming the failed check. It takes
+effect at the next boot — reboot between shifts; after it `device/power/wakeup` reads `enabled`
+and agent 1.2 reports `armed`. `sudo bash robustness.sh --wake-only` runs this row alone; `setup.sh`
+runs it on a new box. It runs last, after the summary of the other rows.
 
 Row 9 is the one that looks like a broken station and is not. A wrong clock makes the plant's TLS
 certificate invalid, and Chromium then shows a certificate interstitial that never reloads itself —
@@ -931,7 +943,7 @@ copies that unit); the instance unit already installed there is not rewritten.
 ## 8. Acceptance, before the PC goes to its table
 
 Each of these is part of the pilot's hardware acceptance (plan, «Hardware acceptance (З)»). The
-twelve robustness rows of section 7c are run alongside them, and a PC that has not been through
+thirteen robustness rows of section 7c are run alongside them, and a PC that has not been through
 both lists has not been accepted.
 
 1. `ls -ld /home/station /home/station/.config` — both answer `station station`, and
