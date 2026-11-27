@@ -68,6 +68,7 @@ from database.models import Worker
 from services import (
     canvas_service,
     device_admin,
+    label_run,
     norm_balance,
     order_reads,
     production_reads,
@@ -1322,6 +1323,20 @@ async def close_my_table_run(
 # =============================================================================
 # VIEW / MANAGE (the panel)
 # =============================================================================
+
+
+@router.get("/label-runs", dependencies=[Depends(_manage)])
+async def get_label_runs(
+    day: date | None = Query(None), db: AsyncSession = Depends(get_db)
+) -> dict:
+    """«Запуски друку» («ДР-2»): the day's unit runs and every run still open."""
+    return _ok(await label_run.runs_of_day(db, day or today_kyiv()))
+
+
+@router.get("/label-runs/{run_id}", dependencies=[Depends(_manage)])
+async def get_label_run(run_id: int, db: AsyncSession = Depends(get_db)) -> dict:
+    """One run of «Запуски друку», label by label -- read-only until «ДР-4»."""
+    return _ok(await production.panel_label_run(db, run_id))
 
 
 @router.get("/workplaces", dependencies=[Depends(_view)])
