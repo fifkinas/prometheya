@@ -970,11 +970,12 @@ export type RemovedTable = z.infer<typeof RemovedTableSchema>;
 /**
  * «Я-20» / «Я-21»: what stands on a table. A tablet's state is its own
  * (`online` / `offline`); a PC page's is its PC's badge (`online`, `offline`,
- * `pending`, `revoked`).
+ * `pending`, `revoked`). `id` is answered only to a holder of MANAGE_DEVICES
+ * (the P-161 amendment) and is null for every other reader -- never a key.
  */
 export const TableDeviceSchema = z.object({
     kind: z.enum(['tablet', 'pc']),
-    id: z.string(),
+    id: z.string().nullable(),
     name: z.string(),
     state: z.string(),
     seen_at: z.string().nullable(),

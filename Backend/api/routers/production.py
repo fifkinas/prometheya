@@ -57,6 +57,7 @@ from core.security import (
     kiosk_password_is_set,
     kiosk_table,
     kiosk_token_is_valid,
+    permissions_for,
     require_floor_proof,
     session_id_of,
 )
@@ -1329,14 +1330,18 @@ async def get_workplaces(db: AsyncSession = Depends(get_db)) -> dict:
 
 
 @router.get("/workplaces/devices", dependencies=[Depends(_table_devices)])
-async def get_table_devices(db: AsyncSession = Depends(get_db)) -> dict:
+async def get_table_devices(
+    db: AsyncSession = Depends(get_db), user: Worker = Depends(get_current_user)
+) -> dict:
     """Every table with its zone, what stands on it and its printer, in the scheme's order.
 
     «Я-20» / «Я-21»: the table's card, the list «Столи» and the picker
     «Поставити на стіл…» read this; the zones carry the code, name and stage a
-    new table there starts with.
+    new table there starts with. A device's id is answered only to a holder
+    of `MANAGE_DEVICES` (the P-161 amendment); every other reader gets None.
     """
-    return _ok(await device_admin.tables_with_devices(db))
+    with_ids = Permission.MANAGE_DEVICES in permissions_for(user)
+    return _ok(await device_admin.tables_with_devices(db, with_ids=with_ids))
 
 
 @router.get("/printers", dependencies=[Depends(_manage)])

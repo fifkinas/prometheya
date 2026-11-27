@@ -472,12 +472,13 @@ function TableCard({
                     <p className="m-0 text-sm text-ink-muted">На столі немає пристроїв.</p>
                 ) : (
                     <ul className="m-0 flex list-none flex-col gap-2 p-0">
-                        {facts.devices.map((device) => {
+                        {facts.devices.map((device, index) => {
                             const state = deviceState(device);
                             const charge = deviceCharge(device);
+                            // By position: a device's id is null for a reader without MANAGE_DEVICES.
                             return (
                                 <li
-                                    key={`${device.kind}-${device.id}`}
+                                    key={`${device.kind}-${String(index)}`}
                                     className="flex flex-col gap-0.5"
                                 >
                                     <span className="flex flex-wrap items-center gap-2 text-sm text-ink">

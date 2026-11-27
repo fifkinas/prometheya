@@ -493,7 +493,7 @@ def _printer_on_table(
     }
 
 
-async def tables_with_devices(db: AsyncSession) -> dict:
+async def tables_with_devices(db: AsyncSession, *, with_ids: bool) -> dict:
     """Every table with what stands on it, in the scheme's order («Я-20», «Я-21»).
 
     The one read behind the table's card, the list «Столи» and the picker
@@ -509,6 +509,11 @@ async def tables_with_devices(db: AsyncSession) -> dict:
 
     No secrets and nothing a person did: names, states and times only, which
     is why the floor's readers may ask for it as well as «Пристрої».
+
+    A device's `id` (a tablet's row, a PC page's device id) is what a screen
+    presents to be its table, so it is answered only `with_ids` -- to a holder
+    of `MANAGE_DEVICES` (the P-161 amendment). For everybody else the key stays
+    and says None: one shape, and a reader of the hall has no errand with it.
     """
     from core import hall_codes, table_order
 
@@ -535,7 +540,7 @@ async def tables_with_devices(db: AsyncSession) -> dict:
         devices.setdefault(int(tablet.workplace_id or 0), []).append(
             {
                 "kind": "tablet",
-                "id": str(tablet.id),
+                "id": str(tablet.id) if with_ids else None,
                 "name": station_tablets.tablet_name(tablet),
                 "state": station_tablets.tablet_state(tablet),
                 "seen_at": tablet.last_seen_at,
@@ -560,7 +565,7 @@ async def tables_with_devices(db: AsyncSession) -> dict:
         devices.setdefault(by_code[page.code], []).append(
             {
                 "kind": "pc",
-                "id": page.device_id,
+                "id": page.device_id if with_ids else None,
                 "name": pc_name(owner) if owner else (page.address or page.device_id[:12]),
                 # A page in Redis beat within its three minutes; its PC says the rest.
                 "state": pc_state(owner, now) if owner else PC_ONLINE,
