@@ -23,6 +23,7 @@ import type { usePcActions } from './usePcActions';
 import {
     COMMAND_WORD,
     KIND_WORD,
+    WAKE_WORD,
     PC_TONE,
     absenceLine,
     commandLine,
@@ -31,6 +32,7 @@ import {
     pcRepair,
     pcStateLine,
     touchesLine,
+    wakeTone,
 } from './words';
 
 type PcActions = ReturnType<typeof usePcActions>;
@@ -232,6 +234,15 @@ export default function PcGroup({
         onError: (error) => toast.error(stationErrorText(error), 8000),
     });
 
+    // «ПГ-3a»: no confirmation — a wake harms nothing — and no toast: the row's
+    // own line turns to «Сигнал надіслано…» and then to the PC's answer. A
+    // refused press says the server's sentence and reports nothing as done.
+    const wakePc = useMutation({
+        mutationFn: () => devicesApi.wakePc(pc.agent_id),
+        onSuccess: refresh,
+        onError: (error) => toast.error(stationErrorText(error), 8000),
+    });
+
     const askCommand = async (kind: PcCommandKind) => {
         const yes = await confirm({
             ...commandConfirm(pc, kind),
@@ -266,6 +277,13 @@ export default function PcGroup({
     const commandable = pc.state === 'online' && pc.reports_devices;
     const commandWaiting = pc.command?.status === 'sent' || pc.command?.status === 'fetched';
     const command = pc.command ? commandLine(pc.command) : null;
+    // A silent PC, or a revoked one whose refusal is said beside the button. A
+    // server before «ПГ-3a» sends no readiness, and then there is no button.
+    const wakeable =
+        pc.wake_ready !== undefined &&
+        pc.wake_ready !== null &&
+        (pc.state === 'offline' || pc.state === 'revoked');
+    const wakeBlocked = pc.wake_blocked ?? null;
 
     return (
         <Card padding="md" className="min-w-0">
@@ -328,8 +346,30 @@ export default function PcGroup({
                             {command.text}
                         </span>
                     )}
+                    {pc.wake && (
+                        <span role="status" className={COMMAND_TONE[wakeTone(pc.wake)]}>
+                            {pc.wake.line}
+                        </span>
+                    )}
+                    {wakeable && wakeBlocked && (
+                        <span className="text-sm text-ink-muted" id={`wake-why-${pc.agent_id}`}>
+                            {wakeBlocked}
+                        </span>
+                    )}
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    {wakeable && (
+                        <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={wakeBlocked !== null}
+                            aria-describedby={wakeBlocked ? `wake-why-${pc.agent_id}` : undefined}
+                            isLoading={wakePc.isPending}
+                            onClick={() => wakePc.mutate()}
+                        >
+                            {WAKE_WORD}
+                        </Button>
+                    )}
                     {commandable && pc.kiosk_units.length > 0 && (
                         <Button
                             variant="outline"

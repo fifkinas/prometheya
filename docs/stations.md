@@ -1302,6 +1302,35 @@ bench is now the first line of the acceptance list in `scripts/station-kiosk/ins
 - **One USB keyboard for the brigadier**, for the unlock after a reboot, a new instance or a password rotation.
 - **A way for a worker to type digits at every station**, for «Увійти паролем». The table PIN is a payroll number and 4–6 digits typed at the station, by the worker, every day, since the 23:50 close ends every seat. Welding and soldering run on the scanner alone, and a scanner cannot type them, so without a keyboard, a numeric keypad or a touch monitor at those tables the PIN is usable only where the brigadier's keyboard happens to be.
 
+## Wake: a table PC switched on from the panel («ПГ-3a», plan P-168 amendment 1, D6)
+
+**Why.** On 26.11.2026 station-3 stood dark for a night and a morning and the only answer was a hand at the box. A silent PC is now switched on from «Пристрої» → «Увімкнути ПК» (`MANAGE_DEVICES`, the right that already reboots a PC). The triggers before the shift and at a refused print (T1, T2) are «ПГ-3b», merged only after the bench proof below.
+
+**Arming, once per box, by root — row 13 of `scripts/station-kiosk/robustness.sh`.** (The plan calls it row 12; row 12 of section 7c was already the VT lock, so the arming row is numbered 13.) One drop-in, `/etc/systemd/network/99-default.link.d/50-prometheya-wake.conf` = `[Link]` + `WakeOnLan=magic`. A drop-in to the distro's default link file and **never a link file of its own**: an own file that matches the card replaces the default for it, loses `NamePolicy`, the card comes up as `eth0`, ifupdown does not find `enp1s0`, and the box is off the network until somebody sits at it with a keyboard. The row proves itself before it ends: `udevadm test-builtin net_setup_link` per wired card must still name the card as it is named now, must still pick `99-default.link` and must list the drop-in; otherwise the row removes its file and exits non-zero naming the failed check. It takes effect at the next boot and does not reboot by itself — reboot the box between shifts. On a box already running, `sudo bash robustness.sh --wake-only` runs the row alone; on a new box `setup.sh` runs it (step «wake by network») and asks for the reboot it ends with anyway.
+
+**Agent 1.2 says what the card is.** `station.net`: one entry per physical wired card — `{name, mac, ipv4, prefix, wake}`, `wake` read from `device/power/wakeup` (`enabled` → `armed`, `disabled` → `off`, anything else `unknown`). Kept in `print_agents.last_report`, so it outlives the silence it is needed for. Every PC row says it: «Вмикання по мережі: готове» · «не налаштоване» · «невідомо — агент старий» (and, for a 1.2 agent whose card did not say, «невідомо — ПК цього не повідомив» — the wake is still sent).
+
+**Two senders.** `waker` (`Backend/waker/__main__.py`), a compose sidecar on the backend image in the host's network, reached by the backend over the Unix socket `/run/waker/wake.sock` (volume `waker_sock`): three magic packets to UDP 9 of the directed broadcast of every IPv4 network the host is on. And every live neighbour PC on agent ≥ 1.2 that reported the same network — two at most — relays the same packets to `255.255.255.255:9` from its poll answer's `wake` list. `services/pc_wake.py` decides: it refuses an on-line PC, a revoked one, one that never reported a card, one whose card said `off`, a second press within 30 s, and a wake nobody can send — each with its sentence. The row then reads «Сигнал надіслано о … — із сервера і через ПК «…». ПК вмикається до двох хвилин.» and settles by the PC's next poll: within 150 s «на зв'язку з …», otherwise «не відповів на сигнал о … — перевірте живлення і мережевий кабель». The press is a «Пристрої» journal row naming who and through what.
+
+**BIOS, by hand at the box, once — the commissioning list.** F10 on the HP t520:
+
+1. «After Power Loss → Power On»
+2. «S5 Wake on LAN → Enable»
+3. «S5 Maximum Power Savings → Disable»
+
+Whether HP's defaults already allow the wake is what proof (D) answers; «After Power Loss» is needed in either case for a hall whose strips are switched off for the night (card В-133 — answered «не знаю» on 27.11, so it stays on the list).
+
+**What a wake cannot do (D6.8).** A pulled plug, a strip switched off, a pulled network cable, a dead box: no packet helps, and the «ПГ-1» sentence already names the hand's errand. A box that never ran agent 1.2 has no known card. The first power-on of every box is a hand.
+
+**The bench proof — on ONE box with a person beside it, each line filled at the box (D6.9).** Nothing is switched on by belief; «ПГ-3b» is merged only after (A)–(C) pass.
+
+| | Step | Expected | Box, date | Result |
+|---|---|---|---|---|
+| A | After the reboot that follows row 13 | the row reads «Вмикання по мережі: готове» | | |
+| B | A clean power-off (root) → «Увімкнути ПК» | the PC polls within two minutes | | |
+| C | A four-second press on the button → «Увімкнути ПК» | the PC polls within two minutes | | |
+| D | The plug out for 10 s and back | the box starts by itself; if not → «Увімкнути ПК»; if neither → that box needs the BIOS visit | | |
+
 ## The assembly printer on the assembly PC
 
 **The server's USB is not where it goes.** The owner refused that on 17.09.2026, in capitals: the

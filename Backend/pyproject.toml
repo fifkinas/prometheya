@@ -78,6 +78,9 @@ ignore = [
 # The restore CLI (`python -m core.backup_crypto`) talks to the operator on
 # stdout/stderr — "an encrypted backup nobody can open is worse than no backup".
 "core/backup_crypto.py" = ["T201"]
+# `python -m waker ping` is the compose healthcheck («ПГ-3a»): its one line on
+# stdout is what `docker inspect` shows as the health log.
+"waker/__main__.py" = ["T201"]
 
 [tool.mypy]
 python_version = "3.11"

@@ -1,6 +1,6 @@
 import type { StationPc } from '@/api/devices.api';
 
-import { agentLine, kioskLine, uptimeText } from './words';
+import { agentLine, kioskLine, uptimeText, wakeReadyLine } from './words';
 
 type Facts = Pick<
     StationPc,
@@ -14,7 +14,7 @@ type Facts = Pick<
     | 'uptime_seconds'
     | 'state'
 > &
-    Partial<Pick<StationPc, 'page'>>;
+    Partial<Pick<StationPc, 'page' | 'wake_ready'>>;
 
 /**
  * What the PC said about itself on its last poll, one labelled fact each.
@@ -35,17 +35,34 @@ export default function PcFacts({ pc }: { pc: Facts }) {
     if (uptime) facts.push({ label: 'Увімкнений', value: uptime });
     if (agent) facts.push({ label: 'Агент', value: agent.text, warn: agent.stale });
 
-    if (facts.length === 0) return null;
+    // «ПГ-3a»: every PC row says whether the panel can switch it on; a server
+    // before it sends nothing, and nothing is said.
+    const wake = pc.wake_ready ? wakeReadyLine(pc.wake_ready) : null;
+
+    if (facts.length === 0 && !wake) return null;
     return (
-        <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1 text-sm">
-            {facts.map((fact) => (
-                <div key={fact.label} className="flex min-w-0 gap-1.5">
-                    <dt className="text-ink-subtle">{fact.label}</dt>
-                    <dd className={`m-0 ${fact.warn ? 'font-semibold text-warning' : 'text-ink'}`}>
-                        {fact.value}
-                    </dd>
-                </div>
-            ))}
-        </dl>
+        <>
+            {facts.length > 0 && (
+                <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                    {facts.map((fact) => (
+                        <div key={fact.label} className="flex min-w-0 gap-1.5">
+                            <dt className="text-ink-subtle">{fact.label}</dt>
+                            <dd
+                                className={`m-0 ${fact.warn ? 'font-semibold text-warning' : 'text-ink'}`}
+                            >
+                                {fact.value}
+                            </dd>
+                        </div>
+                    ))}
+                </dl>
+            )}
+            {wake && (
+                <span
+                    className={`text-sm ${wake.warn ? 'font-semibold text-warning' : 'text-ink-muted'}`}
+                >
+                    {wake.text}
+                </span>
+            )}
+        </>
     );
 }

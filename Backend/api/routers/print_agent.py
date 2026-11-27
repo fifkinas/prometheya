@@ -36,7 +36,7 @@ from core.netpolicy import connection_on_factory_lan
 from core.ratelimit import RateLimit, client_ip
 from database.config import get_db
 from database.models import PrintAgent
-from services import device_inventory, station_commands
+from services import device_inventory, pc_wake, station_commands
 from services import print_agent_service as agents
 
 logger = logging.getLogger(f"prometheya.{__name__}")
@@ -230,13 +230,22 @@ async def poll(
         address=client_ip(request),
     )
     await device_inventory.deliver(db, notices)
+    # «ПГ-3a»: the first poll after a wake from the panel is its answer.
+    await pc_wake.note_poll(agent.id)
     # A command waiting for this PC («С-4») goes out now rather than after the
-    # hold; one sent during the hold wakes it, and is taken on the way out.
+    # hold; one sent during the hold wakes it, and is taken on the way out. A
+    # neighbour's wake to relay («ПГ-3a») is handed out the same way.
     commands = station_commands.take(agent.id)
-    jobs = [] if commands else await agents.wait_for_jobs(agent.id)
+    relay = pc_wake.take_relay(agent.id)
+    jobs = [] if commands or relay else await agents.wait_for_jobs(agent.id)
     if not commands:
         commands = station_commands.take(agent.id)
-    return {"status": "success", "data": {"jobs": jobs, "commands": commands}}
+    if not relay:
+        relay = pc_wake.take_relay(agent.id)
+    data: dict = {"jobs": jobs, "commands": commands}
+    if relay:
+        data["wake"] = relay
+    return {"status": "success", "data": data}
 
 
 @router.post(

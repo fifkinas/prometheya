@@ -188,9 +188,36 @@ export const TouchesTodaySchema = z.object({
 });
 export type TouchesToday = z.infer<typeof TouchesTodaySchema>;
 
+/**
+ * «ПГ-3a»: whether the PC can be switched on from the panel — its card said
+ * `armed` or `off` at power-down, `unknown` when it did not say, `old_agent`
+ * below agent 1.2 (no card is ever reported).
+ */
+export const WakeReadySchema = z.enum(['armed', 'off', 'unknown', 'old_agent']);
+export type WakeReady = z.infer<typeof WakeReadySchema>;
+
+/**
+ * The PC's last «Увімкнути ПК», read from the server's five-minute record:
+ * unsettled while the PC has two and a half minutes to poll, then settled with
+ * `ok` (it polled) or not. `line` is the sentence the row shows.
+ */
+export const PcWakeSchema = z.object({
+    at: z.string(),
+    via: z.array(z.string()),
+    settled: z.boolean(),
+    ok: z.boolean(),
+    line: z.string(),
+});
+export type PcWake = z.infer<typeof PcWakeSchema>;
+
 export const StationPcSchema = StationPcBaseSchema.extend({
     devices: z.array(StationDeviceSchema),
     command: PcCommandSchema.nullable(),
+    /** «ПГ-3a», all three optional: a server before it sends none of them. */
+    wake_ready: WakeReadySchema.nullish(),
+    wake: PcWakeSchema.nullish(),
+    /** Why «Увімкнути ПК» cannot work now, in the server's own sentence; null — it can. */
+    wake_blocked: z.string().nullish(),
     /** The page standing at this PC's address; null when none beat in three minutes. */
     page: StationPageSchema.nullish(),
     /** Its table's touches today: the page's table, else its first kiosk screen's. */
@@ -390,6 +417,8 @@ export const DevicesPageSchema = z.object({
         attached_unbound: z.array(z.object({ serial: z.string(), dev_path: z.string() })),
     }),
     pcs: z.array(StationPcSchema),
+    /** «ПГ-3a»: the server's wake service, pinged; null from a server before it. */
+    waker: z.object({ ok: z.boolean(), nets: z.array(z.string()) }).nullish(),
     cards_without_pc: z.array(LooseCardSchema),
     tablets: z.array(StationTabletSchema).default([]),
     /**
@@ -408,6 +437,8 @@ export function hasPendingMove(page: DevicesPage | undefined): boolean {
     if (!page) return false;
     return (
         page.pcs.some((pc) => Boolean(pc.page?.move_to)) ||
+        // «ПГ-3a»: a wake waiting for the PC's first poll settles the same way.
+        page.pcs.some((pc) => pc.wake?.settled === false) ||
         (page.pages?.without_pc ?? []).some((p) => Boolean(p.move_to))
     );
 }
@@ -567,6 +598,9 @@ export const devicesApi = {
 
     /** «Забути ПК»: revoked or never enrolled, and carrying no printer card. */
     forgetPc: (agentId: number) => api.delete<Envelope>(`/api/v1/admin/devices/agents/${agentId}`),
+
+    /** «Увімкнути ПК» («ПГ-3a»): the magic packet from the server and a neighbour PC. */
+    wakePc: (agentId: number) => api.post<Envelope>(`/api/v1/admin/devices/pcs/${agentId}/wake`),
 
     renameDevice: (deviceId: number, label: string) =>
         api.put<Envelope>(`/api/v1/admin/devices/${deviceId}`, { label_uk: label }),

@@ -3,6 +3,7 @@ import type {
     PcCommand,
     PcCommandKind,
     PcState,
+    PcWake,
     StationCard,
     StationDevice,
     StationPage,
@@ -13,6 +14,7 @@ import type {
     TabletPilot,
     TabletPin,
     TouchesToday,
+    WakeReady,
 } from '@/api/devices.api';
 import type { BadgeTone, SelectOption } from '@/components/ui';
 import { plural } from '@/lib/plural';
@@ -126,6 +128,37 @@ export const COMMAND_WORD: Record<PcCommandKind, string> = {
     restart_kiosk: 'Перезапустити екран',
     reboot: 'Перезавантажити ПК',
 };
+
+/** «Увімкнути ПК» («ПГ-3a»): the button names the act, the row says its result. */
+export const WAKE_WORD = 'Увімкнути ПК';
+
+/**
+ * Every PC row's readiness for a wake («ПГ-3a», P-168 D6.7): what the PC's
+ * wired card said at its last report. `unknown` is a 1.2 agent whose card did
+ * not say — the wake is still sent, and the row after it says so.
+ */
+export function wakeReadyLine(ready: WakeReady): { text: string; warn: boolean } {
+    switch (ready) {
+        case 'armed':
+            return { text: 'Вмикання по мережі: готове', warn: false };
+        case 'off':
+            return { text: 'Вмикання по мережі: не налаштоване', warn: true };
+        case 'unknown':
+            return { text: 'Вмикання по мережі: невідомо — ПК цього не повідомив', warn: false };
+        case 'old_agent':
+            return { text: 'Вмикання по мережі: невідомо — агент старий', warn: true };
+    }
+}
+
+/** The tone of the last wake's line: waiting, the PC polled, or it did not. */
+export function wakeTone(wake: Pick<PcWake, 'settled' | 'ok'>): 'muted' | 'good' | 'bad' {
+    if (!wake.settled) return 'muted';
+    return wake.ok ? 'good' : 'bad';
+}
+
+/** The yellow line at the top of the PCs, with its cause and what still works. */
+export const WAKER_DOWN =
+    'Служба вмикання ПК не відповідає — сервер зараз не може сам надіслати сигнал. «Увімкнути ПК» спрацює лише через інший ПК столу на зв’язку.';
 
 /**
  * The latest command's line under the PC («С-4»). Every state says what

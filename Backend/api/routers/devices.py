@@ -18,14 +18,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.errors import NotFoundError
 from core.permissions import Permission
 from core.ratelimit import RateLimit
 from core.security import RequirePermission
 from core.stealth import is_masked_for
 from database.config import get_db
-from database.models import Worker, WorkerDevice
+from database.models import PrintAgent, Worker, WorkerDevice
 from services import (
     device_admin,
+    pc_wake,
     station_commands,
     station_tablets,
     station_touches,
@@ -104,7 +106,10 @@ async def list_devices(
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
 ) -> dict:
     """The server's printers, then every PC with its printers and devices."""
-    return {"status": "success", "data": await device_admin.list_devices(db)}
+    data = await device_admin.list_devices(db)
+    # «ПГ-3a»: each PC's readiness for a wake, its last wake, and the yellow line.
+    data["waker"] = await pc_wake.annotate(db, data["pcs"])
+    return {"status": "success", "data": data}
 
 
 class PhoneAnswer(BaseModel):
@@ -396,6 +401,30 @@ async def command_pc(
         "status": "success",
         "data": await station_commands.send(db, agent_id, data.kind, current_user),
     }
+
+
+@router.post(
+    "/devices/pcs/{agent_id}/wake",
+    dependencies=[
+        _devices_write,
+        Depends(RateLimit("pc_wake", limit=3, window=60, key_by=_command_subject)),
+    ],
+)
+async def wake_pc(
+    agent_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Увімкнути ПК» («ПГ-3a»): the magic packet from the server and a neighbour.
+
+    No confirmation: a wake harms nothing. A refusal is a 409 whose detail is
+    the sentence the row shows.
+    """
+    agent = await db.get(PrintAgent, agent_id)
+    if agent is None:
+        raise NotFoundError(station_commands.NO_SUCH_PC)
+    shown = await pc_wake.wake(db, agent, pc_wake.SOURCE_PANEL, current_user)
+    return {"status": "success", "data": shown}
 
 
 class MoveDraft(BaseModel):

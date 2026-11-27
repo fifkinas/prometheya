@@ -53,8 +53,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-TOTAL=23
-[ "$ENROL" = 1 ] && TOTAL=24
+TOTAL=24
+[ "$ENROL" = 1 ] && TOTAL=25
 STEP=0
 BOOT_NEEDED=0
 SSH_SKIPPED=0
@@ -213,6 +213,8 @@ preflight() {
         || refusals+=("station-kiosk.service is not beside setup.sh -- build the folder with scripts/station-kiosk/bundle.sh and copy all of it")
     [ -f "$HERE/touch-egalax.sh" ] \
         || refusals+=("touch-egalax.sh is not beside setup.sh -- build the folder with scripts/station-kiosk/bundle.sh and copy all of it")
+    [ -f "$HERE/robustness.sh" ] \
+        || refusals+=("robustness.sh is not beside setup.sh -- build the folder with scripts/station-kiosk/bundle.sh and copy all of it")
     if [ "$ENROL" = 1 ] && [ ! -f "$HERE/station-agent/bootstrap.sh" ]; then
         refusals+=("--enrol, but station-agent/bootstrap.sh is not beside setup.sh -- build the folder with scripts/station-kiosk/bundle.sh")
     fi
@@ -753,6 +755,20 @@ SH
     if [ "$changed" = 1 ]; then run udevadm control --reload; else note "in place already"; fi
 }
 
+step_wake() {
+    step "row 13: the wired card is armed for a wake from «Пристрої» (section 7c, «ПГ-3a»)"
+    # The same row robustness.sh runs on an older box, called rather than
+    # copied: it writes the 99-default.link drop-in, proves udev still names
+    # the card as it is now, and takes the file back out when it does not.
+    if run bash "$HERE/robustness.sh" --wake-only; then
+        BOOT_NEEDED=1
+        note "takes effect at the next boot"
+    else
+        note "FAILED: the card is not armed; the drop-in was taken back out -- the box is switched on by its button until this row passes"
+        FAILS=$((FAILS + 1))
+    fi
+}
+
 # ------------------------------------------------------------------ section 8
 FAILS=0
 CHECKS=0
@@ -901,13 +917,14 @@ step_power_button
 step_wait_for_server
 step_nightly
 step_hotplug
+step_wake
 step_acceptance
 [ "$ENROL" = 1 ] && step_agent
 
 printf '\nWhat is left for a person (install.md):\n'
 printf '  - reboot; the brigadier types the tablet password at the screen once (section 6)\n'
 printf '  - the table sticker scanned on this PC tells it which table it is («О-4»)\n'
-printf '  - section 8, items 2-8, and the twelve rows of 7c, at the PC\n'
+printf '  - section 8, items 2-8, and the thirteen rows of 7c, at the PC\n'
 
 if [ "$DRY" = 1 ]; then
     printf '\nDry run: nothing was changed.\n'

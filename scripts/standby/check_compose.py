@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from typing import Any
 
@@ -98,6 +99,11 @@ SECURITY_OPTS = frozenset({"no-new-privileges:true", "no-new-privileges=true", "
 LOGGING_DRIVERS = frozenset({"json-file", "local"})
 IPC_MODES = frozenset({"private", "shareable", "none"})
 NETWORK_MODES = frozenset({"none", "bridge"})
+# «ПГ-3a»: the one service the plant runs in the host's network, `waker`, which
+# sends a table PC's magic packet to the hall's broadcast. Allowed by name and
+# only as it ships: no capability, a read-only root, no new privileges, a
+# non-root user, no port, no env_file, and nothing mounted but named volumes.
+HOST_NETWORK_SERVICES = frozenset({"waker"})
 CGROUP_MODES = frozenset({"private"})
 # What the frontend publishes to the floor; everything else is 127.0.0.1.
 PUBLIC_PORTS = frozenset({"80", "443", "3000"})
@@ -183,6 +189,25 @@ def _items(value: Any) -> list[Any]:
     return [] if value is None else [value]
 
 
+# One part of a compose `user`, allowed and nothing else: a lower-case name, or
+# an ASCII decimal id from 1 with no sign, no space and no leading zero. An
+# allowlist, so `0:0`, `00`, ` 0`, `+0` or digits of another script fail closed.
+_ID_PART = re.compile(r"[a-z_][a-z0-9_-]{0,31}|[1-9][0-9]{0,9}", re.ASCII)
+
+
+def _non_root_user(value: Any) -> bool:
+    """A compose `user` that is `USER` or `USER:GROUP`, neither of them root.
+
+    An absent user is the image's default, which the lock does not take on trust.
+    """
+    if not isinstance(value, str):
+        return False
+    parts = value.split(":")
+    if len(parts) > 2:
+        return False
+    return all(_ID_PART.fullmatch(part) and part != "root" for part in parts)
+
+
 def _mapping(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -241,7 +266,10 @@ class Judge:
         if service.get("privileged") not in (None, False):
             self.refuse(f"{name} — privileged")
         self.one_of(name, service, "ipc", IPC_MODES)
-        self.one_of(name, service, "network_mode", NETWORK_MODES)
+        if service.get("network_mode") == "host" and name in HOST_NETWORK_SERVICES:
+            self.host_network(name, service)
+        else:
+            self.one_of(name, service, "network_mode", NETWORK_MODES)
         self.one_of(name, service, "cgroup", CGROUP_MODES)
         for rule in _items(service.get("device_cgroup_rules")):
             if rule not in DEVICE_RULES:
@@ -268,6 +296,30 @@ class Judge:
                 self.protected.append(_real(path))
         for mount in _items(service.get("volumes")):
             self.mount(name, mount)
+
+    def host_network(self, name: str, service: dict[str, Any]) -> None:
+        """The host's network for `waker`, only with every lock it ships with."""
+        locks = (
+            ("ALL" in _items(service.get("cap_drop")), "cap_drop без ALL"),
+            (service.get("read_only") is True, "не read_only"),
+            (
+                any(option in SECURITY_OPTS for option in _items(service.get("security_opt"))),
+                "без no-new-privileges",
+            ),
+            (_non_root_user(service.get("user")), "від root"),
+            (not _items(service.get("ports")), "з портами"),
+            (not _items(service.get("env_file")), "з env_file"),
+            (
+                all(
+                    isinstance(m, dict) and m.get("type") == "volume"
+                    for m in _items(service.get("volumes"))
+                ),
+                "з монтуванням, що не є іменованим томом",
+            ),
+        )
+        for holds, why in locks:
+            if not holds:
+                self.refuse(f"{name} — network_mode: host {why}")
 
     def one_of(self, name: str, service: dict[str, Any], key: str, allowed: frozenset[str]) -> None:
         if key in service and service[key] not in allowed:

@@ -9,12 +9,16 @@
 #   row 8   the kiosk waits for the plant server after a power cut
 #   row 9   ...and for a plausible clock, or the certificate reads invalid
 #   row 11  a nightly 03:30 restart, so an updated Chromium actually runs
+#   row 13  the wired card is armed for a wake from the panel («ПГ-3a»)
 #
 # Run on the station itself, as root, typing the admin password yourself:
 #   sudo bash robustness.sh
 # Safe to run twice: every step writes its own file whole instead of
 # appending to a shared one. It restarts systemd-logind and the kiosk at the
 # end, so the screen blinks once; run it between shifts.
+#
+#   sudo bash robustness.sh --wake-only
+# Row 13 alone, with no restart of anything -- what setup.sh runs on a new box.
 set -euo pipefail
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -23,6 +27,66 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 say() { printf '[robustness] %s\n' "$*"; }
+
+# Row 13 («ПГ-3a», docs/stations.md «Wake»). One drop-in to the distro's own
+# 99-default.link and NEVER a .link file of our own: an own file that matches
+# the card replaces the default for it, the card loses NamePolicy, comes up as
+# eth0, ifupdown does not find enp1s0, and the box is off the network until
+# somebody sits at it with a keyboard. So the row proves itself before it ends
+# -- for every physical wired card, udev must still pick the default link file,
+# must name this drop-in, and must keep the card's present name -- and takes its
+# file back out when any of that fails. It installs nothing (no ethtool) and
+# takes effect at the next boot; after it, device/power/wakeup reads
+# `enabled`, which is what the agent reports to «Пристрої».
+WAKE_DIR=/etc/systemd/network/99-default.link.d
+WAKE_FILE="$WAKE_DIR/50-prometheya-wake.conf"
+
+wired_cards() {
+  local path
+  for path in /sys/class/net/*; do
+    [ -e "$path/device" ] || continue
+    [ -e "$path/wireless" ] && continue
+    [ -e "$path/phy80211" ] && continue
+    basename "$path"
+  done
+}
+
+wake_undo() {
+  rm -f "$WAKE_FILE"
+  rmdir "$WAKE_DIR" 2>/dev/null || true
+  udevadm control --reload || true
+  printf '[robustness] row 13 FAILED: %s -- %s removed, nothing else changed\n' "$1" "$WAKE_FILE" >&2
+  exit 1
+}
+
+row_wake() {
+  local cards card out name
+  cards="$(wired_cards)"
+  [ -n "$cards" ] || { echo "[robustness] row 13 FAILED: no wired card under /sys/class/net -- nothing written" >&2; exit 1; }
+  mkdir -p "$WAKE_DIR"
+  printf '[Link]\nWakeOnLan=magic\n' > "$WAKE_FILE"
+  chmod 644 "$WAKE_FILE"
+  udevadm control --reload
+  for card in $cards; do
+    out="$(udevadm test-builtin net_setup_link "/sys/class/net/$card" 2>&1)" \
+      || wake_undo "udevadm test-builtin net_setup_link failed for $card"
+    grep -q 'ID_NET_LINK_FILE=.*/99-default\.link$' <<<"$out" \
+      || wake_undo "$card is no longer matched by 99-default.link"
+    grep -q "^ID_NET_LINK_FILE_DROPINS=.*$WAKE_FILE" <<<"$out" \
+      || wake_undo "udev does not name the drop-in for $card"
+    # systemd 257 prints the name the card gets; under NamePolicy=keep it is
+    # the present one. Absent or different, the row does not stay.
+    name="$(sed -n 's/^ID_NET_NAME=//p' <<<"$out" | tail -n 1)"
+    [ "$name" = "$card" ] \
+      || wake_undo "$card would be named «${name:-nothing}» at the next boot"
+  done
+  say "row 13: wake by network armed for $(echo "$cards" | tr '\n' ' ')-- reboot the box between shifts"
+}
+
+if [ "${1:-}" = "--wake-only" ]; then
+  row_wake
+  exit 0
+fi
 
 # Row 1. Drop every existing GRUB_TIMEOUT / GRUB_TIMEOUT_STYLE line and write
 # the pair once, so a second run does not stack them.
@@ -118,3 +182,7 @@ grep -E '^GRUB_TIMEOUT' /etc/default/grub
 cat /etc/systemd/logind.conf.d/station.conf
 systemctl is-enabled systemd-time-wait-sync
 systemctl list-timers --no-legend station-kiosk-restart.timer
+
+# Row 13 last: a failed self-check leaves rows 1-11 whole and in place.
+row_wake
+cat "$WAKE_FILE"

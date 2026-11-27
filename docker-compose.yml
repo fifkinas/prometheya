@@ -181,6 +181,9 @@ services:
       # the backend is the widest door on this box. Only `vault_backup` below
       # mounts it; tests/test_check_compose.py fails if it comes back here.
       - vault_backups:/vault-backups:ro
+      # «ПГ-3a»: the socket `waker` listens on (services/pc_wake.py asks it to
+      # switch a table PC on). This service and `waker` mount it, nobody else.
+      - waker_sock:/run/waker
     environment:
       # Where to write when the serial probe finds nothing. Read ONCE, by the
       # migration that seeds `printers.device_fallback` (f5c1e8a3b0d7); after
@@ -347,6 +350,51 @@ services:
     mem_limit: 3g
     networks:
       - prometeya-network
+
+  # «ПГ-3a» (docs/stations.md «Wake»): the backend's hand in the host's
+  # network. A table PC that is off wakes on a magic packet, and a packet sent
+  # from the compose bridge never reaches the hall (a directed broadcast is not
+  # forwarded), so this one process sits in the host's network namespace and
+  # sends the packet when the backend asks through the Unix socket on
+  # `waker_sock`. No env_file and no ports: it holds no secret and listens on
+  # nothing but that file. No capability, a read-only root, the app user.
+  #
+  # Not in the deploy's health gate and not in its rollback list
+  # (docs/monitoring.md): a waker that is down is one yellow line on
+  # «Пристрої», never a failed deploy, and a rollback leaves it on the newer
+  # code, which speaks the same `v: 1`. On a desktop Docker the host network is
+  # the VM's own: it starts, finds no hall, and idles (docs/ci.md).
+  waker:
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
+        APP_BUILT_AT: ${APP_BUILT_AT:-}
+    container_name: prometheya_waker
+    restart: unless-stopped
+    # Not the image's entrypoint: prestart.sh runs alembic, and only the
+    # backend does that.
+    entrypoint: ["python"]
+    command: ["-m", "waker"]
+    user: app
+    network_mode: host
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 64m
+    volumes:
+      - waker_sock:/run/waker
+    healthcheck:
+      test: ["CMD", "python", "-m", "waker", "ping"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
   # -----------------------------------------------------
   # Frontend service
   # -----------------------------------------------------
@@ -540,3 +588,5 @@ volumes:
   vault_backups:
   # The sidecar's signing key («И-5a-fix-2»): vault_backup's alone.
   vault_sign:
+  # The one socket the backend asks `waker` through («ПГ-3a»): those two only.
+  waker_sock:
