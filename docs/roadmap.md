@@ -261,6 +261,7 @@ The owner, 24.11.2026: a run of 100 that fails at the 50th must show how many ca
 | ДР-3 | «Ready before the next»: the printer says it is ready before the next label is sent — the server's USB and network printers at once, a station PC through agent 1.2 (`status`, `confirm`, `printer_state`); the agent reaches a PC only by the owner's `bootstrap.sh`, so 1.1 keeps working and the card says which mode a printer is in. | planned | 25.11.2026 |
 | ДР-4 | «Вийшли не всі»: the run's list, one label or a range «з № по №», «Відсканувати останню цілу», a reprint run tied to its parent; a `reprint` event only when the label is counted. | planned | 25.11.2026 |
 | ДР-5 | Two printers on one PC and the one-press swap of a broken one: «Під'єднано інший принтер. Друкувати на ньому замість «…»?» — the card keeps its code, journal and roll settings. | planned | 25.11.2026 |
+| ДР-6 | The list beside «Передрукувати» keeps only labels never scanned: a scanned label loses «Передрукувати» and moves to a folded «Історія» below, with a search across every label of the order. The owner's idea of 26.11.2026, parked by him («идея на потом», plan P-169); not designed — designed together with «ДР-2»'s reprint list so the two do not contradict. | planned | 26.11.2026 |
 
 ## Batch ПГ — the table's printer is ready, or somebody is told (26.11.2026)
 
