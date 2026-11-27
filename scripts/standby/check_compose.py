@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from typing import Any
 
@@ -188,24 +189,23 @@ def _items(value: Any) -> list[Any]:
     return [] if value is None else [value]
 
 
-def _is_root_id(part: str) -> bool:
-    """`root`, or a numeric id equal to 0 however it is written (`0`, `00`)."""
-    return part == "root" or (part.isdigit() and int(part) == 0)
+# One part of a compose `user`, allowed and nothing else: a lower-case name, or
+# an ASCII decimal id from 1 with no sign, no space and no leading zero. An
+# allowlist, so `0:0`, `00`, ` 0`, `+0` or digits of another script fail closed.
+_ID_PART = re.compile(r"[a-z_][a-z0-9_-]{0,31}|[1-9][0-9]{0,9}", re.ASCII)
 
 
 def _non_root_user(value: Any) -> bool:
-    """A compose `user` that is neither root nor in root's group.
+    """A compose `user` that is `USER` or `USER:GROUP`, neither of them root.
 
-    Split at the first ':' into user and group: `0:0`, `root:root`, `00` and
-    `1000:0` are all root in one way or the other, and an absent user is the
-    image's default, which the lock does not take on trust.
+    An absent user is the image's default, which the lock does not take on trust.
     """
-    if value is None or isinstance(value, bool):
+    if not isinstance(value, str):
         return False
-    user, sep, group = str(value).partition(":")
-    if not user or _is_root_id(user):
+    parts = value.split(":")
+    if len(parts) > 2:
         return False
-    return not (sep and (not group or _is_root_id(group)))
+    return all(_ID_PART.fullmatch(part) and part != "root" for part in parts)
 
 
 def _mapping(value: Any) -> dict[str, Any]:
