@@ -71,7 +71,7 @@ from core.route import (
     Route,
 )
 from core.schemas import post_label
-from core.serials import BAD_CHECK_DIGIT, SERIAL_RE, serial_is_wellformed
+from core.serials import ALL_ZERO_SERIAL, BAD_CHECK_DIGIT, SERIAL_RE, serial_is_wellformed
 from core.serials import mint_serial as _mint_serial
 from core.stealth import is_masked_for, mask_person
 from core.timeutils import KYIV_TZ, now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
@@ -297,6 +297,10 @@ DUPLICATE_SCAN = (
 UNKNOWN_SCANNER = "невідомо ким"
 MALFORMED_SERIAL = "Номер виробу — рівно 10 цифр. Відскануйте етикетку ще раз."
 UNKNOWN_SERIAL = "Виріб з номером {serial} не знайдено. Перевірте етикетку."
+# «Р-27p» (P-163 D4): the printer's test label (`ALL_ZERO_SERIAL`) scanned at a
+# table. Not a refusal: the scanner read it and the screen answered, which is
+# all a person scanning it wants to know.
+SCANNER_WORKS = "Сканер працює. Це тестова етикетка принтера — виробу за нею немає."
 UNKNOWN_WORKPLACE = "Стіл «{code}» не знайдено. Перевірте QR на столі."
 INACTIVE_WORKPLACE = "Стіл «{label}» вимкнено. Попросіть керівника зміни увімкнути його."
 # Seating somebody else («Р-18»). One sentence for every reason a person cannot
@@ -3416,6 +3420,14 @@ async def record_scan(
     if replay is not None:
         return replay
     workplace = await _active_workplace(db, workplace_code)
+    # «Р-27p» (P-163 D4): the printer's test label answers before the holder
+    # and stage rules, so a table being set up with nobody seated answers too
+    # -- that is the moment a scanner is tested. Nothing is written: no event,
+    # no kept refusal, no counter, no streak (a 200 never reaches
+    # `count_refusals`). Stripped, not `_clean_serial`: a malformed serial keeps
+    # today's order of refusals.
+    if (serial or "").strip() == ALL_ZERO_SERIAL:
+        return {"diagnostic": True, "detail": SCANNER_WORKS}
     clock = await _clamped(db, serial, clock)
     # Read before the stage and not after it: on a table whose kind was never
     # set, the person standing there is what decides which stage this is. One
@@ -5173,6 +5185,56 @@ async def phone_workplace(db: AsyncSession, worker: Worker, code: str) -> dict[s
         # occupied answers its refusal at `/bind` instead of «Пересісти сюди».
         "plan": await day_plan.plan_block(db, workplace.id, today_kyiv()),
     }
+
+
+# The kiosk photo read's one refusal: the same 404 for every reason, so a
+# station cannot tell «not planned here» from «no such person» or «no photo».
+NO_STATION_PHOTO = "Фото не знайдено"
+
+
+async def station_person_photo(
+    db: AsyncSession,
+    code: str,
+    worker_id: int,
+    size: Literal["thumb", "full"],
+    *,
+    bound_table: str | None,
+) -> bytes:
+    """A person's photo for a free table's screen («Р-27n», P-165 D3), or 404.
+
+    The narrowest read a kiosk cookie gets: the person must be on the floor
+    (not archived, not hidden) AND in today's plan for THIS table or seated at
+    it now. Yesterday's plan, another table's plan, a person who left the
+    table -- all 404, the same sentence as «no photo uploaded». Only a kiosk
+    cookie bound to THIS table may ask: the page names a table, the cookie's
+    bond is the server's word. A cookie with no table claim (the wall
+    tablet's, or one minted before «СК-28») fails closed -- otherwise it could
+    read the photo of a person planned at any table.
+    """
+    if bound_table is None or bound_table != (code or "").strip().lower():
+        raise NotFoundError(NO_STATION_PHOTO)
+    try:
+        workplace = await _workplace(db, code)
+    except NotFoundError:
+        raise NotFoundError(NO_STATION_PHOTO) from None
+    on_floor = (
+        await db.execute(select(Worker.id).where(Worker.id == worker_id, *day_plan.on_the_floor()))
+    ).scalar_one_or_none()
+    if on_floor is None:
+        raise NotFoundError(NO_STATION_PHOTO)
+    rule = await day_plan.rule_for(db, workplace.id, today_kyiv())
+    planned = rule is not None and worker_id in rule.people
+    if not planned:
+        binding = await _open_binding_at(db, workplace.id)
+        if binding is None or binding.worker_id != worker_id:
+            raise NotFoundError(NO_STATION_PHOTO)
+    column = WorkerPhoto.thumb if size == "thumb" else WorkerPhoto.full
+    data = (
+        await db.execute(select(column).where(WorkerPhoto.worker_id == worker_id))
+    ).scalar_one_or_none()
+    if data is None:
+        raise NotFoundError(NO_STATION_PHOTO)
+    return bytes(data)
 
 
 # =============================================================================

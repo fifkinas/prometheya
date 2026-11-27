@@ -55,6 +55,8 @@ export function lastSerialOf(
     lastScan: ScanEvent | null,
 ): string | null {
     if (feedback?.kind === 'refusal' || feedback?.kind === 'queued') return feedback.serial;
+    // «Р-27p»: the printer's test label is no pack; «Брак» keeps the last real one.
+    if (feedback?.kind === 'diagnostic') return lastScan?.serial ?? null;
     if (feedback) return feedback.result.unit.serial;
     return lastScan?.serial ?? null;
 }

@@ -34,6 +34,21 @@ export function workerPhotoUrl(
 }
 
 /**
+ * The free table's planned person, as a station reads it («Р-27n», P-165 D3):
+ * the kiosk's narrow route, which answers only for a person in today's plan
+ * for THIS table or seated at it. Relative and versioned for the same reasons
+ * as `workerPhotoUrl`; undefined without a photograph.
+ */
+export function stationPersonPhotoUrl(
+    code: string,
+    workerId: number,
+    version: number | null | undefined,
+): string | undefined {
+    if (version == null) return undefined;
+    return `/api/v1/production/station/${encodeURIComponent(code)}/people/${workerId}/photo?size=full&v=${version}`;
+}
+
+/**
  * The uncropped frame the crop editor draws a box on.
  *
  * Behind `/admin/`, unlike the two squares: this is the picture before anybody

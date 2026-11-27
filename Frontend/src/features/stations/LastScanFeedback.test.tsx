@@ -492,3 +492,62 @@ describe('LastScanFeedback — a defect named by the table that found it («КЯ
         expect(screen.getByText('ВТК: брак')).toBeInTheDocument();
     });
 });
+
+describe('LastScanFeedback — the refusal stays readable, the test label is neutral («Р-27p»)', () => {
+    const sound = vi.mocked(playScanSound);
+
+    beforeEach(() => sound.mockClear());
+
+    it('draws the refusal as a visible red strip with the serial and the time', () => {
+        render(
+            <LastScanFeedback
+                feedback={{
+                    kind: 'refusal',
+                    serial: '0000000033',
+                    message: 'Цей виріб уже пройшов цей етап',
+                    at: new Date(2026, 10, 27, 9, 41).getTime(),
+                }}
+                lastScan={null}
+            />,
+        );
+        const strip = screen.getByTestId('refusal-text');
+        expect(strip).toHaveAttribute('data-look', 'refused');
+        expect(strip).not.toHaveClass('sr-only');
+        expect(strip).toHaveClass('border-danger');
+        expect(strip).toHaveTextContent('Цей виріб уже пройшов цей етап');
+        expect(strip).toHaveTextContent('№ 33');
+        expect(strip).toHaveTextContent('09:41');
+    });
+
+    it('answers the printer test label in the neutral look: no dimming, no refusal sound, a neutral flash', () => {
+        const raise = vi.fn<RaiseScanFlash>();
+        const view = (f: StationFeedback) => (
+            <ScanFlashContext.Provider value={raise}>
+                <LastScanFeedback feedback={f} lastScan={null} />
+            </ScanFlashContext.Provider>
+        );
+        const { rerender } = render(view(accepted('welded', CARD)));
+        sound.mockClear();
+        raise.mockClear();
+
+        rerender(
+            view({
+                kind: 'diagnostic',
+                serial: '0000000000',
+                message: 'Сканер працює. Це тестова етикетка принтера — виробу за нею немає.',
+                at: 2,
+            }),
+        );
+
+        const strip = screen.getByTestId('refusal-text');
+        expect(strip).toHaveAttribute('data-look', 'neutral');
+        expect(strip).not.toHaveClass('border-danger');
+        expect(strip).toHaveTextContent('Сканер працює');
+        // The pack before the test label stays the bright tile.
+        const tile = screen.getByTestId('scan-tile');
+        expect(tile).not.toHaveClass('opacity-40');
+        expect(tile).toHaveTextContent('№ 17');
+        expect(sound.mock.calls).toEqual([['accepted']]);
+        expect(raise).toHaveBeenCalledWith({ tone: 'neutral', text: null });
+    });
+});

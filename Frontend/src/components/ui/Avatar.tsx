@@ -186,3 +186,23 @@ export const Avatar: React.FC<AvatarProps> = ({
         </span>
     );
 };
+
+/**
+ * The same initials in the same tint, in a box the caller shapes and sizes
+ * («Р-27n»: the free table's planned person, as tall as the table's code,
+ * when no photo was uploaded). The letters scale with the box through the
+ * caller's text class; nothing here assumes a circle.
+ */
+export const AvatarInitials: React.FC<{ name: string; className?: string }> = ({
+    name,
+    className = '',
+}) => (
+    <span
+        aria-hidden="true"
+        className={`${className} inline-flex items-center justify-center font-semibold ${
+            name.trim() ? tintOf(name) : EMPTY_TINT
+        }`}
+    >
+        {initialsOf(name)}
+    </span>
+);

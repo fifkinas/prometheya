@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -976,5 +976,132 @@ describe('StationApp: the kiosk identity in the corner («СК-29»)', () => {
         });
         expect(productionApi.pcBeat).toHaveBeenCalled();
         expect(screen.queryByText(/Пристрій/)).toBeNull();
+    });
+});
+
+describe('StationApp: the free table shows who is planned, large («Р-27n»)', () => {
+    // Made-up people, as every fixture here.
+    const PLANNED = {
+        worker_id: 41,
+        full_name: 'Тестенко Петро',
+        post_label: 'Зварник',
+        photo_version: 6,
+    };
+    const SECOND = {
+        worker_id: 42,
+        full_name: 'Пробний Олег',
+        post_label: 'Паяльник',
+        photo_version: null,
+    };
+    const plan = (people: (typeof PLANNED | typeof SECOND)[], extra = {}) => ({
+        people,
+        posts: [],
+        note: null,
+        frame_label: null,
+        reserved: true,
+        ...extra,
+    });
+
+    beforeEach(() => {
+        window.localStorage.clear();
+        channel.listener = undefined;
+        channel.sent = [];
+        vi.spyOn(productionApi, 'pcBeat').mockResolvedValue({ command: null });
+        vi.spyOn(productionApi, 'pcBeatUnseated').mockResolvedValue({ command: null });
+    });
+
+    async function freeTable(over: Partial<StationView>) {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(makeStationView({}, over));
+        renderAt();
+        await screen.findByRole('heading', { name: 'Зварювання 1' });
+        serverDrawsCode('code-plan');
+        return screen.getByRole('region', LOGIN_CARD);
+    }
+
+    it('with nobody planned: the code, the table, the how-to and who may sit, and no «Брак»', async () => {
+        const tile = await freeTable({ allowed_posts_labels: ['Зварник', 'Стажер'] });
+
+        expect(tile).toHaveAttribute('data-testid', 'free-table-open');
+        expect(tile).toHaveTextContent('Стіл «Зварювання 1» вільний');
+        expect(tile).toHaveTextContent('Сідає будь-хто з постом: Зварник, Стажер.');
+        expect(within(tile).getAllByTitle(CODE_TITLE)).toHaveLength(1);
+        expect(screen.queryByRole('button', { name: 'Брак' })).toBeNull();
+    });
+
+    it('with one planned person who has a photo: the face through the kiosk route, the name and the post', async () => {
+        const tile = await freeTable({
+            plan: plan([PLANNED], { note: 'До обіду', seated_by: 'Зразковий Майстер' }),
+        });
+
+        expect(tile).toHaveAttribute('data-testid', 'free-table-planned');
+        expect(tile).toHaveTextContent('Стіл «Зварювання 1» вільний');
+        expect(tile).toHaveTextContent('Сьогодні за цим столом');
+        expect(tile).toHaveTextContent('Сісти за стіл з телефону');
+        expect(within(tile).getByText('Тестенко Петро')).toBeInTheDocument();
+        expect(within(tile).getByText('Зварник')).toBeInTheDocument();
+        expect(tile).toHaveTextContent('До обіду · Розсадив: Зразковий Майстер');
+        expect(within(tile).getByTestId('planned-photo')).toHaveAttribute(
+            'src',
+            '/api/v1/production/station/weld_1/people/41/photo?size=full&v=6',
+        );
+        // The code is drawn once, and the header's plan line leaves the screen.
+        expect(screen.getAllByTitle(CODE_TITLE)).toHaveLength(1);
+        expect(screen.queryByText(/Сьогодні за цим столом:/)).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Брак' })).toBeNull();
+    });
+
+    it('falls back to the initials in the same box when the photo route refuses', async () => {
+        const tile = await freeTable({ plan: plan([PLANNED]) });
+
+        fireEvent.error(within(tile).getByTestId('planned-photo'));
+
+        expect(within(tile).queryByTestId('planned-photo')).toBeNull();
+        expect(within(tile).getByTestId('planned-initials')).toHaveTextContent('ТП');
+    });
+
+    it('with one planned person without a photo: the initials, no image request', async () => {
+        const tile = await freeTable({ plan: plan([SECOND]) });
+
+        expect(within(tile).queryByTestId('planned-photo')).toBeNull();
+        expect(within(tile).getByTestId('planned-initials')).toHaveTextContent('ПО');
+        expect(within(tile).getByText('Пробний Олег')).toBeInTheDocument();
+        expect(within(tile).getByText('Паяльник')).toBeInTheDocument();
+    });
+
+    it('with two planned people: two equal rows, and the code keeps its size', async () => {
+        const one = await freeTable({ plan: plan([PLANNED]) });
+        const sideAlone = within(one).getByTestId('login-symbol').style.width;
+        cleanup();
+
+        const tile = await freeTable({ plan: plan([PLANNED, SECOND]) });
+
+        const rows = within(tile).getAllByTestId('planned-row');
+        expect(rows).toHaveLength(2);
+        expect(rows[0]!.style.height).toBe(rows[1]!.style.height);
+        expect(within(tile).getByTestId('login-symbol').style.width).toBe(sideAlone);
+        expect(tile).toHaveTextContent('Тестенко Петро');
+        expect(tile).toHaveTextContent('Пробний Олег');
+    });
+
+    it('brings «Брак» back the moment somebody sits down', async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(
+            makeStationView(
+                {},
+                {
+                    plan: plan([PLANNED]),
+                    binding: {
+                        worker_id: 41,
+                        full_name: 'Тестенко Петро',
+                        post_label: 'Зварник',
+                        photo_version: 6,
+                        bound_at: '2026-11-27T07:02:00+02:00',
+                    },
+                },
+            ),
+        );
+        renderAt();
+
+        expect(await screen.findByRole('button', { name: 'Брак' })).toBeInTheDocument();
+        expect(screen.queryByTestId('free-table-planned')).toBeNull();
     });
 });

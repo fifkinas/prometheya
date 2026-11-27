@@ -41,12 +41,23 @@ function defectResult(
     };
 }
 
+// «Р-27n» D6: «Брак» shows only while someone is seated, so these tables seat a made-up person.
+const SEATED = {
+    binding: {
+        worker_id: 7,
+        full_name: 'Коваленко Олег',
+        post_label: 'Зварник',
+        photo_version: null,
+        bound_at: '2026-09-19T07:02:00+03:00',
+    },
+};
+
 function renderWeld(kind: 'welding' | 'soldering' = 'welding') {
     return render(
         <QueryClientProvider client={makeQueryClient()}>
             <WeldSolderStation
                 code="weld_1"
-                view={makeStationView({ station_kind: kind })}
+                view={makeStationView({ station_kind: kind }, SEATED)}
                 kind={kind}
             />
         </QueryClientProvider>,
@@ -60,11 +71,14 @@ function renderAssembly() {
         <QueryClientProvider client={makeQueryClient()}>
             <AssemblyStation
                 code="asm_1"
-                view={makeStationView({
-                    code: 'asm_1',
-                    station_kind: 'assembly',
-                    label_uk: 'Збірка 1',
-                })}
+                view={makeStationView(
+                    {
+                        code: 'asm_1',
+                        station_kind: 'assembly',
+                        label_uk: 'Збірка 1',
+                    },
+                    SEATED,
+                )}
             />
         </QueryClientProvider>,
     );

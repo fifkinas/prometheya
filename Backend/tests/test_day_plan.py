@@ -27,6 +27,7 @@ import services.production_service as production
 from core import badges
 from core.errors import ConflictError
 from core.redis_client import redis_client
+from core.schemas import post_label
 from core.security import create_kiosk_token, hash_secret
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import CanvasDocument, WorkerBadge, Workplace
@@ -444,6 +445,8 @@ async def test_the_station_reads_the_plan_block(db, make_worker):
             {
                 "worker_id": named.id,
                 "full_name": "Іваненко Іван",
+                # «Р-27n»: the person's own post, for the free table's screen.
+                "post_label": post_label(named.specialization),
                 "photo_version": None,
             }
         ],
@@ -451,6 +454,8 @@ async def test_the_station_reads_the_plan_block(db, make_worker):
         "note": "До обіду",
         "frame_label": "Пайка",
         "reserved": True,
+        # The document was written without a saver: nobody is named.
+        "seated_by": None,
     }
 
 

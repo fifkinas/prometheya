@@ -15,7 +15,7 @@ import { useFreeTableTile } from './stationLogin';
 import { LoginQrTile } from './StationLoginQrCard';
 import { CHOICE_BASE, CHOICE_OFF, CHOICE_ON, STATION_ACTIONS } from './stationStyles';
 import StationWorkArea from './StationWorkArea';
-import { queuedFeedback, useOutboxAnswers } from './useOutbox';
+import { diagnosticFeedback, queuedFeedback, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
 
 // The inspection bench's own stage (`core.defects.QC_STAGE`), which is where a
@@ -111,6 +111,11 @@ export default function TestingStation({ code, view }: TestingStationProps) {
                 setFeedback(queuedFeedback(delivery.row));
                 return;
             }
+            // «Р-27p»: the printer's test label — the scanner works, nothing recorded.
+            if (delivery.status === 'diagnostic') {
+                setFeedback(diagnosticFeedback(body.serial, delivery.detail));
+                return;
+            }
             const { result } = delivery;
             // «У-4»: a pack of another article than the one before is named.
             const changedFrom = watchArticle(result);
@@ -203,13 +208,17 @@ export default function TestingStation({ code, view }: TestingStationProps) {
             </StationWorkArea>
 
             <div className={STATION_ACTIONS}>
-                <DefectButton armed={defectOpen} onClick={openDefect} />
+                {/* «Р-27n» (P-165 D6): «Брак» and the line about it only
+                    while somebody holds the table. */}
+                {view.binding && <DefectButton armed={defectOpen} onClick={openDefect} />}
                 {/* What the scan does here, beside the one button, so the row
                     keeps its height. */}
-                <p className="flex min-w-0 flex-1 items-center text-st-body text-ink-muted">
-                    Скан записує «Готово». Для браку спершу натисніть «Брак», потім відскануйте
-                    виріб.
-                </p>
+                {view.binding && (
+                    <p className="flex min-w-0 flex-1 items-center text-st-body text-ink-muted">
+                        Скан записує «Готово». Для браку спершу натисніть «Брак», потім відскануйте
+                        виріб.
+                    </p>
+                )}
             </div>
 
             <Modal

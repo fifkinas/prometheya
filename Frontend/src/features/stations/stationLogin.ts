@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 
+import type { TablePlan } from '@/api/production.api';
 import type { StationLoginQr } from '@/hooks/useStationLoginQr';
 
 /**
@@ -16,6 +17,12 @@ import type { StationLoginQr } from '@/hooks/useStationLoginQr';
 export interface StationLoginContextValue {
     qr: StationLoginQr;
     tableLabel: string;
+    /** «Р-27n»: the table's code, for the planned person's photo route. */
+    code?: string;
+    /** «Р-27n»: today's plan for the table, drawn large while it is free. */
+    plan?: TablePlan | null;
+    /** «Р-27n»: who may sit here, in Ukrainian; empty for an open table. */
+    posts?: readonly string[];
     /** Called by the tile as it appears and goes. */
     setTileShown: (shown: boolean) => void;
 }

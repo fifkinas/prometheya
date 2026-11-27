@@ -502,17 +502,22 @@ async def plan_block(db: AsyncSession, workplace_id: int, day: date) -> dict[str
     None when the plan has no card for the table, or the card says «Будь-хто»
     and carries no note: an open table says nothing. A table whose zone names
     posts says them, with the zone's label as `frame_label` («Я-4»).
+
+    «Р-27n» (P-165 D4): each person carries `post_label`, and `seated_by`
+    names who saved today's plan -- only when today's own document knows it
+    (`seated_by_of`), never for the standing plan.
     """
     rule = await rule_for(db, workplace_id, day)
     if rule is None or (not rule.reserved and not rule.note):
         return None
     people: list[dict[str, Any]] = []
     if rule.people:
-        # The name and the photo version, and never the payroll number: the
-        # wall draws initials and the phone the face («И-6» review, 18.10.2026).
+        # The name, the post and the photo version, and never the payroll
+        # number: the free table's screen draws the face large through the
+        # kiosk's narrow photo read («Р-27n»), the phone through its own.
         rows = (
             await db.execute(
-                select(Worker.id, Worker.full_name, WorkerPhoto.version)
+                select(Worker.id, Worker.full_name, Worker.specialization, WorkerPhoto.version)
                 .outerjoin(WorkerPhoto, WorkerPhoto.worker_id == Worker.id)
                 .where(Worker.id.in_(rule.people), *on_the_floor())
             )
@@ -526,6 +531,7 @@ async def plan_block(db: AsyncSession, workplace_id: int, day: date) -> dict[str
                 {
                     "worker_id": row.id,
                     "full_name": row.full_name,
+                    "post_label": post_label(row.specialization) if row.specialization else None,
                     "photo_version": int(row.version) if row.version is not None else None,
                 }
             )
@@ -535,4 +541,34 @@ async def plan_block(db: AsyncSession, workplace_id: int, day: date) -> dict[str
         "note": rule.note,
         "frame_label": rule.frame_label,
         "reserved": rule.reserved,
+        "seated_by": await seated_by_of(db, day) if people else None,
     }
+
+
+async def seated_by_of(db: AsyncSession, day: date) -> str | None:
+    """Who saved the day's own plan, as the wall may name them, or None.
+
+    The document keeps a copied name (`updated_by_name`), not an id, so the
+    name is given only when it is exactly one person on the floor and nobody
+    hidden or archived carries it -- a hidden person is never named, and an
+    unknown or ambiguous saver says nothing. The standing plan
+    (`DEFAULT_KEY`) is not «today's seating» and names nobody.
+    """
+    name = (
+        await db.execute(
+            select(CanvasDocument.updated_by_name).where(CanvasDocument.doc_key == day_key(day))
+        )
+    ).scalar_one_or_none()
+    if not name:
+        return None
+    rows = (
+        await db.execute(
+            select(Worker.archived_at, Worker.is_hidden).where(Worker.full_name == name)
+        )
+    ).all()
+    if len(rows) != 1:
+        return None
+    archived_at, is_hidden = rows[0]
+    if archived_at is not None or is_hidden is True:
+        return None
+    return str(name)

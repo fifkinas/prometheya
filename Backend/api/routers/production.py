@@ -690,6 +690,37 @@ async def get_station(code: str, db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.station_view(db, code))
 
 
+# Half a day, private: the permission behind this read is today's plan, so a
+# face must not outlive the day in a cache the way `/workers/{id}/photo`'s
+# month-long immutable answer may. The `?v=` (photo_version) still changes the
+# URL when the photo does.
+_STATION_PHOTO_CACHE = "private, max-age=43200"
+
+
+@router.get("/station/{code}/people/{worker_id}/photo", dependencies=[_station])
+async def get_station_person_photo(
+    code: str,
+    worker_id: int,
+    size: Literal["thumb", "full"] = "full",
+    db: AsyncSession = Depends(get_db),
+    kiosk_token: str | None = Cookie(None),
+) -> Response:
+    """The free table's planned person, large («Р-27n», P-165 D3).
+
+    Only a person in today's plan for this table or seated at it; anything
+    else is the same 404 (`production.station_person_photo`). `media_type` is
+    stated exactly: every answer carries `nosniff`.
+    """
+    data = await production.station_person_photo(
+        db, code, worker_id, size, bound_table=kiosk_table(kiosk_token)
+    )
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": _STATION_PHOTO_CACHE},
+    )
+
+
 class TabletBeat(BaseModel):
     """What a station page knows about the tablet it runs on («Т-2b»).
 

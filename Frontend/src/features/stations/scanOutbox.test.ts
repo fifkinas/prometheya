@@ -283,6 +283,24 @@ describe('the flush («СК-20» D6)', () => {
         expect(answers[0]).toMatchObject({ kind: 'sent', result: replayed });
     });
 
+    it('answers the printer test label as a diagnostic, live and replayed, and keeps nothing («Р-27p»)', async () => {
+        const word = 'Сканер працює. Це тестова етикетка принтера — виробу за нею немає.';
+        vi.spyOn(productionApi, 'scan').mockResolvedValue({ diagnostic: true, detail: word });
+
+        expect(await deliver(WORK('0000000000'))).toEqual({ status: 'diagnostic', detail: word });
+        expect(outboxState().rows).toHaveLength(0);
+
+        await holding(row('0000000000'));
+        const answers: OutboxAnswer[] = [];
+        onOutboxAnswer((answer) => answers.push(answer));
+        await flushOutbox();
+
+        expect(answers).toHaveLength(1);
+        expect(answers[0]).toMatchObject({ kind: 'diagnostic', detail: word });
+        expect(outboxState().rows).toHaveLength(0);
+        expect(outboxState().refused).toHaveLength(0);
+    });
+
     it('drops a refused row, says the refusal, and goes on to the next', async () => {
         await holding(row('0000000017'), row('0000000025'));
         const sentence = 'Цей виріб ще не зварений — відправте його на зварювання.';

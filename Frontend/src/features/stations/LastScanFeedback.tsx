@@ -56,6 +56,11 @@ export type StationFeedback =
       }
     | { kind: 'refusal'; serial: string; message: string; at: number }
     /**
+     * «Р-27p» (P-163 D4): the printer's test label. Nothing recorded and
+     * nothing refused — the scanner works; `message` is the server's sentence.
+     */
+    | { kind: 'diagnostic'; serial: string; message: string; at: number }
+    /**
      * «СК-20»: the server did not answer; the scan is kept on this device and
      * goes by itself. Amber, never green: nothing is recorded yet.
      * `waiting` is the chain rule's «retry in a minute» for it.
@@ -209,6 +214,8 @@ function cueOf(feedback: StationFeedback): ScanFlashCue | null {
             return { tone: 'accepted', text: null };
         case 'refusal':
             return { tone: 'refused', text: feedback.message };
+        case 'diagnostic':
+            return { tone: 'neutral', text: null };
         case 'defect':
             return { tone: 'refused', text: feedback.result.message };
     }
@@ -251,28 +258,46 @@ function shortText(length: number): string {
  * on it: red for a refusal or a broken burst, amber for a scan kept on this
  * device («СК-20»).
  */
-function refusalOf(feedback: StationFeedback | null, notice: ScannerNotice | null) {
+type StripLook = 'refused' | 'queued' | 'neutral';
+
+interface Strip {
+    text: string;
+    read: { serial: string; at: number } | null;
+    look: StripLook;
+}
+
+function refusalOf(feedback: StationFeedback | null, notice: ScannerNotice | null): Strip | null {
     if (notice?.kind === 'short') {
-        return { text: shortText(notice.length), read: null, queued: false };
+        return { text: shortText(notice.length), read: null, look: 'refused' };
     }
     if (notice?.kind === 'no-enter') {
-        return { text: noEnterScanText(notice.text), read: null, queued: false };
+        return { text: noEnterScanText(notice.text), read: null, look: 'refused' };
     }
-    if (feedback?.kind === 'refusal') {
+    if (feedback?.kind === 'refusal' || feedback?.kind === 'diagnostic') {
         return {
             text: feedback.message,
             read: { serial: feedback.serial, at: feedback.at },
-            queued: false,
+            look: feedback.kind === 'refusal' ? 'refused' : 'neutral',
         };
     }
     if (feedback?.kind === 'queued') {
         const { waiting } = feedback;
         let text = QUEUED_TEXT;
         if (waiting) text = waiting.stuck ? CHAIN_STUCK_TEXT : chainWaitText(waiting.attempts);
-        return { text, read: { serial: feedback.serial, at: feedback.at }, queued: true };
+        return { text, read: { serial: feedback.serial, at: feedback.at }, look: 'queued' };
     }
     return null;
 }
+
+/**
+ * The strip's look: red for a refusal, amber for a scan kept on the device,
+ * the raised surface for the printer's test label («Р-27p»).
+ */
+const STRIP_LOOK: Record<StripLook, string> = {
+    refused: 'border-danger bg-danger/10 text-ink',
+    queued: 'border-warning bg-warning/10 text-warning',
+    neutral: 'border-line-strong bg-surface-raised text-ink',
+};
 
 const STRIP = 'rounded-md px-[2vmin] py-[1vmin] text-st-body font-semibold';
 const STRIP_WARNING = `${STRIP} bg-warning/10 text-warning`;
@@ -387,6 +412,8 @@ export default function LastScanFeedback({
     if (idle && feedback === null && notice === null && !lead) return <>{idle}</>;
 
     const refusal = refusalOf(feedback, notice);
+    // The test label's strip is no refusal: the pack before it stays bright.
+    const dims = refusal !== null && refusal.look !== 'neutral';
     // The tile is the answer itself, or — under a refusal or a scan kept on
     // the device — the pack before it.
     const tileSource = feedback && recorded(feedback) ? feedback : kept;
@@ -415,18 +442,17 @@ export default function LastScanFeedback({
                     className="flex min-h-0 flex-1 flex-col gap-[1.2vmin]"
                 >
                     <span className="overline">Останнє сканування</span>
-                    {/* «Р-27»: a refusal is drawn once, as the centred card of
-                        `ScanFlash` (aria-hidden there); here it stays only
-                        for the screen reader. A scan kept on the device is
-                        not a refusal and keeps its own yellow strip. */}
+                    {/* «Р-27p» (P-163 D3): the centred card of `ScanFlash`
+                        leaves after eight seconds or a touch, so the refusal
+                        is drawn here as well, in its red look with the time,
+                        until the next scan — and it wraps, never clips. A
+                        scan kept on the device keeps its yellow strip, the
+                        printer's test label a neutral one. */}
                     {refusal && (
                         <div
                             data-testid="refusal-text"
-                            className={
-                                refusal.queued
-                                    ? 'shrink-0 rounded-md border-2 border-warning bg-warning/10 px-[2vmin] py-[1.2vmin] text-warning'
-                                    : 'sr-only'
-                            }
+                            data-look={refusal.look}
+                            className={`shrink-0 rounded-md border-2 px-[2vmin] py-[1.2vmin] ${STRIP_LOOK[refusal.look]}`}
                         >
                             <p className="text-st-header font-semibold">{refusal.text}</p>
                             {refusal.read && (
@@ -452,7 +478,7 @@ export default function LastScanFeedback({
                                 dateTime={shown.dateTime}
                                 message={shown.message}
                                 messageTone={TONE_TEXT[shown.tone]}
-                                dimmed={refusal !== null}
+                                dimmed={dims}
                             />
                         ) : (
                             !refusal && (
@@ -517,7 +543,7 @@ export default function LastScanFeedback({
 
             {pictured && card && (
                 <div
-                    className={`flex min-h-0 min-w-0 flex-col gap-[1vmin] transition-opacity ${refusal ? 'opacity-40' : ''}`}
+                    className={`flex min-h-0 min-w-0 flex-col gap-[1vmin] transition-opacity ${dims ? 'opacity-40' : ''}`}
                 >
                     <div className="min-h-0 w-full min-w-0 flex-1" data-testid="scan-preview">
                         <BatteryPreview
@@ -528,7 +554,7 @@ export default function LastScanFeedback({
                             stage={stage}
                         />
                     </div>
-                    {!refusal && (
+                    {!dims && (
                         <div className="flex shrink-0 flex-col gap-[0.5vmin] text-st-body">
                             <p className="text-ink">
                                 {pictured.result.event.stage === 'assembled'
