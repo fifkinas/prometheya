@@ -264,6 +264,25 @@ async def test_a_cookie_bound_to_another_table_is_a_404(client, db, make_worker)
     assert answer.status_code == 404
 
 
+async def test_a_claimless_kiosk_cookie_is_a_404_even_where_the_person_is_planned(
+    client, db, make_worker
+):
+    # The wall tablet's cookie, or one minted before «СК-28», names no table:
+    # it fails closed, while a cookie bound to this table still gets the photo.
+    person = await make_worker("worker")
+    table = await make_table(db)
+    await with_photo(db, person.id)
+    await write_plan(db, day_plan.day_key(today_kyiv()), [card(table, [person])])
+
+    claimless = await client.get(photo_url(table, person.id), headers=station())
+    bound = await client.get(photo_url(table, person.id), headers=station(table))
+
+    assert claimless.status_code == 404
+    assert claimless.json()["detail"] == production.NO_STATION_PHOTO
+    assert bound.status_code == 200, bound.text
+    assert bound.content == FULL
+
+
 async def test_a_planned_person_without_a_photo_is_the_same_404(client, db, make_worker):
     person = await make_worker("worker")
     table = await make_table(db)

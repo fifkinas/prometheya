@@ -5205,11 +5205,13 @@ async def station_person_photo(
     The narrowest read a kiosk cookie gets: the person must be on the floor
     (not archived, not hidden) AND in today's plan for THIS table or seated at
     it now. Yesterday's plan, another table's plan, a person who left the
-    table -- all 404, the same sentence as «no photo uploaded». A kiosk cookie
-    bound to another table may not ask about this one: the page names a table,
-    the cookie's bond is the server's word.
+    table -- all 404, the same sentence as «no photo uploaded». Only a kiosk
+    cookie bound to THIS table may ask: the page names a table, the cookie's
+    bond is the server's word. A cookie with no table claim (the wall
+    tablet's, or one minted before «СК-28») fails closed -- otherwise it could
+    read the photo of a person planned at any table.
     """
-    if bound_table is not None and bound_table != (code or "").strip().lower():
+    if bound_table is None or bound_table != (code or "").strip().lower():
         raise NotFoundError(NO_STATION_PHOTO)
     try:
         workplace = await _workplace(db, code)
