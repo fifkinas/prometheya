@@ -90,7 +90,7 @@ export default function PcSticker({
                     <img
                         src={`data:image/png;base64,${preview.data.png}`}
                         alt={`Наклейка «${preview.data.text}»`}
-                        className="h-auto max-w-full rounded"
+                        className="h-auto max-h-[200px] w-auto max-w-full rounded"
                     />
                 )}
                 {preview.isError && (
