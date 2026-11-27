@@ -212,9 +212,10 @@ export default function StationHeader({
         // «До норми ≈ …» that stood here left the station with this pass
         // (P-82 item 4): the remainder is the person column's, in pieces.
         strip = <p className="min-w-0 truncate tnum text-ink-muted">{lastPrintText(view.batch)}</p>;
-    } else if (!bound && view.plan) {
+    } else if (!bound && view.plan && !qrTileShown) {
         // «И-6d»: whom today's plan puts here, before anybody sits — the
-        // name a stranger reads before he scans.
+        // name a stranger reads before he scans. «Р-27n» (P-165 D6): not
+        // while the free table's tile is up — its big block says it.
         const line = planText(view.plan);
         if (line) {
             strip = (

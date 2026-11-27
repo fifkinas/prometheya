@@ -930,8 +930,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
 
             <div className={STATION_ACTIONS}>
                 {/* «КЯ-1»: a bad pack picked up here is put aside here, with
-                    the same weight as the testing bench's «Брак». */}
-                <DefectButton armed={defect.isOpen} onClick={defect.open} />
+                    the same weight as the testing bench's «Брак». «Р-27n»
+                    (P-165 D6): only while somebody holds the table. */}
+                {view.binding && <DefectButton armed={defect.isOpen} onClick={defect.open} />}
                 {defect.dialog}
                 {/* The confirmation card puts its print button here, so the
                     run is printed from the row every other action is in. */}

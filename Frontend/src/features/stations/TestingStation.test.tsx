@@ -29,16 +29,28 @@ function scanBurst(serial: string) {
     fireEvent.keyDown(document.body, { key: 'Enter' });
 }
 
+// «Р-27n» D6: «Брак» shows only while someone is seated, so the bench seats a made-up person.
 function renderBench() {
     return render(
         <QueryClientProvider client={makeQueryClient()}>
             <TestingStation
                 code="vtk_1"
-                view={makeStationView({
-                    code: 'vtk_1',
-                    station_kind: 'testing',
-                    label_uk: 'ВТК 1',
-                })}
+                view={makeStationView(
+                    {
+                        code: 'vtk_1',
+                        station_kind: 'testing',
+                        label_uk: 'ВТК 1',
+                    },
+                    {
+                        binding: {
+                            worker_id: 7,
+                            full_name: 'Коваленко Олег',
+                            post_label: 'Контролер',
+                            photo_version: null,
+                            bound_at: '2026-09-19T07:02:00+03:00',
+                        },
+                    },
+                )}
             />
         </QueryClientProvider>,
     );

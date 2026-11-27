@@ -208,13 +208,17 @@ export default function TestingStation({ code, view }: TestingStationProps) {
             </StationWorkArea>
 
             <div className={STATION_ACTIONS}>
-                <DefectButton armed={defectOpen} onClick={openDefect} />
+                {/* «Р-27n» (P-165 D6): «Брак» and the line about it only
+                    while somebody holds the table. */}
+                {view.binding && <DefectButton armed={defectOpen} onClick={openDefect} />}
                 {/* What the scan does here, beside the one button, so the row
                     keeps its height. */}
-                <p className="flex min-w-0 flex-1 items-center text-st-body text-ink-muted">
-                    Скан записує «Готово». Для браку спершу натисніть «Брак», потім відскануйте
-                    виріб.
-                </p>
+                {view.binding && (
+                    <p className="flex min-w-0 flex-1 items-center text-st-body text-ink-muted">
+                        Скан записує «Готово». Для браку спершу натисніть «Брак», потім відскануйте
+                        виріб.
+                    </p>
+                )}
             </div>
 
             <Modal

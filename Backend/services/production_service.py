@@ -5187,6 +5187,54 @@ async def phone_workplace(db: AsyncSession, worker: Worker, code: str) -> dict[s
     }
 
 
+# The kiosk photo read's one refusal: the same 404 for every reason, so a
+# station cannot tell «not planned here» from «no such person» or «no photo».
+NO_STATION_PHOTO = "Фото не знайдено"
+
+
+async def station_person_photo(
+    db: AsyncSession,
+    code: str,
+    worker_id: int,
+    size: Literal["thumb", "full"],
+    *,
+    bound_table: str | None,
+) -> bytes:
+    """A person's photo for a free table's screen («Р-27n», P-165 D3), or 404.
+
+    The narrowest read a kiosk cookie gets: the person must be on the floor
+    (not archived, not hidden) AND in today's plan for THIS table or seated at
+    it now. Yesterday's plan, another table's plan, a person who left the
+    table -- all 404, the same sentence as «no photo uploaded». A kiosk cookie
+    bound to another table may not ask about this one: the page names a table,
+    the cookie's bond is the server's word.
+    """
+    if bound_table is not None and bound_table != (code or "").strip().lower():
+        raise NotFoundError(NO_STATION_PHOTO)
+    try:
+        workplace = await _workplace(db, code)
+    except NotFoundError:
+        raise NotFoundError(NO_STATION_PHOTO) from None
+    on_floor = (
+        await db.execute(select(Worker.id).where(Worker.id == worker_id, *day_plan.on_the_floor()))
+    ).scalar_one_or_none()
+    if on_floor is None:
+        raise NotFoundError(NO_STATION_PHOTO)
+    rule = await day_plan.rule_for(db, workplace.id, today_kyiv())
+    planned = rule is not None and worker_id in rule.people
+    if not planned:
+        binding = await _open_binding_at(db, workplace.id)
+        if binding is None or binding.worker_id != worker_id:
+            raise NotFoundError(NO_STATION_PHOTO)
+    column = WorkerPhoto.thumb if size == "thumb" else WorkerPhoto.full
+    data = (
+        await db.execute(select(column).where(WorkerPhoto.worker_id == worker_id))
+    ).scalar_one_or_none()
+    if data is None:
+        raise NotFoundError(NO_STATION_PHOTO)
+    return bytes(data)
+
+
 # =============================================================================
 # The table a person holds, read and used from their own phone («М-5», 17.09.2026)
 # =============================================================================

@@ -253,6 +253,17 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
                 );
             } else if (method === 'GET' && pathname === '/api/v1/production/defect-reasons') {
                 answer = mock.defectOptions ?? ok({ reasons: [], stages: [] });
+            } else if (
+                method === 'GET' &&
+                /^\/api\/v1\/production\/station\/[^/]+\/people\/\d+\/photo$/.test(pathname)
+            ) {
+                // «Р-27n»: the planned person's face, a plain 3:4 placeholder.
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'image/svg+xml',
+                    body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#8a8f98"/></svg>',
+                });
+                return;
             } else if (method === 'GET' && pathname.startsWith('/api/v1/catalog/battery/')) {
                 const id = Number(/^\/api\/v1\/catalog\/battery\/(\d+)\//.exec(pathname)?.[1]);
                 const card = CARDS.find((candidate) => candidate.id === id) ?? CARD;
@@ -313,8 +324,9 @@ async function wedgeScan(page: Page, serial: string): Promise<void> {
 
 /**
  * The whole-screen flash («СК-14») is over, so the screenshot shows the screen
- * under it. A refusal never goes by itself since «Р-27»: it settles faint
- * with its card until the next scan, and that settled step is its end.
+ * under it. A refusal settles faint with its card and leaves eight seconds
+ * from the scan since «Р-27p»; the settled step is taken as its end here, so
+ * the run does not wait out the hold.
  */
 async function flashGone(page: Page): Promise<void> {
     await expect(
@@ -416,6 +428,48 @@ async function proveOneScreen(
 
 const weldFree = (): StationView =>
     makeStationView({}, { current_battery: CURRENT, qr_base_url: 'https://svarog.net.ua' });
+/** «Р-27n»: made-up people today's plan puts at the free welding table. */
+const PLANNED_ONE = {
+    worker_id: 41,
+    full_name: 'Тестенко Петро Олександрович',
+    post_label: 'Зварник',
+    photo_version: 6,
+};
+const PLANNED_TWO = {
+    worker_id: 42,
+    full_name: 'Пробний Олег',
+    post_label: 'Паяльник',
+    photo_version: null,
+};
+/** The longest name a card may carry: it goes under the photo, never cut mid-word. */
+const PLANNED_LONG = {
+    ...PLANNED_ONE,
+    full_name: 'Тестенко-Довгопрізвищенко Петро Олександрович',
+};
+const weldPlanned = (people: (typeof PLANNED_ONE | typeof PLANNED_TWO)[]): StationView =>
+    makeStationView(
+        {},
+        {
+            current_battery: CURRENT,
+            qr_base_url: 'https://svarog.net.ua',
+            plan: {
+                people,
+                posts: [],
+                note: 'До обіду',
+                frame_label: null,
+                reserved: true,
+                seated_by: 'Зразковий Майстер',
+            },
+        },
+    );
+/** The code's side on the planned free table, as P-165's picture F-B measures it. */
+const PLANNED_MIN_SIDE: Record<string, number> = {
+    '1024x768': 400,
+    '1280x800': 440,
+    '1366x768': 400,
+    '1920x1080': 600,
+    '800x1280': 300,
+};
 const weldBound = (): StationView =>
     makeStationView({}, { current_battery: CURRENT, binding: BINDING });
 const assemblyBound = (): StationView =>
@@ -494,6 +548,60 @@ for (const viewport of VIEWPORTS) {
                 ).toBeVisible();
                 await proveOneScreen(page, name('station-idle'), 'station-root', unanswered);
             });
+
+            for (const [state, people] of [
+                ['planned-one', [PLANNED_ONE]],
+                ['planned-long', [PLANNED_LONG]],
+                ['planned-two', [PLANNED_ONE, PLANNED_TWO]],
+            ] as const) {
+                test(`station: free table, ${state} («Р-27n»)`, async ({ page }) => {
+                    const unanswered = await mockStation(page, {
+                        station: ok(weldPlanned([...people])),
+                    });
+                    await page.goto('/station/weld_1');
+                    const tile = page.getByTestId('free-table-planned');
+                    await expect(tile).toBeVisible();
+                    await expect(tile).toContainText('Сьогодні за цим столом');
+                    await expect(tile).toContainText(people[0].full_name);
+                    await expect(page.getByRole('button', { name: 'Брак' })).toHaveCount(0);
+                    // The code keeps the design's size whatever the people.
+                    const symbol = await page.getByTestId('login-symbol').boundingBox();
+                    expect(symbol?.width ?? 0).toBeGreaterThanOrEqual(PLANNED_MIN_SIDE[size] ?? 0);
+                    // The approved picture: the name beside the photo on the
+                    // tablet and the monitor, under it at 1024; a name whose
+                    // longest word does not fit the column goes under too.
+                    const where = {
+                        '1280x800': 'beside',
+                        '1920x1080': 'beside',
+                        '1024x768': 'under',
+                    }[size as '1280x800' | '1920x1080' | '1024x768'] as string | undefined;
+                    if (state === 'planned-one' && where) {
+                        await expect(page.getByTestId('planned-row')).toHaveAttribute(
+                            'data-name',
+                            where,
+                        );
+                    }
+                    if (state === 'planned-long' && size === '1024x768') {
+                        await expect(page.getByTestId('planned-row')).toHaveAttribute(
+                            'data-name',
+                            'under',
+                        );
+                    }
+                    // The name wraps inside its column; nothing is cut.
+                    const cut = await tile.evaluate((root) =>
+                        Array.from(root.querySelectorAll('p'))
+                            .filter((p) => p.scrollWidth > p.clientWidth + 1)
+                            .map((p) => p.textContent ?? ''),
+                    );
+                    expect(cut, 'clipped lines').toEqual([]);
+                    await proveOneScreen(
+                        page,
+                        name(`station-${state}`),
+                        'station-root',
+                        unanswered,
+                    );
+                });
+            }
 
             test('station: a worker at the table, no scan yet', async ({ page }) => {
                 const unanswered = await mockStation(page, {

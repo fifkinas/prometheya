@@ -512,9 +512,13 @@ function StationScreen({ code, view, isError, updatedAt, homing }: StationScreen
     );
     const [qrTileShown, setTileShown] = useState(false);
     const tableLabel = view.workplace.label_uk;
+    const plan = view.plan ?? null;
+    // «Р-27n»: who may sit here — today's plan first, else the table's own
+    // posts; the free tile's «Сідає будь-хто з постом: …».
+    const posts = plan && plan.posts.length > 0 ? plan.posts : view.allowed_posts_labels;
     const login = useMemo<StationLoginContextValue>(
-        () => ({ qr: loginQr, tableLabel, setTileShown }),
-        [loginQr, tableLabel],
+        () => ({ qr: loginQr, tableLabel, code, plan, posts, setTileShown }),
+        [loginQr, tableLabel, code, plan, posts],
     );
 
     return (

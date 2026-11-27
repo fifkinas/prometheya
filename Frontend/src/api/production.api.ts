@@ -384,6 +384,8 @@ export const TablePlanSchema = z.object({
         z.object({
             worker_id: z.number().int(),
             full_name: z.string(),
+            /** «Р-27n»: the person's own post, for the free table's screen. */
+            post_label: z.string().nullish(),
             photo_version: z.number().int().nullable(),
         }),
     ),
@@ -391,6 +393,8 @@ export const TablePlanSchema = z.object({
     note: z.string().nullable(),
     frame_label: z.string().nullable(),
     reserved: z.boolean(),
+    /** «Р-27n»: who saved today's own plan, only when the server may name them. */
+    seated_by: z.string().nullish(),
 });
 export type TablePlan = z.infer<typeof TablePlanSchema>;
 
