@@ -50,6 +50,7 @@ import sys
 import time
 from collections import deque
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Any, NamedTuple
 
 logger = logging.getLogger("waker")
@@ -305,15 +306,14 @@ def handle(conn: socket.socket, waker: Waker) -> dict[str, Any]:
 
 def bind(path: str) -> socket.socket:
     """The listening socket: the old file unlinked first, the new one 0660."""
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(path)
+    Path(path).unlink(missing_ok=True)
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     previous = os.umask(0o117)
     try:
         server.bind(path)
     finally:
         os.umask(previous)
-    os.chmod(path, SOCKET_MODE)
+    Path(path).chmod(SOCKET_MODE)
     server.listen(8)
     return server
 

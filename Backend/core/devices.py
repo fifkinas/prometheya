@@ -238,14 +238,28 @@ def clean_devices(raw: object) -> list[dict] | None:
 DEVICES_SINCE_VERSION = (1, 1)
 
 
-def reports_devices(agent_version: str | None) -> bool:
-    """Whether an agent of this version reports its devices (and takes commands)."""
+# The first release that reports its wired cards (`station.net`) and relays a
+# wake for a neighbour («ПГ-3a»). Below it the PC is never woken from the panel.
+NET_SINCE_VERSION = (1, 2)
+
+
+def _at_least(agent_version: str | None, since: tuple[int, int]) -> bool:
     parts: list[int] = []
     for piece in (agent_version or "").split(".")[:3]:
-        if not piece.isdigit():
+        if not piece.isascii() or not piece.isdigit():
             break
         parts.append(int(piece))
-    return bool(parts) and tuple(parts) >= DEVICES_SINCE_VERSION
+    return bool(parts) and tuple(parts) >= since
+
+
+def reports_devices(agent_version: str | None) -> bool:
+    """Whether an agent of this version reports its devices (and takes commands)."""
+    return _at_least(agent_version, DEVICES_SINCE_VERSION)
+
+
+def reports_net(agent_version: str | None) -> bool:
+    """Whether an agent of this version reports its cards and relays a wake."""
+    return _at_least(agent_version, NET_SINCE_VERSION)
 
 
 def is_display(device: dict) -> bool:

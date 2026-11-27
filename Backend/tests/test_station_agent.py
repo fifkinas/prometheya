@@ -109,7 +109,7 @@ class CountingStation(agent.Station):
         runs: dict[str, tuple[int, str, str]] | None = None,
     ) -> None:
         super().__init__(
-            transport, device, key, inventory or agent.Inventory(NOWHERE, NOWHERE, NOWHERE)
+            transport, device, key, inventory or agent.Inventory(NOWHERE, NOWHERE, NOWHERE, NOWHERE)
         )
         self.sleeps: list[float] = []
         self.runs = runs or {}
@@ -406,7 +406,7 @@ def a_station_pc(tmp_path: Path) -> agent.Inventory:
 
     uptime = tmp_path / "uptime"
     uptime.write_text("273600.52 1094000.11\n")
-    return agent.Inventory(usb, drm, uptime)
+    return agent.Inventory(usb, drm, uptime, NOWHERE)
 
 
 def test_the_walk_reports_every_device_but_hubs_interfaces_and_empty_ports(tmp_path):
@@ -447,7 +447,7 @@ def test_the_walk_caps_the_list_and_cuts_every_string(tmp_path):
     usb.mkdir()
     for n in range(40):
         _usb(usb, f"1-{n + 1}", idVendor="0c2e", idProduct="0b61", product="P" * 200)
-    inventory = agent.Inventory(usb, NOWHERE, NOWHERE)
+    inventory = agent.Inventory(usb, NOWHERE, NOWHERE, NOWHERE)
 
     devices = inventory.devices()
 
@@ -456,7 +456,7 @@ def test_the_walk_caps_the_list_and_cuts_every_string(tmp_path):
 
 
 def test_a_pc_without_sysfs_reports_nothing_rather_than_failing():
-    inventory = agent.Inventory(NOWHERE, NOWHERE, NOWHERE)
+    inventory = agent.Inventory(NOWHERE, NOWHERE, NOWHERE, NOWHERE)
 
     assert inventory.devices() == []
     assert inventory.uptime_seconds() is None
@@ -495,11 +495,13 @@ def test_a_poll_carries_the_pc_and_its_devices_and_the_server_accepts_them(tmp_p
     station.run(rounds=1)
 
     [(_, payload, _)] = transport.calls
-    assert payload["agent_version"] == "1.1"
+    assert payload["agent_version"] == "1.2"
     assert payload["station"] == {
         "hostname": "station-1",
         "uptime_seconds": 273600,
         "kiosk_units": ["1_1"],
+        # «ПГ-3a»: a tree with no wired card reports an empty list.
+        "net": [],
     }
     assert clean_station(payload["station"]) == payload["station"]
     assert len(payload["devices"]) == 4
@@ -752,7 +754,7 @@ def test_the_seam_answers_127_when_the_program_is_missing(tmp_path, monkeypatch)
         FakeTransport([OK_ACK]),  # type: ignore[arg-type]
         RecordingDevice(),
         "k",
-        agent.Inventory(NOWHERE, NOWHERE, NOWHERE),
+        agent.Inventory(NOWHERE, NOWHERE, NOWHERE, NOWHERE),
     )
 
     code, out, err = station._run([str(tmp_path / "no-such-systemctl"), "reboot"])
