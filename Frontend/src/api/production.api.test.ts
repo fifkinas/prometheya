@@ -27,6 +27,7 @@ import {
     StationViewSchema,
     TablePrinterChoicesSchema,
     TablePrinterSchema,
+    TablesWithDevicesSchema,
     UnitViewSchema,
     WorkerScansSchema,
     WorkplaceSchema,
@@ -258,6 +259,46 @@ const PHONE_WORKPLACE = {
     own_binding: { code: 'weld_2', label_uk: 'Зварювання 2' },
 };
 
+// «Я-20»: what stands on a table, as a holder of manage_devices reads it.
+const TABLES_WITH_DEVICES = {
+    zones: [],
+    tables: [
+        {
+            id: 12,
+            code: 'a1_2',
+            label_uk: 'Складання 1_2',
+            station_kind: 'assembly',
+            is_active: true,
+            on_scheme: true,
+            zone: { id: 'zone-a', label: 'Складання' },
+            held: false,
+            devices: [
+                {
+                    kind: 'tablet',
+                    id: '3',
+                    name: 'Планшет 3',
+                    state: 'online',
+                    seen_at: '2026-11-26T08:00:00Z',
+                    battery: 70,
+                    plugged: true,
+                },
+                {
+                    kind: 'pc',
+                    id: 'page-1',
+                    name: 'station-a12',
+                    state: 'offline',
+                    seen_at: null,
+                    battery: null,
+                    plugged: null,
+                },
+            ],
+            printer: null,
+            refusals: { tablet: null, pc: null },
+            here: { tablet: 'тут', pc: 'тут' },
+        },
+    ],
+};
+
 beforeEach(() => {
     vi.clearAllMocks();
 });
@@ -383,6 +424,18 @@ describe('the schemas accept what the contract promises', () => {
             'a table that prints where the plant prints',
             WorkplaceWithBindingSchema,
             { ...WORKPLACE, binding: null, printer_id: null, printer_label: null },
+        ],
+        ['TablesWithDevices (a device manager)', TablesWithDevicesSchema, TABLES_WITH_DEVICES],
+        [
+            'TablesWithDevices for a reader without manage_devices: every device id null',
+            TablesWithDevicesSchema,
+            {
+                ...TABLES_WITH_DEVICES,
+                tables: TABLES_WITH_DEVICES.tables.map((table) => ({
+                    ...table,
+                    devices: table.devices.map((device) => ({ ...device, id: null })),
+                })),
+            },
         ],
         ['ProductionSettings', ProductionSettingsSchema, { current_battery: BATTERY }],
         ['ProductionDashboard', ProductionDashboardSchema, DASHBOARD],

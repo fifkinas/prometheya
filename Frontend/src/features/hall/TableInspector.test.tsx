@@ -244,6 +244,30 @@ describe('TableInspector and the rights', () => {
         expect(within(devices).queryByLabelText('Поставити пристрій…')).toBeNull();
     });
 
+    it('names the devices for a reader whose payload carries no device id', async () => {
+        const tablet = FACTS.devices[0]!;
+        vi.mocked(productionApi.getTableDevices).mockResolvedValue({
+            zones: [],
+            tables: [
+                {
+                    ...FACTS,
+                    devices: [
+                        ...FACTS.devices.map((device) => ({ ...device, id: null })),
+                        { ...tablet, id: null, name: 'Планшет 4' },
+                    ],
+                },
+            ],
+        });
+        render(wrap(<TableInspector workplaceId={12} canProduction={false} canDevices={false} />));
+
+        const devices = await screen.findByRole('region', { name: 'Пристрої на столі' });
+        expect(await within(devices).findByText('Планшет 3')).toBeInTheDocument();
+        expect(within(devices).getByText('Планшет 4')).toBeInTheDocument();
+        expect(within(devices).getByText('ПК station-a12')).toBeInTheDocument();
+        expect(within(devices).getAllByRole('listitem')).toHaveLength(3);
+        expect(within(devices).queryByRole('combobox')).toBeNull();
+    });
+
     it('says a printer on a revoked PC is out of reach', async () => {
         vi.mocked(productionApi.getTableDevices).mockResolvedValue({
             zones: [],

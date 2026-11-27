@@ -1325,3 +1325,91 @@ async def test_each_table_names_its_zone_devices_printer_and_refusals_in_scheme_
     assert zone["stage"] == "soldering"
     assert re.fullmatch(r"s\d+_\d+", zone["suggested_code"])
     assert zone["suggested_label"].startswith("Пайка ")
+
+
+# The P-161 amendment: a device's id is what a screen presents to be its table,
+# so only a holder of MANAGE_DEVICES reads it; a reader of the hall gets None.
+
+
+async def _table_with_a_tablet_and_a_page(client, db, make_worker, auth_cookie, monkeypatch):
+    from datetime import UTC, datetime
+
+    from database.models import StationTablet
+    from services import station_pages
+
+    lead = await make_worker("shift_lead")
+    table = await make_table(db, "s9_41")
+    tablet = StationTablet(
+        device_id="p161a-tablet-01",
+        workplace_id=table.id,
+        model="SM-X230",
+        label_uk="Планшет 7",
+        battery=64,
+        plugged=False,
+        last_seen_at=datetime.now(UTC),
+    )
+    db.add(tablet)
+    await db.flush()
+    page = station_pages.Page(
+        device_id="p161a-page-1",
+        code="s9_41",
+        address="10.20.0.44",
+        seen_at=datetime.now(UTC),
+    )
+
+    async def pages():
+        return station_pages.Pages(
+            available=True, by_id={page.device_id: page}, by_address={"10.20.0.44": page.device_id}
+        )
+
+    monkeypatch.setattr(station_pages, "read_pages", pages)
+    await drawn(client, db, lead, auth_cookie, [ZONE, table_item(table, "wp-41")])
+    return lead, table, tablet
+
+
+async def test_a_reader_of_the_hall_sees_names_and_states_and_no_device_id(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    from core.permissions import Permission
+    from core.security import permissions_for
+
+    _, table, _ = await _table_with_a_tablet_and_a_page(
+        client, db, make_worker, auth_cookie, monkeypatch
+    )
+    reader = await make_worker("shift_lead", revoked_permissions=[Permission.MANAGE_DEVICES.value])
+    assert Permission.VIEW_PRODUCTION in permissions_for(reader)
+    assert Permission.MANAGE_DEVICES not in permissions_for(reader)
+
+    resp = await client.get(f"{WORKPLACES}/devices", headers=auth_cookie(reader))
+
+    assert resp.status_code == 200, resp.text
+    row = next(t for t in resp.json()["data"]["tables"] if t["id"] == table.id)
+    assert [
+        (d["kind"], d["id"], d["name"], d["state"], d["battery"], d["plugged"])
+        for d in row["devices"]
+    ] == [
+        ("tablet", None, "Планшет 7", "online", 64, False),
+        ("pc", None, "10.20.0.44", "online", None, None),
+    ]
+    assert all("id" in d and d["seen_at"] is not None for d in row["devices"])
+
+
+async def test_a_device_manager_reads_every_device_id(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    from core.permissions import Permission
+    from core.security import permissions_for
+
+    lead, table, tablet = await _table_with_a_tablet_and_a_page(
+        client, db, make_worker, auth_cookie, monkeypatch
+    )
+    assert Permission.MANAGE_DEVICES in permissions_for(lead)
+
+    resp = await client.get(f"{WORKPLACES}/devices", headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    row = next(t for t in resp.json()["data"]["tables"] if t["id"] == table.id)
+    assert [(d["kind"], d["id"]) for d in row["devices"]] == [
+        ("tablet", str(tablet.id)),
+        ("pc", "p161a-page-1"),
+    ]
