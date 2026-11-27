@@ -58,14 +58,7 @@ interface ActionProps {
 /** One press on the card: the station's button on the wall, the app's on the phone. */
 function Action({ variant, tone, pressed, className = '', ...rest }: ActionProps) {
     if (variant === 'station') {
-        return (
-            <StationButton
-                tone={tone}
-                aria-pressed={pressed}
-                className={className}
-                {...rest}
-            />
-        );
+        return <StationButton tone={tone} aria-pressed={pressed} className={className} {...rest} />;
     }
     return (
         <Button
@@ -145,9 +138,7 @@ export default function LabelRunCard({ control, variant }: LabelRunCardProps) {
                 {trailing}
             </div>
         ) : (
-            <p className={`${t.body} tnum text-ink-muted`}>
-                {`${counter} · залишилось ${left}`}
-            </p>
+            <p className={`${t.body} tnum text-ink-muted`}>{`${counter} · залишилось ${left}`}</p>
         );
 
     const readFailed = control.readError && (
@@ -319,7 +310,9 @@ function Stopped({ control, variant, bigCounter, bar }: StoppedProps) {
                     role="status"
                     className={`${box} ${answer ? 'border-success/40' : 'border-warning/40'}`}
                 >
-                    <p className={`${t.header} font-semibold ${answer ? 'text-success' : 'text-warning'}`}>
+                    <p
+                        className={`${t.header} font-semibold ${answer ? 'text-success' : 'text-warning'}`}
+                    >
                         {answer
                             ? `Наклейка ${uncertain} ціла — її буде зараховано.`
                             : `Наклейка ${uncertain} не вийшла — її не буде зараховано.`}
@@ -337,8 +330,7 @@ function Stopped({ control, variant, bigCounter, bar }: StoppedProps) {
             question = (
                 <div className={box}>
                     <p className={`${t.header} font-semibold text-ink`}>
-                        Яка наклейка вийшла останньою цілою? Відскануйте її або виберіть у
-                        списку.
+                        Яка наклейка вийшла останньою цілою? Відскануйте її або виберіть у списку.
                     </p>
                     <ul className="flex flex-col divide-y divide-line">
                         {pickRows(run).map(({ label, answer: means }) => {

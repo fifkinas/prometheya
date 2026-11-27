@@ -799,6 +799,53 @@ answer depends on. `continue` always prints in the background; the card follows 
 (`printed` contains it, or the server's own printer, which is never awaited); a reprint that printed
 nothing used to land in the person's scan list as a label printed twice.
 
+### The run card («ДР-2», 27.11.2026)
+
+The client half of D3/D6: the assembly station (`AssemblyStation`) and the phone's «Мій стіл»
+(`TableTab`) send `follow: true` and follow the run they get back on one card,
+`features/stations/LabelRunCard.tsx`, through `useLabelRun` (the transport differs: `…/runs/{id}`
+with the table's code on the wall, `/my-table/runs/{id}` on the phone). The words of a run —
+a label's state, the counts, what the buttons name — live in `features/production/labelRun.ts`,
+shared with the panel.
+
+- **A «Друкується».** The counter «k із n», a bar, «Зараз друкується № …», «Зупинити друк» and the
+  last five labels. The card asks `GET /runs/{id}` every second while the run is `printing` and stops
+  asking when it is not; a stop answer that still says `printing` keeps the polling until it turns.
+- **B «Зупинився».** `stop_detail` in the server's words, then the one question «Наклейка № … вийшла
+  цілою?» — «Так, ціла» / «Ні». **The answer is kept on the card, not sent**: the server has no
+  answer route, it travels as `uncertain_printed` with «Продовжити друк: ще N» (the same run id) or
+  «Не друкувати решту (N)». So the card says «її буде зараховано», not «зараховано» — nothing is
+  written until the press. N is the owed labels plus the uncertain one unless the answer is «так»;
+  N = 0 after «так» reads «Завершити запуск». «Продовжити» pressed before an answer shows the
+  server's `run_answer_first` sentence. **A scan of the uncertain label is the answer «так»**: the
+  station's `onScan` hands the serial to the card before anything else reads it.
+- **B2, the wider question.** On the server's own printers (`confirm_mode` NULL) nothing says which
+  label was in hand, so the card asks «Яка наклейка вийшла останньою цілою? Відскануйте її або
+  виберіть у списку.» The list offers the last uncertain label (= true) and the one before it
+  (= false); both buttons wait for a pick. **The limit:** the server's answer is all-or-nothing for
+  the uncertain label, so an older pick («the one three back») is not offered — that is «ДР-4»'s
+  range.
+- **C.** «Надруковано k із n» (`ack`/`printer`) or «Надіслано на принтер k із n» (NULL); a closed run
+  says how many numbers were erased and how many labels stay uncertain. Under every card whose mode
+  is not `printer`: «Цей принтер не повідомляє про папір — перелічіть наклейки на столі.»
+
+**One run at a time at a table.** On mount the station reads `GET /table-run` (30 s) and the phone
+`GET /my-table/run`: an unfinished run is the card again after a reload or on a second screen, and
+while it is open the orders, the battery pick, «Передрукувати» and the print button are hidden — a
+stopped run is decided before another starts (the server refuses with `run_undecided` too). A refused
+stop, continue or close shows `error.message` in a `role="alert"` line and the card stays as it was
+(invariant 29). `printer_busy` is shown in the server's words on the print form. An answer without
+`run` (a server before «ДР-1») falls back to the old batch pane.
+
+**The panel: «Друк → Запуски друку»** (`LabelRunsTab`, `manage_production`). `GET /label-runs`
+(`label_run.runs_of_day`): today's runs plus any still printing or stopped, the stopped ones first,
+at most 200 — the table, the printer, the battery, the order, «k із n» and the state. A run opens
+in place by `GET /label-runs/{id}` with its cause, its counts and every label. Read-only: the actions
+(«Вийшли не всі», the range, the reprint run) are «ДР-4».
+
+Not in this wave: «ready before the next», agent 1.2 and the printer's own status commands («ДР-3»);
+the range and the panel's actions («ДР-4»); the swap («ДР-5»).
+
 ### Since «С»: the PC is the row, the job names its printer, and MOCK refuses
 
 Batch «С» (designed 27.09.2026, «С-2») turns the agent's row from «one printer's agent» into the

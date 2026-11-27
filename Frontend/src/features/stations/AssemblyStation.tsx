@@ -162,8 +162,8 @@ interface AssemblyStationProps {
  * Since «ДР-2» (27.11.2026) the run is followed, not waited for: the print
  * asks the server to answer at once (`follow`), and the run card shows it
  * label by label from the server's own record — the counter, the label in
- * hand, «Зупинити друк», and, when it stops, one question and «Продовжити
- * друк» on the same run. The card opens on the table's unfinished run too,
+ * hand, the stop button, and, when it stops, one question and
+ * «Продовжити друк» on the same run. The card opens on the table's unfinished run too,
  * so a reload, a slept tablet or a second screen show the same run. While a
  * run is printing or stopped the card is the whole work area and the pick
  * waits: a table decides its stopped run before it starts another.
@@ -647,24 +647,24 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                         </div>
                     )}
                     <div className={runOpen ? 'hidden' : 'h-full min-h-0 flex-1'}>
-                    <LastScanFeedback
-                        feedback={feedback}
-                        lastScan={view.last_scan}
-                        notice={notice}
-                        counters={
-                            view.binding
-                                ? []
-                                : [
-                                      {
-                                          label: `${eventStageLabel('assembled')} на цьому столі сьогодні`,
-                                          value: view.today.assembled,
-                                      },
-                                  ]
-                        }
-                        idle={pane === 'scan' && freeTile ? <LoginQrTile /> : undefined}
-                        foundAt="assembly"
-                        stage={view.effective_kind ?? view.workplace.station_kind}
-                    />
+                        <LastScanFeedback
+                            feedback={feedback}
+                            lastScan={view.last_scan}
+                            notice={notice}
+                            counters={
+                                view.binding
+                                    ? []
+                                    : [
+                                          {
+                                              label: `${eventStageLabel('assembled')} на цьому столі сьогодні`,
+                                              value: view.today.assembled,
+                                          },
+                                      ]
+                            }
+                            idle={pane === 'scan' && freeTile ? <LoginQrTile /> : undefined}
+                            foundAt="assembly"
+                            stage={view.effective_kind ?? view.workplace.station_kind}
+                        />
                     </div>
                 </div>
 

@@ -10,10 +10,7 @@ export function runSerial(position: number): string {
  * states in order — the counts are derived the way `label_run.py` derives
  * them, so a fixture can never say «2 printed» beside three printed labels.
  */
-export function makeLabelRun(
-    states: string[],
-    over: Partial<LabelRunView> = {},
-): LabelRunView {
+export function makeLabelRun(states: string[], over: Partial<LabelRunView> = {}): LabelRunView {
     const labels = states.map((state, index) => ({
         position: index + 1,
         serial: runSerial(index + 1),

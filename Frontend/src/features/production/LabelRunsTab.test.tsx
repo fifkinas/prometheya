@@ -53,7 +53,14 @@ describe('LabelRunsTab', () => {
             row({ run_id: 3, state: 'stopped', printed: 37, requested: 100, uncertain: 1 }),
             row({ run_id: 2, state: 'printing', printed: 12, requested: 40 }),
             row({ run_id: 1, state: 'closed', printed: 22, requested: 40, dropped: 18 }),
-            row({ run_id: 4, state: 'done', printed: 0, sent: 18, requested: 18, confirm_mode: null }),
+            row({
+                run_id: 4,
+                state: 'done',
+                printed: 0,
+                sent: 18,
+                requested: 18,
+                confirm_mode: null,
+            }),
         ]);
         renderTab();
 

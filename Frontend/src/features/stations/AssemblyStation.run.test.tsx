@@ -119,9 +119,7 @@ describe('the run card at the assembly table («ДР-2»)', () => {
 
     it('prints with follow and draws the run label by label; the pick waits', async () => {
         const run = makeLabelRun(['printed', 'printed', 'sent', 'queued', 'queued']);
-        const createUnits = vi
-            .spyOn(productionApi, 'createUnits')
-            .mockResolvedValue(followed(run));
+        const createUnits = vi.spyOn(productionApi, 'createUnits').mockResolvedValue(followed(run));
         vi.spyOn(productionApi, 'getLabelRun').mockResolvedValue(run);
         const user = userEvent.setup();
         renderStation();
@@ -235,9 +233,7 @@ describe('the run card at the assembly table («ДР-2»)', () => {
         const createUnits = vi.spyOn(productionApi, 'createUnits');
         const resume = vi
             .spyOn(productionApi, 'continueLabelRun')
-            .mockResolvedValue(
-                makeLabelRun(['printed', 'printed', 'sent'], { state: 'printing' }),
-            );
+            .mockResolvedValue(makeLabelRun(['printed', 'printed', 'sent'], { state: 'printing' }));
         const user = userEvent.setup();
         renderStation();
 
@@ -253,9 +249,11 @@ describe('the run card at the assembly table («ДР-2»)', () => {
     it('«Ні» travels with «Не друкувати решту» and the run closes', async () => {
         vi.spyOn(productionApi, 'getTableRun').mockResolvedValue(STOPPED);
         vi.spyOn(productionApi, 'getLabelRun').mockResolvedValue(STOPPED);
-        const close = vi.spyOn(productionApi, 'closeLabelRun').mockResolvedValue(
-            makeLabelRun(['printed', 'dropped', 'dropped'], { state: 'closed' }),
-        );
+        const close = vi
+            .spyOn(productionApi, 'closeLabelRun')
+            .mockResolvedValue(
+                makeLabelRun(['printed', 'dropped', 'dropped'], { state: 'closed' }),
+            );
         const user = userEvent.setup();
         renderStation();
 
@@ -272,7 +270,9 @@ describe('the run card at the assembly table («ДР-2»)', () => {
     it('a scan of the uncertain label answers «так» and is not recorded as a stage', async () => {
         vi.spyOn(productionApi, 'getTableRun').mockResolvedValue(STOPPED);
         vi.spyOn(productionApi, 'getLabelRun').mockResolvedValue(STOPPED);
-        const scan = vi.spyOn(productionApi, 'scan').mockResolvedValue(makeScanResult(runSerial(2)));
+        const scan = vi
+            .spyOn(productionApi, 'scan')
+            .mockResolvedValue(makeScanResult(runSerial(2)));
         const resume = vi.spyOn(productionApi, 'continueLabelRun').mockResolvedValue(STOPPED);
         const user = userEvent.setup();
         renderStation();

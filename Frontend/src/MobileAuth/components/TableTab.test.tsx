@@ -610,8 +610,12 @@ describe('the phone’s run card («ДР-2»)', () => {
         const user = userEvent.setup();
         renderTab();
 
-        expect(await screen.findByRole('heading', { name: /^Друк зупинився на №\s6232$/ })).toBeInTheDocument();
-        expect(screen.getByText('Принтер столу повідомляє про папір або кришку.')).toBeInTheDocument();
+        expect(
+            await screen.findByRole('heading', { name: /^Друк зупинився на №\s6232$/ }),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText('Принтер столу повідомляє про папір або кришку.'),
+        ).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Не друкувати решту (2)' })).toBeEnabled();
 
         await user.click(screen.getByRole('button', { name: 'Так, ціла' }));
