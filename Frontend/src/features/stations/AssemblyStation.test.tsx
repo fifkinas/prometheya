@@ -183,6 +183,8 @@ describe('AssemblyStation', () => {
             Promise.resolve(unscanned(serials)),
         );
         vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(NO_ORDERS);
+        // «ДР-2»: the table's unfinished run, asked on opening — none here.
+        vi.spyOn(productionApi, 'getTableRun').mockResolvedValue(null);
         window.localStorage.clear();
     });
 
@@ -362,6 +364,7 @@ describe('AssemblyStation', () => {
             workplace_code: 'asm_1',
             battery_id: 7,
             quantity: 3,
+            follow: true,
         });
         expect(await screen.findByText('№ 33')).toBeInTheDocument();
     });
@@ -401,6 +404,7 @@ describe('AssemblyStation', () => {
             workplace_code: 'asm_1',
             battery_id: 9,
             quantity: 1,
+            follow: true,
         });
 
         await user.click(await screen.findByRole('button', { name: 'Передрукувати №\u00a017' }));
@@ -449,6 +453,7 @@ describe('AssemblyStation', () => {
             battery_id: 9,
             quantity: 1,
             expected_worker_id: 51,
+            follow: true,
         });
     });
 
@@ -594,6 +599,7 @@ describe('AssemblyStation', () => {
             battery_id: 12,
             quantity: 7,
             order_id: 41,
+            follow: true,
         });
     });
 

@@ -6,9 +6,12 @@ import { authKeys, productionKeys } from '@/api/queryKeys';
 import { productionApi, type CreateUnitsResult } from '@/api/production.api';
 import { Button, Card, LoadFailed } from '@/components/ui';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
+import { isOpenRun } from '@/features/production/labelRun';
 import { printerLine } from '@/features/production/printerLine';
 import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
+import LabelRunCard from '@/features/stations/LabelRunCard';
 import { stationErrorText } from '@/features/stations/stationErrors';
+import { MY_TABLE_RUN_TRANSPORT, useLabelRun } from '@/features/stations/useLabelRun';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
 import { todayKyivISO } from '@/lib/date';
 import { serialForPeople } from '@/lib/serial';
@@ -63,6 +66,12 @@ interface TableTabProps {
  * point of «М»: the paper now comes out of a machine an arm's length away, on
  * the table's own PC, and when it does not, the sentence says which cable to
  * check rather than leaving a person waiting at a printer in the server room.
+ *
+ * Since «ДР-2» (27.11.2026) the phone follows its run as the wall does: the
+ * same run card, label by label, with «Зупинити друк» and the one question
+ * when it stops. The table's unfinished run is read on opening, so a run
+ * started at the wall shows here too, and while it is open the card takes
+ * the print form's place — the table decides it before it starts another.
  */
 export function TableTab({ table, onReleased, atStation = false, seatedWorkerId }: TableTabProps) {
     const queryClient = useQueryClient();
@@ -80,6 +89,8 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
     const [batch, setBatch] = useState<CreateUnitsResult | null>(null);
     const [owed, setOwed] = useState<string[]>([]);
     const [note, setNote] = useState<string | null>(null);
+    /** «ДР-2»: the run the card follows, kept once it ends so the card says how. */
+    const [followedId, setFollowedId] = useState<number | null>(null);
 
     const batteries = useQuery({
         queryKey: productionKeys.batteries(),
@@ -121,6 +132,27 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
     const quantityValid = Number.isInteger(quantity) && quantity >= 1 && quantity <= MAX_UNITS;
     const tooMany = Number.isInteger(quantity) && quantity > MAX_UNITS;
 
+    // «ДР-2»: the table's unfinished run, read on opening and at the half-minute.
+    const tableRun = useQuery({
+        queryKey: productionKeys.myTableRun(),
+        queryFn: () => productionApi.getMyTableRun(),
+        enabled: isAssembly,
+        refetchInterval: 30_000,
+    });
+    const openRunId = tableRun.data?.run_id ?? null;
+    if (openRunId !== null && openRunId !== followedId) setFollowedId(openRunId);
+    const runCtl = useLabelRun(
+        MY_TABLE_RUN_TRANSPORT,
+        followedId,
+        tableRun.data?.run_id === followedId ? tableRun.data : null,
+        () => {
+            void queryClient.invalidateQueries({ queryKey: authKeys.myTable() });
+            void queryClient.invalidateQueries({ queryKey: productionKeys.myTableRun() });
+        },
+    );
+    const run = runCtl.run;
+    const runOpen = isOpenRun(run);
+
     const afterPrint = () => {
         void queryClient.invalidateQueries({ queryKey: authKeys.myTable() });
         void queryClient.invalidateQueries({ queryKey: authKeys.myProduction(todayKyivISO()) });
@@ -134,8 +166,20 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
             setBatch(result);
             setOwed(result.unprinted);
             setNote(result.detail);
+            if (result.run) {
+                queryClient.setQueryData(
+                    productionKeys.labelRun(MY_TABLE_RUN_TRANSPORT.where, result.run.run_id),
+                    result.run,
+                );
+                setFollowedId(result.run.run_id);
+            }
         },
-        onSettled: afterPrint,
+        onSettled: () => {
+            afterPrint();
+            // A refusal for an undecided run means the table holds one this
+            // screen has not seen yet: ask for it.
+            void queryClient.invalidateQueries({ queryKey: productionKeys.myTableRun() });
+        },
     });
 
     // «Надрукувати решту» is ONE call, never a reprint per serial: a label that
@@ -241,7 +285,8 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
 
             {isAssembly ? (
                 <>
-                    {ordersOnly ? (
+                    {run && <LabelRunCard control={{ ...runCtl, run }} variant="phone" />}
+                    {runOpen ? null : ordersOnly ? (
                         <Card padding="md" className="flex flex-col gap-2">
                             <span className="overline">Друк етикеток</span>
                             <p className="text-lg font-semibold text-ink">
@@ -349,7 +394,7 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
                         </Card>
                     )}
 
-                    {batch && (
+                    {batch && !runOpen && (
                         <Card padding="md" className="flex flex-col gap-3">
                             <span className="overline">
                                 {`Надіслано на друк: ${batch.printer_label}`}

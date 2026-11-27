@@ -55,6 +55,9 @@ const BEFORE: Record<TabId | 'shift' | 'staff' | 'security', readonly Use[]> = {
         ['print.trainees', 'print_labels', 'print_trainee_labels'],
         ['print.batteries', 'print_labels'],
         ['print.boxes', 'print_labels'],
+        // Born after the move («ДР-2», 27.11.2026): «Запуски друку» stands
+        // beside the print forms for whoever may also manage production.
+        ['print.runs', 'print_labels', 'manage_production'],
         ['people.new_worker', 'register_workers'],
         ['production.tables', 'manage_production'],
         ['warehouse.own'],
@@ -96,6 +99,8 @@ const BEFORE: Record<TabId | 'shift' | 'staff' | 'security', readonly Use[]> = {
         ['print.trainees', 'print_trainee_labels'],
         ['print.batteries'],
         ['print.boxes'],
+        // Born after the move («ДР-2»), as in `shift` above.
+        ['print.runs', 'manage_production'],
     ],
     instructions: [['catalog.instructions']],
     // `QualityTab`: the figures; the thresholds and the reasons dictionary (R7).
@@ -341,7 +346,7 @@ describe('R8: every shape opens after the move exactly what it opened before', (
             'Зміна: Люди і години, Виробіток, Брак',
             'Люди: Список, Явка, Стажування',
             'Виробництво: Столи',
-            'Друк: Працівники, Стажери, Батареї, Коробки',
+            'Друк: Працівники, Стажери, Батареї, Коробки, Запуски друку',
             'Склад: Рухи',
         ]);
     });

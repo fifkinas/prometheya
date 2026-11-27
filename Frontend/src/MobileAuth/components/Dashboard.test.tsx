@@ -55,6 +55,8 @@ vi.mock('@/api/production.api', async (importOriginal) => {
             finishMyTableRun: vi.fn(),
             reprintMyTableUnit: vi.fn(),
             release: vi.fn(),
+            // «ДР-2»: the table tab asks for its unfinished run — none here.
+            getMyTableRun: vi.fn().mockResolvedValue(null),
         },
     };
 });

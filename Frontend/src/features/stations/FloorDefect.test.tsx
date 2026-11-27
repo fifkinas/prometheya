@@ -77,6 +77,8 @@ function dialog() {
 describe('«Брак» at a work table («КЯ-1»)', () => {
     beforeEach(() => {
         vi.spyOn(productionApi, 'getDefectReasons').mockResolvedValue(REASONS);
+        // «ДР-2»: the assembly table asks for its unfinished run — none here.
+        vi.spyOn(productionApi, 'getTableRun').mockResolvedValue(null);
     });
 
     it('opens on the last scan with the stage before the table chosen', async () => {

@@ -39,6 +39,11 @@ vi.mock('@/api/production.api', () => ({
         finishMyTableRun: vi.fn(),
         reprintMyTableUnit: vi.fn(),
         release: vi.fn(),
+        getMyTableRun: vi.fn(),
+        getMyTableLabelRun: vi.fn(),
+        stopMyTableRun: vi.fn(),
+        continueMyTableRun: vi.fn(),
+        closeMyTableRun: vi.fn(),
     },
 }));
 
@@ -187,6 +192,8 @@ describe('TableTab', () => {
         vi.mocked(productionApi.reprintMyTableUnit).mockReset();
         vi.mocked(productionApi.release).mockResolvedValue(undefined as never);
         vi.mocked(authApi.getMyProduction).mockResolvedValue(day());
+        // «ДР-2»: the table's unfinished run, read on opening — none here.
+        vi.mocked(productionApi.getMyTableRun).mockResolvedValue(null);
     });
 
     it('keeps the article list through a failed refetch, says so without red, and still prints', async () => {
