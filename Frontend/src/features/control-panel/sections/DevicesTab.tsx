@@ -26,7 +26,7 @@ import PhonesCard from './devices/PhonesCard';
 import TabletGroup from './devices/TabletGroup';
 import TouchesTable from './devices/TouchesTable';
 import { usePcActions } from './devices/usePcActions';
-import { cardState, tablesLine } from './devices/words';
+import { WAKER_DOWN, cardState, tablesLine } from './devices/words';
 
 /** «Відкрити «Принтери»» — the tab that adds a PC and makes a card for a bare printer. */
 function OpenPrinters({ onOpen }: { onOpen: () => void }) {
@@ -261,6 +261,14 @@ export default function DevicesTab({
             {data ? (
                 <>
                     <ServerGroup server={data.server} onOpenPrinters={onOpenPrinters} />
+
+                    {/* «ПГ-3a»: one yellow line at the top of the PCs block, not a
+                        badge per row — the service is the server's, not a PC's. */}
+                    {data.waker && !data.waker.ok && data.pcs.length > 0 && (
+                        <p role="status" className="m-0 text-sm font-semibold text-warning">
+                            {WAKER_DOWN}
+                        </p>
+                    )}
 
                     {data.pcs.length === 0 ? (
                         <p className="m-0 text-sm text-ink-muted">

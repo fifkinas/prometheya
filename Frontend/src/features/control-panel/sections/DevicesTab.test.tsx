@@ -1331,3 +1331,32 @@ describe('DevicesTab — the two acts from the site', () => {
         });
     });
 });
+
+describe('DevicesTab — the wake service («ПГ-3a»)', () => {
+    it('a silent waker is one yellow line at the top of the PCs, with what still works', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({ waker: { ok: false, nets: [] } }),
+        );
+        renderTab();
+        const line = await screen.findByText(/Служба вмикання ПК не відповідає/);
+        expect(line).toHaveTextContent(
+            '«Увімкнути ПК» спрацює лише через інший ПК столу на зв’язку.',
+        );
+        expect(line).toHaveClass('text-warning');
+    });
+
+    it('a waker that answers, or a server before it, says nothing', async () => {
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(
+            page({ waker: { ok: true, nets: ['192.168.0.0/24'] } }),
+        );
+        const { unmount } = renderTab();
+        await screen.findAllByText(STATION_1.name);
+        expect(screen.queryByText(/Служба вмикання ПК/)).not.toBeInTheDocument();
+        unmount();
+
+        vi.mocked(devicesApi.getDevices).mockResolvedValue(page());
+        renderTab();
+        await screen.findAllByText(STATION_1.name);
+        expect(screen.queryByText(/Служба вмикання ПК/)).not.toBeInTheDocument();
+    });
+});
