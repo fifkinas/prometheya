@@ -25,6 +25,7 @@ meets «вхід працівників можливий лише з терит�
 printer has been told about the wrong thing.
 """
 
+import contextlib
 import logging
 from datetime import UTC, datetime
 
@@ -94,6 +95,7 @@ def agent_bucket_subject(request: Request) -> str:
 
 
 async def authenticated_agent(
+    request: Request,
     authorization: str | None = Header(None),
     db: AsyncSession = Depends(get_db),
 ) -> PrintAgent:
@@ -102,11 +104,16 @@ async def authenticated_agent(
     «Відкликано» and «невірний ключ» are different things for the person
     standing at the station: one is a code away from working, the other means
     the key on this disk was never ours.
+
+    «ПГ-2»: a revoked row's refusal leaves a knock (`note_knock`), so the panel
+    can say the PC is switched on and asking -- best effort, the 401 is the same.
     """
     agent = await agents.agent_for_key(db, bearer_key(authorization))
     if agent is None:
         raise HTTPException(status_code=401, detail=AGENT_UNKNOWN_KEY_DETAIL)
     if agent.revoked_at is not None:
+        with contextlib.suppress(Exception):
+            await agents.note_knock(agent.id, client_ip(request))
         raise HTTPException(status_code=401, detail=AGENT_REVOKED_DETAIL)
     return agent
 

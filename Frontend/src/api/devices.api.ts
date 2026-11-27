@@ -92,6 +92,11 @@ const StationPcBaseSchema = z.object({
     enrolled_at: z.string().nullable(),
     revoked_at: z.string().nullable(),
     revoked_by_name: z.string().nullable(),
+    /**
+     * «ПГ-2»: a revoked PC's last refused poll within 25 minutes — it is on and
+     * asking. Null on a silent or a live PC; absent from a server before it.
+     */
+    knock: z.object({ at: z.string(), ip: z.string() }).nullish(),
     uptime_seconds: z.number().int().nullable(),
     /** The kiosk units the PC runs, with the table each one shows. */
     kiosk_units: z.array(

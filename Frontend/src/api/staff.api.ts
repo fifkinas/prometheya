@@ -1343,6 +1343,10 @@ export const staffApi = {
     revokePrintAgent: (agentId: number) =>
         api.post<{ status: string }>(`/api/v1/admin/printers/agents/${agentId}/revoke`, {}),
 
+    /** «Повернути ПК» («ПГ-2»): a revoked PC trusted again with the key it holds. */
+    restorePrintAgent: (agentId: number) =>
+        api.post<{ status: string }>(`/api/v1/admin/printers/agents/${agentId}/restore`, {}),
+
     /** A fresh code for the same PC — after a revoke, or a key nobody can find. */
     newEnrollmentCode: async (agentId: number): Promise<EnrollmentCode> => {
         const data = await api.post<{ status: string; data?: unknown }>(

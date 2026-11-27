@@ -129,8 +129,10 @@ def test_a_revoked_pc_is_said_as_revoked_with_its_day_and_never_as_silent():
     assert sentence == (
         "Принтер столу «Місце Збирання 1_1» не друкує: ПК столу «station-3» прибрано з системи "
         "21.11. Покличте адміністратора: Панель → Пристрої → ПК «station-3» → "
-        "«Зареєструвати знову»."
+        "«Повернути ПК»."
     )
+    # «ПГ-2»: the last step is the one press, no longer a sudo at the box.
+    assert "Зареєструвати знову" not in sentence
     assert "не на зв'язку" not in sentence
     assert "вимкнений" not in sentence
     # The wire keeps the closed enum's word; only the sentence differs.

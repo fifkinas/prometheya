@@ -12,8 +12,16 @@ import AttachPrinterDialog from '../devices/AttachPrinterDialog';
 import EnrollmentPanel from '../devices/EnrollmentPanel';
 import PcFacts from '../devices/PcFacts';
 import PrinterCardRow from '../devices/PrinterCardRow';
+import RestorePcButton from '../devices/RestorePcButton';
 import { usePcActions } from '../devices/usePcActions';
-import { PC_TONE, deviceTech, pcRepair, pcStateLine, tablesLine } from '../devices/words';
+import {
+    PC_TONE,
+    RESTORE_CAUTION,
+    deviceTech,
+    pcRepair,
+    pcStateLine,
+    tablesLine,
+} from '../devices/words';
 
 type Actions = ReturnType<typeof usePcActions>;
 
@@ -29,6 +37,8 @@ function PcPrinters({
 }) {
     const repair = pcRepair(pc);
     const revoked = pc.state === 'revoked';
+    // «ПГ-2»: on and asking — «Повернути ПК» is then the first act on the row.
+    const knocking = revoked && Boolean(pc.knock);
     const nothing = pc.printers.length === 0 && pc.new_printers.length === 0;
 
     return (
@@ -45,6 +55,9 @@ function PcPrinters({
                     {repair && <span className="text-sm text-ink-muted">{repair}</span>}
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    {knocking && (
+                        <RestorePcButton agentId={pc.agent_id} knocking actions={actions} />
+                    )}
                     <Button
                         variant="outline"
                         size="sm"
@@ -55,6 +68,9 @@ function PcPrinters({
                     >
                         {revoked ? 'Зареєструвати знову' : 'Новий код'}
                     </Button>
+                    {revoked && !knocking && (
+                        <RestorePcButton agentId={pc.agent_id} knocking={false} actions={actions} />
+                    )}
                     {!revoked && pc.state !== 'pending' && (
                         <Button
                             variant="danger"
@@ -69,6 +85,7 @@ function PcPrinters({
                     )}
                 </div>
             </div>
+            {revoked && <p className="m-0 mt-2 text-sm text-ink-muted">{RESTORE_CAUTION}</p>}
 
             {actions.shownCode?.agent_id === pc.agent_id && (
                 <EnrollmentPanel

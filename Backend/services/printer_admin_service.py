@@ -453,6 +453,8 @@ TABLE_NOT_ASSEMBLY = "Власний принтер ставлять лише с
 TABLE_HAS_PRINTER = "У стола «{label}» уже є принтер «{printer}». Спершу відʼєднайте його."
 NO_SUCH_AGENT = "Такого агента принтера немає."
 AGENT_ALREADY_REVOKED = "Цього агента вже відкликано."
+# «ПГ-2»: no stored key, or nothing to undo.
+AGENT_NOT_RESTORABLE = "Цей ПК не зареєстровано — видайте новий код."
 
 # «Т-3» (03.10.2026): the printer on the network.
 NETWORK_ADDRESS_RULE = (
@@ -597,6 +599,31 @@ async def revoke_agent(db: AsyncSession, agent_id: int, actor: Worker) -> dict:
     await db.commit()
     logger.info(f"[ПРИНТЕРИ] {actor.full_name} відкликав агента {label}")
     return {"agent_id": agent.id, "revoked_at": agent.revoked_at}
+
+
+async def restore_agent(db: AsyncSession, agent_id: int, actor: Worker) -> dict:
+    """«Повернути ПК» («ПГ-2», P-168 D4): a revoked PC trusted again, its key unchanged.
+
+    The same right as the revoke, and no confirmation on the screen: the press
+    is undone by «Відкликати», and the journal names who pressed. It re-trusts
+    only a key the plant itself issued, usable only over https from the plant's
+    LAN; a key believed leaked is answered by «Зареєструвати знову» instead.
+
+    The notice stamp goes with the revocation, so a silence after the return is
+    told again as a new one.
+    """
+    agent = await _load_agent(db, agent_id)
+    if agent.key_hash is None or agent.revoked_at is None:
+        raise ConflictError(AGENT_NOT_RESTORABLE)
+    # Both halves or neither: the CHECK pairs them.
+    agent.revoked_at = None
+    agent.revoked_by_name = None
+    agent.offline_notified_at = None
+    label = await _agent_label(db, agent)
+    await _log(db, actor, "Принтери", f"Повернув агента {label}")
+    await db.commit()
+    logger.info(f"[PRINTERS] {actor.full_name} restored agent {agent.id}")
+    return {"agent_id": agent.id}
 
 
 async def new_enrollment_code(db: AsyncSession, agent_id: int, actor: Worker) -> dict:

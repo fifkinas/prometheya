@@ -19,10 +19,12 @@ import PageMove from './PageMove';
 import PcFacts from './PcFacts';
 import PrinterCardRow from './PrinterCardRow';
 import RefusalLines from './RefusalLines';
+import RestorePcButton from './RestorePcButton';
 import type { usePcActions } from './usePcActions';
 import {
     COMMAND_WORD,
     KIND_WORD,
+    RESTORE_CAUTION,
     WAKE_WORD,
     PC_TONE,
     absenceLine,
@@ -271,6 +273,8 @@ export default function PcGroup({
 
     const repair = pcRepair(pc);
     const revoked = pc.state === 'revoked';
+    // «ПГ-2»: on and asking — «Повернути ПК» is then the first act on the row.
+    const knocking = revoked && Boolean(pc.knock);
     const forgettable = (revoked || pc.state === 'pending') && pc.printers.length === 0;
     // The two acts need a PC that is polling now and an agent that knows them;
     // otherwise the state line and its repair above already say why not.
@@ -358,6 +362,9 @@ export default function PcGroup({
                     )}
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    {knocking && (
+                        <RestorePcButton agentId={pc.agent_id} knocking actions={actions} />
+                    )}
                     {wakeable && (
                         <Button
                             variant="primary"
@@ -404,6 +411,9 @@ export default function PcGroup({
                     >
                         {revoked ? 'Зареєструвати знову' : 'Новий код'}
                     </Button>
+                    {revoked && !knocking && (
+                        <RestorePcButton agentId={pc.agent_id} knocking={false} actions={actions} />
+                    )}
                     {!revoked && pc.state !== 'pending' && (
                         <Button
                             variant="danger"
@@ -430,6 +440,7 @@ export default function PcGroup({
                     )}
                 </div>
             </div>
+            {revoked && <p className="m-0 mt-2 text-sm text-ink-muted">{RESTORE_CAUTION}</p>}
 
             {actions.shownCode?.agent_id === pc.agent_id && (
                 <EnrollmentPanel

@@ -63,6 +63,15 @@ export function usePcActions() {
         onError: fail,
     });
 
+    // «ПГ-2»: no confirmation — «Відкликати» undoes it — and no toast: the row
+    // itself turns to «на зв'язку» at the PC's next poll. A refusal says the
+    // server's sentence and the row stays as it was.
+    const restore = useMutation({
+        mutationFn: (agentId: number) => staffApi.restorePrintAgent(agentId),
+        onSuccess: refresh,
+        onError: fail,
+    });
+
     const forget = useMutation({
         mutationFn: (agentId: number) => devicesApi.forgetPc(agentId),
         onSuccess: refresh,
@@ -114,6 +123,7 @@ export function usePcActions() {
         setShownCode,
         newCode,
         revoke,
+        restore,
         forget,
         testPrint,
         askRevoke,
