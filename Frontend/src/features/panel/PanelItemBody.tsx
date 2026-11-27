@@ -26,6 +26,7 @@ import PeopleTab, {
 } from '@/features/control-panel/sections/people/PeopleTab';
 import PeopleRoster from '@/features/control-panel/sections/people/PeopleRoster';
 import PaymentsTab from '@/features/control-panel/sections/PaymentsTab';
+import LabelRunsTab from '@/features/production/LabelRunsTab';
 import PrintPanel, { type PrintTab } from '@/features/staff/PrintPanel';
 import ProductionSection from '@/features/control-panel/sections/production/ProductionSection';
 import type { ProductionTab } from '@/features/control-panel/sections/production/ProductionPanel';
@@ -504,6 +505,8 @@ export default function PanelItemBody({
             return production(PRODUCTION_TAB[tab] ?? 'flow');
 
         case 'print':
+            // «ДР-2»: the day's label runs, beside the forms that print.
+            if (tab === 'runs') return <LabelRunsTab />;
             return print(PRINT_TAB[tab] ?? 'worker');
 
         case 'catalog':

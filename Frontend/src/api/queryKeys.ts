@@ -607,6 +607,19 @@ export const productionKeys = {
     /** The orders an assembly table picks by («У-4»). Under `all`, so the
         `production` topic's refetch moves it with the rest of the floor. */
     stationOrders: (code: string) => ['production', 'station-orders', code] as const,
+    /** «ДР-2»: a table's unfinished label run (GET /production/table-run), read on opening. */
+    tableRun: (code: string) => ['production', 'table-run', code] as const,
+    /** «ДР-2»: the phone's twin (GET /production/my-table/run). */
+    myTableRun: () => ['production', 'my-table', 'run'] as const,
+    /**
+     * «ДР-2»: one label run as a card follows it. `where` is the screen's
+     * transport — `station:<code>` or `my-table` — since the two ask different
+     * routes behind different gates for the same run.
+     */
+    labelRun: (where: string, runId: number) => ['production', 'label-run', where, runId] as const,
+    /** «Запуски друку» on the panel (GET /production/label-runs) and one opened run. */
+    labelRuns: () => ['production', 'label-runs'] as const,
+    panelLabelRun: (runId: number) => ['production', 'label-runs', runId] as const,
     /** The testing station's defect picker (GET /production/defect-reasons). */
     defectReasons: () => ['production', 'defect-reasons'] as const,
     /** «КЯ-10»: the same list on the phone (GET /production/my-table/defect-reasons). */

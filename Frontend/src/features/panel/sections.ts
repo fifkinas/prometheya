@@ -20,6 +20,7 @@ import {
     LayoutGrid,
     LibraryBig,
     LineChart,
+    ListOrdered,
     LockKeyhole,
     Map as MapIcon,
     Package,
@@ -519,6 +520,15 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
                 label: 'Коробки',
                 icon: Package,
                 parts: printForm('print.boxes'),
+            },
+            {
+                // «ДР-2» (P-166): the day's unit runs, a state each, read-only
+                // until «ДР-4» gives the opened run its actions.
+                key: 'runs',
+                skeleton: 'table',
+                label: 'Запуски друку',
+                icon: ListOrdered,
+                parts: printForm('print.runs', ['manage_production']),
             },
         ],
     },

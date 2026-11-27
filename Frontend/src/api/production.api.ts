@@ -760,6 +760,83 @@ export const SeatablePersonSchema = z.object({
 export type SeatablePerson = z.infer<typeof SeatablePersonSchema>;
 
 /**
+ * One numbered label of a unit run («ДР-1», P-166 D1), in the run's order.
+ *
+ * `state` is the label's own truth: `queued` (not sent yet), `sent` (in the
+ * printer now; on the server's own printers, where nothing answers, it stays
+ * there), `printed`, `failed` (the transport refused it — no paper for
+ * certain), `unconfirmed` (in the printer when it stopped — maybe paper) and
+ * `dropped` (the run was closed without it). `confirmed_by` says how a
+ * `printed` is known: `printer`, `ack`, `person` or `scan`.
+ */
+export const LabelRunLabelSchema = z.object({
+    position: z.number().int(),
+    serial: z.string(),
+    state: z.string(),
+    confirmed_by: z.string().nullable(),
+});
+export type LabelRunLabel = z.infer<typeof LabelRunLabelSchema>;
+
+/**
+ * A unit run as the station's card draws it («ДР-2», D3): the counts, the
+ * label in hand, the one that may have paper, and every label in order.
+ *
+ * `state` is `printing`, `stopped`, `done` or `closed`. `confirm_mode` says
+ * what `printed` rests on: `printer` (it answered «ready» after the label),
+ * `ack` (the station's PC accepted the bytes — nothing about paper), null for
+ * the server's own printers, which answer nothing at all. `owed` is what
+ * «Продовжити друк» would send; `left` is what is still on its way.
+ */
+export const LabelRunViewSchema = z.object({
+    run_id: z.number().int(),
+    state: z.string(),
+    workplace_code: z.string().nullable(),
+    workplace_label: z.string().nullable().optional(),
+    printer_code: z.string().nullable(),
+    printer_label: z.string(),
+    battery_id: z.number().int().nullable(),
+    battery_name: z.string().nullable().optional(),
+    order_id: z.number().int().nullable(),
+    requested: z.number().int(),
+    printed: z.number().int(),
+    left: z.number().int(),
+    owed: z.number().int(),
+    in_hand: z.string().nullable(),
+    uncertain: z.string().nullable(),
+    dropped: z.number().int(),
+    stop_detail: z.string().nullable(),
+    confirm_mode: z.string().nullable(),
+    created_at: z.string().nullable(),
+    finished_at: z.string().nullable(),
+    labels: z.array(LabelRunLabelSchema),
+});
+export type LabelRunView = z.infer<typeof LabelRunViewSchema>;
+
+/** The table's unfinished run, asked when a screen opens; null when there is none. */
+export const TableRunSchema = z.object({ run: LabelRunViewSchema.nullable() });
+
+/** A row of «Запуски друку» on the panel: the run's counts, its labels on opening it. */
+export const LabelRunRowSchema = z.object({
+    run_id: z.number().int(),
+    state: z.string(),
+    created_at: z.string().nullable(),
+    workplace_code: z.string().nullable(),
+    workplace_label: z.string().nullable(),
+    printer_label: z.string(),
+    battery_id: z.number().int().nullable(),
+    battery_name: z.string().nullable(),
+    order_id: z.number().int().nullable(),
+    requested: z.number().int(),
+    printed: z.number().int(),
+    sent: z.number().int(),
+    uncertain: z.number().int(),
+    owed: z.number().int(),
+    dropped: z.number().int(),
+    confirm_mode: z.string().nullable(),
+});
+export type LabelRunRow = z.infer<typeof LabelRunRowSchema>;
+
+/**
  * What a run of labels actually did («М-1»).
  *
  * Printing stopped being fire-and-forget the moment a printer stood on a
@@ -790,7 +867,15 @@ export const CreateUnitsResultSchema = z.object({
      * waiting for the half-minute poll. Optional so an older server parses.
      */
     order_left: z.number().int().nullable().optional(),
-    ...RunOutcomeSchema,
+    run_id: z.number().int(),
+    printer_label: z.string(),
+    // A run that waited («М-1») says what it did; a followed run («ДР-2»)
+    // answers at once and carries `run` instead, so these three default.
+    printed: z.array(z.string()).nullable().default(null),
+    unprinted: z.array(z.string()).default([]),
+    detail: z.string().nullable().default(null),
+    /** «ДР-2»: the run itself, when the request asked to follow it. */
+    run: LabelRunViewSchema.optional(),
 });
 export type CreateUnitsResult = z.infer<typeof CreateUnitsResultSchema>;
 
@@ -1754,6 +1839,11 @@ export interface CreateUnitsBody {
     expected_worker_id?: number;
     /** The order the run is picked by («У-4»); omitted on «За виробом». */
     order_id?: number;
+    /**
+     * «ДР-2»: answer at once with the run and print in the background; the
+     * card then follows it. Omitted = wait for the whole run, as before.
+     */
+    follow?: boolean;
 }
 
 /**
@@ -2735,6 +2825,75 @@ export const productionApi = {
     },
 
     // ---------------------------------------------------------------------
+    // The run card («ДР-2», P-166 D3/D6): the wall follows a run label by label
+    // ---------------------------------------------------------------------
+
+    /** The table's unfinished run, asked when the station opens — null when there is none. */
+    getTableRun: async (workplaceCode: string): Promise<LabelRunView | null> => {
+        const res = await api.get<Envelope>(`${BASE}/table-run`, {
+            params: { workplace_code: workplaceCode },
+        });
+        return validate(TableRunSchema, res.data, 'production/table-run').run;
+    },
+
+    /** One run of this table, label by label — asked every second while it prints. */
+    getLabelRun: async (runId: number, workplaceCode: string): Promise<LabelRunView> => {
+        const res = await api.get<Envelope>(`${BASE}/runs/${runId}`, {
+            params: { workplace_code: workplaceCode },
+        });
+        return validate(LabelRunViewSchema, res.data, 'production/runs');
+    },
+
+    /** «Зупинити друк»: after the label in hand. */
+    stopLabelRun: async (runId: number, workplaceCode: string): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/runs/${runId}/stop`, {
+            workplace_code: workplaceCode,
+        });
+        return validate(LabelRunViewSchema, res.data, 'production/runs/stop');
+    },
+
+    /**
+     * «Продовжити друк»: the SAME run goes on. `uncertainPrinted` answers
+     * «Наклейка № … вийшла цілою?»; null leaves it unanswered.
+     */
+    continueLabelRun: async (
+        runId: number,
+        workplaceCode: string,
+        uncertainPrinted: boolean | null,
+    ): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/runs/${runId}/continue`, {
+            workplace_code: workplaceCode,
+            uncertain_printed: uncertainPrinted,
+        });
+        return validate(LabelRunViewSchema, res.data, 'production/runs/continue');
+    },
+
+    /** «Не друкувати решту»: the never-sent labels' units erased, the uncertain one kept. */
+    closeLabelRun: async (
+        runId: number,
+        workplaceCode: string,
+        uncertainPrinted: boolean | null,
+    ): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/runs/${runId}/close`, {
+            workplace_code: workplaceCode,
+            uncertain_printed: uncertainPrinted,
+        });
+        return validate(LabelRunViewSchema, res.data, 'production/runs/close');
+    },
+
+    /** «Запуски друку» on the panel: today's runs, a stopped one first. */
+    getLabelRuns: async (): Promise<LabelRunRow[]> => {
+        const res = await api.get<Envelope>(`${BASE}/label-runs`);
+        return validateList(LabelRunRowSchema, res.data ?? [], 'production/label-runs');
+    },
+
+    /** One run opened on the panel, label by label. */
+    getPanelLabelRun: async (runId: number): Promise<LabelRunView> => {
+        const res = await api.get<Envelope>(`${BASE}/label-runs/${runId}`);
+        return validate(LabelRunViewSchema, res.data, 'production/label-runs/run');
+    },
+
+    // ---------------------------------------------------------------------
     // The phone, at the table its holder is standing at («М-5»)
     //
     // No workplace code travels in any of these: the caller's own open binding
@@ -2772,6 +2931,8 @@ export const productionApi = {
         const res = await api.post<Envelope>(`${BASE}/my-table/units`, {
             battery_id: batteryId ?? undefined,
             quantity,
+            // «ДР-2»: the phone's card follows the run as the wall's does.
+            follow: true,
         });
         return validate(CreateUnitsResultSchema, res.data, 'production/my-table/units');
     },
@@ -2795,5 +2956,41 @@ export const productionApi = {
     finishMyTableRun: async (runId: number): Promise<FinishRunResult> => {
         const res = await api.post<Envelope>(`${BASE}/my-table/runs/${runId}/finish`);
         return validate(FinishRunResultSchema, res.data, 'production/my-table/runs/finish');
+    },
+
+    /** The phone's twin of `getTableRun`: the run of the table this person holds. */
+    getMyTableRun: async (): Promise<LabelRunView | null> => {
+        const res = await api.get<Envelope>(`${BASE}/my-table/run`);
+        return validate(TableRunSchema, res.data, 'production/my-table/run').run;
+    },
+
+    getMyTableLabelRun: async (runId: number): Promise<LabelRunView> => {
+        const res = await api.get<Envelope>(`${BASE}/my-table/runs/${runId}`);
+        return validate(LabelRunViewSchema, res.data, 'production/my-table/runs');
+    },
+
+    stopMyTableRun: async (runId: number): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/my-table/runs/${runId}/stop`);
+        return validate(LabelRunViewSchema, res.data, 'production/my-table/runs/stop');
+    },
+
+    continueMyTableRun: async (
+        runId: number,
+        uncertainPrinted: boolean | null,
+    ): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/my-table/runs/${runId}/continue`, {
+            uncertain_printed: uncertainPrinted,
+        });
+        return validate(LabelRunViewSchema, res.data, 'production/my-table/runs/continue');
+    },
+
+    closeMyTableRun: async (
+        runId: number,
+        uncertainPrinted: boolean | null,
+    ): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/my-table/runs/${runId}/close`, {
+            uncertain_printed: uncertainPrinted,
+        });
+        return validate(LabelRunViewSchema, res.data, 'production/my-table/runs/close');
     },
 };

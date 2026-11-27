@@ -5,17 +5,20 @@ import { ApiError } from '@/api/client';
 import {
     productionApi,
     type CreateUnitsResult,
+    type LabelRunView,
     type StationView,
     type TablePrinter,
 } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { LoadFailed } from '@/components/ui';
+import { isOpenRun } from '@/features/production/labelRun';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
 import { serialForPeople } from '@/lib/serial';
 import BatchPanel from './BatchPanel';
 import { lastSerialOf } from './floorDefect';
+import LabelRunCard from './LabelRunCard';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import OrderPicker from './OrderPicker';
 import PrinterNotReadyNotice from './PrinterNotReadyNotice';
@@ -45,6 +48,7 @@ import {
 import StationWorkArea from './StationWorkArea';
 import { lastAtTable, offerWhen, rememberArticle } from './tableArticle';
 import { useFloorDefect } from './useFloorDefect';
+import { stationRunTransport, useLabelRun } from './useLabelRun';
 import { queuedFeedback, useOutbox, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
 
@@ -154,6 +158,15 @@ interface AssemblyStationProps {
  * the whole order is printed, the plant picks both ways and its current
  * product is in production, the notice carries one button naming it; the tap
  * is the pick, so «СК-19» holds — nothing is chosen for the assembler.
+ *
+ * Since «ДР-2» (27.11.2026) the run is followed, not waited for: the print
+ * asks the server to answer at once (`follow`), and the run card shows it
+ * label by label from the server's own record — the counter, the label in
+ * hand, the stop button, and, when it stops, one question and
+ * «Продовжити друк» on the same run. The card opens on the table's unfinished run too,
+ * so a reload, a slept tablet or a second screen show the same run. While a
+ * run is printing or stopped the card is the whole work area and the pick
+ * waits: a table decides its stopped run before it starts another.
  */
 export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     const queryClient = useQueryClient();
@@ -188,6 +201,12 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     /** The run just printed, until its first pack is scanned («У-4a»). */
     const firstPending = useRef<Set<string> | null>(null);
     const watchArticle = useArticleWatch(view.last_scan);
+    /**
+     * «ДР-2»: the run the card follows — this page's own print, or the
+     * table's unfinished run read on opening. Kept after the run ends, so
+     * its card still says what came of it once the table has none open.
+     */
+    const [followedId, setFollowedId] = useState<number | null>(null);
 
     const batteries = useQuery({
         queryKey: productionKeys.batteries(),
@@ -278,6 +297,33 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
 
     const invalidateStation = () =>
         void queryClient.invalidateQueries({ queryKey: productionKeys.station(code) });
+
+    // «ДР-2»: the table's unfinished run, asked on opening (D3) and at the
+    // station's half-minute, so a run started from the phone or another
+    // screen shows here as well.
+    const tableRun = useQuery({
+        queryKey: productionKeys.tableRun(code),
+        queryFn: () => productionApi.getTableRun(code),
+        refetchInterval: 30_000,
+    });
+    const openRunId = tableRun.data?.run_id ?? null;
+    // Set during render, as `closeOrder` above is: the scan pane is where
+    // the card stays once the run is over.
+    if (openRunId !== null && openRunId !== followedId) {
+        setFollowedId(openRunId);
+        setPane('scan');
+    }
+    const runCtl = useLabelRun(
+        stationRunTransport(code),
+        followedId,
+        tableRun.data?.run_id === followedId ? tableRun.data : null,
+        () => {
+            invalidateStation();
+            void queryClient.invalidateQueries({ queryKey: productionKeys.tableRun(code) });
+        },
+    );
+    const run: LabelRunView | null = runCtl.run;
+    const runOpen = isOpenRun(run);
 
     /** The run on screen: the serials whose fate the rows below draw. */
     const serials = batch?.units.map(({ serial }) => serial) ?? [];
@@ -372,6 +418,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                 defect.takeScan(serial);
                 return;
             }
+            // «ДР-2»: scanning the label the stopped run asks about answers
+            // «Так, ціла» — the card takes it, as «Брак» takes its pack.
+            if (runCtl.takeScan(serial)) return;
             lastSent.current += 1;
             setPane('scan');
             scan.mutate({ serial, seq: lastSent.current });
@@ -394,6 +443,8 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                 // onto the table while the picker was open, and the run would
                 // otherwise land in their output instead of the assembler's.
                 ...(view.binding ? { expected_worker_id: view.binding.worker_id } : {}),
+                // «ДР-2»: answer at once; the run card follows the run.
+                follow: true,
             }),
         onSuccess: (result, vars) => {
             // The next load's first offer, never its pick («СК-19»).
@@ -409,7 +460,18 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             setNote(result.detail);
             firstPending.current = new Set(result.units.map(({ serial }) => serial));
             setRunCount((n) => n + 1);
-            setPane('batch');
+            if (result.run) {
+                // «ДР-2»: the card takes the run from here; the list of its
+                // serials stays behind «Передрукувати» for a creased label.
+                queryClient.setQueryData(
+                    productionKeys.labelRun(`station:${code}`, result.run.run_id),
+                    result.run,
+                );
+                setFollowedId(result.run.run_id);
+                setPane('scan');
+            } else {
+                setPane('batch');
+            }
             // «У-8»: this run printed the order's last labels of the article.
             const full =
                 vars.order && result.order_left === 0
@@ -440,6 +502,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         onSettled: () => {
             invalidateStation();
             void queryClient.invalidateQueries({ queryKey: productionKeys.stationOrders(code) });
+            // A refusal for an undecided run (`run_undecided`) means the
+            // table holds one this page has not seen yet: ask for it.
+            void queryClient.invalidateQueries({ queryKey: productionKeys.tableRun(code) });
         },
     });
 
@@ -566,28 +631,44 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     sight: the tone and the flash of an answer are its
                     effects, and a card mounted afresh on every return would
                     play the last answer again. */}
-                <div className={pane === 'scan' ? 'h-full min-h-0 flex-1' : 'hidden'}>
-                    <LastScanFeedback
-                        feedback={feedback}
-                        lastScan={view.last_scan}
-                        notice={notice}
-                        counters={
-                            view.binding
-                                ? []
-                                : [
-                                      {
-                                          label: `${eventStageLabel('assembled')} на цьому столі сьогодні`,
-                                          value: view.today.assembled,
-                                      },
-                                  ]
-                        }
-                        idle={pane === 'scan' && freeTile ? <LoginQrTile /> : undefined}
-                        foundAt="assembly"
-                        stage={view.effective_kind ?? view.workplace.station_kind}
-                    />
+                <div
+                    className={
+                        pane === 'scan' || runOpen
+                            ? 'flex h-full min-h-0 flex-1 flex-col gap-[2vmin]'
+                            : 'hidden'
+                    }
+                >
+                    {/* «ДР-2»: the run card — the whole work area while the
+                        run prints or waits for a decision, above the last
+                        scan once it is over. */}
+                    {run && (
+                        <div className={runOpen ? 'flex min-h-0 flex-1 flex-col' : 'shrink-0'}>
+                            <LabelRunCard control={{ ...runCtl, run }} variant="station" />
+                        </div>
+                    )}
+                    <div className={runOpen ? 'hidden' : 'h-full min-h-0 flex-1'}>
+                        <LastScanFeedback
+                            feedback={feedback}
+                            lastScan={view.last_scan}
+                            notice={notice}
+                            counters={
+                                view.binding
+                                    ? []
+                                    : [
+                                          {
+                                              label: `${eventStageLabel('assembled')} на цьому столі сьогодні`,
+                                              value: view.today.assembled,
+                                          },
+                                      ]
+                            }
+                            idle={pane === 'scan' && freeTile ? <LoginQrTile /> : undefined}
+                            foundAt="assembly"
+                            stage={view.effective_kind ?? view.workplace.station_kind}
+                        />
+                    </div>
                 </div>
 
-                {(pane === 'orders' || pane === 'battery') && (
+                {!runOpen && (pane === 'orders' || pane === 'battery') && (
                     <div className="flex h-full min-h-0 flex-1 flex-col gap-[2vmin]">
                         {/* «ПГ-1»: why the printer will not print, whole,
                             above whatever the run card makes give way. */}
@@ -753,7 +834,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     </div>
                 )}
 
-                {pane === 'batch' && batch && (
+                {!runOpen && pane === 'batch' && batch && (
                     <section
                         aria-label="Надруковані етикетки"
                         className="flex h-full min-h-0 flex-1 flex-col gap-[1.5vmin] rounded-lg border border-line bg-surface px-[2.5vmin] py-[2vmin]"
@@ -852,7 +933,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                 <span ref={setPrintSlot} className="contents" />
                 {/* «СК-19»: with nothing picked the print button is still in
                     its place, disabled, and says why under itself. */}
-                {(pane === 'orders' || pane === 'battery') && !subject && (
+                {!runOpen && (pane === 'orders' || pane === 'battery') && !subject && (
                     <div className="flex flex-col gap-[0.5vmin]">
                         <StationButton
                             size="header"
@@ -871,8 +952,10 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     {/* «лише за замовленням» takes «За виробом» away
                         altogether: a button that is there and refuses is a
                         door painted on a wall. */}
+                    {/* «ДР-2»: a table with an open run decides it first. */}
                     <StationButton
                         aria-pressed={pane === 'orders'}
+                        disabled={runOpen}
                         onClick={() => toggle('orders')}
                     >
                         За замовленням
@@ -880,6 +963,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     {mode === 'both' && (
                         <StationButton
                             aria-pressed={pane === 'battery'}
+                            disabled={runOpen}
                             onClick={() => toggle('battery')}
                         >
                             За виробом
@@ -888,6 +972,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     {batch && (
                         <StationButton
                             aria-pressed={pane === 'batch'}
+                            disabled={runOpen}
                             onClick={() => toggle('batch')}
                         >
                             Передрукувати

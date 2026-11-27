@@ -13,6 +13,7 @@ import {
     type TablePrinter,
 } from '@/api/production.api';
 import { authKeys, productionKeys } from '@/api/queryKeys';
+import { makeLabelRun } from '@/features/production/labelRunFixtures';
 import { todayKyivISO } from '@/lib/date';
 
 /**
@@ -39,6 +40,11 @@ vi.mock('@/api/production.api', () => ({
         finishMyTableRun: vi.fn(),
         reprintMyTableUnit: vi.fn(),
         release: vi.fn(),
+        getMyTableRun: vi.fn(),
+        getMyTableLabelRun: vi.fn(),
+        stopMyTableRun: vi.fn(),
+        continueMyTableRun: vi.fn(),
+        closeMyTableRun: vi.fn(),
     },
 }));
 
@@ -187,6 +193,8 @@ describe('TableTab', () => {
         vi.mocked(productionApi.reprintMyTableUnit).mockReset();
         vi.mocked(productionApi.release).mockResolvedValue(undefined as never);
         vi.mocked(authApi.getMyProduction).mockResolvedValue(day());
+        // «ДР-2»: the table's unfinished run, read on opening — none here.
+        vi.mocked(productionApi.getMyTableRun).mockResolvedValue(null);
     });
 
     it('keeps the article list through a failed refetch, says so without red, and still prints', async () => {
@@ -556,5 +564,81 @@ describe('TableTab', () => {
 
         expect(await screen.findByText('Складання 1')).toBeInTheDocument();
         expect(screen.queryByText(/Стіл відкрито для/)).toBeNull();
+    });
+});
+
+describe('the phone’s run card («ДР-2»)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(productionApi.getMyTableBatteries).mockResolvedValue(PACKS);
+        vi.mocked(authApi.getMyProduction).mockResolvedValue(day());
+    });
+
+    it('draws the table’s printing run in place of the form and stops it', async () => {
+        const printing = makeLabelRun(['printed', 'sent', 'queued'], {
+            printer_label: 'Принтер столу «Складання 1»',
+        });
+        vi.mocked(productionApi.getMyTableRun).mockResolvedValue(printing);
+        vi.mocked(productionApi.getMyTableLabelRun).mockResolvedValue(printing);
+        vi.mocked(productionApi.stopMyTableRun).mockResolvedValue(
+            makeLabelRun(['printed', 'unconfirmed', 'queued'], { state: 'stopped' }),
+        );
+        const user = userEvent.setup();
+        renderTab();
+
+        expect(await screen.findByRole('heading', { name: 'Друкується' })).toBeInTheDocument();
+        expect(screen.getByText('1 із 3 · залишилось 2')).toBeInTheDocument();
+        // The table decides its run before it prints another.
+        expect(screen.queryByRole('button', { name: /^Друкувати/ })).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Зупинити друк' }));
+
+        expect(productionApi.stopMyTableRun).toHaveBeenCalledWith(501);
+        expect(await screen.findByText('Наклейка № 6232 вийшла цілою?')).toBeInTheDocument();
+    });
+
+    it('answers the stopped run’s question and continues the same run', async () => {
+        const stopped = makeLabelRun(['printed', 'unconfirmed', 'queued'], {
+            state: 'stopped',
+            stop_detail: 'Принтер столу повідомляє про папір або кришку.',
+        });
+        vi.mocked(productionApi.getMyTableRun).mockResolvedValue(stopped);
+        vi.mocked(productionApi.getMyTableLabelRun).mockResolvedValue(stopped);
+        vi.mocked(productionApi.continueMyTableRun).mockResolvedValue(
+            makeLabelRun(['printed', 'printed', 'sent']),
+        );
+        const user = userEvent.setup();
+        renderTab();
+
+        expect(
+            await screen.findByRole('heading', { name: /^Друк зупинився на №\s6232$/ }),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText('Принтер столу повідомляє про папір або кришку.'),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Не друкувати решту (2)' })).toBeEnabled();
+
+        await user.click(screen.getByRole('button', { name: 'Так, ціла' }));
+        await user.click(screen.getByRole('button', { name: 'Продовжити друк: ще 1' }));
+
+        expect(productionApi.continueMyTableRun).toHaveBeenCalledWith(501, true);
+        expect(productionApi.createMyTableUnits).not.toHaveBeenCalled();
+        expect(await screen.findByRole('heading', { name: 'Друкується' })).toBeInTheDocument();
+    });
+
+    it('a refused close is not shown as closed', async () => {
+        const stopped = makeLabelRun(['printed', 'unconfirmed', 'queued'], { state: 'stopped' });
+        vi.mocked(productionApi.getMyTableRun).mockResolvedValue(stopped);
+        vi.mocked(productionApi.getMyTableLabelRun).mockResolvedValue(stopped);
+        vi.mocked(productionApi.closeMyTableRun).mockRejectedValue(
+            new ApiError(409, { detail: 'Цей запуск уже закрито.' }),
+        );
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.click(await screen.findByRole('button', { name: 'Не друкувати решту (2)' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Цей запуск уже закрито.');
+        expect(screen.getByText('Наклейка № 6232 вийшла цілою?')).toBeInTheDocument();
     });
 });

@@ -2272,6 +2272,17 @@ async def table_label_run(
     return {"run": None if run is None else await label_run.run_view(db, run)}
 
 
+async def panel_label_run(db: AsyncSession, run_id: int) -> dict[str, Any]:
+    """«Запуски друку» on the panel («ДР-2»): one numbered run of any table, to read.
+
+    The panel's actions on a run are «ДР-4»'s; this wave only shows it.
+    """
+    run = await db.get(LabelRun, run_id, populate_existing=True)
+    if run is None or run.state is None:
+        raise NotFoundError(NO_SUCH_RUN)
+    return await label_run.run_view(db, run)
+
+
 async def stop_label_run(
     db: AsyncSession, run_id: int, *, workplace_code: str | None = None, actor: Worker | None = None
 ) -> dict[str, Any]:

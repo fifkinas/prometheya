@@ -596,3 +596,57 @@ async def test_the_night_closes_a_stopped_run_and_reports_it(db, printer, monkey
     assert "надруковано 1 із 3" in mine[0]
     assert "стерто 1" in mine[0]
     assert "невідомо, чи вийшли: 1" in mine[0]
+
+
+# --------------------------------------------------------------------------
+# The panel's «Запуски друку» («ДР-2»): read-only, MANAGE_PRODUCTION
+# --------------------------------------------------------------------------
+
+
+async def test_the_panels_list_names_a_state_per_run_and_puts_a_stopped_one_first(
+    client, db, printer, make_worker, auth_cookie
+):
+    table = await a_table(db, "Збирання панелі")
+    card = await a_card(db)
+    whole = await production.create_units(db, table.code, card.id, 2)
+    printer.script[1] = ["ok", "maybe", "aborted"]
+    halted = await production.create_units(db, table.code, card.id, 3)
+    lead = await make_worker(role="sub_admin")
+
+    resp = await client.get(f"{API}/label-runs", headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    runs = resp.json()["data"]
+    mine = [run for run in runs if run["workplace_code"] == table.code]
+    assert [(run["run_id"], run["state"]) for run in mine] == [
+        (halted["run_id"], "stopped"),
+        (whole["run_id"], "done"),
+    ]
+    assert runs[0]["state"] == "stopped"
+    stopped = mine[0]
+    counts = (stopped["requested"], stopped["printed"], stopped["uncertain"], stopped["owed"])
+    assert counts == (3, 1, 1, 1)
+    assert stopped["workplace_label"] == "Збирання панелі"
+    assert stopped["battery_name"] == card.name
+
+
+async def test_the_panels_opened_run_lists_its_labels_and_a_stranger_is_refused(
+    client, db, printer, make_worker, auth_cookie
+):
+    table = await a_table(db)
+    card = await a_card(db)
+    printer.script[0] = ["ok", "no"]
+    answer = await production.create_units(db, table.code, card.id, 2)
+    lead = await make_worker(role="sub_admin")
+    hand = await make_worker(role="worker")
+
+    resp = await client.get(f"{API}/label-runs/{answer['run_id']}", headers=auth_cookie(lead))
+    refused = await client.get(f"{API}/label-runs", headers=auth_cookie(hand))
+    missing = await client.get(f"{API}/label-runs/987654321", headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    view = resp.json()["data"]
+    assert [label["state"] for label in view["labels"]] == ["printed", "failed"]
+    assert (view["workplace_label"], view["battery_name"]) == ("Збирання", card.name)
+    assert refused.status_code == 403
+    assert missing.status_code == 404

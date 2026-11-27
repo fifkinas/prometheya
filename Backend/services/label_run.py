@@ -48,11 +48,11 @@ import contextlib
 import html
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Literal, cast
 
 from fastapi import HTTPException
-from sqlalchemy import CursorResult, delete, func, select, update
+from sqlalchemy import CursorResult, and_, delete, func, or_, select, update
 from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -61,7 +61,7 @@ from core.logger import logger
 from core.permissions import Permission
 from core.printer_registry import UNIT_QR_KIND, PrinterRecord, printer_for, printer_for_kind
 from core.serials import serial_for_people
-from core.timeutils import now_kyiv, to_kyiv
+from core.timeutils import now_kyiv, start_of_day_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
     BatteryConfig,
@@ -859,18 +859,30 @@ async def run_view(db: AsyncSession, run: LabelRun) -> dict[str, Any]:
     counts = Counter(item.state for item in items)
     in_hand = next((item.serial for item in items if item.state == SENT), None)
     uncertain = next((item.serial for item in items if item.state == UNCONFIRMED), None)
-    workplace_code = (
-        await db.scalar(select(Workplace.code).where(Workplace.id == run.workplace_id))
+    table = (
+        (
+            await db.execute(
+                select(Workplace.code, Workplace.label_uk).where(Workplace.id == run.workplace_id)
+            )
+        ).first()
         if run.workplace_id is not None
+        else None
+    )
+    # «ДР-2»: the card names the article without a second read, on a reload too.
+    battery_name = (
+        await db.scalar(select(BatteryConfig.name).where(BatteryConfig.id == run.battery_id))
+        if run.battery_id is not None
         else None
     )
     return {
         "run_id": run.id,
         "state": run.state,
-        "workplace_code": workplace_code,
+        "workplace_code": table.code if table is not None else None,
+        "workplace_label": table.label_uk if table is not None else None,
         "printer_code": run.printer_code,
         "printer_label": _printer_label(run.printer_code),
         "battery_id": run.battery_id,
+        "battery_name": battery_name,
         "order_id": run.order_id,
         "requested": run.requested,
         "printed": counts[PRINTED],
@@ -893,6 +905,74 @@ async def run_view(db: AsyncSession, run: LabelRun) -> dict[str, Any]:
             for item in items
         ],
     }
+
+
+# How many runs «Запуски друку» lists: a day of the hall is tens, never more.
+DAY_RUNS_LIMIT = 200
+
+
+async def runs_of_day(db: AsyncSession, day: date) -> list[dict[str, Any]]:
+    """«Запуски друку» on the panel («ДР-2», P-166): the day's unit runs, a state each.
+
+    The day's runs and, whatever day they began, the runs still open -- a
+    stopped run stands first until somebody decides it (the night closes the
+    rest). Only numbered runs (`state` set): a run written before «ДР-1» has
+    no labels to open. The labels themselves are the opened run's read
+    (`run_view`); here each run carries its counts only.
+    """
+    start = start_of_day_kyiv(day)
+    end = start_of_day_kyiv(day + timedelta(days=1))
+    rows = (
+        await db.execute(
+            select(LabelRun, Workplace.code, Workplace.label_uk, BatteryConfig.name)
+            .outerjoin(Workplace, Workplace.id == LabelRun.workplace_id)
+            .outerjoin(BatteryConfig, BatteryConfig.id == LabelRun.battery_id)
+            .where(
+                LabelRun.state.isnot(None),
+                or_(
+                    and_(LabelRun.created_at >= start, LabelRun.created_at < end),
+                    LabelRun.state.in_((RUN_PRINTING, RUN_STOPPED)),
+                ),
+            )
+            .order_by((LabelRun.state == RUN_STOPPED).desc(), LabelRun.id.desc())
+            .limit(DAY_RUNS_LIMIT)
+        )
+    ).all()
+    ids = [row[0].id for row in rows]
+    counts: dict[int, Counter[str]] = {run_id: Counter() for run_id in ids}
+    if ids:
+        for run_id, state, n in (
+            await db.execute(
+                select(LabelRunItem.run_id, LabelRunItem.state, func.count())
+                .where(LabelRunItem.run_id.in_(ids))
+                .group_by(LabelRunItem.run_id, LabelRunItem.state)
+            )
+        ).tuples():
+            counts[int(run_id)][str(state)] = int(n)
+    out: list[dict[str, Any]] = []
+    for run, code, label, battery_name in rows:
+        tally = counts[run.id]
+        out.append(
+            {
+                "run_id": run.id,
+                "state": run.state,
+                "created_at": run.created_at.isoformat() if run.created_at else None,
+                "workplace_code": code,
+                "workplace_label": label,
+                "printer_label": _printer_label(run.printer_code),
+                "battery_id": run.battery_id,
+                "battery_name": battery_name,
+                "order_id": run.order_id,
+                "requested": run.requested,
+                "printed": tally[PRINTED],
+                "sent": tally[SENT],
+                "uncertain": tally[UNCONFIRMED],
+                "owed": tally[QUEUED] + tally[FAILED],
+                "dropped": tally[DROPPED],
+                "confirm_mode": run.confirm_mode,
+            }
+        )
+    return out
 
 
 async def open_run_of(db: AsyncSession, workplace_id: int) -> LabelRun | None:
