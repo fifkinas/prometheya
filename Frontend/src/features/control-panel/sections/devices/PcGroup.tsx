@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 
 import {
     devicesApi,
@@ -17,6 +18,7 @@ import EnrollmentPanel from './EnrollmentPanel';
 import InlineName from './InlineName';
 import PageMove from './PageMove';
 import PcFacts from './PcFacts';
+import PcSticker, { type StickerPrinter } from './PcSticker';
 import PrinterCardRow from './PrinterCardRow';
 import RefusalLines from './RefusalLines';
 import RestorePcButton from './RestorePcButton';
@@ -25,6 +27,7 @@ import {
     COMMAND_WORD,
     KIND_WORD,
     RESTORE_CAUTION,
+    STICKER_WORD,
     WAKE_WORD,
     PC_TONE,
     absenceLine,
@@ -197,6 +200,7 @@ export default function PcGroup({
     tables = [],
     unmatchedPages = false,
     canManageProduction = false,
+    stickerPrinters = [],
 }: {
     pc: StationPc;
     actions: PcActions;
@@ -209,11 +213,14 @@ export default function PcGroup({
     unmatchedPages?: boolean;
     /** «Я-21»: the table picker's «Створити стіл…» needs the right to make tables. */
     canManageProduction?: boolean;
+    /** «ПГ-4»: the active printers a PC sticker may go to; none — no button. */
+    stickerPrinters?: readonly StickerPrinter[];
 }) {
     const queryClient = useQueryClient();
     const toast = useToast();
     const confirm = useConfirm();
     const refresh = () => void queryClient.invalidateQueries({ queryKey: staffKeys.printers() });
+    const [sticker, setSticker] = useState(false);
 
     const setKind = useMutation({
         mutationFn: ({ id, to }: { id: number; to: DeviceKindChange }) =>
@@ -426,6 +433,16 @@ export default function PcGroup({
                             Відкликати
                         </Button>
                     )}
+                    {stickerPrinters.length > 0 && (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            aria-expanded={sticker}
+                            onClick={() => setSticker((open) => !open)}
+                        >
+                            {STICKER_WORD}
+                        </Button>
+                    )}
                     {forgettable && (
                         <Button
                             variant="ghost"
@@ -441,6 +458,14 @@ export default function PcGroup({
                 </div>
             </div>
             {revoked && <p className="m-0 mt-2 text-sm text-ink-muted">{RESTORE_CAUTION}</p>}
+            {sticker && stickerPrinters.length > 0 && (
+                <PcSticker
+                    agentId={pc.agent_id}
+                    printers={stickerPrinters}
+                    preferred={pc.printers.find((card) => card.is_active)?.code ?? null}
+                    onClose={() => setSticker(false)}
+                />
+            )}
 
             {actions.shownCode?.agent_id === pc.agent_id && (
                 <EnrollmentPanel

@@ -226,6 +226,12 @@ export const staffKeys = {
      * made on either screen changes both.
      */
     devices: () => ['staff', 'printers', 'devices'] as const,
+    /**
+     * «ПГ-4»: the PC sticker's preview on one machine. Not under `devices`: the
+     * page's 30-second poll and every device push would redraw the picture.
+     */
+    pcSticker: (agentId: number, printerCode: string) =>
+        ['staff', 'pc-sticker', agentId, printerCode] as const,
     /** «Екрани планшетів» («Т-13a»): under `devices`, so a device push refetches it. */
     tabletScreens: () => ['staff', 'printers', 'devices', 'tablet-screens'] as const,
     /** «Сервісний PIN планшетів» (P-154 D5): the state line, refetched with `devices`. */

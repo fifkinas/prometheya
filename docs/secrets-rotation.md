@@ -203,7 +203,9 @@ are not rotated.
   («M2-20f»).
 - **A station PC's agent key** — hashed in `print_agents`; «Відкликати» and «Новий код» on
   «Пристрої» (or «Принтери → Принтери столів»). The PC prints nothing until it is enrolled again
-  with the new code (`scripts/station-agent/install.md`).
+  with the new code (`scripts/station-agent/install.md`). «Повернути ПК» («ПГ-2») is not a
+  rotation: it lifts the revoke and keeps the old key, so a key that may have left the plant is
+  answered with «Зареєструвати знову», never with the return.
 - **One person's sessions** — «Скинути пароль» on the person's card (rank 6) ends every session the
   person has and is told to rank 5 and above; archiving ends them as well. A person ends their own
   other sessions in «Мої сесії».

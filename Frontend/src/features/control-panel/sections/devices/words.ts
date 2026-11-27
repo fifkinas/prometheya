@@ -91,6 +91,14 @@ export const RESTORE_WORD = 'Повернути ПК';
 export const RESTORE_CAUTION =
     'Якщо ключ цього ПК міг потрапити до чужих рук — не повертайте, а зареєструйте знову: це видасть новий ключ.';
 
+/** «ПГ-4», P-168 D5: the sticker that says whose box it is. */
+export const STICKER_WORD = 'Надрукувати наклейку на ПК';
+
+/** The success line, in the words «Тестовий друк» says its own («З-0»). */
+export function stickerSent(text: string, printer: string): string {
+    return `Наклейку «${text}» відправлено на «${printer}»`;
+}
+
 /**
  * «працює 3 дн 4 год». Null when the PC never said — an agent 1.0 does not —
  * and the line is then left out rather than drawn as zero.

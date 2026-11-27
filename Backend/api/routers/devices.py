@@ -27,6 +27,7 @@ from database.config import get_db
 from database.models import PrintAgent, Worker, WorkerDevice
 from services import (
     device_admin,
+    pc_sticker,
     pc_wake,
     station_commands,
     station_tablets,
@@ -425,6 +426,37 @@ async def wake_pc(
         raise NotFoundError(station_commands.NO_SUCH_PC)
     shown = await pc_wake.wake(db, agent, pc_wake.SOURCE_PANEL, current_user)
     return {"status": "success", "data": shown}
+
+
+class StickerDraft(BaseModel):
+    """«Надрукувати наклейку на ПК» («ПГ-4»): the machine the person picked."""
+
+    printer_code: str = Field(min_length=1, max_length=50)
+
+
+@router.get("/devices/pcs/{agent_id}/sticker", dependencies=[_devices_read])
+async def pc_sticker_preview(
+    agent_id: int,
+    printer_code: str = Query(min_length=1, max_length=50),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """The sticker «ПК столу · {pc}» as the chosen machine would print it (a PNG)."""
+    return {"status": "success", "data": await pc_sticker.preview(db, agent_id, printer_code)}
+
+
+@router.post("/devices/pcs/{agent_id}/sticker", dependencies=[_devices_write])
+async def pc_sticker_print(
+    agent_id: int,
+    data: StickerDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """One sticker on the chosen machine; a refusal is the machine's own sentence."""
+    return {
+        "status": "success",
+        "data": await pc_sticker.print_sticker(db, agent_id, data.printer_code, current_user),
+    }
 
 
 class MoveDraft(BaseModel):

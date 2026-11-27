@@ -508,6 +508,17 @@ export const NotFromPlantPageSchema = z.object({
 });
 export type NotFromPlantPage = z.infer<typeof NotFromPlantPageSchema>;
 
+/** «ПГ-4»: the sticker «ПК столу · {pc}» as the chosen machine would print it. */
+export const PcStickerPreviewSchema = z.object({
+    text: z.string(),
+    /** A base64 PNG at the roll's dot size, drawn from the items the print sends. */
+    png: z.string(),
+});
+export type PcStickerPreview = z.infer<typeof PcStickerPreviewSchema>;
+
+export const PcStickerSentSchema = z.object({ text: z.string(), printer_label: z.string() });
+export type PcStickerSent = z.infer<typeof PcStickerSentSchema>;
+
 export const devicesApi = {
     /** «Пристрої»: the server, then every PC and what hangs on it (MANAGE_DEVICES). */
     getDevices: async (): Promise<DevicesPage> => {
@@ -606,6 +617,22 @@ export const devicesApi = {
 
     /** «Увімкнути ПК» («ПГ-3a»): the magic packet from the server and a neighbour PC. */
     wakePc: (agentId: number) => api.post<Envelope>(`/api/v1/admin/devices/pcs/${agentId}/wake`),
+
+    /** «Надрукувати наклейку на ПК» («ПГ-4»): the preview on the chosen machine. */
+    getPcSticker: async (agentId: number, printerCode: string): Promise<PcStickerPreview> => {
+        const data = await api.get<Envelope>(`/api/v1/admin/devices/pcs/${agentId}/sticker`, {
+            params: { printer_code: printerCode },
+        });
+        return validate(PcStickerPreviewSchema, data.data, 'admin/devices/pcs/sticker');
+    },
+
+    /** One sticker on the chosen machine; the answer waits until the machine took it. */
+    printPcSticker: async (agentId: number, printerCode: string): Promise<PcStickerSent> => {
+        const data = await api.post<Envelope>(`/api/v1/admin/devices/pcs/${agentId}/sticker`, {
+            printer_code: printerCode,
+        });
+        return validate(PcStickerSentSchema, data.data, 'admin/devices/pcs/sticker/print');
+    },
 
     renameDevice: (deviceId: number, label: string) =>
         api.put<Envelope>(`/api/v1/admin/devices/${deviceId}`, { label_uk: label }),

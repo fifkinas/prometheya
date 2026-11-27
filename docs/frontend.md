@@ -1317,7 +1317,7 @@ PCs cut to their printers, from `GET /admin/printers/agents`, for a
 with their state, `agent_mock` in red. Both screens share one set of words
 (`devices/words.ts`) so a PC is never «не на зв'язку» on one and «офлайн» on
 the other, one set of PC actions (`devices/usePcActions`: «Новий код»,
-«Відкликати», «Забути ПК», «Тестовий друк»), «Додати ПК» as an inline form (one
+«Відкликати», «Повернути ПК», «Забути ПК», «Тестовий друк»), «Додати ПК» as an inline form (one
 optional field, so no dialog) and «Прикріпити» as `devices/AttachPrinterDialog`
 — the switched-on assembly tables, free ones first and busy ones named with
 their printer, and the three rolls; a bottom sheet on a phone. Every write
