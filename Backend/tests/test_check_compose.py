@@ -424,6 +424,13 @@ def test_a_backend_key_the_plant_never_uses_is_refused(
         ("security_opt", [], "waker — network_mode: host без no-new-privileges"),
         ("user", "root", "waker — network_mode: host від root"),
         ("user", None, "waker — network_mode: host від root"),
+        ("user", "0:0", "waker — network_mode: host від root"),
+        ("user", "root:root", "waker — network_mode: host від root"),
+        ("user", "00", "waker — network_mode: host від root"),
+        ("user", "0:1000", "waker — network_mode: host від root"),
+        ("user", "1000:0", "waker — network_mode: host від root"),
+        ("user", "1000:root", "waker — network_mode: host від root"),
+        ("user", "app:", "waker — network_mode: host від root"),
         (
             "volumes",
             [_bind("/etc", "/host-etc", read_only=True)],
@@ -441,6 +448,14 @@ def test_the_waker_keeps_the_host_network_only_with_every_lock(
     else:
         config["services"]["waker"][key] = value
     assert refusal in _judge(config, stack)
+
+
+@pytest.mark.parametrize("user", ["app", "1000", "1000:1000", "app:app"])
+def test_the_waker_as_it_ships_keeps_the_host_network(stack: Path, user: str):
+    """`app` is the value docker-compose.yml ships; its numeric forms pass too."""
+    config = _plant(stack)
+    config["services"]["waker"]["user"] = user
+    assert _judge(config, stack) == []
 
 
 def test_the_host_network_is_still_refused_to_any_other_service(stack: Path):

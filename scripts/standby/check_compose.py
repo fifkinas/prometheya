@@ -188,6 +188,26 @@ def _items(value: Any) -> list[Any]:
     return [] if value is None else [value]
 
 
+def _is_root_id(part: str) -> bool:
+    """`root`, or a numeric id equal to 0 however it is written (`0`, `00`)."""
+    return part == "root" or (part.isdigit() and int(part) == 0)
+
+
+def _non_root_user(value: Any) -> bool:
+    """A compose `user` that is neither root nor in root's group.
+
+    Split at the first ':' into user and group: `0:0`, `root:root`, `00` and
+    `1000:0` are all root in one way or the other, and an absent user is the
+    image's default, which the lock does not take on trust.
+    """
+    if value is None or isinstance(value, bool):
+        return False
+    user, sep, group = str(value).partition(":")
+    if not user or _is_root_id(user):
+        return False
+    return not (sep and (not group or _is_root_id(group)))
+
+
 def _mapping(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -286,7 +306,7 @@ class Judge:
                 any(option in SECURITY_OPTS for option in _items(service.get("security_opt"))),
                 "без no-new-privileges",
             ),
-            (str(service.get("user") or "") not in ("", "root", "0"), "від root"),
+            (_non_root_user(service.get("user")), "від root"),
             (not _items(service.get("ports")), "з портами"),
             (not _items(service.get("env_file")), "з env_file"),
             (
