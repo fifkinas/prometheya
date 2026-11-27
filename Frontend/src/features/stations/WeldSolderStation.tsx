@@ -16,7 +16,7 @@ import { LoginQrTile } from './StationLoginQrCard';
 import { STATION_ACTIONS } from './stationStyles';
 import StationWorkArea from './StationWorkArea';
 import { useFloorDefect } from './useFloorDefect';
-import { queuedFeedback, useOutboxAnswers } from './useOutbox';
+import { diagnosticFeedback, queuedFeedback, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
 
 type ScanTask = 'welding' | 'soldering';
@@ -79,10 +79,15 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
         // `queued`; only the server's refusal reaches `onError`.
         mutationFn: ({ serial, source }: ScanVars) =>
             deliver({ kind: 'scan', serial, workplace_code: code, source }),
-        onSuccess: (delivery, { seq }) => {
+        onSuccess: (delivery, { serial, seq }) => {
             if (!isNewest(seq)) return;
             if (delivery.status === 'queued') {
                 setFeedback(queuedFeedback(delivery.row));
+                return;
+            }
+            // «Р-27p»: the printer's test label — the scanner works, nothing recorded.
+            if (delivery.status === 'diagnostic') {
+                setFeedback(diagnosticFeedback(serial, delivery.detail));
                 return;
             }
             const { result } = delivery;

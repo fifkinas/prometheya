@@ -693,6 +693,20 @@ export const ScanResultSchema = z.object({
 });
 export type ScanResult = z.infer<typeof ScanResultSchema>;
 
+/**
+ * «Р-27p» (P-163 D4): the scan door's answer to the printer's test label
+ * (`0000000000`). Nothing was recorded and nothing refused — the scanner
+ * works. `detail` is the server's sentence for «Останнє сканування».
+ */
+export const ScanDiagnosticSchema = z.object({
+    diagnostic: z.literal(true),
+    detail: z.string(),
+});
+export type ScanDiagnostic = z.infer<typeof ScanDiagnosticSchema>;
+
+/** What the scan door answers: a recorded scan, or the test label's word. */
+export type ScanAnswer = ScanResult | ScanDiagnostic;
+
 /** A table named by its code and its sign, where the whole row is not needed. */
 export const WorkplaceRefSchema = z.object({
     code: z.string(),
@@ -2309,9 +2323,14 @@ export const productionApi = {
         return validateList(UnitStateSchema, res.data ?? [], 'production/units');
     },
 
-    scan: async (body: ScanBody): Promise<ScanResult> => {
+    /** A plain scan; the printer's test label comes back as `ScanDiagnostic` («Р-27p»). */
+    scan: async (body: ScanBody): Promise<ScanAnswer> => {
         const res = await api.post<Envelope>(`${BASE}/scan`, body, { timeoutMs: SCAN_TIMEOUT_MS });
-        return validate(ScanResultSchema, res.data, 'production/scan');
+        const data: unknown = res.data;
+        if (typeof data === 'object' && data !== null && 'diagnostic' in data) {
+            return validate(ScanDiagnosticSchema, data, 'production/scan');
+        }
+        return validate(ScanResultSchema, data, 'production/scan');
     },
 
     /** The testing table's verdict. `defect` carries the reason and the stage it came from. */

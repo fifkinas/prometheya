@@ -1,8 +1,11 @@
 """Refusals counted («СК-2», 05.10.2026): how often a table's scan was turned away, and why.
 
 A refused scan leaves nothing behind: `record_scan` writes no event, the
-station shows the sentence for ten seconds, and a headless PC shows it to
-nobody. So a scanner that misreads every third label, a rack of packs brought
+station shows the sentence on a red card for eight seconds (or until a touch)
+and in «Останнє сканування» until the next scan («Р-27p»), and a headless PC
+shows it to nobody. The printer's test label (`0000000000`) is no refusal: it
+answers 200 «Сканер працює» before the holder and stage rules and is never
+counted here. So a scanner that misreads every third label, a rack of packs brought
 to the wrong stage, or a badge that stopped working were all invisible unless
 somebody stood at the bench. This module keeps the count.
 

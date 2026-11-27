@@ -156,7 +156,10 @@ When the scanner beeps and the station neither sounds nor changes, go in this or
    is the rate limit, which counts the whole plant as one address until split DNS (the pilot-day raise
    list in `docs/stations.md`).
 7. **The scanner itself.** Scan a label at the bench that works; if the same label fails here, swap in
-   the spare and write the swap in the register.
+   the spare and write the swap in the register. The quickest proof needs no pack: the printer's test
+   label `0000000000` answers «Сканер працює» on a neutral card for four seconds at any table, seated
+   or free, at any stage — it records nothing and counts no refusal («Р-27p»). If that card comes and
+   a real label is refused, the scanner is fine and the sentence on the red card says why.
 8. **What the office sees («СК-26b»).** Nobody at the table may notice that nothing is being recorded.
    «Пристрої» names it from the other side: under the PC's page line, «сканів немає N хв» in the
    warning colour once a seated table whose page beats has had no scan — accepted or refused — for

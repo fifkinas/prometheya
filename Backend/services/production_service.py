@@ -71,7 +71,7 @@ from core.route import (
     Route,
 )
 from core.schemas import post_label
-from core.serials import BAD_CHECK_DIGIT, SERIAL_RE, serial_is_wellformed
+from core.serials import ALL_ZERO_SERIAL, BAD_CHECK_DIGIT, SERIAL_RE, serial_is_wellformed
 from core.serials import mint_serial as _mint_serial
 from core.stealth import is_masked_for, mask_person
 from core.timeutils import KYIV_TZ, now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
@@ -297,6 +297,10 @@ DUPLICATE_SCAN = (
 UNKNOWN_SCANNER = "невідомо ким"
 MALFORMED_SERIAL = "Номер виробу — рівно 10 цифр. Відскануйте етикетку ще раз."
 UNKNOWN_SERIAL = "Виріб з номером {serial} не знайдено. Перевірте етикетку."
+# «Р-27p» (P-163 D4): the printer's test label (`ALL_ZERO_SERIAL`) scanned at a
+# table. Not a refusal: the scanner read it and the screen answered, which is
+# all a person scanning it wants to know.
+SCANNER_WORKS = "Сканер працює. Це тестова етикетка принтера — виробу за нею немає."
 UNKNOWN_WORKPLACE = "Стіл «{code}» не знайдено. Перевірте QR на столі."
 INACTIVE_WORKPLACE = "Стіл «{label}» вимкнено. Попросіть керівника зміни увімкнути його."
 # Seating somebody else («Р-18»). One sentence for every reason a person cannot
@@ -3416,6 +3420,14 @@ async def record_scan(
     if replay is not None:
         return replay
     workplace = await _active_workplace(db, workplace_code)
+    # «Р-27p» (P-163 D4): the printer's test label answers before the holder
+    # and stage rules, so a table being set up with nobody seated answers too
+    # -- that is the moment a scanner is tested. Nothing is written: no event,
+    # no kept refusal, no counter, no streak (a 200 never reaches
+    # `count_refusals`). Stripped, not `_clean_serial`: a malformed serial keeps
+    # today's order of refusals.
+    if (serial or "").strip() == ALL_ZERO_SERIAL:
+        return {"diagnostic": True, "detail": SCANNER_WORKS}
     clock = await _clamped(db, serial, clock)
     # Read before the stage and not after it: on a table whose kind was never
     # set, the person standing there is what decides which stage this is. One

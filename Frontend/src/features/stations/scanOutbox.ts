@@ -3,11 +3,22 @@ import { del, get, update } from 'idb-keyval';
 import { ApiError, isRetriable } from '@/api/client';
 import {
     productionApi,
+    type ScanAnswer,
     type ScanClock,
+    type ScanDiagnostic,
     type ScanResult,
     type ScanSource,
 } from '@/api/production.api';
 import { noteOutbox } from '@/lib/appUpdate';
+
+/**
+ * «Р-27p»: the test label's answer rather than a recorded scan. Kept here,
+ * beside its only reader, so a test that mocks the API module whole still
+ * gets the guard.
+ */
+export function isScanDiagnostic(answer: ScanAnswer): answer is ScanDiagnostic {
+    return 'diagnostic' in answer && answer.diagnostic;
+}
 import { log } from '@/lib/log';
 
 import { stationErrorText } from './stationErrors';
@@ -54,7 +65,9 @@ import { stationErrorText } from './stationErrors';
  * refusal — a fresh one or the kept one (`replayed: true`) — is removed and
  * handed on the same way, red. The chain rule's 409 `chain_wait` keeps the row
  * and moves its `next_try_at` by `retry_after`. A 429 keeps the row too: the
- * server never looked at that scan and kept nothing of it.
+ * server never looked at that scan and kept nothing of it. The printer's test
+ * label («Р-27p») is answered `diagnostic`, live or from the outbox: nothing
+ * was recorded and nothing refused, and the row leaves as a delivered one.
  */
 
 export const OUTBOX_KEY = 'scan_outbox';
@@ -116,11 +129,15 @@ export interface Beep {
 
 /** How a live scan ended: answered by the server, or kept on this device. */
 export type Delivery =
-    { status: 'sent'; result: ScanResult } | { status: 'queued'; row: OutboxRow };
+    | { status: 'sent'; result: ScanResult }
+    | { status: 'queued'; row: OutboxRow }
+    /** «Р-27p»: the printer's test label — the server's sentence, nothing recorded. */
+    | { status: 'diagnostic'; detail: string };
 
 /** What the flush learned about one row. */
 export type OutboxAnswer =
     | { kind: 'sent'; row: OutboxRow; result: ScanResult; sentAt: number }
+    | { kind: 'diagnostic'; row: OutboxRow; detail: string }
     | { kind: 'refused'; row: OutboxRow; message: string }
     | { kind: 'waiting'; row: OutboxRow };
 
@@ -200,8 +217,10 @@ function noteDown(): void {
     if (state.downSince === null) publish({ downSince: lastFailureAt });
 }
 
-function noteAnswered(result?: ScanResult): void {
-    if (result?.drift_seconds !== undefined) driftSeconds = Math.round(result.drift_seconds);
+function noteAnswered(result?: ScanAnswer): void {
+    if (result && !isScanDiagnostic(result) && result.drift_seconds !== undefined) {
+        driftSeconds = Math.round(result.drift_seconds);
+    }
     if (state.downSince !== null) publish({ downSince: null });
 }
 
@@ -317,7 +336,7 @@ export function newBeep(): Beep {
     return { client_id: crypto.randomUUID(), scanned_at: new Date().toISOString() };
 }
 
-function send(work: ScanWork | OutboxRow, beep: Beep): Promise<ScanResult> {
+function send(work: ScanWork | OutboxRow, beep: Beep): Promise<ScanAnswer> {
     const clock: ScanClock = {
         ...beep,
         sent_at: new Date().toISOString(),
@@ -356,6 +375,7 @@ export async function deliver(work: ScanWork): Promise<Delivery> {
         noteAnswered(result);
         // The server is there: whatever this device still holds goes now.
         if (state.rows.length > 0) void flushOutbox();
+        if (isScanDiagnostic(result)) return { status: 'diagnostic', detail: result.detail };
         return { status: 'sent', result };
     } catch (error) {
         if (!isRetriable(error)) throw error;
@@ -384,7 +404,8 @@ async function flushRow(row: OutboxRow): Promise<boolean> {
         const result = await send(row, row);
         noteAnswered(result);
         await removeRow(row.client_id);
-        tell({ kind: 'sent', row, result, sentAt: Date.now() });
+        if (isScanDiagnostic(result)) tell({ kind: 'diagnostic', row, detail: result.detail });
+        else tell({ kind: 'sent', row, result, sentAt: Date.now() });
         return true;
     } catch (error) {
         if (!(error instanceof ApiError) || isRetriable(error)) {

@@ -15,7 +15,7 @@ import { useFreeTableTile } from './stationLogin';
 import { LoginQrTile } from './StationLoginQrCard';
 import { CHOICE_BASE, CHOICE_OFF, CHOICE_ON, STATION_ACTIONS } from './stationStyles';
 import StationWorkArea from './StationWorkArea';
-import { queuedFeedback, useOutboxAnswers } from './useOutbox';
+import { diagnosticFeedback, queuedFeedback, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
 
 // The inspection bench's own stage (`core.defects.QC_STAGE`), which is where a
@@ -109,6 +109,11 @@ export default function TestingStation({ code, view }: TestingStationProps) {
             if (!isNewest(seq)) return;
             if (delivery.status === 'queued') {
                 setFeedback(queuedFeedback(delivery.row));
+                return;
+            }
+            // «Р-27p»: the printer's test label — the scanner works, nothing recorded.
+            if (delivery.status === 'diagnostic') {
+                setFeedback(diagnosticFeedback(body.serial, delivery.detail));
                 return;
             }
             const { result } = delivery;

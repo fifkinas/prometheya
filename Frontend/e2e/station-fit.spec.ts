@@ -749,10 +749,14 @@ const weldLive = (bound: boolean): StationView =>
         },
     );
 
-/** Every delay ScanFlash schedules: the end of the solid step, and the end of the flash. */
-const FLASH_DELAYS = Object.values(FLASH_TIMING).flatMap(({ solidMs, restMs }) => [
+/**
+ * Every delay ScanFlash schedules: the end of the solid step, the end of the
+ * rest, and the end of the flash (the card's hold since «Р-27p»).
+ */
+const FLASH_DELAYS = Object.values(FLASH_TIMING).flatMap(({ solidMs, restMs, holdMs }) => [
     solidMs,
     solidMs + restMs,
+    solidMs + restMs + holdMs,
 ]);
 
 interface FlashHold {

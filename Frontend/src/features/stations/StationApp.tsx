@@ -121,8 +121,8 @@ export default function StationApp() {
     const [flashEvent, setFlashEvent] = useState<ScanFlashEvent | null>(null);
     const flashSeq = useRef(0);
     const raiseFlash = useCallback<RaiseScanFlash>((cue) => {
-        // «Р-27»: a refusal stays on the glass until the next scan or «Брак»,
-        // and «Брак» takes it down with a null.
+        // «Р-27p»: a refusal ends by itself eight seconds on, or at a touch;
+        // «Брак» still takes it down at once with a null.
         if (cue === null) {
             setFlashEvent(null);
             return;

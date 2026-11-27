@@ -12,7 +12,7 @@ import { isStationGesture } from './scans';
 import { useFreeTableTile } from './stationLogin';
 import { LoginQrTile } from './StationLoginQrCard';
 import StationWorkArea from './StationWorkArea';
-import { queuedFeedback, useOutboxAnswers } from './useOutbox';
+import { diagnosticFeedback, queuedFeedback, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
 
 interface ScanVars {
@@ -52,10 +52,15 @@ export default function PackingStation({ code, view }: { code: string; view: Sta
     const scan = useMutation({
         mutationFn: ({ serial, source }: ScanVars) =>
             deliver({ kind: 'scan', serial, workplace_code: code, source }),
-        onSuccess: (delivery, { seq }) => {
+        onSuccess: (delivery, { serial, seq }) => {
             if (!isNewest(seq)) return;
             if (delivery.status === 'queued') {
                 setFeedback(queuedFeedback(delivery.row));
+                return;
+            }
+            // «Р-27p»: the printer's test label — the scanner works, nothing recorded.
+            if (delivery.status === 'diagnostic') {
+                setFeedback(diagnosticFeedback(serial, delivery.detail));
                 return;
             }
             const { result } = delivery;

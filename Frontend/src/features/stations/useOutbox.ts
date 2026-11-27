@@ -40,6 +40,15 @@ export function queuedFeedback(row: OutboxRow, at = Date.now()): StationFeedback
     };
 }
 
+/** «Р-27p»: the printer's test label read — the server's sentence, in the neutral look. */
+export function diagnosticFeedback(
+    serial: string,
+    detail: string,
+    at = Date.now(),
+): StationFeedback {
+    return { kind: 'diagnostic', serial, message: detail, at };
+}
+
 /**
  * Turns the amber line into the flush's answer for that very scan: green with
  * the two times, red with the server's sentence, or the chain rule's wait.
@@ -62,6 +71,14 @@ export function useOutboxAnswers(setFeedback: Dispatch<SetStateAction<StationFee
                                 result: answer.result,
                                 at,
                                 delivered: { sentAt: answer.sentAt },
+                            };
+                        case 'diagnostic':
+                            // «Р-27p»: the printer's test label, kept and sent later.
+                            return {
+                                kind: 'diagnostic',
+                                serial: answer.row.serial,
+                                message: answer.detail,
+                                at,
                             };
                         case 'refused':
                             return {

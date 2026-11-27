@@ -49,7 +49,7 @@ import StationWorkArea from './StationWorkArea';
 import { lastAtTable, offerWhen, rememberArticle } from './tableArticle';
 import { useFloorDefect } from './useFloorDefect';
 import { stationRunTransport, useLabelRun } from './useLabelRun';
-import { queuedFeedback, useOutbox, useOutboxAnswers } from './useOutbox';
+import { diagnosticFeedback, queuedFeedback, useOutbox, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
 
 interface ReprintState {
@@ -361,10 +361,15 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         // Hook-level callbacks, not per-call: React Query runs a per-call
         // onSuccess only for the latest mutate, and a burst of scans would
         // lose every answer but one.
-        onSuccess: (delivery, { seq }) => {
+        onSuccess: (delivery, { serial, seq }) => {
             if (!isNewest(seq)) return;
             if (delivery.status === 'queued') {
                 setFeedback(queuedFeedback(delivery.row));
+                return;
+            }
+            // «Р-27p»: the printer's test label — the scanner works, nothing recorded.
+            if (delivery.status === 'diagnostic') {
+                setFeedback(diagnosticFeedback(serial, delivery.detail));
                 return;
             }
             const { result } = delivery;
