@@ -52,7 +52,8 @@ from services.printer_service import TRANSPORT_AGENT
 DEVICE_LOST_CONFIRM_SECONDS = 30
 
 # The summary a 1.1 poll leaves in `last_report`: the three 1.0 keys plus the
-# uptime and the kiosk units. Twice the 1.0 cap, for the unit list.
+# uptime and the kiosk units, and since 1.2 the wired cards (`net`). Twice the
+# 1.0 cap, for the unit list.
 MAX_SUMMARY_BYTES = 2 * MAX_REPORT_BYTES
 
 
@@ -101,8 +102,17 @@ async def record_poll(
             agent.hostname = facts["hostname"]
         summary["uptime_seconds"] = facts["uptime_seconds"]
         summary["kiosk_units"] = facts["kiosk_units"]
+        if "net" in facts:
+            # «ПГ-3a»: kept in the row so it outlives the silence it is needed
+            # for -- the MAC a silent PC is woken by.
+            summary["net"] = facts["net"]
+        # Over the cap the kiosk units give way first, as before «ПГ-3a»; the
+        # cards stay. Four checked cards are a few hundred bytes, so a summary
+        # still over the cap without its units sheds the cards last.
         if len(json.dumps(summary).encode()) > MAX_SUMMARY_BYTES:
             summary["kiosk_units"] = []
+        if len(json.dumps(summary).encode()) > MAX_SUMMARY_BYTES:
+            summary.pop("net", None)
     agent.last_report = summary
 
     notices: list[Notice] = []

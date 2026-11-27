@@ -21,6 +21,7 @@ A connected display:
 """
 
 import hashlib
+import ipaddress
 import json
 import re
 
@@ -52,6 +53,12 @@ MAX_INTERFACES = 8
 MAX_KIOSK_UNITS = 8
 # Ten years: an uptime above it is a number the agent made up.
 MAX_UPTIME_SECONDS = 10 * 365 * 24 * 3600
+# «ПГ-3a»: the PC's wired cards, the agent's own four.
+MAX_NET = 4
+NET_WAKE_ARMED = "armed"
+NET_WAKE_OFF = "off"
+NET_WAKE_UNKNOWN = "unknown"
+NET_WAKE_WORDS = (NET_WAKE_ARMED, NET_WAKE_OFF, NET_WAKE_UNKNOWN)
 
 _HEX4 = re.compile(r"^[0-9a-f]{4}$")
 _HEX2 = re.compile(r"^[0-9a-f]{2}$")
@@ -60,6 +67,10 @@ _CONNECTOR = re.compile(r"^[A-Za-z0-9-]{1,32}$")
 # The same shape as a workplace code (`production_service._WORKPLACE_CODE_RE`);
 # empty is the single-instance kiosk unit.
 _KIOSK_UNIT = re.compile(r"^[0-9a-z_]{0,16}$")
+# A Linux interface name (IFNAMSIZ less the NUL), and a MAC as the agent and
+# `waker` spell it: lower case, colons.
+_NET_NAME = re.compile(r"^[a-z0-9]{1,15}$")
+_MAC = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$")
 
 
 def _text(value: object, limit: int = MAX_TEXT) -> str:
@@ -67,6 +78,61 @@ def _text(value: object, limit: int = MAX_TEXT) -> str:
     if value is None:
         return ""
     return "".join(ch for ch in str(value) if ch.isprintable()).strip()[:limit]
+
+
+def clean_net(raw: object) -> list[dict] | None:
+    """What is kept of the agent's wired cards («ПГ-3a»); None when it sent no list.
+
+    None is an agent below 1.2, which never said; `[]` is a 1.2 agent on a PC
+    with no wired card it could name. Each entry is checked alone and dropped
+    alone -- one odd card must not cost the PC the card it is woken by -- and
+    the fifth and later are cut.
+    """
+    if not isinstance(raw, list):
+        return None
+    kept: list[dict] = []
+    for item in raw[: MAX_NET * 4]:
+        entry = _net_entry(item)
+        if entry is not None and entry["mac"] not in {e["mac"] for e in kept}:
+            kept.append(entry)
+        if len(kept) == MAX_NET:
+            break
+    return kept
+
+
+def _net_entry(item: object) -> dict | None:
+    if not isinstance(item, dict):
+        return None
+    name = item.get("name")
+    mac = item.get("mac")
+    wake = item.get("wake")
+    if not (isinstance(name, str) and _NET_NAME.match(name)):
+        return None
+    if not (isinstance(mac, str) and _MAC.match(mac)):
+        return None
+    if wake not in NET_WAKE_WORDS:
+        return None
+    # A card with no address is dropped too: the PC polls through the card that
+    # has one, and that is the card the hall's broadcast reaches.
+    ipv4 = item.get("ipv4")
+    prefix = item.get("prefix")
+    if not isinstance(ipv4, str) or len(ipv4) > 15:
+        return None
+    try:
+        address = ipaddress.IPv4Address(ipv4)
+    except ValueError:
+        return None
+    if not (isinstance(prefix, int) and not isinstance(prefix, bool) and 0 <= prefix <= 32):
+        return None
+    return {"name": name, "mac": mac, "ipv4": str(address), "prefix": prefix, "wake": wake}
+
+
+def net_network(entry: dict) -> str | None:
+    """«192.168.0.0/24» for a card `clean_net` kept; None for anything else."""
+    try:
+        return str(ipaddress.IPv4Network(f"{entry['ipv4']}/{entry['prefix']}", strict=False))
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def clean_station(raw: object) -> dict | None:
@@ -89,11 +155,15 @@ def clean_station(raw: object) -> dict | None:
                 units.append(unit)
             if len(units) == MAX_KIOSK_UNITS:
                 break
-    return {
+    facts: dict = {
         "hostname": _text(raw.get("hostname")),
         "uptime_seconds": uptime,
         "kiosk_units": units,
     }
+    net = clean_net(raw.get("net"))
+    if net is not None:
+        facts["net"] = net
+    return facts
 
 
 def _interfaces(raw: object) -> list[dict]:

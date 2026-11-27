@@ -165,12 +165,15 @@ COPY . .
 # /vault-backups («В-32») the same way: the `vault_backups` volume the sidecar
 # writes and the backend reads starts as `app`'s, and /sign («И-5a-fix-2») too:
 # the `vault_sign` volume where the sidecar keeps its signing key, closed to
-# everyone else.
+# everyone else. /run/waker («ПГ-3a») the same way: the `waker_sock` volume
+# holds the one socket the backend asks `waker` through, owned by `app` and
+# shut to every other user.
 RUN chmod +x /app/prestart.sh \
     && install -d -o app -g app /app/logs \
     && install -d -o app -g app /var/spool/prometheya/models \
     && install -d -o app -g app /vault-backups \
-    && install -d -o app -g app -m 700 /sign
+    && install -d -o app -g app -m 700 /sign \
+    && install -d -o app -g app -m 750 /run/waker
 
 # The site's version (docs/ci.md, "The site's version"), last so a new number
 # rebuilds only these two thin layers. The deploy job passes both; a local build

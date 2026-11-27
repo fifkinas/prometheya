@@ -27,6 +27,15 @@ serial, so one PC may carry any number of printers and the udev symlink stops
 being required. And the poll answer may carry two acts -- restart the kiosk,
 reboot the PC -- which run through one seam (`Station._run`) and which the PC's
 polkit rule, not this file, decides whether to allow.
+
+**Since 1.2 («ПГ-3a», 27.11.2026) the PC says how it can be woken and wakes a
+neighbour.** The station facts carry `net`: every physical wired card with its
+MAC, its IPv4 network and whether the kernel keeps it listening for a magic
+packet at power-off (`device/power/wakeup`, read off sysfs -- no `ethtool`, no
+capability). And the poll answer may carry `wake`: the MACs of a silent table
+PC on this PC's own network, each sent as three magic packets to the hall's
+broadcast address. Nothing is acked: the proof of a wake is the woken PC's
+first poll.
 """
 
 from __future__ import annotations
@@ -43,6 +52,7 @@ import re
 import select
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import time
@@ -52,7 +62,7 @@ from typing import Any, NamedTuple
 
 logger = logging.getLogger("prometheya-agent")
 
-AGENT_VERSION = "1.1"
+AGENT_VERSION = "1.2"
 
 CONFIG_PATH = Path("/etc/prometheya-agent/agent.toml")
 KEY_PATH = Path("/etc/prometheya-agent/agent.key")
@@ -83,6 +93,34 @@ MAX_TEXT = 80
 MAX_INTERFACES = 8
 # A hub is how the other devices are plugged in, not a device anybody names.
 USB_CLASS_HUB = "09"
+
+# «ПГ-3a»: the PC's network cards. A physical card has a `device` link; a
+# wireless one has `wireless` or `phy80211` beside it. Four is more wired
+# ports than any table PC has; the server keeps the same four.
+NET_ROOT = Path("/sys/class/net")
+MAX_NET = 4
+# `device/power/wakeup` -- what the driver arms at power-off. r8169 and the
+# Intel drivers set it from the wake options a link file asked for.
+WAKEUP_ARMED = "enabled"
+WAKEUP_OFF = "disabled"
+WAKE_ARMED = "armed"
+WAKE_OFF = "off"
+WAKE_UNKNOWN = "unknown"
+# The magic packet («ПГ-3a», D6.5): six 0xFF and the MAC sixteen times, three
+# copies 100 ms apart to the discard port of the limited broadcast -- this
+# PC's one card is the hall. The server's `waker` builds the same 102 bytes.
+WAKE_ADDRESS = "255.255.255.255"
+WAKE_PORT = 9
+WAKE_COPIES = 3
+WAKE_GAP_SECONDS = 0.1
+MAX_WAKE = 5
+# Entries of a `wake` list looked at before five MACs are counted: a hostile
+# answer cannot make this loop long.
+MAX_WAKE_ENTRIES = 32
+MAC_RE = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$")
+# The two ioctls that read a card's IPv4 address and mask, unprivileged.
+SIOCGIFADDR = 0x8915
+SIOCGIFNETMASK = 0x891B
 
 # Absolute, so the service's PATH decides nothing. Debian's merged /usr puts it
 # here.
@@ -355,6 +393,59 @@ def _read(path: Path) -> str:
     return "".join(ch for ch in line if ch.isprintable()).strip()[:MAX_TEXT]
 
 
+def wake_mac(value: object) -> str | None:
+    """A MAC a magic packet may carry, lower case with colons; None for anything else.
+
+    Refused: a malformed string, a multicast or broadcast address (the low bit
+    of the first octet), and all zeros -- none of them is a card.
+    """
+    if not isinstance(value, str):
+        return None
+    mac = value.strip().lower().replace("-", ":")
+    if not MAC_RE.match(mac):
+        return None
+    raw = bytes.fromhex(mac.replace(":", ""))
+    if raw[0] & 1 or raw == bytes(6):
+        return None
+    return mac
+
+
+def magic_packet(mac: str) -> bytes:
+    """The 102 bytes a card armed for `magic` wakes on: 6 x 0xFF, then the MAC 16 times."""
+    return b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+
+
+def _prefix(netmask: bytes) -> int | None:
+    """The prefix length of a 4-byte mask; None when it is not ones-then-zeros."""
+    bits = int.from_bytes(netmask, "big")
+    count = bin(bits).count("1")
+    return count if bits == ((1 << 32) - 1) ^ ((1 << (32 - count)) - 1) else None
+
+
+def ipv4_of(name: str) -> tuple[str, int] | None:
+    """The card's IPv4 address and prefix, or None when it holds none.
+
+    Two ioctls on a datagram socket that sends nothing -- the unprivileged way
+    the kernel answers it, with no program started and no module beyond the
+    standard library. POSIX only; a card without an address raises, and is None.
+    """
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    request = struct.pack("256s", name.encode("ascii", "replace")[:15])
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            address = fcntl.ioctl(probe.fileno(), SIOCGIFADDR, request)
+            mask = fcntl.ioctl(probe.fileno(), SIOCGIFNETMASK, request)
+    except OSError:
+        return None
+    prefix = _prefix(mask[20:24])
+    if prefix is None:
+        return None
+    return socket.inet_ntoa(address[20:24]), prefix
+
+
 class Inventory:
     """What is plugged into this PC, read off sysfs on every poll («С-1»).
 
@@ -370,10 +461,12 @@ class Inventory:
         usb_root: Path = USB_DEVICES_ROOT,
         drm_root: Path = DRM_ROOT,
         uptime_path: Path = UPTIME_PATH,
+        net_root: Path = NET_ROOT,
     ) -> None:
         self.usb_root = usb_root
         self.drm_root = drm_root
         self.uptime_path = uptime_path
+        self.net_root = net_root
 
     def devices(self) -> list[dict[str, Any]]:
         return (self.usb() + self.displays())[:MAX_DEVICES]
@@ -439,6 +532,52 @@ class Inventory:
             return int(float(_read(self.uptime_path).split()[0]))
         except (ValueError, IndexError):
             return None
+
+    def net(self) -> list[dict[str, Any]]:
+        """Every physical wired card: name, MAC, IPv4 network, wake readiness («ПГ-3a»).
+
+        A wireless card is left out -- a table PC is on a cable, and a Wi-Fi
+        card does not wake on a packet from the hall. A card whose wake the
+        kernel says nothing about (`power/wakeup` missing, or another word) is
+        `unknown`, never guessed `armed`.
+        """
+        try:
+            entries = sorted(self.net_root.iterdir())
+        except OSError:
+            return []
+        found: list[dict[str, Any]] = []
+        for entry in entries:
+            if not (entry / "device").exists():
+                continue
+            if (entry / "wireless").exists() or (entry / "phy80211").exists():
+                continue
+            mac = wake_mac(_read(entry / "address"))
+            if mac is None:
+                continue
+            wakeup = _read(entry / "device" / "power" / "wakeup")
+            if wakeup == WAKEUP_ARMED:
+                wake = WAKE_ARMED
+            elif wakeup == WAKEUP_OFF:
+                wake = WAKE_OFF
+            else:
+                wake = WAKE_UNKNOWN
+            address = self.ipv4(entry.name)
+            found.append(
+                {
+                    "name": entry.name[:15],
+                    "mac": mac,
+                    "ipv4": address[0] if address else None,
+                    "prefix": address[1] if address else None,
+                    "wake": wake,
+                }
+            )
+            if len(found) == MAX_NET:
+                break
+        return found
+
+    def ipv4(self, name: str) -> tuple[str, int] | None:
+        """A seam: a test's fake tree has no real card behind it."""
+        return ipv4_of(name)
 
 
 def parse_kiosk_units(listing: str) -> list[str]:
@@ -551,9 +690,50 @@ class Station:
         jobs = data.get("jobs", [])
         for job in jobs:
             self.handle(job)
+        # Before the commands: a reboot asked for in the same answer would
+        # otherwise take the neighbour's wake down with this PC.
+        self.wake(data.get("wake"))
         for command in data.get("commands") or []:
             self.command(command)
         return len(jobs)
+
+    def wake(self, entries: object) -> int:
+        """Send the magic packets the server asked for («ПГ-3a»). Answers how many MACs.
+
+        At most five well-formed MACs, three copies each; a malformed entry is
+        skipped, an answer without the field changes nothing. Nothing is acked
+        and a failed send is logged, never raised: a neighbour's wake must not
+        cost this PC its poll loop.
+        """
+        if not isinstance(entries, list):
+            return 0
+        macs: list[str] = []
+        for entry in entries[:MAX_WAKE_ENTRIES]:
+            mac = wake_mac(entry.get("mac") if isinstance(entry, dict) else None)
+            if mac is not None and mac not in macs:
+                macs.append(mac)
+            if len(macs) == MAX_WAKE:
+                break
+        for mac in macs:
+            packet = magic_packet(mac)
+            try:
+                for copy in range(WAKE_COPIES):
+                    if copy:
+                        self._wake_pause()
+                    self._send_wake(packet)
+            except OSError as exc:
+                logger.warning("[АГЕНТ] Сигнал увімкнення для %s не надіслано: %s", mac, exc)
+                continue
+            logger.info("[АГЕНТ] Надіслано сигнал увімкнення для %s", mac)
+        return len(macs)
+
+    def _send_wake(self, packet: bytes) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            sender.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sender.sendto(packet, (WAKE_ADDRESS, WAKE_PORT))
+
+    def _wake_pause(self) -> None:
+        time.sleep(WAKE_GAP_SECONDS)
 
     def station_facts(self) -> dict[str, Any]:
         """The PC's own facts; the name every poll, so a rename needs no re-enrolment."""
@@ -561,6 +741,7 @@ class Station:
             "hostname": socket.gethostname()[:MAX_TEXT],
             "uptime_seconds": self.inventory.uptime_seconds(),
             "kiosk_units": self.kiosk_units(),
+            "net": self.inventory.net(),
         }
 
     def kiosk_units(self) -> list[str]:

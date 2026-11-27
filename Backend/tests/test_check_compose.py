@@ -258,6 +258,25 @@ def _plant(stack: Path, *, quarantine: bool = False) -> dict[str, Any]:
                     }
                 ],
             },
+            # «ПГ-3a»: the one service in the host's network, and every lock on it.
+            "waker": {
+                "build": {"context": str(backend_dir)},
+                "container_name": "prometheya_waker",
+                "entrypoint": ["python"],
+                "command": ["-m", "waker"],
+                "user": "app",
+                "network_mode": "host",
+                "read_only": True,
+                "cap_drop": ["ALL"],
+                "security_opt": ["no-new-privileges:true"],
+                "pids_limit": 32,
+                "mem_limit": "64m",
+                "restart": "unless-stopped",
+                "healthcheck": {"test": ["CMD", "python", "-m", "waker", "ping"]},
+                "volumes": [
+                    {"type": "volume", "source": "waker_sock", "target": "/run/waker", "volume": {}}
+                ],
+            },
             "certbot": {
                 **parked,
                 "image": "certbot/certbot@sha256:0",
@@ -395,6 +414,39 @@ def test_a_backend_key_the_plant_never_uses_is_refused(
     config = _plant(stack)
     config["services"]["backend"][key] = value
     assert _judge(config, stack) == [refusal]
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "refusal"),
+    [
+        ("cap_drop", [], "waker — network_mode: host cap_drop без ALL"),
+        ("read_only", False, "waker — network_mode: host не read_only"),
+        ("security_opt", [], "waker — network_mode: host без no-new-privileges"),
+        ("user", "root", "waker — network_mode: host від root"),
+        ("user", None, "waker — network_mode: host від root"),
+        (
+            "volumes",
+            [_bind("/etc", "/host-etc", read_only=True)],
+            "waker — network_mode: host з монтуванням, що не є іменованим томом",
+        ),
+    ],
+)
+def test_the_waker_keeps_the_host_network_only_with_every_lock(
+    stack: Path, key: str, value: Any, refusal: str
+):
+    """«ПГ-3a»: `waker` alone is in the host's network, and only as hardened as it ships."""
+    config = _plant(stack)
+    if value is None:
+        config["services"]["waker"].pop(key)
+    else:
+        config["services"]["waker"][key] = value
+    assert refusal in _judge(config, stack)
+
+
+def test_the_host_network_is_still_refused_to_any_other_service(stack: Path):
+    config = _plant(stack)
+    config["services"]["vault"]["network_mode"] = "host"
+    assert "vault — network_mode: host" in _judge(config, stack)
 
 
 def test_a_service_that_is_not_a_mapping_is_refused(stack: Path):
