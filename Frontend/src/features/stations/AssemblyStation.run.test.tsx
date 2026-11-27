@@ -30,9 +30,9 @@ vi.mock('@/features/catalog-media/ModelViewer', () => ({
     default: () => <div data-testid="model-viewer" />,
 }));
 
-afterEach(() => {
-    resetOutboxForTests();
+afterEach(async () => {
     vi.useRealTimers();
+    await resetOutboxForTests();
 });
 
 const BATTERIES: StationBattery[] = [
@@ -132,7 +132,7 @@ describe('the run card at the assembly table («ДР-2»)', () => {
         const card = await screen.findByRole('region', { name: 'Друк наклейок' });
         expect(within(card).getByRole('heading', { name: PRINTING })).toBeInTheDocument();
         expect(within(card).getByText('залишилось 3')).toBeInTheDocument();
-        expect(within(card).getByText(`Зараз друкується № ${6233}`)).toBeInTheDocument();
+        expect(within(card).getByText('Зараз друкується № 6233')).toBeInTheDocument();
         expect(within(card).getAllByText('надруковано')).toHaveLength(2);
         expect(within(card).getByText('друкується')).toBeInTheDocument();
         expect(within(card).getByRole('button', { name: 'Зупинити друк' })).toBeEnabled();
