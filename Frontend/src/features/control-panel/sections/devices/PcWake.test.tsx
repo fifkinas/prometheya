@@ -110,7 +110,7 @@ describe('the button', () => {
 
     it('is disabled with the reason beside it where it cannot work', () => {
         const reason =
-            'ПК ще не повідомив свою мережеву карту — оновіть агент на ПК до версії 1.2.';
+            'ПК «Збирання 1» ще не повідомляв свою мережеву адресу — перший раз його вмикають кнопкою на корпусі.';
         renderRow(silent({ wake_ready: 'old_agent', agent_version: '1.1', wake_blocked: reason }));
 
         const button = screen.getByRole('button', { name: WAKE });
@@ -131,7 +131,7 @@ describe('the button', () => {
     });
 
     it('a refused press says the sentence and reports nothing done', async () => {
-        const refusal = 'Сигнал уже надіслано менше ніж пів хвилини тому — зачекайте.';
+        const refusal = 'Сигнал уже надіслано о 22:15 — зачекайте хвилину.';
         vi.mocked(devicesApi.wakePc).mockRejectedValue(new ApiError(409, { detail: refusal }));
         const user = userEvent.setup();
         renderRow(silent());
