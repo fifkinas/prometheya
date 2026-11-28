@@ -51,6 +51,7 @@ from core import tempo
 from core.battery_colors import effective_color
 from core.credit import CreditLine, PackEvent, charged_scan
 from core.defects import producer_stage
+from core.errors import ValidationError
 from core.permissions import Permission
 from core.printer_registry import UNIT_QR_KIND
 from core.role_registry import SUPERVISOR_RANK, role_rank
@@ -68,6 +69,7 @@ from database.models import (
     BatteryUnit,
     ErasedLabel,
     LabelRun,
+    LabelRunItem,
     PresenceDay,
     ProductionSettings,
     Shift,
@@ -1954,6 +1956,350 @@ async def unit_states(db: AsyncSession, serials: list[str]) -> list[dict[str, An
     # In the order the caller asked, which is the order the labels came off the
     # printer: the person reads down the list and down the stack at once.
     return [by_serial[serial] for serial in wanted if serial in by_serial]
+
+
+# =============================================================================
+# The table's labels: paper in sight, the scanned folded, a search («ДР-6»)
+# =============================================================================
+
+# P-169 F1: more open labels than this and the newest are shown, with the
+# total, so the pane says how many it left out.
+TABLE_OPEN_LIMIT = 200
+# P-169 F3: the history comes fifty at a time («Показати ще 50»). The screen
+# asks for 50, 100, 150… and the server answers the whole growing list, so a
+# refresh can never leave a gap between two pages. The ceiling bounds the
+# read whatever a page asks for.
+TABLE_HISTORY_PAGE = 50
+TABLE_HISTORY_MAX = 500
+# P-169 F4: the search answers from three digits, twenty rows at most.
+LABEL_SEARCH_MIN_DIGITS = 3
+LABEL_SEARCH_LIMIT = 20
+# One opened row lists at most this many steps -- a label reprinted fifty
+# times does not make a page of its own.
+LABEL_STEPS_LIMIT = 20
+
+# A label of a run that is paper, or may be: printed, in the printer's hands,
+# or in it when a fault came. `queued` and `failed` never reached paper, and
+# `dropped` was erased with its unit -- «Надрукувати решту» owns the first two,
+# nobody the third, and «Передрукувати» on any of them would print a label
+# that never came out once.
+PAPER_ITEM_STATES: tuple[str, ...] = ("printed", "sent", "unconfirmed")
+
+# Not a pack and not paper on a table: a label somebody threw in the bin.
+_BINNED = "discarded"
+
+SEARCH_DIGITS_REFUSAL = "Номер наклейки — від трьох до десяти цифр."
+
+
+def _short_form(column: Any) -> Any:
+    """The number as a person reads it, without its leading zeros («З-12»).
+
+    The search matches what is printed under the QR, so «000» does not find
+    every label of the plant through the zeros nobody sees.
+    """
+    return func.ltrim(column, "0")
+
+
+def _paper_of(workplace_id: int) -> Any:
+    """The labels this table printed FIRST: the run that minted them was its own.
+
+    A reprint is a run without labels of its own (`label_run_items` is
+    written by the mint alone), so a label reprinted at welding stays the
+    assembly table's -- «a reprint elsewhere changes nothing» (P-169 F1).
+    Starts from `label_runs` by table, which `ix_label_runs_workplace_created`
+    serves.
+    """
+    return (
+        select(LabelRunItem.run_id, LabelRunItem.position, LabelRunItem.serial)
+        .join(LabelRun, LabelRun.id == LabelRunItem.run_id)
+        .where(
+            LabelRun.workplace_id == workplace_id,
+            LabelRunItem.state.in_(PAPER_ITEM_STATES),
+        )
+    )
+
+
+async def _run_heads(db: AsyncSession, run_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """Each run's head: when, what, for which order, and its paper counted («k із n»).
+
+    `n` is the run's labels that reached paper; `k` those still at `printed`.
+    Counted over the whole run, not over the rows the 200 cap kept, so a head
+    never says fewer than the run holds.
+    """
+    if not run_ids:
+        return {}
+    heads: dict[int, dict[str, Any]] = {}
+    for run_id, created_at, order_id, product in (
+        await db.execute(
+            select(LabelRun.id, LabelRun.created_at, LabelRun.order_id, BatteryConfig.name)
+            .outerjoin(BatteryConfig, BatteryConfig.id == LabelRun.battery_id)
+            .where(LabelRun.id.in_(run_ids))
+        )
+    ).all():
+        heads[int(run_id)] = {
+            "run_id": int(run_id),
+            "printed_at": _iso(created_at),
+            "product": product,
+            "order_id": order_id,
+            "paper": 0,
+            "open": 0,
+        }
+    for run_id, paper, still_paper in (
+        await db.execute(
+            select(
+                LabelRunItem.run_id,
+                func.count(),
+                func.count(BatteryUnit.id).filter(BatteryUnit.current_stage == "printed"),
+            )
+            .outerjoin(BatteryUnit, BatteryUnit.serial == LabelRunItem.serial)
+            .where(
+                LabelRunItem.run_id.in_(run_ids),
+                LabelRunItem.state.in_(PAPER_ITEM_STATES),
+            )
+            .group_by(LabelRunItem.run_id)
+        )
+    ).all():
+        if int(run_id) in heads:
+            heads[int(run_id)]["paper"] = int(paper)
+            heads[int(run_id)]["open"] = int(still_paper)
+    return heads
+
+
+async def _label_rows(
+    db: AsyncSession, serials: list[str], workplace_id: int
+) -> list[dict[str, Any]]:
+    """One row per live label, in the order asked: where it stands and how it got there.
+
+    `current_stage` and `assembled_at` are `unit_states`' own fields, so the
+    screen words them with `unitRowState.ts` as every other row of a run.
+    `printed_at` / `printed_table` name the run that minted the label; a label
+    minted before «ДР-1» (26.11.2026) has no run of labels and is dated by
+    its unit, with no table. `steps` are the scans and reprints in time order,
+    each with the table it happened at -- what an opened row shows (F3).
+    """
+    if not serials:
+        return []
+    units = (
+        await db.execute(
+            select(
+                BatteryUnit.id,
+                BatteryUnit.serial,
+                BatteryUnit.current_stage,
+                BatteryUnit.rework_pass,
+                BatteryUnit.created_at,
+                BatteryConfig.name,
+            )
+            .join(BatteryConfig, BatteryConfig.id == BatteryUnit.battery_id)
+            .where(BatteryUnit.serial.in_(serials))
+        )
+    ).all()
+    if not units:
+        return []
+    unit_ids = [int(row[0]) for row in units]
+
+    minted: dict[str, tuple[datetime, str | None, int | None]] = {}
+    for serial, created_at, label_uk, workplace in (
+        await db.execute(
+            select(
+                LabelRunItem.serial, LabelRun.created_at, Workplace.label_uk, LabelRun.workplace_id
+            )
+            .join(LabelRun, LabelRun.id == LabelRunItem.run_id)
+            .outerjoin(Workplace, Workplace.id == LabelRun.workplace_id)
+            .where(LabelRunItem.serial.in_(serials))
+            .order_by(LabelRunItem.run_id)
+        )
+    ).all():
+        # The first run that holds the number is the one that minted it.
+        minted.setdefault(serial, (created_at, label_uk, workplace))
+
+    assembled: dict[tuple[int, int], datetime] = {}
+    steps: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for unit_id, stage, pass_no, scanned_at, label_uk in (
+        await db.execute(
+            select(
+                StageEvent.unit_id,
+                StageEvent.stage,
+                StageEvent.pass_no,
+                StageEvent.scanned_at,
+                Workplace.label_uk,
+            )
+            .outerjoin(Workplace, Workplace.id == StageEvent.workplace_id)
+            .where(StageEvent.unit_id.in_(unit_ids))
+            .order_by(StageEvent.unit_id, StageEvent.scanned_at, StageEvent.id)
+        )
+    ).all():
+        key = (int(unit_id), int(pass_no))
+        if stage == "assembled":
+            assembled[key] = max(assembled.get(key, scanned_at), scanned_at)
+        if len(steps[int(unit_id)]) < LABEL_STEPS_LIMIT:
+            steps[int(unit_id)].append({"stage": stage, "at": _iso(scanned_at), "table": label_uk})
+
+    by_serial: dict[str, dict[str, Any]] = {}
+    for unit_id, serial, stage, rework_pass, created_at, product in units:
+        run = minted.get(serial)
+        by_serial[serial] = {
+            "serial": serial,
+            "current_stage": stage,
+            "assembled_at": _iso(assembled.get((int(unit_id), int(rework_pass)))),
+            "product": product,
+            "printed_at": _iso(run[0] if run is not None else created_at),
+            "printed_table": run[1] if run is not None else None,
+            "here": run is not None and run[2] == workplace_id,
+            "steps": steps.get(int(unit_id), []),
+        }
+    return [by_serial[serial] for serial in serials if serial in by_serial]
+
+
+async def table_labels(
+    db: AsyncSession, workplace: Workplace, *, history: int = 0
+) -> dict[str, Any]:
+    """The «Передрукувати» pane of one table, read from the database (P-169 F1–F3).
+
+    It used to be the page's memory of its last run: gone after a reload,
+    absent on a second screen and the next morning, and a scanned label sat
+    beside the paper with the same button. Now:
+
+    - `open` -- the labels this table printed that nobody has scanned
+      (`printed`), grouped by run, the newest run first and each run in
+      print order; the newest `TABLE_OPEN_LIMIT` of them, with `total`.
+      A binned or erased label is in neither list.
+    - `scanned` -- how many of this table's labels moved past paper, wherever
+      they were scanned.
+    - `history` -- when asked (`history` > 0): the newest of those, `history`
+      rows and whether more stand behind them.
+    """
+    paper = _paper_of(workplace.id).subquery()
+    on_unit = BatteryUnit.serial == paper.c.serial
+
+    open_rows = (
+        await db.execute(
+            select(paper.c.run_id, paper.c.serial)
+            .join(BatteryUnit, on_unit)
+            .join(LabelRun, LabelRun.id == paper.c.run_id)
+            .where(BatteryUnit.current_stage == "printed")
+            .order_by(LabelRun.created_at.desc(), LabelRun.id.desc(), paper.c.position)
+            .limit(TABLE_OPEN_LIMIT)
+        )
+    ).all()
+    open_total = int(
+        await db.scalar(
+            select(func.count())
+            .select_from(paper)
+            .join(BatteryUnit, on_unit)
+            .where(BatteryUnit.current_stage == "printed")
+        )
+        or 0
+    )
+    scanned = int(
+        await db.scalar(
+            select(func.count())
+            .select_from(paper)
+            .join(BatteryUnit, on_unit)
+            .where(BatteryUnit.current_stage.notin_(("printed", _BINNED)))
+        )
+        or 0
+    )
+
+    order: list[int] = []
+    serials_of: dict[int, list[str]] = defaultdict(list)
+    for run_id, serial in open_rows:
+        if int(run_id) not in serials_of:
+            order.append(int(run_id))
+        serials_of[int(run_id)].append(serial)
+    heads = await _run_heads(db, order)
+    runs = [{**heads[run_id], "serials": serials_of[run_id]} for run_id in order if run_id in heads]
+
+    answer: dict[str, Any] = {
+        "open": {
+            "runs": runs,
+            "shown": len(open_rows),
+            "total": open_total,
+            "limit": TABLE_OPEN_LIMIT,
+        },
+        "scanned": scanned,
+        "history": None,
+    }
+    wanted = max(0, min(history, TABLE_HISTORY_MAX))
+    if wanted:
+        rows = (
+            await db.execute(
+                select(paper.c.serial)
+                .join(BatteryUnit, on_unit)
+                .join(LabelRun, LabelRun.id == paper.c.run_id)
+                .where(BatteryUnit.current_stage.notin_(("printed", _BINNED)))
+                .order_by(LabelRun.created_at.desc(), LabelRun.id.desc(), paper.c.position.desc())
+                .limit(wanted + 1)
+            )
+        ).all()
+        serials = [row[0] for row in rows[:wanted]]
+        answer["history"] = {
+            "rows": await _label_rows(db, serials, workplace.id),
+            "more": len(rows) > wanted,
+        }
+    return answer
+
+
+def clean_search_digits(text: str) -> str:
+    """The digits a person typed into «Номер наклейки», or the 422.
+
+    Digits only, three to ten: fewer would answer half the plant, and the
+    screen asks from three anyway. Spaces a phone keyboard adds are dropped.
+    """
+    digits = (text or "").replace(" ", "")
+    if not digits.isascii() or not digits.isdigit():
+        raise ValidationError(SEARCH_DIGITS_REFUSAL)
+    if not LABEL_SEARCH_MIN_DIGITS <= len(digits) <= 10:
+        raise ValidationError(SEARCH_DIGITS_REFUSAL)
+    return digits
+
+
+async def search_labels(db: AsyncSession, workplace: Workplace, digits: str) -> dict[str, Any]:
+    """Every live label of the PLANT whose number holds these digits -- this table's first (F4).
+
+    Any active table may reprint any live label («М-1»), so the search names
+    any; the field is how a table names a label that no longer scans. Two
+    bounded reads: this table's matches, then the rest of the plant up to
+    `LABEL_SEARCH_LIMIT`, each in number order -- the shortest number, the
+    one closest to what was typed, first. `LIKE '%digits%'` on the short form,
+    measured on 200 000 invented labels (`docs/stations.md`).
+    """
+    pattern = f"%{digits}%"
+    live = and_(
+        _short_form(BatteryUnit.serial).like(pattern),
+        BatteryUnit.current_stage != _BINNED,
+    )
+    paper_any = (
+        select(LabelRunItem.serial)
+        .join(LabelRun, LabelRun.id == LabelRunItem.run_id)
+        .where(LabelRun.workplace_id == workplace.id)
+        .subquery()
+    )
+    here = [
+        row[0]
+        for row in (
+            await db.execute(
+                select(BatteryUnit.serial)
+                .join(paper_any, paper_any.c.serial == BatteryUnit.serial)
+                .where(live)
+                .order_by(BatteryUnit.serial)
+                .limit(LABEL_SEARCH_LIMIT)
+            )
+        ).all()
+    ]
+    rest: list[str] = []
+    if len(here) < LABEL_SEARCH_LIMIT:
+        query = select(BatteryUnit.serial).where(live)
+        if here:
+            query = query.where(BatteryUnit.serial.notin_(here))
+        rest = [
+            row[0]
+            for row in (
+                await db.execute(
+                    query.order_by(BatteryUnit.serial).limit(LABEL_SEARCH_LIMIT - len(here))
+                )
+            ).all()
+        ]
+    return {"digits": digits, "rows": await _label_rows(db, here + rest, workplace.id)}
 
 
 # =============================================================================

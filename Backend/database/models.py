@@ -5189,6 +5189,8 @@ class LabelRun(Base):
         ),
         Index("ix_label_runs_created", "created_at"),
         Index("ix_label_runs_actor_created", "actor_worker_id", "created_at"),
+        # «ДР-6» (P-169): a table's «Передрукувати» reads its own runs, newest first.
+        Index("ix_label_runs_workplace_created", "workplace_id", "created_at"),
         # «One run per printer» and «the table's unfinished run» (P-166 D3, D8)
         # read only the few open rows, never the history.
         Index(

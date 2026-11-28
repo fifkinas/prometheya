@@ -64,7 +64,7 @@ from core.security import (
 from core.sessions import prove_device
 from core.timeutils import today_kyiv
 from database.config import get_db
-from database.models import Worker
+from database.models import Worker, Workplace
 from services import (
     canvas_service,
     device_admin,
@@ -322,6 +322,24 @@ _card_rate = Depends(RateLimit("workplace_qr", limit=60, window=600))
 # still a stop for a script.
 _seat_rate = Depends(RateLimit("production_seat", limit=120, window=600))
 _my_table_rate = Depends(RateLimit("my_table_units", limit=30, window=600))
+
+
+def table_labels_subject(request: Request) -> str:
+    """Count the pane's reads per TABLE, as a scan counts («ДР-6»): one NAT address is the hall."""
+    code = request.query_params.get("workplace_code")
+    return f"wp:{code.strip().lower()}" if code and code.strip() else client_ip(request)
+
+
+# «ДР-6»: the pane is read on opening, every 30 s while open, after every scan
+# of the table and once per digit of a search. A scan is limited to 600 in ten
+# minutes per table, so the read after it gets the same room; a phone, whose
+# table scans nothing of its own, gets less.
+_table_labels_rate = Depends(
+    RateLimit("table_labels", limit=600, window=600, key_by=table_labels_subject)
+)
+_my_table_labels_rate = Depends(
+    RateLimit("my_table_labels", limit=240, window=600, key_by=cookie_session_subject)
+)
 _labels_panel_rate = Depends(RateLimit("labels_panel", limit=60, window=600))
 # Five an hour. Erasing is the one act here nobody can undo, and nobody has
 # a reason to empty six bins in an hour — a sixth attempt is a mistake or a
@@ -1047,6 +1065,37 @@ async def get_unit_states(serials: str = _SERIALS, db: AsyncSession = Depends(ge
     return _ok(await production_reads.unit_states(db, _serial_list(serials)))
 
 
+_HISTORY = Query(0, ge=0, le=production_reads.TABLE_HISTORY_MAX)
+_SEARCH = Query(None, max_length=32)
+
+
+async def _table_labels_answer(
+    db: AsyncSession, workplace: Workplace, history: int, q: str | None
+) -> dict:
+    """One read, two modes: the table's parts, or the search when `q` is given."""
+    if q is not None:
+        digits = production_reads.clean_search_digits(q)
+        return _ok({"search": await production_reads.search_labels(db, workplace, digits)})
+    return _ok(await production_reads.table_labels(db, workplace, history=history))
+
+
+@router.get("/table-labels", dependencies=[_station, _table_labels_rate])
+async def get_table_labels(
+    workplace_code: str,
+    history: int = _HISTORY,
+    q: str | None = _SEARCH,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """«Передрукувати» read from the database («ДР-6», P-169 F1–F4).
+
+    The labels this table printed that are still paper, by run; how many it
+    printed were scanned and, with `history`, the newest of those; with `q`,
+    the live labels of the whole plant whose number holds those digits.
+    """
+    workplace = await production.labels_table(db, workplace_code=workplace_code)
+    return await _table_labels_answer(db, workplace, history, q)
+
+
 @router.post("/units", dependencies=[_station, _units_rate])
 async def create_units(body: UnitsBody, db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(
@@ -1281,6 +1330,18 @@ async def get_my_table_unit_states(
 ) -> dict:
     """The same read for the phone, behind its own gate: the bound worker's cookie."""
     return _ok(await production_reads.unit_states(db, _serial_list(serials)))
+
+
+@router.get("/my-table/table-labels", dependencies=[_my_table_labels_rate])
+async def get_my_table_labels(
+    history: int = _HISTORY,
+    q: str | None = _SEARCH,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(bind_gate),
+) -> dict:
+    """The phone's twin of `/table-labels`: the table its holder is bound to."""
+    workplace = await production.labels_table(db, actor=user)
+    return await _table_labels_answer(db, workplace, history, q)
 
 
 @router.post("/my-table/units", dependencies=[_my_table_rate])

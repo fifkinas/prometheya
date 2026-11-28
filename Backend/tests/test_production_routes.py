@@ -47,6 +47,8 @@ STATION_ROUTES = [
     ("GET", "/batteries", None),
     ("GET", "/defect-reasons", None),
     ("GET", "/units?serials=0000000000", None),
+    # «ДР-6»: the «Передрукувати» pane's read.
+    ("GET", "/table-labels?workplace_code=any_table", None),
     ("POST", "/units", {"workplace_code": "any_table", "quantity": 1}),
     ("POST", "/units/0000000000/reprint", {"workplace_code": "any_table"}),
     ("POST", "/scan", {"serial": "0000000000", "workplace_code": "any_table"}),
