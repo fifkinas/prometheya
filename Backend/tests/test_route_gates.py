@@ -309,6 +309,12 @@ def test_the_merge_and_the_empty_card_removal_are_behind_merge_workers_alone():
         ("GET", f"{base}/workers/{{worker_id}}/merge-preview"),
         ("POST", f"{base}/workers/{{worker_id}}/merge"),
         ("POST", f"{base}/workers/{{worker_id}}/remove-empty"),
+        # «ДЛ-1c»: the list «Можливі дублі», its marks, the tombstones, the dry run.
+        ("GET", f"{base}/workers/duplicates"),
+        ("GET", f"{base}/workers/removals"),
+        ("POST", f"{base}/workers/distinct-pairs"),
+        ("DELETE", f"{base}/workers/distinct-pairs"),
+        ("GET", f"{base}/workers/{{worker_id}}/remove-empty-preview"),
     }
     for method, path in expected:
         [route] = [

@@ -1083,5 +1083,5 @@ async def test_a_panel_opened_across_a_merge_answers_the_sentence_not_a_500(
 
     assert resp.status_code == 409, resp.text
     assert resp.json() == {
-        "detail": "Картку цієї людини щойно об’єднано з іншою — оновіть сторінку"
+        "detail": "Картку цієї людини щойно об’єднано з іншою або видалено — оновіть сторінку"
     }

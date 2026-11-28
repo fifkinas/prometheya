@@ -178,6 +178,16 @@ export const staffKeys = {
      */
     similar: (name: string, excludeId: number | null = null) =>
         ['staff', 'roster', 'similar', name, excludeId] as const,
+    /**
+     * «ДЛ-1c»: «Можливі дублі», the tombstones, a merge's preview and the
+     * empty card's dry run. Under `roster` for the same reason as `similar`:
+     * a card added, restored, archived or merged refreshes all of them.
+     */
+    duplicates: () => ['staff', 'roster', 'duplicates'] as const,
+    removals: () => ['staff', 'roster', 'removals'] as const,
+    mergePreview: (removedId: number, keptId: number) =>
+        ['staff', 'roster', 'merge-preview', removedId, keptId] as const,
+    emptyPreview: (workerId: number) => ['staff', 'roster', 'empty-preview', workerId] as const,
     specializations: () => ['staff', 'specializations'] as const,
     /** The director's dictionary view, retired posts included. Nested under
      *  `specializations` so one prefix invalidation refreshes both. */

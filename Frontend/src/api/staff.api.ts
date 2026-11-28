@@ -689,6 +689,133 @@ export function similarFromRefusal(data: unknown): SimilarPerson[] | null {
     return parsed.success ? parsed.data : [];
 }
 
+/**
+ * «ДЛ-1c» (P-159 amendment 2, S1): one card of a possible pair, with what it
+ * holds — the marks and the output rows decide which card is offered to stay.
+ */
+export const DuplicateCardSchema = z.object({
+    id: z.number(),
+    full_name: z.string(),
+    number: z.string(),
+    post_label: z.string().nullable(),
+    archived: z.boolean(),
+    archive_reason: z.string().nullable(),
+    registered_by: z.string().nullable(),
+    registered_at: z.string().nullable(),
+    marks: z.number(),
+    output: z.number(),
+});
+export type DuplicateCard = z.infer<typeof DuplicateCardSchema>;
+
+/**
+ * An open pair, or an archived «Дубль реєстрації» with no live match (one
+ * card, `kind` null). `cards[0]` is the one offered to stay.
+ */
+export const DuplicatePairSchema = z.object({
+    key: z.string(),
+    kind: z.enum(['same', 'likely']).nullable(),
+    verdict: z.string().nullable(),
+    suggested_kept_id: z.number().nullable(),
+    cards: z.array(DuplicateCardSchema).min(1),
+});
+export type DuplicatePair = z.infer<typeof DuplicatePairSchema>;
+
+export const DistinctPairSchema = z.object({
+    a: z.number(),
+    b: z.number(),
+    cards: z.array(
+        z.object({
+            id: z.number(),
+            full_name: z.string(),
+            number: z.string(),
+            archived: z.boolean(),
+        }),
+    ),
+    marked_by: z.string().nullable(),
+    marked_at: z.string().nullable(),
+});
+export type DistinctPair = z.infer<typeof DistinctPairSchema>;
+
+export const DuplicatesSchema = z.object({
+    open: z.array(DuplicatePairSchema),
+    distinct: z.array(DistinctPairSchema),
+});
+export type Duplicates = z.infer<typeof DuplicatesSchema>;
+
+/** A card that is gone (P-159 D8): merged into `kept`, or removed empty. */
+export const WorkerRemovalSchema = z.object({
+    id: z.number(),
+    kind: z.enum(['merged', 'empty']),
+    removed_at: z.string().nullable(),
+    removed_by: z.string().nullable(),
+    full_name: z.string(),
+    number: z.string().nullable(),
+    kept: z.object({ id: z.number(), full_name: z.string(), number: z.string() }).nullable(),
+    phone: z.string().nullable(),
+    email: z.string().nullable(),
+});
+export type WorkerRemoval = z.infer<typeof WorkerRemovalSchema>;
+
+/** E4: how a card signs in — booleans and counts, never a secret. */
+export const SignInStateSchema = z.object({
+    password: z.boolean(),
+    telegram: z.boolean(),
+    trusted_phones: z.number(),
+    last_seen: z.string().nullable(),
+});
+export type SignInState = z.infer<typeof SignInStateSchema>;
+
+const MergeCardSchema = z.object({
+    id: z.number(),
+    full_name: z.string(),
+    unique_code: z.string().nullable(),
+    specialization: z.string().nullable(),
+    archived: z.boolean(),
+    archive_reason: z.string().nullable(),
+    sign_in: SignInStateSchema,
+});
+export type MergeCard = z.infer<typeof MergeCardSchema>;
+
+/** `GET /admin/workers/{id}/merge-preview?into=` — P-159 D7 with amendment 2's rows. */
+export const MergePreviewSchema = z.object({
+    removed: MergeCardSchema,
+    kept: MergeCardSchema,
+    gains: z.array(z.string()),
+    gain_lines: z.array(z.string()),
+    sign_in_note: z.string(),
+    sign_in_warning: z.string().nullable(),
+    tables: z.array(
+        z.object({
+            key: z.string(),
+            kind: z.string(),
+            label: z.string(),
+            moved: z.number(),
+            voided: z.number(),
+            aside: z.number(),
+            dropped: z.number(),
+        }),
+    ),
+    blockers: z.array(z.string()),
+    warnings: z.array(z.string()),
+    kept_archived: z.boolean(),
+    digest: z.string(),
+});
+export type MergePreview = z.infer<typeof MergePreviewSchema>;
+
+/** `GET /admin/workers/{id}/remove-empty-preview` — S3's dry run. */
+export const EmptyPreviewSchema = z.object({
+    id: z.number(),
+    number: z.string(),
+    full_name: z.string(),
+    archived: z.boolean(),
+    empty: z.boolean(),
+    holds: z.array(z.object({ label: z.string(), count: z.number() })),
+    absences: z.number(),
+    says: z.string(),
+    refusal: z.string().nullable(),
+});
+export type EmptyPreview = z.infer<typeof EmptyPreviewSchema>;
+
 export type PrintRole = 'welder' | 'solderer';
 
 /**
@@ -1277,6 +1404,61 @@ export const staffApi = {
         );
         return validate(SimilarPeopleSchema, res.data, 'admin/workers/similar');
     },
+
+    /** «ДЛ-1c» S1: the open pairs and the pairs marked as two people. */
+    getDuplicates: async (): Promise<Duplicates> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/admin/workers/duplicates',
+        );
+        return validate(DuplicatesSchema, res.data, 'admin/workers/duplicates');
+    },
+
+    /** «ДЛ-1c» S1 block 3: the merged and removed cards, newest first. */
+    getRemovals: async (): Promise<WorkerRemoval[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/admin/workers/removals',
+        );
+        return validate(z.array(WorkerRemovalSchema), res.data, 'admin/workers/removals');
+    },
+
+    /** «Це різні люди» — reversible, so the screen asks nothing first. */
+    markDistinct: (a: number, b: number) =>
+        api.post<{ status: string }>('/api/v1/admin/workers/distinct-pairs', { a, b }),
+
+    /** «Зняти позначку». */
+    unmarkDistinct: (a: number, b: number) =>
+        api.delete<{ status: string }>(
+            `/api/v1/admin/workers/distinct-pairs?a=${String(a)}&b=${String(b)}`,
+        ),
+
+    /** P-159 D7: what merging `removedId` into `keptId` would do. Reads only. */
+    getMergePreview: async (removedId: number, keptId: number): Promise<MergePreview> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/workers/${String(removedId)}/merge-preview?into=${String(keptId)}`,
+        );
+        return validate(MergePreviewSchema, res.data, 'admin/workers/merge-preview');
+    },
+
+    /** The merge, sent with the digest of the preview the person read. */
+    mergeWorkers: (removedId: number, keptId: number, digest: string) =>
+        api.post<{ status: string; data: unknown }>(
+            `/api/v1/admin/workers/${String(removedId)}/merge`,
+            { into: keptId, digest },
+        ),
+
+    /** S3: what a card holds, read before «Видалити порожню картку». */
+    getEmptyPreview: async (workerId: number): Promise<EmptyPreview> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/workers/${String(workerId)}/remove-empty-preview`,
+        );
+        return validate(EmptyPreviewSchema, res.data, 'admin/workers/remove-empty-preview');
+    },
+
+    removeEmptyWorker: (workerId: number) =>
+        api.post<{ status: string; data: unknown }>(
+            `/api/v1/admin/workers/${String(workerId)}/remove-empty`,
+            {},
+        ),
 
     /**
      * A badge for one of one's own people, from the phone («Т-1»). Answers once

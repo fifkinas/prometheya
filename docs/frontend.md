@@ -1976,7 +1976,7 @@ Pinned by `RegisterWorkerPanel.test.tsx`, `test_registration_namesake.py`,
 
 ### Two cards of one person become one («ДЛ-1b», P-159 D6–D8, D10, D11, 25.11.2026)
 
-The server side; the screens are «ДЛ-1c». Three routes under `/api/v1/admin`,
+The server side; the screens are «ДЛ-1c» (below). Three routes under `/api/v1/admin`,
 each behind `merge_workers` alone («Об'єднання дублів і видалення порожніх
 карток», `PROGRAMMER_ONLY_PERMISSIONS` — a director holds every right but this
 one, `test_permissions`): `GET /workers/{id}/merge-preview?into=`,
@@ -2007,13 +2007,14 @@ one, `test_permissions`): `GET /workers/{id}/merge-preview?into=`,
   (R,X) becomes (K,X) in normal form, one already standing is not doubled,
   and the pair of the two cards themselves is a warning, not a blocker:
   «Ці дві картки позначено як різних людей: …. Об’єднання скасує цю
-  позначку.» — its row goes into the tombstone (A5). `FILL_GAP` (7) — photo, badge, device, notification
+  позначку.» — its row goes into the tombstone (A5). `FILL_GAP` (5) — photo, notification
   and screen settings, `worker_employment_kinds`, `worker_pay_rates`: taken
   over only when the kept card has none, so a merge never changes the kept
-  card's pay or «Оформлення»; the same for phone, e-mail, Telegram chat and
-  password. `REFUSE_ON_CONFLICT` (4) — `paid_days`, `premium_paid_days`,
+  card's pay or «Оформлення»; the same for phone and e-mail, and for nothing
+  else of the card (`CARD_FATES`). `REFUSE_ON_CONFLICT` (4) — `paid_days`, `premium_paid_days`,
   `shifts.foreman_id`, `hik_persons`: a clash is a blocker naming the days and
-  the repair. `DROP` (2) — sessions and home sessions. `OFFBOARDINGS` (1) — an open checklist blocks, a
+  the repair. `DROP` (4) — sessions, home sessions, trusted phones and badges:
+  a merge never moves a way to sign in («В-131», `docs/auth.md`). `OFFBOARDINGS` (1) — an open checklist blocks, a
   finished one goes into the tombstone with its steps.
 - **What refuses a merge.** The preview lists blockers as sentences with the
   repair, and the merge refuses while one stands (409, `merge_blocked`): the
@@ -2063,6 +2064,45 @@ one, `test_permissions`): `GET /workers/{id}/merge-preview?into=`,
 Pinned by `test_worker_merge.py`, `test_worker_merge_rules.py`,
 `test_worker_removals_schema.py`, the route-gate test and the race in
 `test_concurrency.py`.
+
+### The screens of duplicates («ДЛ-1c», P-159 amendment 2 S1–S3, 28.11.2026)
+
+Everything here is behind `merge_workers`, and every list goes through the
+reader's stealth mask: a pair with a hidden card is not shown to a reader who
+may not see it, a hidden registrar or remover reads «приховано».
+
+- **S1 — «Можливі дублі»**, a filter of «Люди › Список» beside «Архів»
+  (`staff/DuplicatesPanel`, `canMerge` on `PeopleRoster`), its chip carrying
+  the count of open pairs. `GET /admin/workers/duplicates` answers `open` —
+  every pair `similarity` finds among live cards minus `worker_distinct_pairs`,
+  plus each card archived as «Дубль реєстрації» with its best live match (or
+  alone) — and `distinct`. The matcher (`services/worker_duplicates.similar_pairs`)
+  buckets the cards by surname or its one-letter deletions and the given-name
+  initial, in both word orders, and confirms each candidate with `similarity`;
+  it runs through `asyncio.to_thread`, and 1 000 invented cards take well under
+  two seconds (`test_worker_duplicates.py`). `cards[0]` is the card offered to
+  stay: the live one beside an archived one, else the one with more marks and
+  output rows, the older on a tie. «Це різні люди» (`POST
+  /admin/workers/distinct-pairs {a, b}`, ON CONFLICT) asks nothing — the pair
+  moves to the fold «Позначено як різних людей · {n}», where «Зняти позначку»
+  (`DELETE ?a=&b=`) brings it back. The fold «Об’єднані та видалені картки ·
+  {n}» reads `GET /admin/workers/removals`, newest first; a row opens to the
+  removed card's phone and e-mail (A7) and links to the kept card.
+- **S2 — «Об’єднання карток»** (`staff/MergeWorkersModal`, the `Modal` at
+  `xl`): the two columns with the row «Вхід» (E4, `mergeWords.signInLines`),
+  «Поміняти місцями», the gains in sentences, «Що буде з записами», the fixed
+  sign-in sentence, E5's warning with «Залишити № {dup}», the blockers with
+  «Відновити з архіву № {kept}». The preview is the confirmation; the danger
+  button says «Об’єднати: видалити № {dup}, залишити № {kept}» and is
+  disabled under a blocker. A refusal stays at the top and nothing closes;
+  `merge_stale` reads the preview again by itself.
+- **S3 — on the person page** beside «Архівувати»: «Об’єднати з іншою
+  карткою…» (`staff/MergePickerModal`: the matcher's candidates, then a search
+  over the roster), then S2, and the merge lands on the kept card's page.
+  «Видалити порожню картку» (`staff/RemoveEmptyDialog`) reads
+  `GET /admin/workers/{id}/remove-empty-preview` first: empty — the server's
+  sentence with the absence marks and «Видалити картку № {n} назавжди»; not
+  empty — the list, with «Об’єднати з іншою карткою…» and «Архівувати».
 
 ## A person leaves the roster one way: «Архівувати» («Ш-3», 16.10.2026)
 
@@ -2296,7 +2336,7 @@ The owner, 06.11.2026 (P-79): the control panel, the foreman's panel and the HR 
 |---|---|---|
 | «Огляд» | `overview` | `today` «Сьогодні» — `MainTab view="today"`; `hall` «Зал» — `MainTab view="hall"` |
 | «Зміна» | `shift` | `hours` «Люди і години» — `ForemanDashboard tab="ATTENDANCE"`; `output` «Виробіток» — `ForemanDashboard tab="WORK_LOGS"`; `defects` «Брак» — `ForemanDashboard tab="DEFECTS"` (`DefectsTab`, 3d-2); `day` «День» — `MainTab view="export"`, for whoever closes the day (the rule of «Вивантаження й табель», `main`) |
-| «Люди» | `people` | `list` «Список» — `PeopleRoster`, one list with the chips «Працюють · Стажери · Архів · До заповнення» and the sheet «Новий працівник» (3d-1); `attendance` «Явка» — `MainTab view="roster"` (by `main`) + HR calendar + `DoorTab`; `board` «Розподіл» — `PersonnelBoard`; `trainees` «Стажування»; `payments` «Оплати»; `posts` «Посади» — `SpecializationsPanel`, once |
+| «Люди» | `people` | `list` «Список» — `PeopleRoster`, one list with the chips «Працюють · Стажери · Архів · Можливі дублі · До заповнення» and the sheet «Новий працівник» (3d-1); `attendance` «Явка» — `MainTab view="roster"` (by `main`) + HR calendar + `DoorTab`; `board` «Розподіл» — `PersonnelBoard`; `trainees` «Стажування»; `payments` «Оплати»; `posts` «Посади» — `SpecializationsPanel`, once |
 | «Виробництво» | `production` | `flow` «Потік»; `output` «Виробіток»; `orders` «Замовлення»; `reconcile` «Звірка»; `charts` «Графіки» — `PhaseDynamics` + the production charts; `tables` «Столи» |
 | «Друк» | `print` | `workers` «Працівники»; `trainees` «Стажери»; `batteries` «Батареї»; `boxes` «Коробки» — `PrintPanel tab`, one copy for the panel and the foreman |
 | «Каталог» | `catalog` | `batteries` «Батареї»; `cells` «Елементи»; `colors` «Кольори»; `instructions` «Інструкції»; `parts` «Назви деталей» (out of «Система»); `import` «Імпорт» |
@@ -2389,7 +2429,7 @@ The per-row entrance stagger (`.stagger-item`) is gone from «Статуси б�
 
 **Люди: один список, одна картка («Р-27d» 3d-1, 13.11.2026; P-105b R1, R4, R5).**
 
-- **One list.** «Люди › Список» is `sections/people/PeopleRoster`: the chips «Працюють · Стажери · Архів · До заповнення» are filters of the same list, not tabs (R1: no third level) — the frame, «Бейджі на A4…», «Новий працівник» and the trade chips («Усі цехи · Паяльники · Зварники · Комплектувальники», `tradeGroupOf` on the post) stay put while they change. «Архів» is behind `archive_workers`, «До заповнення» behind the HR worklist (`view_all_logs`, the `todo` part); its rows open the page with the blanks ringed. The order is `PeopleList`'s, «посада → прізвище → id» (invariant 28). It replaced two lists and two inner rows: «Люди › Люди» with its five inner tabs and the HR page's «Штат» with its five.
+- **One list.** «Люди › Список» is `sections/people/PeopleRoster`: the chips «Працюють · Стажери · Архів · Можливі дублі · До заповнення» are filters of the same list, not tabs (R1: no third level) — the frame, «Бейджі на A4…», «Новий працівник» and the trade chips («Усі цехи · Паяльники · Зварники · Комплектувальники», `tradeGroupOf` on the post) stay put while they change. «Архів» is behind `archive_workers`, «Можливі дублі» behind `merge_workers` («ДЛ-1c»), «До заповнення» behind the HR worklist (`view_all_logs`, the `todo` part); its rows open the page with the blanks ringed. The order is `PeopleList`'s, «посада → прізвище → id» (invariant 28). It replaced two lists and two inner rows: «Люди › Люди» with its five inner tabs and the HR page's «Штат» with its five.
 - **One form.** «Новий працівник» opens `RegisterWorkerPanel inSheet` in the `Modal` primitive — from the list and from nowhere else (R5). The foreman's «Штат» (no list) is the button alone.
 - **One card (R4).** A tap on a person anywhere — the list, «Явка», «Огляд»'s roster, «Хто де сидить», «Розподіл» — goes through `usePersonOpener`: the drawer for a reader with `submit_reports`, the page for everybody else (HR: the server's `submit_reports` gate would answer its refusal in the drawer) and for every «До заповнення» row. The page `/panel/people/<id>` draws `PersonPageBody`: the name as its one `h1`, then ONE tab row «Дані · Явка · Виробіток · Сканування · Оплати · Права · Журнал» in place of the section's. `PersonCard` (the «Люди» card), `WorkerDossierModal` (the dialog of «Огляд») and `WorkerCardModal` (HR's «Картка працівника») folded into it; HR's three fields came along into «Дані» through `useWorkerDossier` — «Прізвище та ім’я» (spaces collapsed, only a changed name checked), «Працює з» (when the office column arrived) and «Дата виходу» (only for somebody who has not started). Every act keeps its right and its server refusal.
 - **What stayed elsewhere.** «Стажування» behind the door is `PeopleTab` (the decisions due, the stages, «Не пройшли»); without the door it is the HR body's `hr-trainees`. «Оплати» and «Посади» are one copy each, the section's own tabs; the HR body (`HRDashboardDirect`) keeps only «Календар» and the trainees.

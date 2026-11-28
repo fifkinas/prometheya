@@ -141,6 +141,9 @@ export default function PersonPage({ workerId }: PersonPageProps) {
                     canViewProduction={can('view_production')}
                     canCorrectProduction={can('correct_production')}
                     canArchive={can('archive_workers')}
+                    canMerge={can('merge_workers')}
+                    // «ДЛ-1c»: a merge started from the duplicate lands on the kept card.
+                    onMerged={(keptId) => void navigate(`/panel/people/${String(keptId)}`)}
                     viewerCode={adminCode ?? null}
                     viewerRole={role || ''}
                     viewerRank={viewerRank}

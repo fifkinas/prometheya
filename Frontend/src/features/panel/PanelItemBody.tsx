@@ -358,6 +358,7 @@ export default function PanelItemBody({
             offerNewWorker={has('staff') || can('register_workers')}
             canPrintBadges={can('register_workers')}
             canArchive={can('archive_workers')}
+            canMerge={can('merge_workers')}
             // «До заповнення» holds two worklists, each behind its route's
             // right: the blank cards on register_workers
             // (`/admin/workers/incomplete`), the finished trials on

@@ -7,9 +7,17 @@ without a rule fails here, and so does a rule whose unique index is not the
 table's real one.
 """
 
-from database.models import Base
+from database.models import Base, Worker
 from services import worker_merge
-from services.worker_merge import EMPTY_GOES, MERGE_RULES, PRIMARY_KEY, Kind
+from services.worker_merge import (
+    CARD_FATES,
+    EMPTY_GOES,
+    MERGE_RULES,
+    PRIMARY_KEY,
+    SIGN_IN_TABLES,
+    Fate,
+    Kind,
+)
 
 
 def _foreign_keys() -> set[str]:
@@ -81,3 +89,62 @@ def test_the_order_runs_every_rule_once_and_the_empty_card_list_is_known():
     assert worker_merge.EMPTY_DOOR not in EMPTY_GOES
     for key in EMPTY_GOES:
         assert MERGE_RULES[key].label, key
+
+
+# -- «В-131» (P-159 amendment 2, E7): every column of a card has a fate ------
+
+
+def test_every_column_of_workers_has_a_named_fate_in_a_merge():
+    columns = {c.name for c in Worker.__table__.columns}
+    missing = sorted(columns - set(CARD_FATES))
+    stale = sorted(set(CARD_FATES) - columns)
+    assert not missing, f"a column of workers without a merge fate: {missing}"
+    assert not stale, f"a merge fate for a column that no longer exists: {stale}"
+
+
+def test_a_secret_never_fills_a_gap_and_never_reaches_a_tombstone():
+    secrets = {name for name, fate in CARD_FATES.items() if fate == Fate.SECRET}
+    gaps = {name for name, _label in worker_merge._GAP_FIELDS}
+    assert gaps == {name for name, fate in CARD_FATES.items() if fate == Fate.GAP}
+    assert not secrets & gaps
+    assert not secrets & set(worker_merge._CARD_FIELDS)
+    # A future credential column wrongly marked KEPT would reach the tombstone.
+    marked = [
+        name
+        for name in worker_merge._CARD_FIELDS
+        if any(marker in name for marker in worker_merge._SECRET_MARKERS)
+    ]
+    assert not marked, f"a tombstone field that looks like a secret: {marked}"
+    for name in ("password_hash", "pin_code", "tg_chat_id", "station_pin_hash"):
+        assert CARD_FATES[name] == Fate.SECRET, name
+
+    # A card with every text SECRET filled: the tombstone's record of it
+    # holds none of them, by name or by value.
+    planted = "f" * 64
+    texts = {
+        c.name for c in Worker.__table__.columns if c.name in secrets and c.type.python_type is str
+    }
+    card = Worker(id=1, full_name="Тест Фатум", unique_code="T0", **dict.fromkeys(texts, planted))
+    record = worker_merge._removed_card_record(card)
+    assert not secrets & set(record)
+    assert planted not in str(record)
+
+
+def test_the_four_sign_in_tables_end_with_the_card():
+    for key in SIGN_IN_TABLES:
+        assert MERGE_RULES[key].kind == Kind.DROP, key
+    kinds = [r.kind for r in MERGE_RULES.values()]
+    assert kinds.count(Kind.FILL_GAP) == 5
+    assert kinds.count(Kind.DROP) == 4
+
+
+def test_an_e_mail_that_fills_a_gap_is_announced_as_a_door():
+    """E2: the floor login matches e-mail as well as phone, so both say what they open."""
+    removed = Worker(id=2, unique_code="0533", phone=None, email="ostap@example.com")
+    kept = Worker(id=1, unique_code="0417", phone=None, email=None)
+    assert worker_merge._gain_lines(removed, kept) == [
+        "Пошта ostap@example.com перейде на картку № 0417: з цією адресою людина входитиме "
+        "з телефона. Перевірте, що це її адреса."
+    ]
+    kept.email = "own@example.com"
+    assert worker_merge._gain_lines(removed, kept) == []

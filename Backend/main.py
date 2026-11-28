@@ -530,7 +530,9 @@ CONSTRAINT_MESSAGES = {
     ),
     # A foreman's save that waited behind a merge and then met the duplicate's
     # card gone (window 4 of `tests/test_concurrency.py`): never a bare 500.
-    "attendances_worker_id_fkey": "Картку цієї людини щойно об’єднано з іншою — оновіть сторінку",
+    "attendances_worker_id_fkey": (
+        "Картку цієї людини щойно об’єднано з іншою або видалено — оновіть сторінку"
+    ),
     "ck_worker_removals_kept": "Порожня картка не має картки, з якою її об'єднано",
     "uq_worker_removals_code": (
         "Цей табельний номер належав видаленій картці і більше не видається — оберіть інший"
