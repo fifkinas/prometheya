@@ -196,8 +196,7 @@ install -d -m 0700 -o printagent -g printagent /etc/prometheya-agent
 install -d -m 0755 /usr/local/lib/prometheya-agent
 install -m 0644 "$HERE/agent.py" /usr/local/lib/prometheya-agent/agent.py
 install -m 0644 "$HERE/release_signers" /usr/local/lib/prometheya-agent/release_signers
-printf '%s
-' "$INSTALLER_GENERATION" > /usr/local/lib/prometheya-agent/installer_generation
+printf '%s\n' "$INSTALLER_GENERATION" > /usr/local/lib/prometheya-agent/installer_generation
 chmod 0644 /usr/local/lib/prometheya-agent/installer_generation
 install -m 0755 "$HERE/prometheya-agent" /usr/local/bin/prometheya-agent
 install -m 0644 "$HERE/prometheya-print-agent.service" /etc/systemd/system/prometheya-print-agent.service
