@@ -899,9 +899,9 @@ class StateDir:
 
     def fallback(self) -> tuple[str, str, int] | None:
         """(version, reason, attempt) the launcher left after a fall-back; a mangled note is dropped."""
-        lines = self._lines(self.last_fallback, 3)
-        if not lines:
+        if not self.last_fallback.exists():
             return None
+        lines = self._lines(self.last_fallback, 3) or [""]
         version = lines[0]
         reason = lines[1] if len(lines) > 1 else ""
         attempt = lines[2] if len(lines) > 2 else ""
