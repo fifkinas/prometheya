@@ -431,3 +431,49 @@ describe('polling', () => {
         expect(vi.mocked(directorApi.getBackupState).mock.calls.length).toBe(reads);
     });
 });
+
+describe('a copy that waits on the server («И-13»)', () => {
+    const KEPT = {
+        name: 'prometheya_db_backup_2026-11-27_18-10.sql.enc',
+        made_at: '2026-11-27T18:10:00+02:00',
+        size_bytes: 44_642_808,
+        reason: 'Google Диск не відповідає (тайм-аут), спроб: 3',
+        next_try_at: '2026-11-27T18:12:00+02:00',
+    };
+
+    it('one line per kept copy under the last run: when, how big, why, the next try', async () => {
+        vi.mocked(directorApi.getBackupState).mockResolvedValue(
+            state({
+                last: {
+                    at: '2026-11-27T18:10:19+02:00',
+                    ok: false,
+                    size_bytes: 44_642_808,
+                    verify_note: 'Копію перевірено відновленням: 107 таблиць, 29771 рядків.',
+                    link: null,
+                    started_by: null,
+                    error: 'Дамп створено, але завантажити його на Google Диск не вдалося: Google Диск не відповідає (тайм-аут), спроб: 3',
+                    kept: true,
+                    next_try_at: '2026-11-27T18:12:00+02:00',
+                },
+                kept: [KEPT],
+            }),
+        );
+        renderPanel();
+
+        expect(
+            await screen.findByText(
+                'На сервері чекає завантаження: копія від 27.11 18:10 (42,6 МБ). Причина: Google Диск не відповідає (тайм-аут), спроб: 3. Наступна спроба о 18:12.',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('an older payload without the list still parses, and draws no such line', async () => {
+        expect(BackupStateSchema.safeParse(state({})).success).toBe(true);
+        expect(BackupStateSchema.safeParse(state({ kept: [KEPT] })).success).toBe(true);
+        vi.mocked(directorApi.getBackupState).mockResolvedValue(state({}));
+        renderPanel();
+
+        await screen.findByText(/Остання копія невідома/);
+        expect(screen.queryByText(/На сервері чекає завантаження/)).not.toBeInTheDocument();
+    });
+});

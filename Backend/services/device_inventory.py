@@ -411,6 +411,37 @@ async def deliver(db: AsyncSession, notices: list[Notice]) -> None:
         task.add_done_callback(_background_tasks.discard)
 
 
+async def deliver_now(db: AsyncSession, notice: Notice) -> bool:
+    """Send one notice and wait for it; True when it may count as told.
+
+    «И-14», P-172 D5: the device watch stamps a device only after its message
+    left -- `deliver`'s detached send loses a message that could not leave
+    while the device stays «told». True when at least one chat took it, and
+    when the audience holds no chat at all (nobody to wait for); False only
+    when every send failed, so the next minute tries again.
+    """
+    from services import telegram_service
+    from services.notification_prefs import filter_chats
+    from services.role_service import workers_with_permission
+
+    rights = notice.audience if isinstance(notice.audience, tuple) else (notice.audience,)
+    people: dict[int, Worker] = {}
+    for right in rights:
+        for person in await workers_with_permission(db, right):
+            people[person.id] = person
+    chat_ids = await filter_chats(db, notice.code, people.values())
+    if not chat_ids:
+        return True
+    taken = False
+    for chat_id in chat_ids:
+        try:
+            if await telegram_service.send_message(chat_id, notice.text, context="ПРИСТРОЇ"):
+                taken = True
+        except Exception:
+            logger.exception("[ПРИСТРОЇ] Повідомлення не надіслано")
+    return taken
+
+
 async def wait_for_deliveries() -> None:
     """For tests only: await whatever `deliver` has in flight."""
     while _background_tasks:

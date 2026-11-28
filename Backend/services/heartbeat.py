@@ -120,19 +120,24 @@ async def report_component_changes(checks: dict[str, bool]) -> None:
         await notify_chats(chat_ids, message)
 
 
-async def send_heartbeat(checks: dict[str, bool]) -> None:
+async def send_heartbeat(checks: dict[str, bool]) -> bool | None:
+    """Ping the watchdog. True/False: the ping went out and was answered or not; None: no ping.
+
+    «И-14»: where a ping went out its answer is the minute's uplink probe
+    (`uplink.check`), so no second connection is made.
+    """
     if is_quarantined():
         # «И-2a»: the standby carries the plant's own URL. A ping from it
         # would tell the watchdog the plant is alive on the night it is not.
         # Silently, for the same reason as an unset URL below.
-        return
+        return None
     url = os.getenv("HEARTBEAT_URL", "").strip()
     if not url:
         # Silently. This runs every minute, and a log line each time would bury
         # the log of a plant that has simply chosen not to use a watchdog. The
         # one-off warning at boot (main.py) is where an unset URL is said out
         # loud.
-        return
+        return None
 
     if not all(checks.values()):
         # Deliberately do NOT ping. The whole value of a dead man's switch is
@@ -141,7 +146,7 @@ async def send_heartbeat(checks: dict[str, bool]) -> None:
         # quiet through exactly the failure it exists to catch.
         down = ", ".join(name for name, ok in checks.items() if not ok)
         logger.warning("[HEARTBEAT] not pinging the watchdog: %s down", down)
-        return
+        return None
 
     try:
         resp = await http.get_client().get(url, timeout=HEARTBEAT_TIMEOUT_S)
@@ -154,6 +159,8 @@ async def send_heartbeat(checks: dict[str, bool]) -> None:
         # a Telegram message every minute the plant uplink flickers, and that
         # is how people learn to ignore the channel.
         logger.warning("[HEARTBEAT] could not reach the watchdog: %s", exc)
+        return False
+    return True
 
 
 async def vault_check() -> bool | None:
@@ -273,7 +280,15 @@ async def pulse() -> None:
     if vault_copy is not None:
         watched["vault_copy"] = vault_copy
     await report_component_changes(watched)
-    await send_heartbeat(checks)
+    pinged = await send_heartbeat(checks)
+    # «И-14», P-172 D1-D2: the uplink witness, every minute and before the
+    # device watch reads it. Never able to stop the pulse.
+    from services import uplink
+
+    try:
+        await uplink.check(ping=pinged)
+    except Exception:
+        logger.exception("[ЗВ'ЯЗОК] The uplink check failed")
     if checks.get("database"):
         # «С-2»: the station PC that went silent in shift hours. After the
         # heartbeat, and never able to stop it: a failure here is logged, and

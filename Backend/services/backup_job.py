@@ -8,13 +8,14 @@ never touches Drive (`seal_manual_copy`).
 """
 
 import asyncio
+import html
 import io
 import json
 import os
 import re
 import secrets
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 from urllib.parse import unquote, urlparse
@@ -22,6 +23,7 @@ from zoneinfo import ZoneInfo
 
 from core.logger import logger
 from core.permissions import Permission
+from core.quarantine import is_quarantined
 from core.redis_client import redis_client
 from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
@@ -342,8 +344,38 @@ async def _encrypt_and_upload(
         )
 
 
+def _report_lines(late: dict[str, Any] | None = None, *, holes: str | None = None) -> list[str]:
+    """The success message's lines about how this copy reached Drive, beyond the usual ones.
+
+    One function for every such line, so a new one is a line here and never a
+    second message path. «И-13» (P-170 D8): a copy that went up late says so --
+    «⏱ Копію від 18:10 довантажено о 18:12 з 2-ї спроби. Перша спроба: …» --
+    so the blip is known without an alarm. «И-14» (P-172 D6): the server's own
+    holes of the last 24 hours, said once where the system's reader already
+    looks -- «⚠️ За добу сервер був без зв'язку …» (`uplink.holes_line`).
+    """
+    lines: list[str] = []
+    if late:
+        made = _at(late.get("made_at"))
+        delivered = _at(late.get("delivered_at"))
+        first = html.escape(_full_stop(str(late.get("first_reason") or "причину не названо")))
+        lines.append(
+            f"⏱ Копію від {_clock(made)} довантажено о {_clock(delivered)} "
+            f"з {late.get('tries')}-ї спроби. Перша спроба: {first}"
+        )
+    if holes:
+        lines.append(holes)
+    return lines
+
+
 async def _notify_backup_success(
-    dump_size: int, link: str, verify_note: str, removed: int, vault_note: str | None = None
+    dump_size: int,
+    link: str,
+    verify_note: str,
+    removed: int,
+    vault_note: str | None = None,
+    *,
+    late: dict[str, Any] | None = None,
 ):
     """Tells whoever answers for the system that the copy is up, verified (or
     loudly not), and pruned.
@@ -390,6 +422,11 @@ async def _notify_backup_success(
         if vault_note:
             # «И-5a»: the vault's sealed copy beside the dump, or why there is none.
             msg += f"{vault_note}\n"
+        from services import uplink
+
+        holes = await uplink.holes_line(now_kyiv())
+        for line in _report_lines(late, holes=holes):
+            msg += f"{line}\n"
         msg += f"🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
         if removed:
             # The trash, not a deletion («И-7a»): Google empties it after 30 days.
@@ -504,6 +541,10 @@ async def _finish(started_by: str | None, outcome: dict, error: str | None) -> N
         "link": outcome.get("link"),
         "started_by": started_by,
         "error": error,
+        # «И-13»: the copy Drive did not take waits on the server, and when
+        # the next try is. The card reads the spool itself for the details.
+        "kept": bool(outcome.get("kept")),
+        "next_try_at": outcome.get("next_try_at"),
     }
     try:
         await redis_client.set(BACKUP_LAST_KEY, json.dumps(record, ensure_ascii=False))
@@ -552,7 +593,14 @@ async def auto_backup_database(started_by: str | None = None, *, claimed: bool =
 
 async def _backup_once(outcome: dict[str, Any]) -> str | None:
     """One run of the chain. Fills `outcome` as it goes; returns the reason it
-    stopped without raising (no database URL), or None when the copy is up."""
+    stopped without raising, or None when the copy is up.
+
+    Two reasons are returned rather than raised: no database URL, and «И-13»'s
+    copy that Drive did not take for a cause that can heal by itself -- it is
+    kept in the spool, `deliver_kept_copies` sends it, and that job owns the
+    alarm (P-170 D5; a test proves a Drive that never answers produces exactly
+    one).
+    """
     logger.info("[BACKUP] Запуск автоматичного резервного копіювання БД...")
     db_url = backup_database_url()
     if not db_url:
@@ -564,24 +612,32 @@ async def _backup_once(outcome: dict[str, Any]) -> str | None:
     if not BACKUP_ENCRYPTION_KEY:
         raise RuntimeError(NO_KEY_REFUSAL)
 
-    date_str = datetime.now(KYIV_TZ).strftime("%Y-%m-%d_%H-%M")
+    started = now_kyiv()
+    date_str = started.strftime("%Y-%m-%d_%H-%M")
     base_name = f"prometheya_db_backup_{date_str}.sql"
     file_name = f"{base_name}.enc"
+    # The plaintext never leaves the container's own /tmp. The sealed file is
+    # written straight into the spool when it is there (P-170 D2), so keeping
+    # it is not a second step that can fail on its own; without the volume (a
+    # local stack) it is /tmp and exactly the behaviour before «И-13».
+    spool_problem = await asyncio.to_thread(_spool_problem)
     dump_path = f"/tmp/{base_name}"
-    enc_path = f"/tmp/{file_name}"
+    enc = (BACKUP_SPOOL_DIR if spool_problem is None else Path("/tmp")) / file_name
 
     parsed, dump_env = _dump_target(db_url)
 
     dump_size = await _dump_database(parsed, dump_env, dump_path)
     outcome["size_bytes"] = dump_size
 
-    from services.gdrive_service import prune_old_backups
-
+    keep_copy = False
+    verify_failed: Exception | None = None
+    evicted: list[str] = []
+    meta: dict[str, Any] = {}
     try:
         # The key is passed down after the guard above, so the helper never
         # has to re-decide what a missing key means.
         upload = await _encrypt_and_upload(
-            dump_path, enc_path, file_name, dump_size, BACKUP_ENCRYPTION_KEY
+            dump_path, str(enc), file_name, dump_size, BACKUP_ENCRYPTION_KEY
         )
         link = upload.link
         outcome["link"] = link
@@ -592,9 +648,17 @@ async def _backup_once(outcome: dict[str, Any]) -> str | None:
         # be withheld. What must not happen is the message saying the backup
         # succeeded when nobody has established that it can be restored.
         if BACKUP_VERIFY:
-            verify_note = await _verify_backup_restores(
-                parsed, dump_env, enc_path, BACKUP_ENCRYPTION_KEY
-            )
+            try:
+                verify_note = await _verify_backup_restores(
+                    parsed, dump_env, str(enc), BACKUP_ENCRYPTION_KEY
+                )
+            except Exception as exc:
+                if link:
+                    raise
+                # Not on Drive either: the copy is kept all the same (an
+                # unverified copy still beats no copy), and the run raises.
+                verify_failed = exc
+                verify_note = f"⚠️ Перевірка відновлення не пройшла: {exc}"
         else:
             verify_note = "⚠️ Перевірку відновлення вимкнено (BACKUP_VERIFY=0)."
             logger.warning(
@@ -602,12 +666,85 @@ async def _backup_once(outcome: dict[str, Any]) -> str | None:
                 "so nothing here establishes that it can be."
             )
         outcome["verify_note"] = _plain_note(verify_note)
+
+        if not link and spool_problem is None:
+            failed = now_kyiv()
+            reason = upload.reason or "причину не названо"
+            meta = {
+                "made_at": started.isoformat(timespec="seconds"),
+                "dump_size": dump_size,
+                "verify_note": verify_note,
+                "reason": reason,
+                "first_reason": reason,
+                "tries": 1,
+                "failed_at": failed.isoformat(timespec="seconds"),
+                "next_try_at": _next_try(failed, 1).isoformat(timespec="seconds"),
+                # Told by this run below, so the 20-minute alarm must not tell it again.
+                "alerted": (not upload.retryable) or verify_failed is not None,
+                "evicted": [],
+            }
+            try:
+                evicted = await asyncio.to_thread(_keep, enc, meta)
+                keep_copy = True
+            except OSError as exc:
+                spool_problem = (
+                    f"запис у {BACKUP_SPOOL_DIR} не вдався "
+                    f"({type(exc).__name__}: {exc.strerror or exc})"
+                )
     finally:
-        for path in (dump_path, enc_path):
-            Path(path).unlink(missing_ok=True)
+        Path(dump_path).unlink(missing_ok=True)
+        if not keep_copy:
+            enc.unlink(missing_ok=True)
+            _sidecar(enc).unlink(missing_ok=True)
 
     if not link:
-        raise RuntimeError(upload_failure(upload.reason))
+        message = upload_failure(upload.reason)
+        head = [str(verify_failed)] if verify_failed is not None else []
+        if not keep_copy:
+            # P-170 D6: the delete-and-raise of before «И-13», and why it is that.
+            raise RuntimeError(
+                " ".join(
+                    [
+                        *head,
+                        _full_stop(message),
+                        f"Зберегти копію на сервері теж не вдалося: {spool_problem}.",
+                    ]
+                )
+            )
+        outcome["kept"] = True
+        outcome["next_try_at"] = meta["next_try_at"]
+        if meta["alerted"]:
+            # A cause that cannot heal by itself (a refused key, a full Drive,
+            # a folder nobody can see) is told now; the copy still waits.
+            raise RuntimeError(
+                " ".join(
+                    [*head, _full_stop(message), KEPT_SENTENCE, *map(_evicted_sentence, evicted)]
+                )
+            )
+        logger.error(
+            f"[BACKUP] {message}. The sealed copy waits in {BACKUP_SPOOL_DIR}; "
+            f"the retry job tries again at {meta['next_try_at']}."
+        )
+        return message
+
+    vault_note, removed = await _after_upload(date_str)
+    await _notify_backup_success(dump_size, link, verify_note, removed, vault_note)
+    # P-170 D7: a copy that just reached Drive proves the road is open, so
+    # whatever waits in the spool follows it now, oldest first. It can never
+    # spoil this run's success: the minute job owns the alarm.
+    try:
+        await deliver_kept_copies(force=True)
+    except Exception:
+        logger.exception("[BACKUP] The waiting copies did not follow the new one")
+    return None
+
+
+async def _after_upload(date_str: str) -> tuple[str | None, int]:
+    """What follows a copy on Drive, the run's and a kept one's alike: the vault, the prune.
+
+    Returns the vault's report line and how many old copies went to the trash.
+    """
+    from services.gdrive_service import prune_old_backups
 
     # The password vault's part («И-5a»), after the database's: the dump is
     # the copy the plant cannot do without, and nothing about the vault may
@@ -630,9 +767,351 @@ async def _backup_once(outcome: dict[str, Any]) -> str | None:
             BACKUP_KEEP_MINIMUM * VAULT_DRIVE_FILES_PER_NIGHT,
             prefix=VAULT_BACKUP_NAME_PREFIX,
         )
+    return vault_note, removed
 
-    await _notify_backup_success(dump_size, link, verify_note, removed, vault_note)
+
+# --- «И-13»: a copy whose upload failed waits on the server (P-170) ----------
+
+# Where a sealed copy waits when Drive did not take it (D1): the named volume
+# `backup_spool`, the backend's alone. The image creates the directory owned by
+# `app` (Backend/Dockerfile, the `models` spool's twin), so the volume is born
+# writable. A waiting room, not an archive: `_deliver` empties it, it is not in
+# the dump, and nothing else reads it. On the host it is
+# /var/lib/docker/volumes/prometheya_backup_spool/_data (docs/backups.md).
+BACKUP_SPOOL_DIR = Path("/var/spool/prometheya/backups")
+# D9: three days of two runs (≈ 270 MB at the dump's size of 27.11.2026). A
+# seventh copy deletes the OLDEST and says so; none is ever skipped because a
+# newer one is up -- the evening copy may be the last before a bad night.
+BACKUP_SPOOL_KEEP = 6
+# D7: minutes after the failed run, then every hour.
+RETRY_STEPS_MINUTES = (2, 5, 10, 20, 40, 60)
+RETRY_EVERY_MINUTES = 60
+# A copy still not on Drive this long after it was made is told, once.
+LATE_ALARM_MINUTES = 20
+# A sealed file with no sidecar is a run still going -- or one killed between
+# the seal and the keep. After the run's own lock would have expired it is the
+# second, and joins the queue rather than lying in the volume for ever.
+ORPHAN_AFTER_SECONDS = BACKUP_LOCK_SECONDS
+_KEPT_PREFIX = "prometheya_db_backup_"
+_KEPT_SUFFIX = ".sql.enc"
+_SIDECAR_SUFFIX = ".json"
+
+KEPT_SENTENCE = "Копію збережено на сервері — після виправлення сервер довантажить її сам."
+
+# One delivery at a time: the minute job and a run that just succeeded must
+# not put one copy on Drive twice.
+_DELIVERY_LOCK = asyncio.Lock()
+
+
+def _at(value: Any) -> datetime | None:
+    """An ISO stamp from a sidecar, in Kyiv time; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return moment.astimezone(KYIV_TZ) if moment.tzinfo else moment.replace(tzinfo=KYIV_TZ)
+
+
+def _clock(moment: datetime | None) -> str:
+    return f"{moment:%H:%M}" if moment else "?"
+
+
+def _day_clock(moment: datetime | None) -> str:
+    return f"{moment:%d.%m %H:%M}" if moment else "?"
+
+
+def _full_stop(text: str) -> str:
+    """The sentence with exactly one full stop at its end."""
+    text = text.rstrip()
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+def _evicted_sentence(made: str) -> str:
+    return (
+        f"Найстарішу збережену копію від {made} видалено: на сервері лишаються "
+        f"останні {BACKUP_SPOOL_KEEP}."
+    )
+
+
+def _next_try(failed_at: datetime, tries: int) -> datetime:
+    """When a copy that has been tried `tries` times is tried again (D7)."""
+    steps = RETRY_STEPS_MINUTES
+    if tries <= len(steps):
+        minutes = steps[tries - 1]
+    else:
+        minutes = steps[-1] + RETRY_EVERY_MINUTES * (tries - len(steps))
+    return failed_at + timedelta(minutes=minutes)
+
+
+def _sidecar(path: Path) -> Path:
+    return path.with_name(f"{path.name}{_SIDECAR_SUFFIX}")
+
+
+def _spool_problem() -> str | None:
+    """Why a sealed copy cannot wait in the spool here, or None when it can."""
+    folder = BACKUP_SPOOL_DIR
+    if not folder.is_dir():
+        return f"папки {folder} на цьому сервері немає"
+    if not os.access(folder, os.W_OK | os.X_OK):
+        return f"папка {folder} закрита для запису"
     return None
+
+
+def _write_meta(path: Path, meta: dict[str, Any]) -> None:
+    """The sidecar, written to a temporary file and renamed: never half a file (D3)."""
+    sidecar = _sidecar(path)
+    temporary = sidecar.with_name(f"{sidecar.name}.tmp")
+    temporary.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(sidecar)
+
+
+def _read_meta(path: Path) -> dict[str, Any] | None:
+    try:
+        return _decode(_sidecar(path).read_text(encoding="utf-8"))
+    except OSError:
+        return None
+
+
+def _drop_kept(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    _sidecar(path).unlink(missing_ok=True)
+
+
+def _kept_copies(*, adopt: bool = True) -> list[tuple[Path, dict[str, Any]]]:
+    """Every copy waiting in the spool, oldest first, with its sidecar.
+
+    `adopt` gives a sidecar to a sealed file a killed run left without one
+    (older than ORPHAN_AFTER_SECONDS); the card's read passes False and only looks.
+    """
+    folder = BACKUP_SPOOL_DIR
+    if not folder.is_dir():
+        return []
+    found: list[tuple[Path, dict[str, Any]]] = []
+    for path in folder.glob(f"{_KEPT_PREFIX}*{_KEPT_SUFFIX}"):
+        meta = _read_meta(path)
+        if meta is None:
+            if not adopt:
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            if time.time() - mtime < ORPHAN_AFTER_SECONDS:
+                continue
+            made = datetime.fromtimestamp(mtime, KYIV_TZ)
+            moment = now_kyiv()
+            reason = "запуск копії перервано до завантаження на Диск"
+            meta = {
+                "made_at": made.isoformat(timespec="seconds"),
+                "dump_size": None,
+                "verify_note": "⚠️ Копію не перевірено відновленням: запуск перервано.",
+                "reason": reason,
+                "first_reason": reason,
+                "tries": 0,
+                "failed_at": moment.isoformat(timespec="seconds"),
+                "next_try_at": moment.isoformat(timespec="seconds"),
+                "alerted": False,
+                "evicted": [],
+            }
+            _write_meta(path, meta)
+        found.append((path, meta))
+    found.sort(key=lambda item: (str(item[1].get("made_at") or ""), item[0].name))
+    return found
+
+
+def _keep(path: Path, meta: dict[str, Any]) -> list[str]:
+    """Record a copy that waits, then hold the spool to its cap; the evicted copies' times.
+
+    The new copy's sidecar is written before anything old is deleted, so a
+    write that fails never costs a copy for nothing. The newest copy is
+    never the one evicted.
+    """
+    _write_meta(path, meta)
+    waiting = _kept_copies()
+    evicted: list[str] = []
+    while len(waiting) > BACKUP_SPOOL_KEEP:
+        oldest, old_meta = waiting.pop(0)
+        if oldest == path:
+            break
+        _drop_kept(oldest)
+        evicted.append(_day_clock(_at(old_meta.get("made_at"))))
+        logger.warning(f"[BACKUP] The spool holds {BACKUP_SPOOL_KEEP} copies; {oldest.name} went.")
+    if evicted:
+        meta["evicted"] = evicted
+        _write_meta(path, meta)
+    return evicted
+
+
+def waiting_copies() -> list[dict[str, Any]]:
+    """The card's «На сервері чекає завантаження» lines (D10): read from the spool now."""
+    rows: list[dict[str, Any]] = []
+    for path, meta in _kept_copies(adopt=False):
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        rows.append(
+            {
+                "name": path.name,
+                "made_at": meta.get("made_at"),
+                "size_bytes": size,
+                "reason": meta.get("reason"),
+                "next_try_at": meta.get("next_try_at"),
+            }
+        )
+    return rows
+
+
+def _upload_kept(path: Path) -> "DriveUpload":
+    """ONE try: the minute job is the loop, and its steps are the pauses (D7)."""
+    from services.gdrive_service import upload_backup_to_drive
+
+    with path.open("rb") as stream:
+        return upload_backup_to_drive(stream, path.name, GDRIVE_BACKUP_FOLDER_ID, max_retries=1)
+
+
+def _late_alarm(meta: dict[str, Any]) -> str:
+    """The one alarm of a copy still not on Drive 20 minutes after it was made (D7)."""
+    sentence = (
+        f"Копія бази від {_day_clock(_at(meta.get('made_at')))} збережена на сервері, але на "
+        f"Google Диск не завантажилась: {str(meta.get('reason') or '').rstrip('.')}. "
+        f"Спроб: {meta.get('tries')}. Сервер пробує далі сам — наступна спроба о "
+        f"{_clock(_at(meta.get('next_try_at')))}."
+    )
+    return " ".join([sentence, *map(_evicted_sentence, meta.get("evicted") or [])])
+
+
+async def _deliver(path: Path, meta: dict[str, Any]) -> "DriveUpload":
+    """One upload of a kept copy and, when Drive takes it, everything a run does after its own (D4).
+
+    The vault's copy, the prune, the success message with its ⏱ line,
+    `backup:last` = ok, and the file and its sidecar gone -- gone first, the
+    moment Drive has it, so a Telegram that fails afterwards can never send
+    the same copy up twice.
+    """
+    from services.gdrive_service import DriveUpload
+
+    try:
+        upload = await asyncio.to_thread(_upload_kept, path)
+    except Exception as exc:
+        upload = DriveUpload(None, None, f"{type(exc).__name__}: {exc}")
+    if not upload.link:
+        return upload
+
+    # An adopted copy has no dump size; the sealed file's is the honest stand-in.
+    size = int(meta.get("dump_size") or 0) or await asyncio.to_thread(lambda: path.stat().st_size)
+    await asyncio.to_thread(_drop_kept, path)
+    delivered = now_kyiv()
+    tries = int(meta.get("tries") or 0) + 1
+    logger.info(f"[BACKUP] {path.name} reached Drive on try {tries}.")
+    date_str = path.name[len(_KEPT_PREFIX) : -len(_KEPT_SUFFIX)]
+    vault_note, removed = await _after_upload(date_str)
+    verify_note = str(meta.get("verify_note") or "")
+    await _notify_backup_success(
+        size,
+        upload.link,
+        verify_note,
+        removed,
+        vault_note,
+        late={
+            "made_at": meta.get("made_at"),
+            "delivered_at": delivered.isoformat(timespec="seconds"),
+            "tries": tries,
+            "first_reason": meta.get("first_reason") or meta.get("reason"),
+        },
+    )
+    record = {
+        "at": delivered.isoformat(timespec="seconds"),
+        "ok": True,
+        "size_bytes": meta.get("dump_size"),
+        "verify_note": _plain_note(verify_note) if verify_note else None,
+        "link": upload.link,
+        "started_by": None,
+        "error": None,
+        "kept": False,
+        "next_try_at": None,
+    }
+    try:
+        await redis_client.set(BACKUP_LAST_KEY, json.dumps(record, ensure_ascii=False))
+    except Exception as exc:
+        logger.warning(f"[BACKUP] Redis did not keep the late copy's outcome: {exc}")
+    return upload
+
+
+async def deliver_kept_copies(*, force: bool = False) -> int:
+    """Put the copies that wait in the spool on Drive; how many reached it (D7).
+
+    Oldest first, each whose `next_try_at` has come gets ONE try; `force` (a
+    run that has just put its own copy up) tries every one now and raises no
+    alarm -- the minute job does that. A copy still not on Drive
+    LATE_ALARM_MINUTES after it was made is told once: the sidecar is marked
+    first, then the job raises, so `job_guard` says it and no later tick
+    says it again. Later failures of that copy are WARNING lines. Nothing
+    under quarantine: the standby restores copies, it never sends the plant's.
+    """
+    if is_quarantined():
+        return 0
+    async with _DELIVERY_LOCK:
+        waiting = await asyncio.to_thread(_kept_copies)
+        alarm: str | None = None
+        sent = 0
+        for path, meta in waiting:
+            now = now_kyiv()
+            due = _at(meta.get("next_try_at"))
+            if force or due is None or due <= now:
+                upload = await _deliver(path, meta)
+                if upload.link:
+                    sent += 1
+                    continue
+                tries = int(meta.get("tries") or 0) + 1
+                failed = _at(meta.get("failed_at")) or now
+                meta.update(
+                    tries=tries,
+                    reason=upload.reason or "причину не названо",
+                    next_try_at=_next_try(failed, tries).isoformat(timespec="seconds"),
+                )
+                await asyncio.to_thread(_write_meta, path, meta)
+                line = (
+                    f"[BACKUP] {path.name}: try {tries} failed ({meta['reason']}); "
+                    f"next at {meta['next_try_at']}"
+                )
+                if meta.get("alerted"):
+                    logger.warning(line)
+                else:
+                    logger.error(line)
+            made = _at(meta.get("made_at"))
+            if (
+                not force
+                and alarm is None
+                and not meta.get("alerted")
+                and made is not None
+                and now - made >= timedelta(minutes=LATE_ALARM_MINUTES)
+            ):
+                meta["alerted"] = True
+                await asyncio.to_thread(_write_meta, path, meta)
+                alarm = _late_alarm(meta)
+        if alarm:
+            # One alarm a tick: job_guard's message carries 300 characters,
+            # and another copy that is due one is told on the next minute.
+            raise RuntimeError(alarm)
+        return sent
+
+
+async def retry_kept_copies_job() -> None:
+    """The minute job «Довантаження копії бази» (D7). An empty spool costs one scandir.
+
+    Re-raises after logging (invariant 22): the late copy's alarm IS the
+    raise, and `job_guard` turns it into the Telegram message.
+    """
+    try:
+        sent = await deliver_kept_copies()
+    except Exception as exc:
+        logger.error(f"[BACKUP] Довантаження копії бази: {exc}")
+        raise
+    if sent:
+        logger.info(f"[BACKUP] Kept copies sent to Drive: {sent}")
 
 
 # The vault's sealed copy on Drive, beside the dump: the same folder, its own

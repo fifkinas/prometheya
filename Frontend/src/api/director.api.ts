@@ -1543,8 +1543,25 @@ export const BackupRunSchema = z.object({
     link: z.string().nullable(),
     started_by: z.string().nullable(),
     error: z.string().nullable(),
+    // «И-13»: the copy Drive did not take waits on the server. Optional: a
+    // record written before the change has neither.
+    kept: z.boolean().optional(),
+    next_try_at: z.string().nullable().optional(),
 });
 export type BackupRun = z.infer<typeof BackupRunSchema>;
+
+/**
+ * A sealed copy that waits in the server's spool for Drive («И-13», P-170
+ * D10): read from the volume at request time, oldest first.
+ */
+export const KeptBackupSchema = z.object({
+    name: z.string(),
+    made_at: z.string().nullable(),
+    size_bytes: z.number(),
+    reason: z.string().nullable(),
+    next_try_at: z.string().nullable(),
+});
+export type KeptBackup = z.infer<typeof KeptBackupSchema>;
 
 /**
  * Which Google identity the uploads use («И-7a», `gdrive_service.identity`):
@@ -1582,6 +1599,8 @@ export const BackupStateSchema = z.object({
     key_set: z.boolean(),
     drive: DriveIdentitySchema,
     vault_copy: VaultCopyStateSchema.nullable(),
+    // Optional: an older backend does not send it, and the card then draws no line.
+    kept: z.array(KeptBackupSchema).optional(),
 });
 export type BackupState = z.infer<typeof BackupStateSchema>;
 

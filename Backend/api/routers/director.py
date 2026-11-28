@@ -610,6 +610,8 @@ async def get_backup_state(
     `vault_copy` is the password vault's sealed copy as the minute pulse sees
     it («И-5a-quiet», `heartbeat.vault_copy_state`): its state and the words
     the card shows, or null where no vault is watched.
+    `kept` is every sealed copy Drive did not take that waits in the spool
+    («И-13», P-170 D10), read from the volume at request time, oldest first.
     """
     from services.heartbeat import vault_copy_state
 
@@ -617,6 +619,7 @@ async def get_backup_state(
     drive = await asyncio.to_thread(gdrive_service.identity)
     vault_state = await asyncio.to_thread(vault_copy_state)
     vault_copy = {"state": vault_state[0], "words": vault_state[1]} if vault_state else None
+    kept = await asyncio.to_thread(backup_job.waiting_copies)
     return {
         "status": "success",
         "data": {
@@ -628,6 +631,7 @@ async def get_backup_state(
             "keep_minimum": backup_job.BACKUP_KEEP_MINIMUM,
             "drive": drive,
             "vault_copy": vault_copy,
+            "kept": kept,
         },
     }
 

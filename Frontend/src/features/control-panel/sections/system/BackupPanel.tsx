@@ -6,6 +6,7 @@ import {
     directorApi,
     type BackupRun,
     type DriveIdentity,
+    type KeptBackup,
     type VaultCopyState,
 } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
@@ -135,6 +136,34 @@ function LastRun({ last }: { last: BackupRun }) {
 }
 
 const WARNING_BOX = 'rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink';
+
+/** «27.11 18:10» in Kyiv time. */
+const dayTime = (iso: string): string => stamp(iso).replace(/\.\d{4} /, ' ');
+
+/** «42,6 МБ», «812 КБ». */
+const fileSize = (bytes: number): string =>
+    bytes >= 1024 ** 2 ? `${megabytes(bytes)} МБ` : `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+
+/** The reason without a full stop of its own: the sentence adds one. */
+const bare = (text: string): string => text.trim().replace(/\.+$/, '');
+
+/**
+ * «На сервері чекає завантаження: …» — one line per sealed copy Drive did not
+ * take («И-13», P-170 D10). It waits in the server's spool and the minute job
+ * sends it at its next step; the warning tone because nothing is lost yet.
+ */
+function KeptLine({ copy }: { copy: KeptBackup }) {
+    const made = copy.made_at ? dayTime(copy.made_at) : '?';
+    const reason = copy.reason ? ` Причина: ${bare(copy.reason)}.` : '';
+    const next = copy.next_try_at ? ` Наступна спроба о ${time(copy.next_try_at)}.` : '';
+    return (
+        <p className={WARNING_BOX}>
+            На сервері чекає завантаження: копія від {made} ({fileSize(copy.size_bytes)}).
+            {reason}
+            {next}
+        </p>
+    );
+}
 
 /**
  * «Google Диск: …» — whose credential the next upload uses (`gdrive_service.identity`).
@@ -280,6 +309,10 @@ export default function BackupPanel() {
                             розкладом ({timesText(data.schedule)}) приходить у Telegram.
                         </p>
                     )}
+
+                    {(data.kept ?? []).map((copy) => (
+                        <KeptLine key={copy.name} copy={copy} />
+                    ))}
 
                     <DriveLine drive={data.drive} />
                     {data.vault_copy && <VaultCopyLine vaultCopy={data.vault_copy} />}

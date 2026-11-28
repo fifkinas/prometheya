@@ -119,7 +119,8 @@ def sent(monkeypatch):
 async def test_nothing_is_pinged_at_all_without_a_url(monkeypatch, watchdog):
     monkeypatch.delenv("HEARTBEAT_URL", raising=False)
 
-    await heartbeat.send_heartbeat(ALL_WELL)
+    # «И-14»: no ping is None, so the uplink witness runs its own probe.
+    assert await heartbeat.send_heartbeat(ALL_WELL) is None
 
     assert watchdog.urls == []
 
@@ -127,7 +128,7 @@ async def test_nothing_is_pinged_at_all_without_a_url(monkeypatch, watchdog):
 async def test_a_healthy_backend_pings(monkeypatch, watchdog):
     monkeypatch.setenv("HEARTBEAT_URL", WATCHDOG_URL)
 
-    await heartbeat.send_heartbeat(ALL_WELL)
+    assert await heartbeat.send_heartbeat(ALL_WELL) is True
 
     assert watchdog.urls == [WATCHDOG_URL]
 
@@ -159,7 +160,8 @@ async def test_a_flickering_uplink_does_not_raise(monkeypatch):
     client = RecordingClient(raises=httpx.ConnectError("network is unreachable"))
     monkeypatch.setattr(http, "get_client", lambda: client)
 
-    await heartbeat.send_heartbeat(ALL_WELL)
+    # The answer is the minute's uplink look: a ping that did not arrive is «down».
+    assert await heartbeat.send_heartbeat(ALL_WELL) is False
 
     assert client.urls == [WATCHDOG_URL]
 

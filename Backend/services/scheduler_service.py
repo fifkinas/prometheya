@@ -26,6 +26,7 @@ from services.announce_service import announce_due_slots
 from services.backup_job import (
     BACKUP_SCHEDULE,
     auto_backup_database,
+    retry_kept_copies_job,
     sweep_sealed_copies_job,
 )
 from services.conflict_watch import check_and_spam_conflicts, weekly_defect_report
@@ -256,6 +257,14 @@ def start_scheduler():
     scheduler.add_job(
         job_guard("Прибирання незавантажених копій бази")(sweep_sealed_copies_job),
         IntervalTrigger(minutes=5),
+    )
+    # «И-13»: a sealed copy Drive did not take waits in the `backup_spool`
+    # volume and is tried again at 2, 5, 10, 20, 40, 60 minutes, then hourly.
+    # Every minute because an empty spool costs one scandir; the alarm of a
+    # copy still not up after 20 minutes is this job's raise.
+    scheduler.add_job(
+        job_guard("Довантаження копії бази")(retry_kept_copies_job),
+        IntervalTrigger(minutes=1),
     )
     scheduler.add_job(
         job_guard("Щотижневий звіт по браку")(weekly_defect_report),

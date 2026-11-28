@@ -126,6 +126,17 @@ def test_the_panels_sealed_copies_are_swept_every_five_minutes(registered):
     assert jobs[0].trigger.interval.total_seconds() == 300
 
 
+def test_a_kept_copy_is_retried_every_minute(registered):
+    """«И-13»: the copy Drive did not take is tried from the spool, under job_guard."""
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    jobs = registered.get("Довантаження копії бази", [])
+    assert len(jobs) == 1
+    assert jobs[0].func.__name__ == "retry_kept_copies_job"
+    assert isinstance(jobs[0].trigger, IntervalTrigger)
+    assert jobs[0].trigger.interval.total_seconds() == 60
+
+
 def test_the_offboarding_reminder_runs_at_nine(registered):
     """«И-5b», decision 7: one morning pass over the leavers' overdue steps."""
     jobs = registered.get("Нагадування про офбординг", [])

@@ -174,6 +174,11 @@ services:
       # here until its job is compressed, a failed one for a day more, and the
       # nightly dump does not carry it (docs/backups.md).
       - model_spool:/var/spool/prometheya/models
+      # «И-13»: a sealed database copy Drive did not take waits here and the
+      # minute job «Довантаження копії бази» sends it later. A volume and not
+      # /tmp, which every deploy empties; the backend's alone, and never in
+      # the image (docs/backups.md, «The copy that waits on the server»).
+      - backup_spool:/var/spool/prometheya/backups
       # The password vault's SEALED copies («В-32»), read-only: the nightly
       # backup job puts the newest on Drive beside the dump. NOT the vault's
       # data -- read access to `vault_data` is the vault's server side (the
@@ -582,6 +587,8 @@ volumes:
   certbot-etc:
   certbot-web:
   model_spool:
+  # «И-13»: sealed database copies waiting for Drive -- at most six, the backend's alone.
+  backup_spool:
   # The vault's db.sqlite3, rsa_key*, config.json and attachments/.
   vault_data:
   # The vault's sealed copies («В-32»): written by vault_backup, read by the backend.

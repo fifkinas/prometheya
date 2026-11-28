@@ -179,6 +179,40 @@ async def test_the_programmer_reads_the_card_and_an_empty_redis_is_two_nulls(
     assert data["vault_copy"] is None
 
 
+async def test_the_card_lists_the_copies_that_wait_on_the_server(
+    client, make_worker, auth_cookie, monkeypatch, tmp_path
+):
+    """«И-13», P-170 D10: read from the spool at request time; empty is an empty list."""
+    programmer = await make_worker(role="programmer")
+    monkeypatch.setattr(backup_job, "BACKUP_SPOOL_DIR", tmp_path)
+
+    data = (await client.get(STATE, headers=auth_cookie(programmer))).json()["data"]
+    assert data["kept"] == []
+
+    sealed = tmp_path / "prometheya_db_backup_2026-11-27_18-10.sql.enc"
+    sealed.write_bytes(b"x" * 2048)
+    (tmp_path / f"{sealed.name}.json").write_text(
+        json.dumps(
+            {
+                "made_at": "2026-11-27T18:10:00+02:00",
+                "reason": "Google Диск не відповідає (тайм-аут), спроб: 3",
+                "next_try_at": "2026-11-27T18:12:00+02:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    data = (await client.get(STATE, headers=auth_cookie(programmer))).json()["data"]
+    assert data["kept"] == [
+        {
+            "name": sealed.name,
+            "made_at": "2026-11-27T18:10:00+02:00",
+            "size_bytes": 2048,
+            "reason": "Google Диск не відповідає (тайм-аут), спроб: 3",
+            "next_try_at": "2026-11-27T18:12:00+02:00",
+        }
+    ]
+
+
 async def test_the_card_says_the_vault_copy_is_not_configured_before_its_key(
     client, make_worker, auth_cookie, monkeypatch, tmp_path
 ):
