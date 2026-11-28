@@ -46,6 +46,15 @@ from `FACTORY_LAN_CIDRS` — enforced by the backend per request
   сесію» instead of showing an error, and why `ssh` to the old address hung
   as well. Every container was healthy throughout. Verify the reservation the
   only way that counts: reboot the server, then `ping 192.168.0.109`.
+
+  **Since then the address is held by the server itself** (read 27.11.2026):
+  the Wi-Fi profile `ZAKARPATTIA` carries `192.168.0.109/24` as a manual
+  address, so a reboot can no longer move it. The reservation stays, and its
+  job is now the other half — it keeps .109 away from every other device the
+  router hands an address to. **The cable needs no router change:**
+  `scripts/server/to_cable.sh` writes the same manual address into the wired
+  profile, and the reservation is left on the Wi-Fi card's MAC (P-171 D4;
+  `scripts/server/README.md`).
 - Forward TCP **80** and **443** → the server (`192.168.0.109`).
 - Enable **NAT loopback / hairpin** so on-site devices that open
   `https://svarog.net.ua` still arrive.

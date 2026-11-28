@@ -407,6 +407,13 @@ Bash on the second box and one file on the primary («И-2b»); `install.md` and
 - `scripts/standby/check_compose.py` — «И-2d»: the rendered compose file against an allowlist (no privileged, no host namespace, no capability, no bind outside the stack, `/dev` read-only, loopback ports but the three public) and, in `--quarantine`, the override's contract — `judge`; pinned by `Backend/tests/test_check_compose.py`
 - `docker-compose.standby.yml` — the rehearsal's quarantine override; lives in the standby's own `~/standby/`, never in the bundle
 
+## The plant server's uplink (`scripts/server/`)
+
+Bash copied to the plant server by scp and run there as root («И-11a», plan P-171 D4–D6); `scripts/server/README.md` holds the on-site order and the rollback. Pinned by `Backend/tests/test_server_uplink_scripts.py`.
+
+- `scripts/server/to_cable.sh` — the cutover, once, detached: the refusals (no carrier, a `ufw` rule on `wlp1s0`, a Wi-Fi profile without the manual .109, NetworkManager's config, a dead site before the move), the Wi-Fi profile's address, gateway and DNS written into the wired profile, the cable checked to the gateway, the split DNS and `/health`, the dispatcher installed; any failure after the first change is the full rollback
+- `scripts/server/50-prometheya-uplink` — the NetworkManager dispatcher keeping .109 on one card: cable up → Wi-Fi down, Wi-Fi beside the cable → down again, cable down → Wi-Fi up; `dnsmasq` restarted and the address announced after each switch; reads only `eno1`/`wlp1s0`, changes only the profile `ZAKARPATTIA`
+
 <!-- «Р-27», pass 3c: the person card -->
 - `Backend/api/routers/people.py` — «Р-27» pass 3: the person card's one read, GET /api/v1/people/{id}/profile and /people/me/profile, floats for money — `PersonProfileOut`, `person_profile_of`, `my_person_profile`
 - `Backend/services/person_profile.py` — «Р-27» pass 3: who may open whose card (yourself; behind SUBMIT_REPORTS a person on your roster, or off the floor — archived, hidden, not started, partner — with each reason's right, «Р-27k»; else one refusal for every cause) and which keys a viewer gets filled: the day, rates, the month, the last three journal lines — `person_profile`, `subject_for`, `NOT_ON_ROSTER`, `REASON_ORDER`

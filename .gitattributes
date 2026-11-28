@@ -25,6 +25,9 @@ Dockerfile text eol=lf
 # plugged in and lit. The install page tells the owner to scp these straight out
 # of a checkout, which on Windows is where the CR would come from.
 scripts/station-agent/prometheya-agent text eol=lf
+# The server's NetworkManager dispatcher («И-11a») has no extension and is copied by
+# scp out of a checkout as well; a CR after `#!/bin/bash` and it never runs.
+scripts/server/50-prometheya-uplink text eol=lf
 *.service text eol=lf
 *.rules text eol=lf
 *.toml text eol=lf

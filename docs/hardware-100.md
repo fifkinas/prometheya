@@ -107,8 +107,9 @@ copper, the addressing — is below and does not wait.
 Common to both, without which neither carries a hundred tablets:
 
 1. **The server on a cable** before the first thirty tablets: today the server itself sits on Wi-Fi
-   (`wlp1s0`; `eno1` has no carrier) and every scan crosses its radio twice. The script is on the server
-   (`/home/svob/to_cable.sh`); it runs at the owner's word, on site.
+   (`wlp1s0`; `eno1` has no carrier) and every scan crosses its radio twice. The script is in the
+   repository (`scripts/server/to_cable.sh`, Wi-Fi kept as the fallback, no router change); it runs at
+   the owner's word, on site (`scripts/server/README.md`).
 2. DHCP reservations for the printers and the access points; **re-addressing** `192.168.0.0/24 → /22` at
    200 places (254 addresses hold 100 tablets + printers + APs + the server ≈ 125, not 200 tablets), with
    `FACTORY_LAN_CIDRS` widened — `docs/network-100.md`.

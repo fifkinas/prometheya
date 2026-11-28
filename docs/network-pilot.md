@@ -84,10 +84,14 @@ the print host for the USB Godex until that table's printer is a network one.
 3. **The TP-Link's own radio is switched off** once the mesh carries every phone. Two access points
    with one SSID and different behaviour is the class of fault that hid the router's hairpin for a
    week in August.
-4. The server's `eno1` gets a **new DHCP reservation for its own MAC** at `192.168.0.109` — the
-   reservation that exists today is the Wi-Fi card's. Then `wlp1s0` is brought down and left down.
-   Read how the host manages its network (NetworkManager or ifupdown) before writing the two
-   commands, and do it with the plant idle.
+4. The server goes on the **cable with Wi-Fi as its fallback** (P-171, 27.11.2026, replacing the
+   reservation-and-Wi-Fi-left-down of 18.09). The host runs NetworkManager, and `192.168.0.109` is
+   a **manual** address in the Wi-Fi profile `ZAKARPATTIA`; `scripts/server/to_cable.sh` writes
+   the same manual address, gateway and DNS into the wired profile and installs a dispatcher that
+   keeps the address on one card — the cable while it has a carrier, Wi-Fi when it does not. **No
+   router change**: the AX53's reservation for .109 stays the Wi-Fi card's and only keeps the
+   address away from every other device. The order on site, the four acceptance reads and the
+   rollback: `scripts/server/README.md`. With the plant idle.
 5. **A station is never on Wi-Fi.** It has no radio. Its cable goes to its zone's node or to the
    TL-SG108 beside it.
 6. The two TL-SG108 give each zone the eight outlets the owner asked for now, and become the desk
@@ -119,8 +123,8 @@ and what stops working in it, 1794 wired backhaul, 1446 the signal, 3753 the old
    5 GHz → Save. A minute later a phone on Wi-Fi opens the site and the server answers on
    `192.168.0.109`.
 5. **The PCs.** The solderer's and the holder assembler's PCs into two ports of Deco 2; the
-   welder's into a port of Deco 3. The server stays on Wi-Fi until its `eno1` reservation
-   (rule 4), an idle-hour step of its own.
+   welder's into a port of Deco 3. The server stays on Wi-Fi until its cable (rule 4), an
+   idle-hour step of its own.
 6. **Check.** All three units green in the app; Deco 2 and Deco 3 each show their source and
    ≥ 2 bars («Fair Signal» = move it closer); each PC appears in «Пристрої» within a minute of
    booting.
@@ -132,7 +136,7 @@ and what stops working in it, 1794 wired backhaul, 1446 the signal, 3753 the old
    between a Deco and the PCs is on TP-Link's verified list.
 8. **Later, not on install day:** a long cable AX53 → Deco 2 (a wired backhaul: the wireless hop
    halves the throughput — nothing for scans, something for the TV and the phones); the server's
-   cable into Deco 2 with its new reservation; the split DNS step below does not depend on the
+   cable into a Deco port near it (rule 4, no router change); the split DNS step below does not depend on the
    Decos.
 
 What the app showed (the bars per unit, the hops) is written back here when the owner reports it.
@@ -158,7 +162,7 @@ steps 5 and 6 (the PCs, «Пристрої»).
 | # | Test | Passes when |
 |---|---|---|
 | 1 | `ping -c 200 192.168.0.109` from each PC while the welder welds and the solderer solders | loss ≤ 1 % — the welding-EMI question, answered by measurement rather than assumed |
-| 2 | On the server: `ip -br addr` | `eno1` up, `wlp1s0` down, one address `192.168.0.109` |
+| 2 | On the server: `ip -br addr`, then the cord out and back (`scripts/server/README.md`, A–D) | `eno1` up, `wlp1s0` down, one address `192.168.0.109`; with the cord out the same address on `wlp1s0` |
 | 3 | A phone bound at `a1_1` is carried to `s1_1` | the cabinet still loads, and `docker compose logs frontend` shows the phone's own `192.168.0.x`, not the WAN address |
 | 4 | A table sticker scanned from each zone | the bind screen opens |
 | 5 | The TP-Link's radio switched off | every phone is still on the plant SSID |
@@ -257,7 +261,9 @@ recreates db, backend and bot (≈ 13 s of database downtime). The per-address l
 lowered back (`docs/auth.md`).
 
 **When the server moves to `eno1`** (rule 4): after the address moves, `sudo systemctl restart
-dnsmasq` and the five checks again.
+dnsmasq` and the five checks again. `scripts/server/to_cable.sh` does the restart and checks the
+`svarog.net.ua` answer itself, and its dispatcher restarts `dnsmasq` at every later switch between
+the cable and Wi-Fi.
 
 **Rollback**, in this order so no device is left asking a stopped server: the TP-Link's DNS fields
 back to automatic; then `sudo systemctl disable --now dnsmasq`. The files may stay; `sudo apt

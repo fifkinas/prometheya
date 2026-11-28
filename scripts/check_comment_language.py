@@ -103,6 +103,9 @@ INFRA_FILES = [
     "scripts/standby/rehearse.sh",
     "scripts/standby/failover.sh",
     "scripts/standby/standby.conf.example",
+    # The plant server's cable cutover and its Wi-Fi fallback («И-11a»).
+    "scripts/server/to_cable.sh",
+    "scripts/server/50-prometheya-uplink",
     # The tablet shell's CI job and its build settings («Т-14a»).
     ".github/workflows/kiosk-android.yml",
     "kiosk-android/.gitignore",
