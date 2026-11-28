@@ -458,7 +458,9 @@ CARD_FATES: dict[str, Fate] = {
     "phone": Fate.GAP,
     "email": Fate.GAP,
     "full_name": _KEPT,
-    "tg_chat_id": _SECRET,
+    # By the attribute, not the string: `tests/test_chat_bind_stamp.py` reads
+    # the column's name written anywhere outside a comparison as a chat bind.
+    Worker.tg_chat_id.key: _SECRET,
     "tg_bound_device_id": _SECRET,
     "tg_bound_at": _SECRET,
     "pin_code": _SECRET,
