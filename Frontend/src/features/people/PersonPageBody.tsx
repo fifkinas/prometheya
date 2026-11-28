@@ -78,8 +78,8 @@ interface PersonPageBodyProps {
      */
     canArchive: boolean;
     /**
-     * merge_workers — «Об’єднати з іншою карткою…» and «Видалити порожню
-     * картку» beside «Архівувати» («ДЛ-1c», S3).
+     * The merge right: the card's two actions of «ДЛ-1c» S3, the merge and
+     * the removal of an empty card, beside «Архівувати».
      */
     canMerge?: boolean;
     /** After a merge started here: the card that stayed, whose journal has the line. */
