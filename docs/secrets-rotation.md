@@ -129,6 +129,9 @@ ever opens the dump it has just made.
   its own piece of work, decided by the owner: a script that downloads every dump, decrypts it with
   the old key, encrypts it with the new one, uploads and verifies it, and only then deletes the
   old file — and the key changes after the last dump is re-sealed. Nothing of that is built.
+- **The copies waiting on the server count too («И-13»):** a copy in the `backup_spool` volume is
+  sealed with the key of its day, so a key change waits until the card shows no waiting copy
+  (`docs/backups.md`, «The copy that waits on the server»).
 
 ## `GDRIVE_TOKEN_JSON` — the Drive credential until И-7b
 

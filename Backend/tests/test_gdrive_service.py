@@ -268,7 +268,7 @@ def test_a_broken_account_file_never_falls_back_to_the_token(secrets_dir, token,
     assert (creds, kind) == (None, "service_account")
     assert reason.startswith("файл service-account.json не читається (")
     assert reason.endswith(") — вставте секрет заново і запустіть деплой")
-    assert upload_backup() == DriveUpload(None, None, reason)
+    assert upload_backup() == DriveUpload(None, None, reason, False)
     assert drive.built == []
 
 
@@ -393,12 +393,12 @@ def test_a_workbook_goes_up_as_a_spreadsheet_under_the_token(token, drive):
     ids=["backup", "workbook"],
 )
 def test_no_folder_id_is_named_before_any_client(account, drive, upload, reason):
-    assert upload(io.BytesIO(b"x"), "f", "") == DriveUpload(None, None, reason)
+    assert upload(io.BytesIO(b"x"), "f", "") == DriveUpload(None, None, reason, False)
     assert drive.built == []
 
 
 def test_no_credential_is_named_and_builds_nothing(secrets_dir, drive):
-    assert upload_backup() == DriveUpload(None, None, gdrive_service.NO_CREDENTIALS_REASON)
+    assert upload_backup() == DriveUpload(None, None, gdrive_service.NO_CREDENTIALS_REASON, False)
     assert drive.built == []
 
 
@@ -409,7 +409,7 @@ def test_a_client_that_cannot_be_built_is_a_reason_not_a_raise(account, monkeypa
     monkeypatch.setattr(gdrive_service, "build", broken)
 
     assert upload_backup() == DriveUpload(
-        None, None, "клієнт Google Диску не створено (ValueError)"
+        None, None, "клієнт Google Диску не створено (ValueError)", False
     )
 
 
@@ -450,7 +450,7 @@ NOT_A_MEMBER = "сервісний акаунт не є учасником сп�
 def test_the_accounts_refusal_is_named_and_never_repeated(account, drive, error, reason):
     drive.answer("create", error)
 
-    assert upload_backup() == DriveUpload(None, None, reason)
+    assert upload_backup() == DriveUpload(None, None, reason, False)
     assert len(drive.made("create")) == 1
 
 
@@ -486,7 +486,7 @@ def test_the_tokens_refusal_never_names_the_accounts_repair(token, drive, error,
 
     upload = upload_backup()
 
-    assert upload == DriveUpload(None, None, reason)
+    assert upload == DriveUpload(None, None, reason, False)
     assert "IAM" not in upload.reason
     assert "спільного диска" not in upload.reason
     assert len(drive.made("create")) == 1
@@ -527,7 +527,7 @@ def test_a_list_shaped_error_body_is_read_by_its_first_element(account, drive):
     drive.answer("create", raw_http_error(403, json.dumps([{"error": error}]).encode()))
 
     assert upload_backup() == DriveUpload(
-        None, None, "файл не на спільному диску — папку перенесено або її id неправильний"
+        None, None, "файл не на спільному диску — папку перенесено або її id неправильний", False
     )
     assert len(drive.made("create")) == 1
 

@@ -119,6 +119,7 @@ def _plant(stack: Path, *, quarantine: bool = False) -> dict[str, Any]:
                 "certbot-etc",
                 "certbot-web",
                 "model_spool",
+                "backup_spool",
                 "vault_data",
                 "vault_backups",
                 "vault_sign",
@@ -168,6 +169,12 @@ def _plant(stack: Path, *, quarantine: bool = False) -> dict[str, Any]:
                         "type": "volume",
                         "source": "model_spool",
                         "target": "/var/spool/prometheya/models",
+                        "volume": {},
+                    },
+                    {
+                        "type": "volume",
+                        "source": "backup_spool",
+                        "target": "/var/spool/prometheya/backups",
                         "volume": {},
                     },
                     {
@@ -843,6 +850,19 @@ def test_the_repositorys_own_compose_files_pass(tmp_path: Path, quarantine: bool
         for m in backend_mounts
         if m.get("source") == "vault_backups"
     ] == [("/vault-backups", True)]
+    # «И-13»: the sealed copies that wait for Drive are the backend's alone,
+    # in a named volume (a deploy empties /tmp), and writable there.
+    spoolers = sorted(
+        name
+        for name, service in config["services"].items()
+        if any(m.get("source") == "backup_spool" for m in service.get("volumes", []))
+    )
+    assert spoolers == ["backend"]
+    assert [
+        (m["type"], m["target"], m.get("read_only", False))
+        for m in backend_mounts
+        if m.get("source") == "backup_spool"
+    ] == [("volume", "/var/spool/prometheya/backups", False)]
     readers = sorted(
         name
         for name, service in config["services"].items()

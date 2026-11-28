@@ -46,11 +46,17 @@ class DriveUpload(NamedTuple):
 
     `reason` is set when nothing was uploaded: the sentence the backup job
     raises with and the export's «Помилка Google Drive!» carries («И-7a»).
+
+    `retryable` says whether the cause can heal by itself («И-13», P-170 D5):
+    a timeout, a dropped link or a 5xx can; a refused key, a full Drive or a
+    folder nobody can see cannot. The backup job keeps its sealed copy either
+    way and alarms at once only for the second kind.
     """
 
     link: str | None
     file_id: str | None
     reason: str | None = None
+    retryable: bool = True
 
 
 # Nothing was uploaded, or the upload failed for good.
@@ -319,7 +325,8 @@ def _upload(
     """One file into one folder: the client inside the try, typed retries, a reason on failure."""
     service, kind, reason = _service()
     if service is None:
-        return DriveUpload(None, None, reason)
+        # No credential, or one that does not parse: repeating changes nothing.
+        return DriveUpload(None, None, reason, False)
 
     body = {"name": file_name, "parents": [folder_id]}
     failure = _Failure("завантаження не почалося", False)
@@ -358,7 +365,7 @@ def _upload(
                 break
             if attempt < max_retries:
                 time.sleep(RETRY_PAUSE_SECONDS)
-    return DriveUpload(None, None, failure.reason)
+    return DriveUpload(None, None, failure.reason, failure.retry)
 
 
 def upload_excel_to_drive(
@@ -373,7 +380,7 @@ def upload_excel_to_drive(
     refuse_in_quarantine(f"Drive: завантаження «{file_name}»")
     if not folder_id:
         logger.error("[GDRIVE] No folder id for %s", file_name)
-        return DriveUpload(None, None, "не вказано ID папки Google Диску")
+        return DriveUpload(None, None, "не вказано ID папки Google Диску", False)
     return _upload(
         file_buffer,
         file_name,
@@ -396,7 +403,7 @@ def upload_backup_to_drive(
     if not folder_id:
         logger.error("[GDRIVE] No backup folder id for %s", file_name)
         return DriveUpload(
-            None, None, "не вказано ID папки для копій — задайте GDRIVE_BACKUP_FOLDER_ID"
+            None, None, "не вказано ID папки для копій — задайте GDRIVE_BACKUP_FOLDER_ID", False
         )
     return _upload(file_buffer, file_name, folder_id, "application/octet-stream", max_retries)
 

@@ -32,6 +32,15 @@ class _Handle:
 
 
 @pytest.fixture(autouse=True)
+def spool(tmp_path, monkeypatch) -> Path:
+    """«И-13»: the `backup_spool` volume, here a folder of the test's own."""
+    folder = tmp_path / "spool"
+    folder.mkdir()
+    monkeypatch.setattr(backup_job, "BACKUP_SPOOL_DIR", folder)
+    return folder
+
+
+@pytest.fixture(autouse=True)
 def backup_redis():
     """`backup:last` and `backup:running` («И-1»), empty around every test.
 
@@ -149,17 +158,24 @@ DEAD_KEY = (
 
 
 async def test_upload_failure_raises_with_its_reason_and_never_prunes(
-    pipeline, monkeypatch, backup_redis
+    pipeline, monkeypatch, backup_redis, spool
 ):
-    """«И-7a»: the upload's own reason follows the job's sentence, everywhere it is read."""
+    """«И-7a»: the upload's own reason follows the job's sentence, everywhere it is read.
+
+    «И-13» (P-170 D6): a refused key cannot heal by itself, so the run still
+    raises at once -- and says the copy waits on the server.
+    """
     import services.gdrive_service as gdrive
 
     def no_link(fileobj, name, folder):
-        return DriveUpload(None, None, DEAD_KEY)
+        return DriveUpload(None, None, DEAD_KEY, False)
 
     monkeypatch.setattr(gdrive, "upload_backup_to_drive", no_link)
 
-    expected = f"Дамп створено, але завантажити його на Google Диск не вдалося: {DEAD_KEY}"
+    expected = (
+        f"Дамп створено, але завантажити його на Google Диск не вдалося: {DEAD_KEY}. "
+        "Копію збережено на сервері — після виправлення сервер довантажить її сам."
+    )
     with pytest.raises(RuntimeError) as raised:
         await backup_job.auto_backup_database()
 
@@ -168,19 +184,33 @@ async def test_upload_failure_raises_with_its_reason_and_never_prunes(
     last = json.loads(backup_redis.get(backup_job.BACKUP_LAST_KEY))
     assert last["ok"] is False
     assert last["error"] == expected
+    assert last["kept"] is True
     # Pruning old copies with no new copy on Drive would eat the safety margin.
     assert all(step != "prune" for step, _ in pipeline["calls"])
+    # The copy still waits, told once already: no 20-minute alarm will repeat it.
+    (sealed,) = spool.glob("*.sql.enc")
+    assert json.loads((spool / f"{sealed.name}.json").read_text("utf-8"))["alerted"] is True
 
 
-async def test_an_upload_failure_without_a_reason_keeps_the_old_sentence(pipeline, monkeypatch):
+async def test_an_upload_failure_without_a_spool_is_the_old_delete_and_raise(
+    pipeline, monkeypatch, spool
+):
+    """«И-13», P-170 D2/D6: no volume (a local stack) -- /tmp, deleted, and the reason said."""
     import services.gdrive_service as gdrive
 
+    missing = spool / "absent"
+    monkeypatch.setattr(backup_job, "BACKUP_SPOOL_DIR", missing)
     monkeypatch.setattr(gdrive, "upload_backup_to_drive", lambda f, n, d: gdrive.NO_UPLOAD)
 
     with pytest.raises(RuntimeError) as raised:
         await backup_job.auto_backup_database()
 
-    assert str(raised.value) == "Дамп створено, але завантажити його на Google Диск не вдалося."
+    assert str(raised.value) == (
+        "Дамп створено, але завантажити його на Google Диск не вдалося. "
+        f"Зберегти копію на сервері теж не вдалося: папки {missing} на цьому сервері немає."
+    )
+    assert list(Path("/tmp").glob("prometheya_db_backup_*")) == []
+    assert list(spool.iterdir()) == []
 
 
 async def test_happy_path_orders_the_steps_and_tells_the_admins(pipeline, db, make_worker):
@@ -204,9 +234,10 @@ async def test_happy_path_orders_the_steps_and_tells_the_admins(pipeline, db, ma
     # The trash, not a deletion («И-7a»): the sentence says where the copies went.
     assert "Прибрано в кошик застарілих копій: 3" in text
 
-    # Nothing of the backup may linger in /tmp after the job.
+    # Nothing of the backup may linger in /tmp after the job, nor in the spool.
     leftovers = list(Path("/tmp").glob("prometheya_db_backup_*"))
     assert leftovers == []
+    assert list(backup_job.BACKUP_SPOOL_DIR.iterdir()) == []
 
 
 async def test_the_dump_connects_as_the_backup_role_once_it_is_set(pipeline, monkeypatch):
