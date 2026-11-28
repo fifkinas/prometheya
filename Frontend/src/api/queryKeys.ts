@@ -221,6 +221,10 @@ export const staffKeys = {
     printableBatteries: () => ['staff', 'printable-batteries'] as const,
     /** The printer cards and the label-to-printer assignment (GET /admin/printers). */
     printers: () => ['staff', 'printers'] as const,
+    /** «НЛ-3b»: per printer, the cards whose name may not fit (GET /admin/printers/name-fit). */
+    printersNameFit: () => ['staff', 'printers-name-fit'] as const,
+    /** «ДР-7»: how many labels a run by order offers first (GET /admin/label-run-default). */
+    labelRunDefault: () => ['staff', 'label-run-default'] as const,
     /**
      * The station printers and their agents («М-6»).
      *
@@ -404,8 +408,14 @@ export const directorKeys = {
      * `batteries()`: the answer depends on the roll each label kind goes to,
      * not on the catalogue, so a card save has no reason to refetch it.
      */
-    batteryTitleFit: (name: string, titleBreak: number | null = null, font: string | null = null) =>
-        ['director', 'battery-title-fit', name, titleBreak, font] as const,
+    batteryTitleFit: (
+        name: string,
+        titleBreak: number | null = null,
+        font: string | null = null,
+        // «НЛ-3b»: a saved card's characteristic rows bound the spec sticker's
+        // name, so the card is part of the answer; null for a name alone.
+        batteryId: number | null = null,
+    ) => ['director', 'battery-title-fit', name, titleBreak, font, batteryId] as const,
     /** The units a battery's weight may be given in. */
     weightUnits: () => ['director', 'weight-units'] as const,
     /**
@@ -618,8 +628,13 @@ export const productionKeys = {
     settings: () => ['production', 'settings'] as const,
     /** Whom the seat dialog offers («Р-18», GET /production/seatable). */
     seatable: () => ['production', 'seatable'] as const,
-    /** The assembly station's article picker (GET /production/batteries). */
-    batteries: () => ['production', 'batteries'] as const,
+    /** The assembly station's article picker (GET /production/batteries). The
+        table, when named, is part of the answer since «НЛ-3a» (the fit warning
+        is of its printer); the bare key is the prefix every variant shares. */
+    batteries: (table?: string) =>
+        table
+            ? (['production', 'batteries', table] as const)
+            : (['production', 'batteries'] as const),
     /** The orders an assembly table picks by («У-4»). Under `all`, so the
         `production` topic's refetch moves it with the rest of the floor. */
     stationOrders: (code: string) => ['production', 'station-orders', code] as const,

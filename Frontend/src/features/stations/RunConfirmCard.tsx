@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 
 import type { StationKind } from '@/api/production.api';
+import FitWarning from '@/features/production/FitWarning';
 
 import BatteryPreview from './BatteryPreview';
 import { articleTitle } from './scanTileParts';
@@ -51,6 +52,11 @@ interface RunConfirmCardProps {
     printSlot?: HTMLElement | null | undefined;
     /** The table's stage: the article's model opens in its view («Р-25g-c»). */
     stage?: StationKind | null | undefined;
+    /**
+     * «ДР-7»: the plant's «Скільки етикеток пропонувати спочатку», from the
+     * station's orders read; absent, a run by order opens with 10.
+     */
+    defaultRun?: number | null | undefined;
 }
 
 /**
@@ -85,12 +91,15 @@ export default function RunConfirmCard({
     fieldKeyDown,
     printSlot = null,
     stage = null,
+    defaultRun = null,
 }: RunConfirmCardProps) {
     const rows = checkRows(subject);
     // Keyed by the row's own words, not its place: a poll that brings the
     // card's photo mid-pick adds a row, and that new row must arrive unticked.
     const [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set());
-    const [quantityText, setQuantityText] = useState(() => String(defaultQuantity(subject)));
+    const [quantityText, setQuantityText] = useState(() =>
+        String(defaultQuantity(subject, defaultRun)),
+    );
 
     const quantity = /^\d+$/.test(quantityText) ? Number(quantityText) : Number.NaN;
     // «У-8»: by order, the run is held to what the order still needs.
@@ -220,6 +229,10 @@ export default function RunConfirmCard({
                             )}
                         </fieldset>
                     </div>
+
+                    {/* «НЛ-3a»: pinned with the controls, right above the
+                        quantity and the print — a warning, the button still prints. */}
+                    <FitWarning text={subject.fitWarning} size="station" className="shrink-0" />
 
                     {/* «ПГ-1»: the refusal is pinned with the controls, never
                         at the foot of the scroll box where its repair was the

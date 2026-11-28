@@ -1,4 +1,6 @@
-import type { TitleSettingDraft } from '@/api/director.api';
+import { AlertTriangle } from 'lucide-react';
+
+import type { TitleFit, TitleSettingDraft } from '@/api/director.api';
 import {
     AUTO_TITLE_SETTING,
     useTitleFit,
@@ -17,15 +19,24 @@ import {
  *
  * `setting` is the card's own layout for the article, unsaved, so the notes
  * say what the card would print with it.
+ *
+ * «НЛ-3b» (P-176 D3): each line is the sticker's caption and the server's
+ * `fit` — «58×40 — в один рядок», «у два рядки», the engine's refusal, or on
+ * «Шрифт принтера» the estimate's warning, which says «Приблизно» itself and
+ * carries the triangle, so it never speaks by colour alone. A saved card is
+ * asked with its id: its characteristic rows bound the big sticker's name.
+ * An older server without `fit` gets the «Ж-1e» note as before.
  */
 export default function TitleFitNotes({
     name,
     setting = AUTO_TITLE_SETTING,
+    batteryId = null,
 }: {
     name: string;
     setting?: TitleSettingDraft;
+    batteryId?: number | null;
 }) {
-    const { data, isError } = useTitleFit(name, setting);
+    const { data, isError } = useTitleFit(name, setting, batteryId);
 
     if (name === '') return null;
     if (isError) {
@@ -40,17 +51,47 @@ export default function TitleFitNotes({
     return (
         <ul className="flex flex-col gap-0.5" aria-label="Як назва ляже на наклейки">
             {data.labels.map((label) => (
-                <li
-                    key={label.kind}
-                    className={
-                        label.lines === null
-                            ? 'text-sm font-semibold text-danger'
-                            : 'text-sm text-ink-muted'
-                    }
-                >
-                    {label.note}
-                </li>
+                <FitLine key={label.kind} label={label} />
             ))}
         </ul>
+    );
+}
+
+function FitLine({ label }: { label: TitleFit['labels'][number] }) {
+    if (label.fit === undefined) {
+        return (
+            <li
+                className={
+                    label.lines === null
+                        ? 'text-sm font-semibold text-danger'
+                        : 'text-sm text-ink-muted'
+                }
+            >
+                {label.note}
+            </li>
+        );
+    }
+    const text = `${label.caption} · ${label.fit}`;
+    if (label.fit_state === 'warn') {
+        return (
+            <li className="flex items-start gap-1.5 text-sm text-ink">
+                <AlertTriangle
+                    aria-hidden="true"
+                    className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+                />
+                <span>{text}</span>
+            </li>
+        );
+    }
+    return (
+        <li
+            className={
+                label.fit_state === 'refused'
+                    ? 'text-sm font-semibold text-danger'
+                    : 'text-sm text-ink-muted'
+            }
+        >
+            {text}
+        </li>
     );
 }

@@ -3276,6 +3276,14 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 - **Every constraint** has its Ukrainian sentence in `CONSTRAINT_MESSAGES`.
 - **Down** counts the label rows and the stated runs it drops and drops them; the runs keep `requested`, `printed` and `unprinted`, everything the code before reads.
 
+## How many labels a run offers first (`production_settings.label_run_default_quantity`, `c5e1a7d93f42`)
+
+«ДР-7», 28.11.2026. What it does: `docs/printing.md` «How many labels a run offers first».
+
+- **`production_settings.label_run_default_quantity`** — `Integer NOT NULL`, server default 10, with `ck_production_settings_label_run_default_quantity` (`BETWEEN 1 AND 200`). Its Ukrainian sentence in `CONSTRAINT_MESSAGES` is «Кількість етикеток спочатку — від 1 до 200.»
+- **Nothing to repair (invariant 10).** The column is new, and the server default fills the one row with 10, inside the CHECK.
+- **Down** drops the CHECK and the column.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

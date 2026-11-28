@@ -1173,6 +1173,14 @@ export const TablePrinterStateSchema = z.object({
 });
 export type TablePrinterState = z.infer<typeof TablePrinterStateSchema>;
 
+export const TableOccupantSchema = z.object({
+    kind: z.enum(['tablet', 'pc']),
+    /** A tablet's row id or a PC page's device id; null for a reader without MANAGE_DEVICES. */
+    id: z.string().nullable(),
+    label: z.string(),
+});
+export type TableOccupant = z.infer<typeof TableOccupantSchema>;
+
 export const TableWithDevicesSchema = z.object({
     id: z.number().int(),
     code: z.string(),
@@ -1186,6 +1194,11 @@ export const TableWithDevicesSchema = z.object({
     printer: TablePrinterStateSchema.nullable(),
     refusals: z.object({ tablet: z.string().nullable(), pc: z.string().nullable() }),
     here: z.object({ tablet: z.string(), pc: z.string() }),
+    /** «Щ-8»: the one device of each kind standing at the table, to swap with;
+        null when there is none or more than one. Optional for an older server. */
+    occupants: z
+        .object({ tablet: TableOccupantSchema.nullable(), pc: TableOccupantSchema.nullable() })
+        .optional(),
 });
 export type TableWithDevices = z.infer<typeof TableWithDevicesSchema>;
 
@@ -1851,6 +1864,9 @@ export const StationBatterySchema = z.object({
     cells_parallel: z.number().int().nullable().optional(),
     media: BatteryMediaSchema.nullable().optional(),
     color: BatteryColorSchema.nullish(),
+    /** «НЛ-3a»: the one sentence when the table's printer may not fit the name
+        on «Шрифт принтера»; null when it fits or the sticker is drawn. */
+    fit_warning: z.string().nullish(),
 });
 export type StationBattery = z.infer<typeof StationBatterySchema>;
 
@@ -1869,6 +1885,8 @@ export const StationOrderItemSchema = z.object({
     made: z.number().int(),
     remaining: z.number().int(),
     battery: BatteryCardSchema.nullable(),
+    /** «НЛ-3a»: as on `StationBatterySchema`. */
+    fit_warning: z.string().nullish(),
 });
 export type StationOrderItem = z.infer<typeof StationOrderItemSchema>;
 
@@ -1884,6 +1902,9 @@ export type StationOrder = z.infer<typeof StationOrderSchema>;
 
 export const StationOrdersSchema = z.object({
     mode: z.enum(['both', 'order']),
+    /** «ДР-7»: how many labels a run by order offers first (1..200, the plant's
+        setting). Optional: an older server leaves it out and the card offers 10. */
+    label_run_default_quantity: z.number().int().optional(),
     orders: z.array(StationOrderSchema),
 });
 export type StationOrders = z.infer<typeof StationOrdersSchema>;
@@ -2898,8 +2919,11 @@ export const productionApi = {
     },
 
     /** The assembly picker's cards. Behind the kiosk cookie, like the station itself. */
-    getStationBatteries: async (): Promise<StationBattery[]> => {
-        const res = await api.get<Envelope>(`${BASE}/batteries`);
+    getStationBatteries: async (table?: string): Promise<StationBattery[]> => {
+        // «НЛ-3a»: the table names its printer, so the estimate is of the roll it prints on.
+        const res = table
+            ? await api.get<Envelope>(`${BASE}/batteries`, { params: { table } })
+            : await api.get<Envelope>(`${BASE}/batteries`);
         return validateList(StationBatterySchema, res.data ?? [], 'production/batteries');
     },
 

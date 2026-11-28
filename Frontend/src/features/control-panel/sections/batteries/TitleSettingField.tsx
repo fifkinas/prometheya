@@ -32,16 +32,19 @@ export default function TitleSettingField({
     value,
     onChange,
     canManage,
+    batteryId = null,
 }: {
     name: string;
     value: TitleSettingDraft;
     onChange: (next: TitleSettingDraft) => void;
     canManage: boolean;
+    /** «НЛ-3b»: the saved card, so this reads the same answer as its notes. */
+    batteryId?: number | null;
 }) {
     // «Перенести…» picked but no word yet: the draft is still automatic, and
     // the chips are what the radio opened.
     const [picking, setPicking] = useState(false);
-    const { data } = useTitleFit(name, value);
+    const { data } = useTitleFit(name, value, batteryId);
 
     const words = titleWords(name);
     const mode: Mode =

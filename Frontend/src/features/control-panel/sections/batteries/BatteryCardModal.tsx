@@ -646,7 +646,11 @@ export default function BatteryCardModal({
                                         {problem}. Виправте через «Перейменувати»
                                     </span>
                                 ) : (
-                                    <TitleFitNotes name={article.name} setting={titleSetting} />
+                                    <TitleFitNotes
+                                        name={article.name}
+                                        setting={titleSetting}
+                                        batteryId={cardId}
+                                    />
                                 )}
                                 {details?.renames.map((rename) => (
                                     <span
@@ -717,6 +721,7 @@ export default function BatteryCardModal({
                                 name={article.name.trim()}
                                 value={titleSetting}
                                 canManage={canManage}
+                                batteryId={cardId}
                                 onChange={(next) =>
                                     setDraft((current) => ({
                                         ...current,

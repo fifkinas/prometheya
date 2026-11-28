@@ -715,6 +715,19 @@ were Fully's «Scheduled sleep / wake» typed on each tablet — 110 visits for 
   when unknown, and «ранкове ввімкнення — за годинником самого планшета» for a Fully tablet
   with no `dark_beat_at`.
 
+## Two devices swap tables in one press («Щ-8», 28.11.2026)
+
+This is plan P-176 D6, card «В-138». The table read behind «Поставити на стіл…» (`device_admin.tables_with_devices`) names each table's `occupants`: `{kind, id, label}` for the one tablet and the one PC standing there. It is null when there is none or more than one, and `id` is given only to a holder of `MANAGE_DEVICES`. Picture an option in the picker (`TablePicker`, its `swap` prop) where exactly one *other* device of the same kind stands. It offers a single action instead of the move: «Поміняти місцями з «{label}»». The device being moved must stand somewhere already, since the other one goes to its table. The press is the choice: there is no dialog. An option with no occupant of the kind is an ordinary move.
+
+**One route, both moves or neither.** `POST /admin/devices/swap` needs `MANAGE_DEVICES` and takes the station-command rate limit.
+
+- **PCs** (`device_admin.swap_pages`) must first pass the single move's guards for both pages: the stale-row check (`kiosk_id`), a held table on either side, and «the other PC must still stand at that table». Then both Redis move commands go in one `MULTI/EXEC`; a Redis failure writes neither.
+- **Tablets** (`device_admin.swap_tablets`): both moves are journaled and committed once, and only then do both commands go to the box.
+
+The journal gets two lines, one per device. Afterwards «Пристрої» and the table list repaint (`staffKeys.devices`, `productionKeys.tableDevices`).
+
+**What dev did not have.** The brief assumed a refusal like «a device of this kind already stands here» for the swap to replace. Dev has no such refusal: a second PC or tablet could be put on an occupied table. So the swap is offered on the occupied option itself, and a pick on a table with exactly one device of the kind now swaps instead of doubling up.
+
 ## Every device on the site («С»)
 
 Batch «С» (designed 27.09.2026; «С-2» is the server half) answers the owner's two asks of 19.09.2026: a new printer finds itself and tells everybody, and every PC, printer, scanner and monitor is on one page, renamed on the site.

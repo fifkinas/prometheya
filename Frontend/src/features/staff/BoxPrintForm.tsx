@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 
 import { Button, Input, LabelPreview, Select, useToast } from '@/components/ui';
 import { staffApi, type PrintableBattery } from '@/api/staff.api';
+import FitWarning from '@/features/production/FitWarning';
 import { plural } from '@/lib/plural';
 
 /**
@@ -229,6 +230,8 @@ export default function BoxPrintForm({ batteries }: { batteries: PrintableBatter
                         : 'Усі коробки отримають однакову наклейку.'
                 }
             />
+
+            <FitWarning text={battery?.fit_warnings?.box} />
 
             <Button
                 type="submit"

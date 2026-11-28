@@ -227,6 +227,14 @@ describe('ModelsPanel and «Налаштування моделі» («Р-25g-b�
         expect(screen.getByText(/card-modal-stub 11/)).toBeInTheDocument();
     });
 
+    it('opens the card a link on «Принтери та формати» names («НЛ-3b»)', async () => {
+        draw(CATALOGUE, '/panel/catalog/batteries?card=13');
+
+        expect(await screen.findByText(/card-modal-stub 13/)).toBeInTheDocument();
+        // The list stays under it: the link opens the card, not a screen.
+        expect(screen.getByRole('searchbox')).toBeInTheDocument();
+    });
+
     it('says the card is not found for an unknown id, with a way back to the list', async () => {
         draw(CATALOGUE, '/panel/production/batteries?model=999');
 

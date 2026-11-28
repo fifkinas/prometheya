@@ -1137,3 +1137,29 @@ The Godex resident fonts are proportional, and `label_render` lays every sticker
 **The preview.** For a `picture` printer the PNG is the very picture sent to the head, and the answer carries `X-Label-Exact: 1`. For a `text` printer it is drawn from the same placed strings in DejaVu Sans Mono and carries `0`. `LabelPreview` then writes «Перегляд приблизний: у шрифті принтера літери мають різну ширину» under it.
 
 **Rollback** is the switch: set the card back to «Шрифт принтера». The next sticker is spelled as before, with no deploy. The migration's down only drops the column.
+
+## Will the name fit? The estimate on every print («НЛ-3a», «НЛ-3b», 28.11.2026)
+
+On «Шрифт принтера» the layout fits the article by the font cell (`label_render`), and the Godex sets it in a resident face whose letters are not one width. A name of capitals can then run off the edge and nothing refuses it. The plant cut «PRO-3S4P-21700-EVE50PL-01» on 58 × 40 this way. Plan P-176 D2/D3 answers it with a warning, not a refusal: **the button still prints**.
+
+**The estimate** (`label_render.estimated_text_dots`) adds up measured advances of face D in dots at ×1. Face C is ×15/16 of that, B ×13/16, and any other face counts its cell width. Then +5 %, rounded up. `title_may_overflow` asks it of the title items only, at each item's own size, against the printable width and the roll edge. The long article measures 478 dots against 432 printable on 58 × 40 and warns. «PRO-3S6P-21700-50S-01» measures 386 and does not. A drawn sticker («Малюнок (рівні поля)») is measured exactly by the server and is never estimated.
+
+**The rows matter.** The spec sticker sets its name as large as the cell allows when the card has no characteristic rows (×4 on 58 × 40), and at that size even a short name may warn. With rows the name stays at ×2 or less. So every estimate of the spec sticker is made with the card's rows (`printer_service.card_rows`).
+
+**One sentence, made once** (`label_render.fit_warning_sentence(printer)`): it names the roll and the cure, «Малюнок (рівні поля)» on «Принтери та формати». It arrives as an optional field wherever a battery-name sticker print is offered:
+
+- the station's confirm card: `fit_warning` per card in `GET /production/batteries?table=` and per item in the station's orders, for the table's own printer;
+- the phone's «Стіл» tab: the same batteries read for the seated table;
+- the panel's print forms (foreman's and control panel's): `fit_warnings` per sticker (spec, small, box) in the print batteries read.
+
+On screen it is `FitWarning` (`features/production`), right above the print button: a triangle, the word «Увага» and the sentence. The yellow edge only repeats them.
+
+**The card's lines («НЛ-3b»).** Under the article on the battery card there is one line per sticker (`title-fit` with `?battery=`, `printer_service.name_fit_line`): one line or two, the estimate marked «Приблизно» with the triangle, or the engine's own refusal.
+
+**«Назви, що не влазять: N»** stands under each printer card on «Принтери та формати» (`GET /admin/printers/name-fit`, `printer_admin_service.name_fit_by_printer`). It asks every active card's name of every kind the printer prints, and the unit label on every table printer. Each name links to its card (`/panel/catalog/batteries?card=<id>`). There is no line at zero. The read is bounded: one select of the cards, one of their rows, and the layout runs in `asyncio.to_thread`. `scripts/name_fit_report.py` prints the same answer, card names only, and writes nothing.
+
+## How many labels a run offers first («ДР-7», 28.11.2026)
+
+A run by order used to open with the order's remainder held to 200, so an order with 11 774 left offered 200 labels at once. Plan P-176 D5 adds one plant-wide number, `production_settings.label_run_default_quantity`: 1–200, default 10 (schema: `docs/database.md`, `c5e1a7d93f42`). It is edited on «Принтери та формати» under «Скільки етикеток пропонувати спочатку». Whoever opens the page reads it; only `MANAGE_SYSTEM` saves it, and the change is journaled. A number out of range is refused with «Кількість етикеток спочатку — від 1 до 200.». The card then keeps the stored number and shows that sentence under the field (invariant 29).
+
+The number rides inside the station's orders read (`label_run_default_quantity`), so the card needs no request of its own. The confirm card opens with `runSubject.defaultQuantity`: min(setting, what the order still needs), at least 1. So 11 774 left offers 10, 4 left offers 4, and a setting of 50 offers 50. Until the number arrives the field shows 10, never 200. A run without an order still opens with 1. The 200 ceiling per run is unchanged: more can always be typed, up to 200. The phone's «Стіл» tab has no run by order, so its field stays at 1.

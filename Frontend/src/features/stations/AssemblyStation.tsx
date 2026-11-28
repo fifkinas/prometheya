@@ -212,8 +212,8 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     const [followedId, setFollowedId] = useState<number | null>(null);
 
     const batteries = useQuery({
-        queryKey: productionKeys.batteries(),
-        queryFn: () => productionApi.getStationBatteries(),
+        queryKey: productionKeys.batteries(code),
+        queryFn: () => productionApi.getStationBatteries(code),
         staleTime: 60_000,
     });
 
@@ -855,6 +855,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                     fieldKeyDown={fieldKeyDown}
                                     printSlot={printSlot}
                                     stage={view.effective_kind ?? view.workplace.station_kind}
+                                    defaultRun={orders.data?.label_run_default_quantity}
                                 />
                             ) : orderNotice ? null : (
                                 <p className="rounded-lg border border-line bg-surface px-[2.5vmin] py-[3vmin] text-st-header text-ink-muted">

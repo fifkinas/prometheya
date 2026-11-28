@@ -317,6 +317,36 @@ describe('the battery dropdown: search and the makers («Р-19» with «Р-3»)'
 });
 
 describe('the big battery label', () => {
+    it('warns above the button when the name may not fit, and the button still prints («НЛ-3a»)', async () => {
+        const user = userEvent.setup();
+        const warning =
+            'Назва може не влізти на наклейку 58×40: у режимі «Шрифт принтера» літери різної ширини.';
+        renderWithProviders(
+            <BatterySpecPrintForm
+                battery={{
+                    ...SIX_S_THREE_P,
+                    fit_warnings: { battery_spec: warning, battery_small: null, box: null },
+                }}
+            />,
+        );
+
+        expect(screen.getByTestId('fit-warning')).toHaveTextContent(`Увага. ${warning}`);
+        await user.click(screen.getByRole('button', { name: /Друкувати великі наклейки/ }));
+        await waitFor(() => expect(staffApi.printBatterySpecLabels).toHaveBeenCalledTimes(1));
+    });
+
+    it('says nothing over a name that fits', () => {
+        renderWithProviders(
+            <BatterySpecPrintForm
+                battery={{
+                    ...SIX_S_THREE_P,
+                    fit_warnings: { battery_spec: null, battery_small: null, box: null },
+                }}
+            />,
+        );
+        expect(screen.queryByTestId('fit-warning')).toBeNull();
+    });
+
     it('offers only the lines that carry a value', () => {
         renderWithProviders(<BatterySpecPrintForm battery={SIX_S_THREE_P} />);
 

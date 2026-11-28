@@ -21,7 +21,11 @@ const ASK_AFTER_MS = 300;
  * same answer and a chip click re-asks at once. The name is debounced — it is
  * asked on every keystroke — the setting is not: it moves by a click.
  */
-export function useTitleFit(name: string, setting: TitleSettingDraft = AUTO_TITLE_SETTING) {
+export function useTitleFit(
+    name: string,
+    setting: TitleSettingDraft = AUTO_TITLE_SETTING,
+    batteryId: number | null = null,
+) {
     const [asked, setAsked] = useState(name);
 
     useEffect(() => {
@@ -30,8 +34,8 @@ export function useTitleFit(name: string, setting: TitleSettingDraft = AUTO_TITL
     }, [name]);
 
     return useQuery({
-        queryKey: directorKeys.batteryTitleFit(asked, setting.break, setting.font),
-        queryFn: () => directorApi.getBatteryTitleFit(asked, setting),
+        queryKey: directorKeys.batteryTitleFit(asked, setting.break, setting.font, batteryId),
+        queryFn: () => directorApi.getBatteryTitleFit(asked, setting, batteryId),
         enabled: asked !== '',
         placeholderData: keepPreviousData,
         staleTime: 60_000,
