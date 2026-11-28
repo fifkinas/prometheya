@@ -162,7 +162,7 @@ describe('Combobox', () => {
             // The next arrow goes on to Samsung, which Enter picks.
             await user.keyboard('{ArrowDown}{Enter}');
             expect(onPick).toHaveBeenCalledWith(CELLS[2]);
-            expect(screen.getByRole('status')).toBeEmptyDOMElement();
+            expect(screen.queryByRole('status')).toBeNull();
         });
 
         it('a tap keeps the list open and repeats the reason under the field', async () => {
@@ -177,7 +177,7 @@ describe('Combobox', () => {
 
             // A new text is a new question: the repeated reason leaves.
             await user.keyboard('{Backspace}');
-            expect(screen.getByRole('status')).toBeEmptyDOMElement();
+            expect(screen.queryByRole('status')).toBeNull();
         });
 
         it('offers the caller’s way out beside the repeated reason (the swap’s seam)', async () => {

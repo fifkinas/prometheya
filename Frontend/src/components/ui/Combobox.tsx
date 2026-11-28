@@ -369,13 +369,14 @@ export function Combobox<T>({
                 />
                 {list}
             </div>
-            {/* Present while empty, so a reader hears the reason when it comes. */}
-            <p
-                role="status"
-                className="m-0 pl-2 text-[13px] font-semibold text-ink empty:hidden sm:text-xs"
-            >
-                {refused?.reason}
-            </p>
+            {/* Only while there is a reason: a screen holding this field has
+                its own `role="status"` line, and an empty second one beside it
+                would be a live region that never speaks. */}
+            {refused && (
+                <p role="status" className="m-0 pl-2 text-[13px] font-semibold text-ink sm:text-xs">
+                    {refused.reason}
+                </p>
+            )}
             {refused?.action && (
                 <div className="pl-2">
                     <Button
