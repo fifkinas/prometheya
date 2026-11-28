@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import {
     devicesApi,
+    type AgentRelease,
     type DeviceKindChange,
     type PcCommandKind,
     type StationDevice,
@@ -14,6 +15,7 @@ import { Badge, Button, Card, useConfirm, useToast } from '@/components/ui';
 import { kioskIdLine } from '@/features/stations/kioskIdentity';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
+import { AgentUpdateLine } from './AgentUpdate';
 import EnrollmentPanel from './EnrollmentPanel';
 import InlineName from './InlineName';
 import PageMove from './PageMove';
@@ -201,8 +203,11 @@ export default function PcGroup({
     unmatchedPages = false,
     canManageProduction = false,
     stickerPrinters = [],
+    agentRelease = null,
 }: {
     pc: StationPc;
+    /** «ПГ-6b»: the page's release and switch; null — the card says nothing of updates. */
+    agentRelease?: AgentRelease | null;
     actions: PcActions;
     onAttach: (device: StationDevice, pcName: string) => void;
     /** «О-4b»: whether Redis could say where the pages are; null — say nothing of pages. */
@@ -316,7 +321,10 @@ export default function PcGroup({
                             {pcStateLine(pc)}
                         </Badge>
                     </span>
-                    <PcFacts pc={pc} />
+                    <PcFacts
+                        pc={pc}
+                        agentUpdate={<AgentUpdateLine pc={pc} release={agentRelease} />}
+                    />
                     {/* «СК-29»: which kiosk cookie beats here — the same words
                         stand in the corner of the PC's own screen. */}
                     {pc.page?.kiosk_id !== undefined && (

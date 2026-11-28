@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import type { StationPc } from '@/api/devices.api';
 
 import { agentLine, kioskLine, uptimeText, wakeReadyLine } from './words';
@@ -23,7 +25,17 @@ type Facts = Pick<
  * dots read as one long word at arm's length, and the reader is looking for one
  * of them — the table, or the address to SSH to.
  */
-export default function PcFacts({ pc }: { pc: Facts }) {
+export default function PcFacts({
+    pc,
+    agentUpdate,
+}: {
+    pc: Facts;
+    /**
+     * «ПГ-6b»: the update line, drawn right under the facts and above the wake
+     * line — whose «це показує агент від 1.2» points at it.
+     */
+    agentUpdate?: ReactNode;
+}) {
     const agent = agentLine(pc);
     const uptime = pc.state === 'online' ? uptimeText(pc.uptime_seconds) : null;
     const facts: { label: string; value: string; warn?: boolean }[] = [];
@@ -39,7 +51,7 @@ export default function PcFacts({ pc }: { pc: Facts }) {
     // before it sends nothing, and nothing is said.
     const wake = pc.wake_ready ? wakeReadyLine(pc.wake_ready) : null;
 
-    if (facts.length === 0 && !wake) return null;
+    if (facts.length === 0 && !wake && !agentUpdate) return null;
     return (
         <>
             {facts.length > 0 && (
@@ -56,6 +68,7 @@ export default function PcFacts({ pc }: { pc: Facts }) {
                     ))}
                 </dl>
             )}
+            {agentUpdate}
             {wake && (
                 <span
                     className={`text-sm ${wake.warn ? 'font-semibold text-warning' : 'text-ink-muted'}`}

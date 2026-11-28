@@ -215,8 +215,54 @@ export const PcWakeSchema = z.object({
 });
 export type PcWake = z.infer<typeof PcWakeSchema>;
 
+/**
+ * «ПГ-6b», P-175 D12: the state behind the line under the agent's version.
+ * The card turns each into its sentence; `can_update` is where «Оновити зараз»
+ * is drawn at all (a PC that waits, online).
+ */
+export const AgentUpdateStateSchema = z.enum([
+    'newest',
+    'waits',
+    'canary',
+    'in_flight',
+    'done',
+    'failed',
+    'deferred',
+    'halted',
+    'held',
+    'old_agent',
+    'installer',
+    'unsigned',
+]);
+export type AgentUpdateState = z.infer<typeof AgentUpdateStateSchema>;
+
+export const AgentUpdateSchema = z.object({
+    state: AgentUpdateStateSchema,
+    version: z.string(),
+    target: z.string().nullable(),
+    at: z.string().nullable(),
+    reason: z.string().nullable(),
+    canary: z.string().nullable(),
+    halted_by: z.string().nullish(),
+    held: z.boolean(),
+    can_update: z.boolean(),
+});
+export type AgentUpdate = z.infer<typeof AgentUpdateSchema>;
+
+/** The page's half: the build's release, the switch, the PC that goes first. */
+export const AgentReleaseSchema = z.object({
+    version: z.string().nullable(),
+    signed: z.boolean(),
+    auto: z.boolean(),
+    canary_id: z.number().nullable(),
+    canary_name: z.string().nullish(),
+});
+export type AgentRelease = z.infer<typeof AgentReleaseSchema>;
+
 export const StationPcSchema = StationPcBaseSchema.extend({
     devices: z.array(StationDeviceSchema),
+    /** «ПГ-6b»: null for a PC with no agent yet; absent from a server before it. */
+    agent_update: AgentUpdateSchema.nullish(),
     command: PcCommandSchema.nullable(),
     /** «ПГ-3a», all three optional: a server before it sends none of them. */
     wake_ready: WakeReadySchema.nullish(),
@@ -424,6 +470,8 @@ export const DevicesPageSchema = z.object({
     pcs: z.array(StationPcSchema),
     /** «ПГ-3a»: the server's wake service, pinged; null from a server before it. */
     waker: z.object({ ok: z.boolean(), nets: z.array(z.string()) }).nullish(),
+    /** «ПГ-6b»: the strip above the PCs; absent from a server before it. */
+    agent_release: AgentReleaseSchema.nullish(),
     cards_without_pc: z.array(LooseCardSchema),
     tablets: z.array(StationTabletSchema).default([]),
     /**
@@ -617,6 +665,21 @@ export const devicesApi = {
 
     /** «Увімкнути ПК» («ПГ-3a»): the magic packet from the server and a neighbour PC. */
     wakePc: (agentId: number) => api.post<Envelope>(`/api/v1/admin/devices/pcs/${agentId}/wake`),
+
+    /** «Оновити зараз» («ПГ-6b»): offered on the PC's next poll, or the guard's sentence. */
+    updateAgent: (agentId: number) =>
+        api.post<Envelope>(`/api/v1/admin/devices/agents/${agentId}/update`),
+
+    /** «Не оновлювати цей ПК» on or off. */
+    setUpdateHold: (agentId: number, held: boolean) =>
+        api.put<Envelope>(`/api/v1/admin/devices/agents/${agentId}/update-hold`, { held }),
+
+    /**
+     * The switch and the PC that goes first. `canary_id: null` sent on purpose
+     * means «the PC with the lowest number»; a key left out changes nothing.
+     */
+    setAgentUpdates: (change: { auto?: boolean; canary_id?: number | null }) =>
+        api.put<Envelope>('/api/v1/admin/devices/agent-updates', change),
 
     /** «Надрукувати наклейку на ПК» («ПГ-4»): the preview on the chosen machine. */
     getPcSticker: async (agentId: number, printerCode: string): Promise<PcStickerPreview> => {
