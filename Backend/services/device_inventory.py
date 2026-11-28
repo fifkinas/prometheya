@@ -106,6 +106,10 @@ async def record_poll(
             # «ПГ-3a»: kept in the row so it outlives the silence it is needed
             # for -- the MAC a silent PC is woken by.
             summary["net"] = facts["net"]
+        if "self_update" in facts:
+            # «ПГ-6b»: the generation and the failed versions decide whether
+            # this PC may be offered an update at all (`agent_release`).
+            summary["self_update"] = facts["self_update"]
         # Over the cap the kiosk units give way first, as before «ПГ-3a»; the
         # cards stay. Four checked cards are a few hundred bytes, so a summary
         # still over the cap without its units sheds the cards last.

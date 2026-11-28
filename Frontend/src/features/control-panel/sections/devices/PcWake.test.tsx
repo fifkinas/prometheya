@@ -85,7 +85,7 @@ describe('the readiness line', () => {
         ['armed', 'Вмикання по мережі: готове'],
         ['off', 'Вмикання по мережі: не налаштоване'],
         ['unknown', 'Вмикання по мережі: невідомо — ПК цього не повідомив'],
-        ['old_agent', 'Вмикання по мережі: невідомо — агент старий'],
+        ['old_agent', 'Вмикання по мережі: невідомо — це показує агент від 1.2'],
     ] as const)('%s reads «%s»', (ready, text) => {
         renderRow(stationPc({ wake_ready: ready }));
         expect(screen.getByText(text)).toBeInTheDocument();

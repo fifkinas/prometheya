@@ -17,6 +17,7 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 import { kioskIdLine } from '@/features/stations/kioskIdentity';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 
+import { AgentUpdatesStrip } from './devices/AgentUpdate';
 import AttachPrinterDialog from './devices/AttachPrinterDialog';
 import EnrollmentPanel from './devices/EnrollmentPanel';
 import NotFromPlant from './devices/NotFromPlant';
@@ -288,6 +289,12 @@ export default function DevicesTab({
                         </p>
                     )}
 
+                    {/* «ПГ-6b»: the switch above the PCs, or the one sentence that
+                        says this build offers no update. */}
+                    {data.agent_release && data.pcs.length > 0 && (
+                        <AgentUpdatesStrip release={data.agent_release} pcs={data.pcs} />
+                    )}
+
                     {data.pcs.length === 0 ? (
                         <p className="m-0 text-sm text-ink-muted">
                             Жоден ПК столу ще не зареєстровано. Код реєстрації для bootstrap.sh
@@ -305,6 +312,7 @@ export default function DevicesTab({
                                 unmatchedPages={(data.pages?.without_pc.length ?? 0) > 0}
                                 canManageProduction={canManageProduction}
                                 stickerPrinters={stickerPrinters}
+                                agentRelease={data.agent_release ?? null}
                             />
                         ))
                     )}

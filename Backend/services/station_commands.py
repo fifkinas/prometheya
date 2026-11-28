@@ -140,6 +140,20 @@ def status_of(agent_id: int, now: datetime | None = None) -> dict | None:
     }
 
 
+def recently_busy(agent_id: int, now: datetime, answered_within_seconds: int) -> bool:
+    """«ПГ-6b» S4: a command waits for this PC, or one was answered moments ago.
+
+    A reboot is acked before the PC acts on it, so the two minutes after the
+    answer are the reboot itself.
+    """
+    if _pending(agent_id, now) is not None:
+        return True
+    command = _latest.get(agent_id)
+    if command is None or command.answered_at is None:
+        return False
+    return now - command.answered_at < timedelta(seconds=answered_within_seconds)
+
+
 def _pending(agent_id: int, now: datetime) -> _Command | None:
     command = _latest.get(agent_id)
     if command is None:

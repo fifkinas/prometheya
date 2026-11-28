@@ -1,4 +1,5 @@
 import type {
+    AgentUpdate,
     DeviceKind,
     PcCommand,
     PcCommandKind,
@@ -174,7 +175,7 @@ export function wakeReadyLine(ready: WakeReady): { text: string; warn: boolean }
         case 'unknown':
             return { text: 'Вмикання по мережі: невідомо — ПК цього не повідомив', warn: false };
         case 'old_agent':
-            return { text: 'Вмикання по мережі: невідомо — агент старий', warn: true };
+            return { text: 'Вмикання по мережі: невідомо — це показує агент від 1.2', warn: true };
     }
 }
 
@@ -182,6 +183,97 @@ export function wakeReadyLine(ready: WakeReady): { text: string; warn: boolean }
 export function wakeTone(wake: Pick<PcWake, 'settled' | 'ok'>): 'muted' | 'good' | 'bad' {
     if (!wake.settled) return 'muted';
     return wake.ok ? 'good' : 'bad';
+}
+
+/** «ПГ-6b», P-175 D12: the button and the two switches, by the act each performs. */
+export const AGENT_UPDATE_NOW = 'Оновити зараз';
+export const AGENT_UPDATE_HOLD = 'Не оновлювати цей ПК';
+export const AGENT_AUTO_SWITCH = 'Оновлювати агентів самостійно, коли стіл вільний';
+export const AGENT_CANARY_LABEL = 'Нову версію першим перевіряє';
+export const AGENT_UNSIGNED =
+    'Оновлення агентів вимкнено: у цій збірці сайту немає підпису агента.';
+
+/** Why a version did not start, in the words of D12 (the PC's own A-codes). */
+const AGENT_REASON: Record<string, string> = {
+    signature: 'підпис не збігся',
+    sha256: 'файл прийшов пошкодженим',
+    version: 'версія не новіша за встановлену',
+    compile: 'не пройшла перевірку на ПК',
+    selftest: 'не пройшла перевірку на ПК',
+    crash: 'впала під час запуску',
+    hang: 'зависла після запуску',
+    disk: 'на ПК немає місця',
+    download: 'файл не завантажився',
+    installer: 'потрібне ручне встановлення',
+};
+
+/**
+ * The line under the agent's version (D12): state, not a toast. Null where the
+ * card says nothing — a build with no signature says it once, above the PCs.
+ *
+ * `auto` is the switch: a PC that waits says «встане сама» only while the
+ * server would really put it there, and the canary's turn is only a reason
+ * while the switch is on (the button never waits for it).
+ */
+export function agentUpdateLine(
+    update: AgentUpdate,
+    auto: boolean,
+): { text: string; tone: 'muted' | 'good' | 'bad' | 'warn' } | null {
+    const v = update.version;
+    const n = update.target ?? '';
+    const at = kyivDayClock(update.at);
+    switch (update.state) {
+        case 'newest':
+            return { text: `Агент ${v} — найновіший`, tone: 'muted' };
+        case 'canary':
+            if (auto && update.canary) {
+                return {
+                    text: `Агент ${v}. Версію ${n} спершу перевіряє ПК «${update.canary}»`,
+                    tone: 'muted',
+                };
+            }
+            return { text: `Агент ${v}. Є версія ${n}`, tone: 'muted' };
+        case 'waits':
+            return auto
+                ? {
+                      text: `Агент ${v}. Версія ${n} встане сама, коли стіл буде вільний`,
+                      tone: 'muted',
+                  }
+                : { text: `Агент ${v}. Є версія ${n}`, tone: 'muted' };
+        case 'in_flight':
+            return { text: `Агент оновлюється до ${n}…`, tone: 'muted' };
+        case 'done':
+            return { text: `Агент оновлено до ${n} ${at}`, tone: 'good' };
+        case 'failed':
+            return {
+                text: `Версія ${n} не запустилась ${at}: ${AGENT_REASON[update.reason ?? ''] ?? update.reason ?? '—'}. ПК працює на ${v}.`,
+                tone: 'bad',
+            };
+        case 'deferred':
+            return {
+                text: `Оновлення до ${n} відкладено ${at}: не було зв'язку із сервером. Наступна спроба — сама.`,
+                tone: 'warn',
+            };
+        case 'halted':
+            return {
+                text: `Версію ${n} зупинено: вона не запустилась на ПК «${update.halted_by ?? '?'}». Чекаємо наступну версію.`,
+                tone: 'warn',
+            };
+        case 'held':
+            return { text: `Агент ${v}. Оновлення для цього ПК вимкнено.`, tone: 'muted' };
+        case 'old_agent':
+            return {
+                text: `Агент ${v} сам не оновлюється. Його ставлять один раз вручну: bootstrap.sh на цьому ПК.`,
+                tone: 'warn',
+            };
+        case 'installer':
+            return {
+                text: `Версія ${n} потребує ручного встановлення: bootstrap.sh на цьому ПК.`,
+                tone: 'warn',
+            };
+        case 'unsigned':
+            return null;
+    }
 }
 
 /** The yellow line at the top of the PCs, with its cause and what still works. */
