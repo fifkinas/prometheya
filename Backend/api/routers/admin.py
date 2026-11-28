@@ -61,6 +61,7 @@ from services import (
     post_requests,
     printer_admin_service,
     printer_service,
+    production_service,
     role_service,
     seat_notice,
     similar_people,
@@ -629,6 +630,47 @@ async def list_printers(
     screen somebody just saved on, and it has to show what was saved.
     """
     return {"status": "success", **await printer_admin_service.list_printers(db)}
+
+
+@router.get("/printers/name-fit")
+async def printers_name_fit(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """«Назви, що не влазять: N» per printer («НЛ-3b»): the active cards, by that printer's engine.
+
+    A route of its own rather than a field of `/printers`: that list is polled
+    every fifteen seconds, and this lays out the whole catalogue.
+    """
+    return {"status": "success", "data": await printer_admin_service.name_fit_by_printer(db)}
+
+
+class LabelRunDefaultBody(BaseModel):
+    # No bounds here: an out-of-range number reaches the service and is
+    # refused with the CHECK's Ukrainian sentence, not a 422 in English.
+    quantity: int
+
+
+@router.get("/label-run-default")
+async def get_label_run_default(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """«Скільки етикеток пропонувати спочатку» («ДР-7»), read on «Принтери та формати»."""
+    return {"status": "success", "data": await production_service.label_run_default(db)}
+
+
+@router.put("/label-run-default")
+async def put_label_run_default(
+    body: LabelRunDefaultBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Change it: MANAGE_SYSTEM, the right the plant-wide settings sit under (P-176 D5)."""
+    return {
+        "status": "success",
+        "data": await production_service.set_label_run_default(db, body.quantity, current_user),
+    }
 
 
 @router.get("/printers/discover")

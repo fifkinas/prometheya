@@ -9,6 +9,7 @@ page, the refusal to cut a quantity below what is made, the station picker's
 «залишилось» («У-4») and the mint's refusal to print over an order («У-8»).
 """
 
+import asyncio
 import json
 import logging
 from collections import defaultdict
@@ -41,6 +42,7 @@ from database.models import (
     ProductionOrderShipment,
     StageEvent,
     Worker,
+    Workplace,
 )
 from services import (
     catalog_media_service,
@@ -510,7 +512,7 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
     return view
 
 
-async def station_orders(db: AsyncSession) -> dict[str, Any]:
+async def station_orders(db: AsyncSession, workplace: Workplace | None = None) -> dict[str, Any]:
     """The assembly picker's orders («У-4», 02.10.2026), in the queue's order.
 
     Every assembly table sees the same queue: an order belongs to the plant,
@@ -522,7 +524,10 @@ async def station_orders(db: AsyncSession) -> dict[str, Any]:
     block, and the material lines stay on the order page.
 
     `mode` rides along so the picker knows whether «За виробом» is offered
-    without a second request.
+    without a second request, and so does `label_run_default_quantity`
+    («ДР-7»), the number the confirm card's field opens with. Each item's
+    `fit_warning` («НЛ-3a») is the estimate for the unit label on the machine
+    the asking table (`workplace`) prints on.
     """
     settings = await production_service.ensure_settings(db)
     orders = list(
@@ -551,6 +556,10 @@ async def station_orders(db: AsyncSession) -> dict[str, Any]:
         if item.battery is not None
     }
     cards = await production_service.battery_cards(db, batteries.values())
+    printer = await production_service.unit_label_printer(db, workplace)
+    warnings = await asyncio.to_thread(
+        production_service.unit_fit_warnings, list(batteries.values()), printer
+    )
     rows = []
     for order in orders:
         by_battery = counts.get(order.id, {})
@@ -566,6 +575,7 @@ async def station_orders(db: AsyncSession) -> dict[str, Any]:
                     "made": made,
                     "remaining": max(0, item.quantity - made),
                     "battery": cards.get(item.battery_id),
+                    "fit_warning": warnings.get(item.battery_id),
                 }
             )
         rows.append(
@@ -582,7 +592,11 @@ async def station_orders(db: AsyncSession) -> dict[str, Any]:
                 "items": items,
             }
         )
-    return {"mode": settings.assembly_pick_mode, "orders": rows}
+    return {
+        "mode": settings.assembly_pick_mode,
+        "label_run_default_quantity": settings.label_run_default_quantity,
+        "orders": rows,
+    }
 
 
 def _order_span(order: ProductionOrder) -> tuple[date, date]:

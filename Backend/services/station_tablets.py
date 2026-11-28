@@ -593,6 +593,56 @@ async def send_move(
     return {"status": "sent", "kind": MOVE_TABLE, "to_code": target.code}
 
 
+async def send_swap(
+    db: AsyncSession,
+    moves: list[tuple[StationTablet, Workplace, Workplace, bool]],
+    actor: Worker,
+) -> dict:
+    """Queue two moves as one («Щ-8» swap): `(tablet, from, to, turned_on)` each.
+
+    `send_move`'s journal line per tablet, one commit for both, and only then
+    both commands into the box -- a commit that fails leaves neither queued,
+    so a swap never moves one tablet and strands the other. The refusals of
+    both moves are the caller's, all asked before this is called.
+    """
+    commands = []
+    for tablet, source, target, turned_on in moves:
+        commands.append(
+            _Command(
+                id=secrets.token_urlsafe(12),
+                tablet_id=tablet.id,
+                workplace_code=source.code,
+                kind=MOVE_TABLE,
+                sent_at=_now(),
+                sent_by=actor.full_name,
+                to_code=target.code,
+                to_label=target.label_uk,
+                from_label=source.label_uk,
+                kid=_kids.get(tablet.id),
+            )
+        )
+        db.add(
+            AdminActionLog(
+                admin_name=actor.full_name,
+                action_type=JOURNAL,
+                description=(
+                    f"Надіслав планшет «{tablet_name(tablet)}»{_where(source)} на стіл "
+                    f"«{target.label_uk}»" + (" і ввімкнув цей стіл" if turned_on else "")
+                ),
+            )
+        )
+    await db.commit()
+    for command in commands:
+        _put_in_box(command)
+        logger.info(
+            f"[ПРИСТРОЇ] {actor.full_name} swaps tablet {command.tablet_id} to {command.to_code}"
+        )
+    for command in commands:
+        await _nudge(command.workplace_code)
+    await _repaint()
+    return {"status": "sent", "kind": MOVE_TABLE, "to_codes": [c.to_code for c in commands]}
+
+
 async def answer(
     db: AsyncSession, tablet: StationTablet, command_id: str, status: str, error: str
 ) -> bool:
