@@ -169,7 +169,7 @@ export function AgentUpdatesStrip({
                     className="justify-start"
                 />
                 {release.auto && candidates.length > 1 && (
-                    <div className="w-full max-w-xs">
+                    <div className="w-full max-w-md">
                         <Select
                             label={AGENT_CANARY_LABEL}
                             value={release.canary_id ?? ''}
