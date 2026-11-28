@@ -20,7 +20,7 @@ import { serialForPeople } from '@/lib/serial';
 import BatchPanel from './BatchPanel';
 import { lastSerialOf } from './floorDefect';
 import LabelRunCard from './LabelRunCard';
-import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import LastScanFeedback from './LastScanFeedback';
 import OrderPicker from './OrderPicker';
 import PrinterNotReadyNotice from './PrinterNotReadyNotice';
 import RunConfirmCard from './RunConfirmCard';
@@ -33,6 +33,7 @@ import {
     type RunSubject,
 } from './runSubject';
 import { deliver } from './scanOutbox';
+import { scanOfSitting, usePersonFeedback, useSittingReset } from './sitting';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
@@ -197,7 +198,18 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     /** The serials of the run that never reached paper, and the run's own sentence. */
     const [owed, setOwed] = useState<string[]>([]);
     const [note, setNote] = useState<string | null>(null);
-    const [feedback, setFeedback] = useState<StationFeedback | null>(null);
+    /**
+     * «Р-27r» (P-176 D7): the last answer, the pane, and the pick are the
+     * person's who sits here, and leave with them; the run that prints and
+     * the order notices are the table's and stay.
+     */
+    const { sitting, feedback, setFeedback, isCurrent } = usePersonFeedback(view);
+    useSittingReset(sitting, () => {
+        setPane(null);
+        setOrderPick(null);
+        setBatteryPick('');
+    });
+    const lastScan = scanOfSitting(view);
     /** The scan sent last, and the one whose answer is on screen. */
     const lastSent = useRef(0);
     const lastShown = useRef(0);
@@ -345,6 +357,17 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     );
     const run: LabelRunView | null = runCtl.run;
     const runOpen = isOpenRun(run);
+    /**
+     * «Р-27s» (P-176 D8): the finished run whose card a scan has since
+     * folded. Once the packs of a printed run are being scanned, the batch
+     * line under the work area carries that run, and the card above the last
+     * scan only took its height: on 28.11.2026 it squeezed the scan's tile
+     * until the batch line lay over it. A run that is printing or stopped is
+     * never folded — it is the whole work area until it is decided.
+     */
+    const [foldedRun, setFoldedRun] = useState<number | null>(null);
+    const runId = run?.run_id ?? null;
+    const runCardShown = runId !== null && (runOpen || foldedRun !== runId);
 
     /** The run on screen: the serials whose fate the rows below draw. */
     const serials = batch?.units.map(({ serial }) => serial) ?? [];
@@ -377,13 +400,14 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     const scan = useMutation({
         // «СК-20»: an unanswered scan is kept on this device and comes back
         // `queued`; only the server's refusal reaches `onError`.
-        mutationFn: ({ serial }: { serial: string; seq: number }) =>
+        mutationFn: ({ serial }: { serial: string; seq: number; sitting: string }) =>
             deliver({ kind: 'scan', serial, workplace_code: code, source: 'station' }),
         // Hook-level callbacks, not per-call: React Query runs a per-call
         // onSuccess only for the latest mutate, and a burst of scans would
         // lose every answer but one.
-        onSuccess: (delivery, { serial, seq }) => {
-            if (!isNewest(seq)) return;
+        onSuccess: (delivery, { serial, seq, sitting: sentUnder }) => {
+            // «Р-27r»: an answer whose sender has left is not the next person's.
+            if (!isCurrent(sentUnder) || !isNewest(seq)) return;
             if (delivery.status === 'queued') {
                 setFeedback(queuedFeedback(delivery.row));
                 return;
@@ -403,8 +427,8 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             const kind = result.credited ? 'result' : 'unattributed';
             setFeedback({ kind, result, at: Date.now(), changedFrom, firstOfRun });
         },
-        onError: (error, { serial, seq }) => {
-            if (!isNewest(seq)) return;
+        onError: (error, { serial, seq, sitting: sentUnder }) => {
+            if (!isCurrent(sentUnder) || !isNewest(seq)) return;
             setFeedback({
                 kind: 'refusal',
                 serial,
@@ -425,8 +449,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     const defect = useFloorDefect({
         code,
         kind: 'assembly',
-        lastSerial: lastSerialOf(feedback, view.last_scan),
+        lastSerial: lastSerialOf(feedback, lastScan),
         setFeedback,
+        sitting,
     });
 
     const { fieldKeyDown, notice } = useWedgeScanner({
@@ -448,9 +473,10 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             // «ДР-2»: scanning the label the stopped run asks about answers
             // «Так, ціла» — the card takes it, as «Брак» takes its pack.
             if (runCtl.takeScan(serial)) return;
+            if (runId !== null && !runOpen) setFoldedRun(runId);
             lastSent.current += 1;
             setPane('scan');
-            scan.mutate({ serial, seq: lastSent.current });
+            scan.mutate({ serial, seq: lastSent.current, sitting });
         },
     });
 
@@ -672,7 +698,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     {/* «ДР-2»: the run card — the whole work area while the
                         run prints or waits for a decision, above the last
                         scan once it is over. */}
-                    {run && (
+                    {run && runCardShown && (
                         <div className={runOpen ? 'flex min-h-0 flex-1 flex-col' : 'shrink-0'}>
                             <LabelRunCard control={{ ...runCtl, run }} variant="station" />
                         </div>
@@ -680,8 +706,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     <div className={runOpen ? 'hidden' : 'h-full min-h-0 flex-1'}>
                         <LastScanFeedback
                             feedback={feedback}
-                            lastScan={view.last_scan}
+                            lastScan={lastScan}
                             notice={notice}
+                            sitting={sitting}
                             counters={
                                 view.binding
                                     ? []

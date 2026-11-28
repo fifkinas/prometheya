@@ -28,12 +28,13 @@ function batchOf(printed: number, scanned: number, refused: number): StationBatc
 }
 
 describe('BatchPanel («Р-27»)', () => {
-    it('says the run on one line and draws one tile per label', () => {
+    it('says the run in parts that wrap whole and draws one tile per label', () => {
         render(<BatchPanel batch={batchOf(20, 3, 1)} />);
 
         const heading = screen.getByTestId('station-batch-heading');
         expect(heading).toHaveTextContent('Партія 20· відскановано 3· відмова 1· чекають 16');
-        expect(heading).toHaveClass('whitespace-nowrap');
+        // «Р-27s»: one row where it fits; it wraps between its parts, never mid-count.
+        expect(heading).toHaveClass('flex-wrap', '[&>*]:whitespace-nowrap');
         const tiles = within(
             screen.getByRole('list', { name: 'Етикетки партії в порядку сканування' }),
         ).getAllByRole('listitem');

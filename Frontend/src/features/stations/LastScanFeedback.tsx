@@ -11,6 +11,8 @@ import { useScanFlash, type ScanFlashCue } from './scanFlashCue';
 import { playScanSound } from './scanSound';
 import { noEnterScanText } from './stationErrors';
 import OutboxList from './OutboxList';
+import { useSinceSitting, useSittingReset } from './sitting';
+import { surnameOf, useTightBox } from './useTightBox';
 import { CHAIN_STUCK_TEXT, QUEUED_TEXT, chainWaitText, deliveredText } from './outboxWords';
 import { STATION_SCROLL, TONE_TEXT, type FeedbackTone } from './stationStyles';
 import type { ScannerNotice } from './useWedgeScanner';
@@ -102,7 +104,16 @@ interface Shown {
     time: string;
     dateTime: string | null;
     message: string | null;
+    /** «Р-27s»: the same line with the name cut to the surname, for a short column. */
+    shortMessage: string | null;
     tone: FeedbackTone;
+}
+
+/** «Р-27s»: the credit sentence with the surname alone, when it is the server's usual one. */
+function shortCredit(result: ScanResult): string | null {
+    const name = result.credited?.full_name;
+    if (!name || result.message !== `Зараховано: ${name}.`) return null;
+    return `Зараховано: ${surnameOf(name)}.`;
 }
 
 /**
@@ -134,6 +145,7 @@ function shownOf(
             // The server's own sentence, verbatim: «Зараховано: …» or the
             // warning that nobody holds the table.
             message,
+            shortMessage: shortCredit(feedback.result),
             tone: credited ? 'credited' : 'unbound',
         };
     }
@@ -146,6 +158,7 @@ function shownOf(
             time: timeOf(event.scanned_at),
             dateTime: event.scanned_at,
             message: UNATTRIBUTED_LINE,
+            shortMessage: null,
             tone: 'unbound',
         };
     }
@@ -160,6 +173,7 @@ function shownOf(
             // The sentence is the band below, which stays until the next
             // scan: the pack has to reach the defect shelf, not a green tick.
             message: null,
+            shortMessage: null,
             tone: 'idle',
         };
     }
@@ -173,6 +187,7 @@ function shownOf(
             time: timeOf(feedback.at),
             dateTime: null,
             message: feedback.kind === 'refusal' ? feedback.message : QUEUED_TEXT,
+            shortMessage: null,
             tone: feedback.kind === 'refusal' ? 'refused' : 'unbound',
         };
     }
@@ -187,6 +202,7 @@ function shownOf(
             time: timeOf(lastScan.scanned_at),
             dateTime: lastScan.scanned_at,
             message: lastScan.worker_name,
+            shortMessage: lastScan.worker_name ? surnameOf(lastScan.worker_name) : null,
             tone: 'idle',
         };
     }
@@ -246,6 +262,12 @@ interface LastScanFeedbackProps {
     foundAt?: FloorDefectKind | undefined;
     /** The table's stage: the scanned pack's model opens in its view («Р-25g-c»). */
     stage?: StationKind | null | undefined;
+    /**
+     * «Р-27r»: who sits at the table now (`sittingKey`). When it changes, the
+     * pack kept under a refusal and the scanner's word about the last burst
+     * belonged to the previous person, and leave with them.
+     */
+    sitting?: string | undefined;
 }
 
 function shortText(length: number): string {
@@ -357,15 +379,22 @@ function recorded(
 export default function LastScanFeedback({
     feedback,
     lastScan,
-    notice = null,
+    notice: heardNotice = null,
     counters = [],
     lead,
     idle,
     foundAt,
     stage = null,
+    sitting = '',
 }: LastScanFeedbackProps) {
     const [fadedAt, setFadedAt] = useState<number | null>(null);
+    // «Р-27r»: a burst read before the occupant changed is not this person's.
+    const notice = useSinceSitting(sitting, heardNotice);
     const flash = useScanFlash();
+    // «Р-27s»: the column the answer stands in; when it is shorter than the
+    // answer, the name shortens to the surname and the article to one line.
+    const answerBox = useRef<HTMLElement>(null);
+    const giveWay = useTightBox(answerBox);
     // The last answer that recorded something, kept across a refusal so the
     // tile under the red strip is the pack before it. Adjusted while
     // rendering, React's own pattern for state that follows a prop.
@@ -377,6 +406,7 @@ export default function LastScanFeedback({
         setSeen(feedback);
         if (feedback && recorded(feedback)) setKept(feedback);
     }
+    useSittingReset(sitting, () => setKept(null));
 
     useEffect(() => {
         if (!feedback) return;
@@ -429,17 +459,24 @@ export default function LastScanFeedback({
 
     return (
         <div
-            className={`grid h-full min-h-0 gap-[2vmin] ${
+            className={`grid h-full min-h-0 gap-[2vmin] overflow-hidden ${
                 card
                     ? 'grid-cols-[minmax(0,3fr)_minmax(0,2fr)] portrait:grid-cols-1 portrait:grid-rows-[auto_minmax(0,1fr)]'
                     : 'grid-cols-1'
             }`}
         >
             <div className="flex min-h-0 min-w-0 flex-col gap-[1.5vmin]">
+                {/* «Р-27s» (P-176 D8): the rows of the answer each keep their
+                    own place. The column clips at its own edge, so a row that
+                    still does not fit after the name and the article gave way
+                    is cut here — never drawn over the run's line below, which
+                    is what the owner photographed on 28.11.2026. */}
                 <section
+                    ref={answerBox}
                     role="status"
                     aria-atomic="true"
-                    className="flex min-h-0 flex-1 flex-col gap-[1.2vmin]"
+                    data-give-way={giveWay || undefined}
+                    className="flex min-h-0 flex-1 flex-col gap-[1.2vmin] overflow-hidden"
                 >
                     <span className="overline">Останнє сканування</span>
                     {/* «Р-27p» (P-163 D3): the centred card of `ScanFlash`
@@ -476,9 +513,12 @@ export default function LastScanFeedback({
                                 verdict={shown.verdict}
                                 time={shown.time}
                                 dateTime={shown.dateTime}
-                                message={shown.message}
+                                message={
+                                    (giveWay > 0 && shown.shortMessage) || shown.message
+                                }
                                 messageTone={TONE_TEXT[shown.tone]}
                                 dimmed={dims}
+                                tight={giveWay > 1}
                             />
                         ) : (
                             !refusal && (
@@ -543,7 +583,7 @@ export default function LastScanFeedback({
 
             {pictured && card && (
                 <div
-                    className={`flex min-h-0 min-w-0 flex-col gap-[1vmin] transition-opacity ${dims ? 'opacity-40' : ''}`}
+                    className={`flex min-h-0 min-w-0 flex-col gap-[1vmin] overflow-hidden transition-opacity ${dims ? 'opacity-40' : ''}`}
                 >
                     <div className="min-h-0 w-full min-w-0 flex-1" data-testid="scan-preview">
                         <BatteryPreview

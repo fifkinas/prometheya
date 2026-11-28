@@ -32,8 +32,10 @@ const STATE_WORD: Record<BatchLabelState, string> = {
  * (`.batch-fill`, 240 ms; a step under reduced motion); the tiles already
  * filled when the page opens are drawn filled.
  *
- * The heading is one row and never wraps (the owner's note: «Партія …» on one
- * line), so its words are the short ones.
+ * The heading is one row (the owner's note: «Партія …» on one line), so its
+ * words are the short ones. «Р-27s» (P-176 D8): where one row cannot hold
+ * them, it wraps between its parts — the first thing on the station screen to
+ * give way — rather than cutting the count that says what is still waiting.
  */
 export default function BatchPanel({ batch }: { batch: StationBatch | null | undefined }) {
     // The run as last drawn, and the states it had then: a tile whose state
@@ -95,7 +97,7 @@ export default function BatchPanel({ batch }: { batch: StationBatch | null | und
         >
             <p
                 data-testid="station-batch-heading"
-                className="flex min-w-0 shrink-0 items-baseline gap-x-[1.2vmin] overflow-hidden whitespace-nowrap text-st-body tnum"
+                className="flex min-w-0 shrink-0 flex-wrap items-baseline gap-x-[1.2vmin] text-st-body tnum [&>*]:whitespace-nowrap"
             >
                 <b className="font-bold text-ink">{`Партія ${batch.printed}`}</b>
                 <span className="text-ink-muted">

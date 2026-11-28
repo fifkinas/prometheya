@@ -8,6 +8,7 @@ import { SERIAL_RE, shortSerial } from '@/lib/serial';
 import FloorDefectDialog from './FloorDefectDialog';
 import type { FloorDefectKind } from './floorDefect';
 import type { StationFeedback } from './LastScanFeedback';
+import { useSittingReset } from './sitting';
 import { stationErrorText } from './stationErrors';
 
 /** A whole label serial as its short form; any other read stays as it was read. */
@@ -21,6 +22,8 @@ interface UseFloorDefectOptions {
     /** The serial the dialog opens with: the table's last scan, if any. */
     lastSerial: string | null;
     setFeedback: (feedback: StationFeedback) => void;
+    /** «Р-27r»: who sits now; the form of a person who left closes with them. */
+    sitting?: string | undefined;
 }
 
 interface FloorDefect {
@@ -45,11 +48,17 @@ export function useFloorDefect({
     kind,
     lastSerial,
     setFeedback,
+    sitting = '',
 }: UseFloorDefectOptions): FloorDefect {
     const queryClient = useQueryClient();
     const [isOpen, setOpen] = useState(false);
     const [serial, setSerial] = useState('');
     const [error, setError] = useState<string | null>(null);
+    useSittingReset(sitting, () => {
+        setOpen(false);
+        setSerial('');
+        setError(null);
+    });
 
     const close = () => {
         setOpen(false);
