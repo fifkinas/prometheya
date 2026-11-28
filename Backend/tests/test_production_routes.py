@@ -1066,6 +1066,8 @@ async def test_the_station_reads_active_cards_in_the_foreman_shape(client, db):
         "media",
         # «Ж-8»: the colour the station's list draws the card in.
         "color",
+        # «НЛ-3a»: the name-fit estimate on the unit label, null when it fits.
+        "fit_warning",
     }
     assert row["media"] == {"photo": None, "model3d": None, "model3d_thumb": None}
 
