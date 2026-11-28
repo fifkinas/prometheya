@@ -77,10 +77,7 @@ export default function PanelNav({ sections, active, onSearch, footer, onIntent 
                 writes it (owner, 28.11.2026); the rail keeps the flame. */}
             <div className="flex items-center gap-2 px-2.5 pt-0.5 pb-1 rail:justify-center rail:px-0">
                 <PanelMark className="h-7 w-auto shrink-0 rail:h-[30px]" />
-                <span
-                    lang="en"
-                    className="text-lg font-bold tracking-tight text-ink rail:hidden"
-                >
+                <span lang="en" className="text-lg font-bold tracking-tight text-ink rail:hidden">
                     Promethea
                 </span>
             </div>
