@@ -325,9 +325,13 @@ _my_table_rate = Depends(RateLimit("my_table_units", limit=30, window=600))
 
 
 def table_labels_subject(request: Request) -> str:
-    """Count the pane's reads per TABLE, as a scan counts («ДР-6»): one NAT address is the hall."""
-    code = request.query_params.get("workplace_code")
-    return f"wp:{code.strip().lower()}" if code and code.strip() else client_ip(request)
+    """Count the pane's reads per TABLE, as a scan counts («ДР-6»): one NAT address is the hall.
+
+    The code is normalised as the table lookup normalises it (stripped,
+    lower-cased), so «A1_1» and «a1_1 » are one bucket, as they are one table.
+    """
+    code = (request.query_params.get("workplace_code") or "").strip().lower()
+    return f"wp:{code}" if code else client_ip(request)
 
 
 # «ДР-6»: the pane is read on opening, every 30 s while open, after every scan
@@ -337,6 +341,10 @@ def table_labels_subject(request: Request) -> str:
 _table_labels_rate = Depends(
     RateLimit("table_labels", limit=600, window=600, key_by=table_labels_subject)
 )
+# The address ceiling under the per-table key, as `_scan_addr_rate` backs the
+# scan: a caller rotating invented table codes never fills a table's bucket,
+# and this one bounds it anyway. Loose on purpose -- the hall is one address.
+_table_labels_addr_rate = Depends(RateLimit("table_labels_addr", limit=3000, window=600))
 _my_table_labels_rate = Depends(
     RateLimit("my_table_labels", limit=240, window=600, key_by=cookie_session_subject)
 )
@@ -1079,7 +1087,7 @@ async def _table_labels_answer(
     return _ok(await production_reads.table_labels(db, workplace, history=history))
 
 
-@router.get("/table-labels", dependencies=[_station, _table_labels_rate])
+@router.get("/table-labels", dependencies=[_station, _table_labels_rate, _table_labels_addr_rate])
 async def get_table_labels(
     workplace_code: str,
     history: int = _HISTORY,
@@ -1332,7 +1340,7 @@ async def get_my_table_unit_states(
     return _ok(await production_reads.unit_states(db, _serial_list(serials)))
 
 
-@router.get("/my-table/table-labels", dependencies=[_my_table_labels_rate])
+@router.get("/my-table/table-labels", dependencies=[_my_table_labels_rate, _table_labels_addr_rate])
 async def get_my_table_labels(
     history: int = _HISTORY,
     q: str | None = _SEARCH,

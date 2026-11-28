@@ -464,6 +464,17 @@ def test_the_rate_limits_are_the_contracts():
         ("POST", f"{API}/my-table/units/{{serial}}/reprint"): {("my_table_units", 30, 600)},
         ("POST", f"{API}/my-table/runs/{{run_id}}/finish"): {("my_table_units", 30, 600)},
         ("POST", f"{API}/my-table/defect"): {("my_table_units", 30, 600)},
+        # «ДР-6»: the «Передрукувати» read, per table (the station) or per
+        # device (the phone), each with the address ceiling under it -- a
+        # caller rotating table codes is still counted.
+        ("GET", f"{API}/table-labels"): {
+            ("table_labels", 600, 600),
+            ("table_labels_addr", 3000, 600),
+        },
+        ("GET", f"{API}/my-table/table-labels"): {
+            ("my_table_labels", 240, 600),
+            ("table_labels_addr", 3000, 600),
+        },
     }
 
     def limiters(dependant):
