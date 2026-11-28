@@ -1,0 +1,3 @@
+# The public half of the agent's release key (plan P-175, D2-D3): a PC runs only an agent.py whose
+# agent.py.sig verifies against this line. The private half is never in this repository.
+prometheya-agent-release namespaces="prometheya-agent" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDmrbIIiSLqBkb0cKd/qZJP4k+ApoxCtcvcMS95grd6h

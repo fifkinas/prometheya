@@ -143,7 +143,13 @@ When the scanner beeps and the station neither sounds nor changes, go in this or
    other field does not): tap an empty part of the screen. A browser dialog in front of the page (the
    offer to restore pages after a power cut, a permission prompt) takes the keys: close it. On a
    tablet, plug the scanner straight into the hub and watch whether the tablet charges at the same
-   time.
+   time. **If the scanner beeps and its beam is red, the screen is tapped and still nothing comes,
+   pull the hub out of the tablet and plug it straight back.** On 28.11.2026 at table 1_0 this was
+   the only cure: the first scan went through at 16:13:45, seconds after the replug. Our reading,
+   not proven: the tablet woke with the hub already attached and kept its port as a charger only; a
+   replug makes it ask again and take the hub as a host. The page cannot see USB, so no screen can
+   say it; «ПГ-5b»'s start-of-shift plan carries the sentence «Сканер пищить, а на екрані нічого —
+   вийміть хаб із планшета і вставте назад.»
 4. **The station says «Стіл заблоковано. Введіть пароль планшета.»** — the kiosk lock. Nothing
    scans until the brigadier types the tablet password (`docs/stations.md`, «The kiosk-password rule»
    and «When a station refuses»).
