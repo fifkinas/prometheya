@@ -513,9 +513,7 @@ export default function LastScanFeedback({
                                 verdict={shown.verdict}
                                 time={shown.time}
                                 dateTime={shown.dateTime}
-                                message={
-                                    (giveWay > 0 && shown.shortMessage) || shown.message
-                                }
+                                message={(giveWay > 0 && shown.shortMessage) || shown.message}
                                 messageTone={TONE_TEXT[shown.tone]}
                                 dimmed={dims}
                                 tight={giveWay > 1}
