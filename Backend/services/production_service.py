@@ -2259,6 +2259,18 @@ async def _run_table(
     return workplace
 
 
+async def labels_table(
+    db: AsyncSession, *, workplace_code: str | None = None, actor: Worker | None = None
+) -> Workplace:
+    """The table a «Передрукувати» read is about («ДР-6»): the run card's own rule.
+
+    The wall names its table and it must be an active one; a phone's table is
+    the one its holder is bound to, so no request names a table its sender is
+    not standing at.
+    """
+    return await _run_table(db, workplace_code, actor)
+
+
 async def label_run_card(
     db: AsyncSession, run_id: int, *, workplace_code: str | None = None, actor: Worker | None = None
 ) -> dict[str, Any]:

@@ -11,6 +11,8 @@ import {
     type StationBattery,
     type StationOrders,
     type StationView,
+    type TableLabelRow,
+    type TableLabels,
     type UnitState,
 } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
@@ -185,6 +187,9 @@ describe('AssemblyStation', () => {
         vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(NO_ORDERS);
         // «ДР-2»: the table's unfinished run, asked on opening — none here.
         vi.spyOn(productionApi, 'getTableRun').mockResolvedValue(null);
+        // «ДР-6»: a server from before the pane read — F7 keeps these cases
+        // on the page's own last-run list, which is what they pin.
+        vi.spyOn(productionApi, 'getTableLabels').mockRejectedValue(new ApiError(404, null));
         window.localStorage.clear();
     });
 
@@ -1011,5 +1016,274 @@ describe('AssemblyStation', () => {
             await screen.findByRole('button', { name: '13S4P Ebike' });
             expect(screen.queryByTestId('printer-not-ready')).toBeNull();
         });
+    });
+});
+
+// ── «ДР-6» (P-169): «Передрукувати» reads the server ─────────────────────────
+
+/** 09:41 in Kyiv on 28.11 (UTC+2 in November). */
+const MORNING = '2026-11-28T07:41:00Z';
+
+function labelsAnswer(over: Partial<TableLabels> = {}): TableLabels {
+    return {
+        open: {
+            runs: [
+                {
+                    run_id: 70,
+                    printed_at: MORNING,
+                    product: 'PRO-TEST-7',
+                    order_id: 12,
+                    paper: 3,
+                    open: 2,
+                    serials: ['0000000421', '0000000422'],
+                },
+                {
+                    run_id: 69,
+                    printed_at: '2026-11-27T13:05:00Z',
+                    product: 'PRO-TEST-9',
+                    order_id: null,
+                    paper: 1,
+                    open: 1,
+                    serials: ['0000000399'],
+                },
+            ],
+            shown: 3,
+            total: 3,
+            limit: 200,
+        },
+        scanned: 1,
+        history: null,
+        ...over,
+    };
+}
+
+function scannedRow(serial: string, over: Partial<TableLabelRow> = {}): TableLabelRow {
+    return {
+        serial,
+        current_stage: 'assembled',
+        assembled_at: '2026-11-28T08:02:00Z',
+        product: 'PRO-TEST-7',
+        printed_at: MORNING,
+        printed_table: 'Збірка 1',
+        here: true,
+        steps: [{ stage: 'assembled', at: '2026-11-28T08:02:00Z', table: 'Збірка 2' }],
+        ...over,
+    };
+}
+
+const NBSP = ' ';
+
+describe('AssemblyStation «Передрукувати» from the server («ДР-6»)', () => {
+    beforeEach(() => {
+        vi.spyOn(productionApi, 'getStationBatteries').mockResolvedValue(BATTERIES);
+        vi.spyOn(productionApi, 'getUnitStates').mockImplementation((serials) =>
+            Promise.resolve(unscanned(serials)),
+        );
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(NO_ORDERS);
+        vi.spyOn(productionApi, 'getTableRun').mockResolvedValue(null);
+        window.localStorage.clear();
+    });
+
+    async function openPane(user: ReturnType<typeof userEvent.setup>) {
+        await user.click(await screen.findByRole('button', { name: 'Передрукувати' }));
+    }
+
+    it('draws the table’s paper after a reload, run by run, with nothing printed on this page', async () => {
+        vi.spyOn(productionApi, 'getTableLabels').mockResolvedValue(labelsAnswer());
+        const user = userEvent.setup();
+        renderStation();
+
+        await openPane(user);
+
+        expect(
+            await screen.findByRole('heading', {
+                name: '28.11 о 09:41 · PRO-TEST-7 · Замовлення № 12 · не відскановано 2 із 3',
+            }),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByRole('heading', {
+                name: '27.11 о 15:05 · PRO-TEST-9 · без замовлення · не відскановано 1 із 1',
+            }),
+        ).toBeInTheDocument();
+        for (const n of ['421', '422', '399']) {
+            expect(
+                screen.getByRole('button', { name: `Передрукувати №${NBSP}${n}` }),
+            ).toBeInTheDocument();
+        }
+        expect(productionApi.getTableLabels).toHaveBeenCalledWith('asm_1', 0);
+    });
+
+    it('takes a scanned label off the paper when the read after the scan comes back', async () => {
+        const labels = vi.spyOn(productionApi, 'getTableLabels').mockResolvedValue(labelsAnswer());
+        vi.spyOn(productionApi, 'scan').mockResolvedValue(
+            makeScanResult('0000000421', 'assembled'),
+        );
+        const user = userEvent.setup();
+        renderStation();
+        await openPane(user);
+        await screen.findByRole('button', { name: `Передрукувати №${NBSP}421` });
+
+        const first = labelsAnswer().open!.runs;
+        labels.mockResolvedValue(
+            labelsAnswer({
+                open: {
+                    runs: [{ ...first[0]!, open: 1, serials: ['0000000422'] }, first[1]!],
+                    shown: 2,
+                    total: 2,
+                    limit: 200,
+                },
+                scanned: 2,
+            }),
+        );
+        const calls = labels.mock.calls.length;
+        scanBurst('0000000421');
+        await waitFor(() => expect(labels.mock.calls.length).toBeGreaterThan(calls));
+
+        await openPane(user);
+        expect(
+            await screen.findByRole('heading', { name: /не відскановано 1 із 3/ }),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: `Передрукувати №${NBSP}421` })).toBeNull();
+        expect(
+            screen.getByRole('button', { name: 'Відскановані наклейки · 2' }),
+        ).toBeInTheDocument();
+    });
+
+    it('says every label is scanned when no paper is left, and keeps the toggle', async () => {
+        vi.spyOn(productionApi, 'getTableLabels').mockResolvedValue(
+            labelsAnswer({ open: { runs: [], shown: 0, total: 0, limit: 200 }, scanned: 4 }),
+        );
+        const user = userEvent.setup();
+        renderStation();
+
+        await openPane(user);
+
+        expect(
+            await screen.findByText('Усі надруковані наклейки відскановано.'),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: 'Відскановані наклейки · 4' }),
+        ).toBeInTheDocument();
+    });
+
+    it('stands no toggle for a table that printed nothing', async () => {
+        vi.spyOn(productionApi, 'getTableLabels').mockResolvedValue(
+            labelsAnswer({ open: { runs: [], shown: 0, total: 0, limit: 200 }, scanned: 0 }),
+        );
+        renderStation();
+
+        await waitFor(() => expect(productionApi.getTableLabels).toHaveBeenCalled());
+        await screen.findByRole('button', { name: 'За замовленням' });
+        expect(screen.queryByRole('button', { name: 'Передрукувати' })).toBeNull();
+    });
+
+    it('says the cap when more than two hundred labels are open', async () => {
+        const answer = labelsAnswer();
+        vi.spyOn(productionApi, 'getTableLabels').mockResolvedValue({
+            ...answer,
+            open: { ...answer.open!, shown: 200, total: 340 },
+        });
+        const user = userEvent.setup();
+        renderStation();
+
+        await openPane(user);
+
+        expect(await screen.findByText('Показано 200 з 340 — найновіші')).toBeInTheDocument();
+    });
+
+    it('reads the scanned fold on opening; a row opens on its steps and one reprint', async () => {
+        const labels = vi
+            .spyOn(productionApi, 'getTableLabels')
+            .mockImplementation((_code, history) =>
+                Promise.resolve(
+                    history === 0
+                        ? labelsAnswer()
+                        : labelsAnswer({
+                              history: { rows: [scannedRow('0000000400')], more: false },
+                          }),
+                ),
+            );
+        const refusal = 'Етикетку № 400 списано — друкувати її не можна.';
+        vi.spyOn(productionApi, 'reprint').mockRejectedValue(
+            new ApiError(409, { detail: refusal }),
+        );
+        const user = userEvent.setup();
+        renderStation();
+        await openPane(user);
+
+        await user.click(await screen.findByRole('button', { name: 'Відскановані наклейки · 1' }));
+        expect(labels).toHaveBeenLastCalledWith('asm_1', 50);
+        const row = await screen.findByRole('button', { name: new RegExp(`№${NBSP}400`) });
+        // A scanned label carries no button of its own until it is opened.
+        const again = `Надрукувати цю наклейку ще раз №${NBSP}400`;
+        expect(screen.queryByRole('button', { name: again })).toBeNull();
+
+        await user.click(row);
+        expect(screen.getByText('Надруковано · 28.11 о 09:41 · Збірка 1')).toBeInTheDocument();
+        expect(screen.getByText('Зібрано · 28.11 о 10:02 · Збірка 2')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: again }));
+
+        expect(productionApi.reprint).toHaveBeenCalledWith('0000000400', 'asm_1');
+        expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
+    });
+
+    it('searches the plant from three digits and names where a label was printed', async () => {
+        vi.spyOn(productionApi, 'getTableLabels').mockResolvedValue(labelsAnswer());
+        const search = vi.spyOn(productionApi, 'searchTableLabels').mockResolvedValue({
+            digits: '318',
+            rows: [
+                scannedRow('0000063181', { current_stage: 'printed', assembled_at: null }),
+                scannedRow('0000013180', { printed_table: 'Збірка 4', here: false }),
+            ],
+        });
+        const user = userEvent.setup();
+        renderStation();
+        await openPane(user);
+
+        const field = await screen.findByLabelText('Номер наклейки');
+        await user.type(field, '31');
+        expect(search).not.toHaveBeenCalled();
+        await user.type(field, '8');
+
+        expect(search).toHaveBeenCalledWith('asm_1', '318');
+        expect(await screen.findByText('надруковано на «Збірка 4» 28.11')).toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: `Передрукувати №${NBSP}63181` }),
+        ).toBeInTheDocument();
+    });
+
+    it('keeps a scan a scan while the search field holds the focus', async () => {
+        vi.spyOn(productionApi, 'getTableLabels').mockResolvedValue(labelsAnswer());
+        const scan = vi
+            .spyOn(productionApi, 'scan')
+            .mockResolvedValue(makeScanResult('0000000421', 'assembled'));
+        const search = vi.spyOn(productionApi, 'searchTableLabels');
+        const user = userEvent.setup();
+        renderStation();
+        await openPane(user);
+        const field = await screen.findByLabelText('Номер наклейки');
+        field.focus();
+
+        scanBurst('0000000421', field);
+
+        await waitFor(() => expect(scan).toHaveBeenCalled());
+        expect(search).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the page’s last run when the answer has none of the new parts', async () => {
+        // F7: an older server answers 200 without `open`.
+        vi.spyOn(productionApi, 'getTableLabels').mockResolvedValue({});
+        vi.spyOn(productionApi, 'createUnits').mockResolvedValue(run(['0000000017']));
+        const user = userEvent.setup();
+        renderStation();
+
+        await user.click(await screen.findByRole('button', { name: CURRENT_OFFER }));
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
+
+        expect(
+            await screen.findByRole('button', { name: `Передрукувати №${NBSP}17` }),
+        ).toBeInTheDocument();
+        expect(screen.getByText('Не відскановано')).toBeInTheDocument();
     });
 });

@@ -633,6 +633,19 @@ export const productionKeys = {
      * routes behind different gates for the same run.
      */
     labelRun: (where: string, runId: number) => ['production', 'label-run', where, runId] as const,
+    /**
+     * «ДР-6»: a table's «Передрукувати» pane as the server keeps it
+     * (GET /production/table-labels, or its `my-table` twin). `where` as for
+     * `labelRun`; `history` is how many scanned rows are asked, 0 while the
+     * fold is shut. `tableLabelsAll` is the prefix a scan or a print
+     * invalidates, whatever the history length.
+     */
+    tableLabelsAll: (where: string) => ['production', 'table-labels', where] as const,
+    tableLabels: (where: string, history: number) =>
+        ['production', 'table-labels', where, history] as const,
+    /** «ДР-6» F4: the search by the label's number, from three digits. */
+    tableLabelSearch: (where: string, digits: string) =>
+        ['production', 'table-labels', where, 'search', digits] as const,
     /** «Запуски друку» on the panel (GET /production/label-runs) and one opened run. */
     labelRuns: () => ['production', 'label-runs'] as const,
     panelLabelRun: (runId: number) => ['production', 'label-runs', runId] as const,

@@ -234,6 +234,13 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
                 answer = verdicts.shift() ?? refused(409, 'Вердикти в макеті скінчились.');
             } else if (method === 'GET' && pathname.endsWith('/orders')) {
                 answer = mock.orders ?? ok({ mode: 'both', orders: [] });
+            } else if (method === 'GET' && pathname === '/api/v1/production/table-labels') {
+                // «ДР-6»: the table's «Передрукувати» read — a table that printed nothing.
+                answer = ok({
+                    open: { runs: [], shown: 0, total: 0, limit: 200 },
+                    scanned: 0,
+                    history: null,
+                });
             } else if (method === 'GET' && pathname === '/api/v1/production/batteries') {
                 answer = ok(
                     CARDS.map((card) => ({

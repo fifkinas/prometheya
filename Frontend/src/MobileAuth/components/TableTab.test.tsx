@@ -45,6 +45,8 @@ vi.mock('@/api/production.api', () => ({
         stopMyTableRun: vi.fn(),
         continueMyTableRun: vi.fn(),
         closeMyTableRun: vi.fn(),
+        getMyTableLabels: vi.fn(),
+        searchMyTableLabels: vi.fn(),
     },
 }));
 
@@ -193,6 +195,8 @@ describe('TableTab', () => {
         vi.mocked(productionApi.reprintMyTableUnit).mockReset();
         vi.mocked(productionApi.release).mockResolvedValue(undefined as never);
         vi.mocked(authApi.getMyProduction).mockResolvedValue(day());
+        // «ДР-6»: a server from before the pane read — F7, the phone's own run.
+        vi.mocked(productionApi.getMyTableLabels).mockRejectedValue(new ApiError(404, null));
         // «ДР-2»: the table's unfinished run, read on opening — none here.
         vi.mocked(productionApi.getMyTableRun).mockResolvedValue(null);
     });
@@ -640,5 +644,76 @@ describe('the phone’s run card («ДР-2»)', () => {
 
         expect(await screen.findByRole('alert')).toHaveTextContent('Цей запуск уже закрито.');
         expect(screen.getByText('Наклейка № 6232 вийшла цілою?')).toBeInTheDocument();
+    });
+});
+
+describe('the phone’s «Передрукувати» from the server («ДР-6»)', () => {
+    const NBSP = ' ';
+    const answer = {
+        open: {
+            runs: [
+                {
+                    run_id: 70,
+                    // 09:41 in Kyiv on 28.11.
+                    printed_at: '2026-11-28T07:41:00Z',
+                    product: 'PRO-TEST-7',
+                    order_id: null,
+                    paper: 2,
+                    open: 1,
+                    serials: ['0000000421'],
+                },
+            ],
+            shown: 1,
+            total: 1,
+            limit: 200,
+        },
+        scanned: 1,
+        history: null,
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(productionApi.getMyTableBatteries).mockResolvedValue(PACKS);
+        vi.mocked(authApi.getMyProduction).mockResolvedValue(day());
+        vi.mocked(productionApi.getMyTableRun).mockResolvedValue(null);
+    });
+
+    it('draws the table’s paper with nothing printed on this phone, and reprints a row', async () => {
+        vi.mocked(productionApi.getMyTableLabels).mockResolvedValue(answer);
+        vi.mocked(productionApi.reprintMyTableUnit).mockResolvedValue({
+            serial: '0000000421',
+            run_id: 80,
+            printer_label: 'Принтер столу «Складання 1»',
+            printed: ['0000000421'],
+            unprinted: [],
+            detail: null,
+        });
+        renderTab();
+
+        expect(
+            await screen.findByRole('heading', {
+                name: '28.11 о 09:41 · PRO-TEST-7 · без замовлення · не відскановано 1 із 2',
+            }),
+        ).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: `Передрукувати №${NBSP}421` }));
+
+        await waitFor(() =>
+            expect(productionApi.reprintMyTableUnit).toHaveBeenCalledWith('0000000421'),
+        );
+        expect(
+            await screen.findByText('Надіслано ще раз: Принтер столу «Складання 1»'),
+        ).toBeInTheDocument();
+        expect(productionApi.getMyTableLabels).toHaveBeenCalledWith(0);
+    });
+
+    it('searches by three digits through the phone’s own route', async () => {
+        vi.mocked(productionApi.getMyTableLabels).mockResolvedValue(answer);
+        vi.mocked(productionApi.searchMyTableLabels).mockResolvedValue({ digits: '999', rows: [] });
+        renderTab();
+
+        await userEvent.type(await screen.findByLabelText('Номер наклейки'), '999');
+
+        await waitFor(() => expect(productionApi.searchMyTableLabels).toHaveBeenCalledWith('999'));
+        expect(await screen.findByText('Наклейок із цифрами 999 немає.')).toBeInTheDocument();
     });
 });

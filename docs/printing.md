@@ -673,7 +673,10 @@ its own and shrinks the original row's `unprinted`). k reprints would have writt
 list for labels that never came out once. The per-row «Передрукувати» stays the real reprint, for
 a label that came out and got damaged — and both reprint entry points now resolve the printer from
 the **asking** table, so a scuffed label reprinted at welding comes off the machine the person is
-standing at.
+standing at. Since «ДР-6» (28.11.2026) those rows are the table's own labels read from the server
+(`GET /production/table-labels`), not the page's memory of its last run: the paper by run, the
+scanned ones folded, a search by number across the plant — `docs/stations.md` «Передрукувати»
+reads the server».
 
 Zero acks used to roll the whole run back; since «ДР-1» they close it, which erases its units the
 bin's way — the same end for the caller, sequence numbers burnt — unless a label may have paper
