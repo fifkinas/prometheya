@@ -390,9 +390,20 @@ Copied to a table's PC alone; standard library only; never imported by the serve
 One script per gate of `.github/workflows/pr.yml`, run from the repo root inside a throwaway container on the plant runner that cloned the commit itself (`docs/ci.md`, «The gates on the plant runner»). `CI_STRICT=1` everywhere but `main` makes the coverage floor and the audits blocking.
 
 - `scripts/ci/secrets.sh` — `check_committed_secrets.py` on the depth-1 clone
-- `scripts/ci/language.sh` — `check_comment_language.py`; on a `main` push also `check_changes_entry.py` against the commit before it
+- `scripts/ci/language.sh` — `check_comment_language.py`, `check_worker_sheet.py` («ПГ-5»); on a `main` push also `check_changes_entry.py` against the commit before it
 - `scripts/ci/frontend.sh` — npm ci, `tsc -b --force`, eslint, prettier, vitest (with the coverage floor when strict), the build, npm audit
 - `scripts/ci/backend.sh` — requirements sync, the font and the Postgres 15 client, pip install, ruff, mypy, alembic, pytest, the stock-totals gate, the migration-repair, backup-restore and DB-roles checks, pip-audit; `DATABASE_URL` / `REDIS_URL` name the run's own containers
+
+## The workers' sheet (`scripts/worker_sheet/`)
+
+The paper «Початок зміни за столом» at each pilot table («ПГ-5», plan P-173); `docs/stations.md`, «The workers' sheet», says how it is rebuilt and when it is reissued.
+
+- `scripts/worker_sheet/sheet.html` — the source: the Ukrainian text of both sides, the print CSS for two A4 pages, placeholders build.mjs fills
+- `scripts/worker_sheet/build.mjs` — one PDF per table into `docs/worker-sheets/`: names filled, fonts embedded, the check code by `qrcode.react`, the picture with its marks, G8's folds, two pages checked — `TABLES`, `picture`, `checkCode`, `sheetFor`
+- `scripts/worker_sheet/stand_seed.py` — the throwaway stand for the picture: two free tables, their PCs enrolled and silent, into an empty `*_pg5` database
+- `scripts/worker_sheet/shoot.mjs` — the free table's screenshot per table at 1280×800 and the measured boxes of the four marks (`free-table-<code>.png`, `.json`)
+- `scripts/worker_sheet/quotes.json` — every screen sentence the sheet quotes, with the file that holds it
+- `scripts/check_worker_sheet.py` — the gate (in `scripts/ci/language.sh`): a quoted sentence gone from its file or from the sheet fails CI — `main`, `normalise`
 
 ## The warm standby (`scripts/standby/`)
 

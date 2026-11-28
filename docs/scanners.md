@@ -147,8 +147,10 @@ When the scanner beeps and the station neither sounds nor changes, go in this or
 4. **The station says «Станцію заблоковано. Введіть пароль планшета.»** — the kiosk lock. Nothing
    scans until the brigadier types the tablet password (`docs/stations.md`, «The kiosk-password rule»
    and «When a station refuses»).
-5. **The header says «Немає зв'язку»** — the station cannot reach the server; the scans are not
-   recorded. The network first, then the server.
+5. **The header says «Немає зв'язку»** — the station cannot reach the server. Since «СК-20» a scan
+   made then is kept on the device and sent when the connection returns («Збережено на цьому
+   пристрої — сервер не відповідає. Піде само, коли зв'язок повернеться», `docs/stations.md`,
+   «Scans that survive an outage»). The network first, then the server.
 6. **Count what was refused.** «Пристрої» under the PC or the tablet and «Звірка» → «Відмови
    сканування» show «відмов сьогодні: N» with the classes — дублікат, не той етап, у браку або
    списаний, хибний номер, стіл недоступний, бейдж не діє, забагато сканів, інше («СК-2»). Many
