@@ -2,17 +2,16 @@ import { expect, test } from '@playwright/test';
 
 import { desk, readSeed } from './fixtures.ts';
 
-// The «Схема залу» link docs/frontend.md:2195 describes is gone since 4ca470ce; a design pass decides.
-test.fixme('the hall plan fills from the workbook, and a table made on it becomes a row the plan points at', async ({
+test('the hall plan fills from the workbook, and a table made on it becomes a row the plan points at', async ({
     browser,
 }) => {
     const seed = readSeed();
     const admin = await desk(browser, seed.people.admin.cookie);
 
-    // The way in is the production panel: «Виробництво» → «Схема залу», which
-    // opens «Розподіл» in its «Схема» mode («Я-2»).
-    await admin.goto('/control-panel');
-    await admin.getByRole('tab', { name: 'Виробництво' }).click();
+    // The way in is a production tab of the one panel: «Схема залу» in the
+    // header of «Виробництво» opens «Розподіл» in its «Схема» mode in place
+    // («Я-2»; P-159 amendment 2, E9 — the link never left, the old way in did).
+    await admin.goto('/panel/production');
     await admin.getByRole('link', { name: 'Схема залу' }).click();
     await expect(admin.getByRole('button', { name: 'Схема', exact: true })).toHaveAttribute(
         'aria-pressed',

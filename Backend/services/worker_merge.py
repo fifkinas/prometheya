@@ -1724,6 +1724,58 @@ async def empty_card_holds(db: AsyncSession, worker_id: int) -> list[dict[str, A
     return [{"label": label, "count": count} for label, count in holds.items()]
 
 
+EMPTY_SAYS = (
+    "На картці немає відпрацьованих годин, виробітку, виплат і проходів. "
+    "Позначок відсутності: {n} — їх буде скасовано разом із карткою."
+)
+NOT_EMPTY_SAYS = "Видалити не можна — на картці є: {listed}."
+
+
+async def empty_preview(db: AsyncSession, worker_id: int, actor: Worker) -> dict[str, Any]:
+    """S3's dry run of `remove_empty`: what the card holds, read before the button.
+
+    Reads only, no lock: the act itself locks and checks again. `refusal` is
+    the sentence the act would refuse with for a reason other than what the
+    card holds (the creator's card, one's own, a hidden one, a number another
+    card claims) — then the button is not offered.
+    """
+    worker = await db.get(Worker, worker_id)
+    if worker is None or (worker.is_hidden and not sees_hidden(actor)):
+        raise NotFoundError(NOT_FOUND)
+    assert_can_manage(actor, worker)
+    holds = await empty_card_holds(db, worker.id)
+    absences = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(Attendance)
+                .where(Attendance.worker_id == worker.id)
+            )
+        ).scalar_one()
+    )
+    refusal: str | None = None
+    if worker.id == FIRST_CREATOR_ID:
+        refusal = "Картку Творця не видаляють"
+    elif worker.id == actor.id:
+        refusal = "Власну картку не видаляють"
+    elif worker.is_hidden:
+        refusal = "Прихована картка не видаляється: спершу зніміть з неї приховування"
+    elif not holds:
+        refusal = await number_blocker(db, worker)
+    listed = ", ".join(f"{h['label']} ({h['count']})" for h in holds)
+    return {
+        "id": worker.id,
+        "number": number_of(worker),
+        "full_name": str(worker.full_name or ""),
+        "archived": worker.archived_at is not None,
+        "empty": not holds,
+        "holds": holds,
+        "absences": absences,
+        "says": NOT_EMPTY_SAYS.format(listed=listed) if holds else EMPTY_SAYS.format(n=absences),
+        "refusal": refusal,
+    }
+
+
 async def remove_empty(db: AsyncSession, worker_id: int, actor: Worker) -> dict[str, Any]:
     """Remove a card typed by mistake that holds nothing a person did. No commit.
 

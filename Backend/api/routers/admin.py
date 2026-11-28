@@ -67,6 +67,7 @@ from services import (
     station_pin,
     trainee_promotions,
     worker_badges,
+    worker_duplicates,
     worker_journal,
     worker_merge,
 )
@@ -1166,6 +1167,81 @@ async def find_similar_workers(
             "detail": similar_people.similar_sentence(people) if people else None,
             "matches": similar_people.matches_payload(people),
         },
+    }
+
+
+@router.get("/workers/duplicates")
+async def list_possible_duplicates(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MERGE_WORKERS)),
+):
+    """«ДЛ-1c» S1: the open pairs and the pairs marked as two people.
+
+    The open pairs are every pair the matcher finds on the roster minus the
+    marked ones, plus each card archived as «Дубль реєстрації» with its best
+    match. A pair with a hidden card is not shown to a reader below the
+    stealth gate.
+    """
+    return {
+        "status": "success",
+        "data": {
+            "open": await worker_duplicates.open_pairs(db, current_user),
+            "distinct": await worker_duplicates.distinct_pairs(db, current_user),
+        },
+    }
+
+
+@router.get("/workers/removals")
+async def list_worker_removals(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MERGE_WORKERS)),
+):
+    """«ДЛ-1c» S1 block 3: the merged and removed cards, newest first (P-159 D8, A7)."""
+    return {"status": "success", "data": await worker_duplicates.removals(db, current_user)}
+
+
+class DistinctPairRequest(BaseModel):
+    """«Це різні люди»: two cards, either order."""
+
+    a: int
+    b: int
+
+
+@router.post("/workers/distinct-pairs")
+async def mark_distinct_pair(
+    body: DistinctPairRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MERGE_WORKERS)),
+):
+    """«ДЛ-1c» S1: the pair leaves the open list. Reversible, so no confirmation."""
+    await worker_duplicates.mark_distinct(db, body.a, body.b, current_user)
+    await db.commit()
+    return {"status": "success", "data": {"a": min(body.a, body.b), "b": max(body.a, body.b)}}
+
+
+@router.delete("/workers/distinct-pairs")
+async def unmark_distinct_pair(
+    a: int = Query(...),
+    b: int = Query(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MERGE_WORKERS)),
+):
+    """«ДЛ-1c» S1 «Зняти позначку»: the pair may be raised again."""
+    removed = await worker_duplicates.unmark_distinct(db, a, b, current_user)
+    await db.commit()
+    return {"status": "success", "data": {"removed": removed}}
+
+
+@router.get("/workers/{worker_id}/remove-empty-preview")
+async def preview_remove_empty_worker(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MERGE_WORKERS)),
+):
+    """«ДЛ-1c» S3: what the card holds, read before «Видалити порожню картку». Reads only."""
+    return {
+        "status": "success",
+        "data": await worker_merge.empty_preview(db, worker_id, current_user),
     }
 
 

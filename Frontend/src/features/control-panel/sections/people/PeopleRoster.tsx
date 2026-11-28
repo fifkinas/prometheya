@@ -9,13 +9,14 @@ import { Button, Card, EmptyState, Modal } from '@/components/ui';
 import BadgeSheetDialog from '@/features/control-panel/sections/people/BadgeSheetDialog';
 import PeopleList from '@/features/control-panel/sections/people/PeopleList';
 import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
+import DuplicatesPanel from '@/features/staff/DuplicatesPanel';
 import IncompleteWorkersPanel from '@/features/staff/IncompleteWorkersPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import TraineeEmploymentPanel from '@/features/staff/TraineeEmploymentPanel';
 import { TRADE_GROUPS, tradeGroupOf, type TradeGroup } from '@/lib/roles';
 
 /** The filters of the one list: who is on it, never a second screen. */
-export type RosterFilter = 'working' | 'trainees' | 'archive' | 'todo';
+export type RosterFilter = 'working' | 'trainees' | 'archive' | 'duplicates' | 'todo';
 
 type TradeFilter = 'all' | TradeGroup['key'];
 
@@ -31,6 +32,11 @@ interface PeopleRosterProps {
     canPrintBadges: boolean;
     /** archive_workers — the chip «Архів». */
     canArchive: boolean;
+    /**
+     * merge_workers — the chip «Можливі дублі» beside «Архів» («ДЛ-1c», S1),
+     * with the count of open pairs. Without the right no request is sent.
+     */
+    canMerge?: boolean;
     /**
      * The chip «До заповнення» — two worklists, each on its own route's
      * right: the blank cards on `register_workers` (`canSeeIncomplete`), the
@@ -99,7 +105,7 @@ function Chips<T extends string>({
  * Before, a person lived in two lists and three inner rows: «Люди › Люди»
  * with its five inner tabs and the HR page's «Штат» with its five, the
  * registration form in three places. Now the list is one object and
- * the chips «Працюють · Стажери · Архів · До заповнення» say who is on it —
+ * the chips «Працюють · Стажери · Архів · Можливі дублі · До заповнення» say who is on it —
  * filters, not tabs: the frame, the buttons and the trade chips stay put.
  * The trainees' decisions and «Не пройшли» are «Стажування»'s; the posts and
  * the payments are tabs of their own.
@@ -113,6 +119,7 @@ export default function PeopleRoster({
     offerNewWorker,
     canPrintBadges,
     canArchive,
+    canMerge = false,
     showTodo,
     canSeeIncomplete,
     canSetEmployment,
@@ -140,6 +147,13 @@ export default function PeopleRoster({
         enabled: showTodo && canSetEmployment,
     });
     const todoCount = (incomplete.data?.length ?? 0) + (finishedTrainees.data?.length ?? 0);
+    // The chip's count and the panel's first block are one read.
+    const duplicates = useQuery({
+        queryKey: staffKeys.duplicates(),
+        queryFn: staffApi.getDuplicates,
+        enabled: canMerge && workers !== null,
+    });
+    const duplicateCount = duplicates.data?.open.length ?? 0;
 
     // A person the search or the board named: opened once per ask. The panel
     // puts the ask back to null whenever the search opens, so the same
@@ -165,6 +179,15 @@ export default function PeopleRoster({
                   { id: 'working', label: 'Працюють', count: workers.length },
                   { id: 'trainees', label: 'Стажери', count: trainees.length },
                   ...(canArchive ? [{ id: 'archive' as const, label: 'Архів' }] : []),
+                  ...(canMerge
+                      ? [
+                            {
+                                id: 'duplicates' as const,
+                                label: 'Можливі дублі',
+                                ...(duplicateCount ? { count: duplicateCount } : {}),
+                            },
+                        ]
+                      : []),
                   ...(showTodo
                       ? [
                             {
@@ -240,6 +263,10 @@ export default function PeopleRoster({
             )}
 
             {filter === 'archive' && canArchive && <ArchivedWorkersPanel />}
+
+            {filter === 'duplicates' && canMerge && workers !== null && (
+                <DuplicatesPanel onOpen={(id) => onOpen(id)} />
+            )}
 
             {filter === 'todo' && showTodo && (
                 <div className="flex min-w-0 flex-col gap-5">

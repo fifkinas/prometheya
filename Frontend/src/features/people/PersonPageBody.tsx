@@ -1,5 +1,5 @@
-import { useId, type ReactNode } from 'react';
-import { Archive, Save, ShieldOff } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import { Archive, Merge, Save, ShieldOff, Trash2 } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
@@ -35,6 +35,9 @@ import PersonDayTimeline from '@/features/control-panel/sections/people/PersonDa
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { usePanelDay } from '@/features/panel/panelDay';
 import { doorLine } from '@/features/staff/doorLine';
+import MergePickerModal from '@/features/staff/MergePickerModal';
+import MergeWorkersModal from '@/features/staff/MergeWorkersModal';
+import RemoveEmptyDialog from '@/features/staff/RemoveEmptyDialog';
 import SimilarPeopleNotice from '@/features/staff/SimilarPeopleNotice';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { formatFullDate, hasStarted, todayLocalISO } from '@/lib/date';
@@ -74,6 +77,13 @@ interface PersonPageBodyProps {
      * way off the roster: «Видалити» and `delete_workers` open nothing.
      */
     canArchive: boolean;
+    /**
+     * merge_workers — «Об’єднати з іншою карткою…» and «Видалити порожню
+     * картку» beside «Архівувати» («ДЛ-1c», S3).
+     */
+    canMerge?: boolean;
+    /** After a merge started here: the card that stayed, whose journal has the line. */
+    onMerged?: (keptId: number) => void;
     viewerCode: string | null;
     viewerRole: string;
     /**
@@ -162,6 +172,8 @@ export default function PersonPageBody({
     canViewProduction,
     canCorrectProduction = false,
     canArchive,
+    canMerge = false,
+    onMerged,
     viewerCode,
     viewerRole,
     viewerRank = null,
@@ -178,6 +190,10 @@ export default function PersonPageBody({
     // «Р-27m»: the panel's day — today, or the one chosen in the bar.
     const panelDay = usePanelDay();
     const isToday = attDate === panelDay.today;
+    // «ДЛ-1c» S3: the picker, then «Об’єднання карток»; and the empty card's dry run.
+    const [picking, setPicking] = useState(false);
+    const [mergeInto, setMergeInto] = useState<number | null>(null);
+    const [removing, setRemoving] = useState(false);
     const d = useWorkerDossier({
         worker,
         canAssignRoles,
@@ -266,6 +282,37 @@ export default function PersonPageBody({
             {d.postChangeDialog}
             {/* «Ш-3»: «Архівувати …?» with its reason. */}
             {d.archiveDialog}
+            {canMerge && picking && (
+                <MergePickerModal
+                    isOpen
+                    workerId={worker.id}
+                    workerName={worker.full_name}
+                    onClose={() => setPicking(false)}
+                    onPick={(keptId) => {
+                        setPicking(false);
+                        setMergeInto(keptId);
+                    }}
+                />
+            )}
+            {canMerge && mergeInto !== null && (
+                <MergeWorkersModal
+                    isOpen
+                    removedId={worker.id}
+                    keptId={mergeInto}
+                    onClose={() => setMergeInto(null)}
+                    onMerged={(keptId) => (onMerged ? onMerged(keptId) : onClosed())}
+                />
+            )}
+            {canMerge && removing && (
+                <RemoveEmptyDialog
+                    isOpen
+                    workerId={worker.id}
+                    onClose={() => setRemoving(false)}
+                    onRemoved={onClosed}
+                    onMerge={() => setPicking(true)}
+                    onArchive={canArchive ? d.handleArchiveWorker : undefined}
+                />
+            )}
 
             <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                 {/* The page's one heading. A name is never cut: it wraps. */}
@@ -579,6 +626,28 @@ export default function PersonPageBody({
                                         </>
                                     )}
                                 </Button>
+                            )}
+                            {canMerge && !d.isFounder && (
+                                <>
+                                    <Button
+                                        variant="outline"
+                                        className="flex-1"
+                                        disabled={d.isSaving}
+                                        onClick={() => setPicking(true)}
+                                    >
+                                        <Merge size={16} aria-hidden="true" />
+                                        Об’єднати з іншою карткою…
+                                    </Button>
+                                    <Button
+                                        variant="outline"
+                                        className="flex-1"
+                                        disabled={d.isSaving}
+                                        onClick={() => setRemoving(true)}
+                                    >
+                                        <Trash2 size={16} aria-hidden="true" />
+                                        Видалити порожню картку
+                                    </Button>
+                                </>
                             )}
                             {/* Why «Зберегти» is grey — said once, quietly, and
                                 gone with the first change. */}
