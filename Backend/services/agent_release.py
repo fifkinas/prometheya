@@ -75,9 +75,12 @@ SIGNERS_FILE = "release_signers"
 # The agent refuses a bigger download (A2); so does the server's copy.
 MAX_RELEASE_BYTES = 512 * 1024
 
-# The same line the launcher reads (P-175 «The wire»): `AGENT_VERSION = "1.4"`.
-VERSION_LINE = re.compile(r'^AGENT_VERSION = "([0-9]+(?:\.[0-9]+)*)"[ \t]*$', re.MULTILINE)
-INSTALLER_LINE = re.compile(r"^REQUIRES_INSTALLER = ([0-9]+)[ \t]*$", re.MULTILINE)
+# The same line the launcher and the agent read (P-175 «The wire»):
+# `AGENT_VERSION = "1.4"` -- digits, one to four parts, nothing else on the
+# line. A looser rule here would offer a release every PC refuses as `version`,
+# and `version` halts the rollout (review «pg6r», finding 7).
+VERSION_LINE = re.compile(r'^AGENT_VERSION = "([0-9]{1,6}(?:\.[0-9]{1,6}){0,3})"$', re.MULTILINE)
+INSTALLER_LINE = re.compile(r"^REQUIRES_INSTALLER = ([0-9]{1,4})$", re.MULTILINE)
 
 # The first agent that can update itself, and the installer generation that
 # brings its launcher (D14). Below either, the PC «сам не оновлюється».
@@ -248,6 +251,9 @@ HALT_MESSAGE = (
 ROLLOUT_MESSAGE = "Агент {n} стоїть на всіх ПК, що оновлюються самі: {k}."
 
 BAD_ACK = "Ця відповідь не підходить до стану оновлення."
+# The `staged` ack re-ran the guards and one said no; the PC undoes its trial and
+# answers `refused busy` (review «pg6r», finding 1).
+NOT_NOW = "ПК «{pc}» зараз не можна оновлювати: стіл почав працювати."
 
 
 # ==========================================
@@ -457,12 +463,16 @@ def pick_canary(
 ) -> PrintAgent | None:
     """D8: the PC named in the setting, else the lowest id -- skipping one off for 24 h.
 
-    A candidate already on the release keeps the turn however long it is off:
-    its proof is made. Otherwise a PC silent for a day while an update waits
-    hands the turn to the next.
+    A held PC and one whose installer is below the release's never take it, so
+    neither may be the canary: every other PC would wait on it for ever (review
+    «pg6r», finding 5). A candidate already on the release keeps the turn
+    however long it is off: its proof is made. Otherwise a PC silent for a day
+    while an update waits hands the turn to the next.
     """
     ordered = sorted(pcs, key=lambda pc: (pc.id != chosen_id, pc.id))
     for pc in ordered:
+        if pc.update_hold or generation_of(pc) < rel.requires_installer:
+            continue
         if (version_tuple(pc.agent_version) or ()) >= rel.key:
             return pc
         seen = pc.last_seen_at
@@ -702,6 +712,7 @@ async def check(
                         AgentUpdate.state.in_(OPEN),
                         AgentUpdate.to_version == rel.version,
                         AgentUpdate.agent_id != fleet.canary.id,
+                        AgentUpdate.agent_id != agent.id,
                     )
                 )
             ).scalar_one()
@@ -884,6 +895,21 @@ async def ack(
         if row.state == "offered" or (row.state == "deferred" and row.reason is None):
             if row.state == "deferred" and await open_attempt(db, agent.id) is not None:
                 return True
+            # The guards once more, as at the poll that repeated the offer: a
+            # seat taken or a scan made in between keeps the PC on its version.
+            rel = release()
+            verdict = (
+                await check(db, agent, rel, now, by=row.by)
+                if rel.version == row.to_version
+                else _no("release")
+            )
+            if not verdict.ok:
+                # Nothing was written; the commit ends the row lock.
+                await db.commit()
+                logger.info(
+                    f"[АГЕНТ] ПК «{pc}»: перезапуск на {version} відхилено ({verdict.code})"
+                )
+                raise ConflictError(verdict.detail or NOT_NOW.format(pc=pc))
             row.state = "staged"
             row.staged_at = now
             row.finished_at = None
@@ -914,6 +940,14 @@ async def ack(
             agents.clear_updating(agent.id)
             if row.state == "failed" and not was_failed:
                 failed_now.append(row.id)
+        elif row.state == "done" and reason in ("crash", "hang"):
+            # The launcher's fall-back after promotion (review «pg6r», finding 4):
+            # the version answered «running» and then kept crashing. It is
+            # failed here like a trial that crashed, and the halt rules apply.
+            row.state = "failed"
+            row.reason = reason
+            row.finished_at = now
+            failed_now.append(row.id)
     else:
         raise ValidationError(BAD_ACK)
     await db.flush()

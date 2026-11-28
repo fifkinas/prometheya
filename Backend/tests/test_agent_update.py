@@ -8,6 +8,7 @@ is skipped only off CI when the tool is absent.
 """
 
 import hashlib
+import itertools
 import os
 import shutil
 import subprocess
@@ -174,7 +175,7 @@ def _refused(server: Server, reason: str) -> None:
 
 
 def test_an_offer_in_an_idle_round_is_staged_put_on_trial_acked_and_the_process_exits(state):
-    server = Server([_poll(update=_offer()), _poll()])
+    server = Server([_poll(update=_offer()), _poll(update=_offer())])
     station = Agent(server, state)
 
     station.run(rounds=5)
@@ -193,7 +194,7 @@ def test_an_offer_in_an_idle_round_is_staged_put_on_trial_acked_and_the_process_
 
 
 def test_main_ends_with_exit_0_after_staging_so_systemd_starts_the_launcher(state, monkeypatch):
-    server = Server([_poll(update=_offer()), _poll()])
+    server = Server([_poll(update=_offer()), _poll(update=_offer())])
     station = Agent(server, state)
     monkeypatch.setattr(agent, "load_config", lambda path: agent.Config("https://x", "MOCK", ""))
     monkeypatch.setattr(agent, "read_key", lambda: "k")
@@ -375,6 +376,26 @@ def test_a7_a_label_in_the_last_round_is_printed_and_the_update_waits_as_busy(st
     _nothing_staged(state)
 
 
+def test_a7_an_answer_that_no_longer_carries_the_offer_is_busy_and_nothing_restarts(state):
+    """Review «pg6r», finding 1: the server dropped the offer at A7 -- somebody sat down."""
+    server = Server([_poll(update=_offer()), _poll(), _poll()])
+    station = Agent(server, state)
+
+    station.run(rounds=1)
+
+    _refused(server, "busy")
+    _nothing_staged(state)
+
+
+def test_a7_an_answer_with_another_attempt_is_busy(state):
+    server = Server([_poll(update=_offer()), _poll(update=_offer(attempt=8)), _poll()])
+
+    Agent(server, state).run(rounds=1)
+
+    _refused(server, "busy")
+    _nothing_staged(state)
+
+
 def test_a7_a_command_in_the_last_round_is_busy_too(state):
     server = Server(
         [
@@ -416,7 +437,7 @@ def test_a_label_printed_minutes_ago_makes_the_offer_busy_until_ten_minutes_pass
     assert server.gets() == []
 
     station.clock += 61
-    server.polls = [_poll(update=_offer(attempt=8)), _poll()]
+    server.polls = [_poll(update=_offer(attempt=8)), _poll(update=_offer(attempt=8))]
     station.run(rounds=1)
     assert server.update_acks()[-1] == {
         "attempt": 8,
@@ -433,9 +454,11 @@ def test_a_fresh_start_counts_as_idle(state):
     assert station.idle()
 
 
-def test_a_staged_ack_nobody_heard_undoes_the_trial_and_the_agent_keeps_running(state):
+def test_a_staged_ack_nobody_heard_is_refused_busy_on_the_next_round(state):
+    """Review «pg6r», finding 3: the server may have written `staged` and lost only the answer."""
     server = Server(
-        [_poll(update=_offer()), _poll(), _poll()], acks=[OSError("network is unreachable")]
+        [_poll(update=_offer()), _poll(update=_offer()), _poll()],
+        acks=[OSError("network is unreachable")],
     )
 
     Agent(server, state).run(rounds=2)
@@ -443,6 +466,61 @@ def test_a_staged_ack_nobody_heard_undoes_the_trial_and_the_agent_keeps_running(
     assert not state.trial.exists()
     assert not (state.versions / "1.4").exists()
     assert server.poll_count() == 3, "the loop went on polling on 1.3"
+    assert server.update_acks() == [
+        {"attempt": 7, "version": "1.4", "status": "staged", "reason": ""},
+        {"attempt": 7, "version": "1.4", "status": "refused", "reason": "busy"},
+    ]
+    assert not state.unheard_path.exists(), "the note ends once the server answered"
+
+
+@pytest.mark.parametrize("answer", [OSError("unreachable"), (502, {})], ids=["network", "502"])
+def test_an_unheard_staged_leaves_a_note_that_survives_until_the_server_answers(state, answer):
+    server = Server(
+        [_poll(update=_offer()), _poll(update=_offer()), _poll()],
+        acks=[answer, OSError("still unreachable")],
+    )
+    station = Agent(server, state)
+
+    station.run(rounds=1)
+
+    assert state.unheard() == ("1.4", 7)
+    station.run(rounds=1)
+    assert state.unheard() == ("1.4", 7), "a refusal that did not arrive is sent again"
+    station.run(rounds=1)
+    assert not state.unheard_path.exists()
+    assert [a["status"] for a in server.update_acks()] == ["staged", "refused", "refused"]
+
+
+def test_a_staged_ack_answered_404_leaves_no_note(state):
+    server = Server(
+        [_poll(update=_offer()), _poll(update=_offer()), _poll()],
+        acks=[(404, {"detail": "Такого оновлення для цього ПК немає."})],
+    )
+
+    Agent(server, state).run(rounds=2)
+
+    assert not state.unheard_path.exists()
+    assert [a["status"] for a in server.update_acks()] == ["staged"]
+    _nothing_staged(state)
+
+
+def test_a_staged_ack_the_server_refuses_with_409_undoes_the_trial_and_says_busy(state):
+    """Review «pg6r», finding 1: the server re-ran its guards on `staged` and one said no."""
+    server = Server(
+        [_poll(update=_offer()), _poll(update=_offer()), _poll()],
+        acks=[(409, {"detail": "ПК «Тестовий ПК» зараз не можна оновлювати"})],
+    )
+    station = Agent(server, state)
+
+    station.run(rounds=2)
+
+    assert server.update_acks() == [
+        {"attempt": 7, "version": "1.4", "status": "staged", "reason": ""},
+        {"attempt": 7, "version": "1.4", "status": "refused", "reason": "busy"},
+    ]
+    _nothing_staged(state)
+    assert not state.unheard_path.exists()
+    assert server.poll_count() == 3, "the agent stayed on its version and polled on"
 
 
 @pytest.mark.parametrize(
@@ -487,7 +565,10 @@ def test_on_trial_the_first_act_is_running_then_it_promotes_itself_and_prunes(st
         {"attempt": 9, "version": agent.AGENT_VERSION, "status": "running", "reason": ""},
     )
     assert len(server.update_acks()) == 1, "running is sent once"
-    assert state.current.read_text() == f"{agent.AGENT_VERSION}\n"
+    # The attempt beside the version: the launcher's fall-back after promotion
+    # reports it (review «pg6r», finding 4).
+    assert state.current.read_text() == f"{agent.AGENT_VERSION}\n9\n"
+    assert state.current_version() == agent.AGENT_VERSION
     assert not state.trial.exists()
     assert not state.trial_alive.exists()
     # The new current and the one before it stay; older ones go.
@@ -512,6 +593,52 @@ def test_on_trial_it_touches_trial_alive_at_start_and_on_every_turn_even_offline
     assert len(stamps) >= 3
     assert state.trial.exists(), "not promoted without the server's 200"
     assert station.on_trial == (agent.AGENT_VERSION, 9)
+
+
+class TimingOut(Server):
+    """A server that accepts and never answers: every request takes its whole timeout."""
+
+    def __init__(self) -> None:
+        super().__init__([_poll()])
+        self.station: Agent | None = None
+
+    def post(self, path: str, payload: dict, key: str | None = None, timeout: float = 0.0):
+        assert self.station is not None and timeout > 0
+        self.calls.append((path, payload))
+        self.station.clock += timeout
+        raise TimeoutError("timed out")
+
+
+def test_on_trial_a_server_that_times_out_never_lets_trial_alive_age_a_minute(state):
+    """Review «pg6r», finding 2: ack 15 s + poll 40 s + the backoff once outran the launcher's 60 s.
+
+    Ten minutes of a server that times out on every request: the longest gap
+    between two touches of `trial.alive` stays under the launcher's minute, so
+    it never reads the version as hung -- and the version stays unpromoted, so
+    the launcher's ten-minute network rule is what ends the trial.
+    """
+    _on_trial(state)
+    server = TimingOut()
+    station = Agent(server, state)
+    server.station = station
+
+    def pause(seconds: float) -> None:
+        station.sleeps.append(seconds)
+        station.clock += seconds
+
+    station._pause_for = pause  # type: ignore[method-assign]
+    touches: list[float] = []
+    state.touch_alive = lambda: touches.append(station.clock)  # type: ignore[method-assign]
+    start = station.clock
+
+    while station.clock - start < 600:
+        station.run(rounds=1)
+
+    gaps = [later - earlier for earlier, later in itertools.pairwise(touches)]
+    assert touches[0] == start
+    assert max(gaps) < 60 - agent.TRIAL_SLEEP_SLICE_SECONDS
+    assert station.on_trial == (agent.AGENT_VERSION, 9), "never promoted without the server"
+    assert state.trial.exists()
 
 
 def test_on_trial_a_long_sleep_is_sliced_so_the_launcher_sees_it_alive(state):

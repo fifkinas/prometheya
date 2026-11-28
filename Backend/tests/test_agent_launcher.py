@@ -51,7 +51,9 @@ ATTEMPT = "11"
 #   promote -- logs, writes `current`, drops the trial, exits 0;
 #   crash   -- logs and exits 3 before promoting;
 #   hang    -- logs and sleeps without ever touching trial.alive;
-#   offline -- logs and touches trial.alive forever, never promoting.
+#   offline -- logs and touches trial.alive forever, never promoting;
+#   slow    -- logs, sleeps SLOW seconds (the environment's, 0 if unset), exits 3;
+#   stage   -- logs, writes a `trial` for 9.9 the way an agent staging an update does, exits 0.
 STAND_IN = """\
 AGENT_VERSION = "{version}"
 REQUIRES_INSTALLER = 3
@@ -69,6 +71,12 @@ if MODE == "promote":
     sys.exit(0)
 if MODE == "crash":
     sys.exit(3)
+if MODE == "slow":
+    time.sleep(float(os.environ.get("SLOW", "0")))
+    sys.exit(3)
+if MODE == "stage":
+    (state / "trial").write_text("9.9\\n12\\n")
+    sys.exit(0)
 if MODE == "hang":
     time.sleep(120)
 while True:
@@ -325,6 +333,81 @@ def test_a_trial_already_in_failed_is_cleared_quietly(stand):
     assert stand.read("last_fallback") is None
 
 
+# ---- After promotion: three quick exits fall back (review «pg6r», finding 4)
+
+
+def test_three_quick_exits_of_current_put_it_in_failed_and_the_previous_version_runs(stand):
+    stand.version("1.3.1")
+    stand.version("1.4", mode="crash")
+    (stand.state / "current").write_text(f"1.4\n{ATTEMPT}\n")
+
+    first = stand.run("run")
+    second = stand.run("run")
+
+    assert (first.returncode, second.returncode) == (3, 3), "systemd starts it again in 5 s"
+    assert stand.read("current.quick") == "1.4 2\n"
+    assert stand.read("failed") is None
+
+    stand.run("run")
+
+    assert stand.ran() == ["1.4 run", "1.4 run", "1.4 run", "1.3.1 run"]
+    assert stand.read("failed") == "1.4\n"
+    assert stand.read("last_fallback") == f"1.4\ncrash\n{ATTEMPT}\n"
+    assert stand.read("current") == "1.3.1\n"
+
+
+def test_three_quick_exits_with_no_previous_version_run_the_floor(stand):
+    stand.version("1.4", mode="crash")
+    (stand.state / "current").write_text("1.4\n")
+
+    for _ in range(3):
+        stand.run("run")
+
+    assert stand.ran() == ["1.4 run", "1.4 run", "1.4 run", f"{FLOOR} run"]
+    assert stand.read("failed") == "1.4\n"
+    assert stand.read("last_fallback") == "1.4\ncrash\n0\n"
+    assert stand.read("current") is None
+
+
+def test_a_run_that_lasts_resets_the_count_of_quick_exits(stand):
+    stand.version("1.4", mode="slow")
+    (stand.state / "current").write_text(f"1.4\n{ATTEMPT}\n")
+
+    stand.run("run")
+    stand.run("run")
+    assert stand.read("current.quick") == "1.4 2\n"
+    stand.run("run", SLOW="2.2", PROMETHEYA_QUICK_EXIT="1")
+    assert stand.read("current.quick") == "1.4 0\n"
+    stand.run("run")
+
+    assert stand.read("current.quick") == "1.4 1\n"
+    assert stand.read("failed") is None
+    assert stand.ran() == ["1.4 run"] * 4
+
+
+def test_an_exit_that_staged_a_newer_version_is_not_a_quick_exit(stand):
+    stand.version("1.4", mode="stage")
+    (stand.state / "current").write_text(f"1.4\n{ATTEMPT}\n")
+    (stand.state / "current.quick").write_text("1.4 2\n")
+
+    done = stand.run("run")
+
+    assert done.returncode == 0
+    assert stand.read("current.quick") is None
+    assert stand.read("failed") is None
+    assert stand.read("trial") == "9.9\n12\n"
+
+
+def test_the_floor_is_exec_ed_and_never_counted(stand):
+    stand.run("run")
+    stand.run("run")
+    stand.run("run")
+
+    assert stand.ran() == [f"{FLOOR} run"] * 3
+    assert stand.read("current.quick") is None
+    assert stand.read("failed") is None
+
+
 def test_enroll_passes_through_untouched_and_leaves_the_trial_alone(stand):
     stand.version("1.4", mode="promote")
     stand.trial("1.4")
@@ -410,6 +493,17 @@ def test_the_launcher_and_the_agent_read_the_same_version_line(tmp_path, text):
     out = _sh(f"{_functions('is_version', 'version_of')}\nversion_of '{path}' || true")
 
     assert (out or None) == agent.release_version(text)
+
+
+def test_bootstrap_writes_the_installer_generation_with_one_printf_line():
+    """Review «pg6r», finding 8: heredoc damage had put a real line break inside the quotes."""
+    text = (REPO / "scripts" / "station-agent" / "bootstrap.sh").read_text(encoding="utf-8")
+    line = (
+        "printf '%s\\n' \"$INSTALLER_GENERATION\" > "
+        "/usr/local/lib/prometheya-agent/installer_generation"
+    )
+
+    assert text.splitlines().count(line) == 1
 
 
 @pytest.mark.parametrize(("asked", "kept"), [("3", "3"), ("1000", "60"), ("0", "60"), ("x", "60")])

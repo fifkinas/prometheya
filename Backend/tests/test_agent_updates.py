@@ -300,6 +300,52 @@ def test_a_file_without_the_version_line_is_no_release(tmp_path):
     assert rel_mod.read_release(directory).signed is False
 
 
+def test_read_release_reads_the_trees_own_agent_py():
+    """Review «pg6r», finding 7: the server offers the version every PC reads off the same file."""
+    from station_agent import agent
+
+    release = rel_mod.read_release(rel_mod.RELEASE_DIR)
+
+    assert release.signed
+    assert release.version == agent.AGENT_VERSION
+    assert release.version == agent.release_version(release.body.decode("utf-8"))
+    assert release.requires_installer == agent.REQUIRES_INSTALLER
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'AGENT_VERSION = "1.4"\n',
+        'AGENT_VERSION = "1.4" \n',
+        'AGENT_VERSION = "1.4"\t\n',
+        'AGENT_VERSION = "1.4"\r\n',
+        'AGENT_VERSION = "1.2.3.4.5"\n',
+        'AGENT_VERSION = "1..4"\n',
+        'AGENT_VERSION = "1234567"\n',
+        'AGENT_VERSION = "1.4; rm -rf /"\n',
+        'x = 1\nAGENT_VERSION = "1.10"\nAGENT_VERSION = "9.9"\n',
+    ],
+)
+def test_the_server_reads_the_version_line_exactly_as_the_agent_does(text):
+    from station_agent import agent
+
+    found = rel_mod.VERSION_LINE.search(text)
+
+    assert (found.group(1) if found else None) == agent.release_version(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["REQUIRES_INSTALLER = 3\n", "REQUIRES_INSTALLER = 3 \n", "REQUIRES_INSTALLER = 12345\n"],
+)
+def test_the_server_reads_the_installer_line_exactly_as_the_agent_does(text):
+    from station_agent import agent
+
+    found = rel_mod.INSTALLER_LINE.search(text)
+
+    assert (int(found.group(1)) if found else None) == agent.release_installer(text)
+
+
 def test_the_poll_body_fact_is_bounded_and_cleaned():
     facts = clean_self_update(
         {
@@ -649,6 +695,65 @@ async def test_a_canary_silent_for_a_day_hands_the_turn_on(db, signed):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["held", "installer"])
+async def test_a_lowest_id_pc_that_cannot_take_the_release_is_not_the_canary(db, tmp_path, why):
+    """Review «pg6r», finding 5: it would have kept every other PC waiting on it for ever."""
+    release = rel_mod.use_release(
+        _write_release(tmp_path / "needs4", NEW, signed=True, installer=4)
+        if why == "installer"
+        else _write_release(tmp_path / "plain", NEW, signed=True)
+    )
+    stuck, _ = await a_pc(db, name="Тестовий ПК 0", generation=3)
+    if why == "held":
+        stuck.update_hold = True
+    pc, _ = await a_pc(db, name="Тестовий ПК 1", generation=4)
+    await db.flush()
+
+    verdict = await rel_mod.check(db, pc, release, datetime.now(UTC))
+
+    assert verdict.ok, verdict
+    fleet = await rel_mod._fleet(db, release, await ensure_settings(db), datetime.now(UTC))
+    assert fleet.canary is not None and fleet.canary.id == pc.id
+
+
+@pytest.mark.asyncio
+async def test_a_held_canary_named_in_the_setting_hands_the_turn_to_the_lowest_id(db, signed):
+    first, _ = await a_pc(db, name="Тестовий ПК 0")
+    named, _ = await a_pc(db, name="Тестовий ПК 1")
+    named.update_hold = True
+    (await ensure_settings(db)).agent_canary_id = named.id
+    await db.flush()
+
+    fleet = await rel_mod._fleet(db, signed, await ensure_settings(db), datetime.now(UTC))
+
+    assert fleet.canary is not None and fleet.canary.id == first.id
+
+
+@pytest.mark.asyncio
+async def test_the_wave_count_leaves_out_the_asking_pcs_own_open_row(db, signed):
+    """Review «pg6r», finding 6: at exactly five in flight a PC's own offer was withheld."""
+    canary, _ = await a_pc(db, name="Тестовий ПК 0")
+    await done_row(db, canary, minutes_ago=40)
+    flying = [await a_pc(db, name=f"Тестовий ПК {i}") for i in range(1, 6)]
+    for pc, _ in flying:
+        db.add(
+            AgentUpdate(
+                agent_id=pc.id,
+                from_version=OLD,
+                to_version=NEW,
+                by="auto",
+                offered_at=datetime.now(UTC),
+                state="offered",
+            )
+        )
+    await db.flush()
+
+    verdict = await rel_mod.check(db, flying[0][0], signed, datetime.now(UTC))
+
+    assert verdict.ok, "four others in flight; its own offer is not a fifth"
+
+
+@pytest.mark.asyncio
 async def test_no_more_than_five_pcs_are_in_flight_after_the_canary(db, signed):
     canary, _ = await a_pc(db, name="Тестовий ПК 0")
     await done_row(db, canary, minutes_ago=40)
@@ -748,6 +853,99 @@ async def test_a_dead_network_halts_nobody_and_says_nothing(db, client, signed, 
 
 
 @pytest.mark.asyncio
+async def test_staged_reruns_the_guards_and_a_seat_taken_since_the_offer_is_a_409(
+    db, client, signed, told
+):
+    """Review «pg6r», finding 1: someone sat down between the offer and the restart."""
+    table = await a_table(db, "upd_seat", "Збирання 9")
+    pc, key = await a_pc(db, units=["upd_seat"])
+    offer = await rel_mod.offer_for(db, pc)
+    assert offer is not None
+    db.add(WorkplaceBinding(workplace_id=table.id, worker_id=None))
+    await db.commit()
+
+    staged = {"attempt": offer["attempt"], "version": NEW, "status": "staged"}
+    answer = await client.post(ACK, json=staged, headers=bearer(key))
+
+    assert answer.status_code == 409
+    assert "Тестовий ПК 1" in answer.json()["detail"]
+    [row] = await rows(db, pc.id)
+    assert row.state == "offered"
+    assert agents.updating_pc(pc.id) is None, "a print is not told the PC is updating"
+
+    busy = {**staged, "status": "refused", "reason": "busy"}
+    assert (await client.post(ACK, json=busy, headers=bearer(key))).status_code == 200
+    [row] = await rows(db, pc.id)
+    assert (row.state, row.reason) == ("refused", "busy")
+    assert told == [] and await journal(db) == []
+
+
+@pytest.mark.asyncio
+async def test_a_staged_ack_with_every_guard_holding_is_accepted(db, client, signed):
+    pc, key = await a_pc(db)
+    offer = await rel_mod.offer_for(db, pc)
+    assert offer is not None
+
+    staged = {"attempt": offer["attempt"], "version": NEW, "status": "staged"}
+    assert (await client.post(ACK, json=staged, headers=bearer(key))).status_code == 200
+    [row] = await rows(db, pc.id)
+    assert row.state == "staged"
+
+
+@pytest.mark.asyncio
+async def test_refused_busy_after_staged_closes_the_row_without_a_halt(db, client, signed, told):
+    """Review «pg6r», finding 3: the PC never heard the 200 of its `staged` and says `busy` later."""
+    first, key = await a_pc(db, name="Тестовий ПК 0")
+    second, _ = await a_pc(db, name="Тестовий ПК 1")
+    offer = await rel_mod.offer_for(db, first)
+    assert offer is not None
+    staged = {"attempt": offer["attempt"], "version": NEW, "status": "staged"}
+    assert (await client.post(ACK, json=staged, headers=bearer(key))).status_code == 200
+
+    busy = {**staged, "status": "refused", "reason": "busy"}
+    assert (await client.post(ACK, json=busy, headers=bearer(key))).status_code == 200
+
+    [row] = await rows(db, first.id)
+    assert (row.state, row.reason) == ("refused", "busy")
+    assert agents.updating_pc(first.id) is None
+    assert await rel_mod.settle(db, datetime.now(UTC) + timedelta(minutes=20)) == []
+    assert await rel_mod.halt_of(db, NEW) is None
+    assert (await rel_mod.check(db, second, signed, datetime.now(UTC), by="button")).ok
+    assert told == [] and await journal(db) == []
+
+
+@pytest.mark.asyncio
+async def test_rolled_back_crash_on_a_done_row_fails_it_and_halts_the_version(
+    db, client, signed, told
+):
+    """Review «pg6r», finding 4: the launcher fell back after promotion -- three quick crashes."""
+    first, key = await a_pc(db, name="Тестовий ПК 0")
+    second, _ = await a_pc(db, name="Тестовий ПК 1")
+    offer = await rel_mod.offer_for(db, first)
+    assert offer is not None
+    for status in ("staged", "running"):
+        body = {"attempt": offer["attempt"], "version": NEW, "status": status}
+        assert (await client.post(ACK, json=body, headers=bearer(key))).status_code == 200
+
+    back = {"attempt": offer["attempt"], "version": NEW, "status": "rolled_back", "reason": "crash"}
+    assert (await client.post(ACK, json=back, headers=bearer(key))).status_code == 200
+
+    [row] = await rows(db, first.id)
+    assert (row.state, row.reason) == ("failed", "crash")
+    verdict = await rel_mod.check(db, second, signed, datetime.now(UTC), by="button")
+    assert verdict.code == "halted"
+    assert (await journal(db))[-1] == (
+        "Агент на ПК «Тестовий ПК 0»: версія 1.4 не запустилась (впала під час запуску), "
+        "ПК працює на 1.3"
+    )
+    assert len(told) == 1 and "зупинено" in told[0]
+
+    # Said twice, it changes nothing more.
+    assert (await client.post(ACK, json=back, headers=bearer(key))).status_code == 200
+    assert len(told) == 1
+
+
+@pytest.mark.asyncio
 async def test_a_busy_refusal_is_a_row_and_nothing_else(db, client, signed, told):
     pc, key = await a_pc(db)
     offer = await rel_mod.offer_for(db, pc)
@@ -787,6 +985,11 @@ async def test_running_marks_done_journals_it_and_telegram_hears_the_end_of_the_
         assert pc.agent_version == NEW
         if pc is first:
             assert told == [], "one PC of two is not the end"
+            await db.execute(
+                AgentUpdate.__table__.update()
+                .where(AgentUpdate.agent_id == first.id)
+                .values(finished_at=datetime.now(UTC) - timedelta(minutes=31))
+            )
 
     assert [r.state for r in await rows(db)] == ["done", "done"]
     assert await journal(db) == [
