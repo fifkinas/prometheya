@@ -43,6 +43,7 @@ FILES=(
     "install.md:scripts/station-kiosk/install.md"
     "station-agent/bootstrap.sh:scripts/station-agent/bootstrap.sh"
     "station-agent/agent.py:Backend/station_agent/agent.py"
+    "station-agent/release_signers:Backend/station_agent/release_signers"
     "station-agent/prometheya-agent:scripts/station-agent/prometheya-agent"
     "station-agent/prometheya-print-agent.service:scripts/station-agent/prometheya-print-agent.service"
     "station-agent/agent.toml.example:scripts/station-agent/agent.toml.example"

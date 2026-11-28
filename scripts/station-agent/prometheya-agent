@@ -1,8 +1,143 @@
 #!/bin/sh
-# /usr/local/bin/prometheya-agent -- two lines so the unit and the installer
-# both have one name to type instead of a path into /usr/local/lib.
+# /usr/local/bin/prometheya-agent -- picks which agent.py runs, on every start («ПГ-6a», plan P-175).
 #
 #     sudo -u printagent prometheya-agent enroll AB3K-7XQ2
 #     systemctl enable --now prometheya-print-agent
 #
-exec /usr/bin/python3 /usr/local/lib/prometheya-agent/agent.py "$@"
+# This file is the trust boundary of the agent's self-update. It is installed
+# root-owned by bootstrap.sh and runs as `printagent`, beside two more root-owned
+# files: the floor agent.py and release_signers (the public half of the release
+# key). The state directory is the agent user's own and none of it is trusted:
+# a version there runs only when its signature verifies against release_signers,
+# it declares a version above the floor's, and it has not failed here (D4).
+#
+# `run` with a version on trial (D5): this shell stays the parent, starts the
+# version as a child and watches it. The child promotes itself (writes
+# `current`) once the server answers its first ack. Before that:
+#   - it exits      -> a failed start; the second one puts it in `failed`;
+#   - trial.alive does not change for STALE s -> a hang: killed, `failed`;
+#   - alive, unpromoted for UNPROMOTED s -> the network, not the version:
+#     killed, the trial cleared WITHOUT `failed`.
+# Each fall-back leaves `last_fallback` (version, reason, attempt) for the
+# version that runs next to report once, and that version is started at once.
+# The clocks are this loop's own ticks, not the wall clock: a PC whose time is
+# set by NTP after boot must not read the jump as a hang.
+#
+# Any other subcommand (enroll, selftest) goes straight to the chosen version.
+set -u
+
+LIB=/usr/local/lib/prometheya-agent
+PYTHON=/usr/bin/python3
+SSH_KEYGEN=/usr/bin/ssh-keygen
+STATE=${STATE_DIRECTORY:-/var/lib/prometheya-agent}
+FLOOR=$LIB/agent.py
+SIGNERS=$LIB/release_signers
+
+STALE=60
+UNPROMOTED=600
+STARTS=2
+# The unit's environment may shrink the two clocks (the tests do), never stretch them.
+shrink() {
+    case "$2" in
+        '' | *[!0-9]*) echo "$1" ;;
+        *) if [ "$2" -ge 1 ] && [ "$2" -lt "$1" ]; then echo "$2"; else echo "$1"; fi ;;
+    esac
+}
+STALE=$(shrink "$STALE" "${PROMETHEYA_TRIAL_STALE:-}")
+UNPROMOTED=$(shrink "$UNPROMOTED" "${PROMETHEYA_TRIAL_UNPROMOTED:-}")
+
+is_version() { printf '%s\n' "$1" | grep -Eqx '[0-9]{1,6}(\.[0-9]{1,6}){0,3}'; }
+
+# The version a file declares on its own line; the agent's VERSION_LINE_RE and
+# the server read the same line the same way.
+version_of() {
+    v=$(sed -n 's/^AGENT_VERSION = "\([0-9][0-9.]*\)"$/\1/p' "$1" 2>/dev/null | head -n 1)
+    is_version "$v" && printf '%s' "$v"
+}
+
+# $1 above $2, as up to four integers, missing places zero: 1.10 is above 1.9.
+above() {
+    a=$1 b=$2
+    for _ in 1 2 3 4; do
+        x=${a%%.*} y=${b%%.*}
+        case "$a" in *.*) a=${a#*.} ;; *) a= ;; esac
+        case "$b" in *.*) b=${b#*.} ;; *) b= ;; esac
+        [ "${x:-0}" -gt "${y:-0}" ] && return 0
+        [ "${x:-0}" -lt "${y:-0}" ] && return 1
+    done
+    return 1
+}
+
+failed() { [ -f "$STATE/failed" ] && grep -qxF "$1" "$STATE/failed"; }
+
+verified() {
+    [ -f "$1/agent.py" ] && [ -f "$1/agent.py.sig" ] &&
+        "$SSH_KEYGEN" -Y verify -f "$SIGNERS" -I prometheya-agent-release -n prometheya-agent \
+            -s "$1/agent.py.sig" < "$1/agent.py" > /dev/null 2>&1
+}
+
+# A version in the state directory that may run: the four checks of D4, the signature last.
+usable() {
+    is_version "$1" && [ "$(version_of "$STATE/versions/$1/agent.py")" = "$1" ] &&
+        above "$1" "$FLOOR_VERSION" && ! failed "$1" && verified "$STATE/versions/$1"
+}
+
+pick() {
+    v=$(head -n 1 "$STATE/current" 2>/dev/null)
+    if [ -n "$v" ] && usable "$v"; then CHOSEN=$STATE/versions/$v/agent.py; else CHOSEN=$FLOOR; fi
+}
+
+clear_trial() { rm -f "$STATE/trial" "$STATE/trial.starts" "$STATE/trial.alive"; }
+
+# $1 version, $2 crash | hang | network, $3 attempt.
+fall_back() {
+    [ "$2" = network ] || printf '%s\n' "$1" >> "$STATE/failed"
+    printf '%s\n%s\n%s\n' "$1" "$2" "$3" > "$STATE/last_fallback.tmp" &&
+        mv -f "$STATE/last_fallback.tmp" "$STATE/last_fallback"
+    clear_trial
+}
+
+stamp() { stat -c %y "$STATE/trial.alive" 2>/dev/null; }
+promoted() { [ "$(head -n 1 "$STATE/current" 2>/dev/null)" = "$T" ]; }
+stop() { kill "$1" 2>/dev/null; sleep 1; kill -9 "$1" 2>/dev/null; wait "$1" 2>/dev/null; }
+
+# Returns only when the trial is over and the previous version should run now.
+trial() {
+    T=$(sed -n 1p "$STATE/trial" 2>/dev/null)
+    A=$(sed -n 2p "$STATE/trial" 2>/dev/null)
+    case "$A" in '' | *[!0-9]*) A=0 ;; esac
+    if ! is_version "$T" || failed "$T" || ! above "$T" "$FLOOR_VERSION"; then
+        clear_trial; return
+    fi
+    usable "$T" || { fall_back "$T" crash "$A"; return; }
+    n=$(head -n 1 "$STATE/trial.starts" 2>/dev/null)
+    case "$n" in '' | *[!0-9]*) n=0 ;; esac
+    [ "$n" -ge "$STARTS" ] && { fall_back "$T" crash "$A"; return; }
+    n=$((n + 1))
+    echo "$n" > "$STATE/trial.starts"
+    : > "$STATE/trial.alive"
+    "$PYTHON" -I "$STATE/versions/$T/agent.py" "$@" &
+    child=$!
+    last=$(stamp) quiet=0 age=0
+    while kill -0 "$child" 2>/dev/null; do
+        if promoted; then wait "$child"; exit $?; fi
+        sleep 1
+        age=$((age + 1))
+        now=$(stamp)
+        if [ "$now" = "$last" ]; then quiet=$((quiet + 1)); else quiet=0 last=$now; fi
+        if [ "$quiet" -ge "$STALE" ]; then stop "$child"; fall_back "$T" hang "$A"; return; fi
+        if [ "$age" -ge "$UNPROMOTED" ]; then stop "$child"; fall_back "$T" network "$A"; return; fi
+    done
+    wait "$child"
+    code=$?
+    promoted && exit "$code"
+    [ "$n" -ge "$STARTS" ] && { fall_back "$T" crash "$A"; return; }
+    exit 1
+}
+
+FLOOR_VERSION=$(version_of "$FLOOR")
+if [ "${1:-}" = run ] && [ -f "$STATE/trial" ]; then
+    trial "$@"
+fi
+pick
+exec "$PYTHON" -I "$CHOSEN" "$@"

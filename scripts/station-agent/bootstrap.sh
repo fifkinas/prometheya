@@ -25,10 +25,22 @@
 # table's screen and reboot the PC when the site asks -- those two, nothing
 # else (50-prometheya-agent.rules says why).
 #
-# What must be beside this file: agent.py (from Backend/station_agent/),
-# prometheya-agent, prometheya-print-agent.service, agent.toml.example,
-# 99-godex.rules, 50-prometheya-agent.rules.
+# Since installer generation 3 («ПГ-6a», plan P-175, D14) it installs what lets
+# the agent update itself: the launcher that picks a signed newer agent.py from
+# the agent's state directory on every start, release_signers (the public half
+# of the release key, root-owned beside the floor file), installer_generation,
+# and the unit with its StateDirectory=. After this run every later agent
+# version arrives by itself; a release that needs a newer generation says so in
+# the panel and waits for this script again.
+#
+# What must be beside this file: agent.py and release_signers (from
+# Backend/station_agent/), prometheya-agent, prometheya-print-agent.service,
+# agent.toml.example, 99-godex.rules, 50-prometheya-agent.rules.
 set -euo pipefail
+
+# What this script installs, as a number the agent reports and a release names
+# in REQUIRES_INSTALLER. Raised only with a change to the root-side files.
+INSTALLER_GENERATION=3
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 HOSTNAME_NEW=""
@@ -37,7 +49,7 @@ CODE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --hostname) HOSTNAME_NEW="${2:-}"; shift 2 ;;
-        -h|--help)  sed -n '2,30p' "$0"; exit 0 ;;
+        -h|--help)  sed -n '2,38p' "$0"; exit 0 ;;
         *)          CODE="$1"; shift ;;
     esac
 done
@@ -81,9 +93,12 @@ godex_rule() {
 }
 
 [ "$(id -u)" = "0" ] || die "run as root: sudo bash $0 ..."
-for f in agent.py prometheya-agent prometheya-print-agent.service 99-godex.rules 50-prometheya-agent.rules; do
-    [ -f "$HERE/$f" ] || die "$f is missing from $HERE -- copy the whole folder over, agent.py included"
+for f in agent.py release_signers prometheya-agent prometheya-print-agent.service 99-godex.rules 50-prometheya-agent.rules; do
+    [ -f "$HERE/$f" ] || die "$f is missing from $HERE -- copy the whole folder over, agent.py and release_signers included"
 done
+# The launcher verifies every downloaded agent with `ssh-keygen -Y verify`.
+# openssh-server depends on openssh-client, so a PC reached over ssh has it.
+[ -x /usr/bin/ssh-keygen ]     || die "/usr/bin/ssh-keygen is missing, and without it this PC can never check an agent update. Install it with: apt-get install openssh-client -- then run this again."
 
 # ---------------------------------------------------------------- 0. hostname
 # Before the agent starts. Agent 1.1 sends the hostname on every poll, so the
@@ -180,6 +195,10 @@ say "Installing the agent"
 install -d -m 0700 -o printagent -g printagent /etc/prometheya-agent
 install -d -m 0755 /usr/local/lib/prometheya-agent
 install -m 0644 "$HERE/agent.py" /usr/local/lib/prometheya-agent/agent.py
+install -m 0644 "$HERE/release_signers" /usr/local/lib/prometheya-agent/release_signers
+printf '%s
+' "$INSTALLER_GENERATION" > /usr/local/lib/prometheya-agent/installer_generation
+chmod 0644 /usr/local/lib/prometheya-agent/installer_generation
 install -m 0755 "$HERE/prometheya-agent" /usr/local/bin/prometheya-agent
 install -m 0644 "$HERE/prometheya-print-agent.service" /etc/systemd/system/prometheya-print-agent.service
 systemctl daemon-reload

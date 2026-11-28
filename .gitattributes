@@ -25,6 +25,13 @@ Dockerfile text eol=lf
 # plugged in and lit. The install page tells the owner to scp these straight out
 # of a checkout, which on Windows is where the CR would come from.
 scripts/station-agent/prometheya-agent text eol=lf
+# The agent's release («ПГ-6a», P-175): a PC runs agent.py only when agent.py.sig
+# verifies against release_signers, and a signature is over exact bytes. The
+# signing script signs the staged blob; these lines make the blob, every
+# checkout and the image carry the same LF bytes the signature was made over.
+Backend/station_agent/agent.py text eol=lf
+Backend/station_agent/agent.py.sig text eol=lf
+Backend/station_agent/release_signers text eol=lf
 # The server's NetworkManager dispatcher («И-11a») has no extension and is copied by
 # scp out of a checkout as well; a CR after `#!/bin/bash` and it never runs.
 scripts/server/50-prometheya-uplink text eol=lf
