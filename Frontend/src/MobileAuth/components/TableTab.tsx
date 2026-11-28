@@ -8,9 +8,12 @@ import { Button, Card, LoadFailed } from '@/components/ui';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
 import { isOpenRun } from '@/features/production/labelRun';
 import { printerLine } from '@/features/production/printerLine';
+import { tableHasLabels } from '@/features/production/tableLabels';
 import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import LabelRunCard from '@/features/stations/LabelRunCard';
 import { stationErrorText } from '@/features/stations/stationErrors';
+import TableLabelsPane from '@/features/stations/TableLabelsPane';
+import { useTableLabels } from '@/features/stations/useTableLabels';
 import { MY_TABLE_RUN_TRANSPORT, useLabelRun } from '@/features/stations/useLabelRun';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
 import { todayKyivISO } from '@/lib/date';
@@ -126,6 +129,16 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
         refetchInterval: 30_000,
     });
 
+    // «ДР-6» (P-169): the table's labels as the server keeps them — the same
+    // pane as the wall's, read on opening and every half minute while the
+    // tab is on screen, since the scans happen at the bench, not here.
+    const labelsWhere = MY_TABLE_RUN_TRANSPORT.where;
+    const labels = useTableLabels(
+        labelsWhere,
+        (history) => productionApi.getMyTableLabels(history),
+        isAssembly,
+    );
+
     const current = table.current_battery;
     const selectedId = pickedId || (current ? String(current.id) : '');
     const quantity = /^\d+$/.test(quantityText) ? Number(quantityText) : Number.NaN;
@@ -148,12 +161,18 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
         () => {
             void queryClient.invalidateQueries({ queryKey: authKeys.myTable() });
             void queryClient.invalidateQueries({ queryKey: productionKeys.myTableRun() });
+            void queryClient.invalidateQueries({
+                queryKey: productionKeys.tableLabelsAll(labelsWhere),
+            });
         },
     );
     const run = runCtl.run;
     const runOpen = isOpenRun(run);
 
     const afterPrint = () => {
+        void queryClient.invalidateQueries({
+            queryKey: productionKeys.tableLabelsAll(labelsWhere),
+        });
         void queryClient.invalidateQueries({ queryKey: authKeys.myTable() });
         void queryClient.invalidateQueries({ queryKey: authKeys.myProduction(todayKyivISO()) });
         void queryClient.invalidateQueries({ queryKey: productionKeys.units(serials) });
@@ -394,19 +413,21 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
                         </Card>
                     )}
 
-                    {batch && !runOpen && (
+                    {!runOpen && (batch !== null || tableHasLabels(labels.query.data)) && (
                         <Card padding="md" className="flex flex-col gap-3">
-                            <span className="overline">
-                                {`Надіслано на друк: ${batch.printer_label}`}
-                            </span>
-                            <p className="text-sm text-ink-muted">{batch.battery.name}</p>
+                            <span className="overline">Передрукувати</span>
+                            {batch && (
+                                <p className="text-sm text-ink-muted">
+                                    {`Надіслано на друк: ${batch.printer_label} · ${batch.battery.name}`}
+                                </p>
+                            )}
 
                             {note && (
                                 <p role="status" className="text-sm font-semibold text-warning">
                                     {note}
                                 </p>
                             )}
-                            {owed.length > 0 && (
+                            {batch && owed.length > 0 && (
                                 <Button
                                     variant="secondary"
                                     size="lg"
@@ -417,47 +438,63 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
                                 </Button>
                             )}
 
-                            <ul className="flex flex-col divide-y divide-line">
-                                {batch.units.map(({ serial }) => {
-                                    const row = unitRow(serial, unitStates.data);
-                                    return (
-                                        <li
-                                            key={serial}
-                                            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3"
-                                        >
-                                            <span className="text-lg font-semibold tnum text-ink">
-                                                {serialForPeople(serial)}
-                                            </span>
-                                            {row.text && (
-                                                <span
-                                                    className={`text-sm ${UNIT_ROW_TONE[row.tone]}`}
-                                                >
-                                                    {row.text}
-                                                </span>
-                                            )}
-                                            {row.reprintable && (
-                                                <Button
-                                                    variant="secondary"
-                                                    size="sm"
-                                                    aria-label={`Передрукувати ${serialForPeople(serial)}`}
-                                                    isLoading={
-                                                        reprint.isPending &&
-                                                        reprint.variables === serial
-                                                    }
-                                                    onClick={() => reprint.mutate(serial)}
-                                                >
-                                                    Передрукувати
-                                                </Button>
-                                            )}
-                                            {reprinted[serial] && (
-                                                <p className="basis-full text-sm text-ink-muted">
-                                                    {reprinted[serial]}
-                                                </p>
-                                            )}
-                                        </li>
-                                    );
-                                })}
-                            </ul>
+                            {/* «ДР-6»: the table's labels from the server;
+                                F7 keeps this phone's last run when the server
+                                answers without them. */}
+                            <TableLabelsPane
+                                variant="phone"
+                                labels={labels}
+                                search={(digits) => productionApi.searchMyTableLabels(digits)}
+                                reprint={(serial) => productionApi.reprintMyTableUnit(serial)}
+                                onReprinted={afterPrint}
+                                fallback={
+                                    batch ? (
+                                        <ul className="flex flex-col divide-y divide-line">
+                                            {batch.units.map(({ serial }) => {
+                                                const row = unitRow(serial, unitStates.data);
+                                                return (
+                                                    <li
+                                                        key={serial}
+                                                        className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3"
+                                                    >
+                                                        <span className="text-lg font-semibold tnum text-ink">
+                                                            {serialForPeople(serial)}
+                                                        </span>
+                                                        {row.text && (
+                                                            <span
+                                                                className={`text-sm ${UNIT_ROW_TONE[row.tone]}`}
+                                                            >
+                                                                {row.text}
+                                                            </span>
+                                                        )}
+                                                        {row.reprintable && (
+                                                            <Button
+                                                                variant="secondary"
+                                                                size="sm"
+                                                                aria-label={`Передрукувати ${serialForPeople(serial)}`}
+                                                                isLoading={
+                                                                    reprint.isPending &&
+                                                                    reprint.variables === serial
+                                                                }
+                                                                onClick={() =>
+                                                                    reprint.mutate(serial)
+                                                                }
+                                                            >
+                                                                Передрукувати
+                                                            </Button>
+                                                        )}
+                                                        {reprinted[serial] && (
+                                                            <p className="basis-full text-sm text-ink-muted">
+                                                                {reprinted[serial]}
+                                                            </p>
+                                                        )}
+                                                    </li>
+                                                );
+                                            })}
+                                        </ul>
+                                    ) : null
+                                }
+                            />
 
                             {/* Said under the serials, where somebody who has just
                                 printed a run is looking: the phone makes numbers,

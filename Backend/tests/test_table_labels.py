@@ -22,6 +22,7 @@ from database.models import (
     BatteryUnit,
     LabelRun,
     LabelRunItem,
+    ProductionOrder,
     StageEvent,
     Workplace,
 )
@@ -78,6 +79,7 @@ async def a_run(
     minutes_ago: int = 0,
     stages: dict[str, str] | None = None,
     item_states: dict[str, str] | None = None,
+    order: ProductionOrder | None = None,
 ) -> LabelRun:
     """A done run of `serials` at `table`, in that print order, with their units."""
     at = now_kyiv() - timedelta(minutes=minutes_ago)
@@ -104,6 +106,7 @@ async def a_run(
         created_at=at,
         state="done",
         battery_id=card.id,
+        order_id=order.id if order is not None else None,
     )
     db.add(run)
     await db.flush()
@@ -243,6 +246,19 @@ async def test_runs_come_newest_first_and_each_in_print_order(client, db, mint):
     data = await read(client, table)
 
     assert [run["serials"] for run in data["open"]["runs"]] == [[new[2], new[0], new[1]], old]
+
+
+async def test_a_run_head_names_its_order_or_none(client, db, mint):
+    table, card = await a_table(db), await a_card(db)
+    order = ProductionOrder(customer="Замовник А", placed_by_name="Партнер")
+    db.add(order)
+    await db.flush()
+    await a_run(db, table, card, [mint.next()], minutes_ago=5, order=order)
+    await a_run(db, table, card, [mint.next()], minutes_ago=60)
+
+    data = await read(client, table)
+
+    assert [run["order_id"] for run in data["open"]["runs"]] == [order.id, None]
 
 
 async def test_more_than_two_hundred_open_labels_shows_the_newest_two_hundred(client, db, mint):

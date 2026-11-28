@@ -914,6 +914,78 @@ export const UnitStateSchema = z.object({
 });
 export type UnitState = z.infer<typeof UnitStateSchema>;
 
+/**
+ * «ДР-6» (P-169): the «Передрукувати» pane as the server keeps it.
+ *
+ * The pane used to be the page's memory of its last run — gone after a
+ * reload, absent on a second screen. Now a table asks which labels it
+ * printed: the paper nobody scanned, grouped by run (`open`); how many were
+ * scanned (`scanned`); the newest of those when the fold is opened
+ * (`history`). Every part is optional on purpose (F7): a server without them
+ * leaves the pane on its old last-run list instead of on an empty one.
+ */
+export const TableLabelStepSchema = z.object({
+    stage: EventStageSchema,
+    at: z.string(),
+    /** The table it happened at, or null for a table since deleted. */
+    table: z.string().nullable(),
+});
+export type TableLabelStep = z.infer<typeof TableLabelStepSchema>;
+
+export const TableLabelRowSchema = UnitStateSchema.extend({
+    product: z.string().nullable(),
+    printed_at: z.string(),
+    /** The table that printed it; null for a label minted before «ДР-1». */
+    printed_table: z.string().nullable(),
+    /** Printed at the table asking. */
+    here: z.boolean(),
+    steps: z.array(TableLabelStepSchema),
+});
+export type TableLabelRow = z.infer<typeof TableLabelRowSchema>;
+
+export const TableLabelRunSchema = z.object({
+    run_id: z.number(),
+    printed_at: z.string(),
+    product: z.string().nullable(),
+    order_id: z.number().nullable(),
+    /** The run's labels that reached paper. */
+    paper: z.number(),
+    /** Of those, the ones nobody has scanned yet. */
+    open: z.number(),
+    /** The open labels, in print order. */
+    serials: z.array(z.string()),
+});
+export type TableLabelRun = z.infer<typeof TableLabelRunSchema>;
+
+export const TableLabelsSchema = z.object({
+    open: z
+        .object({
+            runs: z.array(TableLabelRunSchema),
+            shown: z.number(),
+            total: z.number(),
+            limit: z.number(),
+        })
+        .optional(),
+    scanned: z.number().optional(),
+    history: z
+        .object({ rows: z.array(TableLabelRowSchema), more: z.boolean() })
+        .nullable()
+        .optional(),
+});
+export type TableLabels = z.infer<typeof TableLabelsSchema>;
+
+export const TableLabelSearchSchema = z.object({
+    digits: z.string(),
+    rows: z.array(TableLabelRowSchema),
+});
+export type TableLabelSearch = z.infer<typeof TableLabelSearchSchema>;
+
+function tableLabelsQuery(params: Record<string, string | number>): string {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) query.set(key, String(value));
+    return `?${query.toString()}`;
+}
+
 export const ReprintResultSchema = z.object({
     serial: z.string(),
     ...RunOutcomeSchema,
@@ -2327,6 +2399,23 @@ export const productionApi = {
         return validateList(UnitStateSchema, res.data ?? [], 'production/units');
     },
 
+    /** «ДР-6»: the table's «Передрукувати» pane; `history` scanned rows when > 0. */
+    getTableLabels: async (code: string, history = 0): Promise<TableLabels> => {
+        const res = await api.get<Envelope>(
+            `${BASE}/table-labels${tableLabelsQuery({ workplace_code: code, history })}`,
+        );
+        return validate(TableLabelsSchema, res.data ?? {}, 'production/table-labels');
+    },
+
+    /** «ДР-6» F4: the plant's live labels whose number holds `digits`, this table's first. */
+    searchTableLabels: async (code: string, digits: string): Promise<TableLabelSearch> => {
+        const res = await api.get<Envelope>(
+            `${BASE}/table-labels${tableLabelsQuery({ workplace_code: code, q: digits })}`,
+        );
+        const data = (res.data ?? {}) as { search?: unknown };
+        return validate(TableLabelSearchSchema, data.search, 'production/table-labels/search');
+    },
+
     /** A plain scan; the printer's test label comes back as `ScanDiagnostic` («Р-27p»). */
     scan: async (body: ScanBody): Promise<ScanAnswer> => {
         const res = await api.post<Envelope>(`${BASE}/scan`, body, { timeoutMs: SCAN_TIMEOUT_MS });
@@ -2965,6 +3054,26 @@ export const productionApi = {
         if (serials.length === 0) return [];
         const res = await api.get<Envelope>(`${BASE}/my-table/units${serialsQuery(serials)}`);
         return validateList(UnitStateSchema, res.data ?? [], 'production/my-table/units');
+    },
+
+    /** «ДР-6»: the same pane, of the table this phone's holder is bound to. */
+    getMyTableLabels: async (history = 0): Promise<TableLabels> => {
+        const res = await api.get<Envelope>(
+            `${BASE}/my-table/table-labels${tableLabelsQuery({ history })}`,
+        );
+        return validate(TableLabelsSchema, res.data ?? {}, 'production/my-table/table-labels');
+    },
+
+    searchMyTableLabels: async (digits: string): Promise<TableLabelSearch> => {
+        const res = await api.get<Envelope>(
+            `${BASE}/my-table/table-labels${tableLabelsQuery({ q: digits })}`,
+        );
+        const data = (res.data ?? {}) as { search?: unknown };
+        return validate(
+            TableLabelSearchSchema,
+            data.search,
+            'production/my-table/table-labels/search',
+        );
     },
 
     /** One label again, for a sticker that came out and got scuffed. */

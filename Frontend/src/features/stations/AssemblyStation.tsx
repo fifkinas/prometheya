@@ -12,6 +12,7 @@ import {
 import { productionKeys } from '@/api/queryKeys';
 import { LoadFailed } from '@/components/ui';
 import { isOpenRun } from '@/features/production/labelRun';
+import { tableHasLabels } from '@/features/production/tableLabels';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
@@ -46,10 +47,12 @@ import {
     STATION_SCROLL,
 } from './stationStyles';
 import StationWorkArea from './StationWorkArea';
+import TableLabelsPane from './TableLabelsPane';
 import { lastAtTable, offerWhen, rememberArticle } from './tableArticle';
 import { useFloorDefect } from './useFloorDefect';
 import { stationRunTransport, useLabelRun } from './useLabelRun';
 import { diagnosticFeedback, queuedFeedback, useOutbox, useOutboxAnswers } from './useOutbox';
+import { useTableLabels } from './useTableLabels';
 import { useWedgeScanner } from './useWedgeScanner';
 
 interface ReprintState {
@@ -275,13 +278,30 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         );
     if (reopened) setOrderFull(null);
 
+    // «ДР-6» (P-169): the table's labels as the server keeps them. Read once
+    // shut, so the toggle stands whenever the table has a label (F1); every
+    // half minute while the pane is open; and after every scan and print of
+    // this table (`tableLabelsAll` below).
+    const labelsWhere = `station:${code}`;
+    const labels = useTableLabels(
+        labelsWhere,
+        (history) => productionApi.getTableLabels(code, history),
+        chosenPane === 'batch',
+    );
+    const invalidateLabels = () =>
+        void queryClient.invalidateQueries({
+            queryKey: productionKeys.tableLabelsAll(labelsWhere),
+        });
+    /** F1: the toggle stands for this page's run (F7's list) or any label of the table. */
+    const hasReprints = batch !== null || tableHasLabels(labels.query.data);
+
     // «У-8»: only an order with something left to print opens the station on its tab.
     const defaultPick: PickTab =
         mode === 'order' || placed.some(hasPrintLeft) ? 'orders' : 'battery';
     let pane: AssemblyPane = chosenPane ?? (freeTile ? 'scan' : defaultPick);
     // «лише за замовленням» has no «За виробом»; a run that is gone has no list.
     if (pane === 'battery' && mode === 'order') pane = 'orders';
-    if (pane === 'batch' && !batch) pane = 'scan';
+    if (pane === 'batch' && !hasReprints) pane = 'scan';
     const pickTab: PickTab = pane === 'orders' || pane === 'battery' ? pane : defaultPick;
 
     let subject: RunSubject | null = null;
@@ -319,6 +339,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         tableRun.data?.run_id === followedId ? tableRun.data : null,
         () => {
             invalidateStation();
+            invalidateLabels();
             void queryClient.invalidateQueries({ queryKey: productionKeys.tableRun(code) });
         },
     );
@@ -396,6 +417,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         // mid-shift is what takes the whole screen to the lock.
         onSettled: () => {
             invalidateStation();
+            invalidateLabels();
             void queryClient.invalidateQueries({ queryKey: productionKeys.units(serials) });
         },
     });
@@ -506,6 +528,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         },
         onSettled: () => {
             invalidateStation();
+            invalidateLabels();
             void queryClient.invalidateQueries({ queryKey: productionKeys.stationOrders(code) });
             // A refusal for an undecided run (`run_undecided`) means the
             // table holds one this page has not seen yet: ask for it.
@@ -540,7 +563,10 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             setBatch((prev) => (prev ? { ...prev, run_id: result.run_id } : prev));
         },
         onError: (error) => setNote(stationErrorText(error)),
-        onSettled: invalidateStation,
+        onSettled: () => {
+            invalidateStation();
+            invalidateLabels();
+        },
     });
 
     const reprint = useMutation({
@@ -839,17 +865,19 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     </div>
                 )}
 
-                {!runOpen && pane === 'batch' && batch && (
+                {!runOpen && pane === 'batch' && (
                     <section
                         aria-label="Надруковані етикетки"
                         className="flex h-full min-h-0 flex-1 flex-col gap-[1.5vmin] rounded-lg border border-line bg-surface px-[2.5vmin] py-[2vmin]"
                     >
-                        <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-[3vmin] gap-y-[0.5vmin]">
-                            <span className="overline">
-                                {`Надіслано на друк: ${batch.printer_label}`}
-                            </span>
-                            <p className="text-st-body text-ink-muted">{batch.battery.name}</p>
-                        </div>
+                        {batch && (
+                            <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-[3vmin] gap-y-[0.5vmin]">
+                                <span className="overline">
+                                    {`Надіслано на друк: ${batch.printer_label}`}
+                                </span>
+                                <p className="text-st-body text-ink-muted">{batch.battery.name}</p>
+                            </div>
+                        )}
                         {batchFull && (
                             <p className="shrink-0 text-st-body font-semibold text-ink">
                                 {`Останні етикетки замовлення № ${batchFull.orderId}: «${batchFull.article}» надруковано повністю — ${count(batchFull.quantity)} з ${count(batchFull.quantity)}.`}
@@ -866,7 +894,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                 {note}
                             </p>
                         )}
-                        {owed.length > 0 && (
+                        {batch && owed.length > 0 && (
                             <StationButton
                                 className="shrink-0 self-start"
                                 isLoading={finish.isPending}
@@ -876,50 +904,69 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                             </StationButton>
                         )}
 
-                        <ul className={`flex flex-col divide-y divide-line ${STATION_SCROLL}`}>
-                            {batch.units.map(({ serial }) => {
-                                const state = reprints[serial];
-                                const busy = reprint.isPending && reprint.variables === serial;
-                                const row = outbox.rows.some((held) => held.serial === serial)
-                                    ? HELD_ROW
-                                    : unitRow(serial, unitStates.data);
-                                return (
-                                    <li
-                                        key={serial}
-                                        className="flex flex-wrap items-center justify-between gap-x-[3vmin] gap-y-[0.5vmin] py-[1vmin]"
-                                    >
-                                        <span className="text-st-header font-semibold tnum text-ink">
-                                            {serialForPeople(serial)}
-                                        </span>
-                                        {row.text && (
-                                            <span
-                                                className={`text-st-body ${UNIT_ROW_TONE[row.tone]}`}
-                                            >
-                                                {row.text}
-                                            </span>
-                                        )}
-                                        {row.reprintable && (
-                                            <StationButton
-                                                size="header"
-                                                aria-label={`Передрукувати ${serialForPeople(serial)}`}
-                                                isLoading={busy}
-                                                onClick={() => reprint.mutate(serial)}
-                                            >
-                                                Передрукувати
-                                            </StationButton>
-                                        )}
-                                        {state && (
-                                            <p
-                                                role={state.ok ? 'status' : 'alert'}
-                                                className={`basis-full text-st-body ${state.ok ? 'text-success' : 'font-semibold text-danger'}`}
-                                            >
-                                                {state.text}
-                                            </p>
-                                        )}
-                                    </li>
-                                );
-                            })}
-                        </ul>
+                        {/* «ДР-6»: the table's labels from the server. F7: a
+                            server without them leaves this page's last run,
+                            the list of before. */}
+                        <TableLabelsPane
+                            variant="station"
+                            labels={labels}
+                            search={(digits) => productionApi.searchTableLabels(code, digits)}
+                            reprint={(serial) => productionApi.reprint(serial, code)}
+                            onReprinted={invalidateStation}
+                            isHeld={(serial) => outbox.rows.some((held) => held.serial === serial)}
+                            fieldKeyDown={fieldKeyDown}
+                            fallback={
+                                batch ? (
+                                    <ul className="flex flex-col divide-y divide-line">
+                                        {batch.units.map(({ serial }) => {
+                                            const state = reprints[serial];
+                                            const busy =
+                                                reprint.isPending && reprint.variables === serial;
+                                            const row = outbox.rows.some(
+                                                (held) => held.serial === serial,
+                                            )
+                                                ? HELD_ROW
+                                                : unitRow(serial, unitStates.data);
+                                            return (
+                                                <li
+                                                    key={serial}
+                                                    className="flex flex-wrap items-center justify-between gap-x-[3vmin] gap-y-[0.5vmin] py-[1vmin]"
+                                                >
+                                                    <span className="text-st-header font-semibold tnum text-ink">
+                                                        {serialForPeople(serial)}
+                                                    </span>
+                                                    {row.text && (
+                                                        <span
+                                                            className={`text-st-body ${UNIT_ROW_TONE[row.tone]}`}
+                                                        >
+                                                            {row.text}
+                                                        </span>
+                                                    )}
+                                                    {row.reprintable && (
+                                                        <StationButton
+                                                            size="header"
+                                                            aria-label={`Передрукувати ${serialForPeople(serial)}`}
+                                                            isLoading={busy}
+                                                            onClick={() => reprint.mutate(serial)}
+                                                        >
+                                                            Передрукувати
+                                                        </StationButton>
+                                                    )}
+                                                    {state && (
+                                                        <p
+                                                            role={state.ok ? 'status' : 'alert'}
+                                                            className={`basis-full text-st-body ${state.ok ? 'text-success' : 'font-semibold text-danger'}`}
+                                                        >
+                                                            {state.text}
+                                                        </p>
+                                                    )}
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                ) : null
+                            }
+                        />
                     </section>
                 )}
 
@@ -975,7 +1022,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                             За виробом
                         </StationButton>
                     )}
-                    {batch && (
+                    {hasReprints && (
                         <StationButton
                             aria-pressed={pane === 'batch'}
                             disabled={runOpen}
