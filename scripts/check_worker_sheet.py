@@ -63,7 +63,9 @@ def main() -> int:
         if missing:
             problems.append(f"«{quote}» no longer stands in {file} — {REPAIR}")
         if f"«{normalise(quote)}»" not in on_sheet:
-            problems.append(f"«{quote}» is listed but not on {SHEET.relative_to(ROOT).as_posix()} — {REPAIR}")
+            problems.append(
+                f"«{quote}» is listed but not on {SHEET.relative_to(ROOT).as_posix()} — {REPAIR}"
+            )
     for line in problems:
         print(f"FAIL {line}")
     if problems:
