@@ -124,7 +124,7 @@ before the commit must show only empty values. Every next tablet imports that fi
 
 ## 6. The unlock
 
-The page opens on «Станцію заблоковано. Введіть пароль планшета.» The brigadier types
+The page opens on «Стіл заблоковано. Введіть пароль планшета.» The brigadier types
 the tablet password on the touch keyboard, once. The kiosk cookie is then good for a
 year, and it survives Fully's restarts and a pulled plug because Fully keeps its web
 profile (step 4, «Clear cache on start» off).

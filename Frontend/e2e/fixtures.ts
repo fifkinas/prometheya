@@ -13,7 +13,7 @@ const CONTEXT_DEFAULTS = {
 } as const;
 
 /** The gate's sentence for a browser that holds no kiosk cookie yet. */
-export const STATION_LOCKED = 'Станцію заблоковано. Введіть пароль планшета.';
+export const STATION_LOCKED = 'Стіл заблоковано. Введіть пароль планшета.';
 
 /** Put a seeded session on a context, the cookie a real login would have set. */
 export async function signIn(context: BrowserContext, cookie: string): Promise<void> {

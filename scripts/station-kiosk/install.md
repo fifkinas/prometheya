@@ -426,7 +426,7 @@ The unit waits for nothing but the network. Until the autologin has put X on dis
 
 ## 6. The first start
 
-The monitor shows the station's lock: «Станцію заблоковано. Введіть пароль планшета.» above the tablet's own unlock card («Планшет заблоковано»). The brigadier types the tablet password with the keyboard and presses «Розблокувати». The screen moves on to the station by itself.
+The monitor shows the station's lock: «Стіл заблоковано. Введіть пароль планшета.» above the tablet's own unlock card («Планшет заблоковано»). The brigadier types the tablet password with the keyboard and presses «Розблокувати». The screen moves on to the station by itself.
 
 **If it does not - the password is right and the screen locks again.** That is the `Secure` cookie,
 not the password. The plant runs `COOKIE_SECURE=true`, so the kiosk cookie is stored only over

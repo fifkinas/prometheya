@@ -144,7 +144,7 @@ When the scanner beeps and the station neither sounds nor changes, go in this or
    offer to restore pages after a power cut, a permission prompt) takes the keys: close it. On a
    tablet, plug the scanner straight into the hub and watch whether the tablet charges at the same
    time.
-4. **The station says «Станцію заблоковано. Введіть пароль планшета.»** — the kiosk lock. Nothing
+4. **The station says «Стіл заблоковано. Введіть пароль планшета.»** — the kiosk lock. Nothing
    scans until the brigadier types the tablet password (`docs/stations.md`, «The kiosk-password rule»
    and «When a station refuses»).
 5. **The header says «Немає зв'язку»** — the station cannot reach the server. Since «СК-20» a scan
