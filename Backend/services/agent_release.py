@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import func, select, update
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -541,41 +541,58 @@ async def _table_ids(db: AsyncSession, agent: PrintAgent) -> dict[int, str]:
     return {t.id: t.label_uk for t in await tables_of(db, agent)}
 
 
+def seated_query(ids: list[int]) -> Select:
+    """S1, on `uq_workplace_bindings_open_wp`, the partial index of the open bindings."""
+    return (
+        select(WorkplaceBinding.id)
+        .where(WorkplaceBinding.workplace_id.in_(ids), WorkplaceBinding.released_at.is_(None))
+        .limit(1)
+    )
+
+
+def scan_queries(ids: list[int], cutoff: datetime) -> list[Select]:
+    """S2: the latest scan and the latest refused scan per table since the cutoff.
+
+    Each WHERE leads with `workplace_id`, then the time -- the column order of
+    `ix_stage_events_workplace_scanned` and `ix_scan_refusals_workplace_at`
+    (invariant 20).
+    """
+    return [
+        select(column_wp, func.max(column_at))
+        .select_from(model)
+        .where(column_wp.in_(ids), column_at >= cutoff)
+        .group_by(column_wp)
+        for column_wp, column_at, model in (
+            (StageEvent.workplace_id, StageEvent.scanned_at, StageEvent),
+            (ScanRefusal.workplace_id, ScanRefusal.at, ScanRefusal),
+        )
+    ]
+
+
+def open_run_query(ids: list[int]) -> Select:
+    """S3: a run still printing or waiting for the table, on `ix_label_runs_open_workplace`."""
+    return (
+        select(LabelRun)
+        .where(LabelRun.workplace_id.in_(ids), LabelRun.state.in_(("printing", "stopped")))
+        .limit(1)
+    )
+
+
 async def _seated(db: AsyncSession, ids: list[int]) -> bool:
-    """S1, on the partial unique index of the open bindings."""
     if not ids:
         return False
-    found = (
-        await db.execute(
-            select(WorkplaceBinding.id)
-            .where(WorkplaceBinding.workplace_id.in_(ids), WorkplaceBinding.released_at.is_(None))
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    return found is not None
+    return (await db.execute(seated_query(ids))).scalar_one_or_none() is not None
 
 
 async def _last_scan(
     db: AsyncSession, ids: list[int], now: datetime
 ) -> tuple[int, datetime] | None:
-    """S2: the latest scan or refused scan at T(pc) within ten minutes, by table.
-
-    Both on their `(workplace_id, at)` indexes, bounded by the ten minutes.
-    """
+    """S2: the latest scan or refused scan at T(pc) within ten minutes, and its table."""
     if not ids:
         return None
-    cutoff = now - timedelta(minutes=QUIET_MINUTES)
     found: list[tuple[int, datetime]] = []
-    for column_wp, column_at, model in (
-        (StageEvent.workplace_id, StageEvent.scanned_at, StageEvent),
-        (ScanRefusal.workplace_id, ScanRefusal.at, ScanRefusal),
-    ):
-        rows = await db.execute(
-            select(column_wp, func.max(column_at))
-            .select_from(model)
-            .where(column_wp.in_(ids), column_at >= cutoff)
-            .group_by(column_wp)
-        )
+    for query in scan_queries(ids, now - timedelta(minutes=QUIET_MINUTES)):
+        rows = await db.execute(query)
         found += [(wp, _aware(at)) for wp, at in rows.all() if wp is not None and at is not None]
     if not found:
         return None
@@ -583,19 +600,9 @@ async def _last_scan(
 
 
 async def _open_run(db: AsyncSession, ids: list[int]) -> LabelRun | None:
-    """S3: a label run of T(pc) still printing or waiting for the table's decision."""
     if not ids:
         return None
-    return (
-        await db.execute(
-            select(LabelRun)
-            .where(
-                LabelRun.workplace_id.in_(ids),
-                LabelRun.state.in_(("printing", "stopped")),
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+    return (await db.execute(open_run_query(ids))).scalar_one_or_none()
 
 
 def _labels(n: int) -> str:
@@ -614,8 +621,8 @@ async def check(
     """D6's S1–S9 (or D9's subset for the button) as one answer, the first «no» winning.
 
     The cheap guards first -- the release, the PC's own facts, process memory
-    -- so that a PC whose table works costs no query at all, and the fleet is
-    read last, only for a PC that is idle.
+    -- then the table's rows, and the fleet last, read only for a PC that is
+    idle.
     """
     pc = agents.pc_name(agent)
     v = agent.agent_version or "?"

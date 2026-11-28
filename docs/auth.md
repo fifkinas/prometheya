@@ -2664,6 +2664,7 @@ the resolve test is there so the column cannot rot again.
 | `printer_lost` | Принтер зник з ПК столу | important | `MANAGE_PRINTERS` | yes | `device_inventory.confirm_lost` (attached cards only, after 30 s) |
 | `scanner_lost` | Сканер зник з ПК столу | important | `MANAGE_PRODUCTION` | yes | `device_inventory.confirm_lost` (rows marked «сканер» only, after 30 s) |
 | `station_offline` | ПК столу не на зв'язку | important | `MANAGE_SYSTEM` (since «АВ-2») | yes | `station_watch.watch_stations` (5 min silent, 06:00–19:00 Mon–Sat, once per silence) |
+| `agent_update` | Оновлення агентів ПК столів | important | `MANAGE_SYSTEM` | yes | `agent_release.tell` («ПГ-6b»: a failed version once per PC and version, a halt and the end of a rollout once per version; a `busy` refusal and a `deferred` send nothing) |
 | `warehouse_confirm` | Підтвердіть отримання матеріалу | important | `SUBMIT_REPORTS`, `MANAGE_WAREHOUSE` | yes | `warehouse_service.process_transaction` (the person issued to); `foreman_warehouse._tell_the_storekeepers` (every `MANAGE_WAREHOUSE` holder but the actor, when a foreman records a take or a return from the phone, «Ж-4b») |
 | `low_stock` | Матеріали закінчуються | routine | `MANAGE_WAREHOUSE` | yes | `stock_prediction.analyze_stock_and_predict` |
 | `backup_ok` | Бекап бази вдався | routine | `MANAGE_SYSTEM` | yes | `backup_job._notify_backup_success` |
