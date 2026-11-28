@@ -1,6 +1,6 @@
 # Installing the station agent on a table's PC
 
-The printer that prints unit labels stands beside the assembly table and is plugged into that table's own PC — not into the factory server (owner decision, 17.09.2026). This folder is what makes that PC print: a ~770-line standard-library Python file, a systemd unit, and one optional udev rule. The agent dials out to the server over https and holds no open port; nothing on the plant connects *to* this PC.
+The printer that prints unit labels stands beside the assembly table and is plugged into that table's own PC — not into the factory server (owner decision, 17.09.2026). This folder is what makes that PC print: a standard-library Python file of about 1 600 lines, the launcher that picks which signed version of it runs, a systemd unit, and one optional udev rule. The agent dials out to the server over https and holds no open port; nothing on the plant connects *to* this PC.
 
 **Since agent 1.1 («С-1», 27.09.2026) the agent reports the PC itself**: its hostname, uptime and kiosk units, and every USB device and display plugged into it, on every poll. The panel shows the PC and its devices; a Godex appears there the moment it is plugged in, with «Прикріпити», and a job names its printer by serial. So a PC is installed **without a printer**, and the printer is attached from the panel when it arrives — no serial is read by hand and no udev rule is required.
 
@@ -25,7 +25,7 @@ Steps 1–6 below are what `bootstrap.sh` does, in that order, with the checks. 
 
 ```bash
 # from this machine, as svob (the station's admin account):
-scp -i ~/.ssh/id_ed25519_prometheya_srv -r scripts/station-agent     Backend/station_agent/agent.py svob@192.168.0.245:/tmp/prometheya-agent-install/
+scp -i ~/.ssh/id_ed25519_prometheya_srv -r scripts/station-agent     Backend/station_agent/agent.py Backend/station_agent/release_signers     svob@192.168.0.245:/tmp/prometheya-agent-install/
 
 # on the station:
 sudo bash /tmp/prometheya-agent-install/bootstrap.sh --hostname station-1 AB3K-7XQ2
@@ -67,11 +67,15 @@ The last line must print a `crw-rw----` entry owned by group `lp`. If it prints 
 
 ## 4. The files
 
+`ssh-keygen` must be on the PC (`/usr/bin/ssh-keygen`, package `openssh-client`, which `openssh-server` depends on): the launcher checks every agent update with it, and `bootstrap.sh` stops without it.
+
 ```bash
 install -d -m 0700 -o printagent -g printagent /etc/prometheya-agent
 install -m 0640 -o printagent -g printagent agent.toml.example /etc/prometheya-agent/agent.toml
 install -d -m 0755 /usr/local/lib/prometheya-agent
 install -m 0644 agent.py /usr/local/lib/prometheya-agent/agent.py
+install -m 0644 release_signers /usr/local/lib/prometheya-agent/release_signers
+echo 3 > /usr/local/lib/prometheya-agent/installer_generation
 install -m 0755 prometheya-agent /usr/local/bin/prometheya-agent
 install -m 0644 prometheya-print-agent.service /etc/systemd/system/prometheya-print-agent.service
 systemctl daemon-reload
@@ -79,7 +83,7 @@ apt-get install -y --no-install-recommends polkitd
 install -m 0644 50-prometheya-agent.rules /etc/polkit-1/rules.d/50-prometheya-agent.rules
 ```
 
-`agent.py` is `Backend/station_agent/agent.py` in this repository; copy it over with `scp` from the machine that holds the checkout. Then edit `/etc/prometheya-agent/agent.toml` — the `server` line stays as it is; `device` and `serial` are only for a card made before «С» (step 3) and are deleted on a new PC.
+`agent.py` and `release_signers` are `Backend/station_agent/agent.py` and `Backend/station_agent/release_signers` in this repository; copy them over with `scp` from the machine that holds the checkout. `release_signers` is the public half of the agent's release key and the one file on the PC that decides which downloaded agent may run; `installer_generation` is the number `bootstrap.sh` writes (`INSTALLER_GENERATION`). The unit creates `/var/lib/prometheya-agent` itself (`StateDirectory=`). Then edit `/etc/prometheya-agent/agent.toml` — the `server` line stays as it is; `device` and `serial` are only for a card made before «С» (step 3) and are deleted on a new PC.
 
 ## 5. Enrol — as the service user, before the unit starts
 
@@ -132,7 +136,11 @@ The same row in the panel is re-used: the PC's row keeps who registered it and w
 
 ## Updating the agent
 
-Copy the new `agent.py` over the old one and `systemctl restart prometheya-print-agent` — or re-run `bootstrap.sh` without a code, which does the same and changes nothing else. The key and the config are untouched by an update, and the version the station reports appears on the PC's row, so it is visible from the office which PC is behind. A 1.0 agent keeps printing against a «С» server; the panel lists its devices only from 1.1 and says so on the row.
+**From agent 1.3 and installer generation 3 (`bootstrap.sh` since «ПГ-6a») the agent updates itself**: a deploy that brings a newer signed `agent.py` is the release, the server offers it to a PC whose tables are idle, the PC checks it (size, sha256, the signature against `release_signers`, the version, a self-test) and runs it on trial, falling back by itself when it does not start. Nothing on this page is needed for that. What an update can and cannot do, the state directory and the reasons the panel shows: `docs/stations.md`, «The agent updates itself — the PC side».
+
+What still needs a hand is a PC below generation 3 (once, to get there) and a release that raises `REQUIRES_INSTALLER` — the panel says «потрібне ручне встановлення». Both are the same command: re-run `bootstrap.sh` without a code with the new folder beside it (`agent.py`, `release_signers` and the rest). It installs the new floor, the launcher, the signers file and the unit, keeps the key and the config, and restarts the unit. The version the PC reports appears on its row, so it is visible from the office which PC is behind.
+
+To see what a PC runs and why: `sudo ls -l /var/lib/prometheya-agent/` (`current`, `failed`, `last_fallback`), `sudo -u printagent prometheya-agent selftest`, `journalctl -u prometheya-print-agent -n 40`.
 
 ## Restart and reboot from the site
 

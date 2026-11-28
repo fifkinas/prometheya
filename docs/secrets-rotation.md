@@ -217,6 +217,20 @@ are not rotated.
   key, append its public half on every machine over the old key, sign in with the new one on each,
   then delete the old line on each. If the workstation itself is lost, the old line is removed
   first, from the server's own keyboard — `docs/incident-runbook.md`, «A laptop with the key».
+- **The agent's release key `~/.ssh/prometheya_agent_release`** («ПГ-6a», plan P-175, D2–D3) —
+  the owner's workstation, beside the plant's SSH key, without a passphrase; a copy in his vault
+  (step Ш-46). It signs `Backend/station_agent/agent.py` (`scripts/station-agent/sign_release.sh`,
+  by path, never printed); its public half is `Backend/station_agent/release_signers`, which
+  `bootstrap.sh` installs root-owned on every table PC as
+  `/usr/local/lib/prometheya-agent/release_signers`. It is **not** on the server and not in
+  GitHub: a server break-in can withhold an update or offer a real one, never run its own code on
+  a PC. Rotation costs one hand visit per PC, because the signers file is root's and the update
+  path cannot change it (D1): make a new key, put its public line in `release_signers`, sign the
+  current `agent.py` with the new key in the same commit, deploy, then run `bootstrap.sh` (no
+  code) on every PC with the new folder — until a PC has the new signers file it refuses every
+  newer release with `signature` and keeps running what it has, which halts that version for all
+  PCs; so do the hand visits before the next release, not after. Lost or stolen with the
+  workstation: `docs/incident-runbook.md`, «A laptop with the key».
 - **The `svob` password, the Wi-Fi passphrases** — the owner's, typed by him, never written.
 - **The GitHub credential on the owner's workstation** — a push to `main` is a deploy, so this is a
   key to the plant. Narrowing it to a token for this repository alone is M2-20n (owner).
