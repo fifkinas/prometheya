@@ -9,6 +9,8 @@ so each test reads only the pairs of the cards it made.
 import random
 import time
 
+import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from core.timeutils import now_kyiv
@@ -189,6 +191,34 @@ async def test_a_marked_pair_leaves_the_open_list_and_comes_back_when_unmarked(d
 
     assert await worker_duplicates.unmark_distinct(db, a.id, b.id, actor) is True
     assert _mine(await worker_duplicates.open_pairs(db, actor), a.id, b.id)
+
+
+async def test_marking_a_pair_needs_the_right_to_manage_both_cards(db, make_worker):
+    """Parity with the merge preview and the removal: «Це різні люди» on a pair
+    the actor may not merge is refused the same way, so a foreman cannot take
+    his superiors' duplicate off the list of those who may merge it."""
+    foreman = await make_worker("sub_admin")
+    boss = await make_worker("super_admin", full_name="Гордієнко Марта Ігорівна")
+    twin = await make_worker("super_admin", full_name="Гордієнко Марта")
+
+    with pytest.raises(HTTPException) as marked:
+        await worker_duplicates.mark_distinct(db, boss.id, twin.id, foreman)
+    assert marked.value.status_code == 403
+    with pytest.raises(HTTPException) as unmarked:
+        await worker_duplicates.unmark_distinct(db, boss.id, twin.id, foreman)
+    assert unmarked.value.status_code == 403
+    rows = (
+        (
+            await db.execute(
+                select(WorkerDistinctPair).where(
+                    WorkerDistinctPair.worker_b_id == max(boss.id, twin.id)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert rows == []
 
 
 async def test_a_pair_with_a_hidden_card_is_not_shown_below_the_stealth_gate(db, make_worker):

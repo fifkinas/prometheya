@@ -52,6 +52,7 @@ from database.models import (
     WorkLog,
 )
 from services import worker_journal
+from services.admin_authority import assert_can_manage
 from services.spec_order import spec_priority_map, worker_sort_key
 
 # The verdict in words, as S1 draws it.
@@ -468,6 +469,11 @@ async def _pair_cards(db: AsyncSession, a: int, b: int, viewer: Worker) -> tuple
             card.is_hidden is True and not sees_hidden(viewer) and card.id != viewer.id
         ):
             raise NotFoundError(NOT_FOUND)
+    # The same ladder the merge preview and the removal stand on: a pair the
+    # actor may not merge is not his to mark «different people» either, or a
+    # foreman could hide his superiors' duplicate from those who may merge it.
+    for worker_id in (a, b):
+        assert_can_manage(viewer, cards[worker_id])
     first, second = sorted((a, b))
     return cards[first], cards[second]
 
