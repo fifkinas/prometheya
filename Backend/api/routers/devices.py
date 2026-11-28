@@ -89,6 +89,18 @@ class TabletCommandDraft(BaseModel):
     kiosk_id: str | None = Field(default=None, max_length=64)
 
 
+class SwapDraft(BaseModel):
+    """«Поміняти місцями з «…»» («Щ-8»): this device, the one at `to_code`, and the table."""
+
+    kind: Literal["tablet", "pc"]
+    # A tablet's row id or a PC page's device id, as the table read answers them.
+    device_id: str = Field(min_length=1, max_length=64)
+    with_id: str = Field(min_length=1, max_length=64)
+    to_code: str = Field(min_length=1, max_length=16, pattern=r"^[0-9a-z_]{1,16}$")
+    # «СК-29»: the identity the moved device's row showed; see `MoveDraft`.
+    kiosk_id: str | None = Field(default=None, max_length=64)
+
+
 def _tablet_command_subject(request: Request) -> str:
     """Per tablet, as the PC's three are per PC."""
     return "tablet:" + str(request.path_params.get("tablet_id", ""))
@@ -477,7 +489,7 @@ class BindDraft(BaseModel):
 
 
 def _said_kiosk(
-    data: MoveDraft | BindDraft | TabletCommandDraft | None,
+    data: MoveDraft | BindDraft | TabletCommandDraft | SwapDraft | None,
 ) -> str | device_admin.Unsaid | None:
     """The identity the press named: an explicit null counts, a missing field does not."""
     if data is None or "kiosk_id" not in data.model_fields_set:
@@ -554,18 +566,6 @@ async def move_tablet(
             db, tablet_id, data.to_code, current_user, _said_kiosk(data)
         ),
     }
-
-
-class SwapDraft(BaseModel):
-    """«Поміняти місцями з «…»» («Щ-8»): this device, the one at `to_code`, and the table."""
-
-    kind: Literal["tablet", "pc"]
-    # A tablet's row id or a PC page's device id, as the table read answers them.
-    device_id: str = Field(min_length=1, max_length=64)
-    with_id: str = Field(min_length=1, max_length=64)
-    to_code: str = Field(min_length=1, max_length=16, pattern=r"^[0-9a-z_]{1,16}$")
-    # «СК-29»: the identity the moved device's row showed; see `MoveDraft`.
-    kiosk_id: str | None = Field(default=None, max_length=64)
 
 
 def _swap_subject(request: Request) -> str:
