@@ -73,11 +73,15 @@ export default function PanelNav({ sections, active, onSearch, footer, onIntent 
             data-testid="panel-nav"
             className="hidden w-56 shrink-0 flex-col gap-3.5 border-r border-line bg-canvas px-3 pt-4 pb-3 md:sticky md:top-0 md:flex md:h-dvh md:self-start rail:w-[100px] rail:px-2 rail:pt-3.5"
         >
-            {/* The mock-up's flame beside the name; the rail keeps the flame. */}
+            {/* The company's flame beside its name, written in Latin as its logo
+                writes it (owner, 28.11.2026); the rail keeps the flame. */}
             <div className="flex items-center gap-2 px-2.5 pt-0.5 pb-1 rail:justify-center rail:px-0">
                 <PanelMark className="h-7 w-auto shrink-0 rail:h-[30px]" />
-                <span className="text-lg font-bold tracking-tight text-ink rail:hidden">
-                    Прометея
+                <span
+                    lang="en"
+                    className="text-lg font-bold tracking-tight text-ink rail:hidden"
+                >
+                    Promethea
                 </span>
             </div>
             {/* The search sat in the old panel's top bar; the bar of S8 has

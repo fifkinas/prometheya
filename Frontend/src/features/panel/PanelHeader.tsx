@@ -40,7 +40,7 @@ const MENU_ROW =
     'flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-sm font-semibold text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink';
 
 /**
- * The bar of S8 from 768 px up: «Прометея · цех батарей», the day and the
+ * The bar of S8 from 768 px up: «Promethea · цех батарей», the day and the
  * clock — the day a control since «Р-27m» (`PanelDayControl`) — then who is
  * signed in and «Вийти».
  *
@@ -98,7 +98,9 @@ export default function PanelHeader({
             className="sticky top-0 z-10 hidden min-h-15 min-w-0 items-center gap-4 border-b border-line bg-canvas px-6 py-2.5 data-[under=true]:glass data-[under=true]:border-glass-edge md:flex rail:min-h-16"
         >
             <span className="shrink-0 whitespace-nowrap text-[15px] text-ink-muted">
-                <b className="font-bold text-ink">Прометея</b>
+                <b lang="en" className="font-bold text-ink">
+                    Promethea
+                </b>
                 {/* Gives way to «не сьогодні» below 1280 px («Р-27m»). */}
                 <span className={isToday ? 'hidden lg:inline' : 'hidden xl:inline'}>
                     {' '}

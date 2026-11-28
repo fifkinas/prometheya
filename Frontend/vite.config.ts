@@ -108,8 +108,8 @@ export default defineConfig({
                 ],
             },
             manifest: {
-                name: 'Prometheya Factory Hub',
-                short_name: 'Prometheya',
+                name: 'Promethea Factory Hub',
+                short_name: 'Promethea',
                 description: 'Система управління виробництвом',
                 theme_color: '#09090b',
                 background_color: '#09090b',

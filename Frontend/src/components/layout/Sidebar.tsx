@@ -57,8 +57,11 @@ export default function Sidebar({
     return (
         <aside className="hidden md:sticky md:top-0 md:flex md:h-screen md:self-start md:w-16 lg:w-60 shrink-0 flex-col border-r border-line bg-surface">
             <div className="px-3 py-5 lg:px-5">
-                <span className="hidden lg:block text-base font-semibold tracking-tight text-ink">
-                    Прометея
+                <span
+                    lang="en"
+                    className="hidden lg:block text-base font-semibold tracking-tight text-ink"
+                >
+                    Promethea
                 </span>
                 <span
                     className="lg:hidden block text-center text-base font-semibold text-accent-text"

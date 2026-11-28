@@ -1,6 +1,6 @@
 /**
- * The plant's flame, as the S8 mock-up draws it beside «Прометея» and alone
- * at the top of the rail («Р-27», pass 3). The path is the mock-up's own; its
+ * The company's flame (`docs/brand/promethea-mark.svg`), beside «Promethea»
+ * and alone at the top of the rail («Р-27», pass 3). The path is the mark's own; its
  * colour is the `flame` token, so no hex lives outside `index.css`.
  */
 export default function PanelMark({ className = '' }: { className?: string }) {
