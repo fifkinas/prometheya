@@ -36,6 +36,23 @@ capability). And the poll answer may carry `wake`: the MACs of a silent table
 PC on this PC's own network, each sent as three magic packets to the hall's
 broadcast address. Nothing is acked: the proof of a wake is the woken PC's
 first poll.
+
+**Since 1.3 («ПГ-6a», plan P-175) the agent updates itself, and only this
+file.** The poll answer may carry `update` -- an attempt id, a version, its
+sha256 and size. The agent acts on it only at the end of a round that brought
+no job and no command, after ten minutes without a label on its own clock, and
+then checks in order: the version is newer and has not failed here (A1), the
+download is small and is the bytes offered (A2), its signature verifies with
+`ssh-keygen` against the root-owned `release_signers` (A3), the file names the
+offered version and an installer generation this PC has (A4), it compiles and
+its `selftest` passes (A5), it is staged with fsync and rename (A6), and one
+more round still brings no work (A7). Any «no» is acked with its reason and
+nothing on the PC changes. Then it writes `trial` and exits; the launcher
+(`scripts/station-agent/prometheya-agent`, root-owned) starts the new version
+on trial, and the new version promotes itself once the server answers its
+first ack. A compromised server can withhold an update or offer a real one; it
+cannot make a PC run a line of its own, because the private half of the
+release key is not on the server.
 """
 
 from __future__ import annotations
@@ -43,6 +60,8 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import contextlib
+import hashlib
 import http.client
 import json
 import logging
@@ -50,6 +69,7 @@ import os
 import random
 import re
 import select
+import shutil
 import socket
 import ssl
 import struct
@@ -62,7 +82,13 @@ from typing import Any, NamedTuple
 
 logger = logging.getLogger("prometheya-agent")
 
-AGENT_VERSION = "1.2"
+AGENT_VERSION = "1.3"
+# The installer generation (`bootstrap.sh`) whose launcher, unit and signers file
+# this release needs (P-175, D1). A PC with a lower one refuses the release
+# («installer») and stays on what it runs until a hand runs `bootstrap.sh`.
+# Both lines are read as text, by the launcher, the server and A4 below, with
+# the regexes `VERSION_LINE_RE` and `INSTALLER_LINE_RE`: keep their shape.
+REQUIRES_INSTALLER = 3
 
 CONFIG_PATH = Path("/etc/prometheya-agent/agent.toml")
 KEY_PATH = Path("/etc/prometheya-agent/agent.key")
@@ -71,6 +97,60 @@ ENROLL_PATH = "/api/v1/agent/enroll"
 POLL_PATH = "/api/v1/agent/poll"
 ACK_PATH = "/api/v1/agent/jobs/{job_id}/ack"
 COMMAND_ACK_PATH = "/api/v1/agent/commands/{command_id}/ack"
+RELEASE_PATH = "/api/v1/agent/release/agent.py"
+RELEASE_SIG_PATH = "/api/v1/agent/release/agent.py.sig"
+UPDATE_ACK_PATH = "/api/v1/agent/update/ack"
+
+# «ПГ-6a» (P-175, D2/D4). The root-owned directory holds the floor file, the
+# public half of the release key and the installer generation; nothing the
+# agent's own user can write is a trust anchor. The state directory is the
+# unit's `StateDirectory=` (systemd names it in the environment), owned by the
+# agent's user, and nothing in it is trusted: only the signature decides.
+LIB_DIR = Path("/usr/local/lib/prometheya-agent")
+STATE_DIR = Path(os.environ.get("STATE_DIRECTORY") or "/var/lib/prometheya-agent")
+SSH_KEYGEN = "/usr/bin/ssh-keygen"
+RELEASE_IDENTITY = "prometheya-agent-release"
+RELEASE_NAMESPACE = "prometheya-agent"
+
+# A2: today's file is ≈ 60 KB; the ceiling is on a hostile answer, not a size.
+MAX_RELEASE_BYTES = 512 * 1024
+MAX_SIGNATURE_BYTES = 4096
+DOWNLOAD_TIMEOUT_SECONDS = 30.0
+VERIFY_TIMEOUT_SECONDS = 15.0
+SELFTEST_TIMEOUT_SECONDS = 15.0
+# D7: an offer is acted on only after this long without a label on this PC.
+IDLE_SECONDS = 600.0
+# A6: room for the two files and the next download, with a margin.
+MIN_FREE_BYTES = 4 * 1024 * 1024
+MAX_FAILED = 16
+# While on trial, a long sleep is cut into slices so `trial.alive` stays fresh.
+TRIAL_SLEEP_SLICE_SECONDS = 20.0
+
+# A version is up to four dot-separated numbers, compared as a tuple of ints:
+# «1.10» is above «1.9». The two line regexes are the launcher's `sed` lines and
+# the server's reader, in Python; one test feeds them all the same text.
+VERSION_RE = re.compile(r"^[0-9]{1,6}(?:\.[0-9]{1,6}){0,3}$")
+VERSION_LINE_RE = re.compile(r'^AGENT_VERSION = "([0-9][0-9.]*)"$', re.MULTILINE)
+INSTALLER_LINE_RE = re.compile(r"^REQUIRES_INSTALLER = ([0-9]{1,4})$", re.MULTILINE)
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+# The ack statuses and reasons of «The wire». The server turns each reason into
+# the sentence the panel shows; a new word here is a word the panel cannot say.
+UPDATE_REFUSED = "refused"
+UPDATE_STAGED = "staged"
+UPDATE_RUNNING = "running"
+UPDATE_ROLLED_BACK = "rolled_back"
+REASON_VERSION = "version"
+REASON_DOWNLOAD = "download"
+REASON_SHA256 = "sha256"
+REASON_SIGNATURE = "signature"
+REASON_INSTALLER = "installer"
+REASON_COMPILE = "compile"
+REASON_SELFTEST = "selftest"
+REASON_DISK = "disk"
+REASON_BUSY = "busy"
+# What the launcher writes into `last_fallback`.
+FALLBACK_REASONS = ("crash", "hang", "network")
 
 # Where a USB printer announces itself on Debian. The same two roots the server
 # reads for its own three machines (`printer_service.get_printer_port_by_serial`),
@@ -217,6 +297,18 @@ class ServerRefusedError(AgentError):
         super().__init__(detail or f"HTTP {status}")
         self.status = status
         self.detail = detail
+
+
+class UpdateRefusedError(AgentError):
+    """One of A1-A7 said no. `reason` is the word of «The wire» the ack carries."""
+
+    def __init__(self, reason: str, why: str = "") -> None:
+        super().__init__(why or reason)
+        self.reason = reason
+
+
+class UpdateStagedError(AgentError):
+    """A new version is staged and on trial: the loop ends and the process exits 0."""
 
 
 class Config(NamedTuple):
@@ -595,6 +687,269 @@ def kiosk_unit_name(unit: str) -> str:
     return f"station-kiosk@{unit}.service" if unit else "station-kiosk.service"
 
 
+def version_key(value: object) -> tuple[int, int, int, int] | None:
+    """A version as four ints, missing places zero; None for anything that is not one."""
+    if not isinstance(value, str) or not VERSION_RE.match(value):
+        return None
+    parts = [int(part) for part in value.split(".")] + [0, 0, 0]
+    return parts[0], parts[1], parts[2], parts[3]
+
+
+def is_newer(candidate: object, running: object) -> bool:
+    """True when `candidate` is a version above `running` -- «1.10» above «1.9»."""
+    new, old = version_key(candidate), version_key(running)
+    return new is not None and (old is None or new > old)
+
+
+def release_version(text: str) -> str | None:
+    """The version a release file names on its own `AGENT_VERSION = "…"` line."""
+    match = VERSION_LINE_RE.search(text)
+    if match is None or version_key(match.group(1)) is None:
+        return None
+    return match.group(1)
+
+
+def release_installer(text: str) -> int | None:
+    """The installer generation a release file asks for, or None when it names none."""
+    match = INSTALLER_LINE_RE.search(text)
+    return int(match.group(1)) if match else None
+
+
+def _fsync_dir(path: Path) -> None:
+    """Make a rename durable. POSIX only; Windows cannot open a folder this way."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    """Write through a temp file, fsync and rename: a power cut leaves old or new, never half."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f".{path.name}.tmp")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view) :]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    temp.replace(path)
+    _fsync_dir(path.parent)
+
+
+class StateDir:
+    """The agent's state directory and the three root-owned files beside the floor (P-175, D4).
+
+    Layout, the launcher's as much as this file's:
+    `versions/<v>/agent.py` + `agent.py.sig`, `current` (the version to run),
+    `trial` (a version on trial, and on its second line the attempt id),
+    `trial.starts` (the launcher's count), `trial.alive` (touched by the
+    version on trial), `failed` (one version per line, never retried here),
+    `incoming/` (a download being checked), `last_fallback` (what the launcher
+    fell back from: version, reason, attempt -- sent once and removed).
+
+    Every read tolerates a missing or mangled file: the directory belongs to
+    the agent's user, so nothing in it is believed beyond its shape.
+    """
+
+    def __init__(self, root: Path = STATE_DIR, lib: Path = LIB_DIR) -> None:
+        self.root = root
+        self.versions = root / "versions"
+        self.current = root / "current"
+        self.trial = root / "trial"
+        self.trial_starts = root / "trial.starts"
+        self.trial_alive = root / "trial.alive"
+        self.failed_path = root / "failed"
+        self.incoming = root / "incoming"
+        self.last_fallback = root / "last_fallback"
+        self.signers = lib / "release_signers"
+        self.generation_path = lib / "installer_generation"
+
+    def _lines(self, path: Path, limit: int = 64) -> list[str]:
+        try:
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                return [line.strip() for _, line in zip(range(limit), handle, strict=False)]
+        except OSError:
+            return []
+
+    def generation(self) -> int:
+        """The installer generation `bootstrap.sh` wrote; 0 on a PC installed before it."""
+        lines = self._lines(self.generation_path, 1)
+        try:
+            value = int(lines[0]) if lines else 0
+        except ValueError:
+            return 0
+        return value if 0 <= value <= 9999 else 0
+
+    def failed(self) -> list[str]:
+        """The versions that did not start on this PC, at most `MAX_FAILED`, well-formed only."""
+        kept: list[str] = []
+        for line in self._lines(self.failed_path, 256):
+            if version_key(line) is not None and line not in kept:
+                kept.append(line)
+        return kept[-MAX_FAILED:]
+
+    def free_bytes(self) -> int:
+        try:
+            return shutil.disk_usage(self.root).free
+        except OSError:
+            return 0
+
+    def facts(self) -> dict[str, Any]:
+        """`station.self_update` of «The wire»."""
+        return {
+            "generation": self.generation(),
+            "failed": self.failed(),
+            "free_kb": self.free_bytes() // 1024,
+        }
+
+    def current_version(self) -> str | None:
+        lines = self._lines(self.current, 1)
+        return lines[0] if lines and version_key(lines[0]) is not None else None
+
+    def trial_of(self) -> tuple[str, int] | None:
+        """(version, attempt) of the version on trial, or None."""
+        lines = self._lines(self.trial, 2)
+        if not lines or version_key(lines[0]) is None:
+            return None
+        attempt = lines[1] if len(lines) > 1 else ""
+        return lines[0], int(attempt) if attempt.isdigit() and len(attempt) < 12 else 0
+
+    def touch_alive(self) -> None:
+        """The launcher's proof of life: a new stamp on `trial.alive`."""
+        try:
+            with self.trial_alive.open("w", encoding="utf-8") as handle:
+                handle.write(f"{time.monotonic():.3f}\n")
+        except OSError as exc:
+            logger.warning("[АГЕНТ] Не вдалося позначити пробний запуск: %s", exc)
+
+    def write_incoming(self, agent_bytes: bytes, signature: bytes) -> tuple[Path, Path]:
+        """The download, on disk for `ssh-keygen` and the self-test; replaces any earlier one."""
+        self.incoming.mkdir(parents=True, exist_ok=True)
+        agent_path = self.incoming / "agent.py"
+        sig_path = self.incoming / "agent.py.sig"
+        write_atomic(agent_path, agent_bytes)
+        write_atomic(sig_path, signature)
+        return agent_path, sig_path
+
+    def clear_incoming(self) -> None:
+        for name in ("agent.py", "agent.py.sig", ".agent.py.tmp", ".agent.py.sig.tmp"):
+            try:
+                (self.incoming / name).unlink()
+            except OSError:
+                continue
+
+    def stage(self, version: str, agent_bytes: bytes, signature: bytes) -> Path:
+        """A6: `versions/<v>/`, each file through temp, fsync and rename."""
+        if self.free_bytes() < len(agent_bytes) + len(signature) + MIN_FREE_BYTES:
+            raise OSError("no room in the state directory")
+        folder = self.versions / version
+        folder.mkdir(parents=True, exist_ok=True)
+        write_atomic(folder / "agent.py.sig", signature)
+        write_atomic(folder / "agent.py", agent_bytes)
+        return folder
+
+    def unstage(self, version: str) -> None:
+        folder = self.versions / version
+        for name in ("agent.py", "agent.py.sig"):
+            try:
+                (folder / name).unlink()
+            except OSError:
+                continue
+        with contextlib.suppress(OSError):
+            folder.rmdir()
+
+    def begin_trial(self, version: str, attempt: int) -> None:
+        """The last write before the exit: the launcher reads it on the next start."""
+        for path in (self.trial_starts, self.trial_alive):
+            try:
+                path.unlink()
+            except OSError:
+                continue
+        write_atomic(self.trial, f"{version}\n{attempt}\n".encode())
+
+    def clear_trial(self) -> None:
+        for path in (self.trial, self.trial_starts, self.trial_alive):
+            try:
+                path.unlink()
+            except OSError:
+                continue
+
+    def promote(self, version: str) -> None:
+        """`current = version`, the trial gone, and only the last two good versions kept."""
+        previous = self.current_version()
+        write_atomic(self.current, f"{version}\n".encode())
+        self.clear_trial()
+        keep = {version, previous}
+        try:
+            folders = list(self.versions.iterdir())
+        except OSError:
+            return
+        for folder in folders:
+            if folder.name not in keep and folder.is_dir():
+                self.unstage(folder.name)
+
+    def fallback(self) -> tuple[str, str, int] | None:
+        """(version, reason, attempt) the launcher left after a fall-back; a mangled note is dropped."""
+        if not self.last_fallback.exists():
+            return None
+        lines = self._lines(self.last_fallback, 3) or [""]
+        version = lines[0]
+        reason = lines[1] if len(lines) > 1 else ""
+        attempt = lines[2] if len(lines) > 2 else ""
+        if (
+            version_key(version) is None
+            or reason not in FALLBACK_REASONS
+            or not attempt.isdigit()
+            or len(attempt) >= 12
+        ):
+            self.drop_fallback()
+            return None
+        return version, reason, int(attempt)
+
+    def drop_fallback(self) -> None:
+        with contextlib.suppress(OSError):
+            self.last_fallback.unlink()
+
+
+class Offer(NamedTuple):
+    """The poll answer's `update`: what the server would have this PC run next."""
+
+    attempt: int
+    version: str
+    sha256: str
+    size: int
+
+
+def parse_offer(raw: object) -> Offer | None:
+    """The offer, or None for an answer without one or with a malformed one."""
+    if not isinstance(raw, dict):
+        return None
+    attempt, version, digest, size = (
+        raw.get("attempt"),
+        raw.get("version"),
+        raw.get("sha256"),
+        raw.get("size"),
+    )
+    if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt <= 0:
+        return None
+    if not isinstance(version, str) or version_key(version) is None:
+        return None
+    if not isinstance(digest, str) or not SHA256_RE.match(digest.lower()):
+        return None
+    if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= MAX_RELEASE_BYTES:
+        return None
+    return Offer(attempt, version, digest.lower(), size)
+
+
 class Transport:
     """One POST at a time over TLS, verified against the system CA store.
 
@@ -634,6 +989,20 @@ class Transport:
         finally:
             conn.close()
 
+    def get(
+        self, path: str, key: str, limit: int, timeout: float = DOWNLOAD_TIMEOUT_SECONDS
+    ) -> tuple[int, bytes]:
+        """Raw bytes, at most `limit` + 1 of them read: one byte over is how «too big» is seen."""
+        conn = http.client.HTTPSConnection(
+            self.host, self.port, timeout=timeout, context=self.context
+        )
+        try:
+            conn.request("GET", path, headers={"Authorization": f"Bearer {key}"})
+            response = conn.getresponse()
+            return response.status, response.read(limit + 1)
+        finally:
+            conn.close()
+
 
 def _as_json(body: bytes) -> dict[str, Any]:
     """The answer, or an empty one: a proxy's html error page is not a crash."""
@@ -659,43 +1028,297 @@ class Station:
         device: Device,
         key: str,
         inventory: Inventory | None = None,
+        state: StateDir | None = None,
+        config_path: Path = CONFIG_PATH,
     ) -> None:
         self.transport = transport
         self.device = device
         self.key = key
         self.inventory = inventory or Inventory()
+        self.state = state or StateDir()
+        self.config_path = config_path
+        # D7's idle clock, monotonic: None until the first job, so a fresh
+        # start counts as idle -- and a restart is no reason to wait ten minutes.
+        self.last_job_at: float | None = None
+        # (version, attempt) while this process is a version on trial and not
+        # yet promoted; set by `run`.
+        self.on_trial: tuple[str, int] | None = None
+
+    def poll_body(self) -> dict[str, Any]:
+        return {
+            "printer": self.device.describe(),
+            "agent_version": AGENT_VERSION,
+            "station": self.station_facts(),
+            "devices": self.inventory.devices(),
+        }
 
     def poll_once(self) -> int:
-        """One held request. Answers how many labels came back on it.
+        """One held request, and then perhaps an update. Answers how many labels came back.
+
+        An offer is acted on only at the end of a round that brought no job and
+        no command (D7); one that arrives beside work is refused as `busy`.
+        """
+        jobs, commands, data = self.poll_round()
+        offer = parse_offer(data.get("update"))
+        # A version on trial updates nothing until it is promoted; the server
+        # has its attempt open and offers no other.
+        if offer is not None and self.on_trial is None:
+            if jobs or commands:
+                self.ack_update(offer.attempt, offer.version, UPDATE_REFUSED, REASON_BUSY)
+            else:
+                self.consider_update(offer)
+        return jobs
+
+    def poll_round(self) -> tuple[int, int, dict[str, Any]]:
+        """One held request: (labels, commands, the answer's data).
 
         The labels are printed before any command is run: a reboot asked for
         in the same answer as a label waits for the paper.
         """
         status, body = self.transport.post(
-            POLL_PATH,
-            {
-                "printer": self.device.describe(),
-                "agent_version": AGENT_VERSION,
-                "station": self.station_facts(),
-                "devices": self.inventory.devices(),
-            },
-            self.key,
-            timeout=POLL_TIMEOUT_SECONDS,
+            POLL_PATH, self.poll_body(), self.key, timeout=POLL_TIMEOUT_SECONDS
         )
         if status == 401:
             raise RevokedError(_detail(body))
         if status != 200:
             raise ServerRefusedError(status, _detail(body))
         data = body.get("data", {})
-        jobs = data.get("jobs", [])
+        if not isinstance(data, dict):
+            data = {}
+        jobs = data.get("jobs") or []
         for job in jobs:
             self.handle(job)
         # Before the commands: a reboot asked for in the same answer would
         # otherwise take the neighbour's wake down with this PC.
         self.wake(data.get("wake"))
-        for command in data.get("commands") or []:
+        commands = data.get("commands") or []
+        for command in commands:
             self.command(command)
-        return len(jobs)
+        return len(jobs), len(commands), data
+
+    # ---- Self-update («ПГ-6a», P-175)
+
+    def idle(self) -> bool:
+        """No label for `IDLE_SECONDS` on this agent's own monotonic clock."""
+        return self.last_job_at is None or self._now() - self.last_job_at >= IDLE_SECONDS
+
+    def consider_update(self, offer: Offer) -> None:
+        """Act on an offer: stage it and end the loop, or ack why not."""
+        try:
+            if not self.idle():
+                raise UpdateRefusedError(REASON_BUSY, "друкували менше 10 хвилин тому")
+            staged = self.stage_update(offer)
+        except UpdateRefusedError as exc:
+            logger.warning("[АГЕНТ] Оновлення до %s відхилено: %s", offer.version, exc)
+            self.ack_update(offer.attempt, offer.version, UPDATE_REFUSED, exc.reason)
+            return
+        finally:
+            self.state.clear_incoming()
+        if not staged:
+            return
+        logger.info("[АГЕНТ] Версію %s підготовлено, перезапуск на пробу", offer.version)
+        raise UpdateStagedError(offer.version)
+
+    def stage_update(self, offer: Offer) -> bool:
+        """D7's A1-A7 in order; the first «no» raises with its reason and nothing is changed.
+
+        True when the version is on trial and the server heard `staged`.
+        """
+        state = self.state
+        # A1
+        if not is_newer(offer.version, AGENT_VERSION):
+            raise UpdateRefusedError(REASON_VERSION, f"не новіша за {AGENT_VERSION}")
+        if offer.version in state.failed():
+            raise UpdateRefusedError(REASON_VERSION, "ця версія вже не запустилась на цьому ПК")
+        # A2
+        agent_bytes = self.download(RELEASE_PATH, MAX_RELEASE_BYTES)
+        if (
+            len(agent_bytes) != offer.size
+            or hashlib.sha256(agent_bytes).hexdigest() != offer.sha256
+        ):
+            raise UpdateRefusedError(REASON_SHA256, "файл не той, що запропоновано")
+        signature = self.download(RELEASE_SIG_PATH, MAX_SIGNATURE_BYTES)
+        # A3
+        try:
+            agent_path, sig_path = state.write_incoming(agent_bytes, signature)
+        except OSError as exc:
+            raise UpdateRefusedError(REASON_DISK, str(exc)) from exc
+        self.verify_release(agent_bytes, sig_path)
+        # A4
+        try:
+            text = agent_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise UpdateRefusedError(REASON_VERSION, "файл не UTF-8") from exc
+        if release_version(text) != offer.version:
+            raise UpdateRefusedError(REASON_VERSION, "файл називає іншу версію")
+        needs = release_installer(text)
+        if needs is None or needs > state.generation():
+            raise UpdateRefusedError(
+                REASON_INSTALLER, f"потрібне встановлення {needs}, на ПК {state.generation()}"
+            )
+        # A5
+        try:
+            compile(agent_bytes, str(agent_path), "exec", dont_inherit=True)
+        except (SyntaxError, ValueError) as exc:
+            raise UpdateRefusedError(REASON_COMPILE, str(exc)) from exc
+        if self._selftest(agent_path) != 0:
+            raise UpdateRefusedError(REASON_SELFTEST, "самоперевірка не пройшла")
+        # A6
+        try:
+            state.stage(offer.version, agent_bytes, signature)
+        except OSError as exc:
+            state.unstage(offer.version)
+            raise UpdateRefusedError(REASON_DISK, str(exc)) from exc
+        # A7: one more round. A label that arrives in it is printed here, and
+        # the update waits for the next idle stretch.
+        try:
+            jobs, commands, _ = self.poll_round()
+        except BaseException:
+            state.unstage(offer.version)
+            raise
+        if jobs or commands:
+            state.unstage(offer.version)
+            raise UpdateRefusedError(REASON_BUSY, "прийшла робота")
+        try:
+            state.begin_trial(offer.version, offer.attempt)
+        except OSError as exc:
+            state.unstage(offer.version)
+            raise UpdateRefusedError(REASON_DISK, str(exc)) from exc
+        if not self.ack_update(offer.attempt, offer.version, UPDATE_STAGED):
+            # Nobody heard «staged»: undo the trial rather than restart into
+            # a version the server does not know is coming. The server closes
+            # the offer by itself.
+            state.clear_trial()
+            state.unstage(offer.version)
+            return False
+        return True
+
+    def download(self, path: str, limit: int) -> bytes:
+        """A2's transport half: 200, not empty, not over the limit -- or `download`."""
+        try:
+            status, data = self.transport.get(path, self.key, limit)
+        except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+            raise UpdateRefusedError(REASON_DOWNLOAD, str(exc)) from exc
+        if status != 200 or not data or len(data) > limit:
+            raise UpdateRefusedError(REASON_DOWNLOAD, f"HTTP {status}, {len(data)} байт")
+        return data
+
+    def verify_release(self, agent_bytes: bytes, sig_path: Path) -> None:
+        """A3: `ssh-keygen -Y verify` against the root-owned signers file."""
+        code = self._verify(agent_bytes, sig_path)
+        if code == 127:
+            # No ssh-keygen is an install a hand must finish (`bootstrap.sh`
+            # stops without it); it concerns this PC alone and halts nobody.
+            raise UpdateRefusedError(REASON_INSTALLER, "немає ssh-keygen")
+        if code != 0:
+            raise UpdateRefusedError(REASON_SIGNATURE, "підпис не збігся")
+
+    def _verify(self, agent_bytes: bytes, sig_path: Path) -> int:
+        """The exit code of the verify; 127 when the tool is missing. A seam for the tests."""
+        try:
+            done = subprocess.run(  # noqa: S603 -- argv built in this file, no shell
+                [
+                    SSH_KEYGEN,
+                    "-Y",
+                    "verify",
+                    "-f",
+                    str(self.state.signers),
+                    "-I",
+                    RELEASE_IDENTITY,
+                    "-n",
+                    RELEASE_NAMESPACE,
+                    "-s",
+                    str(sig_path),
+                ],
+                input=agent_bytes,
+                capture_output=True,
+                timeout=VERIFY_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except FileNotFoundError:
+            return 127
+        except (OSError, subprocess.SubprocessError):
+            return 1
+        return done.returncode
+
+    def _selftest(self, agent_path: Path) -> int:
+        """`python3 -I <file> selftest`, 15 s at most. A seam for the tests."""
+        try:
+            done = subprocess.run(  # noqa: S603 -- argv built in this file, no shell
+                [
+                    sys.executable,
+                    "-I",
+                    str(agent_path),
+                    "--config",
+                    str(self.config_path),
+                    "selftest",
+                ],
+                capture_output=True,
+                timeout=SELFTEST_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return 1
+        return done.returncode
+
+    def ack_update(self, attempt: int, version: str, status: str, reason: str = "") -> bool:
+        """POST the attempt's state. True when the server answered 200."""
+        payload = {"attempt": attempt, "version": version, "status": status, "reason": reason}
+        try:
+            code, body = self.transport.post(UPDATE_ACK_PATH, payload, self.key)
+        except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+            logger.warning("[АГЕНТ] Стан оновлення не дійшов до сервера: %s", exc)
+            return False
+        if code != 200:
+            logger.warning("[АГЕНТ] Сервер не прийняв стан оновлення: %s", _detail(body) or code)
+        return code == 200
+
+    def confirm_trial(self) -> None:
+        """A version on trial: ack `running`, and on 200 promote itself (D5)."""
+        if self.on_trial is None:
+            return
+        version, attempt = self.on_trial
+        if self.ack_update(attempt, version, UPDATE_RUNNING):
+            try:
+                self.state.promote(version)
+            except OSError as exc:
+                logger.error("[АГЕНТ] Версію %s не закріплено: %s", version, exc)
+                return
+            self.on_trial = None
+            logger.info("[АГЕНТ] Версію %s закріплено", version)
+
+    def report_fallback(self) -> None:
+        """Send `rolled_back` once for the launcher's note, then drop the note.
+
+        Kept only when the request did not reach the server; any answer from it
+        ends the note, because sending it again would change nothing.
+        """
+        note = self.state.fallback()
+        if note is None:
+            return
+        version, reason, attempt = note
+        payload = {
+            "attempt": attempt,
+            "version": version,
+            "status": UPDATE_ROLLED_BACK,
+            "reason": reason,
+        }
+        try:
+            self.transport.post(UPDATE_ACK_PATH, payload, self.key)
+        except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+            logger.warning("[АГЕНТ] Звіт про відкат не дійшов: %s", exc)
+            return
+        logger.warning(
+            "[АГЕНТ] Версія %s не запустилась (%s), працює %s", version, reason, AGENT_VERSION
+        )
+        self.state.drop_fallback()
+
+    def mark_alive(self) -> None:
+        if self.on_trial is not None:
+            self.state.touch_alive()
+
+    def _now(self) -> float:
+        return time.monotonic()
 
     def wake(self, entries: object) -> int:
         """Send the magic packets the server asked for («ПГ-3a»). Answers how many MACs.
@@ -742,6 +1365,8 @@ class Station:
             "uptime_seconds": self.inventory.uptime_seconds(),
             "kiosk_units": self.kiosk_units(),
             "net": self.inventory.net(),
+            # «ПГ-6a»: what the server needs to know before it offers an update.
+            "self_update": self.state.facts(),
         }
 
     def kiosk_units(self) -> list[str]:
@@ -765,6 +1390,8 @@ class Station:
         neither the server nor the person at the table can act on -- it costs
         the whole run its fifteen-second timeout and says nothing about why.
         """
+        self.last_job_at = self._now()
+        self.mark_alive()
         job_id = str(job.get("id") or "")
         title = str(job.get("title") or "")
         serial = str(job.get("serial") or "")
@@ -866,13 +1493,22 @@ class Station:
         the panel, or the key on this disk was never ours; an agent that
         answered that by registering itself would be a way in.
         """
+        trial = self.state.trial_of()
+        self.on_trial = trial if trial is not None and trial[0] == AGENT_VERSION else None
         backoff = BACKOFF_START_SECONDS
         done = 0
         while rounds is None or done < rounds:
             done += 1
+            # Every turn, a network error's included: the launcher reads a
+            # stale `trial.alive` as a hang (D5).
+            self.mark_alive()
             try:
+                self.report_fallback()
+                self.confirm_trial()
                 self.poll_once()
                 backoff = BACKOFF_START_SECONDS
+            except UpdateStagedError:
+                return
             except RevokedError as exc:
                 logger.error("[АГЕНТ] %s", exc or "ключ не діє")
                 self._sleep(REVOKED_SLEEP_SECONDS)
@@ -882,6 +1518,15 @@ class Station:
                 backoff = min(backoff * 2, BACKOFF_CEILING_SECONDS)
 
     def _sleep(self, seconds: float) -> None:
+        # On trial a long wait (a revoked key's ten minutes) is sliced, so the
+        # launcher sees the version alive and reads the wait as the network.
+        while self.on_trial is not None and seconds > TRIAL_SLEEP_SLICE_SECONDS:
+            self._pause_for(TRIAL_SLEEP_SLICE_SECONDS)
+            self.mark_alive()
+            seconds -= TRIAL_SLEEP_SLICE_SECONDS
+        self._pause_for(seconds)
+
+    def _pause_for(self, seconds: float) -> None:
         time.sleep(seconds)
 
     def _jitter(self) -> float:
@@ -916,6 +1561,25 @@ def enroll(transport: Transport, code: str, key_path: Path = KEY_PATH) -> int:
     return 0
 
 
+def selftest(config_path: Path) -> int:
+    """A5's check of a release, run by the version before it: 0 when this file can start here.
+
+    The config is read, the printer node resolved without a write, a poll body
+    built and serialised. No network, no paper, no key read, nothing written.
+    """
+    try:
+        config = load_config(config_path)
+        device = Device(config.device, config.serial)
+        device.resolve()
+        station = Station(Transport(config.server), device, "", config_path=config_path)
+        json.dumps(station.poll_body())
+    except Exception as exc:  # any failure at all is a failed self-test
+        logger.error("[АГЕНТ] Самоперевірку не пройдено: %s", exc)
+        return 1
+    logger.info("[АГЕНТ] Самоперевірка %s пройдена", AGENT_VERSION)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(
@@ -924,9 +1588,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", default=str(CONFIG_PATH))
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("run", help="poll the server and print what it hands over")
+    sub.add_parser("selftest", help="read the config and build a poll, offline; exit 0 or 1")
     enroll_parser = sub.add_parser("enroll", help="trade a one-time code for this station's key")
     enroll_parser.add_argument("code", nargs="?", default=os.environ.get("AGENT_ENROLL_CODE", ""))
     args = parser.parse_args(argv)
+    if args.command == "selftest":
+        return selftest(Path(args.config))
 
     try:
         config = load_config(Path(args.config))

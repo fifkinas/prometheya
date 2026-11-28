@@ -28,6 +28,8 @@ Group=printagent
 # symlink absent while the printer is unplugged would leave the agent with no
 # device at all, which is worse than the rule it was meant to tighten.
 SupplementaryGroups=lp
+# The launcher, not python: it picks the floor file or a signed newer version
+# on every start, and supervises a version on trial (scripts/station-agent/prometheya-agent).
 ExecStart=/usr/local/bin/prometheya-agent run
 Restart=always
 RestartSec=5
@@ -39,6 +41,13 @@ PrivateTmp=yes
 # The key and the config are read, never written, by the running service.
 # `enroll` is run by hand as this user with the unit stopped (install.md).
 ReadOnlyPaths=/etc/prometheya-agent
+# The agent's own state («ПГ-6a», P-175, D4): versions it downloaded, the one
+# to run, the one on trial, the ones that failed here. systemd creates it owned
+# by printagent and leaves it writable under ProtectSystem=strict; the launcher
+# reads it through $STATE_DIRECTORY and trusts none of it beyond a signature
+# that verifies against the root-owned /usr/local/lib/prometheya-agent/release_signers.
+StateDirectory=prometheya-agent
+StateDirectoryMode=0750
 # PrivateDevices= stays OFF: it would hide /dev/usb/lp* -- the one device this
 # service exists to write to. ProtectSystem=strict leaves /dev alone.
 

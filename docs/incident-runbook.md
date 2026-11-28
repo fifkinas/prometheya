@@ -39,6 +39,7 @@ nobody for the rest:
 | GitHub repository `fifkinas/prometheya`, admin | the code, the GitHub Secrets, the deploy (a push to `main`) |
 | The plant server, user `svob` and its sudo password | everything on the plant |
 | SSH key `~/.ssh/id_ed25519_prometheya_srv` | the server and every station PC |
+| The agent's release key `~/.ssh/prometheya_agent_release` | the code every table PC's agent runs, once deployed («ПГ-6a») |
 | The Telegram account that owns the bot (`@BotFather`) | `AUTH_BOT_TOKEN` |
 | The Google account of the backup folder and its Cloud Console project | every dump of the plant, the Drive token, the service account and its keys («И-7a») |
 | The password manager with `BACKUP_ENCRYPTION_KEY` and the Drive `credentials.json` | the only way to open a dump |
@@ -112,8 +113,22 @@ plant), and a management session on the site.
    something the laptop may have had open or saved. Change each, mark it «Відмічено: пароль
    змінено»; a row with no date after the loss is one still to do.
 
+**The agent's release key** (`~/.ssh/prometheya_agent_release`, «ПГ-6a»). It sits on the same
+laptop and signs the agent every table PC runs. A thief who also has the GitHub credential could
+sign a release of his own and deploy it; one without it has nothing to deliver it through, since
+the PCs take an update only from the plant's server. So the GitHub step above comes first, and
+then, until the key is replaced:
+1. On «Пристрої» switch «Оновлювати агентів самостійно, коли стіл вільний» off — no PC takes anything new.
+2. Watch `main` for a commit touching `Backend/station_agent/agent.py.sig` that you did not make.
+3. Replace the key (`docs/secrets-rotation.md`, «The agent's release key»): a new key, its public
+   line in `release_signers`, the current `agent.py` signed with it, a deploy — and **one hand
+   visit per table PC** with `bootstrap.sh` and the new folder, because the signers file is root's
+   and nothing remote changes it. That is the whole cost of a lost key: no PC has to be
+   reinstalled, and a PC not yet visited simply keeps the agent it has.
+4. Switch the self-update back on after the last PC is visited.
+
 **Restore.** A new key on the new machine (`docs/secrets-rotation.md`, «The SSH key»), a fresh
-GitHub credential — the narrow one of M2-20n.
+GitHub credential — the narrow one of M2-20n, and the new release key of the step above.
 
 **Notify** — below.
 

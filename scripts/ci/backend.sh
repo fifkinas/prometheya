@@ -26,10 +26,12 @@ python scripts/check_requirements_sync.py
 # raises instead of falling back. The Postgres client must equal the server's
 # major (postgres:15 here and on the plant) for the backup-restore check;
 # bookworm's own postgresql-client-15 is exactly that, so no PGDG source.
-step "DejaVu Sans and the Postgres 15 client (apt)"
+# openssh-client: `ssh-keygen -Y verify` checks the agent's release signature
+# (tests/test_agent_release.py) and the launcher's tests use it («ПГ-6a»).
+step "DejaVu Sans, the Postgres 15 client and ssh-keygen (apt)"
 apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-    fonts-dejavu-core postgresql-client-15 > /dev/null
+    fonts-dejavu-core postgresql-client-15 openssh-client > /dev/null
 # The versioned directory, not /usr/bin: there pg_dump is Debian's pg_wrapper,
 # which picks the highest installed version.
 export PATH="/usr/lib/postgresql/15/bin:$PATH"

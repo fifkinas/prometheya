@@ -109,7 +109,13 @@ class CountingStation(agent.Station):
         runs: dict[str, tuple[int, str, str]] | None = None,
     ) -> None:
         super().__init__(
-            transport, device, key, inventory or agent.Inventory(NOWHERE, NOWHERE, NOWHERE, NOWHERE)
+            transport,
+            device,
+            key,
+            inventory or agent.Inventory(NOWHERE, NOWHERE, NOWHERE, NOWHERE),
+            # «ПГ-6a»: a state directory and a lib that do not exist -- nothing
+            # here reads or writes the container's /var/lib or /usr/local/lib.
+            agent.StateDir(NOWHERE / "state", NOWHERE / "lib"),
         )
         self.sleeps: list[float] = []
         self.runs = runs or {}
@@ -495,15 +501,21 @@ def test_a_poll_carries_the_pc_and_its_devices_and_the_server_accepts_them(tmp_p
     station.run(rounds=1)
 
     [(_, payload, _)] = transport.calls
-    assert payload["agent_version"] == "1.2"
+    assert payload["agent_version"] == "1.3"
     assert payload["station"] == {
         "hostname": "station-1",
         "uptime_seconds": 273600,
         "kiosk_units": ["1_1"],
         # «ПГ-3a»: a tree with no wired card reports an empty list.
         "net": [],
+        # «ПГ-6a»: a PC with no installer generation and no state directory.
+        "self_update": {"generation": 0, "failed": [], "free_kb": 0},
     }
-    assert clean_station(payload["station"]) == payload["station"]
+    # The server keeps every fact; `self_update` is cleaned by its own reader
+    # («The wire», built beside this agent), so it is compared apart.
+    cleaned = clean_station(payload["station"]) or {}
+    cleaned.pop("self_update", None)
+    assert cleaned == {k: v for k, v in payload["station"].items() if k != "self_update"}
     assert len(payload["devices"]) == 4
     # The 1.0 block stays for a server that has not been updated.
     assert payload["printer"]["present"] is True
