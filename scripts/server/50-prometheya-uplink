@@ -1,0 +1,85 @@
+#!/bin/bash
+# NetworkManager dispatcher for the plant server's one address («И-11a», plan P-171 D5).
+# Installed by scripts/server/to_cable.sh as /etc/NetworkManager/dispatcher.d/50-prometheya-uplink
+# (root:root, 0755 - NetworkManager runs nothing else from there).
+#
+# 192.168.0.109 is a manual address in both profiles; this keeps it on exactly one card:
+#   - the cable comes up holding .109       -> the Wi-Fi profile goes down;
+#   - Wi-Fi comes up while the cable holds it -> the Wi-Fi profile goes down again;
+#   - the cable goes down                    -> the Wi-Fi profile comes up (the fallback).
+# After each switch the split DNS is restarted (docs/network-pilot.md: dnsmasq binds to the
+# address and is restarted when the address moves) and the address is announced by ARP, so
+# the router's port forward and the stations stop sending to the card that let it go.
+#
+# NetworkManager calls it with $1 = the interface and $2 = the action. Only up and down on
+# eno1 and wlp1s0 are read; every other interface (docker bridges, veths, wg_client) and every
+# other action exits at once. The only profile it ever changes is ZAKARPATTIA. Each act is
+# one line under `journalctl -t prometheya-uplink`; a state that needs no act logs nothing.
+set -u
+# NetworkManager hands dispatcher scripts no PATH; the seam lets the tests put their stubs first.
+PATH="${UPLINK_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}"
+WIFI=ZAKARPATTIA
+WIFI_IF=wlp1s0
+WIRED_IF=eno1
+ADDR=192.168.0.109
+
+IFACE=${1:-}
+ACTION=${2:-}
+case "$IFACE" in
+  "$WIFI_IF" | "$WIRED_IF") ;;
+  *) exit 0 ;;
+esac
+case "$ACTION" in
+  up | down) ;;
+  *) exit 0 ;;
+esac
+
+say() { logger -t prometheya-uplink -- "$*"; }
+holds() { ip -4 -o addr show dev "$1" 2>/dev/null | grep -q " $ADDR/"; }
+linked() { ip -o link show dev "$1" 2>/dev/null | grep -q LOWER_UP; }
+cable_holds() { linked "$WIRED_IF" && holds "$WIRED_IF"; }
+wifi_active() { nmcli -t -f NAME connection show --active 2>/dev/null | grep -Fxq -- "$WIFI"; }
+# The deactivation is waited for (NetworkManager finishes it without the dispatcher), the
+# activation is not: it may need a dispatcher run of its own, and this script holds the queue.
+wifi_down() { nmcli --wait 10 connection down "$WIFI" >/dev/null 2>&1; }
+wifi_up() { nmcli --wait 0 connection up "$WIFI" >/dev/null 2>&1; }
+follow() {
+  systemctl try-restart dnsmasq.service >/dev/null 2>&1
+  if command -v arping >/dev/null; then
+    arping -q -U -c 2 -I "$1" "$ADDR" >/dev/null 2>&1
+  fi
+}
+
+case "$IFACE:$ACTION" in
+  "$WIRED_IF:up")
+    cable_holds || exit 0
+    if wifi_active; then
+      wifi_down
+      follow "$WIRED_IF"
+      say "cable up with $ADDR on $WIRED_IF - Wi-Fi profile $WIFI taken down, dnsmasq restarted, $ADDR announced"
+    fi
+    ;;
+  "$WIFI_IF:up")
+    if cable_holds; then
+      wifi_down
+      follow "$WIRED_IF"
+      say "Wi-Fi came up while $WIRED_IF holds $ADDR - Wi-Fi profile $WIFI taken down again"
+    elif holds "$WIFI_IF"; then
+      follow "$WIFI_IF"
+      say "Wi-Fi carries $ADDR (no cable) - dnsmasq restarted, $ADDR announced on $WIFI_IF"
+    fi
+    ;;
+  "$WIRED_IF:down")
+    holds "$WIRED_IF" && exit 0
+    # A shutdown takes every profile down; bringing Wi-Fi up then would only delay it.
+    [ "$(systemctl is-system-running 2>/dev/null)" = stopping ] && exit 0
+    if ! wifi_active; then
+      if wifi_up; then
+        say "cable down on $WIRED_IF - Wi-Fi profile $WIFI brought up"
+      else
+        say "cable down on $WIRED_IF - Wi-Fi profile $WIFI refused to start: nmcli connection up $WIFI"
+      fi
+    fi
+    ;;
+esac
+exit 0
