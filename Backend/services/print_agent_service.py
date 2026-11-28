@@ -147,6 +147,62 @@ _issued: dict[str, int] = {}  # job id -> the agent it was handed to
 _futures: dict[str, asyncio.Future] = {}
 _aborted_runs: set[str] = set()
 
+# «ПГ-6b», P-175 D6: the stamps the update guards read, beside the outbox
+# because they are its facts and die with it. Empty after a restart, and
+# empty is not «idle» -- which is why S6 waits five minutes after the start.
+PROCESS_STARTED_AT = datetime.now(UTC)
+_last_acked: dict[int, datetime] = {}  # agent id -> its last print answered (S3)
+_last_poll: dict[int, datetime] = {}  # agent id -> its last poll's start
+_steady_since: dict[int, datetime] = {}  # agent id -> polls without a 40 s gap since (S5)
+# agent id -> (the PC's name, when it said «staged»): a print that times out
+# while the agent restarts says so instead of sending somebody to the cable.
+_updating: dict[int, tuple[str, datetime]] = {}
+UPDATING_FOR_SECONDS = 15 * 60
+UPDATING_DETAIL = "ПК «{pc}» саме оновлює агент — повторіть друк за хвилину."
+
+
+def note_poll(agent_id: int, now: datetime | None = None) -> None:
+    """A poll began: the PC is steady since its first poll after a gap over 40 s."""
+    now = now or datetime.now(UTC)
+    previous = _last_poll.get(agent_id)
+    if previous is None or now - previous > timedelta(seconds=OFFLINE_AFTER_SECONDS):
+        _steady_since[agent_id] = now
+    _last_poll[agent_id] = now
+
+
+def steady_since(agent_id: int) -> datetime | None:
+    return _steady_since.get(agent_id)
+
+
+def last_acked(agent_id: int) -> datetime | None:
+    return _last_acked.get(agent_id)
+
+
+def note_updating(agent_id: int, pc: str, now: datetime | None = None) -> None:
+    _updating[agent_id] = (pc, now or datetime.now(UTC))
+
+
+def clear_updating(agent_id: int) -> None:
+    _updating.pop(agent_id, None)
+
+
+def updating_pc(agent_id: int, now: datetime | None = None) -> str | None:
+    """The PC's name while its agent restarts into a new version; None otherwise."""
+    held = _updating.get(agent_id)
+    if held is None:
+        return None
+    pc, since = held
+    if (now or datetime.now(UTC)) - since > timedelta(seconds=UPDATING_FOR_SECONDS):
+        _updating.pop(agent_id, None)
+        return None
+    return pc
+
+
+def reset_stamps() -> None:
+    """For the tests: the stamps as a fresh process has them."""
+    for store in (_last_acked, _last_poll, _steady_since, _updating):
+        store.clear()
+
 
 def _wakeup(agent_id: int) -> asyncio.Event:
     event = _wakeups.get(agent_id)
@@ -615,6 +671,9 @@ def ack(agent_id: int, job_id: str, status: str, error: str | None) -> bool:
     if _issued.get(job_id) != agent_id:
         return False
     _issued.pop(job_id, None)
+    # «ПГ-6b» S3: whatever the answer, this PC printed just now -- a reprint
+    # and «Тестовий друк» included, which leave no `label_runs` row.
+    _last_acked[agent_id] = datetime.now(UTC)
     future = _futures.pop(job_id, None)
     if future is None or future.done():
         return True
@@ -697,6 +756,11 @@ async def dispatch(
         _futures.pop(job_id, None)
         if run_id is not None:
             abort_run(run_id)
+        # «ПГ-6b», P-175 D12: the PC is restarting into a new agent, and the
+        # cable is fine -- the repair is a minute's wait.
+        updating = updating_pc(agent_id)
+        if updating is not None:
+            raise AgentPrintError(UPDATING_DETAIL.format(pc=updating)) from None
         raise AgentPrintError(
             f"{printer_words(label)} не відповів за {int(ACK_TIMEOUT_SECONDS)} секунд. "
             f"Перевірте кабель принтера і ПК столу."

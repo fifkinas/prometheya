@@ -666,6 +666,22 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
             "start of shift + 10 min, Mon–Sat, one list a day"
         ),
     ),
+    # «ПГ-6b» (P-175 D13): the table PCs' agents update themselves; a version
+    # that did not start (once per PC and version), the halt it causes (once
+    # per version) and the end of a rollout (once per version) -- never one
+    # message per PC. The system's errand: MANAGE_SYSTEM.
+    NotificationKind(
+        code="agent_update",
+        label_uk="Оновлення агентів ПК столів",
+        importance=IMPORTANT,
+        offered_to=Permission.MANAGE_SYSTEM,
+        mutable=True,
+        sent_by="agent_release.tell",
+        audience_note=(
+            "MANAGE_SYSTEM holders; a failed version once per PC and version, a halt and "
+            "the end of a rollout once per version"
+        ),
+    ),
     # ---- The warehouse.
     NotificationKind(
         code="warehouse_confirm",

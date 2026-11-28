@@ -819,6 +819,17 @@ CONSTRAINT_MESSAGES = {
     "ck_station_devices_printer_kind": "Прикріпити до картки принтера можна лише принтер",
     "fk_station_devices_agent": "Такого ПК немає — оновіть сторінку «Пристрої»",
     "fk_station_devices_printer": "Такої картки принтера немає — оновіть сторінку",
+    # «ПГ-6b» (P-175 D11): the attempts to update a PC's agent, and the PC the
+    # new version goes to first.
+    "fk_agent_updates_agent": "Такого ПК немає — оновіть сторінку «Пристрої»",
+    "ck_agent_updates_by": "Оновлення агента починає або сервер сам, або кнопка «Оновити зараз»",
+    "ck_agent_updates_state": "Невідомий стан оновлення агента — оновіть сторінку «Пристрої»",
+    "uq_agent_updates_one_open": (
+        "Оновлення агента на цьому ПК уже триває — зачекайте, поки воно закінчиться"
+    ),
+    "fk_production_settings_agent_canary": (
+        "Такого ПК немає — оновіть сторінку «Пристрої» і виберіть ПК знову"
+    ),
     "fk_workplaces_printer": "Такого принтера немає — оберіть принтер зі списку",
     "ck_label_runs_requested": "За один запуск друкують від 1 до 200 етикеток",
     "ck_label_runs_printed": "Надрукованих етикеток не може бути більше, ніж замовлених",

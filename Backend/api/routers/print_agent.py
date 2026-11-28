@@ -29,7 +29,7 @@ import contextlib
 import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,7 +37,7 @@ from core.netpolicy import connection_on_factory_lan
 from core.ratelimit import RateLimit, client_ip
 from database.config import get_db
 from database.models import PrintAgent
-from services import device_inventory, pc_wake, station_commands
+from services import agent_release, device_inventory, pc_wake, station_commands
 from services import print_agent_service as agents
 
 logger = logging.getLogger(f"prometheya.{__name__}")
@@ -156,6 +156,18 @@ class CommandAckIn(BaseModel):
     error: str = Field(default="", max_length=300)
 
 
+class UpdateAckIn(BaseModel):
+    """«ПГ-6b»: what came of an offered update (P-175 «The wire»)."""
+
+    attempt: int = Field(ge=1)
+    version: str = Field(pattern=r"^[0-9]{1,4}(\.[0-9]{1,4}){0,3}$", max_length=20)
+    status: str = Field(pattern="^(refused|staged|running|rolled_back)$")
+    reason: str = Field(default="", max_length=16)
+
+
+UPDATE_UNKNOWN_DETAIL = "Такого оновлення для цього ПК немає."
+
+
 # ==========================================
 # THE ROUTES
 # ==========================================
@@ -237,6 +249,8 @@ async def poll(
         address=client_ip(request),
     )
     await device_inventory.deliver(db, notices)
+    # «ПГ-6b» S5: polls without a gap are what «a steady PC» means.
+    agents.note_poll(agent.id)
     # «ПГ-3a»: the first poll after a wake from the panel is its answer.
     await pc_wake.note_poll(agent.id)
     # A command waiting for this PC («С-4») goes out now rather than after the
@@ -252,6 +266,17 @@ async def poll(
     data: dict = {"jobs": jobs, "commands": commands}
     if relay:
         data["wake"] = relay
+    if not jobs and not commands and not relay:
+        # «ПГ-6b»: an update is offered only on a poll that brought nothing else,
+        # and a fault in the offer never costs the heartbeat or a print.
+        try:
+            offer = await agent_release.offer_for(db, agent)
+        except Exception:
+            logger.exception(f"[АГЕНТ] Пропозицію оновлення для ПК #{agent.id} не зібрано")
+            await db.rollback()
+            offer = None
+        if offer is not None:
+            data["update"] = offer
     return {"status": "success", "data": data}
 
 
@@ -301,3 +326,69 @@ async def ack_command(
     if not await station_commands.answer(db, agent, command_id, payload.status, payload.error):
         raise HTTPException(status_code=404, detail="Такої команди для цього ПК немає.")
     return {"status": "success", "data": {"command_id": command_id}}
+
+
+# ==========================================
+# THE AGENT'S OWN UPDATE («ПГ-6b», P-175)
+# ==========================================
+
+
+def _release_or_404() -> agent_release.Release:
+    rel = agent_release.release()
+    if not rel.signed:
+        raise HTTPException(status_code=404, detail=agent_release.UNSIGNED)
+    return rel
+
+
+_RELEASE_LIMITS = [
+    # A PC downloads two files per release; a few retries on a bad line fit easily.
+    Depends(RateLimit("agent_release", limit=30, window=600, key_by=agent_bucket_subject)),
+    Depends(RateLimit("agent_release_addr", limit=600, window=600)),
+]
+
+
+@router.get("/release/agent.py", dependencies=_RELEASE_LIMITS)
+async def release_file(
+    _gate: None = Depends(agent_transport_gate),
+    agent: PrintAgent = Depends(authenticated_agent),
+) -> Response:
+    """The agent this build carries, byte for byte. The PC verifies it; the server vouches for nothing."""
+    rel = _release_or_404()
+    return Response(content=rel.body, media_type="application/octet-stream")
+
+
+@router.get("/release/agent.py.sig", dependencies=_RELEASE_LIMITS)
+async def release_signature(
+    _gate: None = Depends(agent_transport_gate),
+    agent: PrintAgent = Depends(authenticated_agent),
+) -> Response:
+    """The detached signature of that file, as `ssh-keygen -Y sign` wrote it."""
+    rel = _release_or_404()
+    return Response(content=rel.signature, media_type="application/octet-stream")
+
+
+@router.post(
+    "/update/ack",
+    dependencies=[
+        Depends(RateLimit("agent_ack", limit=1200, window=600, key_by=agent_bucket_subject)),
+        Depends(RateLimit("agent_ack_addr", limit=4000, window=600)),
+    ],
+)
+async def ack_update(
+    payload: UpdateAckIn,
+    _gate: None = Depends(agent_transport_gate),
+    agent: PrintAgent = Depends(authenticated_agent),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """`refused` / `staged` / `running` / `rolled_back` for an attempt this PC was offered.
+
+    An attempt that is not this PC's, or a version other than the one offered,
+    is the same 404 as a job's. `running` is the new version's first act on
+    trial: its 200 is what lets the launcher promote it.
+    """
+    ok = await agent_release.ack(
+        db, agent, payload.attempt, payload.version, payload.status, payload.reason
+    )
+    if not ok:
+        raise HTTPException(status_code=404, detail=UPDATE_UNKNOWN_DETAIL)
+    return {"status": "success", "data": {"attempt": payload.attempt}}

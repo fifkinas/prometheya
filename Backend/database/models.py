@@ -4123,6 +4123,11 @@ class PrintAgent(Base):
 
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    # «Не оновлювати цей ПК» («ПГ-6b», P-175 D10): no offer reaches it, the
+    # automatic one or the button's.
+    update_hold: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("false")
+    )
 
     printers: Mapped[list["Printer"]] = relationship("Printer", order_by="Printer.id")
 
@@ -4209,6 +4214,65 @@ class StationDevice(Base):
             "printer_id IS NULL OR kind = 'printer'", name="ck_station_devices_printer_kind"
         ),
         Index("ix_station_devices_agent_present", "agent_id", "present"),
+    )
+
+
+class AgentUpdate(Base):
+    """One attempt to move a table PC's agent to a newer version («ПГ-6b», P-175 D11).
+
+    The panel reads this row, not process memory: a deploy in the middle of a
+    rollout must still know that version 1.4 failed on station-3 at 08:12, and
+    «Версія 1.4 не запустилась 28.11 о 08:12» must still stand on the card the
+    next morning. One row per offer: `offered` when the poll answer carried it,
+    `staged` when the old agent said it is about to restart into the new one,
+    then `done` (the new version said «running»), `failed` (it crashed, hung, or
+    a check that proves the file bad refused it), `refused` (the PC said no
+    before touching anything -- `busy` among the reasons) or `deferred` (no
+    network on trial, or an offer nobody took within five minutes).
+
+    `by` is `auto` (the guards of D6 said «now») or `button` («Оновити зараз»,
+    `actor_name` says whose). At most one open attempt per PC, by the partial
+    unique index -- the insert is `ON CONFLICT DO NOTHING` against it.
+
+    CASCADE like `station_devices`: «Забути ПК» is allowed only for a revoked or
+    never-enrolled PC, and its history of updates goes with its devices; what
+    was done stays in the journal, which outlives the row.
+    """
+
+    __tablename__ = "agent_updates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    agent_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("print_agents.id", name="fk_agent_updates_agent", ondelete="CASCADE"),
+        nullable=False,
+    )
+    from_version: Mapped[str] = mapped_column(String(20), nullable=False)
+    to_version: Mapped[str] = mapped_column(String(20), nullable=False)
+    by: Mapped[str] = mapped_column(String(8), nullable=False)
+    actor_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    offered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    staged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("by IN ('auto', 'button')", name="ck_agent_updates_by"),
+        CheckConstraint(
+            "state IN ('offered', 'staged', 'done', 'failed', 'refused', 'deferred')",
+            name="ck_agent_updates_state",
+        ),
+        # The PC's history, newest first -- the poll's S9 and the panel's line.
+        Index("ix_agent_updates_agent_offered", "agent_id", "offered_at"),
+        Index(
+            "uq_agent_updates_one_open",
+            "agent_id",
+            unique=True,
+            postgresql_where=sa_text("state IN ('offered', 'staged')"),
+        ),
     )
 
 
@@ -4306,6 +4370,20 @@ class ProductionSettings(Base):
     # changes nothing; ticked, packing is the last stage of the route.
     scan_packing: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=sa_text("false")
+    )
+    # «Оновлювати агентів самостійно, коли стіл вільний» («ПГ-6b», P-175 D10),
+    # on from the start, and the PC that takes a new version first (D8). NULL
+    # is «the lowest id among the PCs that update themselves»; a PC forgotten
+    # takes its choice with it.
+    agent_auto_update: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    agent_canary_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "print_agents.id", name="fk_production_settings_agent_canary", ondelete="SET NULL"
+        ),
+        nullable=True,
     )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

@@ -163,7 +163,55 @@ def clean_station(raw: object) -> dict | None:
     net = clean_net(raw.get("net"))
     if net is not None:
         facts["net"] = net
+    update = clean_self_update(raw.get("self_update"))
+    if update is not None:
+        facts["self_update"] = update
     return facts
+
+
+# «ПГ-6b», P-175 «The wire»: what an agent of 1.3 says about its own update
+# path -- the installer generation root wrote, the versions that did not start
+# on this PC, the state directory's free space. Bounded like every other fact.
+MAX_GENERATION = 99
+MAX_FAILED_VERSIONS = 8
+MAX_FREE_KB = 10**9
+_VERSION = re.compile(r"^[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}$")
+
+
+def clean_self_update(raw: object) -> dict | None:
+    """`{generation, failed, free_kb}`, or None for an agent that does not update itself.
+
+    None when the generation is missing or not a number: without it the PC
+    cannot be told apart from one that has no launcher, and such a PC never
+    gets an offer. A bad entry in `failed` is dropped alone; a missing
+    `free_kb` is None.
+    """
+    if not isinstance(raw, dict):
+        return None
+    generation = raw.get("generation")
+    if not (
+        isinstance(generation, int)
+        and not isinstance(generation, bool)
+        and 0 <= generation <= MAX_GENERATION
+    ):
+        return None
+    failed: list[str] = []
+    failed_raw = raw.get("failed")
+    if isinstance(failed_raw, list):
+        for item in failed_raw[: MAX_FAILED_VERSIONS * 4]:
+            if isinstance(item, str) and _VERSION.match(item) and item not in failed:
+                failed.append(item)
+            if len(failed) == MAX_FAILED_VERSIONS:
+                break
+    free_raw = raw.get("free_kb")
+    free_kb = (
+        int(free_raw)
+        if isinstance(free_raw, int)
+        and not isinstance(free_raw, bool)
+        and 0 <= free_raw <= MAX_FREE_KB
+        else None
+    )
+    return {"generation": generation, "failed": failed, "free_kb": free_kb}
 
 
 def _interfaces(raw: object) -> list[dict]:

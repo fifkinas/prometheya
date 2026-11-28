@@ -26,6 +26,7 @@ from core.stealth import is_masked_for
 from database.config import get_db
 from database.models import PrintAgent, Worker, WorkerDevice
 from services import (
+    agent_release,
     device_admin,
     pc_sticker,
     pc_wake,
@@ -110,6 +111,8 @@ async def list_devices(
     data = await device_admin.list_devices(db)
     # «ПГ-3a»: each PC's readiness for a wake, its last wake, and the yellow line.
     data["waker"] = await pc_wake.annotate(db, data["pcs"])
+    # «ПГ-6b»: each PC's update line, and the strip above the PCs.
+    data["agent_release"] = await agent_release.annotate(db, data["pcs"])
     return {"status": "success", "data": data}
 
 
@@ -401,6 +404,72 @@ async def command_pc(
     return {
         "status": "success",
         "data": await station_commands.send(db, agent_id, data.kind, current_user),
+    }
+
+
+class UpdateHoldDraft(BaseModel):
+    """«Не оновлювати цей ПК» («ПГ-6b», D10)."""
+
+    held: bool
+
+
+class AgentUpdatesDraft(BaseModel):
+    """The switch and the canary («ПГ-6b», D8/D10). Either may be left out.
+
+    `canary_id: null` sent on purpose means «the PC with the lowest number»;
+    a field left out leaves the canary as it is.
+    """
+
+    auto: bool | None = None
+    canary_id: int | None = None
+
+
+@router.post(
+    "/devices/agents/{agent_id}/update",
+    dependencies=[
+        _devices_write,
+        Depends(RateLimit("agent_update", limit=3, window=60, key_by=_command_subject)),
+    ],
+)
+async def update_agent(
+    agent_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Оновити зараз» (D9): offered on the PC's next poll, or a 409 with the guard's sentence."""
+    return {"status": "success", "data": await agent_release.press(db, agent_id, current_user)}
+
+
+@router.put("/devices/agents/{agent_id}/update-hold", dependencies=[_devices_write])
+async def hold_agent_update(
+    agent_id: int,
+    data: UpdateHoldDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Не оновлювати цей ПК» on or off."""
+    return {
+        "status": "success",
+        "data": await agent_release.set_hold(db, agent_id, data.held, current_user),
+    }
+
+
+@router.put("/devices/agent-updates", dependencies=[_devices_write])
+async def put_agent_updates(
+    data: AgentUpdatesDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Оновлювати агентів самостійно, коли стіл вільний» and which PC goes first."""
+    return {
+        "status": "success",
+        "data": await agent_release.set_settings(
+            db,
+            current_user,
+            auto=data.auto,
+            canary_id=data.canary_id,
+            canary_given="canary_id" in data.model_fields_set,
+        ),
     }
 
 
