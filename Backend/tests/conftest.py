@@ -16,7 +16,7 @@ committing the outer transaction.
 import contextlib
 import os
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -318,6 +318,32 @@ def no_outbound_drive(monkeypatch):
         raise AssertionError("a test reached gdrive_service.build -- fake the Drive client")
 
     monkeypatch.setattr(gdrive_service, "build", refuse)
+
+
+# Long before any frozen clock a test uses.
+WITNESSES_SINCE = datetime(2000, 1, 1, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def no_uplink_probe(monkeypatch):
+    """The uplink probe never connects, and both witnesses start long ago («И-14»).
+
+    `uplink.probe` is a TCP connect to api.telegram.org:443 every minute; under
+    the suite it answers «up» without a socket. The witnesses the device watch
+    asks before it blames a device (`station_watch`, P-172 D3) are put at
+    `WITNESSES_SINCE`, so a test of the watch's own rules sees a server that has
+    been on the air all along. The tests of the witnesses set them themselves
+    (tests/test_device_witnesses.py).
+    """
+    from services import station_watch, uplink
+
+    async def answers() -> bool:
+        return True
+
+    monkeypatch.setattr(uplink, "probe", answers)
+    monkeypatch.setattr(uplink, "_up_since", WITNESSES_SINCE)
+    monkeypatch.setattr(uplink, "_down_since", None)
+    monkeypatch.setattr(station_watch, "_heard_since", WITNESSES_SINCE)
 
 
 @pytest.fixture(autouse=True)

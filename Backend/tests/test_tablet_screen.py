@@ -488,11 +488,12 @@ class _Handle:
 async def test_the_watch_does_not_call_a_dark_tablet_silent(db, monkeypatch):
     sent: list = []
 
-    async def capture(_db, notices):
-        sent.extend(notices)
+    async def capture(_db, notice):
+        sent.append(notice)
+        return True
 
     monkeypatch.setattr(station_watch, "AsyncSessionLocal", lambda: _Handle(db))
-    monkeypatch.setattr(station_watch, "deliver", capture)
+    monkeypatch.setattr(station_watch, "deliver_now", capture)
     table = await a_table(db)
     db.add(
         StationTablet(
@@ -525,11 +526,12 @@ async def test_the_watch_does_not_call_a_dark_tablet_silent(db, monkeypatch):
 async def test_the_watch_morning_grace_after_the_plan_lights_the_floor(db, monkeypatch):
     sent: list = []
 
-    async def capture(_db, notices):
-        sent.extend(notices)
+    async def capture(_db, notice):
+        sent.append(notice)
+        return True
 
     monkeypatch.setattr(station_watch, "AsyncSessionLocal", lambda: _Handle(db))
-    monkeypatch.setattr(station_watch, "deliver", capture)
+    monkeypatch.setattr(station_watch, "deliver_now", capture)
     db.add(StationTablet(device_id=DEVICE, model="SM-X230", last_seen_at=monday(6)))
     await db.flush()
     # The plan lights at 07:00; the watch's own hours start at 06:00.
@@ -542,11 +544,12 @@ async def test_the_watch_morning_grace_after_the_plan_lights_the_floor(db, monke
 async def test_the_watch_leaves_an_unproven_fully_dark_under_a_manual_on(db, monkeypatch):
     sent: list = []
 
-    async def capture(_db, notices):
-        sent.extend(notices)
+    async def capture(_db, notice):
+        sent.append(notice)
+        return True
 
     monkeypatch.setattr(station_watch, "AsyncSessionLocal", lambda: _Handle(db))
-    monkeypatch.setattr(station_watch, "deliver", capture)
+    monkeypatch.setattr(station_watch, "deliver_now", capture)
     tables = [
         await a_table(db, "sc_1", "Збирання 1"),
         await a_table(db, "sc_2", "Збирання 2"),
@@ -588,8 +591,11 @@ async def test_the_watch_leaves_an_unproven_fully_dark_under_a_manual_on(db, mon
     await db.flush()
 
     # The proven Fully and the shell were lit and did not answer; the unproven one could not be.
+    # Both fell silent at 05:50 together: one message since «И-14» (P-172 D4).
     assert await station_watch.watch_stations(monday(6, 40)) == 2
-    assert len(sent) == 2
+    assert len(sent) == 1
+    assert sent[0].text.startswith("Одночасно замовкли 2 пристрої")
+    assert "Збирання 2" in sent[0].text and "Збирання 3" in sent[0].text
     assert not any("Збирання 1" in notice.text for notice in sent)
     unproven = (
         await db.execute(select(StationTablet).where(StationTablet.device_id == "f0f0f0f0unproven"))

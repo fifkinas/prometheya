@@ -36,11 +36,12 @@ def told(db, monkeypatch):
     """The job's own session is the test's, and what it sends is kept here."""
     sent: list = []
 
-    async def capture(_db, notices):
-        sent.extend(notices)
+    async def capture(_db, notice):
+        sent.append(notice)
+        return True
 
     monkeypatch.setattr(station_watch, "AsyncSessionLocal", lambda: _Handle(db))
-    monkeypatch.setattr(station_watch, "deliver", capture)
+    monkeypatch.setattr(station_watch, "deliver_now", capture)
     return sent
 
 

@@ -527,11 +527,12 @@ class _Handle:
 async def test_a_silent_tablet_is_told_once_and_the_next_beat_clears_it(db, client, monkeypatch):
     sent: list = []
 
-    async def capture(_db, notices):
-        sent.extend(notices)
+    async def capture(_db, notice):
+        sent.append(notice)
+        return True
 
     monkeypatch.setattr(station_watch, "AsyncSessionLocal", lambda: _Handle(db))
-    monkeypatch.setattr(station_watch, "deliver", capture)
+    monkeypatch.setattr(station_watch, "deliver_now", capture)
     table = await a_table(db)
     db.add(
         StationTablet(
@@ -560,11 +561,12 @@ async def test_a_silent_tablet_is_told_once_and_the_next_beat_clears_it(db, clie
 async def test_a_tablet_silent_since_an_earlier_day_is_told_with_the_date(db, monkeypatch):
     sent: list = []
 
-    async def capture(_db, notices):
-        sent.extend(notices)
+    async def capture(_db, notice):
+        sent.append(notice)
+        return True
 
     monkeypatch.setattr(station_watch, "AsyncSessionLocal", lambda: _Handle(db))
-    monkeypatch.setattr(station_watch, "deliver", capture)
+    monkeypatch.setattr(station_watch, "deliver_now", capture)
     db.add(
         StationTablet(
             device_id=DEVICE,

@@ -344,13 +344,15 @@ async def _encrypt_and_upload(
         )
 
 
-def _report_lines(late: dict[str, Any] | None = None) -> list[str]:
+def _report_lines(late: dict[str, Any] | None = None, *, holes: str | None = None) -> list[str]:
     """The success message's lines about how this copy reached Drive, beyond the usual ones.
 
     One function for every such line, so a new one is a line here and never a
     second message path. «И-13» (P-170 D8): a copy that went up late says so --
     «⏱ Копію від 18:10 довантажено о 18:12 з 2-ї спроби. Перша спроба: …» --
-    so the blip is known without an alarm.
+    so the blip is known without an alarm. «И-14» (P-172 D6): the server's own
+    holes of the last 24 hours, said once where the system's reader already
+    looks -- «⚠️ За добу сервер був без зв'язку …» (`uplink.holes_line`).
     """
     lines: list[str] = []
     if late:
@@ -361,6 +363,8 @@ def _report_lines(late: dict[str, Any] | None = None) -> list[str]:
             f"⏱ Копію від {_clock(made)} довантажено о {_clock(delivered)} "
             f"з {late.get('tries')}-ї спроби. Перша спроба: {first}"
         )
+    if holes:
+        lines.append(holes)
     return lines
 
 
@@ -418,7 +422,10 @@ async def _notify_backup_success(
         if vault_note:
             # «И-5a»: the vault's sealed copy beside the dump, or why there is none.
             msg += f"{vault_note}\n"
-        for line in _report_lines(late):
+        from services import uplink
+
+        holes = await uplink.holes_line(now_kyiv())
+        for line in _report_lines(late, holes=holes):
             msg += f"{line}\n"
         msg += f"🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
         if removed:
