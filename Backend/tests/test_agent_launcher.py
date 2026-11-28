@@ -50,6 +50,7 @@ ATTEMPT = "11"
 #   plain   -- logs and exits 0 (an ordinary version, picked by the launcher);
 #   promote -- logs, writes `current`, drops the trial, exits 0;
 #   crash   -- logs and exits 3 before promoting;
+#   config  -- logs and exits 2, the way main() refuses a broken config (ConfigError);
 #   hang    -- logs and sleeps without ever touching trial.alive;
 #   offline -- logs and touches trial.alive forever, never promoting;
 #   slow    -- logs, sleeps SLOW seconds (the environment's, 0 if unset), exits 3;
@@ -71,6 +72,8 @@ if MODE == "promote":
     sys.exit(0)
 if MODE == "crash":
     sys.exit(3)
+if MODE == "config":
+    sys.exit(2)
 if MODE == "slow":
     time.sleep(float(os.environ.get("SLOW", "0")))
     sys.exit(3)
@@ -356,6 +359,22 @@ def test_three_quick_exits_of_current_put_it_in_failed_and_the_previous_version_
     assert stand.read("current") == "1.3.1\n"
 
 
+def test_three_quick_config_refusals_leave_failed_untouched_and_reset_the_count(stand):
+    stand.version("1.3.1")
+    stand.version("1.4", mode="config")
+    (stand.state / "current").write_text(f"1.4\n{ATTEMPT}\n")
+    (stand.state / "current.quick").write_text("1.4 2\n")
+
+    codes = [stand.run("run").returncode for _ in range(3)]
+
+    assert codes == [2, 2, 2]
+    assert stand.ran() == ["1.4 run", "1.4 run", "1.4 run"], "the previous version never starts"
+    assert stand.read("failed") is None, "a config broken on the PC is not a bad release"
+    assert stand.read("last_fallback") is None
+    assert stand.read("current.quick") is None, "exit 2 resets the count"
+    assert stand.read("current") == f"1.4\n{ATTEMPT}\n"
+
+
 def test_three_quick_exits_with_no_previous_version_run_the_floor(stand):
     stand.version("1.4", mode="crash")
     (stand.state / "current").write_text("1.4\n")
@@ -504,6 +523,25 @@ def test_bootstrap_writes_the_installer_generation_with_one_printf_line():
     )
 
     assert text.splitlines().count(line) == 1
+
+
+def test_no_printf_in_the_station_agent_scripts_closes_its_quote_on_a_later_line():
+    """The same damage at bootstrap.sh:142: a `printf '` whose quote held real line breaks."""
+    folder = REPO / "scripts" / "station-agent"
+    split = [
+        f"{path.name}:{number}"
+        for path in sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix != ".sig")
+        for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        for match in re.finditer(r"printf '", text)
+        if "'" not in text[match.end() :]
+    ]
+
+    assert split == []
+    bootstrap = (folder / "bootstrap.sh").read_text(encoding="utf-8").splitlines()
+    assert (
+        "        [ -S /tmp/.X11-unix/X0 ] || printf "
+        "'\\nX did not come back in 10 s -- reboot this PC before leaving it.\\n'"
+    ) in bootstrap
 
 
 @pytest.mark.parametrize(("asked", "kept"), [("3", "3"), ("1000", "60"), ("0", "60"), ("x", "60")])
