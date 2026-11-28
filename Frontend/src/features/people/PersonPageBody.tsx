@@ -627,11 +627,13 @@ export default function PersonPageBody({
                                     )}
                                 </Button>
                             )}
+                            {/* A row of their own: beside «Зберегти» the merge's
+                                label broke onto two lines at every width. */}
                             {canMerge && !d.isFounder && (
-                                <>
+                                <div className="flex w-full flex-wrap gap-3">
                                     <Button
                                         variant="outline"
-                                        className="min-w-[220px] flex-1"
+                                        className="min-w-[240px] flex-1"
                                         disabled={d.isSaving}
                                         onClick={() => setPicking(true)}
                                     >
@@ -640,14 +642,14 @@ export default function PersonPageBody({
                                     </Button>
                                     <Button
                                         variant="outline"
-                                        className="min-w-[220px] flex-1"
+                                        className="min-w-[240px] flex-1"
                                         disabled={d.isSaving}
                                         onClick={() => setRemoving(true)}
                                     >
                                         <Trash2 size={16} aria-hidden="true" />
                                         Видалити порожню картку
                                     </Button>
-                                </>
+                                </div>
                             )}
                             {/* Why «Зберегти» is grey — said once, quietly, and
                                 gone with the first change. */}
