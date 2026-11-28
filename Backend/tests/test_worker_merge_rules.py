@@ -108,6 +108,13 @@ def test_a_secret_never_fills_a_gap_and_never_reaches_a_tombstone():
     assert gaps == {name for name, fate in CARD_FATES.items() if fate == Fate.GAP}
     assert not secrets & gaps
     assert not secrets & set(worker_merge._CARD_FIELDS)
+    # A future credential column wrongly marked KEPT would reach the tombstone.
+    marked = [
+        name
+        for name in worker_merge._CARD_FIELDS
+        if any(marker in name for marker in worker_merge._SECRET_MARKERS)
+    ]
+    assert not marked, f"a tombstone field that looks like a secret: {marked}"
     for name in ("password_hash", "pin_code", "tg_chat_id", "station_pin_hash"):
         assert CARD_FATES[name] == Fate.SECRET, name
 
@@ -129,3 +136,15 @@ def test_the_four_sign_in_tables_end_with_the_card():
     kinds = [r.kind for r in MERGE_RULES.values()]
     assert kinds.count(Kind.FILL_GAP) == 5
     assert kinds.count(Kind.DROP) == 4
+
+
+def test_an_e_mail_that_fills_a_gap_is_announced_as_a_door():
+    """E2: the floor login matches e-mail as well as phone, so both say what they open."""
+    removed = Worker(id=2, unique_code="0533", phone=None, email="ostap@example.com")
+    kept = Worker(id=1, unique_code="0417", phone=None, email=None)
+    assert worker_merge._gain_lines(removed, kept) == [
+        "Пошта ostap@example.com перейде на картку № 0417: з цією адресою людина входитиме "
+        "з телефона. Перевірте, що це її адреса."
+    ]
+    kept.email = "own@example.com"
+    assert worker_merge._gain_lines(removed, kept) == []

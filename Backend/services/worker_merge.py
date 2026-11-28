@@ -527,12 +527,16 @@ SIGN_IN_TABLES: tuple[str, ...] = (
     "worker_badges.worker_id",
 )
 
-# E2: a phone that fills a gap is a door, and the preview says so.
+# E2: a phone or an e-mail that fills a gap is a door, and the preview says so:
+# the floor login matches either (`auth_service._find_by_contact`).
 PHONE_GAIN = (
     "Телефон {number} перейде на картку № {kept}: за цим номером людина входитиме з "
     "телефона. Перевірте, що це її номер."
 )
-EMAIL_GAIN = "Пошта {email} перейде на картку № {kept}."
+EMAIL_GAIN = (
+    "Пошта {email} перейде на картку № {kept}: з цією адресою людина входитиме з "
+    "телефона. Перевірте, що це її адреса."
+)
 # E4: under the two columns, always.
 SIGN_IN_NOTE = (
     "Вхід картки-дубля не переноситься: її пароль, Telegram і довірені телефони "
