@@ -18,6 +18,8 @@ interface ScanTileProps {
     messageTone: string;
     /** The scan before a refusal: still on screen, under the red strip, and plainly not the answer. */
     dimmed?: boolean;
+    /** «Р-27s»: the column is short — the article takes one line, cut with «…». */
+    tight?: boolean;
 }
 
 /**
@@ -45,6 +47,7 @@ export default function ScanTile({
     message,
     messageTone,
     dimmed = false,
+    tight = false,
 }: ScanTileProps) {
     const title = article ? articleTitle(article) : null;
 
@@ -60,10 +63,15 @@ export default function ScanTile({
                     className={`flex min-w-0 items-baseline gap-[2vmin] px-[2.5vmin] py-[1.2vmin] ${color ? '' : 'bg-surface-raised text-ink'}`}
                     style={color ? { backgroundColor: color.bg, color: color.fg } : undefined}
                 >
-                    {/* Two lines, never an ellipsis: the article's tail is the
-                        cell, the part that tells two packs apart, and on a
-                        1024×768 panel one line cut it off. It breaks at a hyphen. */}
-                    <span className="line-clamp-2 min-w-0 break-words text-st-battery font-bold tracking-tight">
+                    {/* Two lines: the article's tail is the cell, the part that
+                        tells two packs apart, and on a 1024×768 panel one line
+                        cut it off. It breaks at a hyphen. «Р-27s»: in a short
+                        column it is the first thing after the name to give
+                        way — one line, cut with «…», never faded. */}
+                    <span
+                        data-testid="scan-tile-article-text"
+                        className={`${tight ? 'line-clamp-1' : 'line-clamp-2'} min-w-0 break-words text-st-battery font-bold tracking-tight`}
+                    >
                         {title.base}
                     </span>
                     {title.revision && (

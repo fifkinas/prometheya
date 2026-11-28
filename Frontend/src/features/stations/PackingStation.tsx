@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import type { ScanSource, StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
-import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import LastScanFeedback from './LastScanFeedback';
 import { deliver } from './scanOutbox';
+import { scanOfSitting, usePersonFeedback } from './sitting';
 import { useArticleWatch } from './scanWatch';
 import { PACKED_TODAY } from './stationDayText';
 import { stationErrorText } from './stationErrors';
@@ -20,6 +21,8 @@ interface ScanVars {
     source: ScanSource;
     /** Order of the scan on this screen, so a late answer cannot overwrite a newer one. */
     seq: number;
+    /** «Р-27r»: the sitting the scan was sent under. */
+    sitting: string;
 }
 
 /**
@@ -34,7 +37,9 @@ interface ScanVars {
  */
 export default function PackingStation({ code, view }: { code: string; view: StationView }) {
     const queryClient = useQueryClient();
-    const [feedback, setFeedback] = useState<StationFeedback | null>(null);
+    // «Р-27r» (P-176 D7): the last answer is the sitting person's.
+    const { sitting, feedback, setFeedback, isCurrent } = usePersonFeedback(view);
+    const lastScan = scanOfSitting(view);
     const lastSent = useRef(0);
     const lastShown = useRef(0);
     const watchArticle = useArticleWatch(view.last_scan);
@@ -52,8 +57,8 @@ export default function PackingStation({ code, view }: { code: string; view: Sta
     const scan = useMutation({
         mutationFn: ({ serial, source }: ScanVars) =>
             deliver({ kind: 'scan', serial, workplace_code: code, source }),
-        onSuccess: (delivery, { serial, seq }) => {
-            if (!isNewest(seq)) return;
+        onSuccess: (delivery, { serial, seq, sitting: sentUnder }) => {
+            if (!isCurrent(sentUnder) || !isNewest(seq)) return;
             if (delivery.status === 'queued') {
                 setFeedback(queuedFeedback(delivery.row));
                 return;
@@ -68,8 +73,8 @@ export default function PackingStation({ code, view }: { code: string; view: Sta
             const kind = result.credited ? 'result' : 'unattributed';
             setFeedback({ kind, result, at: Date.now(), changedFrom });
         },
-        onError: (error, { serial, seq }) => {
-            if (!isNewest(seq)) return;
+        onError: (error, { serial, seq, sitting: sentUnder }) => {
+            if (!isCurrent(sentUnder) || !isNewest(seq)) return;
             setFeedback({
                 kind: 'refusal',
                 serial,
@@ -88,7 +93,7 @@ export default function PackingStation({ code, view }: { code: string; view: Sta
             // A table sticker and a badge are the station's own business.
             if (isStationGesture(serial)) return;
             lastSent.current += 1;
-            scan.mutate({ serial, source: 'station', seq: lastSent.current });
+            scan.mutate({ serial, source: 'station', seq: lastSent.current, sitting });
         },
     });
 
@@ -98,8 +103,9 @@ export default function PackingStation({ code, view }: { code: string; view: Sta
         <StationWorkArea view={view}>
             <LastScanFeedback
                 feedback={feedback}
-                lastScan={view.last_scan}
+                lastScan={lastScan}
                 notice={notice}
+                sitting={sitting}
                 counters={
                     view.binding ? [] : [{ label: PACKED_TODAY, value: view.today.packed ?? 0 }]
                 }

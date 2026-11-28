@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import type { ScanSource, StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import { lastSerialOf } from './floorDefect';
-import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import LastScanFeedback from './LastScanFeedback';
 import { deliver } from './scanOutbox';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
@@ -15,6 +15,7 @@ import { useFreeTableTile } from './stationLogin';
 import { LoginQrTile } from './StationLoginQrCard';
 import { STATION_ACTIONS } from './stationStyles';
 import StationWorkArea from './StationWorkArea';
+import { scanOfSitting, usePersonFeedback } from './sitting';
 import { useFloorDefect } from './useFloorDefect';
 import { diagnosticFeedback, queuedFeedback, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
@@ -35,6 +36,8 @@ interface ScanVars {
     source: ScanSource;
     /** Order of the scan on this screen, so a late answer cannot overwrite a newer one. */
     seq: number;
+    /** «Р-27r»: the sitting the scan was sent under. */
+    sitting: string;
 }
 
 /**
@@ -50,7 +53,9 @@ interface ScanVars {
  */
 export default function WeldSolderStation({ code, view, kind }: WeldSolderStationProps) {
     const queryClient = useQueryClient();
-    const [feedback, setFeedback] = useState<StationFeedback | null>(null);
+    // «Р-27r» (P-176 D7): the last answer is the sitting person's.
+    const { sitting, feedback, setFeedback, isCurrent } = usePersonFeedback(view);
+    const lastScan = scanOfSitting(view);
     const lastSent = useRef(0);
     const lastShown = useRef(0);
     const watchArticle = useArticleWatch(view.last_scan);
@@ -79,8 +84,8 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
         // `queued`; only the server's refusal reaches `onError`.
         mutationFn: ({ serial, source }: ScanVars) =>
             deliver({ kind: 'scan', serial, workplace_code: code, source }),
-        onSuccess: (delivery, { serial, seq }) => {
-            if (!isNewest(seq)) return;
+        onSuccess: (delivery, { serial, seq, sitting: sentUnder }) => {
+            if (!isCurrent(sentUnder) || !isNewest(seq)) return;
             if (delivery.status === 'queued') {
                 setFeedback(queuedFeedback(delivery.row));
                 return;
@@ -97,8 +102,8 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
             const kind = result.credited ? 'result' : 'unattributed';
             setFeedback({ kind, result, at: Date.now(), changedFrom });
         },
-        onError: (error, { serial, seq }) => {
-            if (!isNewest(seq)) return;
+        onError: (error, { serial, seq, sitting: sentUnder }) => {
+            if (!isCurrent(sentUnder) || !isNewest(seq)) return;
             setFeedback({
                 kind: 'refusal',
                 serial,
@@ -114,14 +119,15 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
 
     const send = (serial: string, source: ScanSource) => {
         lastSent.current += 1;
-        scan.mutate({ serial, source, seq: lastSent.current });
+        scan.mutate({ serial, source, seq: lastSent.current, sitting });
     };
 
     const defect = useFloorDefect({
         code,
         kind,
-        lastSerial: lastSerialOf(feedback, view.last_scan),
+        lastSerial: lastSerialOf(feedback, lastScan),
         setFeedback,
+        sitting,
     });
 
     const { notice } = useWedgeScanner({
@@ -156,8 +162,9 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
                     person column's «Стіл сьогодні» («Р-27»). */}
                 <LastScanFeedback
                     feedback={feedback}
-                    lastScan={view.last_scan}
+                    lastScan={lastScan}
                     notice={notice}
+                    sitting={sitting}
                     counters={
                         view.binding
                             ? []

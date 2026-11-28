@@ -5,8 +5,9 @@ import { ApiError } from '@/api/client';
 import { productionApi, type StationView, type TestResultBody } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Button, Modal } from '@/components/ui';
-import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import LastScanFeedback from './LastScanFeedback';
 import { deliver } from './scanOutbox';
+import { scanOfSitting, usePersonFeedback, useSittingReset } from './sitting';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
@@ -26,6 +27,8 @@ interface VerdictVars {
     body: Omit<TestResultBody, 'workplace_code'>;
     /** Order of the scan on this screen, so a late answer cannot overwrite a newer one. */
     seq: number;
+    /** «Р-27r»: the sitting the verdict was sent under. */
+    sitting: string;
 }
 
 interface TestingStationProps {
@@ -51,11 +54,20 @@ interface TestingStationProps {
  */
 export default function TestingStation({ code, view }: TestingStationProps) {
     const queryClient = useQueryClient();
-    const [feedback, setFeedback] = useState<StationFeedback | null>(null);
+    // «Р-27r» (P-176 D7): the last answer and an open «Брак» are the sitting
+    // person's, and leave with them.
+    const { sitting, feedback, setFeedback, isCurrent } = usePersonFeedback(view);
+    const lastScan = scanOfSitting(view);
     const [defectOpen, setDefectOpen] = useState(false);
     const [reason, setReason] = useState<string | null>(null);
     const [stage, setStage] = useState<string | null>(null);
     const [defectError, setDefectError] = useState<string | null>(null);
+    useSittingReset(sitting, () => {
+        setDefectOpen(false);
+        setReason(null);
+        setStage(null);
+        setDefectError(null);
+    });
     const lastSent = useRef(0);
     const lastShown = useRef(0);
     const watchArticle = useArticleWatch(view.last_scan);
@@ -104,9 +116,9 @@ export default function TestingStation({ code, view }: TestingStationProps) {
         // refusal, a full outbox or storage that cannot write reach `onError`.
         mutationFn: ({ body }: VerdictVars) =>
             deliver({ kind: 'test-result', ...body, workplace_code: code }),
-        onSuccess: (delivery, { body, seq }) => {
+        onSuccess: (delivery, { body, seq, sitting: sentUnder }) => {
             if (body.verdict === 'defect') closeDefect();
-            if (!isNewest(seq)) return;
+            if (!isCurrent(sentUnder) || !isNewest(seq)) return;
             if (delivery.status === 'queued') {
                 setFeedback(queuedFeedback(delivery.row));
                 return;
@@ -121,7 +133,7 @@ export default function TestingStation({ code, view }: TestingStationProps) {
             const changedFrom = watchArticle(result);
             setFeedback({ kind: 'result', result, at: Date.now(), changedFrom });
         },
-        onError: (error, { body, seq }) => {
+        onError: (error, { body, seq, sitting: sentUnder }) => {
             const message = stationErrorText(error);
             // «КЯ-1»: a failure that is not the server's answer — since
             // «СК-20» only a full outbox or storage that cannot write, a
@@ -136,7 +148,7 @@ export default function TestingStation({ code, view }: TestingStationProps) {
                 }
                 closeDefect();
             }
-            if (!isNewest(seq)) return;
+            if (!isCurrent(sentUnder) || !isNewest(seq)) return;
             setFeedback({ kind: 'refusal', serial: body.serial, message, at: Date.now() });
         },
         onSettled: () =>
@@ -145,7 +157,7 @@ export default function TestingStation({ code, view }: TestingStationProps) {
 
     const send = (body: VerdictVars['body']) => {
         lastSent.current += 1;
-        verdict.mutate({ body, seq: lastSent.current });
+        verdict.mutate({ body, seq: lastSent.current, sitting });
     };
 
     const defectPending = verdict.isPending && verdict.variables?.body.verdict === 'defect';
@@ -186,8 +198,9 @@ export default function TestingStation({ code, view }: TestingStationProps) {
                     column's «Стіл сьогодні» («Р-27»). */}
                 <LastScanFeedback
                     feedback={feedback}
-                    lastScan={view.last_scan}
+                    lastScan={lastScan}
                     notice={notice}
+                    sitting={sitting}
                     counters={
                         view.binding
                             ? []

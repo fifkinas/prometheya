@@ -10,6 +10,13 @@ import { STATION_WORK_MAIN } from './stationStyles';
  * on the left and, while somebody holds the table, «Людина за столом» on the
  * right — the same column on every station type. A free table keeps the
  * whole row for its work (its login code), as before.
+ *
+ * «Р-27r» (P-176 D7): the work sits at the same place in the tree whether the
+ * table is free or held — only the person column comes and goes. When the
+ * free table wrapped its work one level higher, every change of the occupant
+ * moved the work to another parent, React mounted it afresh, and the last
+ * scan's card played its sound and its red flash again: on 28.11.2026 the
+ * person who sat down was greeted by the previous person's refusal.
  */
 export default function StationWorkArea({
     view,
@@ -18,13 +25,17 @@ export default function StationWorkArea({
     view: StationView;
     children: ReactNode;
 }) {
-    if (!view.binding) return <div className={STATION_WORK_MAIN}>{children}</div>;
+    const held = view.binding !== null;
     return (
         <div
-            className={`${STATION_WORK_MAIN} grid grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] gap-[2vmin] min-[1600px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] portrait:grid-cols-1 portrait:grid-rows-[minmax(0,1fr)_auto]`}
+            className={`${STATION_WORK_MAIN} grid gap-[2vmin] ${
+                held
+                    ? 'grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] min-[1600px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] portrait:grid-cols-1 portrait:grid-rows-[minmax(0,1fr)_auto]'
+                    : 'grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]'
+            }`}
         >
             <div className="flex min-h-0 min-w-0 flex-col gap-[1.5vmin]">{children}</div>
-            <StationPerson view={view} />
+            {held && <StationPerson view={view} />}
         </div>
     );
 }

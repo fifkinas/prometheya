@@ -21,6 +21,7 @@ import {
     type ScanFlashEvent,
 } from './scanFlashCue';
 import { classifyScan } from './scans';
+import { sittingKey, useSittingReset } from './sitting';
 import { noEnterScanText, quotedScan, stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
 import { forgetHomedCode, readHomedCode, readMovedOff, tableCodeFromScan } from './stationHoming';
@@ -130,6 +131,10 @@ export default function StationApp() {
         flashSeq.current += 1;
         setFlashEvent({ ...cue, id: flashSeq.current });
     }, []);
+    // «Р-27r» (P-176 D7): the card on the glass, its sound and its motion are
+    // the sitting person's. A change of who sits takes it down at once, so
+    // the next person is never greeted by the previous one's refusal.
+    useSittingReset(station.data ? sittingKey(station.data) : '', () => setFlashEvent(null));
 
     // The bench's own sticker moves this PC («О-4»). Armed on every station
     // screen, the locked one included: a PC carried to another table is

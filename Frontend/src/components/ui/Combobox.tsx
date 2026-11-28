@@ -1,5 +1,7 @@
 import { useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 
+import { Button } from './Button';
+
 /**
  * A text field with a list of matches under it — the WAI-ARIA combobox with a
  * listbox («У-9a», P-167 D2). The order form's article search is its first
@@ -15,6 +17,15 @@ import { useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'reac
  * text into groups, `renderOption` draws one option. `inline` opens the list
  * in the page's flow instead of floating over it — the phone (D12), where a
  * floating list would cover the page the keyboard already shrank.
+ *
+ * An inactive option («Щ-8», P-176 D6) is dimmed, takes no highlight from a
+ * pointer, a touch or the arrows, and says its reason in full under its name.
+ * The arrows still walk onto it — a screen reader reads it out with its
+ * reason — but Enter or a tap on it only repeats the reason under the field
+ * in a `role="status"` line and leaves the list open, so the person reads why
+ * instead of watching the list vanish. `optionAction` puts one button beside
+ * that line for the option that was refused — the table picker's swap
+ * («Поміняти місцями…») is meant to come in through it.
  */
 
 export interface ComboboxGroup<T> {
@@ -30,6 +41,12 @@ export interface ComboboxAction {
     reason?: string | null | undefined;
 }
 
+/** What can be done about an option that cannot be picked («Щ-8»). */
+export interface ComboboxOptionAction {
+    label: string;
+    onSelect: () => void;
+}
+
 export interface ComboboxProps<T> {
     label: string;
     value: string;
@@ -40,6 +57,11 @@ export interface ComboboxProps<T> {
     onPick: (item: T) => void;
     /** Why an option cannot be picked, said under it; null when it can. */
     inactiveReason?: ((item: T) => string | null) | undefined;
+    /**
+     * A way out for an inactive option, offered under the field beside its
+     * repeated reason once the person taps it or presses Enter on it.
+     */
+    optionAction?: ((item: T) => ComboboxOptionAction | null) | undefined;
     /** One row after the options — «Створити …» and the like. */
     action?: ComboboxAction | undefined;
     /** The list in the page's flow rather than floating over it. */
@@ -55,6 +77,12 @@ export interface ComboboxProps<T> {
     inputRef?: Ref<HTMLInputElement> | undefined;
     onBlur?: (() => void) | undefined;
 }
+
+/**
+ * An inactive option's name and details in the faint ink, whatever ink the
+ * caller drew them in — its reason under them stays readable.
+ */
+const DIMMED = 'text-ink-subtle [&_.text-ink]:text-ink-subtle [&_.text-ink-muted]:text-ink-subtle';
 
 interface Row<T> {
     kind: 'option' | 'action';
@@ -78,6 +106,7 @@ export function Combobox<T>({
     renderOption,
     onPick,
     inactiveReason,
+    optionAction,
     action,
     inline = false,
     placeholder,
@@ -99,6 +128,12 @@ export function Combobox<T>({
     // open highlights (amendment B: the first row as soon as there are matches).
     const [active, setActive] = useState<number | null>(null);
     const listRef = useRef<HTMLDivElement>(null);
+    // The reason of the inactive option last tapped or Entered, said again
+    // under the field, with the caller's way out of it if there is one.
+    const [refused, setRefused] = useState<{
+        reason: string;
+        action: ComboboxOptionAction | null;
+    } | null>(null);
 
     const { rows, sections } = useMemo(() => {
         const flat: Row<T>[] = [];
@@ -136,6 +171,7 @@ export function Combobox<T>({
     const openList = () => {
         setOpen(true);
         setActive(null);
+        setRefused(null);
     };
 
     const moveTo = (index: number) => {
@@ -149,8 +185,15 @@ export function Combobox<T>({
     };
 
     const choose = (row: Row<T> | undefined) => {
-        if (row?.reason !== null) return;
         if (!row) return;
+        if (row.reason !== null) {
+            // The list stays: the person is told why, where they are looking.
+            const way =
+                row.kind === 'option' && row.item !== undefined ? optionAction?.(row.item) : null;
+            setRefused({ reason: row.reason, action: way ?? null });
+            return;
+        }
+        setRefused(null);
         setOpen(false);
         if (row.kind === 'action') action?.onSelect();
         else if (row.item !== undefined) onPick(row.item);
@@ -176,6 +219,7 @@ export function Combobox<T>({
             if (open) {
                 event.preventDefault();
                 setOpen(false);
+                setRefused(null);
             }
         } else if (event.key === 'Tab') {
             setOpen(false);
@@ -183,8 +227,10 @@ export function Combobox<T>({
     };
 
     const optionRow = (row: Row<T>, at: number) => {
-        const isActive = current?.id === row.id;
         const inactive = row.reason !== null;
+        // The arrows may rest on an inactive option, but it never lights up:
+        // a lit row reads as «Enter takes this one».
+        const isActive = current?.id === row.id && !inactive;
         return (
             // The field keeps the focus and answers the keys for the list
             // (aria-activedescendant), so an option has no key handler and no
@@ -200,7 +246,7 @@ export function Combobox<T>({
                 // blur it before the click lands.
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseMove={() => {
-                    if (activeIndex !== at) setActive(at);
+                    if (!inactive && activeIndex !== at) setActive(at);
                 }}
                 onClick={() => choose(row)}
                 className={[
@@ -215,12 +261,16 @@ export function Combobox<T>({
                         className="absolute inset-y-0 left-0 w-0.75 bg-accent"
                     />
                 )}
-                {row.kind === 'action'
-                    ? action?.label
-                    : row.item !== undefined &&
-                      renderOption(row.item, { active: isActive, inactive })}
+                <div className={inactive ? DIMMED : undefined}>
+                    {row.kind === 'action'
+                        ? action?.label
+                        : row.item !== undefined &&
+                          renderOption(row.item, { active: isActive, inactive })}
+                </div>
                 {row.reason && (
-                    <p className="m-0 mt-1 text-[13px] text-ink-muted sm:text-xs">{row.reason}</p>
+                    <p className="m-0 mt-1 text-[13px] wrap-break-word whitespace-normal text-ink-muted sm:text-xs">
+                        {row.reason}
+                    </p>
                 )}
             </div>
         );
@@ -319,6 +369,32 @@ export function Combobox<T>({
                 />
                 {list}
             </div>
+            {/* Only while there is a reason: a screen holding this field has
+                its own `role="status"` line, and an empty second one beside it
+                would be a live region that never speaks. */}
+            {refused && (
+                <p role="status" className="m-0 pl-2 text-[13px] font-semibold text-ink sm:text-xs">
+                    {refused.reason}
+                </p>
+            )}
+            {refused?.action && (
+                <div className="pl-2">
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        // The field keeps the focus until the press lands.
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                            const way = refused.action;
+                            setRefused(null);
+                            setOpen(false);
+                            way?.onSelect();
+                        }}
+                    >
+                        {refused.action.label}
+                    </Button>
+                </div>
+            )}
             {error ? (
                 <p
                     id={errorId}
