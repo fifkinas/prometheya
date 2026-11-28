@@ -1173,7 +1173,7 @@ async def test_window_4_a_save_for_the_removed_card_waits_and_is_refused_with_a_
     answer = await integrity_error_handler(None, refused.value)  # type: ignore[arg-type]
     assert answer.status_code == 409
     assert json.loads(answer.body) == {
-        "detail": "Картку цієї людини щойно об’єднано з іншою — оновіть сторінку"
+        "detail": "Картку цієї людини щойно об’єднано з іншою або видалено — оновіть сторінку"
     }
     async with AsyncSessionLocal() as session:
         hours = await session.execute(

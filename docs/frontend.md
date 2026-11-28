@@ -2007,13 +2007,14 @@ one, `test_permissions`): `GET /workers/{id}/merge-preview?into=`,
   (R,X) becomes (K,X) in normal form, one already standing is not doubled,
   and the pair of the two cards themselves is a warning, not a blocker:
   «Ці дві картки позначено як різних людей: …. Об’єднання скасує цю
-  позначку.» — its row goes into the tombstone (A5). `FILL_GAP` (7) — photo, badge, device, notification
+  позначку.» — its row goes into the tombstone (A5). `FILL_GAP` (5) — photo, notification
   and screen settings, `worker_employment_kinds`, `worker_pay_rates`: taken
   over only when the kept card has none, so a merge never changes the kept
-  card's pay or «Оформлення»; the same for phone, e-mail, Telegram chat and
-  password. `REFUSE_ON_CONFLICT` (4) — `paid_days`, `premium_paid_days`,
+  card's pay or «Оформлення»; the same for phone and e-mail, and for nothing
+  else of the card (`CARD_FATES`). `REFUSE_ON_CONFLICT` (4) — `paid_days`, `premium_paid_days`,
   `shifts.foreman_id`, `hik_persons`: a clash is a blocker naming the days and
-  the repair. `DROP` (2) — sessions and home sessions. `OFFBOARDINGS` (1) — an open checklist blocks, a
+  the repair. `DROP` (4) — sessions, home sessions, trusted phones and badges:
+  a merge never moves a way to sign in («В-131», `docs/auth.md`). `OFFBOARDINGS` (1) — an open checklist blocks, a
   finished one goes into the tombstone with its steps.
 - **What refuses a merge.** The preview lists blockers as sentences with the
   repair, and the merge refuses while one stands (409, `merge_blocked`): the

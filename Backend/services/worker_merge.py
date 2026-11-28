@@ -32,15 +32,17 @@ or fails CI, never silently cascades a person's pay away. The kinds:
   table's normal form; where that pair already stands, the duplicate's row
   goes. The pair of the two merged cards themselves is a warning of the
   preview, and its row goes into the tombstone.
-- `FILL_GAP` — the card's attachments (photo, badge, device, settings, pay
-  rate, «Оформлення»): taken over only when the kept card has none, so a
-  merge never changes the kept card's pay or employment. The same for the
-  card's own unique fields: phone, e-mail, Telegram chat, password.
+- `FILL_GAP` — the card's attachments (photo, settings, pay rate,
+  «Оформлення»): taken over only when the kept card has none, so a merge
+  never changes the kept card's pay or employment. The same for two of the
+  card's own fields, phone and e-mail (`CARD_FATES`, `GAP`).
 - `REFUSE_ON_CONFLICT` — money and identity a person must decide about:
   both cards paid for one day, both led a shift on one date, both have a
   door identity. A clash is a blocker with the repair; without one the rows
   move.
-- `DROP` — sessions: they end with the card.
+- `DROP` — every way the duplicate signs in: its sessions, home sessions,
+  trusted phones and badges end with the card («В-131», P-159 amendment 2).
+  The phones and badges are listed in the tombstone without a hash.
 - `OFFBOARDINGS` — the one special case: an open checklist blocks, a
   finished one goes into the tombstone with its steps.
 
@@ -68,6 +70,18 @@ same `BUSY` (`never_waits`) — the act withdraws before the deadlock detector
 could pick the foreman's save as the victim. A save that arrives after the locks
 waits; for the kept card it then applies, for the duplicate it meets a card
 that is gone and is refused with `CONSTRAINT_MESSAGES`'s sentence.
+
+**A way to sign in never moves** («В-131», P-159 amendment 2, E1). A merge
+moves facts about a person and never a secret that proves who is at the
+keyboard: the duplicate's password, legacy PIN, table PIN, home password,
+Telegram chat with its anchor and stamp, the first-password window, every
+session, trusted phone and badge are erased with it, never moved and never
+copied into the tombstone. A duplicate made with somebody's own password and
+chat, merged into a card without them, would otherwise sign that somebody in
+as the kept card; and a moved phone row hashes the duplicate's id, so it
+could never match again and would take the kept card's first-use slot.
+`CARD_FATES` names the fate of every column of `workers`, and
+`tests/test_worker_merge_rules.py` refuses a column without one.
 
 **The number.** A removal claims its payroll number in `unique_code` only
 when no `workers` row other than the removed card holds it; otherwise
@@ -109,21 +123,24 @@ from core.role_registry import permissions_for_role
 from core.security import permissions_for
 from core.sessions import revoke_all
 from core.stealth import sees_hidden
-from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
     AttendanceReset,
     Base,
     DoorEvent,
+    HomeSession,
     Offboarding,
     OffboardingStep,
     PresenceDay,
     Shift,
     Specialization,
     Worker,
+    WorkerBadge,
+    WorkerDevice,
     WorkerDistinctPair,
     WorkerRemoval,
+    WorkerSession,
 )
 from services import presence, worker_journal
 from services.admin_archive import _close_open_promotion
@@ -288,8 +305,12 @@ MERGE_RULES: dict[str, Rule] = {
     "voided_attendances.worker_id": _r("скинуті відмітки"),
     "warehouses.keeper_worker_id": _r("склади (комірник)"),
     "work_logs.worker_id": _r("виробіток бригадирської книги"),
-    "worker_badges.worker_id": Rule(Kind.FILL_GAP, "бейджі", ("uq_worker_badges_open",)),
-    "worker_devices.worker_id": Rule(Kind.FILL_GAP, "пристрої", ("uq_worker_devices_one_first",)),
+    # «В-131» (P-159 amendment 2, E1): a way to sign in never moves. A trusted
+    # phone's row hashes `<worker_id>:<cookie>` and could never match on the
+    # kept card; a badge seats whoever holds the paper. Both are listed in the
+    # tombstone without their hash (`_sign_in_record`) and deleted.
+    "worker_badges.worker_id": Rule(Kind.DROP, "бейджі", ("uq_worker_badges_open",)),
+    "worker_devices.worker_id": Rule(Kind.DROP, "пристрої", ("uq_worker_devices_one_first",)),
     "worker_distinct_pairs.created_by_id": _r("позначки «Це інша людина» (хто поставив)"),
     "worker_distinct_pairs.worker_a_id": Rule(
         Kind.PAIRS, "позначки «Це інша людина»", ("uq_worker_distinct_pairs",)
@@ -409,32 +430,119 @@ KEPT_RESET_WARNING = (
 # Columns never copied into a tombstone's plan: credentials and binaries.
 _SECRET_MARKERS = ("hash", "token", "secret", "password", "pin", "jti", "payload", "chat_id")
 
-# The removed card's own fields the tombstone keeps — no credential among them.
-# Phone and e-mail are personal, not secret; the record is read only behind
-# MERGE_WORKERS (nothing else returns `worker_removals.plan`).
-_CARD_FIELDS = (
-    "id",
-    "full_name",
-    "unique_code",
-    "phone",
-    "email",
-    "system_role",
-    "specialization",
-    "employment_kind",
-    "employed_since",
-    "starts_on",
-    "archived_at",
-    "archive_reason",
+
+class Fate(StrEnum):
+    """What a merge does with one column of `workers` (P-159 amendment 2, E7)."""
+
+    # Fills an empty field of the kept card.
+    GAP = "GAP"
+    # The kept card's own value stays; the duplicate's goes into the tombstone.
+    KEPT = "KEPT"
+    # Never moved, never recorded: it proves who is at the keyboard.
+    SECRET = "SECRET"  # noqa: S105 -- a fate's name, not a password
+    # The id and the payroll number (A6).
+    KEY = "KEY"
+
+
+_KEPT = Fate.KEPT
+_SECRET = Fate.SECRET
+
+# Every column of `workers` and its fate in a merge. The structural test
+# (`tests/test_worker_merge_rules.py`) walks `Worker.__table__.columns`: a
+# column added without a fate fails CI, and so does a SECRET filled as a gap
+# or found in a tombstone. A new credential is SECRET; a new fact is KEPT
+# unless it is an identifier a person may type (GAP, like phone and e-mail).
+CARD_FATES: dict[str, Fate] = {
+    "id": Fate.KEY,
+    "unique_code": Fate.KEY,
+    "phone": Fate.GAP,
+    "email": Fate.GAP,
+    "full_name": _KEPT,
+    "tg_chat_id": _SECRET,
+    "tg_bound_device_id": _SECRET,
+    "tg_bound_at": _SECRET,
+    "pin_code": _SECRET,
+    "password_hash": _SECRET,
+    "must_change_password": _SECRET,
+    "password_reset_required": _SECRET,
+    "first_password_open_until": _SECRET,
+    "station_pin_hash": _SECRET,
+    "station_pin_set_at": _SECRET,
+    "home_password_hash": _SECRET,
+    "home_password_set_at": _SECRET,
+    "home_password_chat_id": _SECRET,
+    "token_version": _SECRET,
+    "system_role": _KEPT,
+    "specialization": _KEPT,
+    "hourly_rate": _KEPT,
+    "rate_solder": _KEPT,
+    "rate_weld": _KEPT,
+    "rate_assemble": _KEPT,
+    "is_hidden": _KEPT,
+    "is_hidden_from_status": _KEPT,
+    "show_in_status_when_hidden": _KEPT,
+    "can_mark_self": _KEPT,
+    "is_hidden_from_rating": _KEPT,
+    "stealth_until": _KEPT,
+    "stealth_reason": _KEPT,
+    "stealth_set_by_id": _KEPT,
+    "stealth_set_at": _KEPT,
+    "is_elite": _KEPT,
+    "granted_permissions": _KEPT,
+    "revoked_permissions": _KEPT,
+    "role_notice_from": _KEPT,
+    "role_notice_at": _KEPT,
+    "starts_on": _KEPT,
+    "employment_kind": _KEPT,
+    "employed_since": _KEPT,
+    "employment_kind_since": _KEPT,
+    "internship_started_on": _KEPT,
+    "internship_ended_on": _KEPT,
+    "archived_at": _KEPT,
+    "archived_by_id": _KEPT,
+    "archive_reason": _KEPT,
+}
+
+# The removed card's own fields the tombstone keeps: every column but a
+# SECRET. Phone and e-mail are personal, not secret (A7); the record is read
+# only behind MERGE_WORKERS (nothing else returns `worker_removals.plan`).
+_CARD_FIELDS: tuple[str, ...] = tuple(
+    name for name, fate in CARD_FATES.items() if fate != Fate.SECRET
 )
 
-# The card's own unique fields a merge fills when the kept card has none. The
-# Telegram chat is the fourth, handled by name in `_fill_card_gaps`.
+# The card's own fields a merge fills when the kept card has none — the GAP
+# columns, with the word the journal line uses.
 _GAP_FIELDS: tuple[tuple[str, str], ...] = (
     ("phone", "Телефон"),
     ("email", "Пошта"),
-    ("password_hash", "Пароль"),
 )
-TELEGRAM = "Telegram"
+
+# The four tables that hold a way to sign in: they end with the card (E1).
+SIGN_IN_TABLES: tuple[str, ...] = (
+    "worker_sessions.worker_id",
+    "home_sessions.worker_id",
+    "worker_devices.worker_id",
+    "worker_badges.worker_id",
+)
+
+# E2: a phone that fills a gap is a door, and the preview says so.
+PHONE_GAIN = (
+    "Телефон {number} перейде на картку № {kept}: за цим номером людина входитиме з "
+    "телефона. Перевірте, що це її номер."
+)
+EMAIL_GAIN = "Пошта {email} перейде на картку № {kept}."
+# E4: under the two columns, always.
+SIGN_IN_NOTE = (
+    "Вхід картки-дубля не переноситься: її пароль, Telegram і довірені телефони "
+    "стираються, а її бейдж перестає діяти. Людині потрібен бейдж картки № {kept}."
+)
+# E5: the wrong card may be the one kept — a warning with its repair.
+SIGN_IN_WARNING = (
+    "Увага: на картці-дублі № {dup} налаштовано вхід ({what}), а на картці № {kept}, що "
+    "залишається, — ні. Якщо людина користується карткою № {dup}, залиште її."
+)
+# E6: the journal line of the kept card ends with what was erased.
+SIGN_IN_ERASED = "Вхід картки-дубля стерто: {what}."
 
 # What the preview compares side by side.
 _DIFF_FIELDS: tuple[tuple[str, str], ...] = (
@@ -605,6 +713,11 @@ class MergePlan:
     blockers: list[str]
     marks: list[list[Any]]
     warnings: list[str] = field(default_factory=list)
+    # E4/E5: how each card signs in (shown), and the warning that the wrong
+    # card may be the one kept.
+    removed_sign_in: dict[str, Any] = field(default_factory=dict)
+    kept_sign_in: dict[str, Any] = field(default_factory=dict)
+    sign_in_warning: str | None = None
 
     @property
     def digest(self) -> str:
@@ -616,6 +729,10 @@ class MergePlan:
             "blockers": self.blockers,
             "warnings": self.warnings,
             "marks": self.marks,
+            "sign_in": [
+                _sign_in_digest(self.removed_sign_in),
+                _sign_in_digest(self.kept_sign_in),
+            ],
         }
         raw = json.dumps(body, sort_keys=True, ensure_ascii=False, default=str)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -931,12 +1048,165 @@ def _card_blockers(removed: Worker, kept: Worker, actor: Worker) -> list[str]:
 
 
 def _gains(removed: Worker, kept: Worker) -> list[str]:
-    gains = [
+    """The GAP fields the kept card takes over — never a way to sign in (E1)."""
+    return [
         label for name, label in _GAP_FIELDS if getattr(removed, name) and not getattr(kept, name)
     ]
-    if removed.tg_chat_id and not kept.tg_chat_id:
-        gains.append(TELEGRAM)
-    return gains
+
+
+def number_of(worker: Worker) -> str:
+    """The number a sentence names a card by: its payroll number, or its id without one."""
+    return (worker.unique_code or "").strip() or str(worker.id)
+
+
+def _gain_lines(removed: Worker, kept: Worker) -> list[str]:
+    """E2: what the kept card gains, in sentences; a phone says it becomes a door."""
+    lines: list[str] = []
+    if removed.phone and not kept.phone:
+        lines.append(PHONE_GAIN.format(number=removed.phone, kept=number_of(kept)))
+    if removed.email and not kept.email:
+        lines.append(EMAIL_GAIN.format(email=removed.email, kept=number_of(kept)))
+    return lines
+
+
+async def sign_in_state(db: AsyncSession, worker: Worker) -> dict[str, Any]:
+    """E4: how a card signs in, as booleans and counts — never a chat id, a hash or a cookie.
+
+    `last_seen` is the newest `last_seen_at` among the card's floor sessions,
+    home sessions and trusted phones. It moves with every request, so it is
+    shown and never part of the digest (`_sign_in_digest`).
+    """
+    trusted = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(WorkerDevice)
+                .where(
+                    WorkerDevice.worker_id == worker.id,
+                    WorkerDevice.trusted_at.isnot(None),
+                    WorkerDevice.revoked_at.is_(None),
+                )
+            )
+        ).scalar_one()
+    )
+    seen = [
+        (
+            await db.execute(
+                select(func.max(WorkerSession.last_seen_at)).where(
+                    WorkerSession.worker_id == worker.id
+                )
+            )
+        ).scalar_one_or_none(),
+        (
+            await db.execute(
+                select(func.max(HomeSession.last_seen_at)).where(HomeSession.worker_id == worker.id)
+            )
+        ).scalar_one_or_none(),
+        (
+            await db.execute(
+                select(func.max(WorkerDevice.last_seen_at)).where(
+                    WorkerDevice.worker_id == worker.id,
+                    WorkerDevice.trusted_at.isnot(None),
+                )
+            )
+        ).scalar_one_or_none(),
+    ]
+    moments = [m for m in seen if m is not None]
+    return {
+        "password": bool(worker.password_hash or worker.pin_code),
+        "telegram": bool(worker.tg_chat_id),
+        "trusted_phones": trusted,
+        "last_seen": _safe(max(moments)) if moments else None,
+    }
+
+
+def _sign_in_words(state: dict[str, Any]) -> list[str]:
+    """E5's `{what}`: the ways a card signs in that are set, in a fixed order."""
+    words = []
+    if state["password"]:
+        words.append("пароль")
+    if state["telegram"]:
+        words.append("Telegram")
+    if state["trusted_phones"]:
+        words.append("довірений телефон")
+    return words
+
+
+def _sign_in_warning(
+    removed: Worker, kept: Worker, removed_state: dict[str, Any], kept_state: dict[str, Any]
+) -> str | None:
+    """E5: the duplicate signs in and the kept card does not — perhaps the wrong one stays."""
+    what = _sign_in_words(removed_state)
+    if not what or _sign_in_words(kept_state):
+        return None
+    return SIGN_IN_WARNING.format(
+        dup=number_of(removed), kept=number_of(kept), what=", ".join(what)
+    )
+
+
+def _sign_in_digest(state: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in state.items() if k != "last_seen"}
+
+
+async def _sign_in_record(db: AsyncSession, worker: Worker) -> dict[str, Any]:
+    """E6: what the tombstone keeps of a removed card's sign-in — no hash, no chat id.
+
+    The phones and badges are listed by their plain fields: a badge row «is
+    never deleted» by its own docstring, and the tombstone is where that
+    record lives once the card is gone.
+    """
+    phones = (
+        await db.execute(
+            select(
+                WorkerDevice.label,
+                WorkerDevice.place,
+                WorkerDevice.trusted_by,
+                WorkerDevice.created_at,
+                WorkerDevice.last_seen_at,
+                WorkerDevice.revoked_at,
+            )
+            .where(WorkerDevice.worker_id == worker.id)
+            .order_by(WorkerDevice.id)
+        )
+    ).all()
+    badges = (
+        await db.execute(
+            select(
+                WorkerBadge.issued_at,
+                WorkerBadge.issued_by_name,
+                WorkerBadge.revoked_at,
+                WorkerBadge.revoked_reason,
+            )
+            .where(WorkerBadge.worker_id == worker.id)
+            .order_by(WorkerBadge.id)
+        )
+    ).all()
+    state = await sign_in_state(db, worker)
+    return {
+        "sign_in": {
+            "had_password": state["password"],
+            "had_telegram": state["telegram"],
+            "trusted_phones": state["trusted_phones"],
+            "badges": sum(1 for b in badges if b.revoked_at is None),
+        },
+        "phones": [{k: _safe(v) for k, v in row._mapping.items()} for row in phones],
+        "badges": [{k: _safe(v) for k, v in row._mapping.items()} for row in badges],
+    }
+
+
+def _erased_words(record: dict[str, Any]) -> list[str]:
+    """E6: what of the duplicate's sign-in the merge erased, for the journal line."""
+    sign_in = record["sign_in"]
+    words = []
+    if sign_in["had_password"]:
+        words.append("пароль")
+    if sign_in["had_telegram"]:
+        words.append("Telegram")
+    if sign_in["trusted_phones"]:
+        words.append(f"довірені телефони ({sign_in['trusted_phones']})")
+    if sign_in["badges"]:
+        words.append("бейдж")
+    return words
 
 
 @asynccontextmanager
@@ -1086,6 +1356,8 @@ async def build_plan(db: AsyncSession, removed: Worker, kept: Worker, actor: Wor
     for p in rules:
         blockers.extend(p.clashes)
         warnings.extend(w for w in p.warnings if w not in warnings)
+    removed_sign_in = await sign_in_state(db, removed)
+    kept_sign_in = await sign_in_state(db, kept)
     return MergePlan(
         removed=removed,
         kept=kept,
@@ -1094,6 +1366,9 @@ async def build_plan(db: AsyncSession, removed: Worker, kept: Worker, actor: Wor
         blockers=blockers,
         marks=marks,
         warnings=warnings,
+        removed_sign_in=removed_sign_in,
+        kept_sign_in=kept_sign_in,
+        sign_in_warning=_sign_in_warning(removed, kept, removed_sign_in, kept_sign_in),
     )
 
 
@@ -1125,16 +1400,24 @@ def _differs(removed: Worker, kept: Worker) -> list[dict[str, Any]]:
 
 
 async def preview(db: AsyncSession, removed_id: int, kept_id: int, actor: Worker) -> dict[str, Any]:
-    """D7: both cards side by side, a line per table, the blockers, the digest."""
+    """D7: both cards side by side, a line per table, the blockers, the digest.
+
+    Each card carries `sign_in` (E4: booleans and counts only). `gain_lines`
+    are the gains in sentences (E2), `sign_in_note` the fixed sentence under
+    the columns, `sign_in_warning` E5's warning or None.
+    """
     removed, kept = await _load_pair(db, removed_id, kept_id, actor, lock=False)
     assert_can_manage(actor, removed)
     assert_can_manage(actor, kept)
     plan = await build_plan(db, removed, kept, actor)
     return {
-        "removed": _card(removed),
-        "kept": _card(kept),
+        "removed": _card(removed) | {"sign_in": plan.removed_sign_in},
+        "kept": _card(kept) | {"sign_in": plan.kept_sign_in},
         "differs": _differs(removed, kept),
         "gains": plan.gains,
+        "gain_lines": _gain_lines(removed, kept),
+        "sign_in_note": SIGN_IN_NOTE.format(kept=number_of(kept)),
+        "sign_in_warning": plan.sign_in_warning,
         "tables": [p.line() for p in plan.rules if p.count or p.void],
         "blockers": plan.blockers,
         "warnings": plan.warnings,
@@ -1252,42 +1535,27 @@ async def _apply_rule(
 
 
 async def _fill_card_gaps(db: AsyncSession, removed: Worker, kept: Worker) -> list[str]:
-    """The card's own unique fields: the kept card takes what it lacks.
+    """The card's GAP fields, phone and e-mail: the kept card takes what it lacks.
 
-    The duplicate lets go first and is flushed, because phone and e-mail are
-    unique and both rows exist until the end of the merge. The chat is read
-    and written by attribute, not through the field table: a bind always
-    stamps `tg_bound_at` beside it (`tests/test_chat_bind_stamp.py`).
+    Nothing else of the card moves — above all no way to sign in
+    («В-131», E1): the duplicate's password, chat and PINs are deleted with
+    its row. The duplicate lets go first and is flushed, because phone and
+    e-mail are unique and both rows exist until the end of the merge. Its
+    chat anchor is cleared too: the phone row it names is about to be dropped.
     """
     taken: dict[str, Any] = {}
     for name, _label in _GAP_FIELDS:
         value = getattr(removed, name)
         if value and not getattr(kept, name):
             taken[name] = value
-    chat = removed.tg_chat_id if removed.tg_chat_id and not kept.tg_chat_id else None
-    # The duplicate's device is about to move or go: its chat binding stays
-    # with neither card's device.
     removed.tg_bound_device_id = None
     for name in taken:
         setattr(removed, name, None)
-    if chat is not None:
-        removed.tg_chat_id = None
-    removed.tg_bound_at = None
     await db.flush()
-    if "phone" in taken:
-        kept.phone = taken["phone"]
-    if "email" in taken:
-        kept.email = taken["email"]
-    if "password_hash" in taken:
-        kept.password_hash = taken["password_hash"]
-    if chat is not None:
-        kept.tg_chat_id = chat
-        kept.tg_bound_at = now_kyiv()
+    for name, value in taken.items():
+        setattr(kept, name, value)
     await db.flush()
-    gained = [label for name, label in _GAP_FIELDS if name in taken]
-    if chat is not None:
-        gained.append(TELEGRAM)
-    return gained
+    return [label for name, label in _GAP_FIELDS if name in taken]
 
 
 def _removed_card_record(worker: Worker) -> dict[str, Any]:
@@ -1333,6 +1601,9 @@ async def _merge(
     claimed = await claimed_number(db, removed)
     removed_name = str(removed.full_name)
     card_record = _removed_card_record(removed)
+    # E6: read before anything ends — the sessions, phones and badges of the
+    # card that goes, without a hash.
+    sign_in = await _sign_in_record(db, removed)
     shown = f"№ {number}" if number else "без табельного номера"
 
     # The archive's own cleanup for the card that goes, reused: the live
@@ -1378,7 +1649,8 @@ async def _merge(
                 "tables": tables,
                 "warnings": plan.warnings,
                 "presence_days_rebuilt": rebuilt,
-            },
+            }
+            | sign_in,
         )
     )
     sentence = (
@@ -1389,6 +1661,9 @@ async def _merge(
         sentence += f" Номер {claimed} більше не видається."
     if gained:
         sentence += " Картка отримала: " + ", ".join(gained).lower() + "."
+    erased = _erased_words(sign_in)
+    if erased:
+        sentence += " " + SIGN_IN_ERASED.format(what=", ".join(erased))
     db.add(AdminActionLog(admin_name=actor.full_name, action_type="Профіль", description=sentence))
     worker_journal.record(
         db,
@@ -1491,6 +1766,7 @@ async def _remove_empty(db: AsyncSession, worker_id: int, actor: Worker) -> dict
     shown = f"№ {number}" if number else "без табельного номера"
     name = str(worker.full_name)
     card_record = _removed_card_record(worker)
+    sign_in = await _sign_in_record(db, worker)
 
     marks = (
         (await db.execute(select(Attendance.id).where(Attendance.worker_id == worker.id)))
@@ -1524,7 +1800,8 @@ async def _remove_empty(db: AsyncSession, worker_id: int, actor: Worker) -> dict
                 "card": card_record,
                 "voided": sorted(marks),
                 "seat": seat,
-            },
+            }
+            | sign_in,
         )
     )
     sentence = f"Видалено порожню картку {shown} ('{name}'): скинуто відміток — {len(marks)}."
