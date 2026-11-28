@@ -631,7 +631,7 @@ export default function PersonPageBody({
                                 <>
                                     <Button
                                         variant="outline"
-                                        className="flex-1"
+                                        className="min-w-[220px] flex-1"
                                         disabled={d.isSaving}
                                         onClick={() => setPicking(true)}
                                     >
@@ -640,7 +640,7 @@ export default function PersonPageBody({
                                     </Button>
                                     <Button
                                         variant="outline"
-                                        className="flex-1"
+                                        className="min-w-[220px] flex-1"
                                         disabled={d.isSaving}
                                         onClick={() => setRemoving(true)}
                                     >
