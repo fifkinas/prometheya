@@ -23,6 +23,17 @@
 # The clocks are this loop's own ticks, not the wall clock: a PC whose time is
 # set by NTP after boot must not read the jump as a hang.
 #
+# `run` on a promoted version (`current`, not the floor): this shell stays the
+# parent too, and counts the version's quick exits -- each within QUICK s of
+# its start by the boot clock (/proc/uptime, which NTP does not move). The
+# QUICK_EXITS-th in a row puts it in `failed`, leaves `last_fallback` (version,
+# crash, the attempt that promoted it) and starts the previous version at once,
+# else the floor. A run that lasts QUICK s resets the count; an exit that staged
+# a newer version (`trial` written) is not counted. Exit 2 is the agent's own
+# configuration refusal (ConfigError): never counted, and it resets the count --
+# a config broken on the PC is not a bad release, and A5's selftest already
+# loads the config with the new version before it is staged.
+#
 # Any other subcommand (enroll, selftest) goes straight to the chosen version.
 set -u
 
@@ -36,7 +47,9 @@ SIGNERS=$LIB/release_signers
 STALE=60
 UNPROMOTED=600
 STARTS=2
-# The unit's environment may shrink the two clocks (the tests do), never stretch them.
+QUICK=60
+QUICK_EXITS=3
+# The unit's environment may shrink the three clocks (the tests do), never stretch them.
 shrink() {
     case "$2" in
         '' | *[!0-9]*) echo "$1" ;;
@@ -45,6 +58,7 @@ shrink() {
 }
 STALE=$(shrink "$STALE" "${PROMETHEYA_TRIAL_STALE:-}")
 UNPROMOTED=$(shrink "$UNPROMOTED" "${PROMETHEYA_TRIAL_UNPROMOTED:-}")
+QUICK=$(shrink "$QUICK" "${PROMETHEYA_QUICK_EXIT:-}")
 
 is_version() { printf '%s\n' "$1" | grep -Eqx '[0-9]{1,6}(\.[0-9]{1,6}){0,3}'; }
 
@@ -135,9 +149,66 @@ trial() {
     exit 1
 }
 
+# Whole seconds since boot, or nothing when /proc/uptime cannot be read -- and
+# then no exit is counted as quick: a missing clock must not fall back.
+uptime_s() {
+    u=$(cut -d . -f 1 /proc/uptime 2>/dev/null)
+    case "$u" in '' | *[!0-9]*) ;; *) printf '%s' "$u" ;; esac
+}
+
+# The highest usable version left in the state directory other than $1, or nothing.
+previous() {
+    best=
+    for d in "$STATE"/versions/*; do
+        p=${d##*/}
+        [ "$p" = "$1" ] && continue
+        usable "$p" || continue
+        if [ -z "$best" ] || above "$p" "$best"; then best=$p; fi
+    done
+    printf '%s' "$best"
+}
+
+# `run` on the promoted version $1: returns only after a fall-back, when the
+# previous version (or the floor) should run now; otherwise exits with the child.
+run_current() {
+    V=$1
+    shift
+    start=$(uptime_s)
+    "$PYTHON" -I "$CHOSEN" "$@"
+    code=$?
+    end=$(uptime_s)
+    if [ -f "$STATE/trial" ]; then rm -f "$STATE/current.quick"; exit "$code"; fi
+    if [ "$code" -eq 2 ]; then rm -f "$STATE/current.quick"; exit "$code"; fi
+    q=0
+    if [ -n "$start" ] && [ -n "$end" ] && [ $((end - start)) -lt "$QUICK" ]; then
+        q=$(sed -n "s/^$V \([0-9]\{1,3\}\)\$/\1/p" "$STATE/current.quick" 2>/dev/null | head -n 1)
+        q=$((${q:-0} + 1))
+    fi
+    if [ "$q" -lt "$QUICK_EXITS" ]; then
+        printf '%s %s\n' "$V" "$q" > "$STATE/current.quick"
+        exit "$code"
+    fi
+    A=$(sed -n 2p "$STATE/current" 2>/dev/null)
+    case "$A" in '' | *[!0-9]*) A=0 ;; esac
+    fall_back "$V" crash "$A"
+    rm -f "$STATE/current.quick"
+    p=$(previous "$V")
+    if [ -n "$p" ]; then
+        printf '%s\n' "$p" > "$STATE/current.tmp" && mv -f "$STATE/current.tmp" "$STATE/current"
+    else
+        rm -f "$STATE/current"
+    fi
+}
+
 FLOOR_VERSION=$(version_of "$FLOOR")
 if [ "${1:-}" = run ] && [ -f "$STATE/trial" ]; then
     trial "$@"
 fi
-pick
-exec "$PYTHON" -I "$CHOSEN" "$@"
+while :; do
+    pick
+    if [ "${1:-}" = run ] && [ "$CHOSEN" != "$FLOOR" ]; then
+        run_current "$(head -n 1 "$STATE/current")" "$@"
+    else
+        exec "$PYTHON" -I "$CHOSEN" "$@"
+    fi
+done

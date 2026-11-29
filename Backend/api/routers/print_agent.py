@@ -160,7 +160,7 @@ class UpdateAckIn(BaseModel):
     """«ПГ-6b»: what came of an offered update (P-175 «The wire»)."""
 
     attempt: int = Field(ge=1)
-    version: str = Field(pattern=r"^[0-9]{1,4}(\.[0-9]{1,4}){0,3}$", max_length=20)
+    version: str = Field(pattern=r"^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$", max_length=27)
     status: str = Field(pattern="^(refused|staged|running|rolled_back)$")
     reason: str = Field(default="", max_length=16)
 

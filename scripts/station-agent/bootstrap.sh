@@ -139,9 +139,7 @@ if [ -n "$HOSTNAME_NEW" ] && [ "$(hostnamectl --static)" != "$HOSTNAME_NEW" ]; t
             [ -S /tmp/.X11-unix/X0 ] && break
             sleep 1
         done
-        [ -S /tmp/.X11-unix/X0 ]             || printf '
-X did not come back in 10 s -- reboot this PC before leaving it.
-'
+        [ -S /tmp/.X11-unix/X0 ] || printf '\nX did not come back in 10 s -- reboot this PC before leaving it.\n'
     fi
     for unit in $kiosks; do
         systemctl start "$unit" || true
@@ -196,8 +194,7 @@ install -d -m 0700 -o printagent -g printagent /etc/prometheya-agent
 install -d -m 0755 /usr/local/lib/prometheya-agent
 install -m 0644 "$HERE/agent.py" /usr/local/lib/prometheya-agent/agent.py
 install -m 0644 "$HERE/release_signers" /usr/local/lib/prometheya-agent/release_signers
-printf '%s
-' "$INSTALLER_GENERATION" > /usr/local/lib/prometheya-agent/installer_generation
+printf '%s\n' "$INSTALLER_GENERATION" > /usr/local/lib/prometheya-agent/installer_generation
 chmod 0644 /usr/local/lib/prometheya-agent/installer_generation
 install -m 0755 "$HERE/prometheya-agent" /usr/local/bin/prometheya-agent
 install -m 0644 "$HERE/prometheya-print-agent.service" /etc/systemd/system/prometheya-print-agent.service

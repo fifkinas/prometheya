@@ -123,14 +123,17 @@ IDLE_SECONDS = 600.0
 # A6: room for the two files and the next download, with a margin.
 MIN_FREE_BYTES = 4 * 1024 * 1024
 MAX_FAILED = 16
-# While on trial, a long sleep is cut into slices so `trial.alive` stays fresh.
-TRIAL_SLEEP_SLICE_SECONDS = 20.0
+# While on trial `trial.alive` is touched before every request and every slice
+# of a sleep, and no request outlasts `POLL_TIMEOUT_SECONDS`: the longest gap
+# between two touches stays under the launcher's 60 s, however the server
+# fails -- a timeout on every request included (review «pg6r», finding 2).
+TRIAL_SLEEP_SLICE_SECONDS = 10.0
 
 # A version is up to four dot-separated numbers, compared as a tuple of ints:
 # «1.10» is above «1.9». The two line regexes are the launcher's `sed` lines and
 # the server's reader, in Python; one test feeds them all the same text.
 VERSION_RE = re.compile(r"^[0-9]{1,6}(?:\.[0-9]{1,6}){0,3}$")
-VERSION_LINE_RE = re.compile(r'^AGENT_VERSION = "([0-9][0-9.]*)"$', re.MULTILINE)
+VERSION_LINE_RE = re.compile(r'^AGENT_VERSION = "([0-9]{1,6}(?:\.[0-9]{1,6}){0,3})"$', re.MULTILINE)
 INSTALLER_LINE_RE = re.compile(r"^REQUIRES_INSTALLER = ([0-9]{1,4})$", re.MULTILINE)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -749,12 +752,17 @@ class StateDir:
     """The agent's state directory and the three root-owned files beside the floor (P-175, D4).
 
     Layout, the launcher's as much as this file's:
-    `versions/<v>/agent.py` + `agent.py.sig`, `current` (the version to run),
+    `versions/<v>/agent.py` + `agent.py.sig`, `current` (the version to run,
+    and on its second line the attempt that promoted it -- the launcher's
+    fall-back after promotion reports that attempt),
     `trial` (a version on trial, and on its second line the attempt id),
     `trial.starts` (the launcher's count), `trial.alive` (touched by the
     version on trial), `failed` (one version per line, never retried here),
     `incoming/` (a download being checked), `last_fallback` (what the launcher
-    fell back from: version, reason, attempt -- sent once and removed).
+    fell back from: version, reason, attempt -- sent once and removed),
+    `current.quick` (the launcher's count of quick exits of `current`),
+    `unheard` (an attempt whose `staged` got no answer: version and attempt,
+    refused as `busy` on the next round and removed).
 
     Every read tolerates a missing or mangled file: the directory belongs to
     the agent's user, so nothing in it is believed beyond its shape.
@@ -770,6 +778,7 @@ class StateDir:
         self.failed_path = root / "failed"
         self.incoming = root / "incoming"
         self.last_fallback = root / "last_fallback"
+        self.unheard_path = root / "unheard"
         self.signers = lib / "release_signers"
         self.generation_path = lib / "installer_generation"
 
@@ -883,10 +892,10 @@ class StateDir:
             except OSError:
                 continue
 
-    def promote(self, version: str) -> None:
-        """`current = version`, the trial gone, and only the last two good versions kept."""
+    def promote(self, version: str, attempt: int = 0) -> None:
+        """`current = version` and its attempt, the trial gone, the last two good versions kept."""
         previous = self.current_version()
-        write_atomic(self.current, f"{version}\n".encode())
+        write_atomic(self.current, f"{version}\n{attempt}\n".encode())
         self.clear_trial()
         keep = {version, previous}
         try:
@@ -918,6 +927,29 @@ class StateDir:
     def drop_fallback(self) -> None:
         with contextlib.suppress(OSError):
             self.last_fallback.unlink()
+
+    def remember_unheard(self, version: str, attempt: int) -> None:
+        """A `staged` nobody answered: the server may have written it, so it hears `busy` later."""
+        try:
+            write_atomic(self.unheard_path, f"{version}\n{attempt}\n".encode())
+        except OSError as exc:
+            logger.warning("[АГЕНТ] Не вдалося запам'ятати спробу оновлення: %s", exc)
+
+    def unheard(self) -> tuple[str, int] | None:
+        """(version, attempt) of the unanswered `staged`; a mangled note is dropped."""
+        if not self.unheard_path.exists():
+            return None
+        lines = self._lines(self.unheard_path, 2) or [""]
+        version = lines[0]
+        attempt = lines[1] if len(lines) > 1 else ""
+        if version_key(version) is None or not attempt.isdigit() or len(attempt) >= 12:
+            self.drop_unheard()
+            return None
+        return version, int(attempt)
+
+    def drop_unheard(self) -> None:
+        with contextlib.suppress(OSError):
+            self.unheard_path.unlink()
 
 
 class Offer(NamedTuple):
@@ -1075,9 +1107,7 @@ class Station:
         The labels are printed before any command is run: a reboot asked for
         in the same answer as a label waits for the paper.
         """
-        status, body = self.transport.post(
-            POLL_PATH, self.poll_body(), self.key, timeout=POLL_TIMEOUT_SECONDS
-        )
+        status, body = self._post(POLL_PATH, self.poll_body(), timeout=POLL_TIMEOUT_SECONDS)
         if status == 401:
             raise RevokedError(_detail(body))
         if status != 200:
@@ -1170,33 +1200,47 @@ class Station:
             state.unstage(offer.version)
             raise UpdateRefusedError(REASON_DISK, str(exc)) from exc
         # A7: one more round. A label that arrives in it is printed here, and
-        # the update waits for the next idle stretch.
+        # the update waits for the next idle stretch. The server re-checks its
+        # guards on this poll and repeats the offer only while they all hold:
+        # an answer without the same attempt means somebody sat down or
+        # scanned since, and that is `busy` too.
         try:
-            jobs, commands, _ = self.poll_round()
+            jobs, commands, data = self.poll_round()
         except BaseException:
             state.unstage(offer.version)
             raise
         if jobs or commands:
             state.unstage(offer.version)
             raise UpdateRefusedError(REASON_BUSY, "прийшла робота")
+        if parse_offer(data.get("update")) != offer:
+            state.unstage(offer.version)
+            raise UpdateRefusedError(REASON_BUSY, "сервер більше не пропонує цю спробу")
         try:
             state.begin_trial(offer.version, offer.attempt)
         except OSError as exc:
             state.unstage(offer.version)
             raise UpdateRefusedError(REASON_DISK, str(exc)) from exc
-        if not self.ack_update(offer.attempt, offer.version, UPDATE_STAGED):
-            # Nobody heard «staged»: undo the trial rather than restart into
-            # a version the server does not know is coming. The server closes
-            # the offer by itself.
-            state.clear_trial()
-            state.unstage(offer.version)
-            return False
-        return True
+        code = self.send_update(offer.attempt, offer.version, UPDATE_STAGED)
+        if code == 200:
+            return True
+        # No 200: undo the trial rather than restart into a version the server
+        # does not know is coming.
+        state.clear_trial()
+        state.unstage(offer.version)
+        if code == 409:
+            # The server re-ran its guards on «staged» and one said no.
+            raise UpdateRefusedError(REASON_BUSY, "сервер відмовив у перезапуску")
+        if code is None or code >= 500:
+            # The server may have written `staged` and lost only the answer;
+            # left alone it would close the row as `failed (hang)` in fifteen
+            # minutes and halt the version for every PC. It hears `busy`.
+            state.remember_unheard(offer.version, offer.attempt)
+        return False
 
     def download(self, path: str, limit: int) -> bytes:
         """A2's transport half: 200, not empty, not over the limit -- or `download`."""
         try:
-            status, data = self.transport.get(path, self.key, limit)
+            status, data = self._get(path, limit)
         except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
             raise UpdateRefusedError(REASON_DOWNLOAD, str(exc)) from exc
         if status != 200 or not data or len(data) > limit:
@@ -1263,15 +1307,19 @@ class Station:
 
     def ack_update(self, attempt: int, version: str, status: str, reason: str = "") -> bool:
         """POST the attempt's state. True when the server answered 200."""
+        return self.send_update(attempt, version, status, reason) == 200
+
+    def send_update(self, attempt: int, version: str, status: str, reason: str = "") -> int | None:
+        """POST the attempt's state: the HTTP status, or None when no answer came back."""
         payload = {"attempt": attempt, "version": version, "status": status, "reason": reason}
         try:
-            code, body = self.transport.post(UPDATE_ACK_PATH, payload, self.key)
+            code, body = self._post(UPDATE_ACK_PATH, payload)
         except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
             logger.warning("[АГЕНТ] Стан оновлення не дійшов до сервера: %s", exc)
-            return False
+            return None
         if code != 200:
             logger.warning("[АГЕНТ] Сервер не прийняв стан оновлення: %s", _detail(body) or code)
-        return code == 200
+        return code
 
     def confirm_trial(self) -> None:
         """A version on trial: ack `running`, and on 200 promote itself (D5)."""
@@ -1280,7 +1328,7 @@ class Station:
         version, attempt = self.on_trial
         if self.ack_update(attempt, version, UPDATE_RUNNING):
             try:
-                self.state.promote(version)
+                self.state.promote(version, attempt)
             except OSError as exc:
                 logger.error("[АГЕНТ] Версію %s не закріплено: %s", version, exc)
                 return
@@ -1304,7 +1352,7 @@ class Station:
             "reason": reason,
         }
         try:
-            self.transport.post(UPDATE_ACK_PATH, payload, self.key)
+            self._post(UPDATE_ACK_PATH, payload)
         except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
             logger.warning("[АГЕНТ] Звіт про відкат не дійшов: %s", exc)
             return
@@ -1313,9 +1361,34 @@ class Station:
         )
         self.state.drop_fallback()
 
+    def report_unheard(self) -> None:
+        """Refuse as `busy` the attempt whose `staged` got no answer, once it reaches the server.
+
+        The version never ran: the trial was undone on the spot. Any answer
+        from the server ends the note; only a request that did not arrive keeps it.
+        """
+        note = self.state.unheard()
+        if note is None:
+            return
+        version, attempt = note
+        if self.send_update(attempt, version, UPDATE_REFUSED, REASON_BUSY) is None:
+            return
+        self.state.drop_unheard()
+
     def mark_alive(self) -> None:
         if self.on_trial is not None:
             self.state.touch_alive()
+
+    def _post(
+        self, path: str, payload: dict[str, Any], timeout: float = ACK_TIMEOUT_SECONDS
+    ) -> tuple[int, dict[str, Any]]:
+        """Every POST of the loop; on trial `trial.alive` is touched first (finding 2)."""
+        self.mark_alive()
+        return self.transport.post(path, payload, self.key, timeout=timeout)
+
+    def _get(self, path: str, limit: int) -> tuple[int, bytes]:
+        self.mark_alive()
+        return self.transport.get(path, self.key, limit)
 
     def _now(self) -> float:
         return time.monotonic()
@@ -1424,7 +1497,7 @@ class Station:
             logger.warning("[АГЕНТ] Не надруковано %s: %s", job_id, error)
         payload = {"status": status, "error": error[:MAX_ERROR_CHARS]}
         try:
-            self.transport.post(ACK_PATH.format(job_id=job_id), payload, self.key)
+            self._post(ACK_PATH.format(job_id=job_id), payload)
         except OSError as exc:
             # A lost ack costs one label: the server times the job out, the run
             # reports it unprinted and the person prints the rest with one tap.
@@ -1468,12 +1541,13 @@ class Station:
             logger.warning("[АГЕНТ] Команду %s не виконано: %s", command_id, error)
         payload = {"status": status, "error": error[:MAX_ERROR_CHARS]}
         try:
-            self.transport.post(COMMAND_ACK_PATH.format(command_id=command_id), payload, self.key)
+            self._post(COMMAND_ACK_PATH.format(command_id=command_id), payload)
         except OSError as exc:
             logger.warning("[АГЕНТ] Підтвердження команди не дійшло: %s", exc)
 
     def _run(self, argv: list[str]) -> tuple[int, str, str]:
         """The one place this agent starts a program: a fixed argv, no shell."""
+        self.mark_alive()
         try:
             done = subprocess.run(  # noqa: S603 -- argv built in this file, no shell
                 argv,
@@ -1504,6 +1578,7 @@ class Station:
             self.mark_alive()
             try:
                 self.report_fallback()
+                self.report_unheard()
                 self.confirm_trial()
                 self.poll_once()
                 backoff = BACKOFF_START_SECONDS
@@ -1518,13 +1593,16 @@ class Station:
                 backoff = min(backoff * 2, BACKOFF_CEILING_SECONDS)
 
     def _sleep(self, seconds: float) -> None:
-        # On trial a long wait (a revoked key's ten minutes) is sliced, so the
+        # On trial every wait -- a backoff as much as a revoked key's ten
+        # minutes -- is sliced and each slice starts with a touch, so the
         # launcher sees the version alive and reads the wait as the network.
-        while self.on_trial is not None and seconds > TRIAL_SLEEP_SLICE_SECONDS:
-            self._pause_for(TRIAL_SLEEP_SLICE_SECONDS)
+        while self.on_trial is not None and seconds > 0:
             self.mark_alive()
-            seconds -= TRIAL_SLEEP_SLICE_SECONDS
-        self._pause_for(seconds)
+            piece = min(seconds, TRIAL_SLEEP_SLICE_SECONDS)
+            self._pause_for(piece)
+            seconds -= piece
+        if seconds > 0:
+            self._pause_for(seconds)
 
     def _pause_for(self, seconds: float) -> None:
         time.sleep(seconds)
