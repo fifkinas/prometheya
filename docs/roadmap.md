@@ -253,7 +253,7 @@ On 26.11.2026 two tables could not print all afternoon: one table PC had been sw
 |---|---|---|---|
 | ПГ-3b | The automatic wakes — a wake before the shift and at the seat, with the «ПГ-1» alert held two minutes (plan P-168 amendment 1, D6.6–D6.7 T1, T2). Built and gated on its branch, merged only after the bench proof (A)–(C) of «ПГ-3a» passes. The proof as a script: plan P-168 amendment 2 (27.11.2026), step Ш-44. | designed | 26.11.2026 |
 | ПГ-5b | The start-of-shift instruction redone after the owner read the «ПГ-5» sheets (28.11.2026: «очень много текста и очень мало картинок»): pictures of what to press, the text cut to the plan of action, one universal document instead of a sheet per table, and the same on the site with links — the short plan, each problem a link to its page; the printable sheets stay. The AI search over it is «ПМ-1», later. Card В-136 asks where the hardware photos come from. Parked as plan P-174; the design in the next Fable band. | planned | 28.11.2026 |
-| ПГ-6d | The floor: one last root line on each table PC (step Ш-47), then agent 1.4 arrives by itself — one PC first, the rest thirty minutes later (plan P-175 D14, D15). Card В-137 — where the signing key lives; step Ш-46 — the key into the vault. | designed | 28.11.2026 |
+| ПГ-6d | The floor: one last root line on each table PC (step Ш-47), then agent 1.4 arrives by itself — one PC first, the rest thirty minutes later (plan P-175 D14, D15). Card В-137 — where the signing key lives; step Ш-46 — the key into the vault. | on dev | 29.11.2026 |
 
 ## Batch И — infrastructure
 

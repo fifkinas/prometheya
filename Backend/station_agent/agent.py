@@ -82,7 +82,7 @@ from typing import Any, NamedTuple
 
 logger = logging.getLogger("prometheya-agent")
 
-AGENT_VERSION = "1.3"
+AGENT_VERSION = "1.4"
 # The installer generation (`bootstrap.sh`) whose launcher, unit and signers file
 # this release needs (P-175, D1). A PC with a lower one refuses the release
 # («installer») and stays on what it runs until a hand runs `bootstrap.sh`.
