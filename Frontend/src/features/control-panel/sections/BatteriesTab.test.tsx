@@ -593,10 +593,12 @@ describe('«Артикул на наклейці»', () => {
             { timeout: 3000 },
         );
         await waitFor(() =>
-            expect(directorApi.getBatteryTitleFit).toHaveBeenLastCalledWith(STARLINK, {
-                break: 1,
-                font: null,
-            }),
+            expect(directorApi.getBatteryTitleFit).toHaveBeenLastCalledWith(
+                STARLINK,
+                { break: 1, font: null },
+                // «НЛ-3b»: the saved card is asked with its id.
+                BATTERY.id,
+            ),
         );
 
         await user.click(screen.getByRole('button', { name: /Зберегти/ }));
@@ -628,10 +630,11 @@ describe('«Артикул на наклейці»', () => {
             ),
         ).toBeInTheDocument();
         await waitFor(() =>
-            expect(directorApi.getBatteryTitleFit).toHaveBeenLastCalledWith(STARLINK, {
-                break: null,
-                font: 'C',
-            }),
+            expect(directorApi.getBatteryTitleFit).toHaveBeenLastCalledWith(
+                STARLINK,
+                { break: null, font: 'C' },
+                BATTERY.id,
+            ),
         );
     });
 

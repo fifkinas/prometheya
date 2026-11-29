@@ -3,7 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import RunConfirmCard from './RunConfirmCard';
-import { checkRows, labelsAfterVerb, pointsWord, type RunSubject } from './runSubject';
+import {
+    checkRows,
+    defaultQuantity,
+    labelsAfterVerb,
+    pointsWord,
+    type RunSubject,
+} from './runSubject';
 import { useWedgeScanner } from './useWedgeScanner';
 
 vi.mock('@/features/catalog-media/ModelViewer', () => ({
@@ -26,7 +32,7 @@ const SUBJECT: RunSubject = {
     order: null,
 };
 
-function renderCard(subject: RunSubject = SUBJECT) {
+function renderCard(subject: RunSubject = SUBJECT, defaultRun?: number) {
     const onPrint = vi.fn();
     const onDismiss = vi.fn();
     render(
@@ -36,6 +42,7 @@ function renderCard(subject: RunSubject = SUBJECT) {
             error={null}
             onPrint={onPrint}
             onDismiss={onDismiss}
+            defaultRun={defaultRun}
         />,
     );
     return { onPrint, onDismiss };
@@ -101,7 +108,58 @@ describe('checkRows — what the bench ticks («У-4a»)', () => {
     });
 });
 
+describe('defaultQuantity — the first offer of a run («ДР-7», P-176 D5)', () => {
+    const byOrder = (remaining: number): RunSubject => ({
+        ...SUBJECT,
+        order: { id: 7, remaining },
+    });
+
+    it('offers the plant setting when the order needs more', () => {
+        expect(defaultQuantity(byOrder(11774), 10)).toBe(10);
+        expect(defaultQuantity(byOrder(11774), 50)).toBe(50);
+    });
+
+    it('offers what the order still needs when that is less', () => {
+        expect(defaultQuantity(byOrder(4), 10)).toBe(4);
+    });
+
+    it('offers 10 until the setting arrives, never 200', () => {
+        expect(defaultQuantity(byOrder(11774))).toBe(10);
+        expect(defaultQuantity(byOrder(11774), null)).toBe(10);
+    });
+
+    it('offers at least one, and one without an order', () => {
+        expect(defaultQuantity(byOrder(0), 10)).toBe(1);
+        expect(defaultQuantity(SUBJECT, 50)).toBe(1);
+    });
+
+    it('never offers past the 200 ceiling', () => {
+        expect(defaultQuantity(byOrder(11774), 500)).toBe(200);
+    });
+});
+
 describe('RunConfirmCard', () => {
+    it('warns above the print when the name may not fit, and still prints («НЛ-3a»)', async () => {
+        const user = userEvent.setup();
+        const warning =
+            'Назва може не влізти на наклейку 58×40: у режимі «Шрифт принтера» літери різної ширини.';
+        const { onPrint } = renderCard({ ...SUBJECT, fitWarning: warning });
+
+        const note = screen.getByTestId('fit-warning');
+        expect(note).toHaveTextContent('Увага.');
+        expect(note).toHaveTextContent(warning);
+        for (const row of checkRows(SUBJECT)) {
+            await user.click(screen.getByRole('checkbox', { name: row }));
+        }
+        await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
+        expect(onPrint).toHaveBeenCalledWith(1);
+    });
+
+    it('says nothing when the name fits', () => {
+        renderCard({ ...SUBJECT, fitWarning: null });
+        expect(screen.queryByTestId('fit-warning')).not.toBeInTheDocument();
+    });
+
     it('prints only after every row is ticked, and says how many are left', async () => {
         const user = userEvent.setup();
         const { onPrint } = renderCard();
@@ -163,12 +221,23 @@ describe('RunConfirmCard', () => {
         expect(print).toHaveClass('bg-st-accent');
     });
 
-    it('opens on what the order still needs, capped at one run', () => {
+    it('opens a big order on the plant setting, not on the 200 ceiling («ДР-7»)', () => {
         renderCard({ ...SUBJECT, order: { id: 41, remaining: 1500 } });
 
         expect(screen.getByText('Замовлення № 41 · залишилось 1 500')).toBeInTheDocument();
-        expect(screen.getByLabelText('Кількість етикеток')).toHaveValue('200');
+        // The setting has not come with the orders: 10, never 200.
+        expect(screen.getByLabelText('Кількість етикеток')).toHaveValue('10');
         expect(screen.queryByText(/понад замовлення/)).not.toBeInTheDocument();
+    });
+
+    it('opens on the setting the orders read carried («ДР-7»)', () => {
+        renderCard({ ...SUBJECT, order: { id: 41, remaining: 1500 } }, 50);
+        expect(screen.getByLabelText('Кількість етикеток')).toHaveValue('50');
+        // More can still be typed, up to the ceiling.
+        fireEvent.change(screen.getByLabelText('Кількість етикеток'), {
+            target: { value: '200' },
+        });
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
     it('caps the run at what the order needs and says why', async () => {

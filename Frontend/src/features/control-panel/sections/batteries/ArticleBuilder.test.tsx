@@ -137,10 +137,12 @@ describe('the article field («Ж-1e»)', () => {
             ),
         ).toBeInTheDocument();
         await waitFor(() =>
-            expect(directorApi.getBatteryTitleFit).toHaveBeenLastCalledWith(STARLINK, {
-                break: null,
-                font: null,
-            }),
+            expect(directorApi.getBatteryTitleFit).toHaveBeenLastCalledWith(
+                STARLINK,
+                { break: null, font: null },
+                // A name alone: no card's rows to lay the big sticker out with.
+                null,
+            ),
         );
     });
 

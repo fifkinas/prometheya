@@ -3,7 +3,7 @@ import { Plus } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { TableRef } from '@/api/devices.api';
-import { productionApi, type TableWithDevices } from '@/api/production.api';
+import { productionApi, type TableOccupant, type TableWithDevices } from '@/api/production.api';
 import { productionKeys, staffKeys } from '@/api/queryKeys';
 import { Badge, Combobox, Input, useToast, type ComboboxGroup } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
@@ -33,6 +33,13 @@ type Offer = Pick<TableWithDevices, 'code' | 'label_uk'> & Partial<TableWithDevi
  * is. A refusal is the server's sentence in a toast and the text stays for a
  * second try. When the table read is refused or still loading, the tables
  * the devices page already knows are offered, ungrouped.
+ *
+ * «Щ-8» (P-176 D6, card «В-138»): given `swap`, a table where exactly one
+ * other device of this kind stands (the read's `occupants`) offers one action
+ * instead of the move — «Поміняти місцями з «…»». The press is the choice, as
+ * any pick is, with no dialog: both devices move in one request, or neither
+ * does, and the server's refusal comes back in the same toast. Only for a
+ * device that stands somewhere — the other one goes to its table.
  */
 export default function TablePicker({
     label,
@@ -44,6 +51,7 @@ export default function TablePicker({
     disabled = false,
     disabledReason,
     onPut,
+    swap,
 }: {
     label: string;
     deviceKind: 'tablet' | 'pc';
@@ -58,6 +66,16 @@ export default function TablePicker({
     disabledReason?: string | undefined;
     /** Sends the move; rejects with the server's refusal. */
     onPut: (code: string) => Promise<unknown>;
+    /**
+     * «Щ-8»: this device's id as the table read names occupants (a tablet's
+     * row id, a PC page's device id) and the swap that sends both moves.
+     */
+    swap?:
+        | {
+              ownId: string;
+              onSwap: (withId: string, toCode: string) => Promise<unknown>;
+          }
+        | undefined;
 }) {
     const queryClient = useQueryClient();
     const toast = useToast();
@@ -103,10 +121,19 @@ export default function TablePicker({
         [currentCode, deviceKind],
     );
 
-    const put = async (code: string) => {
+    /** «Щ-8»: the one device to swap with at `table`, or null when the pick is a move. */
+    const swapWith = (table: Offer): (TableOccupant & { id: string }) | null => {
+        if (!swap || currentCode === null || table.code === currentCode) return null;
+        if (table.refusals?.[deviceKind]) return null;
+        const occupant = table.occupants?.[deviceKind];
+        if (occupant?.id == null || occupant.id === swap.ownId) return null;
+        return { ...occupant, id: occupant.id };
+    };
+
+    const send = async (press: () => Promise<unknown>) => {
         setBusy(true);
         try {
-            await onPut(code);
+            await press();
             setText('');
             return true;
         } catch (error) {
@@ -178,22 +205,41 @@ export default function TablePicker({
             placeholder="Код або назва столу"
             empty="Такого столу немає — створіть його нижче."
             footer="↑ ↓ — вибір · Enter — поставити · Esc — закрити"
-            renderOption={(table) => (
-                <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                    <span className="min-w-0 text-ink">
-                        <span className="font-mono">{table.code}</span>
-                        {' · '}
-                        {table.label_uk}
-                    </span>
-                    {table.devices !== undefined && (
-                        <span className="flex items-center gap-2 text-sm text-ink-muted">
-                            {standsLine({ devices: table.devices })}
-                            {table.is_active === false && <Badge tone="neutral">вимкнено</Badge>}
+            renderOption={(table) => {
+                const other = swapWith(table);
+                return (
+                    <span className="flex flex-col gap-1">
+                        <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                            <span className="min-w-0 text-ink">
+                                <span className="font-mono">{table.code}</span>
+                                {' · '}
+                                {table.label_uk}
+                            </span>
+                            {table.devices !== undefined && (
+                                <span className="flex items-center gap-2 text-sm text-ink-muted">
+                                    {standsLine({ devices: table.devices })}
+                                    {table.is_active === false && (
+                                        <Badge tone="neutral">вимкнено</Badge>
+                                    )}
+                                </span>
+                            )}
                         </span>
-                    )}
-                </span>
-            )}
-            onPick={(table) => void put(table.code)}
+                        {other && (
+                            <span className="text-sm font-semibold text-accent-text">
+                                {`Поміняти місцями з «${other.label}»`}
+                            </span>
+                        )}
+                    </span>
+                );
+            }}
+            onPick={(table) => {
+                const other = swapWith(table);
+                void send(
+                    other && swap
+                        ? () => swap.onSwap(other.id, table.code)
+                        : () => onPut(table.code),
+                );
+            }}
             action={{
                 label: (
                     <span className="inline-flex items-center gap-2">

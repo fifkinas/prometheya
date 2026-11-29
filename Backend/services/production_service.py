@@ -113,6 +113,7 @@ from services import (
     order_made,
     premium,
     presence,
+    printer_service,
     production_reads,
     quality_alerts,
     scan_replay,
@@ -131,6 +132,7 @@ from services import (
 from services.admin_posts import RETIRED_POST
 from services.defect_service import get_defect_reasons
 from services.foreman_service import on_the_floor_today, print_reach_of, reaches
+from services.label_render import TitleSetting
 from services.post_roles import post_trade, post_trades
 from services.print_agent_service import agent_and_state, not_ready_detail, not_ready_short
 from services.printer_service import (
@@ -429,6 +431,11 @@ PICK_MODES = ("both", "order")
 PICK_MODE_UNKNOWN = (
     "Режим вибору на збиранні — «за замовленням і за виробом» або «лише за замовленням»"
 )
+# «ДР-7» (P-176 D5): the number a run by order offers first, and its bounds --
+# `ck_production_settings_label_run_default_quantity`'s, and its sentence.
+LABEL_RUN_DEFAULT_MIN = 1
+LABEL_RUN_DEFAULT_MAX = 200
+LABEL_RUN_DEFAULT_OUT_OF_RANGE = "Кількість етикеток спочатку — від 1 до 200."
 ORDER_NOT_PLACED = "Замовлення № {n} вже відвантажено або скасовано"
 NO_SUCH_ORDER = "Замовлення не знайдено — оновіть список замовлень"
 ITEM_NOT_IN_ORDER = (
@@ -1689,6 +1696,30 @@ async def set_pick_mode(db: AsyncSession, mode: str, actor: Worker) -> dict[str,
         await db.commit()
         await _notify(["production"], "settings")
     return await settings_view(db)
+
+
+async def set_label_run_default(db: AsyncSession, quantity: int, actor: Worker) -> dict[str, int]:
+    """«Скільки етикеток пропонувати спочатку» («ДР-7», P-176 D5), journaled.
+
+    Refused outside 1..200 with the CHECK's own sentence before the write;
+    the same number saved twice writes nothing. Every station refetches its
+    orders on the signal, so an open picker takes the new number.
+    """
+    if not LABEL_RUN_DEFAULT_MIN <= quantity <= LABEL_RUN_DEFAULT_MAX:
+        raise ValidationError(LABEL_RUN_DEFAULT_OUT_OF_RANGE)
+    settings = await ensure_settings(db)
+    if settings.label_run_default_quantity != quantity:
+        before = settings.label_run_default_quantity
+        settings.label_run_default_quantity = quantity
+        _journal(db, actor, f"Кількість етикеток спочатку: {before} → {quantity}")
+        await db.commit()
+        await _notify(["production"], "settings")
+    return {"quantity": settings.label_run_default_quantity}
+
+
+async def label_run_default(db: AsyncSession) -> dict[str, int]:
+    """The number the confirm card of a run by order opens with («ДР-7»)."""
+    return {"quantity": (await ensure_settings(db)).label_run_default_quantity}
 
 
 async def set_idle_threshold(db: AsyncSession, minutes: int, actor: Worker) -> dict[str, Any]:
@@ -5127,12 +5158,63 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     }
 
 
-async def station_batteries(db: AsyncSession) -> list[dict[str, Any]]:
+async def workplace_or_none(db: AsyncSession, code: str | None) -> Workplace | None:
+    """The table a code names, or None -- for reads where a stale code only loses a hint."""
+    if not code:
+        return None
+    try:
+        return await _workplace(db, code)
+    except NotFoundError:
+        return None
+
+
+async def unit_label_printer(db: AsyncSession, workplace: Workplace | None) -> PrinterRecord | None:
+    """The machine a run at this table prints on: its own, else the plant's `unit_qr` one.
+
+    None only when neither exists -- the print refuses then in its own words,
+    so the estimate («НЛ-3a») has nothing to say.
+    """
+    printer = await _printer_for_table(db, workplace) if workplace is not None else None
+    if printer is not None:
+        return printer
+    try:
+        return printer_for_kind(unit_labels.UNIT_QR_KIND)
+    except KeyError:
+        return None
+
+
+def unit_fit_warnings(
+    batteries: Iterable[BatteryConfig], printer: PrinterRecord | None
+) -> dict[int, str | None]:
+    """battery id → «Назва може не влізти…» on the unit label of `printer`, or None («НЛ-3a»).
+
+    Pure arithmetic over the builders; callers run it in a thread when the
+    list is a whole catalogue (invariant 21).
+    """
+    if printer is None:
+        return {battery.id: None for battery in batteries}
+    return {
+        battery.id: printer_service.name_fit_warning(
+            unit_labels.UNIT_QR_KIND,
+            battery.name,
+            printer,
+            TitleSetting(battery.label_title_break, battery.label_title_font),
+        )
+        for battery in batteries
+    }
+
+
+async def station_batteries(
+    db: AsyncSession, workplace: Workplace | None = None
+) -> list[dict[str, Any]]:
     """The assembly picker's cards: `GET /foreman/batteries/active`'s rows plus two fields.
 
     The same `outerjoin`s and for the same reason (invariant 3): an inner join
     would drop every card whose cell has no maker, and take it off the picker.
     `id` stays a string, as the foreman route has always sent it.
+
+    `fit_warning` («НЛ-3a») is the estimate for the unit label on the machine
+    `workplace` prints on -- the plant's `unit_qr` printer when no table is named.
     """
     rows = (
         await db.execute(
@@ -5146,6 +5228,8 @@ async def station_batteries(db: AsyncSession) -> list[dict[str, Any]]:
     # The confirmation card («У-4») reads the scheme and the model from the
     # same row, so a pick never needs a second request before it can be checked.
     cards = await battery_cards(db, [battery for battery, _ in rows])
+    printer = await unit_label_printer(db, workplace)
+    warnings = await asyncio.to_thread(unit_fit_warnings, [battery for battery, _ in rows], printer)
     return [
         {
             "id": str(battery.id),
@@ -5161,6 +5245,7 @@ async def station_batteries(db: AsyncSession) -> list[dict[str, Any]]:
             "cells_parallel": battery.cells_parallel,
             "media": cards[battery.id]["media"],
             "color": cards[battery.id]["color"],
+            "fit_warning": warnings[battery.id],
         }
         for battery, manufacturer in rows
     ]
@@ -5586,8 +5671,8 @@ async def my_table_batteries(db: AsyncSession, worker: Worker) -> list[dict[str,
     behind rights an assembler does not have. One reader means the wall and
     the phone at one table can never offer two different catalogues.
     """
-    await _my_table(db, worker)
-    return await station_batteries(db)
+    _binding, workplace = await _my_table(db, worker)
+    return await station_batteries(db, workplace)
 
 
 # =============================================================================

@@ -28,10 +28,19 @@ export interface RunSubject {
     order: { id: number; remaining: number } | null;
     /** The article's colour for the band («Ж-8»); absent on an old card. */
     color?: BatteryColor | null;
+    /** «НЛ-3a»: the server's sentence when the name may not fit the table's roll. */
+    fitWarning?: string | null;
 }
 
 /** The route's own ceiling (`quantity: 1..200`); one roll of labels is less. */
 export const MAX_UNITS = 200;
+
+/**
+ * «ДР-7»: what a run by order offers first when the plant's setting has not
+ * arrived (an older server, or the orders still loading) — the setting's own
+ * default, never the 200 ceiling.
+ */
+export const DEFAULT_RUN_QUANTITY = 10;
 
 export function subjectOfBattery(battery: StationBattery): RunSubject {
     return {
@@ -45,6 +54,7 @@ export function subjectOfBattery(battery: StationBattery): RunSubject {
         media: battery.media ?? null,
         order: null,
         color: battery.color ?? null,
+        fitWarning: battery.fit_warning ?? null,
     };
 }
 
@@ -81,6 +91,7 @@ export function subjectOfOrderItem(order: StationOrder, item: StationOrderItem):
         media: card?.media ?? null,
         order: { id: order.id, remaining: item.remaining },
         color: card?.color ?? null,
+        fitWarning: item.fit_warning ?? null,
     };
 }
 
@@ -93,10 +104,16 @@ export function hasPrintLeft(order: StationOrder): boolean {
     return order.items.some((item) => item.remaining > 0);
 }
 
-/** The quantity a card opens with: what the order still needs, one roll at most. */
-export function defaultQuantity(subject: RunSubject): number {
+/**
+ * The quantity a card opens with («ДР-7», P-176 D5): by order, the plant's
+ * setting held to what the order still needs — an order with 11 774 left
+ * offers 10, one with 4 left offers 4 — and at least one. Without an order,
+ * one. More can always be typed, up to `MAX_UNITS`.
+ */
+export function defaultQuantity(subject: RunSubject, setting?: number | null): number {
     if (!subject.order) return 1;
-    return Math.max(1, Math.min(subject.order.remaining, MAX_UNITS));
+    const offer = setting ?? DEFAULT_RUN_QUANTITY;
+    return Math.max(1, Math.min(offer, subject.order.remaining, MAX_UNITS));
 }
 
 /** The Ukrainian plural of a count: one, a few (2–4), many. */

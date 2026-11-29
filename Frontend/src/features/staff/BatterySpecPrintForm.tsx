@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 
 import { Button, Input, LabelPreview, Switch, useToast } from '@/components/ui';
 import { staffApi, type PrintableBattery } from '@/api/staff.api';
+import FitWarning from '@/features/production/FitWarning';
 import { clampAmount } from '@/features/staff/printTargets';
 
 /**
@@ -110,6 +111,8 @@ export default function BatterySpecPrintForm({ battery }: { battery: PrintableBa
                 onBlur={() => setAmount(String(clampAmount(amount)))}
                 hint="1–1000"
             />
+
+            <FitWarning text={battery.fit_warnings?.battery_spec} />
 
             <Button type="submit" size="lg" isLoading={printMut.isPending}>
                 Друкувати великі наклейки

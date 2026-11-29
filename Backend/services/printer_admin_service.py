@@ -35,9 +35,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.netpolicy import FACTORY_NETWORKS
-from core.printer_registry import BUILTIN_PRINTERS, PrintMode, refresh_printers
-from database.models import AdminActionLog, LabelKind, LabelRun, PrintAgent, Printer, Worker
+from core.printer_registry import (
+    BUILTIN_PRINTERS,
+    UNIT_QR_KIND,
+    PrintMode,
+    printer_for,
+    refresh_printers,
+)
+from database.models import (
+    AdminActionLog,
+    BatteryConfig,
+    LabelKind,
+    LabelRun,
+    PrintAgent,
+    Printer,
+    Worker,
+    Workplace,
+)
 from services import label_layout_admin
+from services.label_layouts import BATTERY_SMALL_KIND, BOX_KIND
+from services.label_render import LabelRow, TitleSetting
 from services.print_agent_service import (
     ENROLL_TTL_SECONDS,
     agent_state,
@@ -47,6 +64,8 @@ from services.print_agent_service import (
 from services.printer_service import (
     TRANSPORT_AGENT,
     TRANSPORT_TCP,
+    card_rows,
+    name_fit_line,
     network_probe,
     probe_printer,
     scan_attached_printers,
@@ -244,6 +263,86 @@ async def list_printers(db: AsyncSession) -> dict:
         ],
         "attached_unbound": await discover_new_printers(db),
     }
+
+
+# The stickers that carry a card's name («НЛ-3b»): the spec label, the unit
+# label, the small battery sticker and the box.
+NAME_KINDS = ("battery_spec", UNIT_QR_KIND, BATTERY_SMALL_KIND, BOX_KIND)
+# What counts as «не влазить» on the printers page: the estimate's warning
+# (text mode) and the engine's refusal (either mode).
+_OVERFLOW_STATES = ("warn", "refused")
+
+
+async def name_fit_by_printer(db: AsyncSession) -> dict[str, list[dict[str, object]]]:
+    """`{printer code: [{id, name}]}` -- the active cards whose name may not fit there («НЛ-3b»).
+
+    Four bounded reads, whatever the size of the catalogue: the printers'
+    kinds, the tables that own a printer (their unit labels print on it), the
+    active cards and their characteristic lines (which bound how large the
+    spec sticker sets a name). The layouts themselves run in a thread (invariant 21).
+    A printer that carries no name sticker is absent; one where everything
+    fits answers an empty list.
+    """
+    kinds = (await db.execute(select(LabelKind.code, LabelKind.printer_code))).all()
+    table_printers = set(
+        (
+            await db.execute(
+                select(Printer.code)
+                .join(Workplace, Workplace.printer_id == Printer.id)
+                .where(Workplace.is_active.is_(True))
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    plan: dict[str, list[str]] = {}
+    for code, printer_code in kinds:
+        if code in NAME_KINDS and printer_code:
+            plan.setdefault(str(printer_code), []).append(str(code))
+    for printer_code in table_printers:
+        on = plan.setdefault(str(printer_code), [])
+        if UNIT_QR_KIND not in on:
+            on.append(UNIT_QR_KIND)
+    cards = [
+        (row.id, row.name, TitleSetting(row.label_title_break, row.label_title_font))
+        for row in (
+            await db.execute(
+                select(
+                    BatteryConfig.id,
+                    BatteryConfig.name,
+                    BatteryConfig.label_title_break,
+                    BatteryConfig.label_title_font,
+                )
+                .where(BatteryConfig.is_active.isnot(False))
+                .order_by(BatteryConfig.name, BatteryConfig.id)
+            )
+        ).all()
+    ]
+    rows = await card_rows(db, [card_id for card_id, _name, _title in cards])
+    return await asyncio.to_thread(_overflow_names, plan, cards, rows)
+
+
+def _overflow_names(
+    plan: dict[str, list[str]],
+    cards: list[tuple[int, str, TitleSetting]],
+    rows: dict[int, list[LabelRow]],
+) -> dict[str, list[dict[str, object]]]:
+    found: dict[str, list[dict[str, object]]] = {}
+    for code, kinds in plan.items():
+        try:
+            printer = printer_for(code)
+        except KeyError:
+            continue
+        found[code] = [
+            {"id": card_id, "name": name}
+            for card_id, name, title in cards
+            if any(
+                name_fit_line(kind, name, printer, title, rows.get(card_id))[0] in _OVERFLOW_STATES
+                for kind in kinds
+            )
+        ]
+    return found
 
 
 async def discover_new_printers(db: AsyncSession) -> list[dict[str, str]]:

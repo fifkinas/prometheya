@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import NotFoundError
 from core.permissions import Permission
-from core.ratelimit import RateLimit
+from core.ratelimit import RateLimit, client_ip
 from core.security import RequirePermission
 from core.stealth import is_masked_for
 from database.config import get_db
@@ -87,6 +87,18 @@ class TabletCommandDraft(BaseModel):
     """
 
     kind: Literal["reload_page", "reboot_tablet", "open_tablet", "retire_kiosk"]
+    kiosk_id: str | None = Field(default=None, max_length=64)
+
+
+class SwapDraft(BaseModel):
+    """«Поміняти місцями з «…»» («Щ-8»): this device, the one at `to_code`, and the table."""
+
+    kind: Literal["tablet", "pc"]
+    # A tablet's row id or a PC page's device id, as the table read answers them.
+    device_id: str = Field(min_length=1, max_length=64)
+    with_id: str = Field(min_length=1, max_length=64)
+    to_code: str = Field(min_length=1, max_length=16, pattern=r"^[0-9a-z_]{1,16}$")
+    # «СК-29»: the identity the moved device's row showed; see `MoveDraft`.
     kiosk_id: str | None = Field(default=None, max_length=64)
 
 
@@ -546,7 +558,7 @@ class BindDraft(BaseModel):
 
 
 def _said_kiosk(
-    data: MoveDraft | BindDraft | TabletCommandDraft | None,
+    data: MoveDraft | BindDraft | TabletCommandDraft | SwapDraft | None,
 ) -> str | device_admin.Unsaid | None:
     """The identity the press named: an explicit null counts, a missing field does not."""
     if data is None or "kiosk_id" not in data.model_fields_set:
@@ -623,6 +635,38 @@ async def move_tablet(
             db, tablet_id, data.to_code, current_user, _said_kiosk(data)
         ),
     }
+
+
+def _swap_subject(request: Request) -> str:
+    """The swap counts against the person's bucket of station commands, not a device's."""
+    return "swap:" + client_ip(request)
+
+
+@router.post(
+    "/devices/swap",
+    dependencies=[
+        _devices_write,
+        Depends(RateLimit("station_command", limit=3, window=60, key_by=_swap_subject)),
+    ],
+)
+async def swap_devices(
+    data: SwapDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """Swap two devices of one kind between their two tables («Щ-8», P-176 D6), all or nothing."""
+    kiosk = _said_kiosk(data)
+    if data.kind == "pc":
+        swapped = await device_admin.swap_pages(
+            db, data.device_id, data.with_id, data.to_code, current_user, kiosk
+        )
+    else:
+        if not (data.device_id.isdigit() and data.with_id.isdigit()):
+            raise NotFoundError(station_tablets.NO_SUCH_TABLET)
+        swapped = await device_admin.swap_tablets(
+            db, int(data.device_id), int(data.with_id), data.to_code, current_user, kiosk
+        )
+    return {"status": "success", "data": swapped}
 
 
 @router.post(

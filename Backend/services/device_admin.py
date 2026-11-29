@@ -494,6 +494,18 @@ def _printer_on_table(
     }
 
 
+def _occupant(devices: list[dict], kind: str) -> dict | None:
+    """`{kind, id, label}` of the single device of `kind` on a table, else None («Щ-8»).
+
+    Two of a kind at one table is not a swap anybody can name, so it answers
+    None, as an empty table does. `id` is None unless the read was `with_ids`.
+    """
+    mine = [device for device in devices if device["kind"] == kind]
+    if len(mine) != 1:
+        return None
+    return {"kind": kind, "id": mine[0]["id"], "label": mine[0]["name"]}
+
+
 async def tables_with_devices(db: AsyncSession, *, with_ids: bool) -> dict:
     """Every table with what stands on it, in the scheme's order («Я-20», «Я-21»).
 
@@ -626,6 +638,11 @@ async def tables_with_devices(db: AsyncSession, *, with_ids: bool) -> dict:
                 "here": {
                     "tablet": station_tablets.MOVE_ALREADY_THERE.format(label=t.label_uk),
                     "pc": station_pages.ALREADY_THERE.format(label=t.label_uk),
+                },
+                # «Щ-8»: the one device of each kind standing here, which the
+                # picker offers to swap with; None when there is none or more.
+                "occupants": {
+                    kind: _occupant(devices.get(t.id, []), kind) for kind in ("tablet", "pc")
                 },
             }
             for t in tables
@@ -989,6 +1006,162 @@ async def move_tablet(
     sent = await station_tablets.send_move(db, tablet, source, target, actor, turned_on=turned_on)
     if turned_on:
         await production_service.table_switched(target.code)
+    return sent
+
+
+# ==========================================
+# THE SWAP («Щ-8», P-176 D6 option a, card «В-138»)
+# ==========================================
+# Where the picker finds a device of the same kind already at the table, the
+# option offers «Поміняти місцями з «…»»: both moves, refused or sent together.
+SWAP_NOT_SEATED = (
+    "Поміняти місцями можна лише пристрій, що вже стоїть за столом — спершу поставте його за стіл."
+)
+SWAP_NOT_THERE = (
+    "«{name}» уже не стоїть за столом «{label}» — оновіть сторінку «Пристрої» і спробуйте ще раз."
+)
+SWAP_ITSELF = "Пристрій не можна поміняти місцями з ним самим."
+SWAP_UNIDENTIFIED = (
+    "ПК «{name}» ще не назвав свою сторінку — його не можна поміняти місцями. "
+    "Перенесіть його звичайним переносом."
+)
+
+
+async def _page_label(db: AsyncSession, page: station_pages.Page) -> str:
+    """The PC's name the way «Пристрої» says it: the one agent at its address, else the address."""
+    if page.address:
+        agents = list(
+            (await db.execute(select(PrintAgent).where(PrintAgent.address == page.address)))
+            .scalars()
+            .all()
+        )
+        if len(agents) == 1:
+            return pc_name(agents[0])
+    return page.address or page.device_id[:12]
+
+
+async def swap_pages(
+    db: AsyncSession,
+    device_id: str,
+    with_device_id: str,
+    to_code: str,
+    actor: Worker,
+    kiosk_id: str | Unsaid | None = UNSAID,
+) -> dict:
+    """Swap two PCs' pages: this one goes to `to_code`, the one standing there comes here.
+
+    Every refusal of both single moves is asked before anything is written:
+    the stale-row check of the moved page («СК-29»), the other page still at
+    `to_code` and identified, and `_refuse_move` both ways (a person at either
+    table refuses). Then both commands in one Redis transaction
+    (`station_pages.send_moves`) and both journal lines in one commit -- a
+    failure of either write leaves both PCs where they are.
+    """
+    page = await station_pages.load_page(device_id)
+    if page is None:
+        raise NotFoundError(station_pages.NO_SUCH_PAGE)
+    _same_page(page, kiosk_id)
+    if page.code is None:
+        raise ValidationError(SWAP_NOT_SEATED)
+    other = await station_pages.load_page(with_device_id)
+    if other is None:
+        raise NotFoundError(station_pages.NO_SUCH_PAGE)
+    if other.device_id == page.device_id:
+        raise ValidationError(SWAP_ITSELF)
+    label = await _page_label(db, page)
+    other_label = await _page_label(db, other)
+    target_label = (
+        await db.execute(select(Workplace.label_uk).where(Workplace.code == to_code))
+    ).scalar_one_or_none()
+    if other.code != to_code:
+        raise ConflictError(SWAP_NOT_THERE.format(name=other_label, label=target_label or to_code))
+    if not other.identified:
+        raise ConflictError(SWAP_UNIDENTIFIED.format(name=other_label))
+    source, target, on_target = await _refuse_move(db, page.code, to_code, _PC_WORDS)
+    assert source is not None  # noqa: S101 -- `page.code` named an existing table above
+    _back_source, _back_target, on_source = await _refuse_move(db, to_code, source.code, _PC_WORDS)
+
+    await station_pages.send_moves(
+        [
+            (page.device_id, target.code, page.kiosk_id),
+            (other.device_id, source.code, other.kiosk_id),
+        ]
+    )
+    for name, was, now, turned_on in (
+        (label, source, target, on_target),
+        (other_label, target, source, on_source),
+    ):
+        switched = " і ввімкнув цей стіл" if turned_on else ""
+        _log(
+            db,
+            actor,
+            f"Переніс ПК «{name}» зі столу «{was.label_uk}» на стіл «{now.label_uk}»{switched}",
+        )
+    await db.commit()
+    for table, turned_on in ((target, on_target), (source, on_source)):
+        if turned_on:
+            await production_service.table_switched(table.code)
+    await _repaint()
+    logger.info(
+        f"[ПРИСТРОЇ] {actor.full_name} swaps PCs {label} ({source.code}) "
+        f"and {other_label} ({target.code})"
+    )
+    return {"swapped": [page.device_id, other.device_id], "codes": [target.code, source.code]}
+
+
+async def swap_tablets(
+    db: AsyncSession,
+    tablet_id: int,
+    with_tablet_id: int,
+    to_code: str,
+    actor: Worker,
+    kiosk_id: str | Unsaid | None = UNSAID,
+) -> dict:
+    """Swap two tablets: this one goes to `to_code`, the one showing it comes here.
+
+    `move_tablet`'s refusals for this tablet, `refuse_unless_ready` for the
+    other (on the line, no command on its way), the other still at `to_code`,
+    and `_refuse_move` both ways -- all before anything is written. Then
+    `station_tablets.send_swap`: both journal lines in one commit, both
+    commands into the box only after it.
+    """
+    tablet = await station_tablets.load_tablet(db, tablet_id)
+    station_tablets.refuse_unless_ready(tablet)
+    known, kid = station_tablets.known_kiosk(tablet.id)
+    if isinstance(kiosk_id, Unsaid) or not known:
+        raise ValidationError(PAGE_STALE)
+    if kiosk_id != kid:
+        raise ValidationError(TABLET_CHANGED)
+    if with_tablet_id == tablet.id:
+        raise ValidationError(SWAP_ITSELF)
+    shown = await db.get(Workplace, tablet.workplace_id) if tablet.workplace_id else None
+    if shown is None:
+        raise ValidationError(SWAP_NOT_SEATED)
+    other = await station_tablets.load_tablet(db, with_tablet_id)
+    other_at = await db.get(Workplace, other.workplace_id) if other.workplace_id else None
+    if other_at is None or other_at.code != to_code:
+        target_label = (
+            await db.execute(select(Workplace.label_uk).where(Workplace.code == to_code))
+        ).scalar_one_or_none()
+        raise ConflictError(
+            SWAP_NOT_THERE.format(
+                name=station_tablets.tablet_name(other), label=target_label or to_code
+            )
+        )
+    station_tablets.refuse_unless_ready(other)
+    source, target, on_target = await _refuse_move(db, shown.code, to_code, _TABLET_WORDS)
+    assert source is not None  # noqa: S101 -- `shown` is the table the tablet stands at
+    _back_source, _back_target, on_source = await _refuse_move(
+        db, to_code, source.code, _TABLET_WORDS
+    )
+    sent = await station_tablets.send_swap(
+        db,
+        [(tablet, source, target, on_target), (other, target, source, on_source)],
+        actor,
+    )
+    for table, turned_on in ((target, on_target), (source, on_source)):
+        if turned_on:
+            await production_service.table_switched(table.code)
     return sent
 
 

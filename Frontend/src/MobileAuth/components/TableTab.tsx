@@ -6,6 +6,7 @@ import { authKeys, productionKeys } from '@/api/queryKeys';
 import { productionApi, type CreateUnitsResult } from '@/api/production.api';
 import { Button, Card, LoadFailed } from '@/components/ui';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
+import FitWarning from '@/features/production/FitWarning';
 import { isOpenRun } from '@/features/production/labelRun';
 import { printerLine } from '@/features/production/printerLine';
 import { tableHasLabels } from '@/features/production/tableLabels';
@@ -141,6 +142,8 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
 
     const current = table.current_battery;
     const selectedId = pickedId || (current ? String(current.id) : '');
+    /** «НЛ-3a»: the server's sentence for the picked article on this table's printer. */
+    const fitWarning = batteries.data?.find((b) => b.id === selectedId)?.fit_warning ?? null;
     const quantity = /^\d+$/.test(quantityText) ? Number(quantityText) : Number.NaN;
     const quantityValid = Number.isInteger(quantity) && quantity >= 1 && quantity <= MAX_UNITS;
     const tooMany = Number.isInteger(quantity) && quantity > MAX_UNITS;
@@ -386,6 +389,8 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
                                     {`Не більше ${MAX_UNITS} етикеток за раз.`}
                                 </p>
                             )}
+
+                            <FitWarning text={fitWarning} />
 
                             {/* Disabled while it is in flight: paper is irreversible,
                             and the plant numbers its labels. */}

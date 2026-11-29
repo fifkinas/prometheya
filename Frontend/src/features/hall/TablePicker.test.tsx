@@ -253,4 +253,113 @@ describe('TablePicker', () => {
         await user.click(create);
         expect(screen.queryByLabelText('Код столу')).toBeNull();
     });
+
+    describe('the swap («Щ-8», card «В-138»)', () => {
+        const PCS = [
+            table({
+                id: 10,
+                code: 'w1_1',
+                label_uk: 'Зварка 1_1',
+                zone: { id: 'zone-w', label: 'Зварка' },
+                occupants: {
+                    tablet: null,
+                    pc: { kind: 'pc', id: 'page-own', label: '192.0.2.11' },
+                },
+            }),
+            table({
+                id: 11,
+                code: 'w1_2',
+                label_uk: 'Зварка 1_2',
+                zone: { id: 'zone-w', label: 'Зварка' },
+                occupants: {
+                    tablet: null,
+                    pc: { kind: 'pc', id: 'page-other', label: '192.0.2.12' },
+                },
+            }),
+            table({
+                id: 12,
+                code: 'w1_3',
+                label_uk: 'Зварка 1_3',
+                zone: { id: 'zone-w', label: 'Зварка' },
+                occupants: { tablet: null, pc: null },
+            }),
+        ];
+
+        function renderSwap(currentCode: string | null) {
+            const onPut = vi.fn(() => Promise.resolve({ status: 'success' }));
+            const onSwap = vi.fn(() => Promise.resolve({ status: 'success' }));
+            const client = new QueryClient({
+                defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+            });
+            render(
+                <QueryClientProvider client={client}>
+                    <ToastProvider>
+                        <TablePicker
+                            label="Перенести на стіл…"
+                            deviceKind="pc"
+                            deviceName="ПК station-1"
+                            currentCode={currentCode}
+                            fallback={[]}
+                            canCreate={false}
+                            onPut={onPut}
+                            swap={{ ownId: 'page-own', onSwap }}
+                        />
+                    </ToastProvider>
+                </QueryClientProvider>,
+            );
+            return { onPut, onSwap };
+        }
+
+        async function open(user: ReturnType<typeof userEvent.setup>) {
+            const field = screen.getByRole('combobox', { name: 'Перенести на стіл…' });
+            await waitFor(() => expect(productionApi.getTableDevices).toHaveBeenCalled());
+            await user.click(field);
+        }
+
+        beforeEach(() => {
+            vi.mocked(productionApi.getTableDevices).mockResolvedValue({
+                zones: [],
+                tables: PCS,
+            });
+        });
+
+        it('offers one action at a table with one PC, and the press swaps both', async () => {
+            const user = userEvent.setup();
+            const { onPut, onSwap } = renderSwap('w1_1');
+            await open(user);
+
+            const other = await screen.findByRole('option', { name: /w1_2 · Зварка 1_2/ });
+            expect(other).toHaveTextContent('Поміняти місцями з «192.0.2.12»');
+            await user.click(other);
+
+            expect(onSwap).toHaveBeenCalledWith('page-other', 'w1_2');
+            expect(onPut).not.toHaveBeenCalled();
+        });
+
+        it('moves, with no action, to a table without a PC', async () => {
+            const user = userEvent.setup();
+            const { onPut, onSwap } = renderSwap('w1_1');
+            await open(user);
+
+            const empty = await screen.findByRole('option', { name: /w1_3 · Зварка 1_3/ });
+            expect(empty).not.toHaveTextContent('Поміняти місцями');
+            await user.click(empty);
+
+            expect(onPut).toHaveBeenCalledWith('w1_3');
+            expect(onSwap).not.toHaveBeenCalled();
+        });
+
+        it('offers no swap for a device that stands nowhere', async () => {
+            const user = userEvent.setup();
+            const { onPut, onSwap } = renderSwap(null);
+            await open(user);
+
+            const other = await screen.findByRole('option', { name: /w1_2 · Зварка 1_2/ });
+            expect(other).not.toHaveTextContent('Поміняти місцями');
+            await user.click(other);
+
+            expect(onPut).toHaveBeenCalledWith('w1_2');
+            expect(onSwap).not.toHaveBeenCalled();
+        });
+    });
 });

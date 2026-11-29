@@ -551,6 +551,27 @@ async def send_move(device_id: str, to_code: str, kid: str | None) -> None:
         raise ConflictError(PAGES_UNAVAILABLE) from exc
 
 
+async def send_moves(moves: Sequence[tuple[str, str, str | None]]) -> None:
+    """Leave several moves at once, all or none («Щ-8» swap); ConflictError when Redis is down.
+
+    One MULTI/EXEC: either every page finds its command on its next beat, or
+    none does -- a swap that moved one PC and not the other would leave two
+    PCs at one table and none at the other.
+    """
+    try:
+        pipe = redis_client.pipeline(transaction=True)
+        for device_id, to_code, kid in moves:
+            pipe.set(
+                command_key(device_id),
+                json.dumps({"move_to": to_code, "kid": kid}),
+                ex=COMMAND_TTL_SECONDS,
+            )
+        await pipe.execute()
+    except Exception as exc:
+        logger.warning(f"[ПРИСТРОЇ] swap commands not written: {exc}")
+        raise ConflictError(PAGES_UNAVAILABLE) from exc
+
+
 def page_dict(page: Page, labels: dict[str, str], now: datetime | None = None) -> dict:
     """The page's line as «Пристрої» draws it."""
     moment = now or _now()

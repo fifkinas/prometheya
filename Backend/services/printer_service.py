@@ -61,6 +61,7 @@ from services.label_render import (
     FIXED_LABEL_REPAIR,
     QR_INPUT_MODES_TRIED,
     TITLE_FONTS,
+    TITLE_ROLES,
     UNIT_QR_BITMAP,
     UNIT_QR_MODES,
     UNIT_QR_NATIVE,
@@ -77,13 +78,16 @@ from services.label_render import (
     ezpl_items,
     ezpl_text_label,
     fit_title,
+    fit_warning_sentence,
     font_usable,
     label_png,
     narrower_fonts,
+    plan_items,
     plan_label,
     render_items,
     render_label,
     rows_from_pairs,
+    title_may_overflow,
     unit_qr_items,
 )
 from services.removed_numbers import resolve_typed_number
@@ -1495,6 +1499,8 @@ async def list_printable_batteries(db: AsyncSession) -> list[dict]:
                 BatteryConfig.units_per_box,
                 BatteryConfig.preferred_label_kind,
                 BatteryConfig.cell_code,
+                BatteryConfig.label_title_break,
+                BatteryConfig.label_title_font,
                 BatteryCell.id.label("cell_id"),
                 CellManufacturer.name.label("maker"),
             )
@@ -1528,6 +1534,19 @@ async def list_printable_batteries(db: AsyncSession) -> list[dict]:
             {"position": position, "label": label, "value": value}
         )
 
+    # «НЛ-3a»: the estimate per card and per sticker the forms print, laid out
+    # by the builders -- pure arithmetic, but a whole catalogue of it.
+    cards = [
+        (
+            row.id,
+            row.name,
+            TitleSetting(row.label_title_break, row.label_title_font),
+            [(line["label"] or "", line["value"] or "") for line in grouped.get(row.id, [])],
+        )
+        for row in batteries
+    ]
+    warnings = await asyncio.to_thread(_catalogue_fit_warnings, cards)
+
     return [
         {
             "id": row.id,
@@ -1542,9 +1561,54 @@ async def list_printable_batteries(db: AsyncSession) -> list[dict]:
             "manufacturer": row.maker
             or (MANUFACTURER_UNKNOWN if row.cell_id is not None else None),
             "label_lines": grouped.get(row.id, []),
+            "fit_warnings": warnings[row.id],
         }
         for row in batteries
     ]
+
+
+async def card_rows(db: AsyncSession, battery_ids: list[int]) -> dict[int, list[LabelRow]]:
+    """battery id -> its spec sticker's characteristic rows, in one query («НЛ-3b»).
+
+    Empty values dropped as the print drops them (`rows_from_pairs`); a card
+    with no lines answers an empty list.
+    """
+    pairs: dict[int, list[tuple[str, str]]] = {battery_id: [] for battery_id in battery_ids}
+    if not battery_ids:
+        return {}
+    for battery_id, label, value in (
+        await db.execute(
+            select(BatteryLabelLine.battery_id, BatteryLabelLine.label, BatteryLabelLine.value)
+            .where(BatteryLabelLine.battery_id.in_(battery_ids))
+            .order_by(BatteryLabelLine.battery_id, BatteryLabelLine.position)
+        )
+    ).all():
+        pairs[battery_id].append((label or "", value or ""))
+    return {battery_id: rows_from_pairs(found) for battery_id, found in pairs.items()}
+
+
+# The stickers the foreman's and the panel's print forms offer for a card.
+PRINT_FORM_KINDS = ("battery_spec", BATTERY_SMALL_KIND, BOX_KIND)
+
+
+def _catalogue_fit_warnings(
+    cards: list[tuple[int, str, TitleSetting, list[tuple[str, str]]]],
+) -> dict[int, dict[str, str | None]]:
+    """`{card id: {kind: «Назва може не влізти…» or None}}` for the print forms. In a thread."""
+    printers = {kind: printer_for_kind(kind) for kind in PRINT_FORM_KINDS}
+    return {
+        card_id: {
+            kind: name_fit_warning(
+                kind,
+                name,
+                printers[kind],
+                title,
+                rows_from_pairs(pairs) if kind == "battery_spec" else None,
+            )
+            for kind in PRINT_FORM_KINDS
+        }
+        for card_id, name, title, pairs in cards
+    }
 
 
 async def load_battery_card(
@@ -1727,35 +1791,129 @@ def _shape_note(name: str, font: str, lines: tuple[str, ...]) -> str:
     return note
 
 
-def _title_fit_labels(name: str, title: TitleSetting) -> list[dict[str, object]]:
-    """Every sticker the name lands on, laid out by its own builder with this setting."""
+# ==========================================
+# THE ESTIMATE ON EVERY SCREEN THAT OFFERS A PRINT («НЛ-3a», «НЛ-3b»)
+# ==========================================
+# What a name sticker is laid out with when only the name is known: the
+# shortest real values, so the name is what is asked about.
+_FIT_SERIAL = "0000000000"
+_FIT_DATE = "00.00.0000"
+_FIT_MONTH = "08.2026"
+
+
+def drawn_kind(kind: str, printer: PrinterRecord) -> bool:
+    """Whether `kind` comes off `printer` drawn by the server («НЛ-1a»): only the spec sticker."""
+    return kind == "battery_spec" and printer.print_mode == PRINT_MODE_PICTURE
+
+
+def name_items(
+    kind: str,
+    name: str,
+    printer: PrinterRecord,
+    title: TitleSetting = AUTO_TITLE,
+    rows: list[LabelRow] | None = None,
+) -> list[LabelItem]:
+    """The text-mode layout of a name sticker of `kind` on `printer`, by its own builder.
+
+    Raises `LabelOverflowError` where the print would refuse. `rows` are the
+    spec sticker's characteristic rows (none: the name alone, as the card's
+    notes have always laid it out).
+    """
+    if kind == "battery_spec":
+        return list(plan_items(plan_label(name, rows or [], printer, title)))
+    if kind == UNIT_QR_KIND:
+        return unit_qr_label(_FIT_SERIAL, name, _FIT_DATE, printer, UNIT_QR_NATIVE, None, title)
+    if kind == BATTERY_SMALL_KIND:
+        items = battery_small_label(name, "1,95", _FIT_MONTH, "кг", printer, title)
+    else:
+        items = box_label(name, 9, _FIT_MONTH, printer, title)
+    assert_items_fit(items, printer, FIXED_LABEL_REPAIR)
+    return items
+
+
+def name_fit_warning(
+    kind: str,
+    name: str,
+    printer: PrinterRecord,
+    title: TitleSetting = AUTO_TITLE,
+    rows: list[LabelRow] | None = None,
+) -> str | None:
+    """«Назва може не влізти…» when the estimate says the name may be cut, else None («НЛ-3a»).
+
+    Never a refusal: a sticker the builders refuse is refused by the print in
+    its own sentence, and a drawn sticker is measured exactly, so both answer
+    None here. Only a printer on «Шрифт принтера» is estimated.
+    """
+    if not name.strip() or drawn_kind(kind, printer):
+        return None
+    try:
+        items = name_items(kind, name, printer, title, rows)
+    except LabelOverflowError:
+        return None
+    return fit_warning_sentence(printer) if title_may_overflow(items, printer) else None
+
+
+def _name_lines(items: Sequence[LabelItem]) -> int:
+    return sum(1 for item in items if isinstance(item, TextItem) and item.role in TITLE_ROLES)
+
+
+def _lines_word(roll: str, lines: int) -> tuple[str, str]:
+    if lines <= 1:
+        return "one", f"{roll} — в один рядок"
+    return "two", f"{roll} — у два рядки"
+
+
+def name_fit_line(
+    kind: str,
+    name: str,
+    printer: PrinterRecord,
+    title: TitleSetting = AUTO_TITLE,
+    rows: list[LabelRow] | None = None,
+) -> tuple[str, str]:
+    """How the name lies on `kind` on `printer`, by that printer's engine («НЛ-3b», P-176 D3).
+
+    `(state, line)`: «one» «58×40 — в один рядок», «two» «58×40 — у два рядки»,
+    «warn» the estimate's sentence marked «Приблизно» (text mode), «refused»
+    the engine's own refusal (exact in picture mode, the cell's in text mode),
+    «none» a roll with no room for the name (the unit label drops it).
+
+    `rows` are the card's characteristic lines, which bound how large the spec
+    sticker sets the name; None lays it out alone, as a card with none prints.
+    """
+    roll = f"{printer.width_mm}×{printer.height_mm}"
+    try:
+        if drawn_kind(kind, printer):
+            drawn = draw_spec(name, rows or [], printer, title)
+            return _lines_word(roll, sum(1 for line in drawn.layout.lines if line.role == "title"))
+        items = name_items(kind, name, printer, title, rows)
+    except LabelOverflowError as exc:
+        return "refused", str(exc)
+    lines = _name_lines(items)
+    if lines == 0:
+        return "none", f"{roll} — артикул не друкується: на цьому рулоні йому немає місця"
+    if title_may_overflow(items, printer):
+        return "warn", f"Приблизно: {fit_warning_sentence(printer)}"
+    return _lines_word(roll, lines)
+
+
+def _title_fit_labels(
+    name: str, title: TitleSetting, card_rows: list[LabelRow] | None = None
+) -> list[dict[str, object]]:
+    """Every sticker the name lands on, laid out by its own builder with this setting.
+
+    `note` is the «Ж-1e» sentence; `fit` and `fit_state` are «НЛ-3b»'s line,
+    from the engine of the printer the kind goes to (`name_fit_line`).
+    """
     labels: list[dict[str, object]] = []
     for kind, caption in TITLE_FIT_KINDS:
         printer = printer_for_kind(kind)
         roll = f"{printer.width_mm}×{printer.height_mm}"
+        fit_state, fit = name_fit_line(kind, name, printer, title, card_rows)
         rows: int | None = None
         try:
+            font, lines = _title_shape(name_items(kind, name, printer, title))
             if kind == "battery_spec":
-                plan = plan_label(name, [], printer, title)
-                font = plan.title_font
-                lines: tuple[str, ...] = (
-                    (plan.title, plan.title_cont) if plan.title_cont else (plan.title,)
-                )
                 rows = _spec_rows_fit(name, printer, title)
-            elif kind == UNIT_QR_KIND:
-                font, lines = _title_shape(
-                    unit_qr_label(
-                        "0000000000", name, "00.00.0000", printer, UNIT_QR_NATIVE, None, title
-                    )
-                )
-            elif kind == BATTERY_SMALL_KIND:
-                items = battery_small_label(name, "1,95", "08.2026", "кг", printer, title)
-                assert_items_fit(items, printer, FIXED_LABEL_REPAIR)
-                font, lines = _title_shape(items)
-            else:
-                items = box_label(name, 9, "08.2026", printer, title)
-                assert_items_fit(items, printer, FIXED_LABEL_REPAIR)
-                font, lines = _title_shape(items)
         except LabelOverflowError as exc:
             labels.append(
                 {
@@ -1767,6 +1925,8 @@ def _title_fit_labels(name: str, title: TitleSetting) -> list[dict[str, object]]
                     "font": None,
                     "by_setting": isinstance(exc, TitleSettingError),
                     "note": str(exc),
+                    "fit": fit,
+                    "fit_state": fit_state,
                 }
             )
             continue
@@ -1776,6 +1936,12 @@ def _title_fit_labels(name: str, title: TitleSetting) -> list[dict[str, object]]
             note = f"{caption} {roll}: {_shape_note(name, font, lines)}"
             if rows is not None:
                 note += f", рядків характеристик уміщається {rows}"
+        if fit_state in ("one", "two") and not drawn_kind(kind, printer):
+            # What the «Ж-1e» note said beyond the line count, kept on the line.
+            if font != EZPL_FONT:
+                fit += " дрібнішим шрифтом"
+            if rows is not None:
+                fit += f", рядків характеристик уміщається {rows}"
         labels.append(
             {
                 "kind": kind,
@@ -1786,12 +1952,16 @@ def _title_fit_labels(name: str, title: TitleSetting) -> list[dict[str, object]]
                 "font": font,
                 "by_setting": False,
                 "note": note,
+                "fit": fit,
+                "fit_state": fit_state,
             }
         )
     return labels
 
 
-def title_fit_report(name: str, title: TitleSetting = AUTO_TITLE) -> dict:
+def title_fit_report(
+    name: str, title: TitleSetting = AUTO_TITLE, card_rows: list[LabelRow] | None = None
+) -> dict:
     """How this name prints on each of the four stickers, computed by the builders themselves.
 
     Every note is the label actually being laid out for the roll in the
@@ -1810,8 +1980,11 @@ def title_fit_report(name: str, title: TitleSetting = AUTO_TITLE) -> dict:
     amber note), and which narrower faces the card may choose
     (`measured_fonts` — the wire name predates «Ж-1g»; it lists the usable
     faces, C and B, measured or bounded).
+
+    `card_rows` («НЛ-3b») are the saved card's characteristic lines, for the
+    spec sticker's `fit` line: they bound how large the name is set there.
     """
-    labels = _title_fit_labels(name, title)
+    labels = _title_fit_labels(name, title, card_rows)
     applied = effective_title(name, title)
     auto_labels = labels if applied == AUTO_TITLE else _title_fit_labels(name, AUTO_TITLE)
     return {

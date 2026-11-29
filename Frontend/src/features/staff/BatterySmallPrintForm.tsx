@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 
 import { Button, Input, LabelPreview, Select, useToast } from '@/components/ui';
 import { staffApi, type PrintableBattery } from '@/api/staff.api';
+import FitWarning from '@/features/production/FitWarning';
 import { clampAmount } from '@/features/staff/printTargets';
 
 /**
@@ -73,6 +74,8 @@ export default function BatterySmallPrintForm({ battery }: { battery: PrintableB
                 placeholder="Оберіть батарею, щоб побачити наклейку"
                 caption="Назва і вага — з картки батареї. Порожня вага прибирає рядок."
             />
+
+            <FitWarning text={battery.fit_warnings?.battery_small} />
 
             <Button type="submit" size="lg" variant="secondary" isLoading={printMut.isPending}>
                 Друкувати малі наклейки

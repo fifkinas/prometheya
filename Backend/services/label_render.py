@@ -254,6 +254,116 @@ FIXED_LABEL_REPAIR = (
 )
 
 
+# ==========================================
+# THE ESTIMATE THAT WARNS («НЛ-3a», 28.11.2026)
+# ==========================================
+# Every check above counts a fixed cell, and the printer's resident faces are
+# proportional: on the bench of 18.11.2026 a Latin capital of face D took
+# about 22 dots against the 16 the cell says, so «PRO-3S4P-21700-EVE50PL-01»
+# passed every check and came off the 58 x 40 roll cut (the owner's photo of
+# 28.11.2026). The cure is the drawn sticker («НЛ-1a»), switched on per
+# printer; until a printer is switched, this estimate WARNS before the print
+# and never refuses (plan P-176 D2) -- it is rough, a millimetre or two either
+# way, and a wrong refusal would stop a table.
+#
+# Face D's advance per character class at multiplier 1, read off the glyph
+# sheets of 18.11.2026 by eye against printed millimetre rulers and rounded UP:
+# 22 digits ≈ 46 mm, 19 Latin capitals ≈ 52 mm, 26 Latin lowercase ≈ 47,5 mm,
+# 20 Cyrillic capitals ≈ 48 mm, 23 Cyrillic lowercase ≈ 43 mm, a space ≈ 9
+# dots, a hyphen ≈ 11,5. Anything not on the sheets counts as a Latin capital.
+TEXT_ADVANCE_DIGIT = 17
+TEXT_ADVANCE_LATIN_UPPER = 22
+TEXT_ADVANCE_LATIN_LOWER = 15
+TEXT_ADVANCE_CYRILLIC_UPPER = 20
+TEXT_ADVANCE_CYRILLIC_LOWER = 15
+TEXT_ADVANCE_SPACE = 9
+TEXT_ADVANCE_HYPHEN = 12
+TEXT_ADVANCE_OTHER = 22
+
+# Faces C and B against D, as a fraction. A HYPOTHESIS, not a measurement: the
+# bench sheets were printed in D only, and these are the ratios of the cells
+# «Ж-1g» bounds them by (15 and 13 against 16). A face outside this table is
+# counted by its fixed cell, as everything was before «НЛ-3a».
+TEXT_FACE_SCALE: dict[str, tuple[int, int]] = {"D": (16, 16), "C": (15, 16), "B": (13, 16)}
+
+# The safety share on top of the estimate, in percent: + 5 %, rounded up.
+TEXT_ESTIMATE_PERCENT = 105
+
+# The one sentence every screen that offers a print says when the estimate
+# warns. Built here and nowhere else (`fit_warning_sentence`).
+FIT_WARNING = (
+    "Назва може не влізти на наклейку {w}×{h}: у режимі «Шрифт принтера» літери різної "
+    "ширини. Щоб наклейка завжди влазила, увімкніть «Малюнок (рівні поля)» у «Принтери та "
+    "формати»."
+)
+
+
+def _text_advance(char: str) -> int:
+    """Face D's advance of one character at multiplier 1 (see above)."""
+    if char == " ":
+        return TEXT_ADVANCE_SPACE
+    if char == "-":
+        return TEXT_ADVANCE_HYPHEN
+    if "0" <= char <= "9":
+        return TEXT_ADVANCE_DIGIT
+    if "A" <= char <= "Z":
+        return TEXT_ADVANCE_LATIN_UPPER
+    if "a" <= char <= "z":
+        return TEXT_ADVANCE_LATIN_LOWER
+    if "Ѐ" <= char <= "ӿ":
+        return TEXT_ADVANCE_CYRILLIC_UPPER if char.isupper() else TEXT_ADVANCE_CYRILLIC_LOWER
+    return TEXT_ADVANCE_OTHER
+
+
+def estimated_text_dots(text: str, face: str, mult: int) -> int:
+    """How wide `text` comes off the head in a resident `face` at `mult`, estimated, in dots.
+
+    The characters are counted as the head receives them (`to_cp1251`'s
+    substitutions first: a non-breaking space is a space, «‑» is «-»). Faces D,
+    C and B by the per-class advances above, then + 5 %, rounded up; any other
+    face by its fixed cell, as before.
+    """
+    cleaned = "".join(_SUBSTITUTES.get(char, char) for char in text)
+    scale = TEXT_FACE_SCALE.get(face)
+    if scale is None:
+        cell = EZPL_CELLS.get(face, (CELL_W, CELL_H))[0]
+        return len(cleaned) * cell * mult
+    num, den = scale
+    base = sum(_text_advance(char) for char in cleaned) * mult * num
+    # Integer ceiling of base / den × 105 / 100.
+    return -(-(base * TEXT_ESTIMATE_PERCENT) // (den * 100))
+
+
+TITLE_ROLES = ("title", "title-cont")
+
+
+def title_may_overflow(items: Sequence[LabelItem], printer: PrinterRecord) -> bool:
+    """Whether the name on a laid-out text-mode label may run past the roll («НЛ-3a»).
+
+    `items` are what the head will be sent: the name already in the face and
+    on the lines the card's setting and the ladder chose. A name line (role
+    «title» / «title-cont») may overflow when its estimate is wider than the
+    printable width of the roll (the roll less a 2 mm margin each side), or
+    when, from the x it is placed at, it would end past the paper's edge. The
+    picture mode never asks: `label_draw` measures real ink and refuses what
+    does not fit.
+    """
+    width = printer.width_mm * DOTS_PER_MM
+    printable = width - 2 * MARGIN_MM * DOTS_PER_MM
+    for item in items:
+        if not isinstance(item, TextItem) or item.role not in TITLE_ROLES:
+            continue
+        dots = estimated_text_dots(item.text, item.font, item.mult)
+        if dots > printable or max(item.x, 0) + dots > width:
+            return True
+    return False
+
+
+def fit_warning_sentence(printer: PrinterRecord) -> str:
+    """«Назва може не влізти на наклейку 58×40: …» for this printer's roll."""
+    return FIT_WARNING.format(w=printer.width_mm, h=printer.height_mm)
+
+
 @dataclass(frozen=True)
 class LabelRow:
     """One «підпис: значення» line of a big label."""

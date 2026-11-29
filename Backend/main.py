@@ -985,6 +985,10 @@ CONSTRAINT_MESSAGES = {
     "ck_production_order_files_kind": "Файл замовлення — накладна або інший",
     "ck_production_order_files_size": "Файл до 5 МБ",
     "ck_production_settings_pick_mode": "Режим вибору на збиранні — both або order",
+    # «ДР-7»: the number a run by order offers first.
+    "ck_production_settings_label_run_default_quantity": (
+        "Кількість етикеток спочатку — від 1 до 200."
+    ),
     # «ЗВ-0a»: «Етапи зі сканером» and the stage an order shipped by.
     "ck_production_settings_route_not_empty": "Потрібен хоча б один етап зі сканером.",
     "ck_production_orders_shipped_stage": "Невідомий етап відвантаження.",

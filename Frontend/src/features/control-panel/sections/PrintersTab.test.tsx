@@ -2,11 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import PrintersTab from './PrintersTab';
 import { devicesApi } from '@/api/devices.api';
+import { foremanApi } from '@/api/foreman.api';
+import { ApiError } from '@/api/client';
 import { productionApi } from '@/api/production.api';
 import { staffApi, type PrintersPayload } from '@/api/staff.api';
 
@@ -25,7 +28,15 @@ vi.mock('@/api/staff.api', () => ({
         newEnrollmentCode: vi.fn(),
         revokePrintAgent: vi.fn(),
         createNetworkPrinter: vi.fn(),
+        getPrintersNameFit: vi.fn(),
+        getLabelRunDefault: vi.fn(),
+        setLabelRunDefault: vi.fn(),
     },
+}));
+
+// «ДР-7»: the card reads the signed-in person's rights off the session.
+vi.mock('@/api/foreman.api', () => ({
+    foremanApi: { checkSession: vi.fn() },
 }));
 
 // «Принтери столів» sits on this tab and asks for its own list: the PCs and
@@ -112,9 +123,11 @@ function renderTab() {
     });
     const wrapper = ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={queryClient}>
-            <ToastProvider>
-                <ConfirmProvider>{children}</ConfirmProvider>
-            </ToastProvider>
+            <MemoryRouter>
+                <ToastProvider>
+                    <ConfirmProvider>{children}</ConfirmProvider>
+                </ToastProvider>
+            </MemoryRouter>
         </QueryClientProvider>
     );
     return render(<PrintersTab />, { wrapper });
@@ -148,7 +161,15 @@ beforeEach(() => {
     vi.mocked(staffApi.resetKioskPassword).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.getStationPrinters).mockResolvedValue({ pcs: [], cards_without_pc: [] });
     vi.mocked(productionApi.getWorkplaces).mockResolvedValue([]);
+    vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({});
+    vi.mocked(staffApi.getLabelRunDefault).mockResolvedValue({ quantity: 10 });
+    vi.mocked(foremanApi.checkSession).mockResolvedValue(sessionWith([]));
 });
+
+/** The session answer as far as the cards read it: the rights. */
+function sessionWith(permissions: string[]) {
+    return { permissions } as unknown as Awaited<ReturnType<typeof foremanApi.checkSession>>;
+}
 
 describe('PrintersTab', () => {
     it('shows each machine with the roll it carries and what prints on it', async () => {
@@ -645,5 +666,82 @@ describe('a printer that hangs off a station PC', () => {
 
         expect(await screen.findByText('агент столу')).toBeInTheDocument();
         expect(screen.getAllByText('USB сервера')).toHaveLength(PAYLOAD.printers.length);
+    });
+});
+
+describe('«Назви, що не влазять» («НЛ-3b»)', () => {
+    it('counts the cards per printer and links each to its card', async () => {
+        vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({
+            spec: [
+                { id: 41, name: 'PRO-3S4P-21700-EVE50PL-01' },
+                { id: 42, name: 'PRO-4S4P-21700-EVE50PL-01' },
+            ],
+        });
+        renderTab();
+
+        const line = await screen.findByText('Назви, що не влазять: 2');
+        const user = userEvent.setup();
+        await user.click(line);
+        const link = screen.getByRole('link', { name: 'PRO-3S4P-21700-EVE50PL-01' });
+        expect(link).toHaveAttribute('href', '/panel/catalog/batteries?card=41');
+    });
+
+    it('draws no line for a printer where every name fits', async () => {
+        vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({ spec: [] });
+        renderTab();
+
+        await screen.findByText('Великі наклейки');
+        await waitFor(() => expect(staffApi.getPrintersNameFit).toHaveBeenCalled());
+        expect(screen.queryByText(/Назви, що не влазять/)).toBeNull();
+    });
+});
+
+describe('«Скільки етикеток пропонувати спочатку» («ДР-7»)', () => {
+    const FIELD = 'Скільки етикеток пропонувати спочатку';
+
+    it('lets manage_system change the number and keeps what the server answered', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(sessionWith(['manage_system']));
+        vi.mocked(staffApi.setLabelRunDefault).mockResolvedValue({ quantity: 50 });
+        renderTab();
+
+        const field = await screen.findByLabelText(FIELD);
+        expect(field).toHaveValue('10');
+        expect(
+            screen.getByText(/Стільки стоїть у полі «Кількість етикеток», коли відкривають друк/),
+        ).toBeInTheDocument();
+        fireEvent.change(field, { target: { value: '50' } });
+        await userEvent.setup().click(screen.getByRole('button', { name: 'Зберегти кількість' }));
+
+        await waitFor(() => expect(staffApi.setLabelRunDefault).toHaveBeenCalledWith(50));
+        expect(await screen.findByLabelText(FIELD)).toHaveValue('50');
+    });
+
+    it('says why a refused number was refused and keeps the stored one', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(sessionWith(['manage_system']));
+        vi.mocked(staffApi.setLabelRunDefault).mockRejectedValue(
+            new ApiError(400, { detail: 'Кількість етикеток спочатку — від 1 до 200.' }),
+        );
+        renderTab();
+
+        const field = await screen.findByLabelText(FIELD);
+        fireEvent.change(field, { target: { value: '500' } });
+        await userEvent.setup().click(screen.getByRole('button', { name: 'Зберегти кількість' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Кількість етикеток спочатку — від 1 до 200.',
+        );
+        // The typed number stays to correct; the server's stays 10.
+        expect(screen.getByLabelText(FIELD)).toHaveValue('500');
+        expect(staffApi.getLabelRunDefault).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the number as text to somebody without manage_system', async () => {
+        renderTab();
+
+        expect(
+            await screen.findByText(/Змінити може той, хто має право «Керує системою»/),
+        ).toBeInTheDocument();
+        expect(screen.queryByLabelText(FIELD)).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Зберегти кількість' })).toBeNull();
     });
 });

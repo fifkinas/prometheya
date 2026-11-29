@@ -115,6 +115,17 @@ function TabletMove({
                 onPut={(toCode) =>
                     devicesApi.moveTablet(tablet.id, toCode, tablet.kiosk_id ?? null)
                 }
+                swap={{
+                    ownId: String(tablet.id),
+                    onSwap: (withId, toCode) =>
+                        devicesApi.swap({
+                            kind: 'tablet',
+                            device_id: String(tablet.id),
+                            with_id: withId,
+                            to_code: toCode,
+                            kiosk_id: tablet.kiosk_id ?? null,
+                        }),
+                }}
             />
         </div>
     );

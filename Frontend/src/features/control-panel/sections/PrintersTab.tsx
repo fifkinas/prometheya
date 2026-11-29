@@ -28,6 +28,8 @@ import { savedRollLayouts } from '@/api/labelLayouts.api';
 import { staffKeys } from '@/api/queryKeys';
 import { printersQuery } from '@/features/panel/queries/staff';
 import LabelLayoutsCard from './printers/LabelLayoutsCard';
+import LabelRunDefaultCard from './printers/LabelRunDefaultCard';
+import NameFitLine from './printers/NameFitLine';
 import NetworkPrinterDialog from './printers/NetworkPrinterDialog';
 import StationPrintersCard from './printers/StationPrintersCard';
 import TestPrintControl from './printers/TestPrintControl';
@@ -178,11 +180,22 @@ export default function PrintersTab() {
         // /sys scan. Precedent: the «Звук» tab polls the radio every ten.
         refetchInterval: 15_000,
     });
+    // «НЛ-3b»: its own read and no poll — it lays out every active card's name,
+    // and it moves with a roll or a card, not with a cable.
+    const nameFit = useQuery({
+        queryKey: staffKeys.printersNameFit(),
+        queryFn: staffApi.getPrintersNameFit,
+        staleTime: 60_000,
+    });
     const printers = data?.printers ?? [];
     const labelKinds = data?.label_kinds ?? [];
     const unbound = data?.attached_unbound ?? [];
 
-    const refresh = () => queryClient.invalidateQueries({ queryKey: staffKeys.printers() });
+    const refresh = () => {
+        // A roll, a mode or an assignment moves which names fit («НЛ-3b»).
+        void queryClient.invalidateQueries({ queryKey: staffKeys.printersNameFit() });
+        return queryClient.invalidateQueries({ queryKey: staffKeys.printers() });
+    };
 
     const saveMutation = useMutation({
         mutationFn: () => {
@@ -362,67 +375,76 @@ export default function PrintersTab() {
 
             <div className="-m-2 grid grid-cols-1 gap-3 p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
                 {printers.map((printer) => (
-                    <button
-                        key={printer.code}
-                        type="button"
-                        onClick={() => openEdit(printer)}
-                        className={`min-w-0 cursor-pointer rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${printer.is_active ? 'opacity-100' : 'opacity-50'}`}
-                    >
-                        <Card
-                            interactive
-                            surface="raised"
-                            padding="sm"
-                            className="flex h-full min-w-0 flex-col gap-2 overflow-hidden"
+                    <div key={printer.code} className="flex min-w-0 flex-col gap-2">
+                        <button
+                            type="button"
+                            onClick={() => openEdit(printer)}
+                            className={`min-w-0 cursor-pointer rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${printer.is_active ? 'opacity-100' : 'opacity-50'}`}
                         >
-                            <span className="flex items-center gap-2">
-                                <PrinterIcon size={16} aria-hidden="true" className="shrink-0" />
-                                <span className="truncate text-base font-semibold text-ink">
-                                    {printer.label_uk}
+                            <Card
+                                interactive
+                                surface="raised"
+                                padding="sm"
+                                className="flex h-full min-w-0 flex-col gap-2 overflow-hidden"
+                            >
+                                <span className="flex items-center gap-2">
+                                    <PrinterIcon
+                                        size={16}
+                                        aria-hidden="true"
+                                        className="shrink-0"
+                                    />
+                                    <span className="truncate text-base font-semibold text-ink">
+                                        {printer.label_uk}
+                                    </span>
                                 </span>
-                            </span>
-                            <span className="text-sm text-ink-muted">
-                                Рулон{' '}
-                                <b className="text-accent-text">
-                                    {printer.width_mm}×{printer.height_mm} мм
-                                </b>
-                                , зазор {printer.gap_mm} мм
-                            </span>
-                            <span className="truncate text-xs text-ink-subtle">
-                                {/* An agent printer has no server-side device:
+                                <span className="text-sm text-ink-muted">
+                                    Рулон{' '}
+                                    <b className="text-accent-text">
+                                        {printer.width_mm}×{printer.height_mm} мм
+                                    </b>
+                                    , зазор {printer.gap_mm} мм
+                                </span>
+                                <span className="truncate text-xs text-ink-subtle">
+                                    {/* An agent printer has no server-side device:
                                     the station PC picks the node by its own udev
                                     rule, and the serial on this card would name
                                     a machine this server has never seen. */}
-                                {printer.transport === 'agent'
-                                    ? 'Пристрій обирає ПК столу'
-                                    : printer.transport === 'tcp'
-                                      ? `Адреса ${printer.address ?? '—'}, порт 9100`
-                                      : `Серійний ${printer.usb_serial} · ${printer.device_fallback}`}
-                            </span>
-                            {printer.probe && (
-                                <span
-                                    className={`text-xs font-semibold ${probeColour(printer.probe.state)}`}
-                                >
-                                    {probeText(printer.probe)}
+                                    {printer.transport === 'agent'
+                                        ? 'Пристрій обирає ПК столу'
+                                        : printer.transport === 'tcp'
+                                          ? `Адреса ${printer.address ?? '—'}, порт 9100`
+                                          : `Серійний ${printer.usb_serial} · ${printer.device_fallback}`}
                                 </span>
-                            )}
-                            <span className="flex flex-wrap gap-1 pt-1">
-                                <Badge tone={printer.is_active ? 'success' : 'danger'} size="sm">
-                                    {printer.is_active ? 'Увімкнений' : 'Вимкнений'}
-                                </Badge>
-                                <Badge
-                                    tone={printer.transport === 'usb' ? 'neutral' : 'info'}
-                                    size="sm"
-                                >
-                                    {TRANSPORT_LABELS[printer.transport]}
-                                </Badge>
-                                {printer.label_kinds.map((kind) => (
-                                    <Badge key={kind} tone="neutral" size="sm">
-                                        {kind}
+                                {printer.probe && (
+                                    <span
+                                        className={`text-xs font-semibold ${probeColour(printer.probe.state)}`}
+                                    >
+                                        {probeText(printer.probe)}
+                                    </span>
+                                )}
+                                <span className="flex flex-wrap gap-1 pt-1">
+                                    <Badge
+                                        tone={printer.is_active ? 'success' : 'danger'}
+                                        size="sm"
+                                    >
+                                        {printer.is_active ? 'Увімкнений' : 'Вимкнений'}
                                     </Badge>
-                                ))}
-                            </span>
-                        </Card>
-                    </button>
+                                    <Badge
+                                        tone={printer.transport === 'usb' ? 'neutral' : 'info'}
+                                        size="sm"
+                                    >
+                                        {TRANSPORT_LABELS[printer.transport]}
+                                    </Badge>
+                                    {printer.label_kinds.map((kind) => (
+                                        <Badge key={kind} tone="neutral" size="sm">
+                                            {kind}
+                                        </Badge>
+                                    ))}
+                                </span>
+                            </Card>
+                        </button>
+                        <NameFitLine names={nameFit.data?.[printer.code] ?? []} />
+                    </div>
                 ))}
 
                 {/* Plugged in and on no card. The owner, 29.08.2026, after the
@@ -517,6 +539,8 @@ export default function PrintersTab() {
                 under which machine prints them -- the two questions somebody
                 answers in that order. */}
             <LabelLayoutsCard />
+
+            <LabelRunDefaultCard />
 
             {/* Below the server's own machines, because that is the order
                 somebody works in: the three printers in the server room are

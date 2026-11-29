@@ -1038,14 +1038,23 @@ async def _answer_tablet_command(db: AsyncSession, command_id: str, data: Tablet
 async def get_station_orders(code: str, db: AsyncSession = Depends(get_db)) -> dict:
     """The orders in work for the assembly picker («У-4»), with the pick mode.
 
-    `code` names the screen asking; every assembly table reads the same queue.
+    `code` names the screen asking; every assembly table reads the same queue,
+    and the code only picks the printer the unit label's estimate is for («НЛ-3a»).
     """
-    return _ok(await order_reads.station_orders(db))
+    workplace = await production.workplace_or_none(db, code)
+    return _ok(await order_reads.station_orders(db, workplace))
+
+
+_FOR_TABLE = Query(None, alias="table", max_length=64)
 
 
 @router.get("/batteries", dependencies=[_station])
-async def get_station_batteries(db: AsyncSession = Depends(get_db)) -> dict:
-    return _ok(await production.station_batteries(db))
+async def get_station_batteries(
+    table: str | None = _FOR_TABLE, db: AsyncSession = Depends(get_db)
+) -> dict:
+    """The picker's cards; `?table=<code>` names the printer the estimate is for («НЛ-3a»)."""
+    workplace = await production.workplace_or_none(db, table)
+    return _ok(await production.station_batteries(db, workplace))
 
 
 @router.get("/defect-reasons", dependencies=[_station])

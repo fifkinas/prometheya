@@ -2007,6 +2007,10 @@ async def battery_title_fit(
     # the number of words on the first line, `font` a narrower face.
     title_break: int | None = Query(default=None, alias="break", ge=1, le=7),
     title_font: Literal["B", "C"] | None = Query(default=None, alias="font"),
+    # «НЛ-3b»: the saved card being edited, whose characteristic lines bound
+    # how large the spec sticker sets the name. Left out for a card not saved yet.
+    battery_id: int | None = Query(default=None, alias="battery", ge=1),
+    db: AsyncSession = Depends(get_db),
     # The right the parse route asks for, for the same reason: this answers
     # «як надрукується ця назва», which whoever sees a card may ask.
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
@@ -2031,8 +2035,13 @@ async def battery_title_fit(
         }
     problem = name_problem(normalised)
     setting = TitleSetting(title_break, title_font)
+    rows = (
+        (await printer_service.card_rows(db, [battery_id])).get(battery_id)
+        if battery_id is not None
+        else None
+    )
     report = (
-        printer_service.title_fit_report(normalised, setting)
+        await asyncio.to_thread(printer_service.title_fit_report, normalised, setting, rows)
         if normalised
         else {"chars": 0, "labels": []}
     )

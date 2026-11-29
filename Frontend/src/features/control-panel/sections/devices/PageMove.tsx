@@ -158,6 +158,21 @@ export default function PageMove({
                     canCreate={canCreate}
                     disabled={blocked}
                     onPut={(toCode) => move(toCode, page?.kiosk_id ?? null)}
+                    swap={
+                        page
+                            ? {
+                                  ownId: page.device_id,
+                                  onSwap: (withId, toCode) =>
+                                      devicesApi.swap({
+                                          kind: 'pc',
+                                          device_id: page.device_id,
+                                          with_id: withId,
+                                          to_code: toCode,
+                                          kiosk_id: page.kiosk_id ?? null,
+                                      }),
+                              }
+                            : undefined
+                    }
                 />
             </div>
         </div>

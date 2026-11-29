@@ -855,8 +855,30 @@ export const PrintableBatterySchema = z.object({
     cell_code: z.string().nullable().optional(),
     manufacturer: z.string().nullable().optional(),
     label_lines: z.array(PrintableBatteryLineSchema),
+    // «НЛ-3a»: per sticker, the server's sentence when the name may not fit
+    // that printer's roll on «Шрифт принтера»; null fits or is drawn.
+    // Optional: an older server leaves it out and nothing is said.
+    fit_warnings: z
+        .object({
+            battery_spec: z.string().nullable(),
+            battery_small: z.string().nullable(),
+            box: z.string().nullable(),
+        })
+        .partial()
+        .optional(),
 });
 export type PrintableBattery = z.infer<typeof PrintableBatterySchema>;
+
+/** «НЛ-3b»: printer code → the cards whose name the estimate or the engine says may not fit. */
+export const PrintersNameFitSchema = z.record(
+    z.string(),
+    z.array(z.object({ id: z.number().int(), name: z.string() })),
+);
+export type PrintersNameFit = z.infer<typeof PrintersNameFitSchema>;
+
+/** «ДР-7»: the plant's first offer for a run by order, 1..200. */
+export const LabelRunDefaultSchema = z.object({ quantity: z.number().int() });
+export type LabelRunDefault = z.infer<typeof LabelRunDefaultSchema>;
 
 /**
  * One Godex on the shop floor, as «Принтери та формати» edits it.
@@ -1578,6 +1600,30 @@ export const staffApi = {
         ),
 
     /** Send one kind of sticker to a different machine — no deploy involved. */
+    /** «НЛ-3b»: per printer code, the active cards whose name may not fit its roll. */
+    getPrintersNameFit: async (): Promise<PrintersNameFit> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/admin/printers/name-fit',
+        );
+        return validate(PrintersNameFitSchema, res.data, 'admin/printers/name-fit');
+    },
+
+    /** «ДР-7»: «Скільки етикеток пропонувати спочатку», the plant's one number. */
+    getLabelRunDefault: async (): Promise<LabelRunDefault> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/admin/label-run-default',
+        );
+        return validate(LabelRunDefaultSchema, res.data, 'admin/label-run-default');
+    },
+
+    setLabelRunDefault: async (quantity: number): Promise<LabelRunDefault> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            '/api/v1/admin/label-run-default',
+            { quantity },
+        );
+        return validate(LabelRunDefaultSchema, res.data, 'admin/label-run-default');
+    },
+
     assignLabelKind: (code: string, printerCode: string) =>
         api.put<{ status: string }>(`/api/v1/admin/label-kinds/${code}`, {
             printer_code: printerCode,

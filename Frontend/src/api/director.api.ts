@@ -432,6 +432,10 @@ export const TitleFitLabelSchema = z.object({
     // card's own setting laid it out (false: the automatic order did).
     font: z.string().optional(),
     by_setting: z.boolean().optional(),
+    // «НЛ-3b»: the card's line for this sticker -- one line, two lines, the
+    // estimate's warning or the engine's refusal -- and which of those it is.
+    fit: z.string().optional(),
+    fit_state: z.enum(['one', 'two', 'warn', 'refused', 'none']).optional(),
 });
 /** The card's own layout for its article: both null is «Автоматично». */
 export interface TitleSettingDraft {
@@ -2243,11 +2247,14 @@ export const directorApi = {
     getBatteryTitleFit: async (
         name: string,
         setting: TitleSettingDraft = { break: null, font: null },
+        batteryId: number | null = null,
     ): Promise<TitleFit> => {
         // «Ж-1f»: the card's setting as the editor holds it, unsaved.
         const params: Record<string, string | number> = { name };
         if (setting.break !== null) params.break = setting.break;
         if (setting.font !== null) params.font = setting.font;
+        // «НЛ-3b»: the saved card's rows, so the spec line is the card's own.
+        if (batteryId !== null) params.battery = batteryId;
         const res = await api.get<{ status: string; data: unknown }>(
             '/api/v1/director/batteries/title-fit',
             { params },

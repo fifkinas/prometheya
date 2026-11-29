@@ -4340,6 +4340,12 @@ class ProductionSettings(Base):
     assembly_pick_mode: Mapped[str] = mapped_column(
         String(8), nullable=False, server_default=sa_text("'both'")
     )
+    # How many labels a run by order offers first («ДР-7», P-176 D5): the
+    # confirm card opens with the smaller of this and the order's remainder.
+    # Set on «Принтери та формати»; 200 is the mint's own ceiling.
+    label_run_default_quantity: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("10")
+    )
     # When the day shift starts, and how long before it the person is told their
     # table («ТГ-1»). Set on «Система». `seat_notice` reads them; the production
     # day's boundary is `SHIFT_STARTS_HOUR`, another thing altogether. There is
@@ -4420,6 +4426,10 @@ class ProductionSettings(Base):
         ),
         CheckConstraint(
             "assembly_pick_mode IN ('both', 'order')", name="ck_production_settings_pick_mode"
+        ),
+        CheckConstraint(
+            "label_run_default_quantity BETWEEN 1 AND 200",
+            name="ck_production_settings_label_run_default_quantity",
         ),
         CheckConstraint(
             "scan_assembly OR scan_welding OR scan_soldering OR scan_testing OR scan_packing",

@@ -766,6 +766,19 @@ export const devicesApi = {
             kiosk_id: kioskId,
         }),
 
+    /**
+     * «Поміняти місцями з «…»» («Щ-8», card «В-138»): this device goes to
+     * `to_code` and the one standing there to this device's table, in one
+     * request — both moves or neither. `kiosk_id` is what this device's row showed.
+     */
+    swap: (body: {
+        kind: 'tablet' | 'pc';
+        device_id: string;
+        with_id: string;
+        to_code: string;
+        kiosk_id: string | null;
+    }) => api.post<Envelope>('/api/v1/admin/devices/swap', body),
+
     /** «Забути»: a tablet that has gone silent. */
     forgetTablet: (tabletId: number) =>
         api.delete<Envelope>(`/api/v1/admin/devices/tablets/${tabletId}`),

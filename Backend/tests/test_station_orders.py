@@ -191,7 +191,7 @@ async def test_the_list_is_the_stations_behind_the_kiosk_gate(client, db, monkey
     locked = await client.get(f"{API}/station/{table.code}/orders")
 
     assert ok.status_code == 200, ok.text
-    assert set(ok.json()["data"]) == {"mode", "orders"}
+    assert set(ok.json()["data"]) == {"mode", "label_run_default_quantity", "orders"}
     assert locked.status_code == 401
 
 

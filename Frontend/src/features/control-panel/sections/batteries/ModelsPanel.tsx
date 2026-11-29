@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { BatteryCharging, Plus } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -17,6 +17,13 @@ const ModelTuningScreen = lazy(() => import('@/features/catalog-media/ModelTunin
 
 /** The address parameter of «Налаштування моделі»: `?model=<battery id>`. */
 const MODEL_PARAM = 'model';
+
+/**
+ * «НЛ-3b»: `?card=<battery id>` opens that card's editor once — the links of
+ * «Назви, що не влазять» on «Принтери та формати» land here — and leaves the
+ * address, so closing the card is closing it.
+ */
+const CARD_PARAM = 'card';
 
 interface ModelsPanelProps {
     /** The catalogue, fetched by the host so the section strip can count it. */
@@ -149,6 +156,29 @@ export default function ModelsPanel({
         );
         if (reopenCard && tuningId !== null) open(tuningId);
     };
+
+    // «НЛ-3b»: the card a link named, opened once the catalogue is here. Set
+    // during render (React's «information from previous renders» pattern);
+    // the address is tidied after, in the effect, since it is the router's.
+    const rawCard = params.get(CARD_PARAM);
+    const [cardTaken, setCardTaken] = useState<string | null>(null);
+    if (rawCard === null && cardTaken !== null) setCardTaken(null);
+    if (rawCard !== null && rawCard !== cardTaken && !isLoading) {
+        setCardTaken(rawCard);
+        const asked = /^\d+$/.test(rawCard) ? Number(rawCard) : null;
+        if (asked !== null && batteries.some((b) => b.id === asked)) open(asked);
+    }
+    useEffect(() => {
+        if (rawCard === null || rawCard !== cardTaken) return;
+        setParams(
+            (prev) => {
+                const next = new URLSearchParams(prev);
+                next.delete(CARD_PARAM);
+                return next;
+            },
+            { replace: true },
+        );
+    }, [rawCard, cardTaken, setParams]);
 
     if (rawModel !== null) {
         if (isLoading) return <Skeleton lines={3} className="h-[110px]" />;

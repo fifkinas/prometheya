@@ -800,6 +800,17 @@ describe('the three routes the contract added after wave 1', () => {
         expect(get).toHaveBeenCalledWith('/api/v1/production/batteries');
     });
 
+    it('names the table, so the fit warning is of its printer («НЛ-3a»)', async () => {
+        const warning = 'Назва може не влізти на наклейку 58×40.';
+        get.mockResolvedValueOnce(envelope([{ ...STATION_BATTERY, fit_warning: warning }]));
+
+        const [card] = await productionApi.getStationBatteries('a1_1');
+        expect(card?.fit_warning).toBe(warning);
+        expect(get).toHaveBeenCalledWith('/api/v1/production/batteries', {
+            params: { table: 'a1_1' },
+        });
+    });
+
     it('answers an empty picker, not a crash, when the cards payload is not a list', async () => {
         get.mockResolvedValueOnce(envelope(null));
 
