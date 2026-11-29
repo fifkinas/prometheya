@@ -188,9 +188,9 @@ export default function RunConfirmCard({
             {/* «НЛ-3a» (28.11.2026): the check rows are never the part that
                 gives way — a worker must press every one before «Друкувати»
                 lights, and the warning under them once cut the third in half.
-                Their box never shrinks below its rows; the quantity and «Ні,
-                інший виріб» stay pinned beside or under them, and on a short
-                screen the quantity moves under the picture: the picture
+                Their box never shrinks below its rows; the quantity and
+                «Ні, інший виріб» stay pinned beside or under them, and on a
+                short screen the quantity moves under the picture: the picture
                 shrinks, the rows keep their whole height on the right. */}
             <div
                 className={`grid min-h-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] grid-rows-[minmax(0,1fr)_auto] gap-[2vmin] p-[2vmin] ${BODY_AREAS}`}
