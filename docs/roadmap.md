@@ -261,8 +261,8 @@ On 26.11.2026 two tables could not print all afternoon: one table PC had been sw
 | НЛ-3b | The battery card shows, per sticker, how the name will print («в один рядок», «у два рядки», a warning or the engine's refusal), and «Принтери та формати» lists the names that do not fit, per printer (plan P-176 D3) | designed | 28.11.2026 |
 | ДР-7 | The print-by-order card opens with a small number instead of 200: one plant-wide setting on «Принтери та формати», 1–200, default 10; the phone's «Стіл» tab takes the same number (plan P-176 D5) | designed | 28.11.2026 |
 | Щ-8 | «Перенести на стіл…»: a table that cannot be chosen looks inactive and a tap on it says why; a table that already holds a device of the same kind offers «Поміняти місцями» — both moves in one transaction (plan P-176 D6; card В-138) | designed | 28.11.2026 |
-| Р-27r | The station screen forgets the previous person: a change of who sits clears the last scan and the refusal card, and a freed table shows its code — also when the person left by taking another table (plan P-176 D7) | designed | 28.11.2026 |
-| Р-27s | The last-scan block never overlaps: the article, the batch line, the time and the name keep their own rows; a leaving element of the motion is removed when the next scan interrupts it (plan P-176 D8) | designed | 28.11.2026 |
+| Р-27r | The station screen forgets the previous person: a change of who sits clears the last scan and the refusal card, and a freed table shows its code — also when the person left by taking another table (plan P-176 D7) | on dev | 28.11.2026 |
+| Р-27s | The last-scan block never overlaps: the article, the batch line, the time and the name keep their own rows; a leaving element of the motion is removed when the next scan interrupts it (plan P-176 D8) | on dev | 28.11.2026 |
 
 ## Batch И — infrastructure
 
