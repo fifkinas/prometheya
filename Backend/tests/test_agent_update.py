@@ -21,17 +21,30 @@ from station_agent import agent
 
 NOWHERE = Path("/nonexistent/prometheya-test")
 
+
+def _bump(version: str, by: int) -> str:
+    parts = version.split(".")
+    return ".".join([*parts[:-1], str(int(parts[-1]) + by)])
+
+
+# The offered release is always above the tree's own version. Written as a
+# literal it stopped being newer the day the tree took that number: the
+# happy path was refused `version` and the main-loop case polled forever
+# until the gate ran out of memory (dev run 676, 29.11.2026, agent 1.4).
+NEXT = _bump(agent.AGENT_VERSION, 1)
+OTHER = _bump(agent.AGENT_VERSION, 2)
+
 RELEASE = (
     b'"""A release under test."""\n'
-    b'AGENT_VERSION = "1.4"\n'
-    b"REQUIRES_INSTALLER = 3\n"
-    b"print('hello')\n"
+    + f'AGENT_VERSION = "{NEXT}"\n'.encode()
+    + b"REQUIRES_INSTALLER = 3\n"
+    + b"print('hello')\n"
 )
 SIG = b"-----BEGIN SSH SIGNATURE-----\nfake\n-----END SSH SIGNATURE-----\n"
 OK = (200, {"status": "success", "data": {}})
 
 
-def _offer(data: bytes = RELEASE, version: str = "1.4", attempt: int = 7) -> dict:
+def _offer(data: bytes = RELEASE, version: str = NEXT, attempt: int = 7) -> dict:
     return {
         "attempt": attempt,
         "version": version,
@@ -53,6 +66,15 @@ def _job(job_id: str = "j1") -> dict:
     return {"id": job_id, "title": "0000000123", "ezpl_b64": "QQ=="}
 
 
+# No case here needs more than a few dozen calls. A BaseException, because
+# the loop under test survives every Exception by design.
+MAX_CALLS = 500
+
+
+class RunawayLoop(BaseException):
+    """The fake server's stop for a loop that would otherwise run forever."""
+
+
 class Server:
     """Polls answered in order, acks answered 200, two downloads by path."""
 
@@ -68,6 +90,8 @@ class Server:
 
     def post(self, path: str, payload: dict, key: str | None = None, timeout: float = 0.0):
         self.calls.append((path, payload))
+        if len(self.calls) > MAX_CALLS:
+            raise RunawayLoop(f"{len(self.calls)} calls: the loop under test never ended")
         if path == agent.POLL_PATH:
             answer = self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
         elif path == agent.UPDATE_ACK_PATH and self.ack_answers:
@@ -161,13 +185,13 @@ def state(tmp_path: Path) -> agent.StateDir:
 
 def _nothing_staged(state: agent.StateDir) -> None:
     assert not state.trial.exists()
-    assert not (state.versions / "1.4").exists()
+    assert not (state.versions / NEXT).exists()
     assert not (state.incoming / "agent.py").exists()
 
 
 def _refused(server: Server, reason: str) -> None:
     assert server.update_acks() == [
-        {"attempt": 7, "version": "1.4", "status": "refused", "reason": reason}
+        {"attempt": 7, "version": NEXT, "status": "refused", "reason": reason}
     ]
 
 
@@ -181,11 +205,11 @@ def test_an_offer_in_an_idle_round_is_staged_put_on_trial_acked_and_the_process_
     station.run(rounds=5)
 
     assert server.update_acks() == [
-        {"attempt": 7, "version": "1.4", "status": "staged", "reason": ""}
+        {"attempt": 7, "version": NEXT, "status": "staged", "reason": ""}
     ]
-    assert state.trial.read_text() == "1.4\n7\n"
-    assert (state.versions / "1.4" / "agent.py").read_bytes() == RELEASE
-    assert (state.versions / "1.4" / "agent.py.sig").read_bytes() == SIG
+    assert state.trial.read_text() == f"{NEXT}\n7\n"
+    assert (state.versions / NEXT / "agent.py").read_bytes() == RELEASE
+    assert (state.versions / NEXT / "agent.py.sig").read_bytes() == SIG
     assert not (state.incoming / "agent.py").exists(), "the checked download is cleared"
     # The offer's round, then A7's: and then the loop ended instead of polling on.
     assert server.poll_count() == 2
@@ -221,7 +245,7 @@ def test_a1_a_version_not_above_the_running_one_is_refused_before_any_download(s
 
 
 def test_a1_a_version_that_failed_here_is_never_tried_again(state):
-    state.failed_path.write_text("1.4\n")
+    state.failed_path.write_text(f"{NEXT}\n")
     server = Server([_poll(update=_offer()), _poll()])
 
     Agent(server, state).run(rounds=1)
@@ -298,7 +322,7 @@ def test_a3_a_pc_without_ssh_keygen_is_installer_which_halts_nobody(state):
 
 
 def test_a4_a_file_that_names_another_version_is_version(state):
-    other = RELEASE.replace(b'"1.4"', b'"1.5"')
+    other = RELEASE.replace(f'"{NEXT}"'.encode(), f'"{OTHER}"'.encode())
     server = Server(
         [_poll(update=_offer(data=other)), _poll()],
         downloads={agent.RELEASE_PATH: (200, other), agent.RELEASE_SIG_PATH: (200, SIG)},
@@ -372,7 +396,7 @@ def test_a7_a_label_in_the_last_round_is_printed_and_the_update_waits_as_busy(st
 
     assert station.device.labels == 1  # type: ignore[attr-defined]
     acks = server.update_acks()
-    assert acks == [{"attempt": 7, "version": "1.4", "status": "refused", "reason": "busy"}]
+    assert acks == [{"attempt": 7, "version": NEXT, "status": "refused", "reason": "busy"}]
     _nothing_staged(state)
 
 
@@ -441,7 +465,7 @@ def test_a_label_printed_minutes_ago_makes_the_offer_busy_until_ten_minutes_pass
     station.run(rounds=1)
     assert server.update_acks()[-1] == {
         "attempt": 8,
-        "version": "1.4",
+        "version": NEXT,
         "status": "staged",
         "reason": "",
     }
@@ -464,11 +488,11 @@ def test_a_staged_ack_nobody_heard_is_refused_busy_on_the_next_round(state):
     Agent(server, state).run(rounds=2)
 
     assert not state.trial.exists()
-    assert not (state.versions / "1.4").exists()
+    assert not (state.versions / NEXT).exists()
     assert server.poll_count() == 3, "the loop went on polling on 1.3"
     assert server.update_acks() == [
-        {"attempt": 7, "version": "1.4", "status": "staged", "reason": ""},
-        {"attempt": 7, "version": "1.4", "status": "refused", "reason": "busy"},
+        {"attempt": 7, "version": NEXT, "status": "staged", "reason": ""},
+        {"attempt": 7, "version": NEXT, "status": "refused", "reason": "busy"},
     ]
     assert not state.unheard_path.exists(), "the note ends once the server answered"
 
@@ -483,9 +507,9 @@ def test_an_unheard_staged_leaves_a_note_that_survives_until_the_server_answers(
 
     station.run(rounds=1)
 
-    assert state.unheard() == ("1.4", 7)
+    assert state.unheard() == (NEXT, 7)
     station.run(rounds=1)
-    assert state.unheard() == ("1.4", 7), "a refusal that did not arrive is sent again"
+    assert state.unheard() == (NEXT, 7), "a refusal that did not arrive is sent again"
     station.run(rounds=1)
     assert not state.unheard_path.exists()
     assert [a["status"] for a in server.update_acks()] == ["staged", "refused", "refused"]
@@ -515,8 +539,8 @@ def test_a_staged_ack_the_server_refuses_with_409_undoes_the_trial_and_says_busy
     station.run(rounds=2)
 
     assert server.update_acks() == [
-        {"attempt": 7, "version": "1.4", "status": "staged", "reason": ""},
-        {"attempt": 7, "version": "1.4", "status": "refused", "reason": "busy"},
+        {"attempt": 7, "version": NEXT, "status": "staged", "reason": ""},
+        {"attempt": 7, "version": NEXT, "status": "refused", "reason": "busy"},
     ]
     _nothing_staged(state)
     assert not state.unheard_path.exists()
@@ -526,11 +550,11 @@ def test_a_staged_ack_the_server_refuses_with_409_undoes_the_trial_and_says_busy
 @pytest.mark.parametrize(
     "update",
     [
-        {"attempt": "7", "version": "1.4", "sha256": "0" * 64, "size": 10},
-        {"attempt": 7, "version": "1.4; rm", "sha256": "0" * 64, "size": 10},
-        {"attempt": 7, "version": "1.4", "sha256": "xyz", "size": 10},
-        {"attempt": 7, "version": "1.4", "sha256": "0" * 64, "size": 10**9},
-        "1.4",
+        {"attempt": "7", "version": NEXT, "sha256": "0" * 64, "size": 10},
+        {"attempt": 7, "version": f"{NEXT}; rm", "sha256": "0" * 64, "size": 10},
+        {"attempt": 7, "version": NEXT, "sha256": "xyz", "size": 10},
+        {"attempt": 7, "version": NEXT, "sha256": "0" * 64, "size": 10**9},
+        NEXT,
     ],
 )
 def test_a_malformed_offer_is_ignored_without_an_ack(state, update):
@@ -657,7 +681,7 @@ def test_on_trial_a_long_sleep_is_sliced_so_the_launcher_sees_it_alive(state):
 
 def test_an_unpromoted_version_on_trial_ignores_an_offer(state):
     _on_trial(state)
-    server = Server([_poll(update=_offer(version="1.5"))], acks=[(409, {"detail": "ні"})] * 5)
+    server = Server([_poll(update=_offer(version=OTHER))], acks=[(409, {"detail": "ні"})] * 5)
 
     Agent(server, state).run(rounds=2)
 

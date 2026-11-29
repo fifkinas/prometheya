@@ -501,7 +501,7 @@ def test_a_poll_carries_the_pc_and_its_devices_and_the_server_accepts_them(tmp_p
     station.run(rounds=1)
 
     [(_, payload, _)] = transport.calls
-    assert payload["agent_version"] == "1.3"
+    assert payload["agent_version"] == agent.AGENT_VERSION
     assert payload["station"] == {
         "hostname": "station-1",
         "uptime_seconds": 273600,
