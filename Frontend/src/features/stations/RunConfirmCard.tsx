@@ -27,6 +27,16 @@ import type { WedgeScanner } from './useWedgeScanner';
 /** A ticked check row: S2's `.check.on` — the ok green, faint fill, half-strength line. */
 const TICKED = 'border-batch-ok/55 bg-batch-ok/10 text-ink';
 
+/**
+ * The card's body as grid areas («НЛ-3a», 28.11.2026). Tall screens: the
+ * picture on the left, the ticks over the quantity on the right. A screen
+ * 700 px tall or less cannot hold three rows, the warning and the quantity in
+ * one column, so the quantity moves under the picture and the ticks take the
+ * whole right side: the picture is what shrinks, never a row.
+ */
+const BODY_AREAS =
+    "[grid-template-areas:'pic_checks'_'pic_qty'] [@media(max-height:700px)]:[grid-template-areas:'pic_checks'_'qty_checks']";
+
 const STEP =
     'grid size-[clamp(48px,7vmin,72px)] shrink-0 place-items-center rounded-full border-2 border-line-strong bg-surface text-st-header font-bold text-ink active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
 const QUANTITY =
@@ -175,8 +185,17 @@ export default function RunConfirmCard({
                     )}
                 </p>
             )}
-            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-[2vmin] p-[2vmin]">
-                <div className="min-h-0 min-w-0">
+            {/* «НЛ-3a» (28.11.2026): the check rows are never the part that
+                gives way — a worker must press every one before «Друкувати»
+                lights, and the warning under them once cut the third in half.
+                Their box never shrinks below its rows; the quantity and «Ні,
+                інший виріб» stay pinned beside or under them, and on a short
+                screen the quantity moves under the picture: the picture
+                shrinks, the rows keep their whole height on the right. */}
+            <div
+                className={`grid min-h-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] grid-rows-[minmax(0,1fr)_auto] gap-[2vmin] p-[2vmin] ${BODY_AREAS}`}
+            >
+                <div className="min-h-0 min-w-0 [grid-area:pic]">
                     <BatteryPreview
                         batteryId={subject.batteryId}
                         name={subject.name}
@@ -187,53 +206,49 @@ export default function RunConfirmCard({
                     />
                 </div>
 
-                {/* «Р-27»: the ticks scroll in their own box; the quantity and
-                    «Ні, інший виріб» are pinned under it, so the print
-                    controls are never the part that gives way. */}
-                <div className="flex min-h-0 min-w-0 flex-col gap-[1.2vmin]">
-                    <div className={`flex min-h-0 flex-1 flex-col gap-[1vmin] ${STATION_SCROLL}`}>
-                        <fieldset className="flex flex-col gap-[1vmin]">
-                            <legend className="overline mb-[1vmin]">
-                                Звірте з тим, що на столі
-                            </legend>
-                            {rows.map((row) => {
-                                const on = ticked.has(row);
-                                return (
-                                    <button
-                                        key={row}
-                                        type="button"
-                                        role="checkbox"
-                                        aria-checked={on}
-                                        // «Р-27»: a ticked row is S2's green; the yellow stays the focus ring's.
-                                        className={`${CHOICE_BASE} flex items-center gap-3 ${on ? TICKED : CHOICE_OFF}`}
-                                        onClick={() => toggle(row)}
+                <div
+                    className={`flex min-w-0 flex-col gap-[0.8vmin] [grid-area:checks] ${STATION_SCROLL}`}
+                >
+                    <fieldset className="flex shrink-0 flex-col gap-[1vmin]">
+                        <legend className="overline mb-[1vmin]">Звірте з тим, що на столі</legend>
+                        {rows.map((row) => {
+                            const on = ticked.has(row);
+                            return (
+                                <button
+                                    key={row}
+                                    type="button"
+                                    role="checkbox"
+                                    aria-checked={on}
+                                    // «Р-27»: a ticked row is S2's green; the yellow stays the focus ring's.
+                                    className={`${CHOICE_BASE} flex items-center gap-3 ${on ? TICKED : CHOICE_OFF}`}
+                                    onClick={() => toggle(row)}
+                                >
+                                    <span
+                                        aria-hidden="true"
+                                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-sm border-2 ${
+                                            on
+                                                ? 'border-batch-ok bg-batch-ok text-on-batch-ok'
+                                                : 'border-line-strong bg-surface'
+                                        }`}
                                     >
-                                        <span
-                                            aria-hidden="true"
-                                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-sm border-2 ${
-                                                on
-                                                    ? 'border-batch-ok bg-batch-ok text-on-batch-ok'
-                                                    : 'border-line-strong bg-surface'
-                                            }`}
-                                        >
-                                            {on && <Check className="h-5 w-5" strokeWidth={3} />}
-                                        </span>
-                                        <span className="text-ink">{row}</span>
-                                    </button>
-                                );
-                            })}
-                            {unticked > 0 && (
-                                <p className="text-st-body text-ink-muted">
-                                    {`Підтвердіть ${unticked} ${pointsWord(unticked)} вище`}
-                                </p>
-                            )}
-                        </fieldset>
-                    </div>
-
-                    {/* «НЛ-3a»: pinned with the controls, right above the
-                        quantity and the print — a warning, the button still prints. */}
+                                        {on && <Check className="h-5 w-5" strokeWidth={3} />}
+                                    </span>
+                                    <span className="text-ink">{row}</span>
+                                </button>
+                            );
+                        })}
+                        {unticked > 0 && (
+                            <p className="text-st-body text-ink-muted">
+                                {`Підтвердіть ${unticked} ${pointsWord(unticked)} вище`}
+                            </p>
+                        )}
+                    </fieldset>
+                    {/* «НЛ-3a»: one short line under the ticks, never over
+                        them; the box scrolls before it would clip a row. */}
                     <FitWarning text={subject.fitWarning} size="station" className="shrink-0" />
+                </div>
 
+                <div className="flex min-w-0 flex-col gap-[1.2vmin] self-end [grid-area:qty]">
                     {/* «ПГ-1»: the refusal is pinned with the controls, never
                         at the foot of the scroll box where its repair was the
                         part cut off (26.11.2026). It wraps whole. */}

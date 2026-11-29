@@ -146,13 +146,25 @@ describe('RunConfirmCard', () => {
         const { onPrint } = renderCard({ ...SUBJECT, fitWarning: warning });
 
         const note = screen.getByTestId('fit-warning');
-        expect(note).toHaveTextContent('Увага.');
-        expect(note).toHaveTextContent(warning);
+        expect(note).toHaveTextContent('Увага: назва може не влізти на наклейку 58×40.');
         for (const row of checkRows(SUBJECT)) {
             await user.click(screen.getByRole('checkbox', { name: row }));
         }
         await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
         expect(onPrint).toHaveBeenCalledWith(1);
+    });
+
+    it('says the short line on the floor, without the repair a worker cannot make', () => {
+        renderCard({
+            ...SUBJECT,
+            fitWarning:
+                'Назва може не влізти на наклейку 58×40: у режимі «Шрифт принтера» літери різної ширини. Щоб наклейка завжди влазила, увімкніть «Малюнок (рівні поля)» у «Принтери та формати».',
+        });
+
+        const note = screen.getByTestId('fit-warning');
+        expect(note.textContent).toBe('Увага: назва може не влізти на наклейку 58×40.');
+        expect(note).not.toHaveTextContent('Малюнок');
+        expect(note).not.toHaveTextContent('Принтери та формати');
     });
 
     it('says nothing when the name fits', () => {
