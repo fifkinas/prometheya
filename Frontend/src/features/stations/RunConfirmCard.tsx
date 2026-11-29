@@ -187,11 +187,15 @@ export default function RunConfirmCard({
                     />
                 </div>
 
-                {/* «Р-27»: the ticks scroll in their own box; the quantity and
-                    «Ні, інший виріб» are pinned under it, so the print
-                    controls are never the part that gives way. */}
-                <div className="flex min-h-0 min-w-0 flex-col gap-[1.2vmin]">
-                    <div className={`flex min-h-0 flex-1 flex-col gap-[1vmin] ${STATION_SCROLL}`}>
+                {/* «Р-27»: the quantity and «Ні, інший виріб» are pinned under
+                    the ticks, so the print controls are never the part that
+                    gives way. Neither are the ticks: a worker must press every
+                    one before «Друкувати» lights, so their box never shrinks
+                    below its rows (28.11.2026: the third row cut in half under
+                    «Увага»). The warning gives way first; the column scrolls
+                    only as the last resort, it never clips. */}
+                <div className={`flex min-w-0 flex-col gap-[1.2vmin] ${STATION_SCROLL}`}>
+                    <div className="flex min-h-fit flex-1 flex-col gap-[1vmin]">
                         <fieldset className="flex flex-col gap-[1vmin]">
                             <legend className="overline mb-[1vmin]">
                                 Звірте з тим, що на столі
@@ -231,8 +235,9 @@ export default function RunConfirmCard({
                     </div>
 
                     {/* «НЛ-3a»: pinned with the controls, right above the
-                        quantity and the print — a warning, the button still prints. */}
-                    <FitWarning text={subject.fitWarning} size="station" className="shrink-0" />
+                        quantity and the print — a warning, the button still
+                        prints. One short line; the first thing squeezed. */}
+                    <FitWarning text={subject.fitWarning} size="station" className="shrink" />
 
                     {/* «ПГ-1»: the refusal is pinned with the controls, never
                         at the foot of the scroll box where its repair was the
