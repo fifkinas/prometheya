@@ -737,7 +737,7 @@ async def test_the_list_masks_a_maker_hidden_after_his_signal_below_the_gate(
 
 
 async def test_a_streak_whose_last_sentence_names_a_hidden_card_says_and_keeps_the_mask(
-    db, make_worker, thresholds, told
+    db, make_worker, thresholds, told, at_noon
 ):
     foreman = await make_worker("sub_admin", tg_chat_id="7810042")
     await make_worker("worker", full_name="Тихий Остап АВ", is_hidden=True)
