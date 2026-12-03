@@ -134,7 +134,12 @@ from services.defect_service import get_defect_reasons
 from services.foreman_service import on_the_floor_today, print_reach_of, reaches
 from services.label_render import TitleSetting
 from services.post_roles import post_trade, post_trades
-from services.print_agent_service import agent_and_state, not_ready_detail, not_ready_short
+from services.print_agent_service import (
+    agent_and_state,
+    not_ready_detail,
+    not_ready_folded,
+    not_ready_short,
+)
 from services.printer_service import (
     PROBE_SERIAL,
     PROBE_UNREACHABLE,
@@ -546,6 +551,9 @@ NO_LABEL_PRINTER = (
 # «ПГ-1», P-168 D2: the station header strip's one line for the same two states.
 NO_LABEL_PRINTER_SHORT = "Принтер: не налаштовано"
 UNREACHABLE_SHORT = "Принтер: немає зв'язку"
+# «Р-27t»: the same two on one line with their repair, for a short station screen.
+NO_LABEL_PRINTER_FOLDED = "Принтер етикеток не налаштовано — попросіть директора призначити"
+UNREACHABLE_FOLDED = "Принтер не відповідає — перевірте його живлення і мережевий кабель"
 # The refusal a person outside a table's list reads on both doors -- the phone
 # scanning the sticker and the PIN keypad at the table. It names the posts the
 # foreman allowed, the post the person wears, and the two ways out: ask for the
@@ -5371,6 +5379,7 @@ async def printer_state(db: AsyncSession, workplace: Workplace) -> dict[str, Any
                 "state": PRINTER_NONE,
                 "detail": NO_LABEL_PRINTER,
                 "short": NO_LABEL_PRINTER_SHORT,
+                "folded": NO_LABEL_PRINTER_FOLDED,
                 "last_seen_at": None,
             }
     if printer.transport == TRANSPORT_TCP:
@@ -5386,6 +5395,7 @@ async def printer_state(db: AsyncSession, workplace: Workplace) -> dict[str, Any
             if unreachable
             else None,
             "short": UNREACHABLE_SHORT if unreachable else None,
+            "folded": UNREACHABLE_FOLDED if unreachable else None,
             "last_seen_at": None,
         }
     if printer.transport != TRANSPORT_AGENT:
@@ -5395,6 +5405,7 @@ async def printer_state(db: AsyncSession, workplace: Workplace) -> dict[str, Any
             "state": PRINTER_READY,
             "detail": None,
             "short": None,
+            "folded": None,
             "last_seen_at": None,
         }
 
@@ -5408,6 +5419,8 @@ async def printer_state(db: AsyncSession, workplace: Workplace) -> dict[str, Any
         # «ПГ-1», P-168 D2: the header strip's words; the body draws `detail`
         # whole. Optional on the wire -- a tab built before it ignores it.
         "short": not_ready_short(agent, state),
+        # «Р-27t»: the same errand on one line, for a screen too short for `detail`.
+        "folded": not_ready_folded(agent, state),
         "last_seen_at": _iso(agent.last_seen_at) if agent is not None else None,
     }
 

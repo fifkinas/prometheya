@@ -167,6 +167,24 @@ describe('RunConfirmCard', () => {
         expect(note).not.toHaveTextContent('Принтери та формати');
     });
 
+    it('never scrolls or clips the check rows by themselves («Р-27t»)', () => {
+        renderCard();
+
+        const checks = screen.getByTestId('run-checks');
+        const rows = screen.getAllByRole('checkbox');
+        expect(rows).toHaveLength(checkRows(SUBJECT).length);
+        for (const row of rows) expect(checks).toContainElement(row);
+        // The whole body may scroll, as one box; nothing between it and a row may.
+        for (const element of [checks, ...checks.querySelectorAll('*')]) {
+            if (element.getAttribute('data-testid') === 'fit-warning') continue;
+            expect(element.getAttribute('class') ?? '').not.toMatch(
+                /overflow-(y-)?(auto|scroll|hidden)|max-h-|(^|\s)min-h-0/,
+            );
+        }
+        expect(checks.parentElement?.className).toContain('overflow-y-auto');
+        expect(checks.parentElement?.className).toContain('station-scrollbar');
+    });
+
     it('says nothing when the name fits', () => {
         renderCard({ ...SUBJECT, fitWarning: null });
         expect(screen.queryByTestId('fit-warning')).not.toBeInTheDocument();

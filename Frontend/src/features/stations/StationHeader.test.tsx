@@ -620,6 +620,18 @@ describe('the printer strip («ПГ-1»)', () => {
         expect(strip.className).not.toMatch(/truncate|line-clamp|text-ellipsis/);
     });
 
+    it('carries the folded line for a short screen, and marks the strip («Р-27t»)', () => {
+        const folded = 'ПК столу прибрано з системи 21.11 — покличте адміністратора';
+        renderHeader(assembly({ ...notReady, folded }));
+
+        const strip = screen.getByTestId('printer-strip');
+        // The notice in the body leaves only while this mark is on the screen.
+        expect(strip).toHaveAttribute('data-printer-folded');
+        expect(within(strip).getByText(notReady.short)).toHaveClass('st-short:hidden');
+        expect(within(strip).getByText(folded)).toHaveClass('hidden', 'st-short:inline');
+        expect(strip.className).not.toMatch(/truncate|line-clamp|text-ellipsis/);
+    });
+
     it('draws the old line for a server that sends no short form', () => {
         const stale: Record<string, unknown> = { ...notReady };
         delete stale.short;

@@ -465,6 +465,21 @@ SHORT_BY_CAUSE = {
     CAUSE_MOCK: "Принтер: емуляція, папір не вийде",
 }
 
+# «Р-27t», P-178 D2 (03.12.2026): the whole errand on one line, cause and
+# repair, for a station screen too short for `not_ready_detail`. One table has
+# one PC, so the line leaves its name to the long sentence. A cause the closed
+# state enum does not tell apart (a silent PC and a revoked one) has its own
+# repair, so the line is written here and never composed in the browser.
+FOLDED_BY_CAUSE = {
+    CAUSE_PENDING: "ПК столу не зареєстровано — код агента: Принтери → Принтери столів",
+    CAUSE_NO_PC: "Принтер не прикріплено до ПК — прикріпіть: Принтери → Принтери столів",
+    CAUSE_SILENT: "ПК столу вимкнений з {since} — увімкніть ПК, друк запрацює за хвилину",
+    CAUSE_NEVER: "ПК столу не виходив на зв'язок — увімкніть ПК і перевірте кабель",
+    CAUSE_REVOKED: "ПК столу прибрано з системи {day} — покличте адміністратора",
+    CAUSE_NO_DEVICE: "ПК столу не бачить принтер — перевірте кабель USB і живлення",
+    CAUSE_MOCK: "Емуляція (MOCK), папір не вийде — підключіть Godex до ПК столу",
+}
+
 
 def not_ready_cause(agent: PrintAgent | None, state: str) -> str | None:
     """Which of the errands above stands between this printer and paper, or None.
@@ -532,6 +547,16 @@ def not_ready_short(
     if cause is None:
         return None
     return SHORT_BY_CAUSE[cause].format(since=offline_since(agent, now))
+
+
+def not_ready_folded(
+    agent: PrintAgent | None, state: str, now: datetime | None = None
+) -> str | None:
+    """`not_ready_detail` on one line, cause and repair, or None when the printer is ready."""
+    cause = not_ready_cause(agent, state)
+    if cause is None:
+        return None
+    return FOLDED_BY_CAUSE[cause].format(since=offline_since(agent, now), day=revoked_day(agent))
 
 
 def offline_since(agent: PrintAgent | None, now: datetime | None = None) -> str:

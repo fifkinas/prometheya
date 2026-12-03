@@ -191,6 +191,12 @@ export const TablePrinterSchema = z.object({
      * the old line.
      */
     short: z.string().nullish(),
+    /**
+     * «Р-27t»: the errand on one line, the cause and the repair, for a station
+     * screen too short for `detail`. Optional: an older server sends none, and
+     * the long sentence then stays.
+     */
+    folded: z.string().nullish(),
     last_seen_at: z.string().nullable(),
 });
 export type TablePrinter = z.infer<typeof TablePrinterSchema>;

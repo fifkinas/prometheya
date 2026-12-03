@@ -34,7 +34,9 @@ export default function StationWorkArea({
                     : 'grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]'
             }`}
         >
-            <div className="flex min-h-0 min-w-0 flex-col gap-[1.5vmin]">{children}</div>
+            <div className="flex min-h-0 min-w-0 flex-col gap-[1.5vmin] st-tight:group-has-data-[run-confirm]/station:gap-[4px]">
+                {children}
+            </div>
             {held && <StationPerson view={view} />}
         </div>
     );

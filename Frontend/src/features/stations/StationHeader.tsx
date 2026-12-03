@@ -198,7 +198,21 @@ export default function StationHeader({
         // 26.11.2026 and the repair never reached the person. The sentence
         // with its repair is drawn whole in the body. A server without
         // `short` gets the old line, cut as before.
-        strip = printer.short ? (
+        // «Р-27t»: over an open confirm card the strip is where the whole errand
+        // is said, on one line with its repair, and the body's block leaves
+        // (`PrinterNotReadyNotice` reads `data-printer-folded`). Where the
+        // strip's other words leave no room for one line (1024 px with the
+        // kiosk's code beside it) it takes the strip's second line, never «…».
+        strip = printer.folded ? (
+            <p
+                data-testid="printer-strip"
+                data-printer-folded=""
+                className="min-w-0 font-semibold text-warning st-short:leading-[1.2] st-short:whitespace-normal"
+            >
+                <span className="st-short:hidden">{printer.short ?? printerLine(printer)}</span>
+                <span className="hidden st-short:inline">{printer.folded}</span>
+            </p>
+        ) : printer.short ? (
             <p data-testid="printer-strip" className="min-w-0 font-semibold text-warning">
                 {printer.short}
             </p>

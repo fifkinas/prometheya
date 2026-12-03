@@ -728,8 +728,8 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
 
                 {!runOpen && (pane === 'orders' || pane === 'battery') && (
                     <div className="flex h-full min-h-0 flex-1 flex-col gap-[2vmin]">
-                        {/* «ПГ-1»: why the printer will not print, whole,
-                            above whatever the run card makes give way. */}
+                        {/* «ПГ-1»: why the printer will not print, whole; over
+                            an open confirm card it folds to one line («Р-27t»). */}
                         <PrinterNotReadyNotice printer={view.printer} />
                         {orderNotice}
                         {/* «Р-27»: the list until a run is picked, then the

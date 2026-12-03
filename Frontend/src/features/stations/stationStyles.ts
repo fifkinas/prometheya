@@ -22,10 +22,12 @@ export { KIOSK_INPUT as QUANTITY_INPUT, ROUND_BUTTON as STEPPER_BUTTON } from '.
  * implicit fourth row and push the actions off the glass. The one column is
  * `minmax(0, 1fr)`, so a long word inside cannot widen the page either.
  * `touch-none` here and `touch-pan-y` on each inner scroll box is the second
- * of the three no-zoom layers (`kioskViewport.ts`).
+ * of the three no-zoom layers (`kioskViewport.ts`). `station-screen` is what
+ * the `st-short` variant hangs on (index.css, «Р-27t»), `group/station` what a
+ * part reads to know that another part is on the screen.
  */
 export const STATION_ROOT =
-    'grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] gap-[1.5vmin] overflow-hidden overscroll-none touch-none bg-canvas px-[2vmin] py-[1.5vmin] text-ink';
+    'station-screen group/station grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] gap-[1.5vmin] st-tight:has-data-[run-confirm]:gap-[6px] overflow-hidden overscroll-none touch-none bg-canvas px-[2vmin] py-[1.5vmin] text-ink';
 export const STATION_TOP = 'row-start-1 min-w-0';
 export const STATION_MAIN = 'row-start-2 min-h-0 min-w-0';
 /**
@@ -39,9 +41,12 @@ export const STATION_ACTIONS = 'row-start-3 flex min-w-0 flex-wrap items-stretch
 /**
  * A box inside the work area that may hold more than fits — an order list,
  * the instruction sheet, the run's serials. It scrolls itself, and the finger
- * gets vertical panning back here (the page has none).
+ * gets vertical panning back here (the page has none). Its scrollbar is always
+ * drawn («Р-27t», `station-scrollbar` in index.css): on 02.12.2026 a box that
+ * scrolled on the pilot tablet looked like a box that held one row.
  */
-export const STATION_SCROLL = 'min-h-0 overflow-y-auto overscroll-contain touch-pan-y';
+export const STATION_SCROLL =
+    'min-h-0 overflow-y-auto overscroll-contain touch-pan-y station-scrollbar';
 
 /** A whole-screen state (locked, refused, not configured): one sentence, centred. */
 export const STATE_SCREEN = `flex h-full flex-col items-center justify-center gap-[3vmin] px-2 text-center ${STATION_SCROLL}`;

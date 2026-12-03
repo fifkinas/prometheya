@@ -20,8 +20,8 @@ interface FitWarningProps {
  * repeats them, so it never speaks by colour alone.
  *
  * On the station it is one short line without the repair advice, clamped to
- * two lines, and it may be squeezed: the confirm card's check rows must never
- * be the part that gives way (28.11.2026).
+ * two lines. Neither it nor the confirm card's check rows above it give way on
+ * a short screen («Р-27t»; `RunConfirmCard` names what does).
  */
 export default function FitWarning({ text, size = 'panel', className = '' }: FitWarningProps) {
     if (!text) return null;

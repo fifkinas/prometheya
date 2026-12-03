@@ -645,6 +645,13 @@ a new value would fail the parse on every tab that has not reloaded — and
   `PrinterNotReadyNotice` (wrapping, no clamp, no fixed height, a state rather than a toast). The
   print button stays pressable, so the first press after the repair prints. A tab from before
   `short` ignores the field and draws the old line.
+- `folded` («Р-27t», 03.12.2026) is the third length in the same payload: the cause and the
+  repair on one line («ПК столу вимкнений з 29.11 о 15:36 — увімкніть ПК, друк запрацює за хвилину»),
+  `print_agent_service.FOLDED_BY_CAUSE`, one per cause. The station's header strip draws it while
+  the confirm card is open on a screen too short for `detail` (`docs/stations.md`), and then neither
+  `short` nor `detail` is drawn. It is the server's because a silent PC and a revoked one share a
+  state word and not a repair; the browser never parses the long sentence. Optional: without it
+  the old pair stays.
 - `unreachable_sentence` follows the same rule for a network printer's label.
 
 ### A run that is awaited, and a run that stops half-way

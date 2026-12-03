@@ -36,6 +36,11 @@ const STATE_WORD: Record<BatchLabelState, string> = {
  * words are the short ones. «Р-27s» (P-176 D8): where one row cannot hold
  * them, it wraps between its parts — the first thing on the station screen to
  * give way — rather than cutting the count that says what is still waiting.
+ *
+ * «Р-27t» (P-178): while the confirm card is open the tiles give it their
+ * height (`st-short`) and the heading stays — up to a quarter of the column
+ * is the card's third check row. The grid is closed, not removed, so it comes
+ * back scrolled where it was.
  */
 export default function BatchPanel({ batch }: { batch: StationBatch | null | undefined }) {
     // The run as last drawn, and the states it had then: a tile whose state
@@ -78,7 +83,7 @@ export default function BatchPanel({ batch }: { batch: StationBatch | null | und
         return (
             <section
                 aria-label="Остання партія етикеток"
-                className="shrink-0 rounded-md border border-line bg-surface-raised px-[1.4vmin] py-[1.2vmin] text-st-body text-ink-muted"
+                className="shrink-0 rounded-md border border-line bg-surface-raised px-[1.4vmin] py-[1.2vmin] text-st-body text-ink-muted st-tight:group-has-data-[run-confirm]/station:py-[4px]"
             >
                 Сьогодні цей стіл ще не друкував етикеток
             </section>
@@ -93,7 +98,7 @@ export default function BatchPanel({ batch }: { batch: StationBatch | null | und
         <section
             aria-label="Остання партія етикеток"
             data-testid="station-batch"
-            className="flex max-h-[26%] min-h-0 shrink-0 flex-col gap-[1vmin] rounded-md border border-line bg-surface-raised px-[1.4vmin] pt-[1.2vmin] pb-[1.4vmin]"
+            className="flex max-h-[26%] min-h-0 shrink-0 flex-col gap-[1vmin] rounded-md border border-line bg-surface-raised px-[1.4vmin] pt-[1.2vmin] pb-[1.4vmin] st-tight:group-has-data-[run-confirm]/station:gap-0 st-tight:group-has-data-[run-confirm]/station:py-[4px]"
         >
             <p
                 data-testid="station-batch-heading"
@@ -120,7 +125,7 @@ export default function BatchPanel({ batch }: { batch: StationBatch | null | und
                 ref={grid}
                 data-testid="station-batch-grid"
                 aria-label="Етикетки партії в порядку сканування"
-                className={`grid min-h-0 grid-cols-10 gap-[0.7vmin] ${STATION_SCROLL}`}
+                className={`grid min-h-0 grid-cols-10 gap-[0.7vmin] st-short:max-h-0 ${STATION_SCROLL}`}
             >
                 {batch.labels.map((label, index) => {
                     const fresh =

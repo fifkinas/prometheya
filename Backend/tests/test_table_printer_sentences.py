@@ -172,6 +172,27 @@ def test_each_cause_has_its_short_form(no_bench, name, make, state, words):
     assert agents.not_ready_short(make(), state, now=NOW) == SHORTS[name]
 
 
+FOLDED = {
+    "silent": "ПК столу вимкнений з 24.11 о 17:41 — увімкніть ПК, друк запрацює за хвилину",
+    "never": "ПК столу не виходив на зв'язок — увімкніть ПК і перевірте кабель",
+    "revoked": "ПК столу прибрано з системи 21.11 — покличте адміністратора",
+    "pending": "ПК столу не зареєстровано — код агента: Принтери → Принтери столів",
+    "no_device": "ПК столу не бачить принтер — перевірте кабель USB і живлення",
+    "no_pc": "Принтер не прикріплено до ПК — прикріпіть: Принтери → Принтери столів",
+    "mock": "Емуляція (MOCK), папір не вийде — підключіть Godex до ПК столу",
+}
+
+
+@pytest.mark.parametrize(("name", "make", "state", "words"), CAUSES, ids=[c[0] for c in CAUSES])
+def test_each_cause_folds_to_one_line_with_its_repair(no_bench, name, make, state, words):
+    """«Р-27t»: the short station screen's line -- the cause, a dash, the hand that repairs it."""
+    line = agents.not_ready_folded(make(), state, now=NOW)
+
+    assert line == FOLDED[name]
+    # The silent line is the longest, and it is what the 1024-px strip was measured with.
+    assert len(line) <= len(FOLDED["silent"])
+
+
 def test_a_ready_printer_has_no_sentence_and_no_short():
     agent = a_pc(last_seen_at=datetime.now(UTC), last_report={"present": True})
     state = agents.agent_state(agent)["state"]
@@ -179,6 +200,7 @@ def test_a_ready_printer_has_no_sentence_and_no_short():
     assert state == ps.PROBE_SERIAL
     assert agents.not_ready_detail(LABEL, agent, state) is None
     assert agents.not_ready_short(agent, state) is None
+    assert agents.not_ready_folded(agent, state) is None
     assert agents.not_ready_cause(agent, state) is None
 
 
@@ -253,6 +275,8 @@ async def test_the_station_payload_carries_the_short_form(db):
     assert printer["short"].startswith("Принтер: ПК вимкнений з ")
     assert printer["detail"].count("Принтер столу") == 1
     assert "Увімкніть ПК столу" in printer["detail"]
+    assert printer["folded"].startswith("ПК столу вимкнений з ")
+    assert printer["folded"].endswith(" — увімкніть ПК, друк запрацює за хвилину")
 
 
 @pytest.mark.db
@@ -277,3 +301,4 @@ async def test_a_ready_table_printer_answers_short_none(db):
     printer = await production.printer_state(db, table)
 
     assert (printer["state"], printer["detail"], printer["short"]) == ("ok", None, None)
+    assert printer["folded"] is None

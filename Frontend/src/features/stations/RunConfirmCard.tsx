@@ -20,27 +20,46 @@ import { StationButton } from './StationButton';
 import { CHOICE_BASE, CHOICE_OFF, STATION_SCROLL } from './stationStyles';
 import type { WedgeScanner } from './useWedgeScanner';
 
-/**
- * The card's quantity row («Р-27»): one glove-sized row, so it stays pinned
- * under the ticks at 1280×800 whatever the batch panel below takes.
- */
 /** A ticked check row: S2's `.check.on` — the ok green, faint fill, half-strength line. */
 const TICKED = 'border-batch-ok/55 bg-batch-ok/10 text-ink';
 
 /**
- * The card's body as grid areas («НЛ-3a», 28.11.2026). Tall screens: the
- * picture on the left, the ticks over the quantity on the right. A screen
- * 700 px tall or less cannot hold three rows, the warning and the quantity in
- * one column, so the quantity moves under the picture and the ticks take the
- * whole right side: the picture is what shrinks, never a row.
+ * The card's body as a grid («НЛ-3a», 28.11.2026; «Р-27t», P-178, 03.12.2026).
+ *
+ * The check rows are never scrolled and never cut. The row they stand in is
+ * `minmax(min-content, 1fr)` and the picture's cell has size containment, so
+ * it asks for no height of its own: the row is as tall as the ticks need and
+ * the picture gets what is left. What gives way on a short screen, in order:
+ *
+ * 1. the picture. It shrinks, and the quantity moves under it (`st-short`), so
+ *    the ticks have the whole right side. Where the cell is under 112 px the
+ *    picture leaves and the controls have its place;
+ * 2. the printer's long notice (`PrinterNotReadyNotice`): one line in the strip;
+ *    and the last run's tiles under the card (`BatchPanel`): their heading stays;
+ * 3. the gaps (`st-tight`: 660 px tall or less, or a 4:3 and 5:4 screen). The
+ *    floor is 4 px between two rows, inside the card's edge and under it, and
+ *    48 px for the row, «−» and «+», the least the station gives a gloved
+ *    finger to press a number or a tick with.
+ *
+ * The body itself scrolls, as one box and with the drawn scrollbar, only when
+ * the floor is not enough: a screen shorter than 560 px. The ticks never
+ * scroll alone, which is what the pilot tablet did on 02.12.2026.
  */
-const BODY_AREAS =
-    "[grid-template-areas:'pic_checks'_'pic_qty'] [@media(max-height:700px)]:[grid-template-areas:'pic_checks'_'qty_checks']";
+const BODY = [
+    'grid flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] grid-rows-[minmax(min-content,1fr)_auto] gap-[2vmin] p-[2vmin]',
+    "[grid-template-areas:'pic_checks'_'pic_qty'] st-short:[grid-template-areas:'pic_checks'_'qty_checks']",
+    // From 1200 px the halves are equal there: the quantity and «Ні, інший виріб» share one line.
+    'min-[1200px]:st-short:grid-cols-2',
+    'st-tight:gap-x-[12px] st-tight:gap-y-[4px] st-tight:py-[4px]',
+    // The scrollbar's 12 px gutter is taken out of the padding, not out of the rows.
+    'pr-[max(0px,calc(2vmin-12px))]',
+    STATION_SCROLL,
+].join(' ');
 
 const STEP =
-    'grid size-[clamp(48px,7vmin,72px)] shrink-0 place-items-center rounded-full border-2 border-line-strong bg-surface text-st-header font-bold text-ink active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
+    'grid size-[clamp(48px,7vmin,72px)] st-tight:size-[48px] shrink-0 place-items-center rounded-full border-2 border-line-strong bg-surface text-st-header font-bold text-ink active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
 const QUANTITY =
-    'h-[clamp(48px,7vmin,72px)] w-[5ch] rounded-md border-2 border-line-strong bg-surface text-center text-st-title font-bold tnum text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent aria-[invalid=true]:border-danger';
+    'h-[clamp(48px,7vmin,72px)] st-tight:h-[48px] w-[5ch] rounded-md border-2 border-line-strong bg-surface text-center text-st-title font-bold tnum text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent aria-[invalid=true]:border-danger';
 
 interface RunConfirmCardProps {
     subject: RunSubject;
@@ -87,10 +106,8 @@ interface RunConfirmCardProps {
  * there, and a larger number typed in holds the button and says why — the
  * server refuses it all the same.
  *
- * Since «СК-17» (29.10.2026) the card shares one screen with the pick list:
- * the picture and the article on the left, the ticks and the quantity on the
- * right in a column that scrolls itself if it must, and the print button in
- * the station's actions row.
+ * Since «СК-17» (29.10.2026) the card is part of the one screen: the article
+ * over the body (`BODY`), and the print button in the station's actions row.
  */
 export default function RunConfirmCard({
     subject,
@@ -150,12 +167,15 @@ export default function RunConfirmCard({
     );
 
     return (
-        <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-line bg-surface">
+        <div
+            data-run-confirm=""
+            className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-line bg-surface"
+        >
             {/* «Р-27»: the article band of S2 — the article large on its own
                 colour, the revision beside it — and the order under it. */}
             <div
                 data-testid="run-article-band"
-                className={`flex min-w-0 shrink-0 items-baseline gap-[2vmin] px-[2.4vmin] py-[1.1vmin] ${
+                className={`flex min-w-0 shrink-0 items-baseline gap-[2vmin] px-[2.4vmin] py-[1.1vmin] st-tight:py-[3px] ${
                     subject.color ? '' : 'bg-surface-raised text-ink'
                 }`}
                 style={
@@ -174,7 +194,7 @@ export default function RunConfirmCard({
                 )}
             </div>
             {(subject.order || (subject.displayName && subject.displayName !== subject.name)) && (
-                <p className="flex shrink-0 flex-wrap gap-x-[2vmin] px-[2.4vmin] pt-[1vmin] text-st-body text-ink">
+                <p className="flex shrink-0 flex-wrap gap-x-[2vmin] px-[2.4vmin] pt-[1vmin] text-st-body text-ink st-tight:pt-[2px]">
                     {subject.order && (
                         <span>
                             {`Замовлення № ${subject.order.id} · залишилось ${count(subject.order.remaining)}`}
@@ -185,32 +205,31 @@ export default function RunConfirmCard({
                     )}
                 </p>
             )}
-            {/* «НЛ-3a» (28.11.2026): the check rows are never the part that
-                gives way — a worker must press every one before «Друкувати»
-                lights, and the warning under them once cut the third in half.
-                Their box never shrinks below its rows; the quantity and
-                «Ні, інший виріб» stay pinned beside or under them, and on a
-                short screen the quantity moves under the picture: the picture
-                shrinks, the rows keep their whole height on the right. */}
-            <div
-                className={`grid min-h-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] grid-rows-[minmax(0,1fr)_auto] gap-[2vmin] p-[2vmin] ${BODY_AREAS}`}
-            >
-                <div className="min-h-0 min-w-0 [grid-area:pic]">
-                    <BatteryPreview
-                        batteryId={subject.batteryId}
-                        name={subject.name}
-                        media={subject.media}
-                        sayWhenNone
-                        fill
-                        stage={stage}
-                    />
+            {/* A worker must press every check row before «Друкувати» lights,
+                so the rows are the part that never gives way: `BODY` says what
+                does, and in which order. */}
+            <div className={BODY}>
+                <div className="min-h-0 min-w-0 [container-type:size] [grid-area:pic]">
+                    <div className="hidden h-full [@container(min-height:112px)]:block">
+                        <BatteryPreview
+                            batteryId={subject.batteryId}
+                            name={subject.name}
+                            media={subject.media}
+                            sayWhenNone
+                            fill
+                            stage={stage}
+                        />
+                    </div>
                 </div>
 
                 <div
-                    className={`flex min-w-0 flex-col gap-[0.8vmin] [grid-area:checks] ${STATION_SCROLL}`}
+                    data-testid="run-checks"
+                    className="flex min-w-0 flex-col gap-[0.8vmin] [grid-area:checks] st-tight:gap-[4px]"
                 >
-                    <fieldset className="flex shrink-0 flex-col gap-[1vmin]">
-                        <legend className="overline mb-[1vmin]">Звірте з тим, що на столі</legend>
+                    <fieldset className="flex shrink-0 flex-col gap-[1vmin] st-tight:gap-[4px]">
+                        <legend className="overline mb-[1vmin] st-tight:mb-[4px]">
+                            Звірте з тим, що на столі
+                        </legend>
                         {rows.map((row) => {
                             const on = ticked.has(row);
                             return (
@@ -220,7 +239,7 @@ export default function RunConfirmCard({
                                     role="checkbox"
                                     aria-checked={on}
                                     // «Р-27»: a ticked row is S2's green; the yellow stays the focus ring's.
-                                    className={`${CHOICE_BASE} flex items-center gap-3 ${on ? TICKED : CHOICE_OFF}`}
+                                    className={`${CHOICE_BASE} flex shrink-0 items-center gap-3 st-tight:min-h-[48px] st-tight:py-1 ${on ? TICKED : CHOICE_OFF}`}
                                     onClick={() => toggle(row)}
                                 >
                                     <span
@@ -243,29 +262,32 @@ export default function RunConfirmCard({
                             </p>
                         )}
                     </fieldset>
-                    {/* «НЛ-3a»: one short line under the ticks, never over
-                        them; the box scrolls before it would clip a row. */}
-                    <FitWarning text={subject.fitWarning} size="station" className="shrink-0" />
+                    {/* «НЛ-3a»: one short line under the ticks, never over them. */}
+                    <FitWarning
+                        text={subject.fitWarning}
+                        size="station"
+                        className="shrink-0 st-tight:py-0 st-tight:leading-[1.2]"
+                    />
                 </div>
 
-                <div className="flex min-w-0 flex-col gap-[1.2vmin] self-end [grid-area:qty]">
+                <div className="flex min-w-0 flex-col gap-[1.2vmin] self-end [grid-area:qty] st-tight:gap-[4px]">
                     {/* «ПГ-1»: the refusal is pinned with the controls, never
-                        at the foot of the scroll box where its repair was the
+                        at the foot of a scroll box where its repair was the
                         part cut off (26.11.2026). It wraps whole. */}
                     {error && (
                         <p
                             role="alert"
-                            className="shrink-0 break-words text-st-body font-semibold text-danger"
+                            className="shrink-0 break-words text-st-body font-semibold text-danger st-tight:leading-[1.2]"
                         >
                             {error}
                         </p>
                     )}
 
-                    <div className="flex shrink-0 flex-col gap-[0.6vmin] border-t border-line pt-[1vmin]">
+                    <div className="flex shrink-0 flex-col gap-[0.6vmin] border-t border-line pt-[1vmin] st-tight:gap-[2px] st-tight:pt-[2px]">
                         <label htmlFor="station-quantity" className="overline">
                             Кількість етикеток
                         </label>
-                        <div className="flex flex-wrap items-center gap-[1.2vmin]">
+                        <div className="flex flex-wrap items-center gap-[1.2vmin] st-tight:gap-[4px]">
                             <button
                                 type="button"
                                 aria-label="Менше на одну"

@@ -65,6 +65,28 @@
    у цьому й суть токенів. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+/* «Р-27t» (P-178, 03.12.2026): a station screen that cannot hold everything
+   the confirm card may say at once. `st-short` is on while that card is open
+   (`data-run-confirm`): the quantity moves under the picture, the printer's
+   notice folds to one line, the last run's tiles close. 1100 px and not a
+   tablet's 800, because the station scale grows with the screen: at 1920×1080
+   three rows, the warning and a refusal were as short of room as on the
+   tablet. Without the card nothing folds. `st-tight` is a screen of 660 px
+   or less, and a 4:3 or 5:4 one, where the article and the actions row take
+   two lines each: the gaps go to their floor. */
+@custom-variant st-short {
+  @media (max-height: 1100px), (orientation: portrait) {
+    .station-screen:has([data-run-confirm]) & {
+      @slot;
+    }
+  }
+}
+@custom-variant st-tight {
+  @media (max-height: 660px), (orientation: landscape) and (max-aspect-ratio: 4/3) {
+    @slot;
+  }
+}
+
 /* `inline` тут принципове: без нього Tailwind підставив би в утиліти
    готові значення кольорів, і перемикання теми на льоту не працювало б.
    З ним утиліти посилаються на var(), який ми й підміняємо. */
@@ -822,6 +844,27 @@ html,
 }
 /* `glass` (with any variant: `data-[under=true]:glass`) paints the recipe
    above; `border-glass-edge` is its hairline. */
+/* «Р-27t»: the scrollbar of a box on a table (`STATION_SCROLL`). Android draws
+   its own only while the finger moves, so a list that went on looked whole
+   (the director's video of 02.12.2026). This one is always drawn, 12 px wide,
+   and its gutter is kept whether or not the box scrolls, so nothing shifts.
+   `::-webkit-scrollbar` on purpose: `scrollbar-color` would leave Android's
+   overlay bar in place and switch these rules off. */
+@utility station-scrollbar {
+  scrollbar-gutter: stable;
+  &::-webkit-scrollbar {
+    width: 12px;
+  }
+  &::-webkit-scrollbar-track {
+    background: var(--color-surface-raised);
+    border-radius: 6px;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: var(--color-ink-muted);
+    border-radius: 6px;
+  }
+}
+
 @utility glass {
   background-color: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-filter);

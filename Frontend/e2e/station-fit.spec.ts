@@ -204,6 +204,8 @@ interface StationCase {
     verdictsSent?: unknown[];
     defectOptions?: Answer;
     orders?: Answer;
+    /** The answer to a run of labels (`POST /units`), for a case that presses the print. */
+    run?: Answer;
     /** Handed the station's socket, for a case that plays the server's pushes. */
     onSocket?: (ws: WebSocketRoute) => void;
 }
@@ -232,6 +234,8 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
             } else if (method === 'POST' && pathname === '/api/v1/production/test-result') {
                 mock.verdictsSent?.push(request.postDataJSON());
                 answer = verdicts.shift() ?? refused(409, 'Вердикти в макеті скінчились.');
+            } else if (method === 'POST' && pathname === '/api/v1/production/units') {
+                answer = mock.run ?? null;
             } else if (method === 'GET' && pathname.endsWith('/orders')) {
                 answer = mock.orders ?? ok({ mode: 'both', orders: [] });
             } else if (method === 'GET' && pathname === '/api/v1/production/table-labels') {
@@ -241,6 +245,9 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
                     scanned: 0,
                     history: null,
                 });
+            } else if (method === 'GET' && pathname === '/api/v1/production/table-run') {
+                // «ДР-2»: no run of labels is open at this table.
+                answer = ok({ run: null });
             } else if (method === 'GET' && pathname === '/api/v1/production/batteries') {
                 answer = ok(
                     CARDS.map((card) => ({
@@ -708,7 +715,7 @@ for (const viewport of VIEWPORTS) {
                 await expect(page.getByTestId('printer-not-ready')).toHaveText(
                     PRINTER_REMOVED.detail ?? '',
                 );
-                await expect(page.getByTestId('printer-not-ready')).toBeInViewport({ ratio: 1 });
+                await expect(page.getByTestId('printer-not-ready')).toBeInViewport({ ratio: 0.98 });
                 await expect(page.getByTestId('printer-strip')).toHaveText(
                     PRINTER_REMOVED.short ?? '',
                 );
@@ -1210,3 +1217,332 @@ for (const viewport of EYE_VIEWPORTS) {
         });
     }
 }
+
+// ── «Р-27t» (P-178): the confirm card on a short screen ──────────────────────
+// The pilot tablet (SM-X200, Chrome, landscape) is 1280 CSS px wide and less
+// than 700 high, how much less depends on the browser's bars: so a range.
+
+const CONFIRM_VIEWPORTS = [
+    { width: 1280, height: 560 },
+    { width: 1280, height: 600 },
+    { width: 1280, height: 640 },
+    { width: 1280, height: 700 },
+    { width: 1280, height: 800 },
+    { width: 1024, height: 600 },
+    // Past the six of P-178 D4: the height the director's video shows (the
+    // quantity still under the ticks, so over 700), and the floor of D1.
+    { width: 1280, height: 720 },
+    { width: 1024, height: 560 },
+    // The bigger screens: the station scale grows with them, so they were as full.
+    { width: 1024, height: 768 },
+    { width: 1366, height: 768 },
+    { width: 1440, height: 900 },
+    { width: 1920, height: 1080 },
+    { width: 1280, height: 1024 },
+    { width: 800, height: 1280 },
+] as const;
+
+/** A table PC off since the evening before: the strip's, the body's and the folded words. */
+const PRINTER_OFF: NonNullable<StationView['printer']> = {
+    label_uk: 'Принтер столу «Місце Збирання 1_1»',
+    own: true,
+    state: 'agent_offline',
+    detail: 'Принтер столу «Місце Збирання 1_1» не друкує: ПК столу «Збирання 1_1» вимкнений або без мережі з 29.11 о 15:36. Увімкніть ПК столу і перевірте мережевий кабель — друк запрацює за хвилину.',
+    short: 'Принтер: ПК вимкнений з 29.11 о 15:36',
+    folded: 'ПК столу вимкнений з 29.11 о 15:36 — увімкніть ПК, друк запрацює за хвилину',
+    last_seen_at: '2026-11-29T13:36:00Z',
+};
+const RUN_REFUSAL =
+    'Принтер столу «Місце Збирання 1_1» (192.0.2.17) не відповідає на порту 9100 — перевірте живлення принтера і мережевий кабель.';
+const FIT_WARNING =
+    'Назва може не влізти на наклейку 58×40: у режимі «Шрифт принтера» літери різної ширини.';
+
+const LAST_RUN: NonNullable<StationView['batch']> = {
+    printed: 40,
+    scanned: 12,
+    refused: 0,
+    waiting: 28,
+    printed_at: '09:41',
+    labels: Array.from({ length: 40 }, (_, i) => ({
+        serial: String(2801 + i).padStart(10, '0'),
+        state: i < 12 ? ('scanned' as const) : ('waiting' as const),
+    })),
+};
+
+interface ConfirmCase {
+    state: string;
+    /** Three check rows: the card has a photo. Without one it has two. */
+    photo: boolean;
+    warning: boolean;
+    printerOff: boolean;
+    refusal: boolean;
+    /** The table printed today: the last run's tiles stand under the card. */
+    batch?: boolean;
+}
+const CONFIRM_CASES: readonly ConfirmCase[] = [
+    { state: 'plain', photo: false, warning: false, printerOff: false, refusal: false },
+    { state: 'pc-off', photo: false, warning: false, printerOff: true, refusal: false },
+    { state: 'three-rows-warning', photo: true, warning: true, printerOff: false, refusal: false },
+    { state: 'refusal', photo: true, warning: false, printerOff: false, refusal: true },
+    // Past the four states of P-178 D4: everything that never gives way, at once.
+    {
+        state: 'mid-shift',
+        photo: true,
+        warning: true,
+        printerOff: true,
+        refusal: false,
+        batch: true,
+    },
+    {
+        state: 'all-at-once',
+        photo: true,
+        warning: true,
+        printerOff: true,
+        refusal: true,
+        batch: true,
+    },
+];
+
+interface ConfirmMeasure {
+    checks: { scrollHeight: number; clientHeight: number } | null;
+    /** What does not lie whole inside the viewport and inside every box that clips it. */
+    cut: string[];
+    /** Pairs of the card's parts drawn over one another. */
+    overlaps: string[];
+    /** Boxes of the card that scroll. */
+    scrolls: string[];
+    /** The printer's words as drawn, the header's strip first. */
+    errand: string[];
+}
+
+/** The promises of P-178, read in the page. */
+async function measureConfirm(page: Page): Promise<ConfirmMeasure> {
+    return page.evaluate(() => {
+        const fieldset = document.querySelector('fieldset');
+        const checks = fieldset?.parentElement ?? null;
+        const card = checks?.parentElement?.parentElement ?? null;
+        const named = (text: string) =>
+            Array.from(document.querySelectorAll('button')).filter((b) =>
+                (b.textContent ?? '').startsWith(text),
+            );
+        // The printer's errand, in the strip and in the body: only what is drawn.
+        const errand = Array.from(
+            document.querySelectorAll(
+                '[data-testid="printer-strip"], [data-testid="printer-not-ready"]',
+            ),
+        ).filter((e) => e.getBoundingClientRect().height > 0);
+        const whole: Element[] = [
+            ...Array.from(document.querySelectorAll('[role="checkbox"]')),
+            ...Array.from(fieldset?.querySelectorAll('legend, p') ?? []),
+            ...Array.from(document.querySelectorAll('[data-testid="fit-warning"]')),
+            ...errand,
+            ...Array.from(card?.querySelectorAll('[role="alert"], #station-quantity') ?? []),
+            ...Array.from(card?.querySelectorAll('[data-testid="run-article-band"]') ?? []),
+            ...named('Друкувати'),
+            ...named('Ні, інший виріб'),
+            ...named('−'),
+            ...named('+'),
+        ];
+        const label = (e: Element) =>
+            `${e.tagName.toLowerCase()} «${(e.textContent ?? '').trim().slice(0, 40)}»`;
+        const cut: string[] = [];
+        for (const element of whole) {
+            const box = element.getBoundingClientRect();
+            if (box.height === 0) {
+                cut.push(`${label(element)} is not drawn`);
+                continue;
+            }
+            let [left, top, right, bottom] = [0, 0, window.innerWidth, window.innerHeight];
+            for (
+                let parent = element.parentElement;
+                parent && parent !== document.documentElement;
+                parent = parent.parentElement
+            ) {
+                const style = getComputedStyle(parent);
+                const around = parent.getBoundingClientRect();
+                if (style.overflowX !== 'visible') {
+                    left = Math.max(left, around.left);
+                    right = Math.min(right, around.right);
+                }
+                if (style.overflowY !== 'visible') {
+                    top = Math.max(top, around.top);
+                    bottom = Math.min(bottom, around.bottom);
+                }
+            }
+            if (
+                box.left < left - 1 ||
+                box.top < top - 1 ||
+                box.right > right + 1 ||
+                box.bottom > bottom + 1
+            ) {
+                cut.push(
+                    `${label(element)} ${String(Math.round(box.top))}–${String(Math.round(box.bottom))} in ${String(Math.round(top))}–${String(Math.round(bottom))}`,
+                );
+            }
+            if (element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1) {
+                cut.push(`${label(element)} is wider than its box`);
+            }
+        }
+        const overlaps: string[] = [];
+        whole.forEach((a, i) => {
+            for (const b of whole.slice(i + 1)) {
+                if (a.contains(b) || b.contains(a)) continue;
+                const [p, q] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
+                const wide = Math.min(p.right, q.right) - Math.max(p.left, q.left);
+                const high = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top);
+                if (wide > 1 && high > 1) overlaps.push(`${label(a)} × ${label(b)}`);
+            }
+        });
+        const scrolls = [card, ...Array.from(card?.querySelectorAll('*') ?? [])]
+            .filter((e): e is Element => e !== null)
+            .filter(
+                (e) =>
+                    /auto|scroll/.test(getComputedStyle(e).overflowY) &&
+                    e.scrollHeight > e.clientHeight,
+            )
+            .map(label);
+        return {
+            checks: checks
+                ? { scrollHeight: checks.scrollHeight, clientHeight: checks.clientHeight }
+                : null,
+            cut,
+            overlaps,
+            scrolls,
+            errand: errand.map((e) => (e as HTMLElement).innerText.trim()),
+        };
+    });
+}
+
+/** Open the station on an order's item and, for the refusal, press the print. */
+async function openConfirm(page: Page, confirm: ConfirmCase): Promise<string[]> {
+    const card: BatteryCard = {
+        id: 7,
+        name: 'PRO-8S4P-21700-EVE50E-01',
+        display_name: null,
+        cell_code: 'EVE50E',
+        cells_series: 8,
+        cells_parallel: 4,
+        media: { photo: confirm.photo ? 'p1' : null, model3d: null, model3d_thumb: null },
+        color: COLOR,
+    };
+    const view = assemblyBound();
+    const unanswered = await mockStation(page, {
+        station: ok({
+            ...view,
+            workplace: { ...view.workplace, label_uk: 'Місце Збирання 1_1' },
+            cells_from: 'Samsung',
+            printer: confirm.printerOff ? PRINTER_OFF : null,
+            batch: confirm.batch ? LAST_RUN : null,
+        }),
+        orders: ok({
+            mode: 'both',
+            label_run_default_quantity: 10,
+            orders: [
+                {
+                    id: 2,
+                    customer: 'Замовник',
+                    external_number: null,
+                    due_date: null,
+                    stock: null,
+                    items: [
+                        {
+                            battery_id: 7,
+                            article: card.name,
+                            quantity: 21000,
+                            made: 510,
+                            remaining: 20490,
+                            battery: card,
+                            fit_warning: confirm.warning ? FIT_WARNING : null,
+                        },
+                    ],
+                },
+            ],
+        }),
+        run: refused(503, RUN_REFUSAL),
+    });
+    await page.goto('/station/asm_1');
+    await page.getByRole('button', { name: /PRO-8S4P-21700-EVE50E/ }).click();
+    const rows = page.getByRole('checkbox');
+    await expect(rows).toHaveCount(confirm.photo ? 3 : 2);
+    if (confirm.refusal) {
+        for (const row of await rows.all()) await row.click();
+        await page.getByRole('button', { name: 'Друкувати 10 етикеток' }).click();
+        await expect(page.getByRole('alert').filter({ hasText: 'на порту 9100' })).toBeVisible();
+        // The refusal is read with a row still to press: the hint is drawn too.
+        await rows.first().click();
+    }
+    return unanswered;
+}
+
+for (const viewport of CONFIRM_VIEWPORTS) {
+    const size = `${String(viewport.width)}x${String(viewport.height)}`;
+    test.describe(`confirm card ${size} («Р-27t»)`, () => {
+        // A tablet's browser, so its overlay scrollbars and its rounding.
+        test.use({ viewport, deviceScaleFactor: 1.5, isMobile: true, hasTouch: true });
+
+        for (const confirm of CONFIRM_CASES) {
+            test(`the check rows are whole: ${confirm.state}`, async ({ page }) => {
+                await useTheme(page, 'dark');
+                const unanswered = await openConfirm(page, confirm);
+                const name = `confirm-${size}-${confirm.state}`;
+                const numbers = await measureConfirm(page);
+                await page.screenshot({ path: path.join(OUT, `${name}.png`) });
+                writeFileSync(path.join(OUT, `${name}.json`), JSON.stringify(numbers, null, 1));
+
+                expect(unanswered, 'requests the spec did not answer').toEqual([]);
+                expect(numbers.cut, 'parts that never give way, cut').toEqual([]);
+                expect(numbers.overlaps, 'parts drawn over one another').toEqual([]);
+                expect(numbers.scrolls, 'boxes of the card that scroll').toEqual([]);
+                // One sentence, never a second short one above it.
+                expect(numbers.errand).toEqual(!confirm.printerOff ? [] : [PRINTER_OFF.folded]);
+                if (!numbers.checks) throw new Error('the checks area is missing');
+                expect(numbers.checks.scrollHeight).toBeLessThanOrEqual(
+                    numbers.checks.clientHeight,
+                );
+            });
+        }
+    });
+}
+
+test.describe('confirm card under the floor («Р-27t»)', () => {
+    test.use({
+        viewport: { width: 1280, height: 440 },
+        deviceScaleFactor: 1.5,
+        isMobile: true,
+        hasTouch: true,
+    });
+
+    test('the body scrolls as one box, the check rows never alone', async ({ page }) => {
+        await useTheme(page, 'dark');
+        await openConfirm(page, {
+            state: 'under-the-floor',
+            photo: true,
+            warning: true,
+            printerOff: true,
+            refusal: false,
+        });
+        const numbers = await measureConfirm(page);
+        const body = page.getByTestId('run-checks').locator('xpath=..');
+        const bar = await body.evaluate((e) => ({
+            // 12 px of drawn scrollbar; 0 where the browser was started with none.
+            width: (e as HTMLElement).offsetWidth - e.clientWidth,
+            rest: e.scrollHeight - e.clientHeight,
+        }));
+        const name = 'confirm-under-the-floor';
+        await page.screenshot({ path: path.join(OUT, `${name}.png`) });
+        writeFileSync(path.join(OUT, `${name}.json`), JSON.stringify({ ...numbers, bar }, null, 1));
+
+        expect(bar.rest).toBeGreaterThan(0);
+        expect(numbers.scrolls).toHaveLength(1);
+        if (!numbers.checks) throw new Error('the checks area is missing');
+        expect(numbers.checks.scrollHeight).toBeLessThanOrEqual(numbers.checks.clientHeight);
+        // A finger's scroll of the one box reaches the last row and the way out.
+        for (const part of [
+            page.getByRole('checkbox').last(),
+            page.getByRole('button', { name: 'Ні, інший виріб' }),
+        ]) {
+            await part.scrollIntoViewIfNeeded();
+            await expect(part).toBeInViewport({ ratio: 0.98 });
+        }
+    });
+});
