@@ -252,7 +252,7 @@ On 26.11.2026 two tables could not print all afternoon: one table PC had been sw
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| ПГ-3b | The automatic wakes — a wake before the shift and at the seat, with the «ПГ-1» alert held two minutes (plan P-168 amendment 1, D6.6–D6.7 T1, T2). Built and gated on its branch, merged only after the bench proof (A)–(C) of «ПГ-3a» passes. The proof as a script: plan P-168 amendment 2 (27.11.2026), step Ш-44. | designed | 26.11.2026 |
+| ПГ-3b | The automatic wakes — a wake before the shift and at the seat, with the «ПГ-1» alert held two minutes (plan P-168 amendment 1, D6.6–D6.7 T1, T2). Built and gated on its branch, merged only after the bench proof (A)–(C) of «ПГ-3a» passes. The proof as a script: plan P-168 amendment 2 (27.11.2026), step Ш-44. The floor went first, 02.12.2026: station-3 off since 29.11, card `armed`, three «Увімкнути ПК» presses, no boot — a hand pressed the button; the three BIOS lines of the commissioning list come before any proof (owner step Ш-50). | designed | 26.11.2026 |
 | ПГ-5b | The start-of-shift instruction redone after the owner read the «ПГ-5» sheets (28.11.2026: «очень много текста и очень мало картинок»): pictures of what to press, the text cut to the plan of action, one universal document instead of a sheet per table, and the same on the site with links — the short plan, each problem a link to its page; the printable sheets stay. The AI search over it is «ПМ-1», later. Card В-136 asks where the hardware photos come from. Parked as plan P-174; the design in the next Fable band. | planned | 28.11.2026 |
 
 ## Batch И — infrastructure

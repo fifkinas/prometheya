@@ -1371,7 +1371,7 @@ bench is now the first line of the acceptance list in `scripts/station-kiosk/ins
 3. «S5 Maximum Power Savings → Disable»
 4. наклейка «ПК столу · …» на корпусі — not a BIOS line: «Пристрої» → the PC → «Надрукувати наклейку на ПК» («ПГ-4», below), stuck on the box before it goes under the table
 
-Whether HP's defaults already allow the wake is what proof (D) answers; «After Power Loss» is needed in either case for a hall whose strips are switched off for the night (card В-133 — answered «не знаю» on 27.11, so it stays on the list).
+The floor answered proof (D) before the bench did: on 02.12.2026 station-3 had been off since 29.11, its card reported `armed`, the owner pressed «Увімкнути ПК» three times in three minutes (both senders, the «Пристрої» journal), and the box stayed dark until a hand pressed its button. An armed card is not enough on this box as it stands — HP's defaults, or no standby power; the three lines above cover both, so they are a required step of commissioning (owner step Ш-50), not an option. «After Power Loss» is needed in either case for a hall whose strips are switched off for the night (card В-133 — answered «не знаю» on 27.11, so it stays on the list).
 
 **What a wake cannot do (D6.8).** A pulled plug, a strip switched off, a pulled network cable, a dead box: no packet helps, and the «ПГ-1» sentence already names the hand's errand. A box that never ran agent 1.2 has no known card. The first power-on of every box is a hand.
 
