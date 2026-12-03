@@ -40,10 +40,13 @@ class Mint:
     """Serials no other test mints: a random six-digit stem and a three-digit counter.
 
     The stem is the search's needle too -- no label outside this test holds it.
+    It has no zero digit: a stem ending in 0 put «000» inside the serial
+    (360340 + 001), and the leading-zeros search case failed on dev CI 679 and
+    680, one run in ten.
     """
 
     def __init__(self) -> None:
-        self.stem = str(100_000 + secrets.randbelow(900_000))
+        self.stem = "".join(str(1 + secrets.randbelow(9)) for _ in range(6))
         self.n = 0
 
     def next(self) -> str:
