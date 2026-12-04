@@ -619,7 +619,8 @@ cap). Tests: `tests/test_home_login.py`.
 
 The owner, 04.12.2026: an HR manager in another building has no screen to scan.
 The design is one column, `workers.entry_without_qr`, and one switch on the
-«Права» tab, for people on a password post (`password_2fa_roles()`) only.
+«Права» tab, for people on a plant password post (`password_2fa_roles()`, not an
+external bundle — a partner has the partner's road already) only.
 `services/entry_without_qr.py`. («СК-49», the same column as a personal permit
 for «Вхід з дому» on a floor post, was dropped the same day: the home door opens
 for every worker by the plant's switch on «Система», never person by person, and
@@ -632,14 +633,26 @@ the column never touches `home_door_open` or `/auth/identify`'s `home_login`.)
   binds Telegram by payroll number and that password. The three places ask one
   helper, `auth_service.remote_first_password(worker, bundle)` — the bundle is
   external, OR the card holds the switch and the bundle is a password post — so
-  they cannot drift. A card that held the switch and moved to a floor post keeps
-  the column, and it opens nothing there. **Only the button opens the road** (A1):
+  they cannot drift. **A move off a password post clears the switch** in the same
+  transaction (`entry_without_qr.leave_password_post`, called right after every
+  write of `system_role`: the role change, the post change, «Повернути права
+  посади» and their quiet repoints), with «Вхід без QR-коду вимкнено: посада без
+  входу за паролем ('{ПІБ}', №{code})» under «Доступ» and on the person's journal,
+  and the keeper's code deleted — so it never re-arms silently when the person
+  comes back. **Only the button opens the road** (A1):
   the four events that stamp a partner's hour stamp nothing on a switched plant
   account, and a switch on an account that already has a password changes nothing
   until a reset. The 09.10.2026 finding stays closed: a ticket from before a reset
   sets nothing without a code minted after it. The sentence under the switch:
   «Перший пароль можна задати без заводу: за кодом, який керівник зміни продиктує
   телефоном.»
+- **The tablet's fifteen minutes stay fifteen minutes.** `keeper_window_open`
+  reads a stamp as the keeper's tablet door only when it lies no further ahead
+  than `TABLET_DOOR_WINDOW` (now in `auth_service`), and never on a switched
+  account. The keeper's button locks the person's row before it reads the switch,
+  as `set_switch` does before it writes: a press and a switch-off are ordered, and
+  an hour a press left behind a switch-off is no passwordless scan either
+  (security review of 05.12.2026, item 1).
 - **Refused by design (D4): a worker session without a table's code.** The switch
   mints no worker cookie, badge, table PIN or floor proof; the table code stays
   the only proof that a person stands in the hall.
@@ -654,13 +667,16 @@ the column never touches `home_door_open` or `/auth/identify`'s `home_login`.)
 «Система».» Rate-limit bucket `worker_password`. The row is locked; setting the
 state the card holds writes nothing. A change writes the action log under
 «Доступ» and the person's journal — «Увімкнув вхід без QR-коду для '{ПІБ}'
-(№{code})» / «Вимкнув …» — and is announced through `power_watch`. **Switching off
-closes what the switch opened, in the same transaction:** on a plant account with
-no password the hour and the Redis code `first_pw_code:{id}` go.
+(№{code})» / «Вимкнув …» — and is announced through `power_watch`. **Every change
+of the switch closes what a stamp had opened, in the same transaction:** on a plant
+account with no password the hour (or a running fifteen-minute tablet stamp) and
+the Redis code `first_pw_code:{id}` go. Off, so a code read over the phone sets
+nothing; on, so a tablet stamp is not read as the partner's hour by `identify`.
 
 **What the card is told.** `GET /admin/worker/{id}/permissions` ships
 `entry_without_qr: {enabled, can_set, kind: "password", sentence}` on a password
-post and `null` on a floor post, so the screen draws nothing there; `can_set` is
+post and `null` on a floor post or a partner's bundle, so the screen draws
+nothing there; `can_set` is
 the route's gate as a question.
 
 Tests: `tests/test_entry_without_qr.py`.

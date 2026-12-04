@@ -24,18 +24,23 @@ from core import home_session as hs
 from core.passwords import hash_secret, verify_secret
 from core.permissions import Permission
 from core.redis_client import redis_client
-from core.role_registry import refresh_roles
-from core.timeutils import now_kyiv
+from core.role_registry import password_2fa_roles, refresh_roles
+from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Worker, WorkerJournalEntry
 from services import entry_without_qr, power_watch, telegram_service
 from services.admin_rights import apply_post_rights
+from services.admin_roles import TABLET_DOOR_KEEPER_REFUSAL
 from services.auth_service import (
     FIRST_WINDOW_CODE_PREFIX,
     FIRST_WINDOW_CODE_REFUSAL,
     PROMOTED_NEEDS_A_KEEPER,
     RESET_NEEDS_A_KEEPER,
+    TABLET_DOOR_WINDOW,
+    keeper_window_open,
     remote_first_password,
+    screen_opens_for,
 )
+from services.ws_manager import manager
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -190,6 +195,43 @@ async def _identify(client, phone: str):
 
 async def _set_first(client, ticket: str, code: str, password: str = NEW_PASSWORD):
     return await client.post(SET_FIRST, json={"ticket": ticket, "password": password, "code": code})
+
+
+def _tablet(monkeypatch) -> list[str]:
+    """Stand a live socket up for «tablet-1» and record the unlocks it would get."""
+    unlocked: list[str] = []
+
+    async def unlock(session_id, *args, **kwargs):
+        unlocked.append(session_id)
+        return True
+
+    monkeypatch.setattr(manager, "send_auth_success", unlock)
+    monkeypatch.setitem(manager.screen_to_ws, "tablet-1", object())
+    return unlocked
+
+
+async def _tablet_code() -> str:
+    session_id = f"qr-{uuid.uuid4().hex[:8]}"
+    await manager.sessions.assign(session_id, "tablet-1")
+    return session_id
+
+
+async def _tablet_login(client, phone: str):
+    return await client.post(
+        "/api/v1/auth/login",
+        json={"session_id": await _tablet_code(), "contact_info": phone},
+    )
+
+
+async def _partner_bundle(db) -> str:
+    """The partner's bundle as the migration left it, live in the registry."""
+    code = (
+        await db.execute(
+            text("SELECT default_role_code FROM specializations WHERE code = 'order_manager'")
+        )
+    ).scalar_one()
+    await refresh_roles(db)
+    return code
 
 
 # ---------------------------------------------------------------------------
@@ -402,38 +444,54 @@ async def test_the_four_events_alone_open_nothing_on_a_switched_plant_account(
     await refresh_roles(db)
     keeper = await _keeper(make_worker, role="super_admin")
 
-    # Switching on stamps nothing: a card born onto a password post and then
-    # switched still has no hour (the registration event).
-    born = await _office_person(make_worker)
-    await _switch(client, auth_cookie, keeper, born)
-    assert (await _reload(db, born.id)).first_password_open_until is None
-
-    # A bundle change onto a password post. The switch cannot be set on a
-    # floor post, so this card holds it from an earlier password post.
-    welder = await make_worker("worker", phone=_phone(), entry_without_qr=True)
-    moved = await client.put(
-        f"/api/v1/admin/worker/{welder.id}/role",
-        json={"system_role": "senior"},
+    # A registration onto a password post: the card is born unswitched and
+    # stamps nothing («Х-4»), so the switch has nothing to inherit.
+    registered = await client.post(
+        "/api/v1/admin/workers",
+        json={
+            "full_name": f"Новенький {uuid.uuid4().hex[:6]}",
+            "specialization": "senior_welder",
+            "phone": _phone(),
+        },
         headers=auth_cookie(keeper),
     )
-    assert moved.status_code == 200, moved.text
-    assert (await _reload(db, welder.id)).first_password_open_until is None
+    assert registered.status_code == 201, registered.text
+    born = await _reload(db, registered.json()["worker"]["id"])
+    assert born.system_role in password_2fa_roles()
+    assert born.entry_without_qr is False
+    assert born.first_password_open_until is None
 
-    # A post change onto a password post.
-    solderer = await make_worker(
-        "worker", phone=_phone(), specialization="solderer", entry_without_qr=True
-    )
+    # A bundle change off a password post and back onto one: leaving clears
+    # the switch, so the person comes back unswitched and with no hour.
+    welder = await _office_person(make_worker)
+    await _switch(client, auth_cookie, keeper, welder)
+    for role in ("worker", "senior"):
+        moved = await client.put(
+            f"/api/v1/admin/worker/{welder.id}/role",
+            json={"system_role": role},
+            headers=auth_cookie(keeper),
+        )
+        assert moved.status_code == 200, moved.text
+    welder = await _reload(db, welder.id)
+    assert welder.entry_without_qr is False
+    assert welder.first_password_open_until is None
+
+    # A post change onto a password post on a switched account.
+    solderer = await _office_person(make_worker)
+    await _switch(client, auth_cookie, keeper, solderer)
     solderer = await _reload(db, solderer.id)
     await apply_post_rights(
         db,
         solderer,
         new_spec="senior_welder",
-        old_spec_label="Паяльник",
+        old_spec_label="Старший",
         new_spec_label="Старший зварник",
         actor=keeper,
     )
     await db.flush()
-    assert (await _reload(db, solderer.id)).first_password_open_until is None
+    solderer = await _reload(db, solderer.id)
+    assert solderer.first_password_open_until is None
+    assert solderer.system_role in password_2fa_roles()
 
     # A reset.
     senior = await make_worker("senior", phone=_phone())
@@ -457,8 +515,6 @@ async def test_a_switched_account_takes_no_passwordless_scan_from_its_hour(
     # keeper's code: the table's screen must not read it as fifteen minutes of
     # a passwordless scan, or a live code and the number would set the
     # password without the six digits.
-    from services.auth_service import keeper_window_open, screen_opens_for
-
     person = await _office_person(make_worker)
     keeper = await _keeper(make_worker)
     await _switch(client, auth_cookie, keeper, person)
@@ -520,7 +576,7 @@ async def test_the_switch_is_asked_at_use_not_at_the_button(client, db, make_wor
 
 
 async def test_the_switch_is_refused_below_rank_five(client, db, make_worker, auth_cookie):
-    target = await make_worker("worker")
+    target = await _office_person(make_worker)
     hr = await _keeper(make_worker, role="hr")
     hr_with_the_key = await _keeper(
         make_worker, role="hr", granted_permissions=[Permission.MANAGE_SYSTEM.value]
@@ -610,6 +666,179 @@ async def test_every_change_is_journalled_and_announced(
         f"увімкнув вхід без QR-коду для «Зварник Остап» (№{number})",
         f"вимкнув вхід без QR-коду для «Зварник Остап» (№{number})",
     ]
+
+
+# ---------------------------------------------------------------------------
+# Security review of «СК-48» (05.12.2026): the race, the stale flag, the gaps
+# ---------------------------------------------------------------------------
+
+
+async def test_a_stamp_an_hour_ahead_opens_no_passwordless_screen_door(
+    client, db, make_worker, monkeypatch
+):
+    # An unswitched plant account holding an hour — what a keeper's press that
+    # raced a switch-off would leave — is no keeper's fifteen minutes.
+    unlocked = _tablet(monkeypatch)
+    person = await _office_person(
+        make_worker, first_password_open_until=now_kyiv() + timedelta(hours=1)
+    )
+
+    assert keeper_window_open(person) is False
+    assert screen_opens_for(person) is False
+    login = await _tablet_login(client, person.phone)
+
+    assert login.status_code == 403, login.text
+    assert "set-cookie" not in login.headers
+    assert unlocked == []
+
+    # The tablet's own fifteen minutes still open it.
+    person.first_password_open_until = now_kyiv() + TABLET_DOOR_WINDOW
+    assert keeper_window_open(person) is True
+
+
+async def test_a_switched_account_gets_no_pending_cookie_without_the_code(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    unlocked = _tablet(monkeypatch)
+    person = await _office_person(make_worker)
+    keeper = await _keeper(make_worker)
+    await _switch(client, auth_cookie, keeper, person)
+    opened = await client.post(_reopen_url(person), headers=auth_cookie(keeper))
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["data"]["code"]
+
+    login = await _tablet_login(client, person.phone)
+
+    assert login.status_code == 403, login.text
+    assert "set-cookie" not in login.headers
+    assert unlocked == []
+    row = await _reload(db, person.id)
+    assert row.password_hash is None
+    assert row.first_password_open_until is not None
+
+
+@pytest.mark.parametrize("role", ["hr", "accountant"])
+async def test_below_rank_five_the_button_mints_no_code_on_a_switched_account(
+    client, db, make_worker, auth_cookie, role
+):
+    person = await _office_person(make_worker)
+    lead = await _keeper(make_worker)
+    await _switch(client, auth_cookie, lead, person)
+    holder = await _keeper(
+        make_worker, role=role, granted_permissions=[Permission.ASSIGN_ROLES.value]
+    )
+
+    pressed = await client.post(_reopen_url(person), headers=auth_cookie(holder))
+
+    assert pressed.status_code == 403, pressed.text
+    assert pressed.json()["detail"] == TABLET_DOOR_KEEPER_REFUSAL
+    assert await redis_client.get(f"{FIRST_WINDOW_CODE_PREFIX}{person.id}") is None
+    assert (await _reload(db, person.id)).first_password_open_until is None
+
+
+async def test_turning_the_switch_on_closes_a_running_tablet_stamp(
+    client, db, make_worker, auth_cookie
+):
+    person = await _office_person(make_worker)
+    keeper = await _keeper(make_worker)
+    opened = await client.post(_reopen_url(person), headers=auth_cookie(keeper))
+    assert opened.json()["data"]["tablet"] is True
+    left = as_aware((await _reload(db, person.id)).first_password_open_until) - now_kyiv()
+    assert timedelta(0) < left <= TABLET_DOOR_WINDOW
+
+    on = await _switch(client, auth_cookie, keeper, person)
+
+    assert on.status_code == 200, on.text
+    assert (await _reload(db, person.id)).first_password_open_until is None
+    seen = (await _identify(client, person.phone)).json()
+    assert seen["outcome"] != "promoted"
+    assert seen["login_ticket"] is None
+
+
+async def test_a_partners_card_has_no_switch(client, db, make_worker, auth_cookie):
+    bundle = await _partner_bundle(db)
+    partner = await make_worker(bundle, specialization="order_manager", phone=_phone())
+    programmer = await _keeper(make_worker, role="programmer")
+
+    assert entry_without_qr.password_post(partner) is False
+    assert entry_without_qr.view(partner, programmer) is None
+    refused = await _switch(client, auth_cookie, programmer, partner)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == entry_without_qr.FLOOR_POST_REFUSAL
+    assert (await _reload(db, partner.id)).entry_without_qr is False
+
+
+async def test_leaving_a_password_post_clears_the_switch_with_a_journal_line(
+    client, db, make_worker, auth_cookie
+):
+    keeper = await _keeper(make_worker, role="super_admin")
+    person = await _office_person(make_worker, full_name="Кадровик Ірина")
+    await _switch(client, auth_cookie, keeper, person)
+    code = (await client.post(_reopen_url(person), headers=auth_cookie(keeper))).json()["data"][
+        "code"
+    ]
+    assert code
+
+    moved = await client.put(
+        f"/api/v1/admin/worker/{person.id}/role",
+        json={"system_role": "worker"},
+        headers=auth_cookie(keeper),
+    )
+
+    assert moved.status_code == 200, moved.text
+    assert (await _reload(db, person.id)).entry_without_qr is False
+    assert await redis_client.get(f"{FIRST_WINDOW_CODE_PREFIX}{person.id}") is None
+    line = (
+        "Вхід без QR-коду вимкнено: посада без входу за паролем "
+        f"('Кадровик Ірина', №{person.unique_code})"
+    )
+    logged = (
+        (
+            await db.execute(
+                select(AdminActionLog.description)
+                .where(AdminActionLog.action_type == "Доступ")
+                .where(AdminActionLog.description == line)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert logged == [line]
+    own = (
+        (
+            await db.execute(
+                select(WorkerJournalEntry.details)
+                .where(WorkerJournalEntry.worker_id == person.id)
+                .where(WorkerJournalEntry.details == line)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert own == [line]
+
+
+async def test_a_post_change_off_a_password_post_clears_the_switch(
+    client, db, make_worker, auth_cookie
+):
+    keeper = await _keeper(make_worker, role="super_admin")
+    person = await _office_person(make_worker, specialization="senior_welder")
+    await _switch(client, auth_cookie, keeper, person)
+    person = await _reload(db, person.id)
+
+    await apply_post_rights(
+        db,
+        person,
+        new_spec="solderer",
+        old_spec_label="Старший зварник",
+        new_spec_label="Паяльник",
+        actor=keeper,
+    )
+    await db.flush()
+
+    person = await _reload(db, person.id)
+    assert person.system_role not in password_2fa_roles()
+    assert person.entry_without_qr is False
 
 
 # ---------------------------------------------------------------------------

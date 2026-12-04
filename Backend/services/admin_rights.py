@@ -697,6 +697,7 @@ async def _land_on_bundle(
     # manager who cannot get into the account they were just given.
     facts = await move_facts(db, worker, old_role, target, rights_before)
     worker.system_role = target
+    await entry_without_qr.leave_password_post(db, worker, actor)
     is_self = actor is not None and worker.id == actor.id
     ended = 0
     if facts.takes_away:
@@ -793,6 +794,7 @@ async def apply_post_rights(
         # the D1 migration performed — but no guard, no bump, no journal:
         # nobody's access changed, so there is nothing to refuse or record.
         worker.system_role = target
+        await entry_without_qr.leave_password_post(db, worker, actor)
         return None
 
     if actor is not None:
@@ -921,6 +923,7 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
         # guard, no bump, no journal and nobody logged off: honouring it loudly
         # would end a tablet session mid-shift over a bundle's name.
         worker.system_role = target
+        await entry_without_qr.leave_password_post(db, worker, actor)
         # «Ч-1»: the post's base includes where the self-mark switch starts.
         # Nobody's access moved, so the repoint stays silent — but a switch
         # that did move is a change somebody reads the card's journal for.

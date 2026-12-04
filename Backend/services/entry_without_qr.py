@@ -57,9 +57,17 @@ PASSWORD_SENTENCE = (
 JOURNAL = "Доступ"
 
 
+# The line both journals get when a post change takes the switch away.
+LEFT_PASSWORD_POST = "Вхід без QR-коду вимкнено: посада без входу за паролем"  # noqa: S105 — a sentence
+
+
 def password_post(worker: Worker) -> bool:
-    """Whether the switch exists on this card now: the bundle decides, read at use."""
-    return worker.system_role in password_2fa_roles()
+    """Whether the switch exists on this card now: the bundle decides, read at use.
+
+    A plant password post only. A partner's bundle has the partner's road
+    already, so the switch would do nothing there and the card offers none.
+    """
+    return worker.system_role in password_2fa_roles() and not is_external_role(worker.system_role)
 
 
 def can_set(viewer: Worker, worker: Worker) -> bool:
@@ -94,9 +102,12 @@ async def set_switch(
 ) -> dict[str, Any] | None:
     """`PUT /admin/worker/{id}/entry-without-qr`: turn the switch on or off, journalled.
 
-    The row is locked first, so a keeper's button pressed in the same moment
-    reads the switch either before or after this write, never half of it.
-    Setting the state the card already holds writes nothing.
+    The row is locked first, and the keeper's button
+    (`admin_roles.reopen_first_password_window`) locks the same row before it
+    reads the switch, so the two are ordered: the button reads the switch
+    either before or after this write, never half of it. One row each, taken
+    first, so the two cannot deadlock. Setting the state the card already
+    holds writes nothing.
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id).with_for_update())
     worker = res.scalar_one_or_none()
@@ -117,8 +128,10 @@ async def set_switch(
         return view(worker, current_user)
 
     worker.entry_without_qr = enabled
-    if not enabled:
-        await _close_what_it_opened(worker)
+    # Either way: off shuts the keeper's hour and code, and on shuts a running
+    # fifteen-minute tablet stamp, which `identify` would otherwise read as the
+    # partner's hour and answer `promoted` with a ticket from anywhere.
+    await _close_what_it_opened(worker)
 
     verb = "Увімкнув" if enabled else "Вимкнув"
     line = f"{verb} вхід без QR-коду для '{worker.full_name}' (№{worker.unique_code})"
@@ -148,13 +161,46 @@ async def set_switch(
     return view(worker, current_user)
 
 
-async def _close_what_it_opened(worker: Worker) -> None:
-    """Switching off shuts the road the switch had opened; the caller commits.
+async def leave_password_post(db: AsyncSession, worker: Worker, actor: Worker | None) -> None:
+    """Every write of `system_role` calls this right after it; the caller commits.
 
-    A plant account with no password: the hour and the keeper's code go, so a
-    code already read over the phone sets nothing. Redis first: failing there
-    raises before the commit, so the switch is never reported off while its
-    code still lives.
+    A move that takes the person off a plant password post clears the switch
+    in the same transaction, journalled under «Доступ» and on the person's own
+    journal, so it never re-arms silently when they come back (security review
+    of «СК-48», item 2). The keeper's code goes with it; the stamp is the
+    move's own business (`_land_on_bundle`, `update_worker_role`). On a
+    password post, or with the switch off, nothing happens.
+    """
+    if not worker.entry_without_qr or password_post(worker):
+        return
+    await redis_client.delete(
+        f"{FIRST_WINDOW_CODE_PREFIX}{worker.id}",
+        f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{worker.id}",
+    )
+    worker.entry_without_qr = False
+    actor_name = actor.full_name if actor is not None else "Система"
+    line = f"{LEFT_PASSWORD_POST} ('{worker.full_name}', №{worker.unique_code})"
+    db.add(AdminActionLog(admin_name=actor_name, action_type=JOURNAL, description=line))
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=actor_name,
+        action_type="rights",
+        details=line,
+    )
+    logger.info(
+        "[ACCESS] entry without a QR code cleared for %s: the post has no password login",
+        worker.unique_code,
+    )
+
+
+async def _close_what_it_opened(worker: Worker) -> None:
+    """A change of the switch shuts what the stamp and the code had opened; the caller commits.
+
+    A plant account with no password: the hour (or a running tablet stamp) and
+    the keeper's code go, so a code already read over the phone sets nothing.
+    Redis first: failing there raises before the commit, so the switch is never
+    reported changed while its code still lives.
     """
     plant_account = not is_external_role(worker.system_role)
     if plant_account and not worker.password_hash and not worker.pin_code:

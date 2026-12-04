@@ -39,6 +39,13 @@ _WORKER_CODE_LOCK_KEY = 0x70726F6D  # "prom"
 # «Відкрив вікно першого пароля» starts outnumbering «Змінено роль» in the
 # journal, this constant is wrong and the people are not.
 FIRST_PASSWORD_WINDOW = timedelta(minutes=60)
+# «Х-4b» (09.10.2026): what «Відчинити планшет» gives a plant account with no
+# password and no chat — the walk from the office to the entrance, not an
+# afternoon. The stamp shares the partner's column and opens one QR login alone
+# (`keeper_window_open`): the plant network, a live code, the screen's socket,
+# one scan. Lives here, not in `admin_roles`, because `keeper_window_open`
+# bounds the stamp by it and `admin_roles` imports this module.
+TABLET_DOOR_WINDOW = timedelta(minutes=15)
 
 # What a `lnk_` ticket holds when it was minted in the cabinet («СК-32»).
 _CABINET_TICKET_MARK = "cabinet:"
@@ -158,11 +165,19 @@ def keeper_window_open(worker: Worker) -> bool:
     guards: the screen must not read that hour as fifteen minutes of a
     passwordless scan, or a live code and the number would set the password
     without the six digits for an hour.
+
+    And a stamp further ahead than `TABLET_DOOR_WINDOW` is no keeper's fifteen
+    minutes, whatever wrote it: the keeper's hour for a switched account read
+    after a switch-off that raced it, or any other hour left on the column,
+    never opens the passwordless scan (security review of «СК-48», item 1).
     """
     if remote_first_password(worker, worker.system_role):
         return False
     until = worker.first_password_open_until
-    return until is not None and as_aware(until) > now_kyiv()
+    if until is None:
+        return False
+    now = now_kyiv()
+    return now < as_aware(until) <= now + TABLET_DOOR_WINDOW
 
 
 def screen_opens_for(worker: Worker) -> bool:
