@@ -123,6 +123,22 @@ RESET_NEEDS_A_KEEPER = (
 SCREEN_GONE = "Екран стола не відповідає або код застарів — відскануйте новий код з екрана"
 
 
+def remote_first_password(worker: Worker, bundle: str | None) -> bool:
+    """Whether this account sets its first password away from the plant («СК-48», P-179 A1).
+
+    The partner's road — the keeper's hour and six digits, `/auth/identify`'s
+    `promoted` with a ticket, `/auth/set-first-password` — serves an external
+    bundle, and since «СК-48» a plant account whose card holds
+    «Вхід без QR-коду». The three places that decide it ask this one helper,
+    so they cannot drift: the plant branch of `reopen_first_password_window`, the
+    `promoted` arm of `identify_contact` and the bundle test of
+    `set_first_password`. Asked at use, so a switch turned off inside an open
+    hour shuts the road. Only the keeper's button opens it for a plant
+    account: the four events that stamp a partner's hour stamp nothing here.
+    """
+    return is_external_role(bundle) or bool(worker.entry_without_qr)
+
+
 def keeper_window_open(worker: Worker) -> bool:
     """Whether a keeper's fifteen minutes are running on this plant account («Х-4b»).
 
@@ -132,8 +148,14 @@ def keeper_window_open(worker: Worker) -> bool:
     «вхід без пароля» (`reopen_first_password_window`), and what it opens is
     one QR login alone — the plant network, a live code, the screen's socket,
     one scan. No door reads the stamp on a plant account but this one.
+
+    Since «СК-48» a plant account holding «Вхід без QR-коду» reads the stamp
+    as the partner's hour (`remote_first_password`), which the keeper's code
+    guards: the screen must not read that hour as fifteen minutes of a
+    passwordless scan, or a live code and the number would set the password
+    without the six digits for an hour.
     """
-    if is_external_role(worker.system_role):
+    if remote_first_password(worker, worker.system_role):
         return False
     until = worker.first_password_open_until
     return until is not None and as_aware(until) > now_kyiv()
@@ -252,13 +274,14 @@ async def identify_contact(
         # above folds away. Somebody inside the hour gets the news; everybody
         # else gets a plain worker's answer, field for field — which is also
         # what keeps the byte-identity test honest.
-        if not is_external_role(worker.system_role):
-            if at_screen and screen_opens_for(worker):
-                return "promoted_at_screen", worker
-            return "worker", worker
-        until = worker.first_password_open_until
-        if until is not None and as_aware(until) > now_kyiv():
-            return "promoted", worker
+        # The partner's hour, and since «СК-48» a switched plant account's —
+        # stamped for it by the keeper's button alone (P-179 A1).
+        if remote_first_password(worker, worker.system_role):
+            until = worker.first_password_open_until
+            if until is not None and as_aware(until) > now_kyiv():
+                return "promoted", worker
+        if not is_external_role(worker.system_role) and at_screen and screen_opens_for(worker):
+            return "promoted_at_screen", worker
         return "worker", worker
     return "management", worker
 
@@ -393,7 +416,11 @@ async def set_first_password(
     # while the account still had a password lives ten minutes and survives a
     # reset — with the keeper's stamp after it, that ticket set the password
     # from anywhere. Refused by the bundle, so no ticket can reach the row.
-    if not is_external_role(worker.system_role):
+    # Since «СК-48» a plant account holding «Вхід без QR-коду» is admitted the
+    # partner's way: its hour is stamped by the keeper's button alone, together
+    # with the code below, so a ticket from before a reset still sets nothing
+    # without six digits minted after it.
+    if not remote_first_password(worker, worker.system_role):
         await spend_login_ticket(ticket)
         raise HTTPException(status_code=403, detail=promoted_refusal(worker))
 

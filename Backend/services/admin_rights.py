@@ -65,7 +65,7 @@ from core.sessions import revoke_others, revoke_table_sessions
 from core.spec_registry import ensure_specs_fresh
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
-from services import worker_journal
+from services import entry_without_qr, worker_journal
 from services.admin_authority import (
     assert_can_manage,
     assert_may_change_post,
@@ -537,6 +537,9 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         "rank": role_rank(worker.system_role),
         "blocked": _person_blocks(worker),
         "viewer_permissions": [p.value for p in permissions_for(viewer)],
+        # «СК-48», «СК-49»: the switch «Вхід без QR-коду», whether this reader
+        # may move it, and the sentence its meaning on this bundle earns.
+        "entry_without_qr": entry_without_qr.view(worker, viewer),
     }
 
 

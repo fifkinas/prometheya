@@ -76,6 +76,7 @@ from database.config import get_db
 from database.models import AdminActionLog, Worker, WorkerDevice, Workplace
 from services import (
     canvas_service,
+    entry_without_qr,
     home_login,
     notification_prefs,
     payments,
@@ -467,7 +468,12 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
     outcome, worker = await identify_contact(data.contact, db, at_screen=at_screen)
     # «СК-45», D4: a fact about the plant, never about a person — the same
     # value on all three answers, so it tells nobody what the contact is.
-    home_flag = home_login_enabled(await read_auth_settings(db))
+    # «СК-49» (P-179 A2): the plant's switch OR anybody on a floor post holding
+    # a personal permit — still one boolean for every contact, never asked of
+    # the person typed.
+    home_flag = home_login_enabled(
+        await read_auth_settings(db)
+    ) or await entry_without_qr.any_personal_permit(db)
 
     if worker is not None and outcome == "promoted_at_screen":
         # No ticket of either kind: the person goes through the worker door

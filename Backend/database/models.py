@@ -142,6 +142,17 @@ class Worker(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # «Вхід без QR-коду» («СК-48», «СК-49», P-179): one switch on the person's
+    # card, set by rank 5 and up over a strictly lower person. What it means
+    # depends on the bundle, read at use: on a password post the keeper's
+    # «Відкрити вікно для пароля» opens the partner's road for this plant
+    # account (`auth_service.remote_first_password`); on a floor post it is the
+    # person's own permit for «Вхід з дому» while the plant's switch is off
+    # (`core.home_session.home_door_open`). It never mints a worker session.
+    entry_without_qr: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+
     # The table PIN (batch «З», «З-5b», 11.09.2026): 4-6 digits typed at a
     # station beside the payroll number, so a person can take a table without
     # a phone. A bcrypt hash through core/passwords.py, like password_hash, and

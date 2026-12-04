@@ -492,6 +492,8 @@ CARD_FATES: dict[str, Fate] = {
     "is_elite": _KEPT,
     "granted_permissions": _KEPT,
     "revoked_permissions": _KEPT,
+    # A grant like the two arrays above («СК-48»): the kept card keeps its own.
+    "entry_without_qr": _KEPT,
     "role_notice_from": _KEPT,
     "role_notice_at": _KEPT,
     "starts_on": _KEPT,

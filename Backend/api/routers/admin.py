@@ -19,7 +19,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.home_session import read_auth_settings
 from core.permissions import Permission
 from core.post_groups import PICKER_HEADINGS, POST_GROUP_LABELS, picker_heading
 from core.ratelimit import RateLimit, client_ip
@@ -52,6 +51,7 @@ from services import (
     admin_service,
     device_admin,
     employment_history,
+    entry_without_qr,
     hik_sync,
     home_login,
     kiosk_service,
@@ -1956,6 +1956,33 @@ async def clear_telegram(
     return {"status": "success"}
 
 
+class EntryWithoutQrBody(BaseModel):
+    enabled: bool
+
+
+@router.put(
+    "/worker/{worker_id}/entry-without-qr",
+    dependencies=[Depends(RateLimit("worker_password", limit=20, window=600))],
+)
+async def put_entry_without_qr(
+    worker_id: int,
+    payload: EntryWithoutQrBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """«Вхід без QR-коду» on the «Права» tab («СК-48», «СК-49», P-179 A3).
+
+    The gate of `clear-telegram` exactly: MANAGE_SYSTEM here, rank 5, the
+    ladder and never yourself in the service, 409 on an archived person, and
+    its rate-limit bucket. Journalled under «Доступ», announced through
+    `power_watch`. See `services/entry_without_qr.py`.
+    """
+    return {
+        "status": "success",
+        "data": await entry_without_qr.set_switch(db, worker_id, payload.enabled, current_user),
+    }
+
+
 class ShiftScheduleBody(BaseModel):
     # Text and not `time`: the service answers a wrong format in a sentence a
     # person can act on, where pydantic would answer in English.
@@ -1999,8 +2026,12 @@ async def get_home_login_switch(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    """«Вхід з дому для працівників» on «Система» («СК-45», D4): on or off, and who moved it."""
-    return {"status": "success", "data": home_login.switch_view(await read_auth_settings(db))}
+    """«Вхід з дому для працівників» on «Система» («СК-45», D4): on or off, and who moved it.
+
+    Since «СК-49» also `personal_permits`: how many floor people hold their own
+    switch «Вхід без QR-коду», so the plant's switch is not read as the whole truth.
+    """
+    return {"status": "success", "data": await home_login.switch_state(db)}
 
 
 @router.put(
