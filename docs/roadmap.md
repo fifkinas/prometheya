@@ -148,12 +148,11 @@ The owner's ask of 03.10.2026: what a badge is and what it is for, what one work
 
 ## Scanners — the system to its ideal (05.10.2026)
 
-Open again on 04.12.2026 by the owner's ask: somebody who works in another building has no table screen to scan, and entry from home should be switched on person by person. Designed on Fable 04.12.2026 (plan P-179), approved the same day. The batch's earlier rows are in `docs/roadmap-archive.md`.
+Open again on 04.12.2026 by the owner's ask: somebody who works in another building has no table screen to scan. Designed on Fable 04.12.2026 (plan P-179), approved the same day; «СК-49», entry from home person by person, withdrawn by the owner the same evening — the home door opens to every worker by the plant's switch on «Система», which he turns on himself (plan P-179 amendment 2). The batch's earlier rows are in `docs/roadmap-archive.md`.
 
 | # | What | Status | Date |
 |---|---|---|---|
-| СК-48 | «Вхід без QR-коду», a switch on the person's card («Права»), set by the shift lead, the director or the programmer over a lower person, journalled and announced. On a password post — management and the office group — it lets the first password be set away from the plant: the keeper opens an hour and reads six digits over the phone (the outside partner's road, now for this one plant account); the daily entry was password + Telegram already. A full worker session without a table code is refused. Plan P-179 D1, D2, D4. ≈ 0,5 d | designed | 04.12.2026 |
-| СК-49 | The same switch on a floor post is that person's own permit for «Вхід з дому» («СК-45») while the plant's switch on «Система» is off, so the read-only door (pay, output and norm, profile) opens person by person before it opens to everybody; the login page offers the door once anybody holds a permit and says nothing about who. Plan P-179 D3. ≈ 0,3 d | designed | 04.12.2026 |
+| СК-48 | «Вхід без QR-коду», a switch on the person's card («Права»), set by the shift lead, the director or the programmer over a lower person, journalled and announced. On a password post — management and the office group — it lets the first password be set away from the plant: the keeper opens an hour and reads six digits over the phone (the outside partner's road, now for this one plant account); the daily entry was password + Telegram already. A full worker session without a table code is refused. On a floor post the switch is refused: the home door is the plant's switch on «Система» (amendment 2). Plan P-179 D1, D2, D4. ≈ 0,5 d | designed | 04.12.2026 |
 
 ## Batch Ц — the entrance by badge and the day plan (10.10.2026)
 
