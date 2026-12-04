@@ -146,6 +146,15 @@ The owner's ask of 03.10.2026: what a badge is and what it is for, what one work
 | Ф-9 | The network by purchase wave — the owner's three waves of 03.10.2026, priced on opened pages in the doc «Сеть по волнам: шлюз и цена каждой» (https://claude.ai/code/artifact/cb98f950-4c49-4ff0-94b8-389ac357e488): wave 1 the pilot as it stands (≈ ₴26k new); wave 2, 25 places, on the plant's Archer AX53 + one TL-SG108 (₴1,189) — ≈ ₴459k new / ≈ ₴420k at the Shostka tablet price; wave 3, a hundred places, the RB5009 gateway (₴9,675, moved from wave 2 on 03.10.2026 ≈ 15:00) + the CRS326 core — ≈ ₴1,057k / ≈ ₴974k; all three ≈ ₴1,54 M / ≈ ₴1,42 M, unchanged by the move. WireGuard on the AX53 switched on by the owner on 03.10.2026; the laptop client and the check from outside are his clicks; `docs/network-pilot.md` «Remote access from home — WireGuard on the AX53» | decided | 03.10.2026 |
 | Ф-10 | The mini-PCs: are they needed at all beside the tablets, and the system that configures the ones that stay (an image + `bootstrap.sh`, a config pushed from the server, or the agent updating itself) — a Fable pass after the pilot's six numbers and the first UES printer on `1_1` (plan D11) | planned | 03.10.2026 |
 
+## Scanners — the system to its ideal (05.10.2026)
+
+Open again on 04.12.2026 by the owner's ask: somebody who works in another building has no table screen to scan, and entry from home should be switched on person by person. Designed on Fable 04.12.2026 (plan P-179), approved the same day. The batch's earlier rows are in `docs/roadmap-archive.md`.
+
+| # | What | Status | Date |
+|---|---|---|---|
+| СК-48 | «Вхід без QR-коду», a switch on the person's card («Права»), set by the shift lead, the director or the programmer over a lower person, journalled and announced. On a password post — management and the office group — it lets the first password be set away from the plant: the keeper opens an hour and reads six digits over the phone (the outside partner's road, now for this one plant account); the daily entry was password + Telegram already. A full worker session without a table code is refused. Plan P-179 D1, D2, D4. ≈ 0,5 d | designed | 04.12.2026 |
+| СК-49 | The same switch on a floor post is that person's own permit for «Вхід з дому» («СК-45») while the plant's switch on «Система» is off, so the read-only door (pay, output and norm, profile) opens person by person before it opens to everybody; the login page offers the door once anybody holds a permit and says nothing about who. Plan P-179 D3. ≈ 0,3 d | designed | 04.12.2026 |
+
 ## Batch Ц — the entrance by badge and the day plan (10.10.2026)
 
 | Item | What | Status | Date |
