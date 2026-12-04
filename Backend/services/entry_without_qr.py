@@ -28,7 +28,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from sqlalchemy import exists, func, select
+from sqlalchemy import ColumnElement, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.home_session import home_login_enabled, read_auth_settings, revoke_home_sessions
@@ -91,7 +91,7 @@ def view(worker: Worker, viewer: Worker) -> dict[str, Any]:
     }
 
 
-def _floor_permit():
+def _floor_permit() -> tuple[ColumnElement[bool], ...]:
     """A non-archived person on a floor post holding the switch, as a WHERE clause."""
     return (
         Worker.entry_without_qr.is_(True),
