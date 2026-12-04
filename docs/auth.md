@@ -478,8 +478,7 @@ with a stale cookie needs.
 **Five conditions, asked at every request** (`home_door_open`, D3), in order:
 the plant's switch «Вхід з дому для працівників» on «Система»
 (`auth_settings.home_login_enabled`, one row, off by default, `MANAGE_SYSTEM`,
-journalled under «Доступ») **or, since «СК-49», the person's own switch
-«Вхід без QR-коду»** (`workers.entry_without_qr`); the account is not archived; no promotion is
+journalled under «Доступ»); the account is not archived; no promotion is
 pending (`promotion_step`), and then it is not a password post
 (`password_2fa_roles()`); a home password is set; and the chat bound now is the chat the password was set from
 (`home_password_chat_id`) **and** the password is no older than that binding
@@ -543,9 +542,6 @@ single-use, 24 h, honoured only from that chat; it clears the password and ends
 every home session. `DELETE /auth/profile/home-login` switches it off;
 `DELETE …/sessions/{id}` ends one. `/auth/identify` carries `home_login` (the
 switch) on all three answers, so the login page knows whether to offer the door.
-Since «СК-49» it is the plant's switch OR anybody on a floor post, not archived,
-holding «Вхід без QR-коду» — one boolean for every contact, never a per-contact
-answer (`entry_without_qr.any_personal_permit`).
 
 **Signing in from home.** `POST /home/login` with the number and the password.
 The door FAILS CLOSED: it pings Redis first and answers 503 «Вхід з дому тимчасово
@@ -619,35 +615,31 @@ SameSite-lax cookie past its seven-day script-storage cap is only provable on a
 real iPhone (the cookie is server-set and HttpOnly, which ITP is not meant to
 cap). Tests: `tests/test_home_login.py`.
 
-## «Вхід без QR-коду» — one switch on the person's card («СК-48», «СК-49», P-179)
+## «Вхід без QR-коду» — one switch on the card of a password post («СК-48», P-179)
 
-The owner, 04.12.2026: an HR manager in another building has no screen to scan,
-and any person should be able to come in from home. The design is one column,
-`workers.entry_without_qr`, and one switch on the «Права» tab; its meaning is the
-person's bundle, read at use. `services/entry_without_qr.py`.
+The owner, 04.12.2026: an HR manager in another building has no screen to scan.
+The design is one column, `workers.entry_without_qr`, and one switch on the
+«Права» tab, for people on a password post (`password_2fa_roles()`) only.
+`services/entry_without_qr.py`. («СК-49», the same column as a personal permit
+for «Вхід з дому» on a floor post, was dropped the same day: the home door opens
+for every worker by the plant's switch on «Система», never person by person, and
+the column never touches `home_door_open` or `/auth/identify`'s `home_login`.)
 
-- **On a password post** (`password_2fa_roles()`, `kind: "password"`) it opens the
-  partner's road for a plant account: the keeper's «Відкрити вікно для пароля»
-  stamps the hour and mints the six digits («The first password…» above),
-  `/auth/identify` answers `promoted` with a ticket inside the hour,
-  `/auth/set-first-password` accepts the account, then the bot's own door binds
-  Telegram by payroll number and that password. The three places ask one helper,
-  `auth_service.remote_first_password(worker, bundle)` — the bundle is external OR
-  the card holds the switch — so they cannot drift. **Only the button opens the
-  road** (A1): the four events that stamp a partner's hour stamp nothing on a
-  switched plant account, and a switch on an account that already has a password
-  changes nothing until a reset. The 09.10.2026 finding stays closed: a ticket
-  from before a reset sets nothing without a code minted after it.
-  The sentence under the switch: «Перший пароль можна задати без заводу: за кодом,
-  який керівник зміни продиктує телефоном.»
-- **On a floor post** (`kind: "floor"`) it is the person's own permit for «Вхід з
-  дому» while the plant's switch is off (A2): `home_door_open`'s first condition
-  is «the plant's switch OR this person's switch», the other four stand, and every
-  caller reaches the switch through `home_door_open`. The home password is still
-  set at the plant (the floor proof, a known phone, a bound chat). The sentence:
-  «Може читати свій кабінет з дому: зарплата, виробіток, норма. Працювати за
-  столом — лише на заводі.» `/auth/identify`'s `home_login` and «Система»'s
-  `personal_permits` count only these people.
+- **What it opens.** The partner's road for a plant account: the keeper's
+  «Відкрити вікно для пароля» stamps the hour and mints the six digits («The first
+  password…» above), `/auth/identify` answers `promoted` with a ticket inside the
+  hour, `/auth/set-first-password` accepts the account, then the bot's own door
+  binds Telegram by payroll number and that password. The three places ask one
+  helper, `auth_service.remote_first_password(worker, bundle)` — the bundle is
+  external, OR the card holds the switch and the bundle is a password post — so
+  they cannot drift. A card that held the switch and moved to a floor post keeps
+  the column, and it opens nothing there. **Only the button opens the road** (A1):
+  the four events that stamp a partner's hour stamp nothing on a switched plant
+  account, and a switch on an account that already has a password changes nothing
+  until a reset. The 09.10.2026 finding stays closed: a ticket from before a reset
+  sets nothing without a code minted after it. The sentence under the switch:
+  «Перший пароль можна задати без заводу: за кодом, який керівник зміни продиктує
+  телефоном.»
 - **Refused by design (D4): a worker session without a table's code.** The switch
   mints no worker cookie, badge, table PIN or floor proof; the table code stays
   the only proof that a person stands in the hall.
@@ -656,20 +648,20 @@ person's bundle, read at use. `services/entry_without_qr.py`.
 `clear-telegram` and with exactly its gate: `MANAGE_SYSTEM` on the route, then
 `has_supervisor_authority` (rank ≥ 5) — «Вхід без QR-коду вмикає керівник зміни,
 директор або програміст» — never on oneself (400 «Собі цей перемикач не
-вмикають»), `assert_can_manage` with today's sentence, and 409 «Людина в архіві —
-перемикач не має сенсу». Rate-limit bucket `worker_password`. The row is locked;
-setting the state the card holds writes nothing. A change writes the action log
-under «Доступ» and the person's journal — «Увімкнув вхід без QR-коду для '{ПІБ}'
+вмикають»), `assert_can_manage` with today's sentence, 409 «Людина в архіві —
+перемикач не має сенсу», and on a floor post, either way, 409 «Перемикач діє лише
+для посад із входом за паролем. Вхід з дому для працівників вмикається на
+«Система».» Rate-limit bucket `worker_password`. The row is locked; setting the
+state the card holds writes nothing. A change writes the action log under
+«Доступ» and the person's journal — «Увімкнув вхід без QR-коду для '{ПІБ}'
 (№{code})» / «Вимкнув …» — and is announced through `power_watch`. **Switching off
 closes what the switch opened, in the same transaction:** on a plant account with
-no password the hour and the Redis code `first_pw_code:{id}` go; on a floor post
-while the plant's switch is off the person's home sessions end («Вимкнено вхід
-без QR-коду»).
+no password the hour and the Redis code `first_pw_code:{id}` go.
 
 **What the card is told.** `GET /admin/worker/{id}/permissions` ships
-`entry_without_qr: {enabled, can_set, kind, sentence}`; `can_set` is the route's
-gate as a question. `GET /admin/home-login` (and the PUT's answer) carry
-`personal_permits`.
+`entry_without_qr: {enabled, can_set, kind: "password", sentence}` on a password
+post and `null` on a floor post, so the screen draws nothing there; `can_set` is
+the route's gate as a question.
 
 Tests: `tests/test_entry_without_qr.py`.
 

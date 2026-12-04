@@ -65,7 +65,7 @@ from core.security import promotion_step
 from core.sessions import device_label_from
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, AuthSettings, HomeSession, Worker
-from services import entry_without_qr, payments, self_production, self_profile, telegram_service
+from services import payments, self_production, self_profile, telegram_service
 from services.auth_service import _find_by_contact, normalise_contact
 
 # --- Sentences a person reads -------------------------------------------------
@@ -732,15 +732,6 @@ def switch_view(settings: AuthSettings | None) -> dict[str, Any]:
     }
 
 
-async def switch_state(db: AsyncSession) -> dict[str, Any]:
-    """The read behind the switch's card on «Система»: the plant's switch, who
-    moved it, and how many floor people hold a personal permit («СК-49»)."""
-    return {
-        **switch_view(await read_auth_settings(db)),
-        "personal_permits": await entry_without_qr.personal_permits(db),
-    }
-
-
 async def set_switch(db: AsyncSession, enabled: bool, actor: Worker) -> dict[str, Any]:
     """Turn the home door on or off for the whole plant, journalled.
 
@@ -774,4 +765,4 @@ async def set_switch(db: AsyncSession, enabled: bool, actor: Worker) -> dict[str
         )
     )
     await db.commit()
-    return await switch_state(db)
+    return switch_view(await read_auth_settings(db))

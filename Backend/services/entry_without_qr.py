@@ -1,15 +1,15 @@
-"""«Вхід без QR-коду»: one switch on the person's card («СК-48», «СК-49», plan P-179).
+"""«Вхід без QR-коду»: one switch on the card of a person on a password post («СК-48», plan P-179).
 
-One column, `workers.entry_without_qr`, and what it means is decided by the
-person's bundle at use, never stored twice:
+One column, `workers.entry_without_qr`. On a password post
+(`password_2fa_roles()`) it lets the keeper's «Відкрити вікно для пароля» open
+the partner's road for this plant account — the hour and six digits read over
+the phone, so the first password is set away from the plant
+(`auth_service.remote_first_password`, the three places of P-179 A1).
 
-- on a password post it lets the keeper's «Відкрити вікно для пароля» open the
-  partner's road for this plant account — the hour and six digits read over the
-  phone, so the first password is set away from the plant
-  (`auth_service.remote_first_password`, the three places of P-179 A1);
-- on a floor post it is the person's own permit for the read-only door
-  «Вхід з дому» while the plant's switch is off
-  (`core.home_session.home_door_open`, P-179 A2).
+The switch exists on password posts only. The owner dropped «СК-49» on
+04.12.2026: «Вхід з дому» opens for every worker by the plant's switch on
+«Система», never person by person, so on a floor post the route refuses and
+the card is told nothing. The column does not touch the home door at all.
 
 Nothing else moves. A worker session is never minted without a table's code
 (D4): the switch opens no route that seats, prints, marks or mints a badge.
@@ -19,19 +19,17 @@ route, rank 5 and up here, the ladder, never on oneself; an archived person is
 refused. Every change is journalled under «Доступ», written to the person's own
 journal and announced through `power_watch`. Switching off closes what the
 switch had opened, in the same transaction: the hour and the keeper's code on a
-plant account with no password, and the person's home sessions on a floor post
-while the plant's switch is off.
+plant account with no password.
 """
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, exists, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.home_session import home_login_enabled, read_auth_settings, revoke_home_sessions
 from core.logger import logger
 from core.permissions import Permission
 from core.redis_client import redis_client
@@ -47,26 +45,21 @@ from services.auth_service import FIRST_WINDOW_CODE_FAILS_PREFIX, FIRST_WINDOW_C
 RANK_REFUSAL = "Вхід без QR-коду вмикає керівник зміни, директор або програміст"
 SELF_REFUSAL = "Собі цей перемикач не вмикають"
 ARCHIVED_REFUSAL = "Людина в архіві — перемикач не має сенсу"
+FLOOR_POST_REFUSAL = (
+    "Перемикач діє лише для посад із входом за паролем. "
+    "Вхід з дому для працівників вмикається на «Система»."
+)
 NOT_FOUND = "Співробітника не знайдено"
 
 PASSWORD_SENTENCE = (
     "Перший пароль можна задати без заводу: за кодом, який керівник зміни продиктує телефоном."  # noqa: S105 — a sentence
 )
-FLOOR_SENTENCE = (
-    "Може читати свій кабінет з дому: зарплата, виробіток, норма. "
-    "Працювати за столом — лише на заводі."
-)
-
 JOURNAL = "Доступ"
-# Why a home session ended, as the person's list of sessions shows it.
-REASON_SWITCHED_OFF = "Вимкнено вхід без QR-коду"
-
-Kind = Literal["password", "floor"]
 
 
-def kind_of(worker: Worker) -> Kind:
-    """Which of the two meanings the switch has on this card now: the bundle decides."""
-    return "password" if worker.system_role in password_2fa_roles() else "floor"
+def password_post(worker: Worker) -> bool:
+    """Whether the switch exists on this card now: the bundle decides, read at use."""
+    return worker.system_role in password_2fa_roles()
 
 
 def can_set(viewer: Worker, worker: Worker) -> bool:
@@ -77,48 +70,28 @@ def can_set(viewer: Worker, worker: Worker) -> bool:
         and viewer.id != worker.id
         and can_manage(viewer, worker)
         and worker.archived_at is None
+        and password_post(worker)
     )
 
 
-def view(worker: Worker, viewer: Worker) -> dict[str, Any]:
-    """What the «Права» tab is told: the state, whether this reader may set it, and why it matters."""
-    kind = kind_of(worker)
+def view(worker: Worker, viewer: Worker) -> dict[str, Any] | None:
+    """What the «Права» tab is told: the state, whether this reader may set it, and why it matters.
+
+    None on a floor post, so the screen draws nothing there.
+    """
+    if not password_post(worker):
+        return None
     return {
         "enabled": bool(worker.entry_without_qr),
         "can_set": can_set(viewer, worker),
-        "kind": kind,
-        "sentence": PASSWORD_SENTENCE if kind == "password" else FLOOR_SENTENCE,
+        "kind": "password",
+        "sentence": PASSWORD_SENTENCE,
     }
-
-
-def _floor_permit() -> tuple[ColumnElement[bool], ...]:
-    """A non-archived person on a floor post holding the switch, as a WHERE clause."""
-    return (
-        Worker.entry_without_qr.is_(True),
-        Worker.archived_at.is_(None),
-        Worker.system_role.notin_(password_2fa_roles()),
-    )
-
-
-async def personal_permits(db: AsyncSession) -> int:
-    """How many people on floor posts hold the switch — «Особистий дозвіл мають: N»."""
-    return int(
-        (await db.execute(select(func.count(Worker.id)).where(*_floor_permit()))).scalar_one()
-    )
-
-
-async def any_personal_permit(db: AsyncSession) -> bool:
-    """Whether anybody holds a personal permit for the home door (A2).
-
-    `/auth/identify` ORs this into its `home_login` flag: one boolean about the
-    plant, the same for every contact, never an answer about the person typed.
-    """
-    return bool((await db.execute(select(exists().where(*_floor_permit())))).scalar())
 
 
 async def set_switch(
     db: AsyncSession, worker_id: int, enabled: bool, current_user: Worker
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     """`PUT /admin/worker/{id}/entry-without-qr`: turn the switch on or off, journalled.
 
     The row is locked first, so a keeper's button pressed in the same moment
@@ -137,13 +110,15 @@ async def set_switch(
     assert_can_manage(current_user, worker)
     if worker.archived_at is not None:
         raise HTTPException(status_code=409, detail=ARCHIVED_REFUSAL)
+    if not password_post(worker):
+        raise HTTPException(status_code=409, detail=FLOOR_POST_REFUSAL)
 
     if bool(worker.entry_without_qr) == enabled:
         return view(worker, current_user)
 
     worker.entry_without_qr = enabled
     if not enabled:
-        await _close_what_it_opened(db, worker)
+        await _close_what_it_opened(worker)
 
     verb = "Увімкнув" if enabled else "Вимкнув"
     line = f"{verb} вхід без QR-коду для '{worker.full_name}' (№{worker.unique_code})"
@@ -173,16 +148,13 @@ async def set_switch(
     return view(worker, current_user)
 
 
-async def _close_what_it_opened(db: AsyncSession, worker: Worker) -> None:
-    """Switching off shuts the roads the switch had opened; the caller commits.
+async def _close_what_it_opened(worker: Worker) -> None:
+    """Switching off shuts the road the switch had opened; the caller commits.
 
     A plant account with no password: the hour and the keeper's code go, so a
     code already read over the phone sets nothing. Redis first: failing there
     raises before the commit, so the switch is never reported off while its
-    code still lives. A floor post
-    while the plant's switch is off: the person's home sessions end, so the list
-    on the phone says why the door shut (the door itself is shut by
-    `home_door_open` at the next request either way).
+    code still lives.
     """
     plant_account = not is_external_role(worker.system_role)
     if plant_account and not worker.password_hash and not worker.pin_code:
@@ -191,5 +163,3 @@ async def _close_what_it_opened(db: AsyncSession, worker: Worker) -> None:
             f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{worker.id}",
         )
         worker.first_password_open_until = None
-    if kind_of(worker) == "floor" and not home_login_enabled(await read_auth_settings(db)):
-        await revoke_home_sessions(db, worker.id, REASON_SWITCHED_OFF)

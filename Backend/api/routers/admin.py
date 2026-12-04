@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.home_session import read_auth_settings
 from core.permissions import Permission
 from core.post_groups import PICKER_HEADINGS, POST_GROUP_LABELS, picker_heading
 from core.ratelimit import RateLimit, client_ip
@@ -1970,11 +1971,12 @@ async def put_entry_without_qr(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    """«Вхід без QR-коду» on the «Права» tab («СК-48», «СК-49», P-179 A3).
+    """«Вхід без QR-коду» on the «Права» tab («СК-48», P-179 A3).
 
     The gate of `clear-telegram` exactly: MANAGE_SYSTEM here, rank 5, the
-    ladder and never yourself in the service, 409 on an archived person, and
-    its rate-limit bucket. Journalled under «Доступ», announced through
+    ladder and never yourself in the service, 409 on an archived person or a
+    floor post (the switch exists on password posts only), and its rate-limit
+    bucket. Journalled under «Доступ», announced through
     `power_watch`. See `services/entry_without_qr.py`.
     """
     return {
@@ -2026,12 +2028,8 @@ async def get_home_login_switch(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    """«Вхід з дому для працівників» on «Система» («СК-45», D4): on or off, and who moved it.
-
-    Since «СК-49» also `personal_permits`: how many floor people hold their own
-    switch «Вхід без QR-коду», so the plant's switch is not read as the whole truth.
-    """
-    return {"status": "success", "data": await home_login.switch_state(db)}
+    """«Вхід з дому для працівників» on «Система» («СК-45», D4): on or off, and who moved it."""
+    return {"status": "success", "data": home_login.switch_view(await read_auth_settings(db))}
 
 
 @router.put(

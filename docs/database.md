@@ -3286,9 +3286,9 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 
 ## The person's switch «Вхід без QR-коду» (`workers.entry_without_qr`, `d9f3b6a2c418`)
 
-«СК-48», «СК-49», 04.12.2026 (plan P-179, amendment 1). One migration after `c5e1a7d93f42`. The rule and its surfaces: `docs/auth.md` «Вхід без QR-коду».
+«СК-48», 04.12.2026 (plan P-179, amendment 1; «СК-49» dropped the same day). One migration after `c5e1a7d93f42`. The rule and its surfaces: `docs/auth.md` «Вхід без QR-коду».
 
-- **`workers.entry_without_qr`** — `BOOLEAN NOT NULL DEFAULT false`, the shape of `must_change_password` (`Boolean, default=False, server_default="false", nullable=False`). What it means is read from the bundle at use: the partner's road for a plant account on a password post, the person's own permit for the home door on a floor post. In a merge it is `KEPT` (`worker_merge.CARD_FATES`): the kept card keeps its own, like the two rights arrays.
+- **`workers.entry_without_qr`** — `BOOLEAN NOT NULL DEFAULT false`, the shape of `must_change_password` (`Boolean, default=False, server_default="false", nullable=False`). It counts on a password post only, read from the bundle at use: the partner's road for a plant account. A card that held it and moved to a floor post keeps the column, and it opens nothing there; it never touches the home door. In a merge it is `KEPT` (`worker_merge.CARD_FATES`): the kept card keeps its own, like the two rights arrays.
 - **No named constraint, so no `CONSTRAINT_MESSAGES` line.** A NOT NULL boolean refuses nothing a person can send.
 - **Nothing to repair (invariant 10).** The column is new, and the server default fills every row with false — today's behaviour for everybody.
 - **Down** drops the column and prints how many switches were on; nothing else reads it.

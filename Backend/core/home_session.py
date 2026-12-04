@@ -157,17 +157,11 @@ def home_door_open(worker: Worker, settings: AuthSettings | None) -> ClosedReaso
     cleared and bound again keeps its id (a private chat's id is the
     person's own), so the password must also be no older than `tg_bound_at`,
     which both bind sites stamp; NULL there means «bound before the column».
-
-    The first condition is the plant's switch OR the person's own
-    `entry_without_qr` («СК-49», P-179 A2): a floor person may be let in
-    before the door opens to everybody. The other four stand as they were — a
-    switched password post still reads the management sentence. Every caller
-    reaches the switch through here, never by reading `home_login_enabled`.
     """
     # Imported here: core.security imports the registries the other way round.
     from core.security import promotion_step
 
-    if not (home_login_enabled(settings) or worker.entry_without_qr):
+    if not home_login_enabled(settings):
         return "switch_off"
     if worker.archived_at is not None:
         return "archived"

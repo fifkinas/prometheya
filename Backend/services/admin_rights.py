@@ -537,8 +537,8 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         "rank": role_rank(worker.system_role),
         "blocked": _person_blocks(worker),
         "viewer_permissions": [p.value for p in permissions_for(viewer)],
-        # «СК-48», «СК-49»: the switch «Вхід без QR-коду», whether this reader
-        # may move it, and the sentence its meaning on this bundle earns.
+        # «СК-48»: the switch «Вхід без QR-коду», whether this reader may move
+        # it, and its sentence; None on a floor post, where it does not exist.
         "entry_without_qr": entry_without_qr.view(worker, viewer),
     }
 

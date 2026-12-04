@@ -1,10 +1,11 @@
-"""«Вхід без QR-коду»: one switch on the person's card («СК-48», «СК-49», plan P-179).
+"""«Вхід без QR-коду»: one switch on the card of a password post («СК-48», plan P-179).
 
-On a password post the switch lets the keeper's button open the partner's road
-for a plant account — the hour and six digits read over the phone (A1). On a
-floor post it is the person's own permit for the read-only door from home while
-the plant's switch is off (A2). With the switch off every answer is today's,
-and nothing here mints a worker session without a table's code (D4).
+The switch lets the keeper's button open the partner's road for a plant
+account — the hour and six digits read over the phone (A1). It exists on
+password posts only: «СК-49» was dropped on 04.12.2026, so a floor post's
+switch is refused and the home door answers exactly as on dev. With the switch
+off every answer is today's, and nothing here mints a worker session without a
+table's code (D4).
 
 Nothing reaches Telegram: the conftest stub, or a recorder over the same
 `send_message`. People are fictional.
@@ -25,7 +26,7 @@ from core.permissions import Permission
 from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.timeutils import now_kyiv
-from database.models import AdminActionLog, HomeSession, Worker, WorkerJournalEntry
+from database.models import AdminActionLog, Worker, WorkerJournalEntry
 from services import entry_without_qr, power_watch, telegram_service
 from services.admin_rights import apply_post_rights
 from services.auth_service import (
@@ -33,6 +34,7 @@ from services.auth_service import (
     FIRST_WINDOW_CODE_REFUSAL,
     PROMOTED_NEEDS_A_KEEPER,
     RESET_NEEDS_A_KEEPER,
+    remote_first_password,
 )
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
@@ -406,9 +408,9 @@ async def test_the_four_events_alone_open_nothing_on_a_switched_plant_account(
     await _switch(client, auth_cookie, keeper, born)
     assert (await _reload(db, born.id)).first_password_open_until is None
 
-    # A bundle change onto a password post.
-    welder = await make_worker("worker", phone=_phone())
-    await _switch(client, auth_cookie, keeper, welder)
+    # A bundle change onto a password post. The switch cannot be set on a
+    # floor post, so this card holds it from an earlier password post.
+    welder = await make_worker("worker", phone=_phone(), entry_without_qr=True)
     moved = await client.put(
         f"/api/v1/admin/worker/{welder.id}/role",
         json={"system_role": "senior"},
@@ -418,8 +420,9 @@ async def test_the_four_events_alone_open_nothing_on_a_switched_plant_account(
     assert (await _reload(db, welder.id)).first_password_open_until is None
 
     # A post change onto a password post.
-    solderer = await make_worker("worker", phone=_phone(), specialization="solderer")
-    await _switch(client, auth_cookie, keeper, solderer)
+    solderer = await make_worker(
+        "worker", phone=_phone(), specialization="solderer", entry_without_qr=True
+    )
     solderer = await _reload(db, solderer.id)
     await apply_post_rights(
         db,
@@ -566,7 +569,7 @@ async def test_every_change_is_journalled_and_announced(
     client, db, make_worker, auth_cookie, announced
 ):
     lead = await _keeper(make_worker)
-    person = await make_worker("worker", full_name="Зварник Остап")
+    person = await make_worker("senior", full_name="Зварник Остап")
 
     on = await _switch(client, auth_cookie, lead, person)
     again = await _switch(client, auth_cookie, lead, person)
@@ -610,111 +613,69 @@ async def test_every_change_is_journalled_and_announced(
 
 
 # ---------------------------------------------------------------------------
-# The door from home: the person's own permit
+# A floor post: no switch, and the door from home is dev's
 # ---------------------------------------------------------------------------
 
 
-async def test_a_floor_persons_switch_opens_the_home_door_for_him_alone(
+async def test_a_floor_posts_switch_is_refused_with_the_sentence(
     client, db, make_worker, auth_cookie
 ):
-    await _plant_switch(db, False)
     lead = await _keeper(make_worker)
-    permitted = await _armed(make_worker, db)
-    neighbour = await _armed(make_worker, db)
-    assert (await _switch(client, auth_cookie, lead, permitted)).status_code == 200
-    settings = await hs.read_auth_settings(db)
-    permitted = await _reload(db, permitted.id)
-
-    assert hs.home_door_open(permitted, settings) is None
-    assert hs.home_door_open(neighbour, settings) == "switch_off"
-    assert (
-        await client.get(HOME_CHECK, headers=await _home_cookie(db, permitted))
-    ).status_code == 200
-    assert (
-        await client.get(HOME_CHECK, headers=await _home_cookie(db, neighbour))
-    ).status_code == 401
-
-
-async def test_an_archived_switched_person_is_shut_out(db, make_worker):
-    await _plant_switch(db, False)
-    gone = await _armed(make_worker, db, entry_without_qr=True, archived_at=now_kyiv())
-
-    assert hs.home_door_open(gone, await hs.read_auth_settings(db)) == "archived"
-
-
-async def test_a_switched_password_post_reads_the_management_sentence(db, make_worker):
-    await _plant_switch(db, False)
-    manager = await _armed(make_worker, db, role="senior", entry_without_qr=True)
-
-    assert hs.home_door_open(manager, await hs.read_auth_settings(db)) == "management"
-
-
-async def test_switching_off_ends_the_persons_home_sessions_while_the_plant_is_off(
-    client, db, make_worker, auth_cookie
-):
-    await _plant_switch(db, False)
-    lead = await _keeper(make_worker)
-    person = await _armed(make_worker, db)
-    await _switch(client, auth_cookie, lead, person)
-    person = await _reload(db, person.id)
-    headers = await _home_cookie(db, person)
-    assert (await client.get(HOME_CHECK, headers=headers)).status_code == 200
-
-    off = await _switch(client, auth_cookie, lead, person, enabled=False)
-
-    assert off.status_code == 200, off.text
-    rows = (
-        (
-            await db.execute(
-                select(HomeSession)
-                .where(HomeSession.worker_id == person.id)
-                .execution_options(populate_existing=True)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    assert rows and all(row.revoked_at is not None for row in rows)
-    assert {row.revoked_reason for row in rows} == {entry_without_qr.REASON_SWITCHED_OFF}
-    assert (await client.get(HOME_CHECK, headers=headers)).status_code == 401
-
-
-async def test_identify_says_the_same_home_login_for_a_switched_and_an_unswitched_contact(
-    client, db, make_worker, auth_cookie
-):
-    await _plant_switch(db, False)
-    lead = await _keeper(make_worker)
-    permitted = await _armed(make_worker, db)
-    other = await make_worker("worker", phone=_phone())
-    office = await make_worker("senior", phone=_phone())
-
-    # A switched password post is no permit for the home door.
-    await _switch(client, auth_cookie, lead, office)
-    assert (await _identify(client, other.phone)).json()["home_login"] is False
-
-    await _switch(client, auth_cookie, lead, permitted)
-    switched = await _identify(client, permitted.phone)
-    unswitched = await _identify(client, other.phone)
-    stranger = await _identify(client, _phone())
-
-    assert switched.json()["home_login"] is True
-    assert switched.json() == unswitched.json() == stranger.json()
-
-
-async def test_the_system_card_counts_the_personal_permits(client, db, make_worker, auth_cookie):
-    await _plant_switch(db, False)
-    lead = await _keeper(make_worker)
-    director = await _keeper(make_worker, role="super_admin")
-    before = (await client.get(HOME_SWITCH, headers=auth_cookie(director))).json()["data"]
     floor = await make_worker("worker")
-    office = await make_worker("senior")
-    await _switch(client, auth_cookie, lead, floor)
-    await _switch(client, auth_cookie, lead, office)
 
-    after = (await client.get(HOME_SWITCH, headers=auth_cookie(director))).json()["data"]
+    on = await _switch(client, auth_cookie, lead, floor)
+    off = await _switch(client, auth_cookie, lead, floor, enabled=False)
 
-    assert after["enabled"] is False
-    assert after["personal_permits"] == before["personal_permits"] + 1
+    for refused in (on, off):
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"] == (
+            "Перемикач діє лише для посад із входом за паролем. "
+            "Вхід з дому для працівників вмикається на «Система»."
+        )
+    assert (await _reload(db, floor.id)).entry_without_qr is False
+
+
+async def test_a_column_left_on_a_floor_post_opens_no_road(db, make_worker):
+    # A card that held the switch on a password post and moved to the floor.
+    moved = await make_worker(
+        "worker",
+        phone=_phone(),
+        entry_without_qr=True,
+        first_password_open_until=now_kyiv() + timedelta(minutes=30),
+    )
+
+    assert remote_first_password(moved, moved.system_role) is False
+
+
+async def test_the_home_door_and_identify_answer_as_on_dev_with_a_switched_password_post(
+    client, db, make_worker, auth_cookie
+):
+    lead = await _keeper(make_worker)
+    office = await _armed(make_worker, db, role="senior")
+    floor = await _armed(make_worker, db)
+    assert (await _switch(client, auth_cookie, lead, office)).status_code == 200
+    office = await _reload(db, office.id)
+
+    await _plant_switch(db, False)
+    settings = await hs.read_auth_settings(db)
+    assert hs.home_door_open(office, settings) == "switch_off"
+    assert hs.home_door_open(floor, settings) == "switch_off"
+    assert (await _identify(client, floor.phone)).json()["home_login"] is False
+    assert (await _identify(client, _phone())).json()["home_login"] is False
+
+    await _plant_switch(db, True)
+    settings = await hs.read_auth_settings(db)
+    assert hs.home_door_open(office, settings) == "management"
+    assert hs.home_door_open(floor, settings) is None
+    assert (await _identify(client, floor.phone)).json()["home_login"] is True
+
+
+async def test_the_system_card_is_dev_s(client, db, make_worker, auth_cookie):
+    director = await _keeper(make_worker, role="super_admin")
+
+    card = (await client.get(HOME_SWITCH, headers=auth_cookie(director))).json()["data"]
+
+    assert "personal_permits" not in card
 
 
 # ---------------------------------------------------------------------------
@@ -741,11 +702,6 @@ async def test_the_rights_tab_names_the_switch_by_the_bundle(client, db, make_wo
         "kind": "password",
         "sentence": entry_without_qr.PASSWORD_SENTENCE,
     }
-    assert await block(lead, floor) == {
-        "enabled": False,
-        "can_set": True,
-        "kind": "floor",
-        "sentence": entry_without_qr.FLOOR_SENTENCE,
-    }
-    assert (await block(hr, floor))["can_set"] is False
+    assert await block(lead, floor) is None
+    assert (await block(hr, office))["can_set"] is False
     assert (await block(lead, lead))["can_set"] is False

@@ -1,4 +1,4 @@
-"""«СК-48», «СК-49»: the person's switch «Вхід без QR-коду».
+"""«СК-48»: the switch «Вхід без QR-коду» on the card of a password post.
 
 Revision ID: d9f3b6a2c418
 Revises: c5e1a7d93f42
@@ -7,9 +7,8 @@ Create Date: 2026-12-04
 Plan P-179 with amendment 1 (04.12.2026). One column, `workers.entry_without_qr`,
 BOOLEAN NOT NULL DEFAULT false, the shape of `must_change_password`. On a
 password post it lets the keeper open the partner's road for a plant account
-(the hour and the six digits); on a floor post it is the person's own permit for
-«Вхід з дому» while the plant's switch is off. The rule: `docs/auth.md`
-«Вхід без QR-коду».
+(the hour and the six digits); on a floor post it opens nothing. The rule:
+`docs/auth.md` «Вхід без QR-коду».
 
 Invariant 10 has nothing to repair: the column is new, and the server default
 fills every row with false, which is today's behaviour for everybody. No named

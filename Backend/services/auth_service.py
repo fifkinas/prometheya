@@ -135,8 +135,12 @@ def remote_first_password(worker: Worker, bundle: str | None) -> bool:
     `set_first_password`. Asked at use, so a switch turned off inside an open
     hour shuts the road. Only the keeper's button opens it for a plant
     account: the four events that stamp a partner's hour stamp nothing here.
+    The switch counts on a password post only: a card that held it and moved to
+    a floor post keeps the column, and the column opens nothing there.
     """
-    return is_external_role(bundle) or bool(worker.entry_without_qr)
+    if is_external_role(bundle):
+        return True
+    return bool(worker.entry_without_qr) and bundle in password_2fa_roles()
 
 
 def keeper_window_open(worker: Worker) -> bool:
