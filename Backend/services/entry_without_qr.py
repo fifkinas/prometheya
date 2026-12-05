@@ -57,6 +57,7 @@ FLOOR_POST_REFUSAL = (
     "Вхід з дому для працівників вмикається на «Система»."
 )
 NOT_FOUND = "Співробітника не знайдено"
+MOVED_REFUSAL = "Права цієї людини щойно змінили. Оновіть сторінку і повторіть."
 
 PASSWORD_SENTENCE = (
     "Перший пароль можна задати без заводу: за кодом, який керівник зміни продиктує телефоном."  # noqa: S105 — a sentence
@@ -138,18 +139,37 @@ async def set_switch(
     the switch it committed. The order is bundle, then people, on both paths.
     Turning it off needs no such lock: a late «off» leaves nothing armed.
     """
+    role_code: str | None = None
+    locked_post = False
     if enabled:
         role_code = (
             await db.execute(select(Worker.system_role).where(Worker.id == worker_id))
         ).scalar_one_or_none()
         if role_code is not None:
-            await db.execute(
-                select(Role.id).where(Role.code == role_code).with_for_update(read=True)
+            bundle = (
+                await db.execute(
+                    select(Role.long_session, Role.is_external)
+                    .where(Role.code == role_code)
+                    .with_for_update(read=True)
+                )
+            ).one_or_none()
+            locked_post = (
+                bundle is not None and bool(bundle.long_session) and not bool(bundle.is_external)
             )
-    res = await db.execute(select(Worker).where(Worker.id == worker_id).with_for_update())
+    # Read as committed: a copy already in the session would hide a move.
+    res = await db.execute(
+        select(Worker)
+        .where(Worker.id == worker_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     worker = res.scalar_one_or_none()
     if worker is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
+    # Moved to another bundle between the first read and the row lock: the
+    # share lock sits on the old bundle, so nothing here may be decided.
+    if enabled and worker.system_role != role_code:
+        raise HTTPException(status_code=409, detail=MOVED_REFUSAL)
     if not has_supervisor_authority(current_user):
         raise HTTPException(status_code=403, detail=RANK_REFUSAL)
     # A stolen session must not open a road from home for its own account.
@@ -158,7 +178,8 @@ async def set_switch(
     assert_can_manage(current_user, worker)
     if worker.archived_at is not None:
         raise HTTPException(status_code=409, detail=ARCHIVED_REFUSAL)
-    if not await password_post_now(db, worker.system_role):
+    # On: the bundle row read under the share lock. Off: a fresh read is enough.
+    if not (locked_post if enabled else await password_post_now(db, worker.system_role)):
         raise HTTPException(status_code=409, detail=FLOOR_POST_REFUSAL)
 
     if bool(worker.entry_without_qr) == enabled:

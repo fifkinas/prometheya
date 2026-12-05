@@ -1108,6 +1108,37 @@ async def test_an_edit_that_keeps_the_password_post_clears_nobody(
     assert announced == []
 
 
+async def test_a_move_between_the_bundle_lock_and_the_row_lock_is_refused(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    # The press reads the bundle, takes its row FOR SHARE, and only then locks
+    # the person: a move landing in between leaves the share lock on the old
+    # bundle, so the press must refuse rather than decide on it.
+    keeper = await _keeper(make_worker, role="super_admin")
+    person = await make_worker("senior")
+    execute = db.execute
+
+    async def move_after_the_share_lock(statement, *args, **kwargs):
+        result = await execute(statement, *args, **kwargs)
+        locking = getattr(statement, "_for_update_arg", None)
+        if locking is not None and locking.read:
+            await execute(
+                update(Worker).where(Worker.id == person.id).values(system_role="worker"),
+                execution_options={"synchronize_session": False},
+            )
+        return result
+
+    monkeypatch.setattr(db, "execute", move_after_the_share_lock)
+    refused = await _switch(client, auth_cookie, keeper, person)
+    monkeypatch.undo()
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == entry_without_qr.MOVED_REFUSAL
+    moved = await _reload(db, person.id)
+    assert moved.system_role == "worker"
+    assert moved.entry_without_qr is False
+
+
 async def test_a_write_decision_reads_the_bundle_off_the_table_not_the_cache(db, make_worker):
     # After a blip the cache is the shipped map, where a bundle the plant made
     # is no password post; the clear must not believe it.

@@ -650,7 +650,10 @@ the column never touches `home_door_open` or `/auth/identify`'s `home_login`.)
   the cache. The two presses are serialised on the bundle's row: `update_role`
   takes it FOR UPDATE first and `set_switch` takes it FOR SHARE before it turns a
   switch on, bundle before people on both paths, so a switch turned on during a
-  flip is either refused or cleared by it (`test_concurrency.py`). **Only the
+  flip is either refused or cleared by it (`test_concurrency.py`); the press
+  decides on the bundle row it locked, and a person moved to another bundle
+  between that lock and their own row is refused 409 «Права цієї людини щойно
+  змінили. Оновіть сторінку і повторіть.». **Only the
   button opens the road** (A1):
   the four events that stamp a partner's hour stamp nothing on a switched plant
   account, and a switch on an account that already has a password changes nothing
