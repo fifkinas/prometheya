@@ -54,13 +54,23 @@ NAMES = {
     "long": "PRO-6S3P-21700-EVE50E-01 (стрлк)",
     "capitals": "PRO-16S10P-21700-EVE50E-WWWW",
     "ukrainian": "Щука Ї-200 Ґанок п’ять",
+    # The proofs' long card with a description after the article («НЛ-1b»
+    # correction round: it broke at a hyphen inside the article).
+    "described": "PRO-6S3P-21700-EVE50E-01 (стрлк) для дрона-розвідника, посилена",
 }
-CODES = {"short": "П_1", "long": "Св_1234567890123", "capitals": "Ст_WWWWWW", "ukrainian": "П_ЩЇ’Ґ"}
+CODES = {
+    "short": "П_1",
+    "long": "Св_1234567890123",
+    "capitals": "Ст_WWWWWW",
+    "ukrainian": "П_ЩЇ’Ґ",
+    "described": "СКЛАДАННЯ_10024567",
+}
 PEOPLE = {
     "short": "Ох Ія",
     "long": "Шевченко-Квітка Тарас Петрович",
     "capitals": "WWWWWWWW WWW",
     "ukrainian": "Щербина Ї’жак Ґанна",
+    "described": "Олександра Вишнепольська-Щербатенко",
 }
 SERIAL = "0000002808"
 BADGE_DATA = "0" * 24  # one digit short of a badge: never anybody's credential
@@ -148,10 +158,98 @@ def test_the_look_holds_on_every_roll(kind, card, roll):
     titles = [line.text for line in layout.lines if line.role in TITLE_LINE_ROLES]
     expected = content(kind, card, printer(roll)).title
     if titles:
-        joined = titles[0]
-        for part in titles[1:]:
-            joined += part if joined.endswith("-") else f" {part}"
-        assert joined == expected
+        assert " ".join(titles) == expected
+
+
+@pytest.mark.parametrize(("kind", "card", "roll"), CASES)
+def test_no_line_of_a_drawn_sticker_ends_inside_an_article(kind, card, roll):
+    # «НЛ-1b» correction round: the article — the title up to its first space —
+    # is one token. Only what follows it may go to the next line, at a space.
+    drawn = drawn_or_none(kind, card, roll)
+    if drawn is None:
+        pytest.skip("does not fit drawn: this card prints by the text path (N3)")
+    titles = [line.text for line in drawn.layout.lines if line.role in TITLE_LINE_ROLES]
+    if not titles:
+        pytest.skip("no title on this sticker")
+    title = content(kind, card, printer(roll)).title
+    article = title.split(" ")[0]
+    assert titles[0] == article or titles[0].startswith(f"{article} ")
+    assert " ".join(titles) == title
+
+
+def drawn_caps(drawn) -> list[int]:
+    """The cap height of every text run, measured off the picture.
+
+    Per line, over its plain capitals and digits (no mark above: «Й», «Ї»,
+    «Ё», «Ґ» are left out): the height of the ink above the baseline in that
+    glyph's own column of the real picture, looked for only inside the band
+    the line's own ink occupies — so neither the line above nor the code can
+    be counted.
+    """
+    size = drawn.layout.size
+    image = drawn.image
+    heights = []
+    for line in drawn.layout.lines:
+        font = line_face(size, line.role)
+        mask, (_, offset_y) = font.getmask2(line.text, mode="1", anchor="ls")
+        band = mask.getbbox()
+        if band is None:
+            continue
+        band_top = line.baseline + offset_y + band[1]
+        tops = []
+        for index, char in enumerate(line.text):
+            if not (char.isdigit() or (char.isupper() and char not in "ЙЇЁҐ")):
+                continue
+            x0 = line.x + int(font.getlength(line.text[:index]))
+            x1 = line.x + int(font.getlength(line.text[: index + 1]))
+            dark = [
+                y
+                for y in range(band_top, line.baseline)
+                for x in range(x0, x1)
+                if image.getpixel((x, y)) == 0
+            ]
+            if dark:
+                tops.append(line.baseline - min(dark))
+        if tops:
+            heights.append(max(tops))
+    return heights
+
+
+@pytest.mark.parametrize(("kind", "card", "roll"), CASES)
+def test_every_text_run_of_a_sticker_is_drawn_at_the_same_ladder_size(kind, card, roll):
+    # N2: one size and one cut per sticker — the title and the rows step down
+    # the ladder together. Measured off the dots, not read off the layout.
+    drawn = drawn_or_none(kind, card, roll)
+    if drawn is None:
+        pytest.skip("does not fit drawn: this card prints by the text path (N3)")
+    caps = drawn_caps(drawn)
+    if len(caps) < 2:
+        pytest.skip("one text run")
+    assert max(caps) - min(caps) <= 1, caps
+    assert drawn.layout.size in SIZE_LADDER
+
+
+@pytest.mark.parametrize(("kind", "card", "roll"), CASES)
+def test_the_gutter_is_half_the_chosen_size_on_every_sample(kind, card, roll):
+    # Ink to ink: the widest caption's colon to the leftmost value's first dot.
+    drawn = drawn_or_none(kind, card, roll)
+    if drawn is None:
+        pytest.skip("does not fit drawn: this card prints by the text path (N3)")
+    layout = drawn.layout
+    captions = [line for line in layout.lines if line.role == "caption"]
+    values = [line for line in layout.lines if line.role == "value"]
+    if not captions:
+        pytest.skip("no rows on this sticker")
+
+    def ink(line, edge: int) -> int:
+        # The 1-bit mask the line is pasted from: `edge` 0 is its left, 2 its right.
+        mask, (offset_x, _) = line_face(layout.size, line.role).getmask2(
+            line.text, mode="1", anchor="ls"
+        )
+        return line.x + offset_x + mask.getbbox()[edge]
+
+    gutter = min(ink(line, 0) for line in values) - max(ink(line, 2) for line in captions)
+    assert gutter == round(layout.size * 0.5)
 
 
 @pytest.mark.parametrize(("kind", "card", "roll"), CASES)
@@ -445,8 +543,8 @@ def test_a_drawn_name_reports_its_lines_on_the_panel(monkeypatch):
 # One golden job per kind: every byte pinned on the roll the kind ships on
 
 GOLDEN = {
-    "battery_small": "40cb85956cc2324698356507ffdde34d3f60855cdce530f3d5c1ae21411de6a0",
-    "box": "6bafe64c655de0ad988b31c7f6a4a53bf2dffc3553213e7d15c3191090303a89",
+    "battery_small": "91b2153f9a6f6f01afe35baf3d326182081e678fe95f823b1fd259fc4f8116de",
+    "box": "fe25f7cea6798f75dba412f23c3ea9f07d92ca622900041f27a54c12deb5cdf3",
     "people": "8c4da56014e13402c7229a7f5fee966df6a6a4032207f5021f163a897210399c",
     "unit_qr": "a264e0300831340e791c60966fa412fce5ac587152272fbdef23353d0f549b5b",
     "badge": "f6aa95c86de7c287175c1845e1c08d25c1b0cf056c25f042c2bfdd6d4e1ce2e8",

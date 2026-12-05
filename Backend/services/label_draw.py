@@ -45,7 +45,6 @@ The bytes are today's envelope with one `Q` picture per label in it
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -241,15 +240,20 @@ def _cap_height(font: ImageFont.FreeTypeFont) -> int:
 
 
 def title_splits(title: str) -> list[tuple[str, str]]:
-    """Every way the article may break in two: after a hyphen (kept on line one) or at a space."""
+    """Every way the title may break in two: at a space, never inside the article.
+
+    The article — the title up to its first space — is one unbreakable token
+    (the owner's rule since «Ж-1g»; «НЛ-1b» correction round): only what
+    follows it may go to the second line, and only at a space. A hyphen is
+    part of the article, so «PRO-6S3P-21700-» / «EVE50E-01» can never happen;
+    when the article alone does not fit a line at the floor, the sticker is
+    refused and the card prints by the printer's font (N3).
+    """
     splits: list[tuple[str, str]] = []
     for index, char in enumerate(title):
-        if char == "-" and 0 < index < len(title) - 1:
-            first, second = title[: index + 1].rstrip(), title[index + 1 :].strip()
-        elif char == " ":
-            first, second = title[:index].rstrip(), title[index + 1 :].strip()
-        else:
+        if char != " ":
             continue
+        first, second = title[:index].rstrip(), title[index + 1 :].strip()
         if first and second and (first, second) not in splits:
             splits.append((first, second))
     return splits
@@ -284,9 +288,13 @@ def _plan_text(
     captions = [f"{caption}:" for caption, _ in rows]
     value_x = None
     if rows:
-        value_x = math.ceil(max(font.getlength(c, mode="1") for c in captions)) + round(
-            size * GUTTER_SHARE
-        )
+        # The gutter is ink to ink: from the right edge of the widest caption's
+        # ink to the left edge of the leftmost value's ink is exactly 0,5 of the
+        # size, on every card and every roll. Measured off the advance it came
+        # out 3 to 6 dots wider, by the colon's and the digits' side bearings.
+        caption_right = max(_ink(font, caption)[2] for caption in captions)
+        value_lefts = [_ink(font, value)[0] for _, value in rows if _ink(font, value)[2] > 0]
+        value_x = caption_right + round(size * GUTTER_SHARE) - min(value_lefts, default=0)
     lines: list[DrawnLine] = []
     baseline = cap_h
     for index, text in enumerate(title_lines):
@@ -588,8 +596,9 @@ def draw_once(content: StickerContent, width: int, height: int) -> DrawnSticker:
        setting (`one_line_title_sentence`) — an explicit choice on the card is
        never silently overridden by a split.
     3. Automatic → one line, unless that would put the sticker below
-       `MIN_ONE_LINE_TITLE`; then every break at a hyphen or a space is tried
-       and the larger size wins (one line on a tie).
+       `MIN_ONE_LINE_TITLE`; then every break at a space after the article is
+       tried (`title_splits`: the article itself never breaks) and the larger
+       size wins (one line on a tie).
 
     With a code, the code's module ranks above the type size everywhere: a
     break that keeps a larger code wins over one line with a smaller one.
