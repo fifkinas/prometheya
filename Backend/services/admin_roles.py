@@ -11,7 +11,7 @@ devices alone. The difference is deliberate; see each docstring.
 
 import html
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import NamedTuple
 
 from fastapi import BackgroundTasks, HTTPException
@@ -45,21 +45,19 @@ from database.models import (
 # api.telegram.org with the factory's live bot token (invariant 26).
 from services import telegram_service  # isort: skip
 
-from services import power_watch, telegram_binding, worker_journal
+from services import entry_without_qr, power_watch, telegram_binding, worker_journal
 from services.admin_authority import (
     assert_can_manage,
     has_supervisor_authority,
     role_grant_refusal,
     self_role_change_refusal,
 )
-from services.auth_service import FIRST_PASSWORD_WINDOW, issue_first_password_code
-
-# «Х-4b» (09.10.2026): what «Відчинити планшет» gives a plant account with no
-# password and no chat — the walk from the office to the entrance, not an
-# afternoon. The stamp shares the partner's column and opens one QR login alone
-# (`auth_service.keeper_window_open`): the plant network, a live code, the
-# screen's socket, one scan.
-TABLET_DOOR_WINDOW = timedelta(minutes=15)
+from services.auth_service import (
+    FIRST_PASSWORD_WINDOW,
+    TABLET_DOOR_WINDOW,
+    issue_first_password_code,
+    remote_first_password,
+)
 
 # Why the same button refuses a plant account whose chat is bound: a screen's
 # code lets it in already, and that chat can take back the password typed there.
@@ -306,6 +304,7 @@ async def update_worker_role(
     old_role = worker.system_role
     facts = await move_facts(db, worker, old_role, new_role, permissions_for(worker))
     worker.system_role = new_role
+    await entry_without_qr.leave_password_post(db, worker, current_user)
     if facts.takes_away:
         # Revocation: the victim's cookie carries the old version and 401s on
         # its next request — a demoted director does not coast on a 12 h
@@ -724,8 +723,17 @@ async def reopen_first_password_window(
     door. The partner's hour stays on ASSIGN_ROLES and the ladder — the
     argument above is about HR as the target of a promotion, not as the keeper
     of a plant account.
+
+    Since «СК-48» (P-179 A1) a plant account whose card holds
+    "Вхід без QR-коду" takes the partner's branch — the hour and the six
+    digits shown once to the keeper — and keeps the plant branch's rank rule.
+    This button is the only thing that stamps that hour: the four events that
+    stamp a partner's stamp nothing on such an account. The row is locked
+    before the switch is read, as `entry_without_qr.set_switch` locks it before
+    writing: a switch-off and this button are ordered, never interleaved, so
+    the hour is never stamped on an account switched off a moment before.
     """
-    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    res = await db.execute(select(Worker).where(Worker.id == worker_id).with_for_update())
     worker = res.scalar_one_or_none()
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
@@ -747,16 +755,24 @@ async def reopen_first_password_window(
             detail="Цей обліковий запис уже має пароль. Відкривати вікно нема потреби — "
             "скиньте пароль, якщо його забуто.",
         )
-    if not is_external_role(worker.system_role):
+    external = is_external_role(worker.system_role)
+    if not external:
         if not has_supervisor_authority(current_user):
             raise HTTPException(status_code=403, detail=TABLET_DOOR_KEEPER_REFUSAL)
-        return await _open_the_tablet(db, worker, current_user)
+        if not remote_first_password(worker, worker.system_role):
+            return await _open_the_tablet(db, worker, current_user)
 
     open_until = open_first_password_window(worker)
     # Before the commit: Redis down must not leave an hour standing that no code
     # can ever use. The code goes back to this keeper once, and to nobody else.
     one_time_code = await issue_first_password_code(worker.id)
-    opened = f"Відкрив вікно першого пароля '{worker.full_name}' (№{worker.unique_code})"
+    hours = int(FIRST_PASSWORD_WINDOW.total_seconds() // 3600)
+    opened = (
+        f"Відкрив вікно першого пароля '{worker.full_name}' (№{worker.unique_code})"
+        if external
+        else f"Відкрив вікно для пароля без заводу для '{worker.full_name}' "
+        f"(№{worker.unique_code}) на {hours} год"
+    )
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
@@ -786,10 +802,19 @@ async def reopen_first_password_window(
         )
 
     logger.info(
-        "[ПАРОЛІ] %s відкрив вікно першого пароля %s",
+        "[PASSWORDS] %s opened the first-password window of %s",
         current_user.full_name,
         worker.unique_code,
     )
+    if not external:
+        # A plant account's keepers hear of every door opened on it, the way
+        # they hear of the tablet's fifteen minutes («СК-48»).
+        await power_watch.announce(
+            db,
+            current_user,
+            f"відкрив вікно для пароля без заводу для «{worker.full_name}» "
+            f"(№{worker.unique_code}) на {hours} год",
+        )
     return {"open_until": open_until.isoformat(), "tablet": False, "code": one_time_code}
 
 

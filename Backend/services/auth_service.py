@@ -39,6 +39,13 @@ _WORKER_CODE_LOCK_KEY = 0x70726F6D  # "prom"
 # «Відкрив вікно першого пароля» starts outnumbering «Змінено роль» in the
 # journal, this constant is wrong and the people are not.
 FIRST_PASSWORD_WINDOW = timedelta(minutes=60)
+# «Х-4b» (09.10.2026): what «Відчинити планшет» gives a plant account with no
+# password and no chat — the walk from the office to the entrance, not an
+# afternoon. The stamp shares the partner's column and opens one QR login alone
+# (`keeper_window_open`): the plant network, a live code, the screen's socket,
+# one scan. Lives here, not in `admin_roles`, because `keeper_window_open`
+# bounds the stamp by it and `admin_roles` imports this module.
+TABLET_DOOR_WINDOW = timedelta(minutes=15)
 
 # What a `lnk_` ticket holds when it was minted in the cabinet («СК-32»).
 _CABINET_TICKET_MARK = "cabinet:"
@@ -123,6 +130,26 @@ RESET_NEEDS_A_KEEPER = (
 SCREEN_GONE = "Екран стола не відповідає або код застарів — відскануйте новий код з екрана"
 
 
+def remote_first_password(worker: Worker, bundle: str | None) -> bool:
+    """Whether this account sets its first password away from the plant («СК-48», P-179 A1).
+
+    The partner's road — the keeper's hour and six digits, `/auth/identify`'s
+    `promoted` with a ticket, `/auth/set-first-password` — serves an external
+    bundle, and since «СК-48» a plant account whose card holds
+    «Вхід без QR-коду». The three places that decide it ask this one helper,
+    so they cannot drift: the plant branch of `reopen_first_password_window`, the
+    `promoted` arm of `identify_contact` and the bundle test of
+    `set_first_password`. Asked at use, so a switch turned off inside an open
+    hour shuts the road. Only the keeper's button opens it for a plant
+    account: the four events that stamp a partner's hour stamp nothing here.
+    The switch counts on a password post only: a card that held it and moved to
+    a floor post keeps the column, and the column opens nothing there.
+    """
+    if is_external_role(bundle):
+        return True
+    return bool(worker.entry_without_qr) and bundle in password_2fa_roles()
+
+
 def keeper_window_open(worker: Worker) -> bool:
     """Whether a keeper's fifteen minutes are running on this plant account («Х-4b»).
 
@@ -132,11 +159,25 @@ def keeper_window_open(worker: Worker) -> bool:
     «вхід без пароля» (`reopen_first_password_window`), and what it opens is
     one QR login alone — the plant network, a live code, the screen's socket,
     one scan. No door reads the stamp on a plant account but this one.
+
+    Since «СК-48» a plant account holding «Вхід без QR-коду» reads the stamp
+    as the partner's hour (`remote_first_password`), which the keeper's code
+    guards: the screen must not read that hour as fifteen minutes of a
+    passwordless scan, or a live code and the number would set the password
+    without the six digits for an hour.
+
+    And a stamp further ahead than `TABLET_DOOR_WINDOW` is no keeper's fifteen
+    minutes, whatever wrote it: the keeper's hour for a switched account read
+    after a switch-off that raced it, or any other hour left on the column,
+    never opens the passwordless scan (security review of «СК-48», item 1).
     """
-    if is_external_role(worker.system_role):
+    if remote_first_password(worker, worker.system_role):
         return False
     until = worker.first_password_open_until
-    return until is not None and as_aware(until) > now_kyiv()
+    if until is None:
+        return False
+    now = now_kyiv()
+    return now < as_aware(until) <= now + TABLET_DOOR_WINDOW
 
 
 def screen_opens_for(worker: Worker) -> bool:
@@ -252,13 +293,14 @@ async def identify_contact(
         # above folds away. Somebody inside the hour gets the news; everybody
         # else gets a plain worker's answer, field for field — which is also
         # what keeps the byte-identity test honest.
-        if not is_external_role(worker.system_role):
-            if at_screen and screen_opens_for(worker):
-                return "promoted_at_screen", worker
-            return "worker", worker
-        until = worker.first_password_open_until
-        if until is not None and as_aware(until) > now_kyiv():
-            return "promoted", worker
+        # The partner's hour, and since «СК-48» a switched plant account's —
+        # stamped for it by the keeper's button alone (P-179 A1).
+        if remote_first_password(worker, worker.system_role):
+            until = worker.first_password_open_until
+            if until is not None and as_aware(until) > now_kyiv():
+                return "promoted", worker
+        if not is_external_role(worker.system_role) and at_screen and screen_opens_for(worker):
+            return "promoted_at_screen", worker
         return "worker", worker
     return "management", worker
 
@@ -393,7 +435,11 @@ async def set_first_password(
     # while the account still had a password lives ten minutes and survives a
     # reset — with the keeper's stamp after it, that ticket set the password
     # from anywhere. Refused by the bundle, so no ticket can reach the row.
-    if not is_external_role(worker.system_role):
+    # Since «СК-48» a plant account holding «Вхід без QR-коду» is admitted the
+    # partner's way: its hour is stamped by the keeper's button alone, together
+    # with the code below, so a ticket from before a reset still sets nothing
+    # without six digits minted after it.
+    if not remote_first_password(worker, worker.system_role):
         await spend_login_ticket(ticket)
         raise HTTPException(status_code=403, detail=promoted_refusal(worker))
 

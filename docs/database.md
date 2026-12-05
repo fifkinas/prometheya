@@ -3284,6 +3284,15 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 - **Nothing to repair (invariant 10).** The column is new, and the server default fills the one row with 10, inside the CHECK.
 - **Down** drops the CHECK and the column.
 
+## The person's switch «Вхід без QR-коду» (`workers.entry_without_qr`, `d9f3b6a2c418`)
+
+«СК-48», 04.12.2026 (plan P-179, amendment 1; «СК-49» dropped the same day). One migration after `c5e1a7d93f42`. The rule and its surfaces: `docs/auth.md` «Вхід без QR-коду».
+
+- **`workers.entry_without_qr`** — `BOOLEAN NOT NULL DEFAULT false`, the shape of `must_change_password` (`Boolean, default=False, server_default="false", nullable=False`). It counts on a password post only, read from the bundle at use: the partner's road for a plant account. A card that held it and moved to a floor post keeps the column, and it opens nothing there; it never touches the home door. In a merge it is `KEPT` (`worker_merge.CARD_FATES`): the kept card keeps its own, like the two rights arrays.
+- **No named constraint, so no `CONSTRAINT_MESSAGES` line.** A NOT NULL boolean refuses nothing a person can send.
+- **Nothing to repair (invariant 10).** The column is new, and the server default fills every row with false — today's behaviour for everybody.
+- **Down** drops the column and prints how many switches were on; nothing else reads it.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.
