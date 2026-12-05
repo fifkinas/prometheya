@@ -246,12 +246,22 @@ def test_the_plant_article_stays_on_one_line_on_its_own_roll():
     assert drawn.layout.size >= MIN_ONE_LINE_TITLE
 
 
-def test_an_automatic_title_breaks_at_a_hyphen_rather_than_shrink_below_the_floor():
+def test_an_article_that_does_not_fit_a_line_at_the_floor_is_refused_never_broken():
+    # «НЛ-1b» correction round: the article is one token. On 30 × 20 this one
+    # used to come out as «PRO-16S10P-» / «21700-EVE50E-WWWW»; now it is refused
+    # (the spec sticker's 422; every other kind prints by the text path, N3).
     title, pairs = CARDS["capitals"]
-    drawn = draw_spec(title, rows_of(pairs), printer("30x20"))
+    with pytest.raises(LabelOverflowError):
+        draw_spec(title, rows_of(pairs), printer("30x20"))
+
+
+def test_what_follows_the_article_wraps_at_a_space_and_the_article_stays_whole():
+    title = "PRO-6S3P-21700-EVE50E-01 (стрлк) для дрона-розвідника, посилена"
+    drawn = draw_spec(title, [LabelRow("Напруга", "21,6 В")], printer("65x20"))
     titles = [line.text for line in drawn.layout.lines if line.role == "title"]
-    assert len(titles) == 2 and titles[0].endswith("-")
-    assert "".join(titles) == title
+    assert len(titles) == 2
+    assert titles[0].split(" ")[0] == "PRO-6S3P-21700-EVE50E-01"
+    assert " ".join(titles) == title
 
 
 def test_the_cards_break_is_kept():
@@ -284,8 +294,12 @@ def test_a_sticker_that_cannot_fit_is_refused_by_name_and_not_cut():
     assert "скоротіть його або оберіть більшу наклейку" in str(refused.value)
 
 
-def test_the_break_points_are_hyphens_and_spaces():
-    assert title_splits("PRO-6S3P 01") == [("PRO-", "6S3P 01"), ("PRO-6S3P", "01")]
+def test_the_break_points_are_spaces_after_the_article_never_a_hyphen():
+    assert title_splits("PRO-6S3P 01 для-дрона") == [
+        ("PRO-6S3P", "01 для-дрона"),
+        ("PRO-6S3P 01", "для-дрона"),
+    ]
+    assert title_splits("PRO-6S3P-21700") == []
     assert title_splits("АКБ") == []
 
 

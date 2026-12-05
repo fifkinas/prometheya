@@ -816,6 +816,7 @@ async def test_print(
     unit_qr_mode: Literal["native", "bitmap"] | None = None,
     ruler: bool = False,
     picture: bool = False,
+    kind: str | None = Query(None, max_length=40),
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
@@ -835,11 +836,13 @@ async def test_print(
 
     `picture` («НЛ-1a») is one sticker drawn by the server and sent as a `Q`
     picture — what this machine will print once «Вид наклейок» is «Малюнок».
+    With `kind` («НЛ-1b») it is that kind's own sticker drawn: the proof
+    beside the kind's «Малюнком» switch.
     """
     return {
         "status": "success",
         **await printer_service.queue_test_print(
-            db, code, unit_qr_mode, ruler, current_user, picture=picture
+            db, code, unit_qr_mode, ruler, current_user, picture=picture, kind=kind
         ),
     }
 
@@ -856,6 +859,30 @@ async def assign_label_kind(
         "status": "success",
         "data": await printer_admin_service.assign_label_kind(
             db, code, data.printer_code, current_user
+        ),
+    }
+
+
+class LabelKindDrawn(BaseModel):
+    drawn: bool
+
+
+@router.put("/label-kinds/{code}/drawn")
+async def set_label_kind_drawn(
+    code: str,
+    data: LabelKindDrawn,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """Turn one kind's «Малюнком» on or off («НЛ-1b»); journalled, refused with its reason.
+
+    On MANAGE_PRINTERS with its neighbours on «Принтери та формати» — the
+    printer card and the kind's assignment above — not MANAGE_SYSTEM.
+    """
+    return {
+        "status": "success",
+        "data": await printer_admin_service.set_label_kind_drawn(
+            db, code, data.drawn, current_user
         ),
     }
 

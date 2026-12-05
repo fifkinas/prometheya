@@ -1356,6 +1356,44 @@ def unit_serial_line(serial: str) -> str:
     return line if len(line) <= len(serial) else short
 
 
+# The three layouts of the unit label, by name («НЛ-1b»: the drawn sticker
+# carries the fields the roll's layout carries, so it asks which one that is).
+UNIT_TIER_FULL = "full"
+UNIT_TIER_COMPACT = "compact"
+UNIT_TIER_TIGHT = "tight"
+
+
+def _unit_qr_muls(
+    serial: str, date_line: str, printer: PrinterRecord
+) -> tuple[int | None, int | None]:
+    """The full and the compact layout's module sizes on this roll (None: that layout does not fit)."""
+    margin = MARGIN_MM * DOTS_PER_MM
+    avail_w = printer.width_mm * DOTS_PER_MM - 2 * margin
+    avail_h = printer.height_mm * DOTS_PER_MM - 2 * margin
+    modules = len(qr_matrix(serial))
+    column_chars = max(len(serial), len(date_line))
+    full = _unit_qr_mul(modules, avail_w, avail_h, column_chars, 2, row_under=True)
+    compact = _unit_qr_mul(modules, avail_w, avail_h, len(serial), 1, row_under=False)
+    return full, compact
+
+
+def unit_qr_tier(serial: str, date_text: str, printer: PrinterRecord) -> str:
+    """Which layout `unit_qr_items` takes on this roll: «full», «compact» or «tight».
+
+    The roll decides, never the text — the same two module sizes the builder
+    computes. «tight» also for a roll too small even for it; the builder
+    refuses that one in its own words.
+    """
+    if not SERIAL_RE.fullmatch(serial):
+        raise ValueError(f"not a unit serial: {serial!r}")
+    full, compact = _unit_qr_muls(serial, ezpl_field(date_text), printer)
+    if compact is None:
+        return UNIT_TIER_TIGHT
+    if full is not None and full >= compact:
+        return UNIT_TIER_FULL
+    return UNIT_TIER_COMPACT
+
+
 def unit_qr_items(
     serial: str,
     article: str,
@@ -1443,8 +1481,7 @@ def unit_qr_items(
     # on the roll alone. The position does not: the block is centred on the
     # ink it actually carries, as the big labels are, so an article that is
     # left off (or a longer one) moves the symbol by a few millimetres.
-    full = _unit_qr_mul(modules, avail_w, avail_h, column_chars, 2, row_under=True)
-    compact = _unit_qr_mul(modules, avail_w, avail_h, len(serial), 1, row_under=False)
+    full, compact = _unit_qr_muls(serial, date_line, printer)
     if compact is None:
         label_w = printer.width_mm * DOTS_PER_MM
         label_h = printer.height_mm * DOTS_PER_MM

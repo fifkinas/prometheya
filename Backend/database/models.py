@@ -3992,6 +3992,14 @@ class LabelKind(Base):
     # The order the print screen lists them in -- the same idea as
     # specializations.position, so the foreman's cards do not shuffle.
     position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("0"))
+    # «НЛ-1b» (05.12.2026): the kind's own switch «Малюнком». On a printer set to
+    # `picture` the sticker is drawn by the server only when this is on too and
+    # no saved layout is active for the kind (`printer_service.drawn_kind`).
+    # False by default, so a printer turned to `picture` changes only the kinds
+    # somebody switched; `battery_spec` starts true, as it printed before.
+    drawn: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False, server_default=sa_text("false")
+    )
 
     printer: Mapped["Printer"] = relationship("Printer")
 

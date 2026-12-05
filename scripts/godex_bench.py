@@ -14,15 +14,22 @@ From the repo root:
     python -I -B -X utf8 scripts/godex_bench.py sticker small --roll 65x20x3
     python -I -B -X utf8 scripts/godex_bench.py sticker spec --font C --dry-run
     python -I -B -X utf8 scripts/godex_bench.py sticker spec --picture --roll 58x40x3
+    python -I -B -X utf8 scripts/godex_bench.py sticker unit --picture --dry-run
     python -I -B -X utf8 scripts/godex_bench.py sticker ruler --roll 58x40x3
+    python -I -B -X utf8 scripts/godex_bench.py proofs --out proofs
     python -I -B -X utf8 scripts/godex_bench.py send job.ezpl
 
 Each `sticker` leaves `<kind>.ezpl` and `<kind>.png` (the site's own preview) in
 `--out`. `--dry-run` stops there and never touches the printer.
 
-`--picture` («НЛ-1a», the spec sticker only) draws the sticker on this machine
-the way a printer switched to «Малюнок (рівні поля)» gets it — one `Q` picture
-from `services/label_draw.py` — and says how long the write took.
+`--picture` draws the sticker on this machine the way the plant does once the
+printer is on «Малюнок (рівні поля)» and the kind's «Малюнком» is on — one `Q`
+picture from `services/label_draw.py` — and says how long the write took. Every
+kind but the ruler («НЛ-1b»; the spec sticker alone since «НЛ-1a»).
+
+`proofs` never prints: every kind drawn at its floor roll with four samples,
+numbered PNGs in `--out`, then twenty unit labels with unique serials as picture
+jobs and as text jobs, with the two byte totals (the speed question of «НЛ-1b»).
 """
 
 from __future__ import annotations
@@ -302,6 +309,191 @@ def parse_rows(pairs: list[str]) -> list[tuple[str, str]]:
     return rows
 
 
+def drawn_content(kind: str, sample: dict[str, str], printer, setting):
+    """What one kind says when drawn («НЛ-1b»), from the same builders the plant uses."""
+    from services import label_draw
+    from services import label_render as render
+
+    if kind == "spec":
+        rows = render.rows_from_pairs(parse_rows(sample["rows"]))
+        return label_draw.spec_content(sample["name"], rows, setting)
+    if kind == "small":
+        return label_draw.small_content(
+            sample["name"], sample["weight"], sample["date"], sample["unit"], setting
+        )
+    if kind == "box":
+        return label_draw.box_content(sample["name"], int(sample["units"]), sample["date"], setting)
+    if kind == "unit":
+        return label_draw.unit_content(
+            sample["serial"], sample["name"], sample["date"], printer, setting
+        )
+    if kind == "people":
+        return label_draw.people_content(sample["text"], int(sample.get("counter", "1")))
+    return label_draw.badge_content(sample["code"], sample["person"], printer)
+
+
+def drawn_job(args: argparse.Namespace, printer, setting):
+    """The sticker drawn as the plant draws it once its kind is «Малюнком», and its job.
+
+    Before `printer_service` for every kind but the person's sticker (whose code
+    line comes from it), so no DATABASE_URL is needed for the rest.
+    """
+    from services import label_draw
+    from services.label_render import LabelOverflowError
+
+    sample = {
+        "name": args.name,
+        "rows": args.row,
+        "weight": args.weight,
+        "unit": args.unit,
+        "date": args.date,
+        "units": str(args.units),
+        "serial": args.serial_text,
+        "code": args.code,
+        "person": args.person,
+    }
+    if args.kind == "people":
+        from services import printer_service as service
+
+        sample["text"] = service.worker_label_text(args.code, args.role)[0]
+    dots = label_draw.roll_dots(printer)
+    try:
+        if args.kind == "people":
+            stickers = [
+                label_draw.draw_once(
+                    drawn_content("people", {**sample, "counter": str(n + 1)}, printer, setting),
+                    *dots,
+                )
+                for n in range(args.copies)
+            ]
+            return stickers[0], label_draw.pictures_job([s.image for s in stickers], printer)
+        drawn = label_draw.draw_once(drawn_content(args.kind, sample, printer, setting), *dots)
+    except LabelOverflowError as error:
+        raise BenchError(f"{error} — the plant prints this one by the printer's font.") from error
+    trailer = args.kind not in ("unit", "badge")
+    extra = "^I8\r\n" if args.kind == "small" else ""
+    return drawn, label_draw.picture_job(
+        drawn.image, printer, args.copies, trailer=trailer, extra=extra
+    )
+
+
+# The floor map's rolls, by the printer each kind goes to (`BUILTIN_LABEL_KINDS`).
+PROOF_HOMES = {
+    "people": "people",
+    "badge": "people",
+    "small": "batteries",
+    "box": "batteries",
+    "spec": "spec",
+    "unit": "spec",
+}
+
+# Four samples per kind: short, long, all capitals and digits, Ukrainian with an
+# apostrophe, «Щ» and «Ї». Made-up names and codes only.
+PROOF_NAMES = (
+    "АКБ 12В",
+    "PRO-6S3P-21700-EVE50E-01 (стрлк) для дрона-розвідника, посилена",
+    "PRO-10S4P-21700 MOLICEL P45B 2026",
+    "Щит п'ятисотий Їжак-12",
+)
+PROOF_PEOPLE = ("ПАЙ_7", "СКЛАДАННЯ_10024567", "QC_A1B2C3", "Щ'ЇЖ_12")
+PROOF_PERSONS = (
+    "Іван Кит",
+    "Олександра Вишнепольська-Щербатенко",
+    "ANNA KOVAL 2",
+    "Мар'яна Щїпак",
+)
+
+
+def proof_samples(kind: str) -> list[dict[str, str]]:
+    base = {
+        "rows": ["Напруга=21,6 В", "Ємність=15 А·год"],
+        "weight": "1,95",
+        "unit": "кг",
+        "date": "11.2026",
+        "units": "9",
+        "serial": "0000002808",
+        "code": "0" * 24 + "1",
+    }
+    if kind == "people":
+        return [{**base, "text": text} for text in PROOF_PEOPLE]
+    if kind == "badge":
+        return [{**base, "person": person} for person in PROOF_PERSONS]
+    return [{**base, "name": name} for name in PROOF_NAMES]
+
+
+def framed(image, number: int, caption: str):
+    """The sticker on a white sheet, the number in the corner above it; the sticker untouched."""
+    from PIL import Image, ImageDraw
+    from services import label_draw
+
+    pad = 12
+    head = 44
+    sheet = Image.new("L", (image.width + 2 * pad, image.height + head + pad), 235)
+    sheet.paste(image.convert("L"), (pad, head))
+    draw = ImageDraw.Draw(sheet)
+    draw.text((pad, 6), f"{number}", font=label_draw.face(30, bold=True), fill=0)
+    draw.text((pad + 60, 12), caption, font=label_draw.face(20), fill=0)
+    return sheet
+
+
+def command_proofs(args: argparse.Namespace) -> None:
+    """Every kind drawn dot for dot at its floor roll with four samples, and the N6 byte totals."""
+    sys.path.insert(0, str(REPO / "Backend"))
+    from services import label_draw
+    from services.label_render import AUTO_TITLE, LabelOverflowError
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    number = 0
+    for kind, home in PROOF_HOMES.items():
+        printer = bench_printer(home, None, None, None, "picture")
+        roll = f"{printer.width_mm}x{printer.height_mm}"
+        for n, sample in enumerate(proof_samples(kind), start=1):
+            number += 1
+            try:
+                drawn = label_draw.draw_once(
+                    drawn_content(kind, sample, printer, AUTO_TITLE),
+                    *label_draw.roll_dots(printer),
+                )
+            except LabelOverflowError as error:
+                print(f"{number:2d} {kind}-{roll}-{n}: text path — {error}")
+                continue
+            path = out / f"{kind}-{roll}-{n}.png"
+            framed(drawn.image, number, f"{kind} {roll} мм, зразок {n}").save(path)
+            print(f"{number:2d} {path.name}")
+    unit_bytes(out, args.count)
+
+
+def unit_bytes(out: Path, count: int) -> None:
+    """N6: `count` unit labels with unique serials, as picture jobs and as text jobs."""
+    from core.serials import mint_serial
+    from services import label_draw
+    from services import printer_service as service
+
+    jobs = out / "unit_jobs"
+    jobs.mkdir(exist_ok=True)
+    text_printer = bench_printer("spec", None, None, None, "text")
+    picture_printer = bench_printer("spec", None, None, None, "picture")
+    dots = label_draw.roll_dots(picture_printer)
+    totals = {"picture": 0, "text": 0}
+    for n in range(1, count + 1):
+        serial = mint_serial(2800 + n)
+        article = PROOF_NAMES[n % len(PROOF_NAMES)]
+        content = label_draw.unit_content(serial, article, "11.2026", picture_printer)
+        picture = label_draw.picture_job(
+            label_draw.draw_once(content, *dots).image, picture_printer, trailer=False
+        )
+        text = service.build_unit_qr_job(serial, article, "11.2026", text_printer)
+        (jobs / f"{serial}-picture.ezpl").write_bytes(picture)
+        (jobs / f"{serial}-text.ezpl").write_bytes(text)
+        totals["picture"] += len(picture)
+        totals["text"] += len(text)
+    print(
+        f"{count} unit labels on 58x40: picture {totals['picture']} bytes, "
+        f"text {totals['text']} bytes ({jobs})"
+    )
+
+
 def build_sticker(args: argparse.Namespace):
     """The placed items and the job bytes, through the builders the plant prints with."""
     sys.path.insert(0, str(REPO / "Backend"))
@@ -317,19 +509,13 @@ def build_sticker(args: argparse.Namespace):
         "badge": "people",
         "ruler": "spec",
     }[args.kind]
-    if args.picture and args.kind != "spec":
-        raise BenchError("--picture draws the spec sticker only so far («НЛ-1a»).")
+    if args.picture and args.kind == "ruler":
+        raise BenchError("The ruler shows the printer's own fonts; it has no picture.")
     mode = "picture" if args.picture else "text"
     printer = bench_printer(home, args.roll, args.darkness, args.speed, mode)
     copies = args.copies
     if args.picture:
-        # Before `printer_service`, whose import wants a DATABASE_URL: the
-        # drawn sticker needs only the engine and the vendored font.
-        from services import label_draw
-
-        rows = render.rows_from_pairs(parse_rows(args.row))
-        drawn = label_draw.draw_spec(args.name, rows, printer, setting)
-        return printer, drawn, label_draw.picture_job(drawn.image, printer, copies)
+        return (printer, *drawn_job(args, printer, setting))
     from services import printer_service as service
 
     if args.kind == "small":
@@ -425,7 +611,9 @@ def parser() -> argparse.ArgumentParser:
     sticker.add_argument("--speed", type=int)
     sticker.add_argument("--dry-run", action="store_true")
     sticker.add_argument(
-        "--picture", action="store_true", help="the spec sticker drawn as one picture («НЛ-1a»)"
+        "--picture",
+        action="store_true",
+        help="the sticker drawn as one picture («НЛ-1b»)",
     )
     sticker.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "godex_bench"))
     sticker.add_argument("--name", default="PRO-6S3P-21700-EVE50E-01 (стрлк)")
@@ -443,6 +631,11 @@ def parser() -> argparse.ArgumentParser:
     sticker.add_argument("--role", default="")
     sticker.add_argument("--person", default="Тест Друку")
     sticker.set_defaults(run=run_sticker)
+
+    proofs = commands.add_parser("proofs", help="every kind drawn as numbered PNGs, no printer")
+    proofs.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "godex_proofs"))
+    proofs.add_argument("--count", type=int, default=20, help="unit labels for the byte totals")
+    proofs.set_defaults(run=command_proofs)
     return root
 
 

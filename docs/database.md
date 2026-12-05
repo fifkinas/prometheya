@@ -3293,6 +3293,16 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 - **Nothing to repair (invariant 10).** The column is new, and the server default fills every row with false — today's behaviour for everybody.
 - **Down** drops the column and prints how many switches were on; nothing else reads it.
 
+## One kind's «Малюнком» (`label_kinds.drawn`, `f2c7a9d4e851`)
+
+«НЛ-1b», 05.12.2026 (plan P-160, amendment N1). One migration after `d9f3b6a2c418`. The rule and its surfaces: `docs/printing.md` «Every sticker on the drawing engine, one switch per kind».
+
+- **`label_kinds.drawn`** — `BOOLEAN NOT NULL DEFAULT false`. A kind is drawn when its printer is on `picture` and this is true and no saved layout is active for it (`printer_service.drawn_kind`).
+- **The seed.** Up sets it true for `battery_spec` alone and prints the count (0 or 1): the spec sticker has been drawn on a `picture` printer since «НЛ-1a», and it must keep printing exactly so. Every other kind reads false, so the deploy changes no byte on paper.
+- **No named constraint, so no `CONSTRAINT_MESSAGES` line.** A NOT NULL boolean refuses nothing a person can send.
+- **Nothing to repair (invariant 10).** The column is new, and the server default fills every row. A hand-made column of this name is not adopted: the deploy stops on it, as for `e7c2a9d4b381`.
+- **Down** prints how many switches were on and drops the column; the code before reads only `print_mode`.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

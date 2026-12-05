@@ -120,15 +120,24 @@ class PrinterRecord:
 
 
 class LabelKindRecord:
-    """One assignment: this kind of sticker prints on that machine."""
+    """One assignment: this kind of sticker prints on that machine.
 
-    __slots__ = ("code", "label_uk", "position", "printer_code")
+    `drawn` («НЛ-1b», 05.12.2026) is the kind's own switch «Малюнком»: on a
+    printer set to `picture` the sticker is drawn by the server only when this
+    is on too (`printer_service.drawn_kind`). Off by default, so turning a
+    printer to `picture` changes only the kinds somebody switched.
+    """
 
-    def __init__(self, code: str, label_uk: str, printer_code: str, position: int) -> None:
+    __slots__ = ("code", "drawn", "label_uk", "position", "printer_code")
+
+    def __init__(
+        self, code: str, label_uk: str, printer_code: str, position: int, drawn: bool = False
+    ) -> None:
         self.code = code
         self.label_uk = label_uk
         self.printer_code = printer_code
         self.position = position
+        self.drawn = drawn
 
 
 # Lifted from printer_service as it stood before this module: ^Q20,2,0 ^W30
@@ -161,7 +170,11 @@ BADGE_KIND = "badge"
 BUILTIN_LABEL_KINDS: dict[str, LabelKindRecord] = {
     "people": LabelKindRecord("people", "Етикетки працівників", "people", 1),
     "battery_small": LabelKindRecord("battery_small", "Батарея (мала)", "batteries", 2),
-    "battery_spec": LabelKindRecord("battery_spec", "Батарея (характеристики)", "spec", 3),
+    # Drawn since «НЛ-1a»: the one kind that printed as a picture before the
+    # switch existed, so the «НЛ-1b» migration sets it on and nothing changes.
+    "battery_spec": LabelKindRecord(
+        "battery_spec", "Батарея (характеристики)", "spec", 3, drawn=True
+    ),
     "box": LabelKindRecord("box", "Коробка", "batteries", 4),
     # The QR on every assembled battery («З-2», 11.09.2026). On the 58x40 roll
     # because it is the only one with vertical room for a module grid beside
@@ -235,6 +248,7 @@ async def refresh_printers(db: AsyncSession) -> None:
                     LabelKind.label_uk,
                     LabelKind.printer_code,
                     LabelKind.position,
+                    LabelKind.drawn,
                 )
             )
         ).all()
@@ -285,12 +299,13 @@ async def refresh_printers(db: AsyncSession) -> None:
 
     if kind_rows:
         _label_kinds.clear()
-        for kind_code, kind_label, printer_code, position in kind_rows:
+        for kind_code, kind_label, printer_code, position, drawn in kind_rows:
             _label_kinds[kind_code] = LabelKindRecord(
                 code=kind_code,
                 label_uk=kind_label,
                 printer_code=printer_code,
                 position=position,
+                drawn=bool(drawn),
             )
 
     _loaded_from_db = True
@@ -311,6 +326,12 @@ def printer_for_kind(kind_code: str) -> PrinterRecord:
     if kind is None:
         raise KeyError(f"unknown label kind: {kind_code}")
     return printer_for(kind.printer_code)
+
+
+def kind_drawn(kind_code: str) -> bool:
+    """Whether the kind's own switch «Малюнком» is on («НЛ-1b»). An unknown kind: no."""
+    kind = _label_kinds.get(kind_code) or BUILTIN_LABEL_KINDS.get(kind_code)
+    return kind is not None and kind.drawn
 
 
 def ordered_printers() -> list[PrinterRecord]:

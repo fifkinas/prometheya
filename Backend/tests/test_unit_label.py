@@ -580,6 +580,7 @@ async def test_the_panel_route_hands_the_mode_to_the_printer_day(
         ruler: bool = False,
         actor=None,
         picture: bool = False,
+        kind: str | None = None,
     ) -> dict:
         seen["call"] = (code, unit_qr_mode)
         return {"data": {}}

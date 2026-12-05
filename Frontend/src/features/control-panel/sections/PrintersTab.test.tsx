@@ -22,6 +22,8 @@ vi.mock('@/api/staff.api', () => ({
         deletePrinter: vi.fn(),
         assignLabelKind: vi.fn(),
         testPrint: vi.fn(),
+        testPrintKind: vi.fn(),
+        setLabelKindDrawn: vi.fn(),
         getKioskPassword: vi.fn(),
         changeKioskPassword: vi.fn(),
         resetKioskPassword: vi.fn(),
@@ -111,8 +113,20 @@ const PAYLOAD: PrintersPayload = {
         },
     ],
     label_kinds: [
-        { code: 'people', label_uk: 'Наклейка працівника', printer_code: 'people' },
-        { code: 'box', label_uk: 'Коробка', printer_code: 'spec' },
+        {
+            code: 'people',
+            label_uk: 'Наклейка працівника',
+            printer_code: 'people',
+            drawn: false,
+            layout_active: false,
+        },
+        {
+            code: 'box',
+            label_uk: 'Коробка',
+            printer_code: 'spec',
+            drawn: false,
+            layout_active: false,
+        },
     ],
     attached_unbound: [],
 };
@@ -153,6 +167,12 @@ beforeEach(() => {
         state: 'serial',
         device: '/dev/usb/lp0',
     });
+    vi.mocked(staffApi.testPrintKind).mockResolvedValue({
+        status: 'success',
+        state: 'serial',
+        device: '/dev/usb/lp1',
+    });
+    vi.mocked(staffApi.setLabelKindDrawn).mockResolvedValue({ status: 'success' });
     vi.mocked(staffApi.getKioskPassword).mockResolvedValue({
         configured: true,
         updated_at: '2026-08-28T14:05:00+03:00',
@@ -743,5 +763,109 @@ describe('«Скільки етикеток пропонувати спочат�
         ).toBeInTheDocument();
         expect(screen.queryByLabelText(FIELD)).toBeNull();
         expect(screen.queryByRole('button', { name: 'Зберегти кількість' })).toBeNull();
+    });
+});
+
+describe('«Малюнком» per kind of sticker («НЛ-1b»)', () => {
+    const NEEDS_PICTURE = 'Спершу перемкніть принтер на «Малюнок (рівні поля)».';
+    const LAYOUT_WINS = 'Діє збережений макет — він друкується шрифтом принтера.';
+
+    /** The payload with the spec printer in the given mode and the box kind as given. */
+    function withBox(
+        box: Partial<PrintersPayload['label_kinds'][number]>,
+        mode: 'text' | 'picture' = 'picture',
+    ) {
+        vi.mocked(staffApi.getPrinters).mockResolvedValue({
+            ...PAYLOAD,
+            printers: PAYLOAD.printers.map((p) =>
+                p.code === 'spec' ? { ...p, print_mode: mode } : p,
+            ),
+            label_kinds: PAYLOAD.label_kinds.map((k) => (k.code === 'box' ? { ...k, ...box } : k)),
+        });
+    }
+
+    /** The box kind's own row: its select, its switch and its test button. */
+    async function boxRow() {
+        const select = await screen.findByLabelText('Коробка');
+        return within(select.closest<HTMLElement>('[data-kind]')!);
+    }
+
+    it('is inactive with its reason while the printer prints by its own font', async () => {
+        renderTab();
+        const row = await boxRow();
+
+        expect(row.getByRole('switch', { name: /Малюнком/ })).toBeDisabled();
+        expect(row.getByText(NEEDS_PICTURE)).toBeInTheDocument();
+    });
+
+    it('is inactive with its reason while a saved layout is active', async () => {
+        withBox({ layout_active: true });
+        renderTab();
+        const row = await boxRow();
+
+        expect(row.getByRole('switch', { name: /Малюнком/ })).toBeDisabled();
+        expect(row.getByText(LAYOUT_WINS)).toBeInTheDocument();
+    });
+
+    it('turns one kind on and says which kind now prints drawn', async () => {
+        withBox({});
+        renderTab();
+        const user = userEvent.setup();
+        const row = await boxRow();
+
+        await user.click(row.getByRole('switch', { name: /Малюнком/ }));
+
+        await waitFor(() => {
+            expect(staffApi.setLabelKindDrawn).toHaveBeenCalledWith('box', true);
+        });
+        expect(await screen.findByText('«Коробка» тепер друкується малюнком')).toBeInTheDocument();
+    });
+
+    it('can always be turned off, even after the printer went back to its font', async () => {
+        withBox({ drawn: true }, 'text');
+        renderTab();
+        const user = userEvent.setup();
+        const row = await boxRow();
+
+        const toggle = row.getByRole('switch', { name: /Малюнком/ });
+        expect(toggle).toBeEnabled();
+        await user.click(toggle);
+
+        await waitFor(() => {
+            expect(staffApi.setLabelKindDrawn).toHaveBeenCalledWith('box', false);
+        });
+    });
+
+    it('says the server reason when the switch is refused', async () => {
+        withBox({});
+        vi.mocked(staffApi.setLabelKindDrawn).mockRejectedValue(
+            new ApiError(422, { detail: LAYOUT_WINS }),
+        );
+        renderTab();
+        const user = userEvent.setup();
+        const row = await boxRow();
+
+        await user.click(row.getByRole('switch', { name: /Малюнком/ }));
+
+        await waitFor(() => {
+            expect(screen.getAllByText(LAYOUT_WINS).length).toBeGreaterThan(0);
+        });
+    });
+
+    it('prints that kind drawn on its own printer, whatever the switch says', async () => {
+        renderTab();
+        const user = userEvent.setup();
+        const row = await boxRow();
+
+        await user.click(row.getByRole('button', { name: 'Надрукувати пробну малюнком' }));
+
+        await waitFor(() => {
+            expect(staffApi.testPrintKind).toHaveBeenCalledWith('spec', 'box');
+        });
+        expect(
+            await screen.findByText(
+                'Пробну наклейку «Коробка» малюнком відправлено на /dev/usb/lp1',
+            ),
+        ).toBeInTheDocument();
     });
 });

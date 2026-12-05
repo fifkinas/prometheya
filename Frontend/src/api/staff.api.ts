@@ -1034,6 +1034,10 @@ export const LabelKindSchema = z.object({
     code: z.string(),
     label_uk: z.string(),
     printer_code: z.string(),
+    /** «НЛ-1b»: this kind prints drawn when its printer is on «Малюнок». */
+    drawn: z.boolean().default(false),
+    /** A saved «П-9» layout is active for the kind on its roll: it prints as text. */
+    layout_active: z.boolean().default(false),
 });
 export type LabelKindRow = z.infer<typeof LabelKindSchema>;
 
@@ -1599,7 +1603,17 @@ export const staffApi = {
             {},
         ),
 
-    /** Send one kind of sticker to a different machine — no deploy involved. */
+    /** «НЛ-1b»: one test sticker of this kind, drawn, on its printer. */
+    testPrintKind: (code: string, kind: string) =>
+        api.post<{ status: string; state: PrinterProbe['state']; device: string }>(
+            `/api/v1/admin/printers/${code}/test?picture=true&kind=${encodeURIComponent(kind)}`,
+            {},
+        ),
+
+    /** «НЛ-1b»: turn one kind's «Малюнком» on or off. */
+    setLabelKindDrawn: (code: string, drawn: boolean) =>
+        api.put<{ status: string }>(`/api/v1/admin/label-kinds/${code}/drawn`, { drawn }),
+
     /** «НЛ-3b»: per printer code, the active cards whose name may not fit its roll. */
     getPrintersNameFit: async (): Promise<PrintersNameFit> => {
         const res = await api.get<{ status: string; data: unknown }>(

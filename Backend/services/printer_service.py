@@ -4,18 +4,21 @@ import contextlib
 import os
 import select as posix_select
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.badges import BADGE_DIGITS
 from core.battery_article import SMALL_LABEL_MAX
 from core.boxes import BoxRun, box_runs, total_labels
 from core.crud import create_print_log, create_trainee_print_log
+from core.label_layout_registry import active_layout
 from core.logger import logger
 from core.printer_condition import (
     CONDITION_UNKNOWN,
@@ -25,9 +28,11 @@ from core.printer_condition import (
     refuses,
 )
 from core.printer_registry import (
+    BADGE_KIND,
     PRINT_MODE_PICTURE,
     UNIT_QR_KIND,
     PrinterRecord,
+    kind_drawn,
     ordered_printers,
     printer_for,
     printer_for_kind,
@@ -51,7 +56,22 @@ from services.foreman_service import (
     print_reach_of,
     reach_of,
 )
-from services.label_draw import draw_spec, picture_job, spec_picture_job
+from services.label_draw import (
+    DrawnSticker,
+    StickerContent,
+    badge_content,
+    box_content,
+    draw_once,
+    draw_spec,
+    draw_sticker,
+    people_content,
+    picture_job,
+    pictures_job,
+    roll_dots,
+    small_content,
+    spec_picture_job,
+    unit_content,
+)
 from services.label_layouts import BATTERY_SMALL_KIND, BOX_KIND, items_for
 from services.label_render import (
     AUTO_TITLE,
@@ -72,6 +92,7 @@ from services.label_render import (
     TitleSetting,
     TitleSettingError,
     assert_items_fit,
+    badge_items,
     effective_title,
     ezpl_field,
     ezpl_graphic,
@@ -426,6 +447,18 @@ def generate_ezpl_command(
     # answers on its own, exactly as it did when the geometry was a literal.
     printer = printer or printer_for_kind("people")
     final_text, specific_x = worker_label_text(unique_code, role)
+    if drawn_kind("people", printer):
+        # «НЛ-1b»: one picture per sticker, each with its own number. One that
+        # does not fit sends the whole run by the text path (N3).
+        try:
+            images = [
+                draw_once(people_content(final_text, i), *roll_dots(printer)).image
+                for i in range(start_from, amount + start_from)
+            ]
+        except LabelOverflowError:
+            logger.info("[PRINT] people sticker does not fit as a picture; printing it as text")
+        else:
+            return pictures_job(images, printer), final_text
     labels = [
         worker_label_items(final_text, specific_x, i)
         for i in range(start_from, amount + start_from)
@@ -559,6 +592,11 @@ def battery_small_label(
     )
 
 
+# The setup line the small battery run has always sent between ^S and ^XSET
+# (`ezpl_setup`'s docstring); its drawn job sends it too.
+SMALL_EXTRA = "^I8\r\n"
+
+
 def generate_battery_ezpl_command(
     name: str,
     weight: str | None,
@@ -573,8 +611,13 @@ def generate_battery_ezpl_command(
     # and «3s9p» and printed «Вага: --- кг» for every battery the plant added
     # afterwards. The unit joined them on 04.09.2026, after a month of «кг кг».
     printer = printer or printer_for_kind("battery_small")
+    drawn = drawn_or_none(
+        BATTERY_SMALL_KIND, printer, lambda: small_content(name, weight, date_str, unit, title)
+    )
+    if drawn is not None:
+        return picture_job(drawn.image, printer, copies=amount, extra=SMALL_EXTRA)
     items = battery_small_label(name, weight, date_str, unit, printer, title)
-    return ezpl_items([items] * amount, printer, extra="^I8\r\n")
+    return ezpl_items([items] * amount, printer, extra=SMALL_EXTRA)
 
 
 def send_to_hardware(device_path: str, data: bytes):
@@ -1242,14 +1285,23 @@ async def submit_battery_print_job(db: AsyncSession, request, current_user: Work
     # used to run the text off the edge with nothing said. The drain task has
     # nobody to say it to; this route has the person at the form.
     printer = printer_for_kind("battery_small")
-    try:
-        assert_items_fit(
-            battery_small_label(name, weight, request.date_str, weight_unit, printer, title),
-            printer,
-            FIXED_LABEL_REPAIR,
-        )
-    except LabelOverflowError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # «НЛ-1b»: a drawn sticker that fits needs no text check; one that does not
+    # fit prints by the text path (N3), which is what is checked then.
+    drawn = await asyncio.to_thread(
+        drawn_or_none,
+        BATTERY_SMALL_KIND,
+        printer,
+        lambda: small_content(name, weight, request.date_str, weight_unit, title),
+    )
+    if drawn is None:
+        try:
+            assert_items_fit(
+                battery_small_label(name, weight, request.date_str, weight_unit, printer, title),
+                printer,
+                FIXED_LABEL_REPAIR,
+            )
+        except LabelOverflowError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     await print_queue.put(
         {
@@ -1337,7 +1389,9 @@ async def _run_one_job(job: dict) -> None:
         return
 
     if kind == "battery_small":
-        ezpl_bytes = generate_battery_ezpl_command(
+        # In a thread since «НЛ-1b»: the sticker may be drawn (invariant 21).
+        ezpl_bytes = await asyncio.to_thread(
+            generate_battery_ezpl_command,
             job.get("battery_name", ""),
             job.get("battery_weight"),
             job.get("date_str", ""),
@@ -1353,7 +1407,8 @@ async def _run_one_job(job: dict) -> None:
     # Indexed, not `.get()`: every producer of a worker sticker sets all three,
     # and a job that somehow does not should stop here rather than print a
     # label with «None» on it.
-    ezpl_bytes, final_text = generate_ezpl_command(
+    ezpl_bytes, final_text = await asyncio.to_thread(
+        generate_ezpl_command,
         job["unique_code"],
         job["role"],
         job["amount"],
@@ -1802,8 +1857,55 @@ _FIT_MONTH = "08.2026"
 
 
 def drawn_kind(kind: str, printer: PrinterRecord) -> bool:
-    """Whether `kind` comes off `printer` drawn by the server («НЛ-1a»): only the spec sticker."""
-    return kind == "battery_spec" and printer.print_mode == PRINT_MODE_PICTURE
+    """Whether `kind` comes off `printer` drawn by the server — the one rule («НЛ-1b», N1–N4).
+
+    Three things, all of them: the printer is on «Малюнок (рівні поля)», the
+    kind's own switch «Малюнком» is on (`label_kinds.drawn`), and no saved
+    layout is active for the kind on this roll — a layout someone dragged into
+    place in «Макети наклейок» prints by the printer's font, exactly as saved
+    (N4). The job builders, the preview, its exactness and the panel's fit
+    line all ask this, and nothing else.
+    """
+    return (
+        printer.print_mode == PRINT_MODE_PICTURE
+        and kind_drawn(kind)
+        and active_layout(kind, printer.width_mm, printer.height_mm) is None
+    )
+
+
+def drawn_or_none(
+    kind: str,
+    printer: PrinterRecord,
+    content: Callable[[], StickerContent],
+    cached: bool = True,
+) -> DrawnSticker | None:
+    """The drawn sticker of `kind`, or None when it prints by the text path.
+
+    None when the kind is not drawn on this printer, and None when it is but
+    does not fit at the ladder's floor (N3): such a card prints by the
+    printer's font, the way it printed before «НЛ-1b», and the panel's fit
+    line says so. Never for the spec sticker, which keeps its 422. `cached`
+    False for the stickers that are never the same twice (a unit serial) or
+    must not stay in memory (a badge's code).
+    """
+    if not drawn_kind(kind, printer):
+        return None
+    try:
+        sticker = content()
+        return (draw_sticker if cached else draw_once)(sticker, *roll_dots(printer))
+    except LabelOverflowError:
+        logger.info(f"[PRINT] «{kind}» does not fit as a picture; printing it as text")
+        return None
+
+
+def badge_job(code: str, full_name: str, printer: PrinterRecord) -> bytes:
+    """One badge as a complete job: drawn when the kind is, else the text path."""
+    drawn = drawn_or_none(
+        BADGE_KIND, printer, lambda: badge_content(code, full_name, printer), cached=False
+    )
+    if drawn is not None:
+        return picture_job(drawn.image, printer)
+    return ezpl_items([badge_items(code, full_name, printer)], printer)
 
 
 def name_items(
@@ -1842,15 +1944,52 @@ def name_fit_warning(
 
     Never a refusal: a sticker the builders refuse is refused by the print in
     its own sentence, and a drawn sticker is measured exactly, so both answer
-    None here. Only a printer on «Шрифт принтера» is estimated.
+    None here. A printer on «Шрифт принтера» is estimated, and so is a drawn
+    kind whose card does not fit even at the ladder's floor: that card prints
+    by the text path (N3, «НЛ-1b») and keeps this sentence.
     """
-    if not name.strip() or drawn_kind(kind, printer):
+    if not name.strip():
         return None
+    if drawn_kind(kind, printer):
+        try:
+            if _drawn_name(kind, name, printer, title, rows) is not None:
+                return None
+        except LabelOverflowError:
+            return None
+        try:
+            name_items(kind, name, printer, title, rows)
+        except LabelOverflowError:
+            return None
+        return fit_warning_sentence(printer)
     try:
         items = name_items(kind, name, printer, title, rows)
     except LabelOverflowError:
         return None
     return fit_warning_sentence(printer) if title_may_overflow(items, printer) else None
+
+
+def _drawn_name(
+    kind: str,
+    name: str,
+    printer: PrinterRecord,
+    title: TitleSetting = AUTO_TITLE,
+    rows: list[LabelRow] | None = None,
+) -> DrawnSticker | None:
+    """The drawn name sticker of a drawn `kind`, laid out with the shortest real values.
+
+    None when it does not fit and the card prints by the text path (N3). The
+    spec sticker raises `LabelOverflowError` instead: it keeps its refusal.
+    """
+    if kind == "battery_spec":
+        return draw_spec(name, rows or [], printer, title)
+    content: Callable[[], StickerContent]
+    if kind == UNIT_QR_KIND:
+        content = partial(unit_content, _FIT_SERIAL, name, _FIT_DATE, printer, title)
+    elif kind == BATTERY_SMALL_KIND:
+        content = partial(small_content, name, "1,95", _FIT_MONTH, "кг", title)
+    else:
+        content = partial(box_content, name, 9, _FIT_MONTH, title)
+    return drawn_or_none(kind, printer, content)
 
 
 def _name_lines(items: Sequence[LabelItem]) -> int:
@@ -1881,14 +2020,26 @@ def name_fit_line(
     sticker sets the name; None lays it out alone, as a card with none prints.
     """
     roll = f"{printer.width_mm}×{printer.height_mm}"
+    fallback = False
     try:
         if drawn_kind(kind, printer):
-            drawn = draw_spec(name, rows or [], printer, title)
-            return _lines_word(roll, sum(1 for line in drawn.layout.lines if line.role == "title"))
+            drawn = _drawn_name(kind, name, printer, title, rows)
+            if drawn is not None:
+                if drawn.title_lines() == 0:
+                    return (
+                        "none",
+                        f"{roll} — артикул не друкується: на цьому рулоні йому немає місця",
+                    )
+                return _lines_word(roll, drawn.title_lines())
+            # Too long to draw even at the floor: this card prints by the
+            # printer's font (N3, «НЛ-1b») and keeps the «НЛ-3a» sentence.
+            fallback = True
         items = name_items(kind, name, printer, title, rows)
     except LabelOverflowError as exc:
         return "refused", str(exc)
     lines = _name_lines(items)
+    if fallback and lines:
+        return "warn", f"Приблизно: {fit_warning_sentence(printer)}"
     if lines == 0:
         return "none", f"{roll} — артикул не друкується: на цьому рулоні йому немає місця"
     if title_may_overflow(items, printer):
@@ -2073,7 +2224,7 @@ def _build_label_job(
     «НЛ-1a»: a printer switched to «Малюнок (рівні поля)» gets the sticker
     drawn by the server instead (`label_draw`), one `Q` picture and a count.
     """
-    if printer.print_mode == PRINT_MODE_PICTURE:
+    if drawn_kind("battery_spec", printer):
         return spec_picture_job(title, rows, printer, copies, setting)
     return ezpl_text_label(title, rows, printer, copies, setting)
 
@@ -2132,7 +2283,21 @@ def build_unit_qr_job(
     No trailer: one job per serial and a trailer per job is one blank label per
     printed one, which is what a run of five put on the floor on 19.09.2026.
     The older kinds keep theirs — see `ezpl_items`.
+
+    «НЛ-1b»: drawn when the kind is (`drawn_kind`) — never for the diagnostic,
+    which passes a `mode` to test the printer's own QR command. A drawn label
+    that does not fit prints by the text path (N3), so a station's run never
+    stops on typography.
     """
+    if mode is None:
+        drawn = drawn_or_none(
+            UNIT_QR_KIND,
+            printer,
+            lambda: unit_content(serial, article, date_text, printer, title),
+            cached=False,
+        )
+        if drawn is not None:
+            return picture_job(drawn.image, printer, trailer=False)
     return ezpl_items(
         [unit_qr_label(serial, article, date_text, printer, mode, None, title)],
         printer,
@@ -2191,25 +2356,29 @@ async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) 
 
     date_text = request.date_str or default_production_month()
     printer = printer_for_kind("box")
-    # The twin of the guard in `submit_battery_print_job`, for the same reason:
-    # this label's positions are literals for a 65 x 20 roll too. Every run of
-    # the batch carries the same name and date, so one check answers for all of
-    # them and no run is queued if the next would overflow («Р-3»).
-    try:
-        assert_items_fit(
-            box_label(card.name, runs[0].units, date_text, printer, card.title),
-            printer,
-            FIXED_LABEL_REPAIR,
-        )
-    except LabelOverflowError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # Every job is built before the first is queued, so no run is queued if a
+    # later one would overflow («Р-3»). The text guard is the twin of the one
+    # in `submit_battery_print_job`: this label's positions are literals for a
+    # 65 x 20 roll. A drawn run that fits needs no guard; one that does not
+    # fit prints by the text path (N3, «НЛ-1b») and is guarded like it.
+    jobs: list[bytes] = []
     for run in runs:
-        # Fixed coordinates, so there is nothing to search and nothing that can
-        # overflow — the job is built here rather than through `_render_job`,
-        # which exists to turn a `LabelOverflowError` into a 422 the big label
-        # can raise and this one cannot.
+        drawn = await asyncio.to_thread(
+            drawn_or_none,
+            BOX_KIND,
+            printer,
+            partial(box_content, card.name, run.units, date_text, card.title),
+        )
+        if drawn is not None:
+            jobs.append(picture_job(drawn.image, printer, copies=run.labels))
+            continue
         items = box_label(card.name, run.units, date_text, printer, card.title)
-        ezpl_bytes = ezpl_items([items] * run.labels, printer)
+        try:
+            assert_items_fit(items, printer, FIXED_LABEL_REPAIR)
+        except LabelOverflowError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        jobs.append(ezpl_items([items] * run.labels, printer))
+    for ezpl_bytes in jobs:
         await print_queue.put({"label_kind": "box", "ezpl": ezpl_bytes, "title": card.name})
 
     labels = total_labels(runs)
@@ -2246,8 +2415,23 @@ async def _preview_png(items: Sequence[LabelItem], printer: PrinterRecord) -> by
     return await asyncio.to_thread(label_png, image, 3)
 
 
+async def _drawn_png(sticker: DrawnSticker) -> bytes:
+    return await asyncio.to_thread(label_png, sticker.image, 3)
+
+
 async def render_label_preview(db: AsyncSession, request) -> bytes:
-    """The PNG of a label nobody has printed yet.
+    """The PNG of a label nobody has printed yet (`render_label_preview_exact` without the flag)."""
+    png, _ = await render_label_preview_exact(db, request)
+    return png
+
+
+async def render_label_preview_exact(db: AsyncSession, request) -> tuple[bytes, bool]:
+    """The PNG of a label nobody has printed yet, and whether it is the sticker itself.
+
+    The flag is True exactly when the picture is the one the head will burn:
+    the kind is drawn on its printer (`drawn_kind`) and this card fits drawn.
+    A drawn kind whose card falls back to the text path (N3) answers False,
+    with the approximate text picture.
 
     Drawn from the same placed strings that become the bytes sent to the head:
     a preview built by separate code is a drawing of a label rather than the
@@ -2274,8 +2458,15 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
         if not code:
             raise HTTPException(status_code=422, detail="Оберіть працівника")
         final_text, specific_x = worker_label_text(code, role)
-        items = worker_label_items(final_text, specific_x, max(request.start_from, 1))
-        return await _preview_png(items, printer_for_kind("people"))
+        people_printer = printer_for_kind("people")
+        counter = max(request.start_from, 1)
+        drawn = await asyncio.to_thread(
+            drawn_or_none, "people", people_printer, lambda: people_content(final_text, counter)
+        )
+        if drawn is not None:
+            return await _drawn_png(drawn), True
+        items = worker_label_items(final_text, specific_x, counter)
+        return await _preview_png(items, people_printer), False
 
     # «Ж-1f»: a face with no usable cell is refused before anything is drawn —
     # the picture would be laid out by a cell this code does not know.
@@ -2288,18 +2479,27 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
             raise HTTPException(status_code=422, detail="Оберіть батарею")
         card = await load_battery_card(db, request.battery_id)
         small_printer = printer_for_kind("battery_small")
+        small_date = request.date_str or default_production_month()
+        drawn = await asyncio.to_thread(
+            drawn_or_none,
+            BATTERY_SMALL_KIND,
+            small_printer,
+            lambda: small_content(card.name, card.weight, small_date, card.weight_unit, card.title),
+        )
+        if drawn is not None:
+            return await _drawn_png(drawn), True
         try:
             sticker = battery_small_label(
                 card.name,
                 card.weight,
-                request.date_str or default_production_month(),
+                small_date,
                 card.weight_unit,
                 small_printer,
                 card.title,
             )
         except LabelOverflowError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return await _fixed_preview(sticker, small_printer)
+        return await _fixed_preview(sticker, small_printer), False
 
     if request.lines is not None:
         title = (request.title or "").strip()
@@ -2322,17 +2522,20 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
 
     if request.kind == "box":
         box_printer = printer_for_kind("box")
+        box_date = request.date_str or default_production_month()
+        drawn = await asyncio.to_thread(
+            drawn_or_none,
+            BOX_KIND,
+            box_printer,
+            lambda: box_content(title, per_box or 1, box_date, setting),
+        )
+        if drawn is not None:
+            return await _drawn_png(drawn), True
         try:
-            box = box_label(
-                title,
-                per_box or 1,
-                request.date_str or default_production_month(),
-                box_printer,
-                setting,
-            )
+            box = box_label(title, per_box or 1, box_date, box_printer, setting)
         except LabelOverflowError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return await _fixed_preview(box, box_printer)
+        return await _fixed_preview(box, box_printer), False
 
     rows = card_rows
     printer = printer_for_kind("battery_spec")
@@ -2341,16 +2544,17 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
     # (`max(..., default=0)`, `if rows else 0`), and a card being typed up has
     # a name before it has values. The old 422 made the screen whose only job
     # is showing what will print show «тут ничего не рисуется» instead.
+    exact = drawn_kind("battery_spec", printer)
     try:
-        if printer.print_mode == PRINT_MODE_PICTURE:
+        if exact:
             # «НЛ-1a»: the picture the printer will burn, dot for dot.
-            drawn = await asyncio.to_thread(draw_spec, title, rows, printer, setting)
-            image = drawn.image
+            drawn_spec = await asyncio.to_thread(draw_spec, title, rows, printer, setting)
+            image = drawn_spec.image
         else:
             image = await asyncio.to_thread(render_label, title, rows, printer, setting)
     except LabelOverflowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return await asyncio.to_thread(label_png, image, 3)
+    return await asyncio.to_thread(label_png, image, 3), exact
 
 
 def preview_is_exact(kind: str) -> bool:
@@ -2359,9 +2563,11 @@ def preview_is_exact(kind: str) -> bool:
     Only a drawn sticker is exact: the server made the very picture the head
     burns. Every resident-font sticker is drawn on screen in a monospaced face
     while the printer's own font is proportional, so the screen says so
-    («Перегляд приблизний…»). Since «НЛ-1a» only the spec sticker is drawn.
+    («Перегляд приблизний…»). Since «НЛ-1b» that is `drawn_kind` for the kind
+    on its printer; the preview route takes the per-card answer from
+    `render_label_preview_exact`, which also knows a card that fell back (N3).
     """
-    return kind == "battery_spec" and printer_for_kind(kind).print_mode == PRINT_MODE_PICTURE
+    return drawn_kind(kind, printer_for_kind(kind))
 
 
 # Long enough for a machine that is merely busy with a run somebody else
@@ -2446,6 +2652,57 @@ def _build_picture_test_print(printer: PrinterRecord, device_row: LabelRow) -> b
             continue
     # The last resort raises its own refusal when even the code does not fit.
     return picture_job(draw_spec(printer.code, [method], printer).image, printer)
+
+
+# «НЛ-1b»: the article on a kind's drawn test sticker, and the code on a test
+# badge — one digit short of a badge, so scanned it is no badge at all (a code
+# of the right length could, however unlikely, be somebody's credential).
+TEST_KIND_TITLE = "Тест малюнком"
+TEST_BADGE_DATA = "0" * (BADGE_DIGITS - 1)
+TEST_BADGE_NAME = "Тест Друку"
+# The kinds «Надрукувати пробну малюнком» exists for, in the panel's order.
+PICTURE_TEST_KINDS = (
+    "people",
+    BATTERY_SMALL_KIND,
+    "battery_spec",
+    BOX_KIND,
+    UNIT_QR_KIND,
+    BADGE_KIND,
+)
+
+
+def _build_kind_picture_test_print(
+    printer: PrinterRecord, kind: str, device_row: LabelRow
+) -> bytes:
+    """One sticker of `kind` drawn by the server on `printer`, whatever its switches say.
+
+    «Надрукувати пробну малюнком» beside a kind on «Принтери та формати»
+    («НЛ-1b», N1): the paper a person looks at before turning «Малюнком» on.
+    Sample values a real sticker could carry; nothing is written anywhere.
+    Raises `LabelOverflowError` when even the sample does not fit the roll.
+    Runs in a worker thread.
+    """
+    dots = roll_dots(printer)
+    month = f"{today_kyiv():%m.%Y}"
+    if kind == "battery_spec":
+        return _build_picture_test_print(printer, device_row)
+    if kind == BATTERY_SMALL_KIND:
+        content = small_content(TEST_KIND_TITLE, "1,95", month, "кг")
+        return picture_job(draw_once(content, *dots).image, printer, extra=SMALL_EXTRA)
+    if kind == BOX_KIND:
+        return picture_job(draw_once(box_content(TEST_KIND_TITLE, 9, month), *dots).image, printer)
+    if kind == "people":
+        final_text, _ = worker_label_text("ТЕСТ", "solderer")
+        return pictures_job([draw_once(people_content(final_text, 1), *dots).image], printer)
+    if kind == UNIT_QR_KIND:
+        content = unit_content(
+            TEST_UNIT_SERIAL, TEST_KIND_TITLE, f"{today_kyiv():%d.%m.%Y}", printer
+        )
+        return picture_job(draw_once(content, *dots).image, printer, trailer=False)
+    if kind == BADGE_KIND:
+        content = badge_content(TEST_BADGE_DATA, TEST_BADGE_NAME, printer)
+        return picture_job(draw_once(content, *dots).image, printer)
+    raise ValueError(f"unknown label kind: {kind!r}")
 
 
 # «Лінійка шрифтів» («Ж-1f», 30.10.2026). The owner wants a long article on
@@ -2684,6 +2941,7 @@ async def queue_test_print(
     ruler: bool = False,
     actor: Worker | None = None,
     picture: bool = False,
+    kind: str | None = None,
 ) -> dict:
     """One label, at one machine, with the answer in the HTTP response.
 
@@ -2711,11 +2969,17 @@ async def queue_test_print(
 
     `picture` («НЛ-1a») prints one sticker drawn by the server
     (`_build_picture_test_print`): the proof the card offers before
-    «Вид наклейок» is switched to «Малюнок (рівні поля)».
+    «Вид наклейок» is switched to «Малюнок (рівні поля)». With `kind`
+    («НЛ-1b») it is that kind's own sticker with sample values
+    (`_build_kind_picture_test_print`), the proof before its «Малюнком».
     """
     if sum((ruler, unit_qr_mode is not None, picture)) > 1:
         raise HTTPException(
             status_code=422, detail="Оберіть один тест: лінійку шрифтів, QR або малюнок"
+        )
+    if kind is not None and (not picture or kind not in PICTURE_TEST_KINDS):
+        raise HTTPException(
+            status_code=422, detail="Пробна наклейка малюнком — лише для виду наклейок"
         )
     if unit_qr_mode is not None and unit_qr_mode not in UNIT_QR_MODES:
         # The route types the parameter, so reaching this is a caller bug.
@@ -2767,6 +3031,14 @@ async def queue_test_print(
         except LabelOverflowError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         title = f"Тест QR ({unit_qr_mode}): {printer.label_uk}"
+    elif picture and kind is not None:
+        try:
+            ezpl_bytes = await asyncio.to_thread(
+                _build_kind_picture_test_print, printer, kind, device_row
+            )
+        except LabelOverflowError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        title = f"Тест малюнком ({kind}): {printer.label_uk}"
     elif picture:
         try:
             ezpl_bytes = await asyncio.to_thread(_build_picture_test_print, printer, device_row)

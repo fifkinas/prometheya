@@ -33,10 +33,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, NotFoundError, ValidationError
+from core.label_layout_registry import active_layout
 from core.logger import logger
 from core.netpolicy import FACTORY_NETWORKS
 from core.printer_registry import (
     BUILTIN_PRINTERS,
+    PRINT_MODE_PICTURE,
     UNIT_QR_KIND,
     PrintMode,
     printer_for,
@@ -207,6 +209,25 @@ async def _load_label_kind(db: AsyncSession, code: str) -> LabelKind:
     return row
 
 
+def _layout_active(kind: LabelKind, printers: list[Printer]) -> bool:
+    """Whether a saved «П-9» layout is active for the kind on its printer's roll (N4)."""
+    printer = next((p for p in printers if p.code == kind.printer_code), None)
+    if printer is None:
+        return False
+    return active_layout(kind.code, printer.width_mm, printer.height_mm) is not None
+
+
+def _label_kind_dict(kind: LabelKind, printers: list[Printer]) -> dict:
+    """One assignment as the panel shows it, with its «Малюнком» switch («НЛ-1b»)."""
+    return {
+        "code": kind.code,
+        "label_uk": kind.label_uk,
+        "printer_code": kind.printer_code,
+        "drawn": bool(kind.drawn),
+        "layout_active": _layout_active(kind, printers),
+    }
+
+
 async def list_printers(db: AsyncSession) -> dict:
     """Every machine and every assignment, as the panel edits them.
 
@@ -258,9 +279,7 @@ async def list_printers(db: AsyncSession) -> dict:
         "printers": [
             _printer_dict(p, kinds, probe) for p, probe in zip(printers, probes, strict=True)
         ],
-        "label_kinds": [
-            {"code": k.code, "label_uk": k.label_uk, "printer_code": k.printer_code} for k in kinds
-        ],
+        "label_kinds": [_label_kind_dict(k, printers) for k in kinds],
         "attached_unbound": await discover_new_printers(db),
     }
 
@@ -743,6 +762,42 @@ async def new_enrollment_code(db: AsyncSession, agent_id: int, actor: Worker) ->
         "enrollment_code": code,
         "expires_in_minutes": ENROLL_TTL_SECONDS // 60,
     }
+
+
+# Why «Малюнком» cannot be turned on («НЛ-1b», N1 and N4). The panel shows the
+# same two sentences under the switch before anybody presses it.
+DRAWN_NEEDS_PICTURE = "Спершу перемкніть принтер на «Малюнок (рівні поля)»."
+DRAWN_LAYOUT_WINS = "Діє збережений макет — він друкується шрифтом принтера."
+
+
+async def set_label_kind_drawn(db: AsyncSession, code: str, drawn: bool, actor: Worker) -> dict:
+    """Turn one kind's «Малюнком» on or off («НЛ-1b», N1).
+
+    On is refused while the kind's printer is on «Шрифт принтера» and while a
+    saved layout is active for the kind on that roll (a saved layout prints by
+    the printer's font, N4). Off is never refused: it is the rollback.
+    Journalled like every other change on «Принтери та формати».
+    """
+    kind = await _load_label_kind(db, code)
+    printer = await _load_printer(db, kind.printer_code)
+    if drawn and not kind.drawn:
+        if printer.print_mode != PRINT_MODE_PICTURE:
+            raise ValidationError(DRAWN_NEEDS_PICTURE)
+        if active_layout(kind.code, printer.width_mm, printer.height_mm) is not None:
+            raise ValidationError(DRAWN_LAYOUT_WINS)
+    if bool(kind.drawn) != drawn:
+        kind.drawn = drawn
+        how = "малюнком" if drawn else "шрифтом принтера"
+        await _log(
+            db,
+            actor,
+            "Зміна",
+            f"Наклейки «{kind.label_uk}» на «{printer.label_uk}» тепер друкуються {how}",
+        )
+        await db.commit()
+        await refresh_printers(db)
+        logger.info(f"[PRINTERS] {actor.full_name}: label kind {kind.code} drawn={drawn}")
+    return _label_kind_dict(kind, [printer])
 
 
 async def assign_label_kind(db: AsyncSession, code: str, printer_code: str, actor: Worker) -> dict:
