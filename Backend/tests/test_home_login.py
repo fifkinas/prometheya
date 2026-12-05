@@ -1535,6 +1535,47 @@ async def test_home_reads_name_only_the_caller(client, db, make_worker, switch_o
     assert days.status_code == 200, days.text
 
 
+async def test_home_pay_names_owed_days_only(client, db, make_worker, switch_on):
+    """«БХ-5»: with no «Виплати ведуться з» the cabinet at home is told of no
+    debt; with one, of the days on or after it."""
+    worker = await _armed(make_worker, db, full_name="Коваль Остап")
+    foreman = await make_worker("sub_admin")
+    for back in (5, 2):
+        shift = Shift(
+            foreman_id=foreman.id,
+            date=now_kyiv().date() - timedelta(days=back),
+            status="closed",
+            submitted_at=now_kyiv(),
+        )
+        db.add(shift)
+        await db.flush()
+        db.add(
+            Attendance(
+                shift_id=shift.id,
+                worker_id=worker.id,
+                is_present=True,
+                hours=8,
+                minutes=0,
+                spec_code=worker.specialization,
+            )
+        )
+    settings = await home_login.payments.payroll_settings(db)
+    settings.payouts_from = None
+    await db.flush()
+    headers = await _home_cookie(db, worker)
+
+    off = (await client.get("/api/v1/home/pay", headers=headers)).json()["data"]
+    assert (off["unpaid"], off["debt"]["days"], off["payouts_from"]) == ([], 0, None)
+
+    settings.payouts_from = now_kyiv().date() - timedelta(days=3)
+    await db.flush()
+    on = (await client.get("/api/v1/home/pay", headers=headers)).json()["data"]
+    assert [d["date"] for d in on["unpaid"]] == [
+        (now_kyiv().date() - timedelta(days=2)).isoformat()
+    ]
+    assert on["debt"]["days"] == 1
+
+
 # ---------------------------------------------------------------------------
 # 10: fails closed; the day's ceiling
 # ---------------------------------------------------------------------------

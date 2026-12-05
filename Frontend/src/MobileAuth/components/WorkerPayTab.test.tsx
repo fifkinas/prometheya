@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { WorkerPayTab } from './WorkerPayTab';
 import { authApi } from '@/api/authService';
 import type { MyPay } from '@/api/authService';
-import type { WorkerRequest } from '@/api/payments.schema';
+import type { PayState, WorkerRequest } from '@/api/payments.schema';
 import { ToastProvider } from '@/components/ui';
 import { enterDay, lendShowPicker, pickerOf } from '@/test/dateField';
 
@@ -320,5 +320,55 @@ describe('WorkerPayTab', () => {
         expect(await screen.findByText('Відхилено')).toBeInTheDocument();
         expect(screen.getByText('Перегляд ставок у жовтні')).toBeInTheDocument();
         expect(screen.getByText(/Директор Тест/)).toBeInTheDocument();
+    });
+});
+
+/**
+ * «БХ-5»: the plant pays cash outside the system, so with no date in
+ * «Виплати ведуться з» the cabinet makes no claim about a debt at all; with
+ * one it counts the days from it, and a day before it carries no badge.
+ */
+describe('WorkerPayTab and the date payouts are recorded from', () => {
+    beforeEach(() => {
+        vi.mocked(authApi.getMyRequests).mockResolvedValue([]);
+    });
+
+    const withStates = (first: PayState, second: PayState): Pick<MyPay, 'days'> => {
+        const [a, b] = payload().days;
+        return {
+            days: [
+                { ...a!, paid: first === 'paid', pay_state: first },
+                { ...b!, paid: second === 'paid', pay_state: second },
+            ],
+        };
+    };
+
+    it('says nothing about a debt while no date is named', async () => {
+        vi.mocked(authApi.getMyPay).mockResolvedValue(
+            payload({
+                ...withStates('paid', 'untracked'),
+                unpaid: [],
+                payouts_from: null,
+                debt: { days: 0, hours: 0, amount: 0, oldest: null },
+            }),
+        );
+        const { container } = renderTab();
+
+        expect(await screen.findByText('Оплачено')).toBeInTheDocument();
+        expect(screen.queryByText('Не оплачено')).toBeNull();
+        expect(screen.queryByText('Борг заводу перед вами')).toBeNull();
+        expect(screen.queryByText('Усі відпрацьовані дні оплачені')).toBeNull();
+        expect(container).not.toHaveTextContent(/борг|не оплачено/i);
+    });
+
+    it('counts the owed days from the date and leaves a day before it unmarked', async () => {
+        vi.mocked(authApi.getMyPay).mockResolvedValue(
+            payload({ ...withStates('untracked', 'owed'), payouts_from: '2026-09-02' }),
+        );
+        renderTab();
+
+        expect(await screen.findByText('Борг заводу перед вами')).toBeInTheDocument();
+        expect(screen.getByText('Не оплачено')).toBeInTheDocument();
+        expect(screen.queryByText('Оплачено')).toBeNull();
     });
 });

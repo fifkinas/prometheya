@@ -258,6 +258,15 @@ describe('Dashboard screens', () => {
         expect(onClick).toHaveBeenCalled();
     });
 
+    it('says nothing about a debt on its card while no payout date is named («БХ-5»)', async () => {
+        vi.mocked(authApi.getMyPay).mockResolvedValue({ ...PAY, payouts_from: null } as never);
+        renderCabinet();
+
+        const card = screen.getByRole('region', { name: 'Оплата' });
+        expect(await within(card).findByText('1 зміна · 150 ₴/год')).toBeInTheDocument();
+        expect(card).not.toHaveTextContent(/борг/i);
+    });
+
     it('sums the month on its card and opens the full page with the month', async () => {
         const user = userEvent.setup();
         renderCabinet();

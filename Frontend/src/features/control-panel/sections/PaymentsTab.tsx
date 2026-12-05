@@ -3,6 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Banknote, ChevronLeft, ChevronRight, FileDown, Loader2 } from 'lucide-react';
 
 import { directorApi } from '@/api/director.api';
+import { debtCounted, payStateOf, type PayState } from '@/api/payments.schema';
 import { directorKeys } from '@/api/queryKeys';
 import {
     Badge,
@@ -19,6 +20,7 @@ import {
     StatCard,
 } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
+import PayoutsFromForm from '@/features/control-panel/sections/payments/PayoutsFromForm';
 import PremiumPanel from '@/features/control-panel/sections/payments/PremiumPanel';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import SalaryRatesPanel from '@/features/control-panel/sections/widgets/SalaryRatesPanel';
@@ -44,7 +46,7 @@ import {
     type PostFilter,
 } from '@/features/control-panel/sections/payments/payments.utils';
 import { money } from '@/lib/money';
-import { todayLocalISO } from '@/lib/date';
+import { formatFullDate, todayLocalISO } from '@/lib/date';
 import { EMPLOYMENT_OPTIONS } from '@/lib/employment';
 import { WORKER_STATUS_LABELS, WORKER_STATUS_TONE } from '@/lib/workerStatus';
 
@@ -56,6 +58,19 @@ interface PaymentsTabProps {
 }
 
 type Mode = 'month' | 'period';
+
+// «БХ-5»: a cell's fill and the words its title and aria-label end with. The
+// state is in the words; the colour only repeats it.
+const CELL_LOOK: Record<PayState, string> = {
+    paid: 'bg-success/25',
+    owed: 'bg-warning/30',
+    untracked: 'bg-line',
+};
+const CELL_WORDS: Record<PayState, string> = {
+    paid: ' — оплачено',
+    owed: ' — не оплачено',
+    untracked: ' — до обліку виплат',
+};
 
 /**
  * The whole plant's payments: people down the side, days across, money owed.
@@ -181,6 +196,18 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
     ];
 
     const days = data?.days ?? [];
+    // «БХ-5»: null — «Виплати ведуться з» is empty, and no figure, column or
+    // total that means «owed» is drawn; undefined — an older server, drawn as
+    // before; a date — the debt counts from it.
+    const payoutsFrom = data?.payouts_from;
+    const counted = debtCounted(payoutsFrom);
+    // The tile waits for the answer: drawn while loading it would flash a
+    // «Борг заводу» that a plant with no date then takes away.
+    const debtTile = data !== undefined && counted;
+    let legend = 'Зелений — оплачено, жовтий — відпрацьовано й не оплачено';
+    if (payoutsFrom === null) legend = 'Зелений — оплачено. Решта днів — до обліку виплат.';
+    else if (payoutsFrom)
+        legend = `Зелений — оплачено, жовтий — відпрацьовано й не оплачено, сірий — до обліку виплат (до ${formatFullDate(payoutsFrom)}).`;
 
     /**
      * The per-person sheet's button: only for `export_salary`, over the grid's
@@ -232,13 +259,26 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                 </div>
             )}
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <StatCard
-                    label="Борг заводу"
-                    value={data ? money(data.totals.debt_amount) : '—'}
-                    hint={data ? `${data.totals.debt_days} неоплачених днів` : undefined}
-                    tone={data && data.totals.debt_amount > 0 ? 'danger' : 'success'}
+            {/* «БХ-5»: the date the debt counts from. With none it stands
+                in place of the tile with its sentence; with one it stays
+                above the tile. An older server knows no such setting. */}
+            {data && payoutsFrom !== undefined && (
+                <PayoutsFromForm
+                    key={payoutsFrom ?? 'none'}
+                    payoutsFrom={payoutsFrom}
+                    canSave={canPay}
                 />
+            )}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {debtTile && (
+                    <StatCard
+                        label="Борг заводу"
+                        value={money(data.totals.debt_amount)}
+                        hint={`${data.totals.debt_days} неоплачених днів`}
+                        tone={data.totals.debt_amount > 0 ? 'danger' : 'success'}
+                    />
+                )}
                 <StatCard
                     label={`Нараховано за ${spanWord}`}
                     value={data ? money(data.totals.period_amount) : '—'}
@@ -289,9 +329,7 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                     {/* Below `sm` there is no grid to be green or
                                         yellow, so the sentence about its colours
                                         would be about nothing («Л-3»). */}
-                                    <span className="hidden sm:inline">
-                                        Зелений — оплачено, жовтий — відпрацьовано й не оплачено
-                                    </span>
+                                    <span className="hidden sm:inline">{legend}</span>
                                     <span className="sm:hidden">
                                         Торкніться прізвища — відкриється календар людини
                                     </span>
@@ -527,9 +565,11 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                             ))}
                         </ul>
                         <div className="tnum flex flex-col gap-0.5 border-t border-line px-4 py-3 text-sm">
-                            <span className="font-semibold">
-                                Усього до виплати: {money(sums.debtAmount)}
-                            </span>
+                            {counted && (
+                                <span className="font-semibold">
+                                    Усього до виплати: {money(sums.debtAmount)}
+                                </span>
+                            )}
                             <span className="text-ink-muted">
                                 Нараховано за {spanWord}: {money(sums.periodAmount)}
                             </span>
@@ -559,9 +599,11 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                     <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">
                                         За {spanWord}
                                     </th>
-                                    <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">
-                                        Борг
-                                    </th>
+                                    {counted && (
+                                        <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                                            Борг
+                                        </th>
+                                    )}
                                 </tr>
                             </thead>
                             <tbody>
@@ -621,9 +663,8 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                         </td>
                                         {days.map((iso) => {
                                             const cell = row.cells[iso];
-                                            let look = '';
-                                            if (cell?.paid) look = 'bg-success/25';
-                                            else if (cell) look = 'bg-warning/30';
+                                            const state = cell ? payStateOf(cell) : null;
+                                            const look = state ? CELL_LOOK[state] : '';
                                             // «Р-12»: who marked the day, on a
                                             // second line of the same tooltip.
                                             // A mark with no author is left
@@ -634,17 +675,19 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                             const marked = cell
                                                 ? markedByLine(cell.marked_by, cell.marked_at)
                                                 : null;
+                                            const said =
+                                                cell && state
+                                                    ? `${dayMonth(iso)}: ${cell.hours} год, ${money(cell.amount)}${CELL_WORDS[state]}`
+                                                    : undefined;
                                             return (
                                                 <td key={iso} className="px-0 py-1.5">
                                                     <div
                                                         className={`mx-auto h-5 w-5 rounded-sm ${look}`}
+                                                        role={said ? 'img' : undefined}
+                                                        aria-label={said}
                                                         title={
-                                                            cell
-                                                                ? `${dayMonth(iso)}: ${cell.hours} год, ${money(cell.amount)}${
-                                                                      cell.paid
-                                                                          ? ' — оплачено'
-                                                                          : ' — не оплачено'
-                                                                  }${
+                                                            said
+                                                                ? `${said}${
                                                                       marked
                                                                           ? `
 ${marked}`
@@ -659,15 +702,17 @@ ${marked}`
                                         <td className="px-3 py-1.5 text-right whitespace-nowrap">
                                             {money(row.period_amount)}
                                         </td>
-                                        <td className="px-3 py-1.5 text-right whitespace-nowrap">
-                                            {row.debt_days === 0 ? (
-                                                <span className="text-ink-muted">—</span>
-                                            ) : (
-                                                <span className="font-semibold text-warning">
-                                                    {money(row.debt_amount)}
-                                                </span>
-                                            )}
-                                        </td>
+                                        {counted && (
+                                            <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                                                {row.debt_days === 0 ? (
+                                                    <span className="text-ink-muted">—</span>
+                                                ) : (
+                                                    <span className="font-semibold text-warning">
+                                                        {money(row.debt_amount)}
+                                                    </span>
+                                                )}
+                                            </td>
+                                        )}
                                     </tr>
                                 ))}
                             </tbody>
@@ -682,21 +727,27 @@ ${marked}`
                                         scope="row"
                                         className="sticky left-0 z-10 bg-surface px-3 py-2 text-left font-semibold whitespace-nowrap"
                                     >
-                                        Усього до виплати
+                                        {/* «БХ-5»: with no date nothing is
+                                            «до виплати» — the row then sums
+                                            what the period earned, and says
+                                            only that. */}
+                                        {counted ? 'Усього до виплати' : 'Усього'}
                                     </th>
                                     <td colSpan={days.length} />
                                     <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">
                                         {money(sums.periodAmount)}
                                     </td>
-                                    <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">
-                                        {sums.debtDays === 0 ? (
-                                            <span className="text-ink-muted">—</span>
-                                        ) : (
-                                            <span className="text-warning">
-                                                {money(sums.debtAmount)}
-                                            </span>
-                                        )}
-                                    </td>
+                                    {counted && (
+                                        <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                                            {sums.debtDays === 0 ? (
+                                                <span className="text-ink-muted">—</span>
+                                            ) : (
+                                                <span className="text-warning">
+                                                    {money(sums.debtAmount)}
+                                                </span>
+                                            )}
+                                        </td>
+                                    )}
                                 </tr>
                             </tfoot>
                         </table>

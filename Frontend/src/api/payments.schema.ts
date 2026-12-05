@@ -29,6 +29,31 @@ export const DayRateSchema = z.object({
 });
 export type DayRate = z.infer<typeof DayRateSchema>;
 
+/**
+ * «БХ-5»: what a worked day is, money-wise. `paid` — a live receipt; `owed` —
+ * no receipt and worked on or after «Виплати ведуться з»; `untracked` — no
+ * receipt and the date is empty or later («до обліку виплат»).
+ */
+export const PayStateSchema = z.enum(['paid', 'owed', 'untracked']);
+export type PayState = z.infer<typeof PayStateSchema>;
+
+/**
+ * A day's state; an older server sends no `pay_state`, and then every unpaid
+ * day is a debt exactly as it was drawn before «БХ-5».
+ */
+export function payStateOf(day: { paid: boolean; pay_state?: PayState | undefined }): PayState {
+    return day.pay_state ?? (day.paid ? 'paid' : 'owed');
+}
+
+/**
+ * Whether a debt is counted at all: `payouts_from` null means the date
+ * «Виплати ведуться з» is empty and no screen may claim a debt; absent (an
+ * older server) means the old rule, so the screen draws as it did.
+ */
+export function debtCounted(payoutsFrom: string | null | undefined): boolean {
+    return payoutsFrom !== null;
+}
+
 /** One worked day, as both «Оплати» and the cabinet's «Оплата» tab draw it. */
 export const PayDaySchema = z.object({
     date: z.string(),
@@ -48,6 +73,8 @@ export const PayDaySchema = z.object({
      */
     rate: DayRateSchema.nullish(),
     paid: z.boolean(),
+    /** «БХ-5»; optional, so an older server still validates (`payStateOf`). */
+    pay_state: PayStateSchema.optional(),
     payout_id: z.number().nullable(),
     /**
      * The pair frozen when the cash changed hands, for a settled day. Shown

@@ -5896,6 +5896,10 @@ class PayrollSettings(Base):
     # would have paid a premium on days whose salary was settled under the
     # old rule.
     premium_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # «Виплати ведуться з» («БХ-5», a4e7c2b9d153): the plant pays cash outside
+    # the system, so a worked day with no receipt is debt only on or after this
+    # date. NULL — the plant's state at the deploy — counts no debt at all.
+    payouts_from: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_payroll_settings_singleton"),

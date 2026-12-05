@@ -344,8 +344,14 @@ export const MyPaySchema = z.object({
     days: z.array(PayDaySchema),
     /** Days the month settled as «не був», with the reason CODE. Month-bounded. */
     absences: z.array(z.object({ date: z.string(), reason: z.string() })),
-    /** Every unpaid day ever, oldest first — the debt is not month-bounded. */
+    /**
+     * The days the plant counts as owed, oldest first — the debt is not
+     * month-bounded. Since «БХ-5» the server keeps `owed` days only, so with
+     * no «Виплати ведуться з» this is empty.
+     */
     unpaid: z.array(PayDaySchema),
+    /** «БХ-5»: ISO date, null = no debt is counted; absent from an older server. */
+    payouts_from: z.string().nullish(),
     totals: z.object({
         today: z.number(),
         last3: z.number(),

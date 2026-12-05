@@ -1901,7 +1901,8 @@ async def my_pay(
     yours to see — that is the tab — on your own phone: a session a table PIN
     or a badge opened is refused («Т-1»).
     """
-    data = await payments.worker_payments(db, current_user.id, month or today_kyiv())
+    # «БХ-5»: `unpaid` narrowed to the days the plant counts as owed.
+    data = await payments.own_payments(db, current_user.id, month or today_kyiv())
     return {"status": "success", "data": data}
 
 

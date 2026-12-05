@@ -672,7 +672,8 @@ async def home_profile(db: AsyncSession, user: HomeUser) -> dict[str, Any]:
 
 
 async def home_pay(db: AsyncSession, user: HomeUser, month: Any) -> Any:
-    return _without_other_people(await payments.worker_payments(db, user.worker.id, month))
+    # «БХ-5»: the same narrowing as `/auth/profile/pay` — `owed` days only.
+    return _without_other_people(await payments.own_payments(db, user.worker.id, month))
 
 
 async def home_production(db: AsyncSession, user: HomeUser, day: Any) -> Any:

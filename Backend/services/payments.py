@@ -9,7 +9,9 @@ Nothing here computes wages from scratch. The hours and the post held on each
 day come out of `services/worked_days.py`, the same module the payroll workbook
 reads, so the panel and the sheet cannot disagree about a day. What this module
 owns is the other half: the fact of payment, and therefore the debt, which is
-defined as **a day worked with no receipt line against it**.
+defined as **a day worked with no receipt line against it** — since «БХ-5»
+(05.12.2026) only on or after «Виплати ведуться з» (`payouts_from`): the plant
+pays cash outside the system, and with that date empty no day is a debt.
 
 Two consequences worth stating, because they are choices and not accidents:
 
@@ -63,6 +65,28 @@ logger = logging.getLogger(f"prometheya.{__name__}")
 # enough that ninety-odd columns still scroll inside their own box. The debt
 # beside the grid is never bounded by it.
 MAX_PERIOD_DAYS = 92
+
+# «БХ-5» (plan P-131, amended 05.12.2026): every worked day is in exactly one of
+# three states. The plant pays cash outside the system, so «no receipt» alone is
+# not a debt: a day is `owed` only on or after «Виплати ведуться з»
+# (`payroll_settings.payouts_from`), and with that date empty nothing is.
+PAID = "paid"
+OWED = "owed"
+UNTRACKED = "untracked"
+
+
+def pay_state(work_date: date, receipt: PaidDay | None, payouts_from: date | None) -> str:
+    """`paid` — a live receipt line (any date: a receipt is a fact); `owed` — no
+    receipt and worked on or after `payouts_from`; `untracked` — otherwise."""
+    if receipt is not None:
+        return PAID
+    if payouts_from is not None and work_date >= payouts_from:
+        return OWED
+    return UNTRACKED
+
+
+def _iso(day: date | None) -> str | None:
+    return day.isoformat() if day is not None else None
 
 
 async def payroll_settings(db: AsyncSession) -> PayrollSettings:
@@ -191,6 +215,8 @@ def _day_view(
     markers: dict[int, str],
     voided: list[dict] | None = None,
     receipts: dict[int, dict] | None = None,
+    *,
+    payouts_from: date | None,
 ) -> dict:
     """One calendar cell: what was worked, what it is worth, whether it is settled.
 
@@ -213,6 +239,10 @@ def _day_view(
         # the post's, the default — or, once paid, what the line froze.
         "rate": _frozen_rate(paid) if paid is not None else rate.view(),
         "paid": paid is not None,
+        # «БХ-5»: `paid` stays for a cached client; the state is what decides
+        # whether an unsettled day is a debt («owed») or before the date
+        # payouts are recorded from («untracked»).
+        "pay_state": pay_state(day.work_date, paid, payouts_from),
         "payout_id": paid.payout_id if paid is not None else None,
         "receipt": (
             {
@@ -271,9 +301,12 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     # enters it.
     absent = await load_absent_days(db, first, last, worker_ids=[worker_id])
     markers = await _marker_names(db, days)
+    # «БХ-5»: read once; it decides which unsettled days are a debt.
+    payouts_from = (await payroll_settings(db)).payouts_from
 
     month_days = []
     unpaid = []
+    owed_days: list[date] = []
     debt_hours = Decimal(0)
     debt_amount = Decimal(0)
 
@@ -296,9 +329,27 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         receipt = paid.get(day.work_date)
         cancelled = voided.get(day.work_date)
         if first <= day.work_date <= last:
-            month_days.append(_day_view(day, amount, rate, receipt, markers, cancelled, receipts))
+            month_days.append(
+                _day_view(
+                    day,
+                    amount,
+                    rate,
+                    receipt,
+                    markers,
+                    cancelled,
+                    receipts,
+                    payouts_from=payouts_from,
+                )
+            )
+        # «БХ-5»: `unpaid` stays every day without a live receipt — it is the
+        # list a payout is made from, and paying an old day must stay possible.
+        # The debt counts the `owed` ones only.
         if receipt is None:
-            unpaid.append(_day_view(day, amount, rate, None, markers, cancelled))
+            unpaid.append(
+                _day_view(day, amount, rate, None, markers, cancelled, payouts_from=payouts_from)
+            )
+        if pay_state(day.work_date, receipt, payouts_from) == OWED:
+            owed_days.append(day.work_date)
             debt_hours += day.hours
             debt_amount += amount
             group = by_rate.setdefault(
@@ -342,17 +393,62 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         "absences": [{"date": a.work_date.isoformat(), "reason": a.reason} for a in absent],
         "unpaid": unpaid,
         "totals": totals,
+        # «БХ-5»: «Виплати ведуться з», ISO or null — null means no debt is counted.
+        "payouts_from": _iso(payouts_from),
         "debt": {
-            "days": len(unpaid),
+            "days": len(owed_days),
             "hours": debt_hours.quantize(Decimal("0.01")),
             "amount": debt_amount,
-            "oldest": unpaid[0]["date"] if unpaid else None,
+            "oldest": _iso(owed_days[0]) if owed_days else None,
             "by_rate": [
                 {**group, "hours": group["hours"].quantize(Decimal("0.01"))}
                 for group in by_rate.values()
             ],
         },
     }
+
+
+async def own_payments(db: AsyncSession, worker_id: int, month: date) -> dict:
+    """The worker's own pay tab (`/auth/profile/pay`, `/home/pay`): `worker_payments`
+    with `unpaid` narrowed to the `owed` days («БХ-5»).
+
+    The office keeps every unsettled day, because a payout is made from that
+    list; the person's own phone is told only what the plant counts as owed —
+    with no «Виплати ведуться з» that is nothing at all.
+    """
+    data = await worker_payments(db, worker_id, month)
+    data["unpaid"] = [day for day in data["unpaid"] if day["pay_state"] == OWED]
+    return data
+
+
+# The label the journal names the setting by, and how an empty value is written.
+PAYOUTS_FROM_LABEL = "Виплати ведуться з"
+PAYOUTS_FROM_EMPTY = "не вказано"
+
+
+def payout_settings_view(settings: PayrollSettings) -> dict:
+    return {"payouts_from": _iso(settings.payouts_from)}
+
+
+async def set_payouts_from(db: AsyncSession, payouts_from: date | None, actor: Worker) -> dict:
+    """«Виплати ведуться з», journaled «було → стало» as `premium.set_settings` journals.
+
+    A date in the future is allowed («рахуємо з 1 грудня»); an empty value
+    switches the debt off everywhere. A save of the value already stored
+    writes nothing.
+    """
+    settings = await payroll_settings(db)
+    if settings.payouts_from != payouts_from:
+
+        def shown(day: date | None) -> str:
+            return PAYOUTS_FROM_EMPTY if day is None else f"{day:%d.%m.%Y}"
+
+        text = f"«{PAYOUTS_FROM_LABEL}» {shown(settings.payouts_from)} → {shown(payouts_from)}"
+        settings.payouts_from = payouts_from
+        db.add(AdminActionLog(admin_name=actor.full_name, action_type="Оплати", description=text))
+        await db.commit()
+        logger.info("[PAYMENTS] %s changed the date payouts are recorded from", actor.id)
+    return payout_settings_view(settings)
 
 
 async def pay_days(
@@ -524,6 +620,9 @@ async def pay_days(
     }
 
 
+VOID_UNTRACKED = "запис про виплату знято, дні до обліку виплат"
+
+
 async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
     """Cancel one receipt whole: its days go back into the debt.
 
@@ -560,6 +659,13 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
     worker_name = payout.worker_name
     worker_id = payout.worker_id
 
+    # «БХ-5»: «повернуто в борг» is true only of a day the debt counts. A
+    # receipt for days before «Виплати ведуться з» (or with no date at all)
+    # returns them to «до обліку виплат», and the journal says so.
+    payouts_from = (await payroll_settings(db)).payouts_from
+    owed_again = any(pay_state(line.work_date, None, payouts_from) == OWED for line in payout.days)
+    returned = "дні повернуто в борг" if owed_again else VOID_UNTRACKED
+
     stamp = now_kyiv()
     payout.voided_at = stamp
     payout.voided_by_id = actor.id
@@ -568,7 +674,7 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
         line.voided_at = stamp
     voided = (
         f"Скасував виплату №{payout_id} «{worker_name}»: "
-        f"{days_count} дн., {hryvnia(total)} — дні повернуто в борг"
+        f"{days_count} дн., {hryvnia(total)} — {returned}"
     )
     db.add(
         AdminActionLog(
@@ -593,7 +699,14 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
         days_count,
         hryvnia(total),
     )
-    return {"payout_id": payout_id, "days": days_count, "total_amount": total}
+    return {
+        "payout_id": payout_id,
+        "days": days_count,
+        "total_amount": total,
+        # «БХ-5»: whether a returned day is a debt again — the toast says the
+        # journal's sentence, not «повернуто в борг» about days that are not.
+        "owed_again": owed_again,
+    }
 
 
 def check_period(first: date, last: date) -> None:
@@ -669,6 +782,8 @@ async def period_grid(db: AsyncSession, first: date, last: date) -> dict:
         (await db.execute(select(PaidDay).where(PaidDay.voided_at.is_(None)))).scalars().all()
     )
     paid_keys = {(row.worker_id, row.work_date): row for row in paid_rows}
+    # «БХ-5»: read once; the debt column counts the `owed` days only.
+    payouts_from = (await payroll_settings(db)).payouts_from
 
     # Only people who actually appear in the days: a person with no closed
     # shift behind them has nothing to be paid for and nothing to show.
@@ -716,12 +831,14 @@ async def period_grid(db: AsyncSession, first: date, last: date) -> dict:
         )
         amount = hours_amount(day.hours, pricing.rate_for(day).amount)
         receipt = paid_keys.get((day.worker_id, day.work_date))
+        state = pay_state(day.work_date, receipt, payouts_from)
 
         if first <= day.work_date <= last:
             row["cells"][day.work_date.isoformat()] = {
                 "hours": day.hours.quantize(Decimal("0.01")),
                 "amount": receipt.amount if receipt is not None else amount,
                 "paid": receipt is not None,
+                "pay_state": state,
                 # «Р-12»: the same pair the per-person calendar carries, so the
                 # grid's tooltip and the day modal answer «хто відмітив» with
                 # one sentence instead of two.
@@ -733,7 +850,7 @@ async def period_grid(db: AsyncSession, first: date, last: date) -> dict:
             row["period_hours"] += day.hours
             row["period_amount"] += receipt.amount if receipt is not None else amount
 
-        if receipt is None:
+        if state == OWED:
             row["debt_days"] += 1
             row["debt_amount"] += amount
 
@@ -760,6 +877,8 @@ async def period_grid(db: AsyncSession, first: date, last: date) -> dict:
             for offset in range((last - first).days + 1)
         ],
         "groups": [{"code": code, "label": label} for code, label in POST_GROUP_LABELS.items()],
+        # «БХ-5»: «Виплати ведуться з», ISO or null — null means no debt is counted.
+        "payouts_from": _iso(payouts_from),
         "people": people,
         "totals": {
             "debt_days": sum(r["debt_days"] for r in people),
