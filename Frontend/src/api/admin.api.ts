@@ -332,6 +332,21 @@ export interface RightsReset {
  * THIS viewer may touch — `editable`/`refusal`/`locked` are data, so the
  * panel greys a checkbox out instead of letting the save come back 403.
  */
+/**
+ * «Вхід без QR-коду» on a password post («СК-48», plan P-179): with it on, the
+ * keeper's «Відкрити вікно для пароля» opens an hour and six digits read over
+ * the phone, so the first password is set away from the plant. `kind` is a
+ * plain string: the server names the post's kind, and a new word must not
+ * blank the whole tab.
+ */
+export const EntryWithoutQrSchema = z.object({
+    enabled: z.boolean(),
+    can_set: z.boolean(),
+    kind: z.string(),
+    sentence: z.string(),
+});
+export type EntryWithoutQr = z.infer<typeof EntryWithoutQrSchema>;
+
 export const WorkerRightsSchema = z.object({
     worker_id: z.number(),
     full_name: z.string(),
@@ -451,6 +466,13 @@ export const WorkerRightsSchema = z.object({
      */
     blocked: z.record(z.string(), z.string()).optional(),
     viewer_permissions: z.array(z.string()),
+    /**
+     * The switch «Вхід без QR-коду» («СК-48»): its state, whether THIS reader
+     * may move it, and the sentence under it. Null on a floor post and on a
+     * partner's card, where the switch does not exist and nothing is drawn;
+     * optional, so an older server hides it rather than failing the tab.
+     */
+    entry_without_qr: EntryWithoutQrSchema.nullable().optional(),
 });
 export type WorkerRights = z.infer<typeof WorkerRightsSchema>;
 
@@ -848,6 +870,17 @@ export const adminApi = {
             status: string;
             data: { open_until: string; tablet?: boolean; code?: string };
         }>(`/api/v1/admin/worker/${workerId}/reopen-first-password`, {}),
+
+    /**
+     * The switch «Вхід без QR-коду» on one card («СК-48»). The server answers
+     * with the card's new state in the dossier's own shape; null would mean
+     * the card has no switch (a floor post), which the route refuses with 409.
+     */
+    setEntryWithoutQr: (workerId: number, enabled: boolean) =>
+        api.put<{ status: string; data: EntryWithoutQr | null }>(
+            `/api/v1/admin/worker/${workerId}/entry-without-qr`,
+            { enabled },
+        ),
 
     /** The lost phone («СК-32»): the person binds a new chat themselves. */
     clearTelegram: (workerId: number) =>

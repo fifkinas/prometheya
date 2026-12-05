@@ -13,6 +13,7 @@ vi.mock('@/api/admin.api', () => ({
         getWorkerRights: vi.fn(),
         setWorkerPermission: vi.fn(),
         applyPostRights: vi.fn(),
+        setEntryWithoutQr: vi.fn(),
     },
 }));
 
@@ -530,5 +531,124 @@ describe('DossierRights grouped, with the card switches', () => {
             screen.getByText('Увімкнено, але не діє: потрібно «Відкриває панель керування»'),
         ).toBeInTheDocument();
         expect(adminApi.setWorkerPermission).toHaveBeenCalledWith(28, 'view_warehouse', true);
+    });
+});
+
+/**
+ * «СК-48»: the switch «Вхід без QR-коду» on a password post. The card draws
+ * what the server sent — nothing on a floor post, a grey switch with the
+ * reason for a reader who may not move it — and a refused write leaves the
+ * switch where it was.
+ */
+describe('DossierRights entry without a QR code', () => {
+    const PASSWORD_SENTENCE =
+        'Перший пароль можна задати без заводу: за кодом, який керівник зміни продиктує телефоном.';
+    const state = (enabled: boolean, can_set = true) => ({
+        enabled,
+        can_set,
+        kind: 'password',
+        sentence: PASSWORD_SENTENCE,
+    });
+
+    it('draws the switch off with its sentence, and turns it on by the server’s answer', async () => {
+        vi.mocked(adminApi.setEntryWithoutQr).mockResolvedValue({
+            status: 'success',
+            data: state(true),
+        });
+        renderRights({ entry_without_qr: state(false), has_password: true });
+
+        const toggle = await screen.findByRole('switch', { name: /Вхід без QR-коду/ });
+        expect(toggle).not.toBeChecked();
+        expect(toggle).toBeEnabled();
+        expect(screen.getByText(PASSWORD_SENTENCE)).toBeInTheDocument();
+
+        // The tab reads the rights again after the write; the server now says on.
+        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(
+            rights({ entry_without_qr: state(true), has_password: true }),
+        );
+        await userEvent.click(toggle);
+
+        expect(adminApi.setEntryWithoutQr).toHaveBeenCalledWith(28, true);
+        expect(
+            await screen.findByText('Вхід без QR-коду увімкнено: Шпак Жанна'),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('switch', { name: /Вхід без QR-коду/ })).toBeChecked();
+    });
+
+    it('on a password post with no password, offers the partner’s hour and its code', async () => {
+        renderRights(
+            {
+                entry_without_qr: state(true),
+                has_password: false,
+                is_external: false,
+                has_telegram: false,
+                first_password_open: true,
+                first_password_open_until: '2026-12-05T15:30:00+02:00',
+            },
+            false,
+            true,
+            true,
+            { firstPasswordCode: '482913' },
+        );
+
+        expect(await screen.findByRole('switch', { name: /Вхід без QR-коду/ })).toBeChecked();
+        expect(
+            screen.getByRole('button', { name: 'Відкрити вікно для пароля' }),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
+        ).not.toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('Код для людини: 482 913.');
+    });
+
+    it('does not read out a code once the hour has shut', async () => {
+        renderRights(
+            {
+                entry_without_qr: state(true),
+                has_password: false,
+                is_external: false,
+                first_password_open: false,
+            },
+            false,
+            true,
+            true,
+            { firstPasswordCode: '482913' },
+        );
+
+        await screen.findByRole('button', { name: 'Відкрити вікно для пароля' });
+        expect(screen.queryByText(/Код для людини/)).not.toBeInTheDocument();
+    });
+
+    it('draws nothing on a floor post, where the server sends no switch', async () => {
+        renderRights({ entry_without_qr: null, long_session: false });
+
+        await screen.findByText('База:');
+        expect(screen.queryByRole('switch', { name: /Вхід без QR-коду/ })).not.toBeInTheDocument();
+        expect(screen.queryByTestId('entry-without-qr')).not.toBeInTheDocument();
+    });
+
+    it('shows the state and who may change it to a reader who may not', async () => {
+        renderRights({ entry_without_qr: state(true, false) });
+
+        const toggle = await screen.findByRole('switch', { name: /Вхід без QR-коду/ });
+        expect(toggle).toBeChecked();
+        expect(toggle).toBeDisabled();
+        expect(
+            screen.getByText('Вмикає керівник зміни, директор або програміст'),
+        ).toBeInTheDocument();
+    });
+
+    it('leaves the switch where it was and says the server’s reason when the write is refused', async () => {
+        vi.mocked(adminApi.setEntryWithoutQr).mockRejectedValue(
+            new Error('Людина в архіві — перемикач не має сенсу'),
+        );
+        renderRights({ entry_without_qr: state(false) });
+
+        await userEvent.click(await screen.findByRole('switch', { name: /Вхід без QR-коду/ }));
+
+        expect(
+            await screen.findByText('Людина в архіві — перемикач не має сенсу'),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('switch', { name: /Вхід без QR-коду/ })).not.toBeChecked();
     });
 });

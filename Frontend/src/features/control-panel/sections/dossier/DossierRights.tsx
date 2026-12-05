@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Clock, KeyRound, RotateCcw, ShieldAlert, Unlink, UserCog } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { adminApi, type WorkerRights } from '@/api/admin.api';
+import { adminApi, type EntryWithoutQr, type WorkerRights } from '@/api/admin.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Badge, Button, useConfirm, useToast } from '@/components/ui';
+import { Badge, Button, Switch, useConfirm, useToast } from '@/components/ui';
 import PermissionMatrix, {
     type PermissionMatrixRow,
 } from '@/features/control-panel/sections/widgets/PermissionMatrix';
@@ -224,6 +224,106 @@ interface DossierRightsProps {
 /** «до 14:35» — the same clock every other panel here prints. */
 function untilLabel(iso: string) {
     return new Date(iso).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+}
+
+/** Who may move «Вхід без QR-коду» — the server's rank refusal, said before the click. */
+export const ENTRY_WITHOUT_QR_KEEPERS = 'Вмикає керівник зміни, директор або програміст';
+
+/**
+ * «Відкрити вікно для пароля»: the hour and the six digits shown once.
+ *
+ * The partner's button since «СК-32», and since «СК-48» also the button of a
+ * plant password post whose card holds «Вхід без QR-коду» — the server sends
+ * both down the same branch, so both cards draw the same control and the same
+ * sentences. `code` is what the last press returned; the caller decides when
+ * it is still worth reading out.
+ */
+function FirstPasswordHour({
+    isLoading,
+    onOpen,
+    code,
+    windowRunning,
+    openUntil,
+}: {
+    isLoading: boolean;
+    onOpen: () => void;
+    code: string | null;
+    windowRunning: boolean;
+    openUntil: string | null;
+}) {
+    return (
+        <div>
+            <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                isLoading={isLoading}
+                onClick={onOpen}
+            >
+                <Clock size={16} aria-hidden="true" />
+                Відкрити вікно для пароля
+            </Button>
+            {code && (
+                <p role="status" className="mt-2 text-sm text-ink">
+                    Код для людини:{' '}
+                    <span className="font-semibold tabular-nums">
+                        {code.slice(0, 3)} {code.slice(3)}
+                    </span>
+                    . Прочитайте його людині: він показаний один раз.
+                </p>
+            )}
+            <p className="mt-2 text-xs text-ink-muted">
+                {windowRunning && openUntil
+                    ? `Вікно відкрите до ${untilLabel(openUntil)}. Людина ` +
+                      'входить на сайті за своїм номером телефону, вводить ' +
+                      'код від вас і придумує пароль. Без коду пароль не ' +
+                      'збережеться: кнопка дає новий код і відлічує годину заново.'
+                    : 'Людина ще не придумала свій пароль. Кнопка відкриває ' +
+                      'годину й показує одноразовий код: прочитайте його людині, ' +
+                      'і вона введе його на сайті разом зі своїм номером телефону.'}
+            </p>
+        </div>
+    );
+}
+
+/**
+ * The switch «Вхід без QR-коду» («СК-48»), drawn only where the server sent
+ * it — a password post of the plant; on a floor post the field is null and
+ * the tab draws nothing.
+ *
+ * A write of its own, not part of the card's save: the route journals and
+ * announces each change, and it is undone by the same click, so no dialog.
+ * The switch draws the server's state alone — while the PUT is on its way it
+ * is held still, and a refusal leaves it where it was with the reason said.
+ */
+function EntryWithoutQrBlock({
+    state,
+    isSelf,
+    isSaving,
+    onChange,
+}: {
+    state: EntryWithoutQr;
+    isSelf: boolean;
+    isSaving: boolean;
+    onChange: (enabled: boolean) => void;
+}) {
+    return (
+        <div className="mt-4 border-t border-line pt-3" data-testid="entry-without-qr">
+            <Switch
+                checked={state.enabled}
+                onChange={onChange}
+                disabled={!state.can_set || isSaving}
+                label="Вхід без QR-коду"
+                description={state.sentence}
+            />
+            {!state.can_set && (
+                <p className="mt-2 text-xs text-ink-muted">
+                    {/* The server's own two refusals, said before the click. */}
+                    {isSelf ? 'Собі цей перемикач не вмикають' : ENTRY_WITHOUT_QR_KEEPERS}
+                </p>
+            )}
+        </div>
+    );
 }
 
 /**
@@ -449,6 +549,23 @@ export default function DossierRights({
         onError: (err: Error) => toast.error(err.message, 6000),
     });
 
+    // «Вхід без QR-коду» («СК-48»). The answer is the card's new state, written
+    // into the tab at once; the rights are read again too, because switching
+    // shuts a running hour on the server and the button's sentence reads it.
+    const entryMut = useMutation({
+        mutationFn: (enabled: boolean) => adminApi.setEntryWithoutQr(workerId, enabled),
+        onSuccess: (res, enabled) => {
+            queryClient.setQueryData<WorkerRights>(staffKeys.workerRights(workerId), (current) =>
+                current ? { ...current, entry_without_qr: res.data } : current,
+            );
+            void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(workerId) });
+            const name = rights?.full_name;
+            const what = enabled ? 'Вхід без QR-коду увімкнено' : 'Вхід без QR-коду вимкнено';
+            toast.success(name ? `${what}: ${name}` : what);
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
     // Asked, because what goes is not written down anywhere else: once the
     // two arrays are empty, nobody can tell which rights were the person's own.
     const askThenApplyBase = async (current: WorkerRights) => {
@@ -661,6 +778,15 @@ export default function DossierRights({
                             </div>
                         )}
 
+                    {rights.entry_without_qr && (
+                        <EntryWithoutQrBlock
+                            state={rights.entry_without_qr}
+                            isSelf={isSelf}
+                            isSaving={entryMut.isPending}
+                            onChange={(enabled) => entryMut.mutate(enabled)}
+                        />
+                    )}
+
                     {/* Two doors, and which one is right depends on whether the
                         person still knows their password. Neither is offered on
                         your own dossier: the server refuses both there, and your
@@ -680,8 +806,33 @@ export default function DossierRights({
                                 that chat («СК-32»); without a chat a keeper opens it for
                                 fifteen minutes with the person in front of them —
                                 rank 5 and up since «Х-4c» (10.10.2026). */}
+                            {/* «СК-48»: with «Вхід без QR-коду» on, the same
+                                route gives this plant account the partner's hour
+                                and code instead of the tablet's fifteen minutes,
+                                whether a chat is bound or not — so the card
+                                offers the partner's button. The code is read out
+                                only while the hour runs: a switch turned off and
+                                on again has killed the one on screen. */}
                             {rights.has_password === false &&
                                 rights.is_external !== true &&
+                                rights.entry_without_qr?.enabled === true &&
+                                (canOpenTablet ? (
+                                    <FirstPasswordHour
+                                        isLoading={isReopeningFirstPassword}
+                                        onOpen={onReopenFirstPassword}
+                                        code={windowRunning ? firstPasswordCode : null}
+                                        windowRunning={windowRunning}
+                                        openUntil={openUntil}
+                                    />
+                                ) : (
+                                    <p className="text-xs text-ink-muted">
+                                        Пароль людина задає без заводу: вікно для пароля й код до
+                                        нього їй дає керівник зміни або директор.
+                                    </p>
+                                ))}
+                            {rights.has_password === false &&
+                                rights.is_external !== true &&
+                                rights.entry_without_qr?.enabled !== true &&
                                 (rights.has_telegram === true ? (
                                     <p className="text-xs text-ink-muted">
                                         Планшет для нього відчинений: Telegram прив'язано. Після
@@ -718,38 +869,13 @@ export default function DossierRights({
                             {canReopenFirstPassword &&
                                 rights.has_password === false &&
                                 rights.is_external === true && (
-                                    <div>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            isLoading={isReopeningFirstPassword}
-                                            onClick={onReopenFirstPassword}
-                                        >
-                                            <Clock size={16} aria-hidden="true" />
-                                            Відкрити вікно для пароля
-                                        </Button>
-                                        {firstPasswordCode && (
-                                            <p role="status" className="mt-2 text-sm text-ink">
-                                                Код для людини:{' '}
-                                                <span className="font-semibold tabular-nums">
-                                                    {firstPasswordCode.slice(0, 3)}{' '}
-                                                    {firstPasswordCode.slice(3)}
-                                                </span>
-                                                . Прочитайте його людині: він показаний один раз.
-                                            </p>
-                                        )}
-                                        <p className="mt-2 text-xs text-ink-muted">
-                                            {windowRunning && openUntil
-                                                ? `Вікно відкрите до ${untilLabel(openUntil)}. Людина ` +
-                                                  'входить на сайті за своїм номером телефону, вводить ' +
-                                                  'код від вас і придумує пароль. Без коду пароль не ' +
-                                                  'збережеться: кнопка дає новий код і відлічує годину заново.'
-                                                : 'Людина ще не придумала свій пароль. Кнопка відкриває ' +
-                                                  'годину й показує одноразовий код: прочитайте його людині, ' +
-                                                  'і вона введе його на сайті разом зі своїм номером телефону.'}
-                                        </p>
-                                    </div>
+                                    <FirstPasswordHour
+                                        isLoading={isReopeningFirstPassword}
+                                        onOpen={onReopenFirstPassword}
+                                        code={firstPasswordCode}
+                                        windowRunning={windowRunning}
+                                        openUntil={openUntil}
+                                    />
                                 )}
                             <div>
                                 <Button
