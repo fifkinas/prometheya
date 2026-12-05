@@ -125,7 +125,7 @@ function occupancyColumns(order: OrderDetail): ItemColumn[] {
 
 /**
  * The items with a count per stage — what each article has passed («ЗВ-2b»),
- * «Відправлено» and «Залишилось» once a truck has left («ЗВ-1»), and the
+ * «Відправлено» once a truck has left («ЗВ-1»), and the
  * spoiled end states only when one is not zero.
  */
 function ItemsTable({ order }: { order: OrderDetail }) {
@@ -137,11 +137,10 @@ function ItemsTable({ order }: { order: OrderDetail }) {
         header: unitStageLabel(stage),
         cell: (item) => item.counts[stage] ?? 0,
     }));
+    // Packs that passed the truck. What is still owed is no stage passed, so it
+    // stays in the «Відправки» subtitle and never becomes a column here.
     const sent: ItemColumn[] = order.items.some((item) => (item.shipped ?? 0) > 0)
-        ? [
-              { key: 'shipped', header: 'Відправлено', cell: (item) => item.shipped ?? 0 },
-              { key: 'remaining', header: 'Залишилось', cell: (item) => item.remaining ?? 0 },
-          ]
+        ? [{ key: 'shipped', header: 'Відправлено', cell: (item) => item.shipped ?? 0 }]
         : [];
     const columns = [...(passed ?? occupancyColumns(order)), ...sent, ...spoiled];
     // «ЗВ-2a»: the thin bar on every article line, when the server sends one

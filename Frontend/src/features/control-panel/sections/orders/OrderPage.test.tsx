@@ -481,7 +481,7 @@ describe('OrderPage', () => {
             });
         });
 
-        it('after «Надруковано» a row never rises left to right, «Упаковано» included', async () => {
+        it('after «Надруковано» a row never rises left to right, «Упаковано» and «Відправлено» included', async () => {
             const packed = orderItem({
                 ...OVER_PRINTED,
                 battery_id: 8,
@@ -489,10 +489,12 @@ describe('OrderPage', () => {
                 // 90 packed of 80 through «ВТК» on the bar: the bar holds packing under done.
                 packed: 90,
                 bar: { ...BAR, packed: 80 },
+                shipped: 50,
             });
             renderPage(shortRoute([OVER_PRINTED, packed]));
             const { headers, rows } = await itemsTable();
             expect(headers).toContain('Упаковано');
+            expect(headers.at(-1)).toBe('Відправлено');
             const funnel = headers.slice(headers.indexOf('Надруковано') + 1);
             for (const row of rows.slice(0, 2)) {
                 const values = funnel.map((header) => row[header] ?? 0);
@@ -521,11 +523,14 @@ describe('OrderPage', () => {
             });
         });
 
-        it('«Відправлено» and «Залишилось» stand once a truck has left', async () => {
+        it('«Відправлено» stands once a truck has left; what is owed is no column', async () => {
             renderPage(shortRoute([orderItem({ ...OVER_PRINTED, shipped: 60, remaining: 40 })]));
             const { headers, rows } = await itemsTable();
-            expect(headers.slice(-2)).toEqual(['Відправлено', 'Залишилось']);
-            expect(rows[0]).toMatchObject({ Відправлено: 60, Залишилось: 40 });
+            expect(headers.at(-1)).toBe('Відправлено');
+            expect(rows[0]).toMatchObject({ Відправлено: 60 });
+            expect(
+                screen.queryByRole('columnheader', { name: 'Залишилось' }),
+            ).not.toBeInTheDocument();
         });
 
         it('an item without `bar` reads `item.passed` for the four work stages', async () => {
