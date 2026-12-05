@@ -152,7 +152,7 @@ Open again on 04.12.2026 by the owner's ask: somebody who works in another build
 
 | # | What | Status | Date |
 |---|---|---|---|
-| СК-48 | «Вхід без QR-коду», a switch on the person's card («Права»), set by the shift lead, the director or the programmer over a lower person, journalled and announced. On a password post — management and the office group — it lets the first password be set away from the plant: the keeper opens an hour and reads six digits over the phone (the outside partner's road, now for this one plant account); the daily entry was password + Telegram already. A full worker session without a table code is refused. On a floor post the switch is refused: the home door is the plant's switch on «Система» (amendment 2). Plan P-179 D1, D2, D4. ≈ 0,5 d | designed | 04.12.2026 |
+| СК-48 | «Вхід без QR-коду», a switch on the person's card («Права»), set by the shift lead, the director or the programmer over a lower person, journalled and announced. On a password post — management and the office group — it lets the first password be set away from the plant: the keeper opens an hour and reads six digits over the phone (the outside partner's road, now for this one plant account); the daily entry was password + Telegram already. A full worker session without a table code is refused. On a floor post the switch is refused: the home door is the plant's switch on «Система» (amendment 2). Plan P-179 D1, D2, D4. ≈ 0,5 d | on dev | 05.12.2026 |
 
 ## Batch Ц — the entrance by badge and the day plan (10.10.2026)
 
