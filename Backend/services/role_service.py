@@ -285,9 +285,15 @@ def _assert_protected_floor_rights(code: str, wanted: Iterable[Permission]) -> N
         raise ForbiddenError(f"«Директор» — аварійний доступ, ці права незнімні: {names}")
 
 
-async def _load_role(db: AsyncSession, code: str) -> Role:
-    """The row itself, because the callers below edit it."""
-    row = (await db.execute(select(Role).where(Role.code == code))).scalar_one_or_none()
+async def _load_role(db: AsyncSession, code: str, *, lock: bool = False) -> Role:
+    """The row itself, because the callers below edit it.
+
+    `lock` takes it FOR UPDATE and reads it as committed after the wait.
+    """
+    stmt = select(Role).where(Role.code == code)
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = (await db.execute(stmt)).scalar_one_or_none()
     if row is None:
         raise NotFoundError("Набір прав не знайдено")
     return row
@@ -556,8 +562,13 @@ async def update_role(
     `allow_post_base` is set only by the «Права посади» route, which owns the
     auto-managed post bundles. The direct roles CRUD refuses them: one row
     edited from two screens is one change under two names in the journal.
+
+    The bundle's row is locked first («СК-48a»): `entry_without_qr.set_switch`
+    takes it FOR SHARE before it turns a switch on, so a flip off a password
+    post and that press are serialised, and the holders' clear below sees
+    every switch committed before it — bundle first, then people, on both paths.
     """
-    row = await _load_role(db, code)
+    row = await _load_role(db, code, lock=True)
     if row.is_post_base and not allow_post_base:
         raise ForbiddenError("Це базові права посади — їх редагують у «Довіднику посад»")
     # Read off the row, not the cache: a director ticking VIEW_ALL_LOGS onto

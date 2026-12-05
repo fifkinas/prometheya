@@ -647,7 +647,11 @@ the column never touches `home_door_open` or `/auth/identify`'s `home_login`.)
   «Вхід без QR-коду вимкнено для N осіб: посада «…» більше не входить за паролем»
   under «Доступ» and one announcement after the commit; both clears and
   `set_switch` read the bundle off the `roles` table (`password_post_now`), never
-  the cache. **Only the button opens the road** (A1):
+  the cache. The two presses are serialised on the bundle's row: `update_role`
+  takes it FOR UPDATE first and `set_switch` takes it FOR SHARE before it turns a
+  switch on, bundle before people on both paths, so a switch turned on during a
+  flip is either refused or cleared by it (`test_concurrency.py`). **Only the
+  button opens the road** (A1):
   the four events that stamp a partner's hour stamp nothing on a switched plant
   account, and a switch on an account that already has a password changes nothing
   until a reset. The 09.10.2026 finding stays closed: a ticket from before a reset

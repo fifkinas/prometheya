@@ -129,7 +129,23 @@ async def set_switch(
     either before or after this write, never half of it. One row each, taken
     first, so the two cannot deadlock. Setting the state the card already
     holds writes nothing.
+
+    Turning it ON first takes the person's bundle row FOR SHARE, before the
+    person's row («СК-48a»). The bundle editor takes the same row FOR UPDATE
+    before it clears the holders, so a flip off a password post and this press
+    are serialised on it: the flip first, and this press waits, reads the
+    bundle afresh and refuses; this press first, and the flip waits and clears
+    the switch it committed. The order is bundle, then people, on both paths.
+    Turning it off needs no such lock: a late «off» leaves nothing armed.
     """
+    if enabled:
+        role_code = (
+            await db.execute(select(Worker.system_role).where(Worker.id == worker_id))
+        ).scalar_one_or_none()
+        if role_code is not None:
+            await db.execute(
+                select(Role.id).where(Role.code == role_code).with_for_update(read=True)
+            )
     res = await db.execute(select(Worker).where(Worker.id == worker_id).with_for_update())
     worker = res.scalar_one_or_none()
     if worker is None:
