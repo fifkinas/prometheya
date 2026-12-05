@@ -639,7 +639,15 @@ the column never touches `home_door_open` or `/auth/identify`'s `home_login`.)
   посади» and their quiet repoints), with «Вхід без QR-коду вимкнено: посада без
   входу за паролем ('{ПІБ}', №{code})» under «Доступ» and on the person's journal,
   and the keeper's code deleted — so it never re-arms silently when the person
-  comes back. **Only the button opens the road** (A1):
+  comes back. **So does a bundle that stops being one** («СК-48a», 05.12.2026):
+  when `role_service.update_role` turns `long_session` off on a plant bundle,
+  `entry_without_qr.clear_for_bundle` clears every holder in the same transaction
+  by one `UPDATE … RETURNING` (the hour on an account with no password, the
+  keeper's code), writes that line on each cleared person's journal, one
+  «Вхід без QR-коду вимкнено для N осіб: посада «…» більше не входить за паролем»
+  under «Доступ» and one announcement after the commit; both clears and
+  `set_switch` read the bundle off the `roles` table (`password_post_now`), never
+  the cache. **Only the button opens the road** (A1):
   the four events that stamp a partner's hour stamp nothing on a switched plant
   account, and a switch on an account that already has a password changes nothing
   until a reset. The 09.10.2026 finding stays closed: a ticket from before a reset

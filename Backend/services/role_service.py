@@ -600,6 +600,9 @@ async def update_role(
 
     changes: list[str] = []
     revoked = False
+    # «СК-48a»: the same test `entry_without_qr.password_post` asks, read off
+    # the row before the edit, so the clear below knows the bundle left.
+    was_password_post = bool(row.long_session) and not row.is_external
 
     if data.label is not None:
         label = " ".join(data.label.split())
@@ -660,6 +663,15 @@ async def update_role(
     if not changes:
         return {"code": code, "changed": False, "sessions_ended": 0, "session_refreshed": False}
 
+    # Here, after every guard and before the commit: a refusal above leaves
+    # the switches alone, and the flip and the clear land together.
+    cleared = 0
+    if was_password_post and not (bool(row.long_session) and not row.is_external):
+        # Imported here: entry_without_qr reaches back into this module
+        # through auth_service.
+        from services import entry_without_qr
+
+        cleared = await entry_without_qr.clear_for_bundle(db, code, row.label_uk, current_user)
     ended = await _bump_holders(db, code, keep_session) if revoked else 0
     # Editing the bundle on your own back is legal now, and `_bump_holders`
     # does not know to spare you. Nothing is being protected by logging the
@@ -680,6 +692,10 @@ async def update_role(
         # The bump landed on this row too; the route needs the new counter to
         # mint a cookie the very next request will accept.
         await db.refresh(current_user)
+    if cleared:
+        from services import entry_without_qr
+
+        await entry_without_qr.announce_bundle_clear(db, current_user, row.label_uk, cleared)
     logger.info("[РОЛІ] %s змінив набір %s (%s)", current_user.full_name, code, "; ".join(changes))
     return {
         "code": code,

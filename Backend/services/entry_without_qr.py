@@ -16,10 +16,17 @@ Nothing else moves. A worker session is never minted without a table's code
 
 The gate is the one «Очистити прив'язку Telegram» has (A3): MANAGE_SYSTEM on the
 route, rank 5 and up here, the ladder, never on oneself; an archived person is
-refused. Every change is journalled under «Доступ», written to the person's own
+refused. Every press is journalled under «Доступ», written to the person's own
 journal and announced through `power_watch`. Switching off closes what the
 switch had opened, in the same transaction: the hour and the keeper's code on a
 plant account with no password.
+
+Two clears take the switch away without a press, each in the transaction of the
+write that causes it and on the person's own journal: a person moved off a
+password post (`leave_password_post`, not announced — the move is), and a bundle
+that stops being one (`clear_for_bundle`, «СК-48a»: one «Доступ» line with the
+count, one announcement). A write decision reads the bundle off the `roles`
+table (`password_post_now`); drawing the card may use the cache.
 """
 
 from __future__ import annotations
@@ -27,7 +34,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import and_, case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
@@ -35,7 +42,7 @@ from core.permissions import Permission
 from core.redis_client import redis_client
 from core.role_registry import is_external_role, password_2fa_roles
 from core.security import permissions_for
-from database.models import AdminActionLog, Worker
+from database.models import AdminActionLog, Role, Worker
 from services import power_watch, worker_journal
 from services.admin_authority import assert_can_manage, can_manage, has_supervisor_authority
 from services.auth_service import FIRST_WINDOW_CODE_FAILS_PREFIX, FIRST_WINDOW_CODE_PREFIX
@@ -68,6 +75,20 @@ def password_post(worker: Worker) -> bool:
     already, so the switch would do nothing there and the card offers none.
     """
     return worker.system_role in password_2fa_roles() and not is_external_role(worker.system_role)
+
+
+async def password_post_now(db: AsyncSession, role_code: str | None) -> bool:
+    """`password_post` for a write decision: the same test read off the `roles` row.
+
+    The cache can be a fallback map after a database blip, where no bundle is a
+    password post; a switch set or cleared on that answer would be wrong and its
+    journal line false (re-review of «СК-48», item 2). A bundle missing from the
+    table is no password post.
+    """
+    found = (
+        await db.execute(select(Role.long_session, Role.is_external).where(Role.code == role_code))
+    ).one_or_none()
+    return found is not None and bool(found.long_session) and not bool(found.is_external)
 
 
 def can_set(viewer: Worker, worker: Worker) -> bool:
@@ -121,7 +142,7 @@ async def set_switch(
     assert_can_manage(current_user, worker)
     if worker.archived_at is not None:
         raise HTTPException(status_code=409, detail=ARCHIVED_REFUSAL)
-    if not password_post(worker):
+    if not await password_post_now(db, worker.system_role):
         raise HTTPException(status_code=409, detail=FLOOR_POST_REFUSAL)
 
     if bool(worker.entry_without_qr) == enabled:
@@ -171,7 +192,7 @@ async def leave_password_post(db: AsyncSession, worker: Worker, actor: Worker | 
     move's own business (`_land_on_bundle`, `update_worker_role`). On a
     password post, or with the switch off, nothing happens.
     """
-    if not worker.entry_without_qr or password_post(worker):
+    if not worker.entry_without_qr or await password_post_now(db, worker.system_role):
         return
     await redis_client.delete(
         f"{FIRST_WINDOW_CODE_PREFIX}{worker.id}",
@@ -192,6 +213,97 @@ async def leave_password_post(db: AsyncSession, worker: Worker, actor: Worker | 
         "[ACCESS] entry without a QR code cleared for %s: the post has no password login",
         worker.unique_code,
     )
+
+
+async def clear_for_bundle(db: AsyncSession, role_code: str, label: str, actor: Worker) -> int:
+    """A bundle stopped being a plant password post: clear every holder's switch («СК-48a»).
+
+    `role_service.update_role` calls this when the edit takes the bundle out of
+    `password_2fa_roles()` (its `long_session` turned off on a plant bundle),
+    after every guard and before its commit, so the flip and the clear land or
+    fail together. Otherwise the stored «on» outlives the post and re-arms by
+    itself when the bundle is flipped back — a grant nobody gave.
+
+    One UPDATE with RETURNING, never read-modify-write. It closes what the
+    switch had opened as `_close_what_it_opened` does for one person: the hour
+    on an account with no password; the keeper's code goes for every cleared
+    holder, as in `leave_password_post`. Each cleared person gets the line
+    `LEFT_PASSWORD_POST` on their own journal; «Доступ» gets one line with the
+    count, and none when nobody held the switch. Returns the count; the caller
+    announces it once after the commit (`announce_bundle_clear`).
+    """
+    no_password = and_(
+        func.coalesce(Worker.password_hash, "") == "",
+        func.coalesce(Worker.pin_code, "") == "",
+    )
+    cleared = (
+        await db.execute(
+            update(Worker)
+            .where(Worker.system_role == role_code, Worker.entry_without_qr.is_(True))
+            .values(
+                entry_without_qr=False,
+                first_password_open_until=case(
+                    (no_password, None), else_=Worker.first_password_open_until
+                ),
+            )
+            .returning(Worker.id, Worker.full_name, Worker.unique_code)
+            .execution_options(synchronize_session=False)
+        )
+    ).all()
+    if not cleared:
+        return 0
+    # Redis before the commit, as in `_close_what_it_opened`: failing here
+    # raises and rolls the flip back, so no switch is reported cleared while
+    # its code still lives.
+    await redis_client.delete(
+        *(
+            key
+            for row in cleared
+            for key in (
+                f"{FIRST_WINDOW_CODE_PREFIX}{row.id}",
+                f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{row.id}",
+            )
+        )
+    )
+    for row in cleared:
+        worker_journal.record(
+            db,
+            worker_id=row.id,
+            actor_name=actor.full_name,
+            action_type="rights",
+            details=f"{LEFT_PASSWORD_POST} ('{row.full_name}', №{row.unique_code})",
+        )
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL,
+            description=bundle_clear_sentence(len(cleared), label),
+        )
+    )
+    logger.info(
+        "[ACCESS] entry without a QR code cleared for %d holders of %s: the bundle has no password login",
+        len(cleared),
+        role_code,
+    )
+    return len(cleared)
+
+
+def bundle_clear_sentence(count: int, label: str) -> str:
+    """The «Доступ» line of a bundle that stopped being a password post."""
+    return (
+        f"Вхід без QR-коду вимкнено для {count} осіб: посада «{label}» більше не входить за паролем"
+    )
+
+
+async def announce_bundle_clear(db: AsyncSession, actor: Worker, label: str, count: int) -> None:
+    """One message after the bundle's commit, with the count — never one per person."""
+    if count:
+        await power_watch.announce(
+            db,
+            actor,
+            f"вимкнув вхід без QR-коду для {count} осіб: "
+            f"посада «{label}» більше не входить за паролем",
+        )
 
 
 async def _close_what_it_opened(worker: Worker) -> None:

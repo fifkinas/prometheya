@@ -142,8 +142,10 @@ def remote_first_password(worker: Worker, bundle: str | None) -> bool:
     `set_first_password`. Asked at use, so a switch turned off inside an open
     hour shuts the road. Only the keeper's button opens it for a plant
     account: the four events that stamp a partner's hour stamp nothing here.
-    The switch counts on a password post only: a card that held it and moved to
-    a floor post keeps the column, and the column opens nothing there.
+    The switch counts on a password post only. A move off one clears the column
+    (`entry_without_qr.leave_password_post`), and so does a bundle that stops
+    being one (`entry_without_qr.clear_for_bundle`, «СК-48a»); the bundle test
+    here still refuses a column left on by any other write.
     """
     if is_external_role(bundle):
         return True
