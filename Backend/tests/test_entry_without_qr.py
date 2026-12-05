@@ -1068,8 +1068,9 @@ async def test_the_flip_closes_the_hour_and_the_keepers_code(
     assert person.entry_without_qr is False
     assert person.first_password_open_until is None
     assert await redis_client.get(f"{FIRST_WINDOW_CODE_PREFIX}{person.id}") is None
+    # Off a password post the route refuses before it reads the code at all.
     refused = await _set_first(client, ticket, keeper_code)
-    assert refused.status_code == 403, refused.text
+    assert refused.status_code == 409, refused.text
     assert (await _reload(db, person.id)).password_hash is None
     kept = await _reload(db, with_password.id)
     assert kept.entry_without_qr is False
