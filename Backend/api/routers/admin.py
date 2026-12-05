@@ -52,6 +52,7 @@ from services import (
     admin_service,
     device_admin,
     employment_history,
+    entry_without_qr,
     hik_sync,
     home_login,
     kiosk_service,
@@ -1954,6 +1955,34 @@ async def clear_telegram(
     """
     await admin_service.clear_telegram_binding(db, worker_id, current_user, background_tasks)
     return {"status": "success"}
+
+
+class EntryWithoutQrBody(BaseModel):
+    enabled: bool
+
+
+@router.put(
+    "/worker/{worker_id}/entry-without-qr",
+    dependencies=[Depends(RateLimit("worker_password", limit=20, window=600))],
+)
+async def put_entry_without_qr(
+    worker_id: int,
+    payload: EntryWithoutQrBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """«Вхід без QR-коду» on the «Права» tab («СК-48», P-179 A3).
+
+    The gate of `clear-telegram` exactly: MANAGE_SYSTEM here, rank 5, the
+    ladder and never yourself in the service, 409 on an archived person or a
+    floor post (the switch exists on password posts only), and its rate-limit
+    bucket. Journalled under «Доступ», announced through
+    `power_watch`. See `services/entry_without_qr.py`.
+    """
+    return {
+        "status": "success",
+        "data": await entry_without_qr.set_switch(db, worker_id, payload.enabled, current_user),
+    }
 
 
 class ShiftScheduleBody(BaseModel):

@@ -51,7 +51,7 @@ There used to be three, and the person had to know which was theirs before they 
 | `worker` | `telegram` | the QR instruction, and no bot link («СК-32») |
 | `unknown` | `telegram` | **the same answer, field for field** |
 
-**`promoted` is now bounded by a clock, and outside it the answer is a plain worker's.** Since 04.09.2026 `identify_contact` returns `promoted` only while `workers.first_password_open_until` is in the future; a shut window folds into the `worker` arm rather than earning a third sentence. That is deliberate and it is the point of the column: a «вікно зачинено» reply would tell whoever is holding a phone number both that it belongs to management *and* that the account is standing there with no password on it — precisely the directory question the fold above exists to refuse. `test_a_worker_and_a_stranger_are_answered_identically` stays green because the shut-window answer is byte-identical to theirs.
+**`promoted` is now bounded by a clock, and outside it the answer is a plain worker's.** Since 04.09.2026 `identify_contact` returns `promoted` only while `workers.first_password_open_until` is in the future; a shut window folds into the `worker` arm rather than earning a third sentence. That is deliberate and it is the point of the column: a «вікно зачинено» reply would tell whoever is holding a phone number both that it belongs to management *and* that the account is standing there with no password on it — precisely the directory question the fold above exists to refuse. `test_a_worker_and_a_stranger_are_answered_identically` stays green because the shut-window answer is byte-identical to theirs. **Since «СК-48» (04.12.2026) the arm admits a plant account too** — one whose card holds «Вхід без QR-коду», inside the hour the keeper's button stamped, with no password (`auth_service.remote_first_password`, «Вхід без QR-коду» below). Without the switch a plant account folds into the `worker` arm as before, whatever its stamp says.
 
 **Why the last two are folded together.** A payroll number is 001, 002, 003 — walk it and you have a directory of the plant, which is why `process_auth_request` and the bot already answer «no such number» and «not a management account» with one sentence. Phone numbers do not run in sequence, so telling a manager's phone from a stranger's is not that gift; a worker's is, because the answer would confirm the person exists and then hand over their payroll number. `test_a_worker_and_a_stranger_are_answered_identically` compares the two response bodies.
 
@@ -299,9 +299,9 @@ Promoting somebody into a `password_2fa_roles()` role used to answer 409 «Сп�
 
 What guards a route that writes a credential with no credential behind it:
 
-- **the keeper's code («СК-32», F4).** The hour on its own let anybody who knew the partner's phone number set the password and then bind their own chat at the bot. So the dossier's «Відкрити вікно для пароля» answers with six digits, shown once, which the keeper reads to the person; `/auth/set-first-password` requires them (`auth_service.spend_first_password_code`: a digest in Redis, `first_pw_code:{id}`, for as long as the hour, single-use). A mistyped code costs a retype and keeps the ticket; five wrong kill the code. One sentence covers missing, mistyped and dead. **Only that button mints one**: the four events below stamp the hour and mint nothing, so after a promotion, a card or a reset the person still needs a keeper to press it, and the form refuses until they do;
+- **the keeper's code («СК-32», F4).** The hour on its own let anybody who knew the partner's phone number set the password and then bind their own chat at the bot. So the dossier's «Відкрити вікно для пароля» answers with six digits, shown once, which the keeper reads to the person; `/auth/set-first-password` requires them (`auth_service.spend_first_password_code`: a digest in Redis, `first_pw_code:{id}`, for as long as the hour, single-use). A mistyped code costs a retype and keeps the ticket; five wrong kill the code. One sentence covers missing, mistyped and dead. **Only that button mints one**: the four events below stamp the hour and mint nothing, so after a promotion, a card or a reset the person still needs a keeper to press it, and the form refuses until they do. On a plant account holding «Вхід без QR-коду» («СК-48») the button is the only thing that opens the road at all: the four events stamp nothing there;
 - **the ticket.** `/auth/identify` mints it only for a contact matched to a real management account, it lives ten minutes in Redis, it is spent on use here (`spend_login_ticket` — see «Two consumers» above for why the foreman's door does not), and it never contains the payroll number;
-- **the hour.** `workers.first_password_open_until`, stamped by the four events that leave an account passwordless — a bundle change onto a `password_2fa_roles()` role, a post change onto one, a registration straight onto one, and a password reset — and re-stamped rather than extended, because each of the four is a fresh decision by a human. Outside it this route answers its **own** Ukrainian 403, not the shared four-state sentence below: a shut window is the one refusal here that the person reading it can do something about, since anybody with `assign_roles` can open another. Until 04.09.2026 there was no clock at all, and the state test below was as true six months after a promotion as on the morning of one. **Since «Х-4» (08.10.2026) the hour is stamped only when the bundle is external** (`roles.is_external` — the order partner from Dnipro, who stands at no plant tablet), at a move onto it and at a card created onto it; a plant account gets none, and its door is the promotion screen («The promotion that keeps the session» below);
+- **the hour.** `workers.first_password_open_until`, stamped by the four events that leave an account passwordless — a bundle change onto a `password_2fa_roles()` role, a post change onto one, a registration straight onto one, and a password reset — and re-stamped rather than extended, because each of the four is a fresh decision by a human. Outside it this route answers its **own** Ukrainian 403, not the shared four-state sentence below: a shut window is the one refusal here that the person reading it can do something about, since anybody with `assign_roles` can open another. Until 04.09.2026 there was no clock at all, and the state test below was as true six months after a promotion as on the morning of one. **Since «Х-4» (08.10.2026) the hour is stamped only when the bundle is external** (`roles.is_external` — the order partner from Dnipro, who stands at no plant tablet), at a move onto it and at a card created onto it; a plant account gets none, and its door is the promotion screen («The promotion that keeps the session» below). **Since «СК-48» (04.12.2026)** a plant account holding «Вхід без QR-коду» gets the hour from the keeper's button alone, with the six digits, and this route admits it by `remote_first_password` (the bundle is external OR the card holds the switch) — asked at the write, so a switch turned off inside the hour refuses;
 - **the state, exactly.** No `password_hash` *and* no `pin_code`, not archived, in `password_2fa_roles()`. An account that already has a password is refused 409 and sent to «Змінити пароль», which asks for the old one. All four refusals share one sentence — the ticket already names a row, so this is not the directory problem, it is that none of those states is something this screen can act on;
 - **Telegram, cleared.** No cookie leaves the route. A chat bound before this credential existed is no second factor for it («СК-32», F4), so `tg_chat_id` is emptied and the old chat told; the person binds through the bot's management door, once, with payroll number and password. `get_current_user` refuses any `password_2fa_roles()` holder whose chat is unbound, so a first password alone opens nothing;
 - **the journal and a Telegram message to every `MANAGE_SYSTEM` holder.** This is the one credential in the system nobody in management authorised, so they find out the moment it exists, and the message names the repair;
@@ -313,7 +313,7 @@ This paragraph used to end «the window is short by construction: it opens at th
 
 **Reopening it.** `POST /admin/worker/{id}/reopen-first-password` stamps another hour, behind **`ASSIGN_ROLES`** — not the rank 6 its neighbours below demand. The two look alike and are not: a reset takes a credential off an account and ends every session on it, while this opens an hour on an account that has none, and it refuses 409 on any account that does. The ordinary way to meet a shut window is not an attack, it is a fitter who was at a workbench when the director clicked. Requiring rank 6 would mean a director could appoint an HR manager and then not be able to let her in — the exact wall the 19.08.2026 owner report was about. It shares the reset's `worker_password` rate-limit bucket, because a loop against it is a machine handing out first-password windows on every management account whose number it knows.
 
-**Since «Х-4» (08.10.2026) only an external account gets the hour.** Since «Х-4b» (09.10.2026) the same route serves a plant account too, and what it opens there is **the passwordless entry at a screen alone** («вхід без пароля»): `first_password_open_until = now + TABLET_DOOR_WINDOW` (15 minutes, `admin_roles.py`), read on a plant account only by `auth_service.keeper_window_open` — the plant network, a live code, the screen's socket, one scan, and the login that uses it clears the stamp. Never the hour from anywhere: `/auth/identify` never answers a plant account «promoted» with a login ticket, and `/auth/set-first-password` refuses a plant account by its bundle with the keeper sentence — the background review of 09.10.2026 found that a ticket minted while the account still had its password lives ten minutes and survives a reset, so with the keeper's stamp after it the route set the password from anywhere; the route stays the partner's. It is for the person promoted from the floor whose phone has signed out and who has no chat; the keeper presses «Відчинити планшет на 15 хвилин» on the «Права» tab with the person in front of them, the journal writes «Відчинив вхід без пароля для '{ПІБ}' (№{code}) на 15 хв» (rows before «СК-9b», 11.11.2026, read «Відчинив планшет для…»; also on the person's own journal), the keepers hear of it through `power_watch.announce`, and the answer is `{open_until, tablet: true}`, with no code: the keeper has the person in front of them. A plant account whose chat is bound is refused 409 `TABLET_OPEN_BY_TELEGRAM` — «Вхід без пароля для цієї людини і так відчинений: Telegram прив'язано»; the dossier prints that sentence in place of the button. The shift lead holds `ASSIGN_ROLES` since «Х-1», so whoever changes a post may also reopen a partner's hour. **Since «Х-4c» (10.10.2026, the owner's pick) the keeper of that entry is rank 5 and up:** the plant branch of `reopen_first_password_window` refuses anybody below `has_supervisor_authority` with 403 `TABLET_DOOR_KEEPER_REFUSAL` — «Вхід без пароля відчиняє керівник зміни або директор» — because «HR-менеджер» (rank 4) holds `ASSIGN_ROLES` and could otherwise open that entry for anybody below her and set that person's first password there herself. The partner's hour stays on `ASSIGN_ROLES` and the ladder, and the dossier draws «Відчинити планшет на 15 хвилин» from rank 5 only (`canOpenTablet`), printing who opens the tablet to anybody else.
+**Since «Х-4» (08.10.2026) only an external account gets the hour.** Since «Х-4b» (09.10.2026) the same route serves a plant account too, and what it opens there is **the passwordless entry at a screen alone** («вхід без пароля»): `first_password_open_until = now + TABLET_DOOR_WINDOW` (15 minutes, `admin_roles.py`), read on a plant account only by `auth_service.keeper_window_open` — the plant network, a live code, the screen's socket, one scan, and the login that uses it clears the stamp. Never the hour from anywhere: `/auth/identify` never answers a plant account «promoted» with a login ticket, and `/auth/set-first-password` refuses a plant account by its bundle with the keeper sentence — the background review of 09.10.2026 found that a ticket minted while the account still had its password lives ten minutes and survives a reset, so with the keeper's stamp after it the route set the password from anywhere; the route stays the partner's. **Since «СК-48» (04.12.2026)** a plant account whose card holds «Вхід без QR-коду» takes the partner's branch instead: the hour and the six digits shown once to the keeper, the journal «Відкрив вікно для пароля без заводу для '{ПІБ}' (№{code}) на 1 год» (also on the person's own journal), `power_watch` told, `{open_until, tablet: false, code}` — and the plant branch's rank rule (`TABLET_DOOR_KEEPER_REFUSAL`) stays; `keeper_window_open` reads such an hour as no screen key, so a live code and the number never set that password without the digits. The tablet is for the person promoted from the floor whose phone has signed out and who has no chat; the keeper presses «Відчинити планшет на 15 хвилин» on the «Права» tab with the person in front of them, the journal writes «Відчинив вхід без пароля для '{ПІБ}' (№{code}) на 15 хв» (rows before «СК-9b», 11.11.2026, read «Відчинив планшет для…»; also on the person's own journal), the keepers hear of it through `power_watch.announce`, and the answer is `{open_until, tablet: true}`, with no code: the keeper has the person in front of them. A plant account whose chat is bound is refused 409 `TABLET_OPEN_BY_TELEGRAM` — «Вхід без пароля для цієї людини і так відчинений: Telegram прив'язано»; the dossier prints that sentence in place of the button. The shift lead holds `ASSIGN_ROLES` since «Х-1», so whoever changes a post may also reopen a partner's hour. **Since «Х-4c» (10.10.2026, the owner's pick) the keeper of that entry is rank 5 and up:** the plant branch of `reopen_first_password_window` refuses anybody below `has_supervisor_authority` with 403 `TABLET_DOOR_KEEPER_REFUSAL` — «Вхід без пароля відчиняє керівник зміни або директор» — because «HR-менеджер» (rank 4) holds `ASSIGN_ROLES` and could otherwise open that entry for anybody below her and set that person's first password there herself. The partner's hour stays on `ASSIGN_ROLES` and the ladder, and the dossier draws «Відчинити планшет на 15 хвилин» from rank 5 only (`canOpenTablet`), printing who opens the tablet to anybody else.
 
 **The binding link no longer comes back from `set_first_password`.** It used to: the answer carried a `telegram_ticket` and the screen spent it, so the person went password → Telegram → in. But the only thing that route knows about its caller is that they held a ticket minted for a phone number, and if that was not its owner then handing back the binding link gives the same stranger the second factor in the same breath as the first. The screen now sends them to the bot's front door, which asks for a payroll number — something the account's owner knows and a stranger does not — and the copy on `TELEGRAM_BIND` says so, so the question is not a surprise that reads as a broken link.
 
@@ -614,6 +614,72 @@ sessions, a new password or the switch end it. Whether Safari keeps a
 SameSite-lax cookie past its seven-day script-storage cap is only provable on a
 real iPhone (the cookie is server-set and HttpOnly, which ITP is not meant to
 cap). Tests: `tests/test_home_login.py`.
+
+## «Вхід без QR-коду» — one switch on the card of a password post («СК-48», P-179)
+
+The owner, 04.12.2026: an HR manager in another building has no screen to scan.
+The design is one column, `workers.entry_without_qr`, and one switch on the
+«Права» tab, for people on a plant password post (`password_2fa_roles()`, not an
+external bundle — a partner has the partner's road already) only.
+`services/entry_without_qr.py`. («СК-49», the same column as a personal permit
+for «Вхід з дому» on a floor post, was dropped the same day: the home door opens
+for every worker by the plant's switch on «Система», never person by person, and
+the column never touches `home_door_open` or `/auth/identify`'s `home_login`.)
+
+- **What it opens.** The partner's road for a plant account: the keeper's
+  «Відкрити вікно для пароля» stamps the hour and mints the six digits («The first
+  password…» above), `/auth/identify` answers `promoted` with a ticket inside the
+  hour, `/auth/set-first-password` accepts the account, then the bot's own door
+  binds Telegram by payroll number and that password. The three places ask one
+  helper, `auth_service.remote_first_password(worker, bundle)` — the bundle is
+  external, OR the card holds the switch and the bundle is a password post — so
+  they cannot drift. **A move off a password post clears the switch** in the same
+  transaction (`entry_without_qr.leave_password_post`, called right after every
+  write of `system_role`: the role change, the post change, «Повернути права
+  посади» and their quiet repoints), with «Вхід без QR-коду вимкнено: посада без
+  входу за паролем ('{ПІБ}', №{code})» under «Доступ» and on the person's journal,
+  and the keeper's code deleted — so it never re-arms silently when the person
+  comes back. **Only the button opens the road** (A1):
+  the four events that stamp a partner's hour stamp nothing on a switched plant
+  account, and a switch on an account that already has a password changes nothing
+  until a reset. The 09.10.2026 finding stays closed: a ticket from before a reset
+  sets nothing without a code minted after it. The sentence under the switch:
+  «Перший пароль можна задати без заводу: за кодом, який керівник зміни продиктує
+  телефоном.»
+- **The tablet's fifteen minutes stay fifteen minutes.** `keeper_window_open`
+  reads a stamp as the keeper's tablet door only when it lies no further ahead
+  than `TABLET_DOOR_WINDOW` (now in `auth_service`), and never on a switched
+  account. The keeper's button locks the person's row before it reads the switch,
+  as `set_switch` does before it writes: a press and a switch-off are ordered, and
+  an hour a press left behind a switch-off is no passwordless scan either
+  (security review of 05.12.2026, item 1).
+- **Refused by design (D4): a worker session without a table's code.** The switch
+  mints no worker cookie, badge, table PIN or floor proof; the table code stays
+  the only proof that a person stands in the hall.
+
+**The switch route.** `PUT /admin/worker/{id}/entry-without-qr {enabled}`, beside
+`clear-telegram` and with exactly its gate: `MANAGE_SYSTEM` on the route, then
+`has_supervisor_authority` (rank ≥ 5) — «Вхід без QR-коду вмикає керівник зміни,
+директор або програміст» — never on oneself (400 «Собі цей перемикач не
+вмикають»), `assert_can_manage` with today's sentence, 409 «Людина в архіві —
+перемикач не має сенсу», and on a floor post, either way, 409 «Перемикач діє лише
+для посад із входом за паролем. Вхід з дому для працівників вмикається на
+«Система».» Rate-limit bucket `worker_password`. The row is locked; setting the
+state the card holds writes nothing. A change writes the action log under
+«Доступ» and the person's journal — «Увімкнув вхід без QR-коду для '{ПІБ}'
+(№{code})» / «Вимкнув …» — and is announced through `power_watch`. **Every change
+of the switch closes what a stamp had opened, in the same transaction:** on a plant
+account with no password the hour (or a running fifteen-minute tablet stamp) and
+the Redis code `first_pw_code:{id}` go. Off, so a code read over the phone sets
+nothing; on, so a tablet stamp is not read as the partner's hour by `identify`.
+
+**What the card is told.** `GET /admin/worker/{id}/permissions` ships
+`entry_without_qr: {enabled, can_set, kind: "password", sentence}` on a password
+post and `null` on a floor post or a partner's bundle, so the screen draws
+nothing there; `can_set` is
+the route's gate as a question.
+
+Tests: `tests/test_entry_without_qr.py`.
 
 ## Rate limiting
 

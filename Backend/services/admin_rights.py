@@ -65,7 +65,7 @@ from core.sessions import revoke_others, revoke_table_sessions
 from core.spec_registry import ensure_specs_fresh
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
-from services import worker_journal
+from services import entry_without_qr, worker_journal
 from services.admin_authority import (
     assert_can_manage,
     assert_may_change_post,
@@ -537,6 +537,9 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         "rank": role_rank(worker.system_role),
         "blocked": _person_blocks(worker),
         "viewer_permissions": [p.value for p in permissions_for(viewer)],
+        # «СК-48»: the switch «Вхід без QR-коду», whether this reader may move
+        # it, and its sentence; None on a floor post, where it does not exist.
+        "entry_without_qr": entry_without_qr.view(worker, viewer),
     }
 
 
@@ -694,6 +697,7 @@ async def _land_on_bundle(
     # manager who cannot get into the account they were just given.
     facts = await move_facts(db, worker, old_role, target, rights_before)
     worker.system_role = target
+    await entry_without_qr.leave_password_post(db, worker, actor)
     is_self = actor is not None and worker.id == actor.id
     ended = 0
     if facts.takes_away:
@@ -790,6 +794,7 @@ async def apply_post_rights(
         # the D1 migration performed — but no guard, no bump, no journal:
         # nobody's access changed, so there is nothing to refuse or record.
         worker.system_role = target
+        await entry_without_qr.leave_password_post(db, worker, actor)
         return None
 
     if actor is not None:
@@ -918,6 +923,7 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
         # guard, no bump, no journal and nobody logged off: honouring it loudly
         # would end a tablet session mid-shift over a bundle's name.
         worker.system_role = target
+        await entry_without_qr.leave_password_post(db, worker, actor)
         # «Ч-1»: the post's base includes where the self-mark switch starts.
         # Nobody's access moved, so the repoint stays silent — but a switch
         # that did move is a change somebody reads the card's journal for.
