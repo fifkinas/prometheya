@@ -10837,11 +10837,12 @@ def verify_production_floor_downgrade(conn: psycopg.Connection, columns_at_head:
         "and so is the serial sequence",
     )
     # Two piece-bonus columns go below a3f7d1c5e982; on the way down
-    # f6b3d8a2c917 («ПР-1») took the premium's two and gave `piece_bonus_enabled`
-    # back, and c5e8a2f4d716 («Щ») gave the pair back and took
-    # `default_pay_rate_id`: one fewer than head, one more, then two fewer.
+    # a4e7c2b9d153 («БХ-5») took `payouts_from`, f6b3d8a2c917 («ПР-1») took the
+    # premium's two and gave `piece_bonus_enabled` back, and c5e8a2f4d716 («Щ»)
+    # gave the pair back and took `default_pay_rate_id`: one fewer than head, one
+    # fewer again, one more, then two fewer.
     check(
-        payroll_columns(conn) == columns_at_head - 1 + 1 - 2
+        payroll_columns(conn) == columns_at_head - 1 - 1 + 1 - 2
         and one(
             "SELECT count(*) FROM information_schema.columns WHERE "
             "table_name = 'payroll_settings' AND column_name LIKE 'piece_bonus_%'"
