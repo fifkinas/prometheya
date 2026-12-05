@@ -787,7 +787,7 @@ describe('«Малюнком» per kind of sticker («НЛ-1b»)', () => {
     /** The box kind's own row: its select, its switch and its test button. */
     async function boxRow() {
         const select = await screen.findByLabelText('Коробка');
-        return within(select.closest('[data-kind]') as HTMLElement);
+        return within(select.closest<HTMLElement>('[data-kind]')!);
     }
 
     it('is inactive with its reason while the printer prints by its own font', async () => {
