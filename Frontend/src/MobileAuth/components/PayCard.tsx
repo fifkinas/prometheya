@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
 
 import { authApi } from '@/api/authService';
+import { debtCounted } from '@/api/payments.schema';
 import { authKeys } from '@/api/queryKeys';
 import { monthLabel } from '@/features/control-panel/sections/payments/payments.utils';
 import { money } from '@/lib/money';
@@ -41,9 +42,11 @@ export function PayCard({ month, onOpen }: PayCardProps) {
         const line = [
             shiftsWord(data.days.length),
             rated?.rate && `${money(rated.rate.amount)}/год`,
-            data.debt.days === 0
-                ? 'боргу перед вами немає'
-                : `борг перед вами ${money(data.debt.amount)}`,
+            // «БХ-5»: no «Виплати ведуться з» — no line about a debt at all.
+            debtCounted(data.payouts_from) &&
+                (data.debt.days === 0
+                    ? 'боргу перед вами немає'
+                    : `борг перед вами ${money(data.debt.amount)}`),
         ]
             .filter(Boolean)
             .join(' · ');

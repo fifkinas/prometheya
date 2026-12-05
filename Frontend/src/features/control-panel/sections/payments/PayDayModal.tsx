@@ -148,7 +148,13 @@ export default function PayDayModal({
     const voidPayout = useMutation({
         mutationFn: (payoutId: number) => directorApi.voidPayout(payoutId),
         onSuccess: (res) => {
-            toast.success(`Виплату скасовано: ${res.days} дн. повернуто в борг`);
+            // «БХ-5»: the journal's own sentence — «повернуто в борг» only
+            // when a returned day is a debt again.
+            toast.success(
+                res.owed_again === false
+                    ? 'Виплату скасовано: запис про виплату знято, дні до обліку виплат'
+                    : `Виплату скасовано: ${res.days} дн. повернуто в борг`,
+            );
             void queryClient.invalidateQueries({ queryKey: directorKeys.allPayments });
             onClose();
         },

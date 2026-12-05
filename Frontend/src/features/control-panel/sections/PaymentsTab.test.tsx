@@ -10,6 +10,7 @@ import { directorApi, type PaymentsRow } from '@/api/director.api';
 import { monthStart } from '@/features/control-panel/sections/payments/payments.utils';
 import { money } from '@/lib/money';
 import { todayLocalISO } from '@/lib/date';
+import { clearDay, enterDay } from '@/test/dateField';
 import PaymentsTab from './PaymentsTab';
 
 vi.mock('@/api/director.api', () => ({
@@ -19,6 +20,7 @@ vi.mock('@/api/director.api', () => ({
         exportSalary: vi.fn(),
         exportWorkerSalary: vi.fn(),
         getSalaryRuns: vi.fn(),
+        savePayoutsFrom: vi.fn(),
     },
 }));
 
@@ -58,7 +60,7 @@ function renderTab(canPay = true) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    render(<PaymentsTab canPay={canPay} canOverride />, { wrapper });
+    return render(<PaymentsTab canPay={canPay} canOverride />, { wrapper });
 }
 
 beforeEach(() => {
@@ -577,6 +579,157 @@ describe('a period that is not a month', () => {
             await screen.findByText(
                 'Кінець періоду раніше за його початок. Поміняйте дати місцями.',
             ),
+        ).toBeInTheDocument();
+    });
+});
+
+/**
+ * «БХ-5»: the plant pays cash outside the system, so the debt is counted from
+ * the date somebody names on this screen — and with none, nothing on it
+ * claims a debt.
+ */
+describe('the date payouts are recorded from', () => {
+    const someone = (cells: PaymentsRow['cells'], debtDays = 0, debtAmount = 0) => ({
+        worker_id: 31,
+        full_name: 'Бражник Станіслав',
+        specialization: 'welder',
+        is_archived: false,
+        archive_reason: null,
+        cells,
+        period_hours: 16,
+        period_amount: 2880,
+        debt_days: debtDays,
+        debt_amount: debtAmount,
+    });
+    const NO_DATE_SENTENCE =
+        'Борг не рахується: виплати в системі не ведуться. Вкажіть дату, з якої вносите кожну виплату, — борг рахуватиметься з неї.';
+
+    it('puts the sentence and the field in place of the tile, and claims no debt', async () => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            payouts_from: null,
+            people: [
+                someone({
+                    '2026-08-04': { hours: 8, amount: 1440, paid: true, pay_state: 'paid' },
+                    '2026-08-05': { hours: 8, amount: 1440, paid: false, pay_state: 'untracked' },
+                }),
+            ],
+        });
+        const { container } = renderTab();
+
+        expect(await screen.findByText(NO_DATE_SENTENCE)).toBeInTheDocument();
+        expect(screen.getByLabelText('Виплати ведуться з')).toHaveValue('');
+        expect(screen.getByText('Порожньо — борг не рахується')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Зберегти дату' })).toBeDisabled();
+        expect(screen.queryByText('Борг заводу')).toBeNull();
+        expect(screen.queryByRole('columnheader', { name: 'Борг' })).toBeNull();
+        expect(screen.queryByText(/Усього до виплати/)).toBeNull();
+        expect(
+            screen.getByText('Зелений — оплачено. Решта днів — до обліку виплат.'),
+        ).toBeInTheDocument();
+        expect(container).not.toHaveTextContent(/не оплачено/i);
+        const grid = await screen.findByRole('table');
+        const cell = within(grid).getByRole('img', { name: /^05\.08: / });
+        expect(cell).toHaveAccessibleName(expect.stringContaining('— до обліку виплат'));
+        expect(cell).toHaveAttribute('title', expect.stringContaining('— до обліку виплат'));
+    });
+
+    it('counts from the date and names three states in the legend', async () => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            payouts_from: '2026-08-05',
+            totals: { debt_amount: 1440, debt_days: 1, period_amount: 2880 },
+            people: [
+                someone(
+                    {
+                        '2026-08-04': {
+                            hours: 8,
+                            amount: 1440,
+                            paid: false,
+                            pay_state: 'untracked',
+                        },
+                        '2026-08-05': { hours: 8, amount: 1440, paid: false, pay_state: 'owed' },
+                    },
+                    1,
+                    1440,
+                ),
+            ],
+        });
+        renderTab();
+
+        expect(await screen.findByText('1 неоплачених днів')).toBeInTheDocument();
+        expect(screen.getByText('Борг заводу')).toBeInTheDocument();
+        expect(screen.queryByText(NO_DATE_SENTENCE)).toBeNull();
+        expect(screen.getByText('Дні до цієї дати боргом не вважаються')).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Зелений — оплачено, жовтий — відпрацьовано й не оплачено, сірий — до обліку виплат (до 05.08.2026).',
+            ),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('columnheader', { name: 'Борг' })).toBeInTheDocument();
+        const grid = screen.getByRole('table');
+        expect(within(grid).getByRole('img', { name: /^05\.08: / })).toHaveAccessibleName(
+            expect.stringContaining('— не оплачено'),
+        );
+    });
+
+    it('saves the date and says from when the debt counts, then clears it', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({ ...MONTH, payouts_from: null });
+        vi.mocked(directorApi.savePayoutsFrom).mockResolvedValueOnce({
+            payouts_from: '2026-12-01',
+        });
+        renderTab();
+
+        enterDay(await screen.findByLabelText('Виплати ведуться з'), '2026-12-01');
+        await user.click(screen.getByRole('button', { name: 'Зберегти дату' }));
+
+        expect(directorApi.savePayoutsFrom).toHaveBeenCalledWith('2026-12-01');
+        expect(await screen.findByText('Борг рахується з 01.12.2026')).toBeInTheDocument();
+        // The grid is asked again: every figure on it counts from the date.
+        await waitFor(() => expect(directorApi.getPaymentsMonth).toHaveBeenCalledTimes(2));
+    });
+
+    it('says the date was removed', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            payouts_from: '2026-12-01',
+        });
+        vi.mocked(directorApi.savePayoutsFrom).mockResolvedValueOnce({ payouts_from: null });
+        renderTab();
+
+        clearDay(await screen.findByLabelText('Виплати ведуться з'));
+        await user.click(screen.getByRole('button', { name: 'Зберегти дату' }));
+
+        expect(directorApi.savePayoutsFrom).toHaveBeenCalledWith(null);
+        expect(await screen.findByText('Дату прибрано — борг не рахується')).toBeInTheDocument();
+    });
+
+    it('says the server’s refusal under the field and keeps what was typed', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({ ...MONTH, payouts_from: null });
+        vi.mocked(directorApi.savePayoutsFrom).mockRejectedValueOnce(
+            new ApiError(403, { detail: 'Недостатньо прав для цієї дії' }),
+        );
+        renderTab();
+
+        const field = await screen.findByLabelText('Виплати ведуться з');
+        enterDay(field, '2026-12-01');
+        await user.click(screen.getByRole('button', { name: 'Зберегти дату' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Недостатньо прав для цієї дії');
+        expect(field).toHaveValue('01.12.2026');
+        expect(screen.queryByText(/Борг рахується з/)).toBeNull();
+    });
+
+    it('draws an older server’s answer as before — the tile, no field', async () => {
+        renderTab();
+
+        expect(await screen.findByText('Борг заводу')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Виплати ведуться з')).toBeNull();
+        expect(
+            screen.getByText('Зелений — оплачено, жовтий — відпрацьовано й не оплачено'),
         ).toBeInTheDocument();
     });
 });

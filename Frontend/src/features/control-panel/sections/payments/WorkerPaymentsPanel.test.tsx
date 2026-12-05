@@ -860,3 +860,62 @@ describe('the calendar is the picker («Щ-7»)', () => {
         ).toBeInTheDocument();
     });
 });
+
+/**
+ * «БХ-5»: the person page claims a debt only from the date payouts are
+ * recorded from. The list a payout is made from keeps every unsettled day.
+ */
+describe('WorkerPaymentsPanel and the date payouts are recorded from', () => {
+    it('claims no debt with no date and still lets an old day be paid', async () => {
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({
+                payouts_from: null,
+                days: [
+                    day('2026-08-03', { paid: true, pay_state: 'paid' }),
+                    day('2026-08-04', { pay_state: 'untracked' }),
+                ],
+                unpaid: [day('2026-08-04', { pay_state: 'untracked' })],
+                debt: { days: 0, hours: 0, amount: 0, oldest: null, by_rate: [] },
+            }),
+        );
+        const { container } = renderPanel();
+
+        expect(
+            await screen.findByText('Виплати в системі не ведуться — борг не рахується.'),
+        ).toBeInTheDocument();
+        expect(screen.queryByText('Усі відпрацьовані дні оплачені')).toBeNull();
+        expect(container).not.toHaveTextContent(/не оплачено/i);
+        expect(screen.getByText(/до обліку виплат/)).toBeInTheDocument();
+        await userEvent.click(
+            screen.getByRole('button', {
+                name: 'Обрати день 04.08.2026 до оплати — до обліку виплат',
+            }),
+        );
+        expect(payBar(1)).toBeEnabled();
+    });
+
+    it('says all is paid only when a date is set and nothing is owed', async () => {
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({
+                payouts_from: '2026-08-10',
+                days: [day('2026-08-03', { paid: true, pay_state: 'paid' })],
+                unpaid: [],
+                debt: { days: 0, hours: 0, amount: 0, oldest: null, by_rate: [] },
+            }),
+        );
+        renderPanel();
+
+        expect(await screen.findByText('Усі відпрацьовані дні оплачені')).toBeInTheDocument();
+    });
+
+    it('counts the owed days with a date', async () => {
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({ payouts_from: '2026-08-04' }),
+        );
+        renderPanel();
+
+        expect(await screen.findByText(/Не оплачено/)).toHaveTextContent(
+            'Не оплачено 1 дн. (8 год), з 04.08.2026',
+        );
+    });
+});

@@ -42,6 +42,15 @@ from services.worked_days import DELETED, WorkedDay
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
+
+@pytest.fixture(autouse=True)
+async def payouts_recorded_from_long_ago(db):
+    """«БХ-5»: an early «Виплати ведуться з», so every unsettled day in this
+    file is a debt exactly as it was before the date existed."""
+    (await payments.payroll_settings(db)).payouts_from = date(2000, 1, 1)
+    await db.flush()
+
+
 RATES = "/api/v1/director/pay-rates"
 EXPORT = "/api/v1/director/export/salary"
 PERSON = "/api/v1/admin/worker/{id}/pay-rate"

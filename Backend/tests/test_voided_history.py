@@ -48,6 +48,15 @@ from services.director_attendance import reset_day_attendance, reset_worker_atte
 
 pytestmark = pytest.mark.db
 
+
+@pytest.fixture(autouse=True)
+async def payouts_recorded_from_long_ago(db):
+    """«БХ-5»: an early «Виплати ведуться з», so every unsettled day in this
+    file is a debt exactly as it was before the date existed."""
+    (await payments.payroll_settings(db)).payouts_from = date(2000, 1, 1)
+    await db.flush()
+
+
 # The void's own columns — everything `voided_attendances` holds beyond a copy
 # of `attendances` minus its `id`. `id` is the voided row's own key.
 VOID_COLUMNS = {

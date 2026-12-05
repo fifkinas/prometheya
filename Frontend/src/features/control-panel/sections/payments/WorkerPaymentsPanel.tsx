@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Banknote, Check, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 
 import { directorApi, type PayDay } from '@/api/director.api';
+import { debtCounted, payStateOf } from '@/api/payments.schema';
 import { directorKeys } from '@/api/queryKeys';
 import {
     Badge,
@@ -269,6 +270,9 @@ export default function WorkerPaymentsPanel({
     const ownHoursLocked = data.worker.own_hours_locked === true;
     const canPay = viewerMayPay && !ownHoursLocked;
     const canOverride = viewerMayOverride && !ownHoursLocked;
+    // «БХ-5»: null — «Виплати ведуться з» is empty and no debt is claimed;
+    // undefined — an older server, drawn as before.
+    const counted = debtCounted(data.payouts_from);
     const byDate = new Map<string, PayDay>(data.days.map((day) => [day.date, day]));
     const byAbsence = new Map<string, string>(data.absences.map((a) => [a.date, a.reason]));
 
@@ -349,8 +353,13 @@ export default function WorkerPaymentsPanel({
     };
 
     // What the reckoning reads: the picked days, or the whole debt when none
-    // are picked — the lines then answer «what is owed» and pay nothing.
-    const reckoned = selectedDays.length > 0 ? selectedDays : data.unpaid;
+    // are picked — the lines then answer «what is owed» and pay nothing. The
+    // debt is the `owed` days («БХ-5»): a day «до обліку виплат» is payable
+    // when picked, and never part of «what is owed».
+    const reckoned =
+        selectedDays.length > 0
+            ? selectedDays
+            : data.unpaid.filter((day) => payStateOf(day) === 'owed');
     const lines = rateLines(reckoned);
     const reckonedAmount = reckoned.reduce((sum, day) => sum + day.amount, 0);
     const selectedHours = selectedDays.reduce((sum, day) => sum + day.hours, 0);
@@ -438,8 +447,12 @@ export default function WorkerPaymentsPanel({
                             {week.map((cell, index) => {
                                 const day = cell.iso ? byDate.get(cell.iso) : undefined;
                                 const reason = cell.iso ? byAbsence.get(cell.iso) : undefined;
-                                // «Щ-7» D1: an owed day is a pick for whoever pays.
+                                // «Щ-7» D1: an owed day is a pick for whoever pays —
+                                // and since «БХ-5» a day «до обліку виплат» too:
+                                // paying an old day stays possible.
                                 const owed = day !== undefined && !day.paid;
+                                const untracked =
+                                    day !== undefined && payStateOf(day) === 'untracked';
                                 const picked = owed && cell.iso !== null && selected.has(cell.iso);
                                 // Four states and four looks, because the
                                 // question is which of them a day is: paid,
@@ -448,6 +461,7 @@ export default function WorkerPaymentsPanel({
                                 let look = 'border-line bg-surface text-ink-muted';
                                 if (day?.paid)
                                     look = 'border-success/30 bg-success/15 text-success';
+                                else if (untracked) look = 'border-line bg-surface text-ink';
                                 else if (day) look = 'border-warning/40 bg-warning/15 text-warning';
                                 else if (reason) look = 'border-line bg-surface text-ink-subtle';
                                 if (picked) look += ' ring-2 ring-accent';
@@ -497,7 +511,10 @@ export default function WorkerPaymentsPanel({
                                             key={iso}
                                             type="button"
                                             className={classes}
-                                            aria-label={`Обрати день ${formatFullDate(iso)} до оплати`}
+                                            title={untracked ? 'до обліку виплат' : undefined}
+                                            aria-label={`Обрати день ${formatFullDate(iso)} до оплати${
+                                                untracked ? ' — до обліку виплат' : ''
+                                            }`}
                                             aria-pressed={picked}
                                             aria-current={panelDay ? 'date' : undefined}
                                             onPointerDown={(event) => pressOwed(iso, event)}
@@ -548,7 +565,7 @@ export default function WorkerPaymentsPanel({
             </div>
 
             {/* THE BAR («Щ-7» D3): what the press will pay, named before it is pressed */}
-            {canPay && data.debt.days > 0 && (
+            {canPay && data.unpaid.length > 0 && (
                 <Card padding="sm" surface="raised">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         {selectedDays.length > 0 ? (
@@ -580,12 +597,20 @@ export default function WorkerPaymentsPanel({
 
             {/* THE DEBT */}
             <Card padding="sm" surface="raised">
-                {data.debt.days === 0 ? (
-                    <div className="text-sm font-semibold text-success">
-                        Усі відпрацьовані дні оплачені
-                    </div>
-                ) : (
-                    <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2">
+                    {/* «БХ-5»: «Усі … оплачені» only when a date is set and
+                        nothing is owed; with no date the screen claims nothing. */}
+                    {!counted && (
+                        <div className="text-sm text-ink-muted">
+                            Виплати в системі не ведуться — борг не рахується.
+                        </div>
+                    )}
+                    {counted && data.debt.days === 0 && (
+                        <div className="text-sm font-semibold text-success">
+                            Усі відпрацьовані дні оплачені
+                        </div>
+                    )}
+                    {counted && data.debt.days > 0 && (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-sm">
                                 Не оплачено <b>{data.debt.days}</b> дн. ({hours(data.debt.hours)})
@@ -593,58 +618,56 @@ export default function WorkerPaymentsPanel({
                             </span>
                             <Badge tone="warning">{money(data.debt.amount)}</Badge>
                         </div>
-                        {canPay && tallyOpen && (
-                            <div className="flex flex-col gap-1 text-sm">
-                                {lines.map((line) => (
-                                    <div
-                                        key={`${line.label}|${line.amount}`}
-                                        className="flex flex-wrap justify-between gap-2"
-                                    >
-                                        <span className="text-ink-muted">
-                                            {line.label} {perHour(line.amount)} ×{' '}
-                                            {hours(line.hours)}
-                                        </span>
-                                        <span className="font-semibold">{money(line.total)}</span>
-                                    </div>
-                                ))}
-                                <div className="flex justify-between gap-2 border-t border-line pt-1">
-                                    <span>
-                                        Разом
-                                        {selectedDays.length > 0 ? ' за обрані дні' : ''}
-                                    </span>
-                                    <span className="font-semibold">{money(reckonedAmount)}</span>
-                                </div>
-                                <Input
-                                    label={`Інша сума для цих днів, ${PER_HOUR}`}
-                                    inputSize="sm"
-                                    inputMode="decimal"
-                                    value={override}
-                                    onChange={(e) => setOverride(e.target.value)}
-                                    hint="Порожньо — кожен день за своєю ставкою"
-                                    error={overrideInvalid ? OVERRIDE_INVALID : undefined}
-                                />
-                                {typedOverride !== null && selectedDays.length > 0 && (
-                                    <div className="text-xs text-ink-muted">
-                                        Попередньо: {hours(selectedHours)} ×{' '}
-                                        {perHour(typedOverride)} ={' '}
-                                        {money(selectedHours * typedOverride)} — сервер перерахує
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                        {canPay && (
-                            <div className="flex flex-wrap gap-2">
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setShowTally((open) => !open)}
+                    )}
+                    {canPay && tallyOpen && reckoned.length > 0 && (
+                        <div className="flex flex-col gap-1 text-sm">
+                            {lines.map((line) => (
+                                <div
+                                    key={`${line.label}|${line.amount}`}
+                                    className="flex flex-wrap justify-between gap-2"
                                 >
-                                    {tallyOpen ? 'Згорнути розрахунок' : 'Розрахувати зараз'}
-                                </Button>
+                                    <span className="text-ink-muted">
+                                        {line.label} {perHour(line.amount)} × {hours(line.hours)}
+                                    </span>
+                                    <span className="font-semibold">{money(line.total)}</span>
+                                </div>
+                            ))}
+                            <div className="flex justify-between gap-2 border-t border-line pt-1">
+                                <span>
+                                    Разом
+                                    {selectedDays.length > 0 ? ' за обрані дні' : ''}
+                                </span>
+                                <span className="font-semibold">{money(reckonedAmount)}</span>
                             </div>
-                        )}
-                    </div>
-                )}
+                            <Input
+                                label={`Інша сума для цих днів, ${PER_HOUR}`}
+                                inputSize="sm"
+                                inputMode="decimal"
+                                value={override}
+                                onChange={(e) => setOverride(e.target.value)}
+                                hint="Порожньо — кожен день за своєю ставкою"
+                                error={overrideInvalid ? OVERRIDE_INVALID : undefined}
+                            />
+                            {typedOverride !== null && selectedDays.length > 0 && (
+                                <div className="text-xs text-ink-muted">
+                                    Попередньо: {hours(selectedHours)} × {perHour(typedOverride)} ={' '}
+                                    {money(selectedHours * typedOverride)} — сервер перерахує
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    {canPay && reckoned.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setShowTally((open) => !open)}
+                            >
+                                {tallyOpen ? 'Згорнути розрахунок' : 'Розрахувати зараз'}
+                            </Button>
+                        </div>
+                    )}
+                </div>
             </Card>
 
             {/* THE DAYS OWED: the same selection as rows with their amounts */}
@@ -704,6 +727,10 @@ export default function WorkerPaymentsPanel({
                             const text = (
                                 <span className="min-w-0 break-words text-ink-muted">
                                     {dayMonth(owed.date)} · {owed.spec_label} · {dayRate(owed)}
+                                    {/* «БХ-5»: payable, and no debt. */}
+                                    {payStateOf(owed) === 'untracked' && (
+                                        <span className="text-ink-subtle"> · до обліку виплат</span>
+                                    )}
                                 </span>
                             );
                             return (

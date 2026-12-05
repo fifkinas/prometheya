@@ -2,7 +2,12 @@ import { z } from 'zod';
 
 import { CatalogMediaSchema, UploadResultSchema } from '@/api/catalog.api';
 import { API_BASE_URL, ApiError, api } from '@/api/client';
-import { DayRateSchema, PayDaySchema, WorkerRequestSchema } from '@/api/payments.schema';
+import {
+    DayRateSchema,
+    PayDaySchema,
+    PayStateSchema,
+    WorkerRequestSchema,
+} from '@/api/payments.schema';
 import { BatteryLabelKindSchema, type BatteryLabelKind } from '@/api/staff.api';
 import { validate, validateList, validateStrict } from '@/api/validate';
 import { BatteryColorSchema } from '@/lib/batteryColor';
@@ -761,8 +766,16 @@ export const WorkerPaymentsSchema = z.object({
      * debt: an absence owes nothing and only explains a gap that is on screen.
      */
     absences: z.array(z.object({ date: z.string(), reason: z.string() })),
-    /** Every unpaid day ever, oldest first. What «Оплатити зараз» offers. */
+    /**
+     * Every unpaid day ever, oldest first. What «Оплатити зараз» offers — an
+     * `untracked` one too («БХ-5»): paying an old day stays possible.
+     */
     unpaid: z.array(PayDaySchema),
+    /**
+     * «БХ-5»: «Виплати ведуться з», ISO; null = no debt is counted (`debt` is
+     * then zero); absent from an older server, which counts as before.
+     */
+    payouts_from: z.string().nullish(),
     debt: z.object({
         days: z.number(),
         hours: z.number(),
@@ -772,6 +785,10 @@ export const WorkerPaymentsSchema = z.object({
     }),
 });
 export type WorkerPayments = z.infer<typeof WorkerPaymentsSchema>;
+
+/** «БХ-5»: the answer of `PUT /director/payments/settings`. */
+export const PayoutSettingsSchema = z.object({ payouts_from: z.string().nullable() });
+export type PayoutSettings = z.infer<typeof PayoutSettingsSchema>;
 
 export const PaymentsRowSchema = z.object({
     worker_id: z.number(),
@@ -807,6 +824,8 @@ export const PaymentsRowSchema = z.object({
             hours: z.number(),
             amount: z.number(),
             paid: z.boolean(),
+            /** «БХ-5»; optional for an older server (`payStateOf`). */
+            pay_state: PayStateSchema.optional(),
             /** «Р-12»: the same pair `PayDaySchema` carries, on the grid cell. */
             marked_by: z.string().nullish(),
             marked_at: z.string().nullish(),
@@ -832,6 +851,8 @@ export const PaymentsGridSchema = z.object({
     days: z.array(z.string()),
     /** The post groups the filter offers, named by the server. */
     groups: z.array(z.object({ code: z.string(), label: z.string() })),
+    /** «БХ-5»: «Виплати ведуться з»; null = no debt counted; absent = an older server. */
+    payouts_from: z.string().nullish(),
     people: z.array(PaymentsRowSchema),
     totals: z.object({
         debt_days: z.number(),
@@ -2781,10 +2802,26 @@ export const directorApi = {
      * undo payments have — there is no per-day un-pay, a wrong receipt is
      * cancelled and the right days are paid again.
      */
+    /**
+     * «БХ-5»: «Виплати ведуться з» — the date the debt is counted from; null
+     * clears it and no screen counts a debt. Journaled «було → стало».
+     */
+    savePayoutsFrom: async (payoutsFrom: string | null): Promise<PayoutSettings> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            '/api/v1/director/payments/settings',
+            { payouts_from: payoutsFrom },
+        );
+        return validate(PayoutSettingsSchema, res.data, 'director/payments/settings');
+    },
+
     voidPayout: (payoutId: number) =>
-        api.delete<{ status: string; days: number; total_amount: number }>(
-            `/api/v1/director/payments/payout/${payoutId}`,
-        ),
+        api.delete<{
+            status: string;
+            days: number;
+            total_amount: number;
+            /** «БХ-5»: a returned day is a debt again; absent from an older server. */
+            owed_again?: boolean;
+        }>(`/api/v1/director/payments/payout/${payoutId}`),
 
     // --- WHAT THE SHOP FLOOR ASKED FOR ---
 

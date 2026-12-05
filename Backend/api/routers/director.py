@@ -2621,6 +2621,28 @@ async def payments_month(
     return {"status": "success", "data": await payments.month_grid(db, month)}
 
 
+class PayoutSettingsRequest(BaseModel):
+    """«Виплати ведуться з» («БХ-5»): the date the debt is counted from; null clears it.
+
+    Its own request, not a field of `PremiumSettingsRequest`: a cached client
+    that does not know the field must not be able to clear it, and payouts are
+    not premiums.
+    """
+
+    payouts_from: date | None
+
+
+@router.put("/payments/settings")
+async def payments_settings_save(
+    payload: PayoutSettingsRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """Journaled «було → стало»; a future date is allowed, null switches the debt off."""
+    data = await payments.set_payouts_from(db, payload.payouts_from, current_user)
+    return {"status": "success", "data": data}
+
+
 @router.get("/payments/worker/{worker_id}")
 async def payments_worker(
     worker_id: int,

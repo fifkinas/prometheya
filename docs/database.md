@@ -734,6 +734,22 @@ tables, added 27.08.2026:
   A grid month is drawn from a full pass over closed shifts — see
   `services/payments.py`, whose docstrings name that cost — because forgotten
   money is by definition not in the month on screen.
+- **A debt is counted from a date somebody names («БХ-5», `a4e7c2b9d153`).**
+  The plant pays cash outside the system, so «worked, no live receipt line»
+  alone printed millions of «Борг заводу» (4 receipts for 2 people, read
+  15.11.2026). `payroll_settings.payouts_from` DATE NULL is «Виплати ведуться
+  з», set on «Оплати» through `PUT /director/payments/settings`
+  (`EXPORT_SALARY`, journaled «було → стало», «не вказано» for empty). Every
+  worked day carries `pay_state` — `paid` (a live receipt), `owed` (no receipt,
+  worked on or after the date) or `untracked` (no receipt, the date empty or
+  later: «до обліку виплат») — from `payments.pay_state`, the one place the
+  rule lives. Debt sums count `owed` only (`worker_payments`, `period_grid`;
+  both return the date as top-level `payouts_from`, null = no screen names a
+  debt). The office's `unpaid` keeps every unsettled day, so an old day can
+  still be paid; the worker's own routes (`/auth/profile/pay`, `/home/pay`,
+  `payments.own_payments`) list `owed` days only. A void says «дні повернуто в
+  борг» only when a returned day is `owed`. The migration leaves the column
+  NULL, so after it no debt shows until the office names the date.
 
 ## One person's own screens (`worker_ui_settings`, `b8c2f47e91d3`)
 
@@ -1265,7 +1281,7 @@ Nothing is owed: the `duplicate` literal and both status sites came with «Ш-6�
   **`uq_paid_days_worker_date_live` ON `paid_days (worker_id, work_date) WHERE voided_at IS NULL`**
   (message «Цей день уже оплачено — оновіть сторінку»); `pay_days` targets it with `index_elements` +
   `index_where`. The two readers (`_paid_by_date`, `period_grid`) read live lines only, so «a day
-  worked with no live receipt line» is still the whole definition of a debt; `worker_payments`
+  worked with no live receipt line» is still the whole definition of an unsettled day (a debt only on or after «Виплати ведуться з», «БХ-5»); `worker_payments`
   carries each day's `voided_receipts` (payout, hours, amount, `voided_at`, `voided_by_name`).
 - **`ck_workers_archive_reason`** admits `'duplicate'` (message «Причина архівації — «звільнено», «не
   пройшов стажування» або «дубль реєстрації»»); archived rows with a NULL reason whose latest

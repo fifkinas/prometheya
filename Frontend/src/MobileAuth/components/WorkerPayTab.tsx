@@ -4,7 +4,13 @@ import { Banknote, ChevronLeft, ChevronRight, Loader2, TrendingUp } from 'lucide
 
 import { authApi } from '@/api/authService';
 import { authKeys } from '@/api/queryKeys';
-import type { WorkerRequest, WorkerRequestKind } from '@/api/payments.schema';
+import {
+    debtCounted,
+    payStateOf,
+    type PayState,
+    type WorkerRequest,
+    type WorkerRequestKind,
+} from '@/api/payments.schema';
 import {
     Badge,
     Button,
@@ -92,7 +98,7 @@ const STATUS_LOOK: Record<
 interface MonthEntry {
     date: string;
     /** null for an absence: there is no worked day behind it. */
-    day: { hours: number; spec_label: string; amount: number; paid: boolean } | null;
+    day: { hours: number; spec_label: string; amount: number; state: PayState } | null;
     /** The absence reason CODE; the label dictionary is director.utils'. */
     absence: string | null;
 }
@@ -188,7 +194,7 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                 hours: day.hours,
                 spec_label: day.spec_label,
                 amount: day.amount,
-                paid: day.paid,
+                state: payStateOf(day),
             },
             absence: null,
         })),
@@ -224,26 +230,31 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
             {/* WHAT IS OWED. Not bounded by the month above it, and that is the
                 point: money that was forgotten is by definition not in the
                 month somebody happens to be looking at. */}
-            <Card padding="md" surface="raised">
-                {data.debt.days === 0 ? (
-                    <p className="text-sm font-semibold text-success">
-                        Усі відпрацьовані дні оплачені
-                    </p>
-                ) : (
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-0">
-                            <p className="overline">Борг заводу перед вами</p>
-                            <p className="mt-1 text-sm text-ink-muted">
-                                {data.debt.days} дн. ({hours(data.debt.hours)})
-                                {data.debt.oldest && `, з ${formatFullDate(data.debt.oldest)}`}
-                            </p>
+            {/* «БХ-5»: with no «Виплати ведуться з» the plant counts no
+                debt, and the cabinet says nothing about one — not even that
+                there is none. An older server (no field) draws as before. */}
+            {debtCounted(data.payouts_from) && (
+                <Card padding="md" surface="raised">
+                    {data.debt.days === 0 ? (
+                        <p className="text-sm font-semibold text-success">
+                            Усі відпрацьовані дні оплачені
+                        </p>
+                    ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0">
+                                <p className="overline">Борг заводу перед вами</p>
+                                <p className="mt-1 text-sm text-ink-muted">
+                                    {data.debt.days} дн. ({hours(data.debt.hours)})
+                                    {data.debt.oldest && `, з ${formatFullDate(data.debt.oldest)}`}
+                                </p>
+                            </div>
+                            <span className="shrink-0 text-3xl font-semibold tracking-tight tnum text-warning">
+                                {money(data.debt.amount)}
+                            </span>
                         </div>
-                        <span className="shrink-0 text-3xl font-semibold tracking-tight tnum text-warning">
-                            {money(data.debt.amount)}
-                        </span>
-                    </div>
-                )}
-            </Card>
+                    )}
+                </Card>
+            )}
 
             {/* THE TWO ASKS THAT NAME NO DAY. A third — «Оскаржити день» —
                 sits on the day it is about, because a dispute that does not
@@ -325,13 +336,23 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                                             </p>
                                             {/* A word, not a tick: «оплачено»
                                                 is the fact, and a green mark
-                                                on its own has to be learned. */}
-                                            <Badge
-                                                tone={entry.day.paid ? 'success' : 'warning'}
-                                                size="sm"
-                                            >
-                                                {entry.day.paid ? 'Оплачено' : 'Не оплачено'}
-                                            </Badge>
+                                                on its own has to be learned.
+                                                «БХ-5»: a day «до обліку виплат»
+                                                has no badge — no claim either way. */}
+                                            {entry.day.state !== 'untracked' && (
+                                                <Badge
+                                                    tone={
+                                                        entry.day.state === 'paid'
+                                                            ? 'success'
+                                                            : 'warning'
+                                                    }
+                                                    size="sm"
+                                                >
+                                                    {entry.day.state === 'paid'
+                                                        ? 'Оплачено'
+                                                        : 'Не оплачено'}
+                                                </Badge>
+                                            )}
                                         </div>
                                     )}
                                     {asks && (
