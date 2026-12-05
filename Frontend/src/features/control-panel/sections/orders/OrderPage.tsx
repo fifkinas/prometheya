@@ -8,6 +8,7 @@ import {
     type OrderDetail,
     type OrderFile,
     type OrderFileKind,
+    type OrderItem,
     type OrderShipment,
     readiness,
 } from '@/api/orders.api';
@@ -23,6 +24,8 @@ import {
     Skeleton,
     useConfirm,
 } from '@/components/ui';
+import type { WorkStage } from '@/api/productivity.api';
+import { BAR_STAGES, STAGE_LOOK, type BarStage } from '@/features/production/stageColors';
 import { unitStageLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
@@ -34,6 +37,7 @@ import { OrderNo } from './OrderNo';
 import { draftWhen, readDraft, useDraftOwner, type StoredDraft } from './form/useOrderDraft';
 import { EtaBlock, OrderProgress } from './OrderProgress';
 import OrderStockLines from './OrderStockLines';
+import { passedByStage } from './stageBar';
 import {
     FILE_KIND_WORDS,
     FLOW_STAGES,
@@ -46,112 +50,207 @@ import {
     pieces,
 } from './words';
 
+/** One numeric column of the items table: its word and what a row puts in it. */
+interface ItemColumn {
+    key: string;
+    header: string;
+    cell: (item: OrderItem) => number;
+}
+
+/** A route stage as the work stage `item.passed` names it (`core/eta.ROUTE_STAGE`). */
+const WORK_STAGE: Partial<Record<BarStage, WorkStage>> = {
+    assembled: 'assembled',
+    welded: 'welded',
+    soldered: 'soldered',
+    ready: 'testing',
+};
+
 /**
- * The items with a count per stage — the spoiled columns only when one is not
- * zero, and «Упаковано» («ЗВ-3») once any pack is packed, ticked or not.
+ * The stage columns of the items table («ЗВ-2b»): what each article has
+ * PASSED, as the bar's rows count it, under the bar's words.
+ *
+ * «Надруковано» is every labelled pack, uncapped — the head of the funnel and
+ * the one place an over-print shows; then one column per ticked stage, capped
+ * like the bar (`passedByStage`, the helper the bar's rows read); then
+ * «Упаковано» once a pack is packed and packing is not already a ticked
+ * column («ЗВ-3»), capped at done as the bar's own packing row is. An older
+ * item without `bar` reads `item.passed`. Null when an item carries neither —
+ * the table then keeps the occupancy columns.
+ */
+function passedColumns(order: OrderDetail): ItemColumn[] | null {
+    if (!order.items.every((item) => item.bar || item.passed)) return null;
+    const route = order.route_stages;
+    const withBar = order.items.find((item) => item.bar)?.bar;
+    const stages: BarStage[] = withBar
+        ? passedByStage(withBar, route).map((p) => p.stage)
+        : BAR_STAGES.filter(
+              (stage) => WORK_STAGE[stage] && (route === undefined || route.includes(stage)),
+          );
+    const packedOf = (item: OrderItem) => item.bar?.packed ?? item.packed ?? 0;
+    const passedOf = (item: OrderItem, stage: BarStage): number => {
+        if (item.bar) {
+            return passedByStage(item.bar, route).find((p) => p.stage === stage)?.passed ?? 0;
+        }
+        if (stage === 'packed') return item.packed ?? 0;
+        const work = WORK_STAGE[stage];
+        return work ? (item.passed?.[work] ?? 0) : 0;
+    };
+    const columns: ItemColumn[] = [
+        {
+            key: 'printed',
+            header: unitStageLabel('printed'),
+            cell: (item) => Object.values(item.counts).reduce((sum, n) => sum + n, 0),
+        },
+        ...stages.map((stage) => ({
+            key: stage,
+            header: STAGE_LOOK[stage].word,
+            cell: (item: OrderItem) => passedOf(item, stage),
+        })),
+    ];
+    if (!stages.includes('packed') && order.items.some((item) => packedOf(item) > 0)) {
+        columns.push({ key: 'packed', header: STAGE_LOOK.packed.word, cell: packedOf });
+    }
+    return columns;
+}
+
+/** Today's columns for an item with neither `bar` nor `passed`: where packs stand now. */
+function occupancyColumns(order: OrderDetail): ItemColumn[] {
+    const packed = order.items.some((item) => (item.counts.packed ?? 0) > 0) ? ['packed'] : [];
+    return [...FLOW_STAGES, ...packed].map((stage) => ({
+        key: stage,
+        header: unitStageLabel(stage),
+        cell: (item) => item.counts[stage] ?? 0,
+    }));
+}
+
+/**
+ * The items with a count per stage — what each article has passed («ЗВ-2b»),
+ * «Відправлено» once a truck has left («ЗВ-1»), and the
+ * spoiled end states only when one is not zero.
  */
 function ItemsTable({ order }: { order: OrderDetail }) {
+    const passed = passedColumns(order);
     const spoiled = SPOILED_STAGES.filter((stage) =>
         order.items.some((item) => (item.counts[stage] ?? 0) > 0),
-    );
-    const packed = order.items.some((item) => (item.counts.packed ?? 0) > 0) ? ['packed'] : [];
-    const stages = [...FLOW_STAGES, ...packed, ...spoiled];
+    ).map((stage): ItemColumn => ({
+        key: stage,
+        header: unitStageLabel(stage),
+        cell: (item) => item.counts[stage] ?? 0,
+    }));
+    // Packs that passed the truck. What is still owed is no stage passed, so it
+    // stays in the «Відправки» subtitle and never becomes a column here.
+    const sent: ItemColumn[] = order.items.some((item) => (item.shipped ?? 0) > 0)
+        ? [{ key: 'shipped', header: 'Відправлено', cell: (item) => item.shipped ?? 0 }]
+        : [];
+    const columns = [...(passed ?? occupancyColumns(order)), ...sent, ...spoiled];
     // «ЗВ-2a»: the thin bar on every article line, when the server sends one
     // and the order is not cancelled (a cancelled order draws no bar).
     const staged = order.status !== 'cancelled' && order.items.some((item) => item.bar);
-    const total = (stage: string) =>
-        order.items.reduce((sum, item) => sum + (item.counts[stage] ?? 0), 0);
+    // The foot sums the very numbers the cells show.
+    const total = (column: ItemColumn) =>
+        order.items.reduce((sum, item) => sum + column.cell(item), 0);
     return (
-        <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-sm tabular-nums">
-                <thead>
-                    <tr className="border-b border-line text-left text-ink-muted">
-                        <th scope="col" className="py-2 pr-4 font-semibold">
-                            Виріб
-                        </th>
-                        <th scope="col" className="px-2 py-2 text-right font-semibold">
-                            Замовлено
-                        </th>
-                        {staged && (
-                            <th scope="col" className="px-2 py-2 font-semibold">
-                                Виконано
+        <div className="flex flex-col gap-2">
+            <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-sm tabular-nums">
+                    <thead>
+                        <tr className="border-b border-line text-left text-ink-muted">
+                            <th scope="col" className="py-2 pr-4 font-semibold">
+                                Виріб
                             </th>
-                        )}
-                        {stages.map((stage) => (
-                            <th
-                                key={stage}
-                                scope="col"
-                                className="px-2 py-2 text-right font-semibold"
-                            >
-                                {unitStageLabel(stage)}
+                            <th scope="col" className="px-2 py-2 text-right font-semibold">
+                                Замовлено
                             </th>
-                        ))}
-                    </tr>
-                </thead>
-                <tbody>
-                    {order.items.map((item) => (
-                        <tr key={item.battery_id} className="border-b border-line">
-                            <th scope="row" className="py-2 pr-4 text-left font-normal">
-                                <span className="block font-mono font-semibold text-ink">
-                                    {item.article}
-                                </span>
-                                {item.display_name && (
-                                    <span className="block text-ink-muted">
-                                        {item.display_name}
+                            {staged && (
+                                <th scope="col" className="px-2 py-2 font-semibold">
+                                    Виконано
+                                </th>
+                            )}
+                            {columns.map((column) => (
+                                <th
+                                    key={column.key}
+                                    scope="col"
+                                    className="px-2 py-2 text-right font-semibold"
+                                >
+                                    {column.header}
+                                </th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {order.items.map((item) => (
+                            <tr key={item.battery_id} className="border-b border-line">
+                                <th scope="row" className="py-2 pr-4 text-left font-normal">
+                                    <span className="block font-mono font-semibold text-ink">
+                                        {item.article}
                                     </span>
+                                    {item.display_name && (
+                                        <span className="block text-ink-muted">
+                                            {item.display_name}
+                                        </span>
+                                    )}
+                                </th>
+                                <td className="px-2 py-2 text-right font-semibold text-ink">
+                                    {pieces(item.quantity)}
+                                </td>
+                                {staged && (
+                                    <td className="px-2 py-2">
+                                        <OrderProgress
+                                            variant="thin"
+                                            percent={item.percent}
+                                            ready={item.ready}
+                                            total={item.quantity}
+                                            bar={item.bar}
+                                        />
+                                    </td>
                                 )}
-                            </th>
-                            <td className="px-2 py-2 text-right font-semibold text-ink">
-                                {pieces(item.quantity)}
-                            </td>
-                            {staged && (
-                                <td className="px-2 py-2">
-                                    <OrderProgress
-                                        variant="thin"
-                                        percent={item.percent}
-                                        ready={item.ready}
-                                        total={item.quantity}
-                                        bar={item.bar}
-                                    />
+                                {columns.map((column) => (
+                                    <td key={column.key} className="px-2 py-2 text-right text-ink">
+                                        {pieces(column.cell(item))}
+                                    </td>
+                                ))}
+                            </tr>
+                        ))}
+                    </tbody>
+                    {order.items.length > 1 && (
+                        <tfoot>
+                            <tr className="text-ink">
+                                <th scope="row" className="py-2 pr-4 text-left font-semibold">
+                                    Разом
+                                </th>
+                                <td className="px-2 py-2 text-right font-semibold">
+                                    {pieces(order.total)}
                                 </td>
-                            )}
-                            {stages.map((stage) => (
-                                <td key={stage} className="px-2 py-2 text-right text-ink">
-                                    {pieces(item.counts[stage] ?? 0)}
-                                </td>
-                            ))}
-                        </tr>
-                    ))}
-                </tbody>
-                {order.items.length > 1 && (
-                    <tfoot>
-                        <tr className="text-ink">
-                            <th scope="row" className="py-2 pr-4 text-left font-semibold">
-                                Разом
-                            </th>
-                            <td className="px-2 py-2 text-right font-semibold">
-                                {pieces(order.total)}
-                            </td>
-                            {staged && (
-                                <td className="px-2 py-2">
-                                    <OrderProgress
-                                        variant="thin"
-                                        percent={order.percent}
-                                        ready={order.ready}
-                                        total={order.total}
-                                        bar={order.bar}
-                                    />
-                                </td>
-                            )}
-                            {stages.map((stage) => (
-                                <td key={stage} className="px-2 py-2 text-right font-semibold">
-                                    {pieces(total(stage))}
-                                </td>
-                            ))}
-                        </tr>
-                    </tfoot>
-                )}
-            </table>
+                                {staged && (
+                                    <td className="px-2 py-2">
+                                        <OrderProgress
+                                            variant="thin"
+                                            percent={order.percent}
+                                            ready={order.ready}
+                                            total={order.total}
+                                            bar={order.bar}
+                                        />
+                                    </td>
+                                )}
+                                {columns.map((column) => (
+                                    <td
+                                        key={column.key}
+                                        className="px-2 py-2 text-right font-semibold"
+                                    >
+                                        {pieces(total(column))}
+                                    </td>
+                                ))}
+                            </tr>
+                        </tfoot>
+                    )}
+                </table>
+            </div>
+            {passed && (
+                <p className="m-0 text-sm text-ink-muted">
+                    Кожна колонка — скільки пакетів пройшло цей етап. Де пакети зараз — на смузі
+                    вище.
+                </p>
+            )}
         </div>
     );
 }
