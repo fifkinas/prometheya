@@ -295,9 +295,9 @@ async def preview_label(
     current_user: Worker = Depends(RequirePermission(Permission.PRINT_LABELS)),
 ):
     """The label as a PNG. Prints nothing, queues nothing, touches no printer."""
-    png = await printer_service.render_label_preview(db, request)
-    # «НЛ-1a»: «1» when the picture is the sticker itself (a printer on
-    # «Малюнок»), «0» when it imitates the printer's own font — the screen then
-    # says the preview is approximate.
-    exact = "1" if printer_service.preview_is_exact(request.kind) else "0"
+    png, drawn = await printer_service.render_label_preview_exact(db, request)
+    # «НЛ-1a»: «1» when the picture is the sticker itself (the kind is drawn on
+    # its printer and this card fits drawn, «НЛ-1b»), «0» when it imitates the
+    # printer's own font — the screen then says the preview is approximate.
+    exact = "1" if drawn else "0"
     return Response(content=png, media_type="image/png", headers={"X-Label-Exact": exact})

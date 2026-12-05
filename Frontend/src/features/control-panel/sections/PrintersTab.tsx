@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
     staffApi,
     type DiscoveredPrinter,
+    type LabelKindRow,
     type PrinterCard,
     type PrinterCreatePayload,
     type PrinterProbe,
@@ -83,6 +84,20 @@ const PRINT_MODE_OPTIONS: { value: PrintMode; label: string }[] = [
     { value: 'text', label: 'Шрифт принтера' },
     { value: 'picture', label: 'Малюнок (рівні поля)' },
 ];
+
+/**
+ * Why one kind's «Малюнком» cannot be turned on («НЛ-1b»), or null when it can.
+ * The same two sentences the server refuses with, shown before anybody presses.
+ */
+function drawnBlockedReason(
+    kind: LabelKindRow,
+    printer: Pick<PrinterCard, 'print_mode'> | undefined,
+): string | null {
+    if (printer?.print_mode !== 'picture')
+        return 'Спершу перемкніть принтер на «Малюнок (рівні поля)».';
+    if (kind.layout_active) return 'Діє збережений макет — він друкується шрифтом принтера.';
+    return null;
+}
 
 const clampNumber = (raw: string, min: number, max: number): number => {
     const digits = raw.replace(/\D/g, '');
@@ -264,6 +279,36 @@ export default function PrintersTab() {
             staffApi.assignLabelKind(kind, printerCode),
         onSuccess: () => void refresh(),
         onError: (error: Error) => toast.error(error.message || 'Не вдалося переназначити', 6000),
+    });
+
+    // «НЛ-1b»: one kind's «Малюнком». The toast names the kind and the way it
+    // prints now; a refusal says the server's own reason.
+    const drawnMutation = useMutation({
+        mutationFn: ({ kind, drawn }: { kind: LabelKindRow; drawn: boolean }) =>
+            staffApi.setLabelKindDrawn(kind.code, drawn),
+        onSuccess: (_res, { kind, drawn }) => {
+            void refresh();
+            toast.success(
+                `«${kind.label_uk}» тепер друкується ${drawn ? 'малюнком' : 'шрифтом принтера'}`,
+            );
+        },
+        onError: (error: Error) =>
+            toast.error(error.message || 'Не вдалося змінити спосіб друку', 6000),
+    });
+
+    // The proof beside the switch: that kind's own sticker, drawn, on its printer.
+    const testKindMutation = useMutation({
+        mutationFn: ({ kind }: { kind: LabelKindRow }) =>
+            staffApi.testPrintKind(kind.printer_code, kind.code),
+        onSuccess: (res, { kind }) => {
+            toast.success(
+                res.state === 'mock'
+                    ? 'Емуляція: завдання пройшло, але наклейка не друкувалася'
+                    : `Пробну наклейку «${kind.label_uk}» малюнком відправлено на ${res.device}`,
+                6000,
+            );
+        },
+        onError: (error: Error) => toast.error(error.message || 'Пробний друк не вдався', 8000),
     });
 
     // Slow by design: the backend waits for the queue worker instead of
@@ -512,25 +557,69 @@ export default function PrintersTab() {
                         Кожен принтер має свій рулон. Наклейка, надрукована не на тому рулоні, —
                         зіпсований рулон, а не врятований друк.
                     </p>
-                    <div className="flex flex-col gap-3">
-                        {labelKinds.map((kind) => (
-                            <Select
-                                key={kind.code}
-                                label={kind.label_uk}
-                                value={kind.printer_code}
-                                disabled={assignMutation.isPending}
-                                onChange={(e) =>
-                                    assignMutation.mutate({
-                                        kind: kind.code,
-                                        printerCode: e.target.value,
-                                    })
-                                }
-                                options={printers.map((p) => ({
-                                    value: p.code,
-                                    label: `${p.label_uk} (${p.width_mm}×${p.height_mm} мм)`,
-                                }))}
-                            />
-                        ))}
+                    <div className="flex flex-col gap-4">
+                        {labelKinds.map((kind) => {
+                            const home = printers.find((p) => p.code === kind.printer_code);
+                            const blocked = drawnBlockedReason(kind, home);
+                            return (
+                                <div
+                                    key={kind.code}
+                                    data-kind={kind.code}
+                                    className="flex flex-col gap-2 border-t border-line pt-4 first:border-t-0 first:pt-0"
+                                >
+                                    <Select
+                                        label={kind.label_uk}
+                                        value={kind.printer_code}
+                                        disabled={assignMutation.isPending}
+                                        onChange={(e) =>
+                                            assignMutation.mutate({
+                                                kind: kind.code,
+                                                printerCode: e.target.value,
+                                            })
+                                        }
+                                        options={printers.map((p) => ({
+                                            value: p.code,
+                                            label: `${p.label_uk} (${p.width_mm}×${p.height_mm} мм)`,
+                                        }))}
+                                    />
+                                    {/* «НЛ-1b»: each kind goes over to the drawing
+                                        engine by itself, and says why it cannot. */}
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                        <Switch
+                                            className="min-w-0 flex-1"
+                                            label="Малюнком"
+                                            description={
+                                                blocked ??
+                                                (kind.drawn
+                                                    ? 'Друкується малюнком: рівні поля, назва цілком'
+                                                    : 'Друкується шрифтом принтера')
+                                            }
+                                            checked={kind.drawn}
+                                            // Off is never refused: it is the way back.
+                                            disabled={
+                                                drawnMutation.isPending ||
+                                                (!kind.drawn && blocked !== null)
+                                            }
+                                            onChange={(on) =>
+                                                drawnMutation.mutate({ kind, drawn: on })
+                                            }
+                                        />
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            isLoading={
+                                                testKindMutation.isPending &&
+                                                testKindMutation.variables.kind.code === kind.code
+                                            }
+                                            disabled={testKindMutation.isPending}
+                                            onClick={() => testKindMutation.mutate({ kind })}
+                                        >
+                                            Надрукувати пробну малюнком
+                                        </Button>
+                                    </div>
+                                </div>
+                            );
+                        })}
                     </div>
                 </Card>
             )}
@@ -754,7 +843,7 @@ export default function PrintersTab() {
                         onChange={(e) =>
                             setDraft({ ...draft, print_mode: e.target.value as PrintMode })
                         }
-                        hint="Поки що малюнком друкується наклейка-специфікація; решта — шрифтом принтера"
+                        hint="Малюнком друкуються лише ті наклейки, для яких це ввімкнено нижче"
                     />
 
                     {/* Offered before the switch is saved: a printer that has

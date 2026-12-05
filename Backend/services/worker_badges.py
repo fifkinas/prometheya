@@ -28,6 +28,7 @@ the one answer that draws the sheet; a sheet that never reached paper is
 issued again, which kills the codes nobody holds.
 """
 
+import asyncio
 from collections.abc import Sequence
 from typing import Any, NamedTuple, TypedDict, cast
 
@@ -44,7 +45,7 @@ from database.models import AdminActionLog, Worker, WorkerBadge
 from services import phone_badges, printer_service, worker_journal
 from services.admin_authority import assert_can_manage, can_manage
 from services.foreman_service import on_the_floor_today
-from services.label_render import LabelOverflowError, badge_items, ezpl_items
+from services.label_render import LabelOverflowError
 from services.spec_order import sort_workers
 
 BADGE_REFUSED = "Бейдж не діє. Новий видає бригадир або відділ кадрів."
@@ -108,7 +109,8 @@ async def issue_badge(db: AsyncSession, target: Worker, actor: Worker) -> dict[s
 
     code = new_badge_code()
     try:
-        job = ezpl_items([badge_items(code, target.full_name, printer)], printer)
+        # Drawn when the badge kind is («НЛ-1b»), else the text path.
+        job = await asyncio.to_thread(printer_service.badge_job, code, target.full_name, printer)
     except LabelOverflowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     await printer_service.print_and_wait(
