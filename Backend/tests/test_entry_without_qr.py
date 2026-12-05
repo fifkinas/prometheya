@@ -24,9 +24,9 @@ from core import home_session as hs
 from core.passwords import hash_secret, verify_secret
 from core.permissions import Permission
 from core.redis_client import redis_client
-from core.role_registry import password_2fa_roles, refresh_roles
+from core.role_registry import password_2fa_roles, refresh_roles, reset_roles
 from core.timeutils import as_aware, now_kyiv
-from database.models import AdminActionLog, Worker, WorkerJournalEntry
+from database.models import AdminActionLog, Role, Worker, WorkerJournalEntry
 from services import entry_without_qr, power_watch, telegram_service
 from services.admin_rights import apply_post_rights
 from services.admin_roles import TABLET_DOOR_KEEPER_REFUSAL
@@ -865,7 +865,9 @@ async def test_a_floor_posts_switch_is_refused_with_the_sentence(
 
 
 async def test_a_column_left_on_a_floor_post_opens_no_road(db, make_worker):
-    # A card that held the switch on a password post and moved to the floor.
+    # A column left on by a write outside the paths: a move off a password post
+    # and a bundle leaving one both clear it, so only a hand-written UPDATE gets
+    # here — and the bundle test still opens nothing.
     moved = await make_worker(
         "worker",
         phone=_phone(),
@@ -934,3 +936,222 @@ async def test_the_rights_tab_names_the_switch_by_the_bundle(client, db, make_wo
     assert await block(lead, floor) is None
     assert (await block(hr, office))["can_set"] is False
     assert (await block(lead, lead))["can_set"] is False
+
+
+# ---------------------------------------------------------------------------
+# «СК-48a»: a bundle that stops being a password post takes the switch away
+# ---------------------------------------------------------------------------
+
+BUNDLE_LABEL = "Кошторисник"
+
+
+async def _bundle(db, *, external: bool = False, label: str = BUNDLE_LABEL) -> str:
+    """A plant bundle (or a partner's) that signs in with a password, live in the registry."""
+    code = f"estimator_{uuid.uuid4().hex[:6]}"
+    db.add(
+        Role(
+            code=code,
+            label_uk=label,
+            rank=3,
+            display_order=90,
+            long_session=True,
+            is_external=external,
+        )
+    )
+    await db.flush()
+    await refresh_roles(db)
+    return code
+
+
+async def _edit_bundle(client, auth_cookie, actor: Worker, code: str, **body):
+    resp = await client.put(f"/api/v1/admin/roles/{code}", json=body, headers=auth_cookie(actor))
+    assert resp.status_code == 200, resp.text
+    return resp
+
+
+async def _access_lines(db, needle: str) -> list[str]:
+    return list(
+        (
+            await db.execute(
+                select(AdminActionLog.description)
+                .where(AdminActionLog.action_type == "Доступ")
+                .where(AdminActionLog.description.contains(needle))
+                .order_by(AdminActionLog.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def _own_lines(db, worker_id: int) -> list[str]:
+    return list(
+        (
+            await db.execute(
+                select(WorkerJournalEntry.details)
+                .where(WorkerJournalEntry.worker_id == worker_id)
+                .where(WorkerJournalEntry.details.contains(entry_without_qr.LEFT_PASSWORD_POST))
+                .order_by(WorkerJournalEntry.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def test_a_bundle_leaving_password_login_clears_every_switched_holder(
+    client, db, make_worker, auth_cookie, announced
+):
+    director = await _keeper(make_worker, role="super_admin", full_name="Директорка Леся")
+    code = await _bundle(db)
+    first = await make_worker(code, full_name="Кошторисник Перший", entry_without_qr=True)
+    second = await make_worker(code, full_name="Кошторисник Другий", entry_without_qr=True)
+    never = await make_worker(code, full_name="Кошторисник Третій")
+
+    await _edit_bundle(client, auth_cookie, director, code, long_session=False)
+
+    for person in (first, second):
+        assert (await _reload(db, person.id)).entry_without_qr is False
+        assert await _own_lines(db, person.id) == [
+            f"{entry_without_qr.LEFT_PASSWORD_POST} ('{person.full_name}', №{person.unique_code})"
+        ]
+    assert await _own_lines(db, never.id) == []
+    sentence = f"Вхід без QR-коду вимкнено для 2 осіб: посада «{BUNDLE_LABEL}» більше не входить за паролем"
+    assert await _access_lines(db, f"«{BUNDLE_LABEL}»") == [sentence]
+    assert announced == [
+        f"вимкнув вхід без QR-коду для 2 осіб: посада «{BUNDLE_LABEL}» більше не входить за паролем"
+    ]
+
+
+async def test_a_bundle_flipped_back_switches_nobody_on(
+    client, db, make_worker, auth_cookie, announced
+):
+    director = await _keeper(make_worker, role="super_admin")
+    code = await _bundle(db)
+    person = await make_worker(code, entry_without_qr=True)
+
+    await _edit_bundle(client, auth_cookie, director, code, long_session=False)
+    await _edit_bundle(client, auth_cookie, director, code, long_session=True)
+
+    assert code in password_2fa_roles()
+    assert (await _reload(db, person.id)).entry_without_qr is False
+    assert len(await _access_lines(db, f"«{BUNDLE_LABEL}»")) == 1
+    assert len(announced) == 1
+
+
+async def test_the_flip_closes_the_hour_and_the_keepers_code(
+    client, db, make_worker, auth_cookie, announced
+):
+    director = await _keeper(make_worker, role="super_admin")
+    code = await _bundle(db)
+    person = await make_worker(
+        code,
+        phone=_phone(),
+        password_hash=None,
+        first_password_open_until=None,
+        tg_chat_id=None,
+    )
+    assert (await _switch(client, auth_cookie, director, person)).status_code == 200
+    opened = await client.post(_reopen_url(person), headers=auth_cookie(director))
+    assert opened.status_code == 200, opened.text
+    keeper_code = opened.json()["data"]["code"]
+    ticket = (await _identify(client, person.phone)).json()["login_ticket"]
+    assert keeper_code and ticket
+    # One with a password keeps its stamp, as a switch-off leaves it.
+    with_password = await make_worker(
+        code, entry_without_qr=True, first_password_open_until=now_kyiv() + timedelta(minutes=40)
+    )
+
+    await _edit_bundle(client, auth_cookie, director, code, long_session=False)
+
+    person = await _reload(db, person.id)
+    assert person.entry_without_qr is False
+    assert person.first_password_open_until is None
+    assert await redis_client.get(f"{FIRST_WINDOW_CODE_PREFIX}{person.id}") is None
+    # Off a password post the route refuses before it reads the code at all.
+    refused = await _set_first(client, ticket, keeper_code)
+    assert refused.status_code == 409, refused.text
+    assert (await _reload(db, person.id)).password_hash is None
+    kept = await _reload(db, with_password.id)
+    assert kept.entry_without_qr is False
+    assert kept.first_password_open_until is not None
+
+
+async def test_a_partners_bundle_is_untouched_by_the_flip(
+    client, db, make_worker, auth_cookie, announced
+):
+    programmer = await _keeper(make_worker, role="programmer")
+    code = await _bundle(db, external=True, label="Партнер з Дніпра")
+    # A column no route writes on a partner's card; the flip must not read it.
+    partner = await make_worker(code, phone=_phone(), entry_without_qr=True)
+
+    await _edit_bundle(client, auth_cookie, programmer, code, long_session=False)
+
+    assert (await _reload(db, partner.id)).entry_without_qr is True
+    assert await _own_lines(db, partner.id) == []
+    assert await _access_lines(db, "«Партнер з Дніпра»") == []
+    assert announced == []
+
+
+async def test_an_edit_that_keeps_the_password_post_clears_nobody(
+    client, db, make_worker, auth_cookie, announced
+):
+    director = await _keeper(make_worker, role="super_admin")
+    code = await _bundle(db)
+    person = await make_worker(code, entry_without_qr=True)
+
+    await _edit_bundle(client, auth_cookie, director, code, rank=2, is_management=True)
+
+    assert (await _reload(db, person.id)).entry_without_qr is True
+    assert await _own_lines(db, person.id) == []
+    assert await _access_lines(db, f"«{BUNDLE_LABEL}»") == []
+    assert announced == []
+
+
+async def test_a_move_between_the_bundle_lock_and_the_row_lock_is_refused(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    # The press reads the bundle, takes its row FOR SHARE, and only then locks
+    # the person: a move landing in between leaves the share lock on the old
+    # bundle, so the press must refuse rather than decide on it.
+    keeper = await _keeper(make_worker, role="super_admin")
+    person = await make_worker("senior")
+    execute = db.execute
+
+    async def move_after_the_share_lock(statement, *args, **kwargs):
+        result = await execute(statement, *args, **kwargs)
+        locking = getattr(statement, "_for_update_arg", None)
+        if locking is not None and locking.read:
+            await execute(
+                update(Worker).where(Worker.id == person.id).values(system_role="worker"),
+                execution_options={"synchronize_session": False},
+            )
+        return result
+
+    monkeypatch.setattr(db, "execute", move_after_the_share_lock)
+    refused = await _switch(client, auth_cookie, keeper, person)
+    monkeypatch.undo()
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == entry_without_qr.MOVED_REFUSAL
+    moved = await _reload(db, person.id)
+    assert moved.system_role == "worker"
+    assert moved.entry_without_qr is False
+
+
+async def test_a_write_decision_reads_the_bundle_off_the_table_not_the_cache(db, make_worker):
+    # After a blip the cache is the shipped map, where a bundle the plant made
+    # is no password post; the clear must not believe it.
+    keeper = await _keeper(make_worker, role="super_admin")
+    code = await _bundle(db)
+    person = await make_worker(code, entry_without_qr=True)
+    reset_roles()
+    try:
+        assert entry_without_qr.password_post(person) is False
+        assert await entry_without_qr.password_post_now(db, code) is True
+
+        await entry_without_qr.leave_password_post(db, person, keeper)
+
+        assert person.entry_without_qr is True
+    finally:
+        await refresh_roles(db)
