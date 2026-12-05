@@ -124,22 +124,40 @@ export interface StageRow {
     tail: string | null;
 }
 
+export interface StagePassed {
+    stage: BarStage;
+    /** Packs past this stage, capped at the ordered quantity (`core/eta.stage_bar`). */
+    passed: number;
+}
+
+/**
+ * Packs past each ticked stage, in the line's order — the number of a row
+ * beside the bar and of a stage column in the order page's table («ЗВ-2b»),
+ * so the two can never disagree. The route's stages when the order names
+ * them, else the bar's own keys; a code the bar does not know is skipped.
+ */
+export function passedByStage(bar: OrderBar, routeStages?: readonly string[]): StagePassed[] {
+    return (routeStages ?? Object.keys(bar.passed))
+        .filter(isBarStage)
+        .map((stage) => ({ stage, passed: bar.passed[stage] ?? 0 }));
+}
+
 /** A row per ticked stage, in the line's order, read straight off the server's numbers. */
 export function stageRows(
     bar: OrderBar,
     stagePercent: Record<string, number>,
     routeStages?: readonly string[],
 ): StageRow[] {
-    const stages = (routeStages ?? Object.keys(bar.passed)).filter(isBarStage);
-    return stages.map((stage, i) => {
-        const last = i === stages.length - 1;
+    const counts = passedByStage(bar, routeStages);
+    return counts.map(({ stage, passed }, i) => {
+        const last = i === counts.length - 1;
         const waiting = bar.waiting.find((w) => w.stage === stage);
-        const next = stages[i + 1];
+        const next = counts[i + 1]?.stage;
         return {
             stage,
             // The last row's packs are the done part: green, or the packing neutral.
             keyStage: last && stage !== 'packed' ? 'ready' : stage,
-            passed: bar.passed[stage] ?? 0,
+            passed,
             percent: stagePercent[stage] ?? 0,
             tail: last
                 ? 'готово'

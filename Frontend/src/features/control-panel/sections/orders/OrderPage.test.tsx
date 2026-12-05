@@ -390,6 +390,185 @@ describe('OrderPage', () => {
         expect(await screen.findByRole('columnheader', { name: 'Упаковано' })).toBeInTheDocument();
     });
 
+    describe('«ЗВ-2b»: the stage table counts what the bar counts', () => {
+        const COLUMN_LINE =
+            'Кожна колонка — скільки пакетів пройшло цей етап. Де пакети зараз — на смузі вище.';
+
+        /** The items table's headers, and each body or foot row as header → number. */
+        async function itemsTable() {
+            const header = await screen.findByRole('columnheader', { name: 'Виріб' });
+            const table = header.closest('table')!;
+            const headers = within(table)
+                .getAllByRole('columnheader')
+                .map((h) => h.textContent ?? '');
+            const rows = within(table)
+                .getAllByRole('row')
+                .slice(1)
+                .map((row) => {
+                    const cells = within(row).getAllByRole('cell');
+                    const out: Record<string, number> = {};
+                    headers.slice(1).forEach((header, i) => {
+                        if (header === 'Виконано') return;
+                        out[header] = Number((cells[i]?.textContent ?? '').replace(/\D/g, ''));
+                    });
+                    return out;
+                });
+            return { headers, rows };
+        }
+
+        /** Holder, soldering and «ВТК» ticked; welding is not scanned. 120 labelled for 100 ordered. */
+        const ROUTE = ['assembled', 'soldered', 'ready'];
+        const BAR = {
+            quantity: 100,
+            done: 80,
+            waiting: [
+                { stage: 'assembled', next: 'soldered', packs: 5 },
+                { stage: 'soldered', next: 'ready', packs: 15 },
+            ],
+            idle: 0,
+            passed: { assembled: 100, soldered: 95, ready: 80 },
+            packed: 0,
+        };
+        const OVER_PRINTED = orderItem({
+            quantity: 100,
+            counts: { printed: 5, assembled: 20, soldered: 15, ready: 80 },
+            passed: { assembled: 115, welded: 95, soldered: 95, testing: 80 },
+            ready: 80,
+            percent: 91.7,
+            bar: BAR,
+        });
+
+        function shortRoute(items = [OVER_PRINTED]) {
+            return orderDetail({
+                total: items.reduce((sum, item) => sum + item.quantity, 0),
+                route_full: false,
+                route_stages: ROUTE,
+                route_words: 'Збірка · Паяння · ВТК',
+                unscanned_words: 'Зварювання',
+                bar: BAR,
+                items,
+            });
+        }
+
+        it("a three-stage route has three stage columns under the bar's words", async () => {
+            renderPage(shortRoute());
+            const { headers } = await itemsTable();
+            expect(headers).toEqual([
+                'Виріб',
+                'Замовлено',
+                'Виконано',
+                'Надруковано',
+                'Холдер',
+                'Спаяно',
+                'ВТК',
+            ]);
+            // No column for the unticked welding, and none of the occupancy words.
+            for (const old of ['Зварено', 'Зібрано', 'Готово']) {
+                expect(screen.queryByRole('columnheader', { name: old })).not.toBeInTheDocument();
+            }
+            expect(screen.getByText(COLUMN_LINE)).toBeInTheDocument();
+        });
+
+        it('an over-printed article: «Надруковано» is the real count, the stages are capped like the bar', async () => {
+            renderPage(shortRoute());
+            const { rows } = await itemsTable();
+            expect(rows[0]).toEqual({
+                Замовлено: 100,
+                Надруковано: 120,
+                Холдер: 100,
+                Спаяно: 95,
+                ВТК: 80,
+            });
+        });
+
+        it('after «Надруковано» a row never rises left to right, «Упаковано» included', async () => {
+            const packed = orderItem({
+                ...OVER_PRINTED,
+                battery_id: 8,
+                article: 'PRO-8S4P-21700-EVE50E',
+                // 90 packed of 80 through «ВТК» on the bar: the bar holds packing under done.
+                packed: 90,
+                bar: { ...BAR, packed: 80 },
+            });
+            renderPage(shortRoute([OVER_PRINTED, packed]));
+            const { headers, rows } = await itemsTable();
+            expect(headers).toContain('Упаковано');
+            const funnel = headers.slice(headers.indexOf('Надруковано') + 1);
+            for (const row of rows.slice(0, 2)) {
+                const values = funnel.map((header) => row[header] ?? 0);
+                values.slice(1).forEach((value, i) => {
+                    expect(value).toBeLessThanOrEqual(values[i] ?? 0);
+                });
+            }
+        });
+
+        it('the foot row sums the very numbers the cells show', async () => {
+            const second = orderItem({
+                ...OVER_PRINTED,
+                battery_id: 8,
+                article: 'PRO-8S4P-21700-EVE50E',
+                counts: { assembled: 10, ready: 30 },
+                bar: { ...BAR, passed: { assembled: 40, soldered: 30, ready: 30 } },
+            });
+            renderPage(shortRoute([OVER_PRINTED, second]));
+            const { rows } = await itemsTable();
+            expect(rows[2]).toEqual({
+                Замовлено: 200,
+                Надруковано: 160,
+                Холдер: 140,
+                Спаяно: 125,
+                ВТК: 110,
+            });
+        });
+
+        it('«Відправлено» and «Залишилось» stand once a truck has left', async () => {
+            renderPage(shortRoute([orderItem({ ...OVER_PRINTED, shipped: 60, remaining: 40 })]));
+            const { headers, rows } = await itemsTable();
+            expect(headers.slice(-2)).toEqual(['Відправлено', 'Залишилось']);
+            expect(rows[0]).toMatchObject({ Відправлено: 60, Залишилось: 40 });
+        });
+
+        it('an item without `bar` reads `item.passed` for the four work stages', async () => {
+            renderPage(
+                orderDetail({
+                    items: [
+                        orderItem({
+                            counts: { printed: 10, assembled: 4, ready: 6 },
+                            passed: { assembled: 10, welded: 6, soldered: 6, testing: 6 },
+                        }),
+                    ],
+                }),
+            );
+            const { headers, rows } = await itemsTable();
+            expect(headers).toEqual([
+                'Виріб',
+                'Замовлено',
+                'Надруковано',
+                'Холдер',
+                'Зварено',
+                'Спаяно',
+                'ВТК',
+            ]);
+            expect(rows[0]).toMatchObject({ Надруковано: 20, Холдер: 10, Зварено: 6, ВТК: 6 });
+        });
+
+        it('an item without `bar` and `passed` keeps the occupancy columns, with no line under them', async () => {
+            renderPage(orderDetail({ items: [orderItem({ counts: { printed: 10, ready: 6 } })] }));
+            const { headers, rows } = await itemsTable();
+            expect(headers).toEqual([
+                'Виріб',
+                'Замовлено',
+                'Надруковано',
+                'Зібрано',
+                'Зварено',
+                'Спаяно',
+                'Готово',
+            ]);
+            expect(rows[0]).toMatchObject({ Надруковано: 10, Готово: 6 });
+            expect(screen.queryByText(COLUMN_LINE)).not.toBeInTheDocument();
+        });
+    });
+
     it('names the files a placement left behind', async () => {
         renderPage(orderDetail(), ['накладна.pdf: Файл до 5 МБ']);
         expect(await screen.findByText('накладна.pdf: Файл до 5 МБ')).toBeInTheDocument();
