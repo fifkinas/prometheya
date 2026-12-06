@@ -5,9 +5,10 @@ scanned at the packers only, and an order must still ship by them. Pinned
 here, through the service and the routes: what the packing table takes and
 refuses, in which sentence, with the fifth tick on and off and alone; that it
 records no verdict and no defect; the write-off on a first scan there; the
-setting (an old body keeps the tick, the schema's sentence); an order read,
-dated, capped and closed by packing; and that a packed event moves no credit,
-no norm, no clock, no tempo and no productivity figure.
+ticks (an order placed with packing alone, the schema's sentence); an order
+read, dated, capped and closed by packing; and that a packed event moves no
+credit, no norm, no clock, no tempo and no productivity figure. Since «ЗВ-5»
+(P-183) the ticks are the order's own: every case ticks the pack's order.
 """
 
 import os
@@ -41,6 +42,8 @@ from database.models import (
 )
 from main import CONSTRAINT_MESSAGES
 from services import norms_service, productivity, scan_write_off
+from services.order_route import order_route, route_values
+from services.order_service import ROUTE_EMPTY
 from services.ws_manager import manager
 
 # `asyncio_mode = auto` runs the async tests; the two pure ones below stay plain.
@@ -74,16 +77,21 @@ def quiet(monkeypatch):
     _clear_order_budgets()
 
 
-async def set_route(db, **ticks: bool) -> None:
-    """Tick the stages directly, the fifth included."""
-    settings = await production.ensure_settings(db)
+async def tick(db, order: ProductionOrder, **ticks: bool) -> None:
+    """Tick the order's stages directly, the fifth included: the four work stages changed by `ticks`."""
     route = Route(**{**FULL_ROUTE.flags(), **ticks})
-    settings.scan_assembly = route.assembly
-    settings.scan_welding = route.welding
-    settings.scan_soldering = route.soldering
-    settings.scan_testing = route.testing
-    settings.scan_packing = route.packing
+    for column, value in route_values(route).items():
+        setattr(order, column, value)
     await db.flush()
+
+
+async def a_ticked_order(db, **ticks: bool) -> ProductionOrder:
+    """An order in work with no rows, only its ticks -- what a pack on the floor belongs to."""
+    order = ProductionOrder(customer="ТОВ «Стіл»", status="placed", placed_by_name="Т")
+    db.add(order)
+    await db.flush()
+    await tick(db, order, **ticks)
+    return order
 
 
 ALONE = {"assembly": False, "welding": False, "soldering": False, "testing": False, "packing": True}
@@ -127,10 +135,11 @@ async def events_of(db, unit: BatteryUnit) -> list[StageEvent]:
     return list(rows.scalars().all())
 
 
-async def an_order(db, card: BatteryConfig, quantity: int) -> ProductionOrder:
+async def an_order(db, card: BatteryConfig, quantity: int, **ticks: bool) -> ProductionOrder:
     order = ProductionOrder(customer="ТОВ «Пакування»", status="placed", placed_by_name="Т")
     db.add(order)
     await db.flush()
+    await tick(db, order, **ticks)
     db.add(
         ProductionOrderItem(order_id=order.id, battery_id=card.id, quantity=quantity, position=0)
     )
@@ -145,8 +154,8 @@ async def an_order(db, card: BatteryConfig, quantity: int) -> ProductionOrder:
 
 @pytest.mark.parametrize("ticked", [True, False], ids=["ticked", "unticked"])
 async def test_the_packing_table_takes_a_checked_pack(db, ticked):
-    await set_route(db, packing=ticked)
-    unit = await a_unit(db, await a_card(db), "ready")
+    order = await a_ticked_order(db, packing=ticked)
+    unit = await a_unit(db, await a_card(db), "ready", order.id)
     packing = await a_table(db, "packing")
 
     result = await production.record_scan(db, unit.serial, packing.code)
@@ -157,8 +166,8 @@ async def test_the_packing_table_takes_a_checked_pack(db, ticked):
 
 @pytest.mark.parametrize("ticked", [True, False], ids=["ticked", "unticked"])
 async def test_an_unchecked_pack_is_sent_to_vtk_first(db, ticked):
-    await set_route(db, packing=ticked)
-    unit = await a_unit(db, await a_card(db), "soldered")
+    order = await a_ticked_order(db, packing=ticked)
+    unit = await a_unit(db, await a_card(db), "soldered", order.id)
     packing = await a_table(db, "packing")
 
     with pytest.raises(ConflictError) as refused:
@@ -181,7 +190,7 @@ async def test_a_second_packing_scan_is_the_duplicate(db):
 async def test_packing_alone_takes_a_blank_and_writes_it_off_once(db, make_worker):
     director = await make_worker("super_admin")
     await scan_write_off.set_auto_spend(db, True, director)
-    await set_route(db, **ALONE)
+    order = await a_ticked_order(db, **ALONE)
     strip = Material(name=f"Стрічка-{uuid.uuid4().hex[:4]}", unit="м", current_stock=Decimal(10))
     db.add(strip)
     await db.flush()
@@ -189,7 +198,7 @@ async def test_packing_alone_takes_a_blank_and_writes_it_off_once(db, make_worke
     card = await a_card(db)
     db.add(BatterySpec(battery_id=card.id, material_id=strip.id, quantity_per_unit=Decimal("1")))
     await db.flush()
-    unit = await a_unit(db, card, "printed")
+    unit = await a_unit(db, card, "printed", order.id)
     packing = await a_table(db, "packing")
 
     result = await production.record_scan(db, unit.serial, packing.code)
@@ -246,37 +255,50 @@ async def test_the_packing_screen_has_no_day_and_no_clock_and_counts_its_packs(d
 
 
 # --------------------------------------------------------------------------
-# The setting
+# The ticks
 # --------------------------------------------------------------------------
 
 
-async def test_packing_alone_is_a_route_and_an_old_body_keeps_the_tick(db, make_worker):
-    lead = await make_worker("super_admin")
+async def test_an_order_placed_with_packing_alone_is_ready_by_packing(
+    db, client, auth_cookie, make_worker
+):
+    director = await make_worker("super_admin")
+    card = await a_card(db)
+    body = {
+        "customer": "ТОВ «Лише пакування»",
+        "items": [{"battery_id": card.id, "quantity": 2}],
+        "route": ALONE,
+    }
 
-    saved = await production.set_route(db, ALONE, lead)
-    assert saved["route"] == ALONE
-    assert saved["ready_stage"] == "packed"
+    placed = await client.post(ORDERS, json=body, headers=auth_cookie(director))
 
-    # A tab opened before the fifth tick sends four flags: packing stays ticked.
-    old = {"assembly": True, "welding": False, "soldering": False, "testing": True}
-    kept = await production.set_route(db, old, lead)
-    assert kept["route"] == {**old, "packing": True}
+    assert placed.status_code == 200, placed.text
+    data = placed.json()["data"]
+    assert data["route"] == ALONE
+    assert data["ready_stage"] == "packed" and data["ready_stage_word"] == "Пакування"
+    order = await db.get(ProductionOrder, data["id"])
+    assert order is not None
+    assert order_route(order) == Route.from_flags(ALONE)
 
 
 async def test_the_schema_takes_packing_alone_and_refuses_no_tick_with_the_sentence(db):
-    await production.ensure_settings(db)
-    await db.execute(
-        sa_text(
-            "UPDATE production_settings SET scan_assembly = false, scan_welding = false, "
-            "scan_soldering = false, scan_testing = false, scan_packing = true"
-        )
-    )
+    card = await a_card(db)
+    order = await an_order(db, card, 1, **ALONE)
     with pytest.raises(IntegrityError) as refused:
         async with db.begin_nested():
-            await db.execute(sa_text("UPDATE production_settings SET scan_packing = false"))
-    assert "ck_production_settings_route_not_empty" in str(refused.value)
-    assert CONSTRAINT_MESSAGES["ck_production_settings_route_not_empty"] == production.ROUTE_EMPTY
-    assert (await db.execute(select(ProductionSettings.scan_packing))).scalars().all() == [True]
+            await db.execute(
+                sa_text("UPDATE production_orders SET scan_packing = false WHERE id = :o"),
+                {"o": order.id},
+            )
+    assert "ck_production_orders_route_not_empty" in str(refused.value)
+    assert CONSTRAINT_MESSAGES["ck_production_orders_route_not_empty"] == ROUTE_EMPTY
+    stored = await db.scalar(
+        select(ProductionOrder.scan_packing).where(ProductionOrder.id == order.id)
+    )
+    assert stored is True
+    # The plant's own row keeps its CHECK until «ЗВ-5c» drops the columns.
+    assert "ck_production_settings_route_not_empty" in CONSTRAINT_MESSAGES
+    assert ProductionSettings.__table__.c.scan_packing is not None
 
 
 # --------------------------------------------------------------------------
@@ -303,7 +325,7 @@ async def test_an_order_is_ready_and_80_percent_by_packing(db, client, auth_cook
     assert set(page["passed"]) == {"assembled", "welded", "soldered", "testing"}
     assert set(page["items"][0]["passed"]) == {"assembled", "welded", "soldered", "testing"}
 
-    await set_route(db, packing=True)
+    await tick(db, order, packing=True)
     page = (await client.get(f"{ORDERS}/{order.id}", headers=auth_cookie(director))).json()["data"]
     assert page["ready"] == 4
     assert page["percent"] == 88.0  # (6 × 80 % + 4 × 100 %) ÷ 10
@@ -316,7 +338,7 @@ async def test_an_order_is_ready_and_80_percent_by_packing(db, client, auth_cook
     assert page["bar"]["waiting"][0] == {"stage": "ready", "next": "packed", "packs": 6}
 
     # Packing alone: a checked pack counts for nothing until it is packed.
-    await set_route(db, **ALONE)
+    await tick(db, order, **ALONE)
     page = (await client.get(f"{ORDERS}/{order.id}", headers=auth_cookie(director))).json()["data"]
     assert page["ready"] == 4 and page["percent"] == 40.0
 
@@ -325,9 +347,8 @@ async def test_the_date_is_unknown_naming_packing_until_it_is_timed(
     db, client, auth_cookie, make_worker
 ):
     director = await make_worker("super_admin")
-    await set_route(db, packing=True)
     card = await a_card(db)
-    order = await an_order(db, card, 2)
+    order = await an_order(db, card, 2, packing=True)
     for _ in range(2):
         await a_unit(db, card, "ready", order.id)
 
@@ -342,9 +363,8 @@ async def test_a_truck_is_capped_by_packed_packs_and_the_last_closes_by_packing(
     db, client, auth_cookie, make_worker
 ):
     lead = await make_worker("super_admin", full_name="Директор Пакування")
-    await set_route(db, packing=True)
     card = await a_card(db)
-    order = await an_order(db, card, 5)
+    order = await an_order(db, card, 5, packing=True)
     for _ in range(3):
         await a_unit(db, card, "packed", order.id)
     for _ in range(2):

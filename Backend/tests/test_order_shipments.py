@@ -24,7 +24,6 @@ from fastapi import BackgroundTasks
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
-import services.production_service as production
 import services.telegram_service as tg
 from core.errors import ConflictError
 from core.route import FULL_ROUTE, Route
@@ -42,6 +41,7 @@ from database.models import (
 )
 from main import CONSTRAINT_MESSAGES
 from services import order_service
+from services.order_route import route_values
 from services.order_service import refusal_over_shelf
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
@@ -128,13 +128,13 @@ async def units(db, order_id: int, card: BatteryConfig, stage: str, count: int) 
     await db.flush()
 
 
-async def set_route(db, **ticks: bool) -> None:
-    settings = await production.ensure_settings(db)
+async def set_route(db, order_id: int, **ticks: bool) -> None:
+    """The order's own ticks («ЗВ-5»): the four work stages changed by `ticks`."""
+    order = await db.get(ProductionOrder, order_id)
+    assert order is not None
     route = Route(**{**FULL_ROUTE.flags(), **ticks})
-    settings.scan_assembly = route.assembly
-    settings.scan_welding = route.welding
-    settings.scan_soldering = route.soldering
-    settings.scan_testing = route.testing
+    for column, value in route_values(route).items():
+        setattr(order, column, value)
     await db.flush()
 
 
@@ -266,7 +266,7 @@ async def test_the_shelf_caps_a_truck_under_the_full_route_and_under_assembly_al
     )
 
     # Assembly alone: every assembled pack is on the shelf.
-    await set_route(db, welding=False, soldering=False, testing=False)
+    await set_route(db, order["id"], welding=False, soldering=False, testing=False)
     fine = await ship(client, auth_cookie, lead, order["id"], [(item, 4)])
     assert fine.status_code == 200, fine.text
     assert item_of(fine.json()["data"], card)["on_shelf"] == 0
@@ -284,7 +284,7 @@ async def test_the_shelf_caps_a_truck_under_the_full_route_and_under_assembly_al
 
     # The route grows back to four: fewer packs are done than were sent, and
     # the shelf reads 0, never negative (P-106a).
-    await set_route(db, welding=True, soldering=True, testing=True)
+    await set_route(db, order["id"], welding=True, soldering=True, testing=True)
     page = (await client.get(f"{ORDERS}/{order['id']}", headers=auth_cookie(lead))).json()["data"]
     assert item_of(page, card)["on_shelf"] == 0
     assert item_of(page, card)["remaining"] == 1
@@ -351,7 +351,7 @@ async def test_the_last_truck_closes_the_order_with_its_stage(
     card = await a_card(db)
     order = await place(client, auth_cookie, partner, [{"battery_id": card.id, "quantity": 3}])
     await units(db, order["id"], card, "assembled", 3)
-    await set_route(db, welding=False, soldering=False, testing=False)
+    await set_route(db, order["id"], welding=False, soldering=False, testing=False)
     item = item_of(order, card)["item_id"]
     assert (await ship(client, auth_cookie, lead, order["id"], [(item, 1)])).status_code == 200
 

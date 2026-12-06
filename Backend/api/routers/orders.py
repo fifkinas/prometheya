@@ -55,6 +55,22 @@ class OrderItemDraft(BaseModel):
     quantity: int
 
 
+class RouteDraft(BaseModel):
+    """«Етапи зі сканером» of one order («ЗВ-5», P-183): five ticks in the line's order.
+
+    None ticked is the service's sentence at the block, not a 422."""
+
+    assembly: bool = False
+    welding: bool = False
+    soldering: bool = False
+    testing: bool = False
+    packing: bool = False
+
+
+def _route(draft: RouteDraft | None) -> dict[str, bool] | None:
+    return draft.model_dump() if draft is not None else None
+
+
 class OrderDraft(BaseModel):
     """The order as the form holds it. The real bounds are the service's sentences;
     these only stop a body nobody typed."""
@@ -64,6 +80,9 @@ class OrderDraft(BaseModel):
     due_date: date | None = None
     note: str | None = Field(default=None, max_length=4000)
     items: list[OrderItemDraft] = Field(default_factory=list, max_length=200)
+    # «ЗВ-5»: absent from an older tab -- a new order then takes the four work
+    # stages, a correction keeps the stored ticks.
+    route: RouteDraft | None = None
 
 
 class NewOrder(OrderDraft):
@@ -83,6 +102,8 @@ class StockDraft(BaseModel):
     # «У-9b»: the term as typed, and the order being corrected («Виправити»).
     due_date: date | None = None
     order_id: int | None = None
+    # «ЗВ-5»: the form's ticks as they stand -- the date follows them.
+    route: RouteDraft | None = None
 
 
 class ShortageDraft(BaseModel):
@@ -178,6 +199,7 @@ async def check_stock(
         [(i.battery_id, i.quantity) for i in data.items],
         due_date=data.due_date,
         order_id=data.order_id,
+        route=_route(data.route),
     )
     return {"status": "success", "data": answer}
 
@@ -213,6 +235,7 @@ async def place_order(
         items=[(i.battery_id, i.quantity) for i in data.items],
         acknowledge_short=data.acknowledge_short,
         client_token=data.client_token,
+        route=_route(data.route),
         background_tasks=background_tasks,
     )
     await _told()
@@ -241,6 +264,7 @@ async def correct_order(
         note=data.note,
         items=[(i.battery_id, i.quantity) for i in data.items],
         change_note=data.change_note,
+        route=_route(data.route),
         background_tasks=background_tasks,
     )
     await _told()

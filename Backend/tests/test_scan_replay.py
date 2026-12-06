@@ -36,6 +36,7 @@ from database.models import (
     AdminActionLog,
     BatteryConfig,
     BatteryUnit,
+    ProductionOrder,
     ScanRefusal,
     StageEvent,
     Workplace,
@@ -651,11 +652,16 @@ async def test_a_queued_chain_refusal_with_the_evidence_waits_and_counts_attempt
 
 async def test_the_routes_missing_stage_waits_as_a_chain_refusal(client, db):
     """«ЗВ-0a»: with assembly unticked a blank at soldering lacks the weld, and a
-    queued scan meeting that sentence waits like any chain refusal."""
-    settings = await production.ensure_settings(db)
-    settings.scan_assembly = False
+    queued scan meeting that sentence waits like any chain refusal. Since «ЗВ-5»
+    the tick is the pack's order's."""
+    order = ProductionOrder(
+        customer="ТОВ «Черга»", status="placed", placed_by_name="Т", scan_assembly=False
+    )
+    db.add(order)
+    await db.flush()
     table = await make_workplace(db, "soldering")
     unit = await make_unit(db, stage="printed")
+    unit.order_id = order.id
     await db.commit()
     beep = queued(ago(hours=2))
     await out_of_contact(table, since=timedelta(hours=3), declares=(beep,))

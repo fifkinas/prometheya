@@ -19,6 +19,7 @@ import pytest
 from core import eta
 from core.route import FULL_ROUTE, Route
 from services.order_reads import _order_view
+from services.order_route import route_values
 
 ASSEMBLY_ONLY = Route(assembly=True, welding=False, soldering=False, testing=False)
 ASSEMBLY_AND_VTK = Route(assembly=True, welding=False, soldering=False, testing=True)
@@ -144,7 +145,11 @@ def test_an_empty_quantity_reads_zero_and_never_divides():
     assert eta.weighted_percent([]) == 0.0
 
 
-def _order(status: str = "placed", items: list[tuple[int, int]] | None = None):
+def _order(
+    status: str = "placed",
+    items: list[tuple[int, int]] | None = None,
+    route: Route = FULL_ROUTE,
+):
     rows = [
         SimpleNamespace(
             id=100 + battery_id,
@@ -175,12 +180,14 @@ def _order(status: str = "placed", items: list[tuple[int, int]] | None = None):
         shortage_eta=None,
         shipped_stage=None,
         items=rows,
+        # «ЗВ-5»: the order's own ticks.
+        **route_values(route),
     )
 
 
 def test_the_views_carry_the_bar_the_shares_and_the_route_words():
     counts = {1: {"assembled": 150, "welded": 100, "soldered": 200, "ready": 3000}}
-    view = _order_view(_order(), counts, FULL_ROUTE)
+    view = _order_view(_order(), counts)
     assert view["bar"] == {
         "quantity": 4500,
         "done": 3000,
@@ -201,19 +208,21 @@ def test_the_views_carry_the_bar_the_shares_and_the_route_words():
     assert view["items"][0]["stage_percent"] == view["stage_percent"]
     assert view["route_stages"] == ["assembled", "welded", "soldered", "ready"]
     assert view["unscanned_words"] == ""
+    assert view["route"] == FULL_ROUTE.view()
 
-    short = _order_view(_order(), counts, ASSEMBLY_AND_VTK)
+    short = _order_view(_order(route=ASSEMBLY_AND_VTK), counts)
     assert short["route_stages"] == ["assembled", "ready"]
     assert short["route_words"] == "Збірка · ВТК"
     assert short["unscanned_words"] == "Зварювання · Паяння"
     assert short["bar"]["waiting"] == [{"stage": "assembled", "next": "ready", "packs": 450}]
+    assert short["route"] == ASSEMBLY_AND_VTK.view()
 
 
 def test_the_order_bar_caps_each_article_before_it_sums():
     # One article over-printed, one behind: the spare packs of the first never
     # stand in for the missing packs of the second.
     counts = {1: {"ready": 12}, 2: {"welded": 4}}
-    view = _order_view(_order(items=[(1, 10), (2, 10)]), counts, FULL_ROUTE)
+    view = _order_view(_order(items=[(1, 10), (2, 10)]), counts)
     assert view["bar"]["done"] == 10
     assert view["bar"]["idle"] == 6
     assert view["percent"] == eta.weighted_percent([(10, {"ready": 12}), (10, {"welded": 4})])
@@ -224,7 +233,7 @@ def test_the_sent_packs_are_the_left_part_of_done_and_the_shelf_never_negative()
     # of their own and never a stage colour; P-106a: a route that grew after a
     # shipment leaves fewer packs done than sent, and the shelf reads 0.
     counts = {1: {"soldered": 1500, "ready": 3000}}
-    view = _order_view(_order(), counts, FULL_ROUTE, {101: 1000})
+    view = _order_view(_order(), counts, {101: 1000})
     assert view["bar"]["shipped"] == 1000
     assert view["bar"]["done"] == 3000
     item = view["items"][0]
@@ -236,9 +245,9 @@ def test_the_sent_packs_are_the_left_part_of_done_and_the_shelf_never_negative()
     )
     assert (view["shipped"], view["on_shelf"], view["remaining"]) == (1000, 2000, 3500)
     # The percent is production, untouched by what went out.
-    assert view["percent"] == _order_view(_order(), counts, FULL_ROUTE)["percent"]
+    assert view["percent"] == _order_view(_order(), counts)["percent"]
 
-    grown = _order_view(_order(), counts, FULL_ROUTE, {101: 3600})
+    grown = _order_view(_order(), counts, {101: 3600})
     assert grown["bar"]["shipped"] == 3000
     assert grown["items"][0]["on_shelf"] == 0
     assert grown["items"][0]["remaining"] == 900

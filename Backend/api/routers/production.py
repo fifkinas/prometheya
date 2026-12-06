@@ -448,20 +448,6 @@ class PickModeBody(BaseModel):
     mode: str
 
 
-class RouteBody(BaseModel):
-    """«Етапи зі сканером»: the five ticks; all false is the service's sentence.
-
-    `packing` («ЗВ-3») is optional: a tab opened before the fifth tick sends
-    four, and the service keeps the stored packing tick for it.
-    """
-
-    assembly: bool
-    welding: bool
-    soldering: bool
-    testing: bool
-    packing: bool | None = None
-
-
 class ReprintBody(BaseModel):
     workplace_code: str
 
@@ -1694,12 +1680,14 @@ async def put_pick_mode(
     return _ok(await production.set_pick_mode(db, body.mode, user))
 
 
-@router.put("/route")
-async def put_route(
-    body: RouteBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
-) -> dict:
-    """«Етапи зі сканером» («ЗВ-0a») — under the current article's own gate."""
-    return _ok(await production.set_route(db, body.model_dump(), user))
+@router.put("/route", dependencies=[Depends(_manage)])
+async def put_route() -> dict:
+    """Gone since «ЗВ-5» (P-183 S5): the ticks are set in each order's form.
+
+    410 with the sentence, whatever the body -- a tab opened before the deploy
+    still draws the plant's card and is told to reload; nothing is written.
+    """
+    raise HTTPException(status_code=410, detail=production.ROUTE_MOVED)
 
 
 @router.get("/settings", dependencies=[Depends(_view)])

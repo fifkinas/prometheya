@@ -215,6 +215,30 @@ export const OrderCheckSchema = StockAnswerSchema.extend({
 });
 export type OrderCheck = z.infer<typeof OrderCheckSchema>;
 
+/**
+ * «ЗВ-5» (P-183): the order's own «Етапи зі сканером» — one tick per kind of
+ * table, in the line's order. What a table requires of the order's packs, when
+ * a pack is ready, the bar and the date all follow these. `packing` defaults
+ * to unticked, as the server stores it on a new order.
+ */
+export const OrderRouteSchema = z.object({
+    assembly: z.boolean(),
+    welding: z.boolean(),
+    soldering: z.boolean(),
+    testing: z.boolean(),
+    packing: z.boolean().default(false),
+});
+export type OrderRoute = z.infer<typeof OrderRouteSchema>;
+
+/** A new order's ticks, and an older server's answer: the four work stages, «Пакування» not. */
+export const FULL_LINE: OrderRoute = {
+    assembly: true,
+    welding: true,
+    soldering: true,
+    testing: true,
+    packing: false,
+};
+
 export const OrderSchema = z.object({
     id: z.number().int(),
     order_number: z.string().nullable(),
@@ -266,6 +290,8 @@ export const OrderSchema = z.object({
     route_words: z.string().optional(),
     /** The stages nobody scans, in the same words; empty on the full route. */
     unscanned_words: z.string().optional(),
+    /** «ЗВ-5»: the order's five ticks; absent from an older server — `orderRoute()` says the line. */
+    route: OrderRouteSchema.optional(),
     /** The order's bar by stage and each ticked stage's share; absent from an older server. */
     bar: OrderBarSchema.optional(),
     stage_percent: z.record(z.string(), z.number()).optional(),
@@ -291,6 +317,9 @@ export function readiness(order: Order): {
         shippedStage: order.shipped_stage ?? null,
     };
 }
+
+/** «ЗВ-5»: the ticks an order is read by — its own, or the whole line from an older server. */
+export const orderRoute = (order: Pick<Order, 'route'>): OrderRoute => order.route ?? FULL_LINE;
 
 export const OrderFileSchema = z.object({
     id: z.number().int(),
@@ -378,6 +407,9 @@ export interface OrderDraft {
     due_date: string | null;
     note: string;
     items: { battery_id: number; quantity: number }[];
+    /** «ЗВ-5»: the form's «Етапи зі сканером»; absent, a new order takes the four work stages
+        and a correction keeps the ticks it has. */
+    route?: OrderRoute;
     /** «У-9b»: the form's UUID for one press — the same token again returns the first order. */
     client_token?: string;
 }
@@ -416,11 +448,11 @@ export const ordersApi = {
      * the term and the order being corrected it also answers the date and the
      * queue («У-9b»); the form asks it by itself as the lines are typed and
      * passes the query's `signal`, so a newer question aborts the older one
-     * («У-9a»).
+     * («У-9a»). With the form's ticks the date is walked over them («ЗВ-5»).
      */
     checkStock: async (
         items: OrderDraft['items'],
-        context?: { due_date?: string | null; order_id?: number },
+        context?: { due_date?: string | null; order_id?: number; route?: OrderRoute },
         signal?: AbortSignal,
     ): Promise<OrderCheck> => {
         const res = await api.post<Envelope>(

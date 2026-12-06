@@ -26,7 +26,7 @@ from core.battery_colors import color_of
 from core.errors import NotFoundError
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
-from core.route import FULL_ROUTE, Route, stage_word
+from core.route import FULL_ROUTE, KINDS, Route, stage_word
 from core.security import permissions_for
 from core.stealth import stealth_mask
 from core.timeutils import start_of_day_kyiv, to_kyiv, today_kyiv
@@ -52,6 +52,7 @@ from services import (
     productivity,
 )
 from services.order_made import LIVE_EXCLUDED, live, stage_counts
+from services.order_route import order_route, route_of_flags
 from services.production_reads import masked_people
 
 logger = logging.getLogger(f"prometheya.{__name__}")
@@ -155,6 +156,9 @@ def change_line(change: dict[str, Any]) -> str:
         return f"термін: {_day_iso(old)} → {_day_iso(new)}"
     if field == "note":
         return "примітку змінено"
+    if field == "route":
+        # «ЗВ-5» (P-183 S7): the ticks before and after, in the stage words.
+        return f"етапи: {_route_words(old)} → {_route_words(new)}"
     word = FIELD_WORDS.get(str(field), str(field))
     return f"{word}: {old or '—'} → {new or '—'}"
 
@@ -167,15 +171,11 @@ def _iso(value: datetime | date | None) -> str | None:
     return value.isoformat()
 
 
-def order_route(order: ProductionOrder, current: Route) -> Route:
-    """The route an order is read by («ЗВ-0a»): the plant's, or the one it shipped by.
-
-    A shipped order keeps reading whole after the route moves: it is read up
-    to its own `shipped_stage` (NULL -- shipped before the setting -- is «ВТК»).
-    """
-    if order.status == "shipped":
-        return Route.through(order.shipped_stage)
-    return current
+def _route_words(kinds: Any) -> str:
+    """A stored route (its ticked kinds) in words; «—» for a malformed one."""
+    if not isinstance(kinds, list) or not kinds:
+        return "—"
+    return route_of_flags({kind: kind in kinds for kind in KINDS}).words()
 
 
 def _item_view(
@@ -216,10 +216,10 @@ def _item_view(
 def _order_view(
     order: ProductionOrder,
     counts: dict[int, dict[str, int]],
-    current: Route = FULL_ROUTE,
     shipped: dict[int, int] | None = None,
 ) -> dict[str, Any]:
-    route = order_route(order, current)
+    # «ЗВ-5»: the order's own ticks, shipped orders included.
+    route = order_route(order)
     sent = shipped or {}
     items = [
         _item_view(item, counts.get(item.battery_id, {}), route, sent.get(item.id, 0))
@@ -267,6 +267,8 @@ def _order_view(
         # scans -- the lines under the bar read these, never a list of their own.
         "route_stages": list(route.stages),
         "route_words": route.words(),
+        # «ЗВ-5»: the five ticks themselves, for the form's «Етапи зі сканером».
+        "route": route.view(),
         "unscanned_words": route.unscanned_words(),
         "bar": bar_view,
         "stage_percent": bar.stage_percent,
@@ -315,17 +317,16 @@ async def list_orders(db: AsyncSession, status: str = "placed") -> list[dict[str
     orders = list((await db.execute(query.limit(LIST_LIMIT))).scalars().all())
     counts = await stage_counts(db, [o.id for o in orders])
     sent = await shipped_counts(db, [o.id for o in orders])
-    route = await production_service.scan_route(db)
     revisions = await _last_revisions(db, [o.id for o in orders])
     # Live, not the stored answer: an arrival turns the row green the moment
     # it is booked. Orders in work only -- a shipped order needs nothing.
     stock = await order_stock.answers(db, orders)
     # The list of orders in work IS the queue, in the queue's order, so the
     # estimate reads it as it is; a shipped or cancelled order needs none.
-    estimates = await estimate(db, orders, counts, route) if status == "placed" else {}
+    estimates = await estimate(db, orders, counts) if status == "placed" else {}
     rows = []
     for order in orders:
-        row = _order_view(order, counts.get(order.id, {}), route, sent.get(order.id))
+        row = _order_view(order, counts.get(order.id, {}), sent.get(order.id))
         row["last_revision"] = revisions.get(order.id)
         row["stock"] = stock.get(order.id)
         row["eta"] = estimates.get(order.id)
@@ -447,8 +448,7 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
     order = await load_order(db, order_id)
     counts = (await stage_counts(db, [order.id])).get(order.id, {})
     sent = (await shipped_counts(db, [order.id])).get(order.id, {})
-    route = await production_service.scan_route(db)
-    view = _order_view(order, counts, route, sent)
+    view = _order_view(order, counts, sent)
     revisions = (
         (
             await db.execute(
@@ -497,7 +497,7 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
     view["stock"] = (await order_stock.answers(db, [order])).get(order.id)
     view["arrivals"] = await order_stock.arrivals(db, order.id)
     view["acts"] = acts(order, view, viewer)
-    view["eta"] = await order_eta(db, order, route) if order.status == "placed" else None
+    view["eta"] = await order_eta(db, order) if order.status == "placed" else None
     # «Хто робив» names the plant's people and their tempo: the plant reads it
     # (VIEW_PRODUCTION), the partner in Dnipro reads the counts and the date.
     # Below the stealth gate a hidden person reads «приховано» (M2-21a, F20).
@@ -869,6 +869,7 @@ def _queued(
             ],
             due_date=order.due_date,
             seq=ranks[order.id],
+            route=order_route(order),
         )
         for order in orders
     ]
@@ -878,12 +879,11 @@ async def estimate(
     db: AsyncSession,
     orders: list[ProductionOrder],
     counts: dict[int, dict[int, dict[str, int]]],
-    route: Route = FULL_ROUTE,
 ) -> dict[int, dict[str, Any]]:
-    """Every order's answer, for orders already in the queue's order, over the ticked stages."""
+    """Every order's answer, for orders already in the queue's order, each over its own route."""
     today = today_kyiv()
     window = await eta_window(db, today)
-    return eta.estimate_queue(window, _queued(orders, counts), today, route)
+    return eta.estimate_queue(window, _queued(orders, counts), today)
 
 
 async def _placed_queue(db: AsyncSession) -> list[ProductionOrder]:
@@ -907,13 +907,11 @@ async def _placed_queue(db: AsyncSession) -> list[ProductionOrder]:
     )
 
 
-async def order_eta(
-    db: AsyncSession, order: ProductionOrder, route: Route = FULL_ROUTE
-) -> dict[str, Any] | None:
+async def order_eta(db: AsyncSession, order: ProductionOrder) -> dict[str, Any] | None:
     """One order's answer: the whole queue is walked, because what stands before it counts."""
     queue = await _placed_queue(db)
     counts = await stage_counts(db, [o.id for o in queue])
-    return (await estimate(db, queue, counts, route)).get(order.id)
+    return (await estimate(db, queue, counts)).get(order.id)
 
 
 async def draft_eta(
@@ -921,6 +919,7 @@ async def draft_eta(
     rows: list[tuple[int, int]],
     due_date: date | None,
     order_id: int | None = None,
+    route: Route | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The draft's date and its place in the queue, before the press («У-9b», P-167 D3).
 
@@ -933,10 +932,13 @@ async def draft_eta(
     that is (`eta.earliest_clean_due`). The queue is `ahead` (the ids before
     it) and `late` (`eta.pushed_late`). The window is the cached one
     (`eta_window`), so the walk costs the arithmetic and three short reads.
+
+    `route` is the form's «Етапи зі сканером» as ticked («ЗВ-5», P-183 S6),
+    so the date redraws when a tick moves; None -- an older tab -- is the
+    moved order's own route, or the four work stages of a new order.
     """
     orders = await _placed_queue(db)
     counts = await stage_counts(db, [o.id for o in orders])
-    route = await production_service.scan_route(db)
     today = today_kyiv()
     window = await eta_window(db, today)
     queue = _queued(orders, counts)
@@ -944,6 +946,9 @@ async def draft_eta(
     moved = order_id is not None and order_id in ranks
     draft_id = order_id if moved and order_id is not None else eta.DRAFT_ID
     own_counts = counts.get(draft_id, {}) if moved else {}
+    if route is None:
+        stored = next((o for o in orders if o.id == draft_id), None) if moved else None
+        route = order_route(stored) if stored is not None else FULL_ROUTE
     draft = eta.QueuedOrder(
         order_id=draft_id,
         rows=[
@@ -953,15 +958,16 @@ async def draft_eta(
         due_date=due_date,
         # A new draft is the newest placement; a moved order keeps its own rank.
         seq=ranks[draft_id] if moved else len(queue),
+        route=route,
     )
-    before = eta.estimate_queue(window, queue, today, route)
-    after = eta.estimate_queue(window, eta.with_draft(queue, draft), today, route)
+    before = eta.estimate_queue(window, queue, today)
+    after = eta.estimate_queue(window, eta.with_draft(queue, draft), today)
     answer = dict(after[draft_id])
     late = eta.pushed_late(queue, before, after, draft_id)
     if due_date is not None and answer.get("state") == "estimate":
         in_time = date.fromisoformat(answer["at"]) <= due_date
         if late or not in_time:
-            clean = eta.earliest_clean_due(window, queue, draft, today, route)
+            clean = eta.earliest_clean_due(window, queue, draft, today)
             if clean is not None:
                 answer["clean_due"] = clean.isoformat()
     return answer, {"ahead": list(answer.get("ahead", [])), "late": late}

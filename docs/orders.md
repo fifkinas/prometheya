@@ -43,7 +43,67 @@ on the screen is the scan log and nobody types it.
   lives apart from `order_reads` so the mint in `production_service` can read
   it too). This is the floor a correction cannot go below, and since «У-8» the
   ceiling a run by order cannot print past (below).
-- **ready** — through ВТК (`current_stage = ready`) on the full route. Since «ЗВ-0a» (13.11.2026) a pack is ready for its order when its stage rank reaches the last ticked stage of «Етапи зі сканером» (`core/route.Route.done`: printed 0, assembled 1, welded 2, soldered 3, ready 4, packed 5 since «ЗВ-3») — with assembly alone ticked, every assembled, welded, soldered or ready pack counts. A shipped order is read by its own `shipped_stage` (`Route.through`, NULL — shipped before the setting — is ВТК), so a later route change never reopens it.
+- **ready** — through ВТК (`current_stage = ready`) on the full route. Since «ЗВ-0a» (13.11.2026) a pack is ready for its order when its stage rank reaches the last ticked stage of «Етапи зі сканером» (`core/route.Route.done`: printed 0, assembled 1, welded 2, soldered 3, ready 4, packed 5 since «ЗВ-3») — with assembly alone ticked, every assembled, welded, soldered or ready pack counts. **Since «ЗВ-5» (06.12.2026) the ticks are the order's own** (below, «The scan stages are the order's own»): every order, shipped ones too, is read by its five columns through `services/order_route.order_route`; `shipped_stage` stays a stamp written at the close (the journal's sentence, the export) and nothing that decides reads it.
+
+**The scan stages are the order's own («ЗВ-5», plan P-183, owner 06.12.2026).**
+Two customers want two routes — one wants every pack through «ВТК», another
+takes them after «Збірка» — so the ticks left the plant's one row
+(`production_settings.scan_*`) and sit on each order:
+`production_orders.scan_assembly | scan_welding | scan_soldering | scan_testing |
+scan_packing`, boolean NOT NULL, CHECK `ck_production_orders_route_not_empty`
+(at least one; «Позначте хоча б один етап зі сканером» in `CONSTRAINT_MESSAGES`
+and as the service's own refusal with `where: {field: 'route'}`). A new order
+takes the four work stages, «Пакування» not (the column defaults); a body
+without `route` — an older tab — gets them too. The migration
+(`b8f4d2e6a917`) repaired, then constrained: an order placed or cancelled took
+the plant's ticks of that moment, a shipped one every stage up to its
+`shipped_stage` (`Route.through`, NULL is «ВТК»), a NULL tick its default and
+an all-false row the plant's ticks — each counted in its `[MIGRATION]` line.
+
+- **Everything `Route` decided follows the order**: readiness, the shelf, a
+  truck's cap and its refusal sentence, the close stage, the bar with its rows
+  and the percent, the date (below). `services/order_route.py` is the one
+  mapping — `order_route(order)`, `route_values(route)` (the five columns to
+  write) and `unit_route(db, unit)`.
+- **The table asks the pack's order** (`record_scan`, `record_test_result`,
+  `_floor_defect`): `unit_route` reads the five booleans of `unit.order_id` by
+  primary key inside the scan's transaction, so one table can scan packs of two
+  orders one after the other and judge each by its own. A pack printed without
+  an order follows the whole line (`FULL_ROUTE`: «Збірка → Зварювання → Паяння
+  → ВТК», packing not required) — the line as it was before 13.11.2026. The
+  refusal sentences keep their words.
+- **Where they are set: the order's form** (`orders/form/ScanStages.tsx`, one
+  block for «Нове замовлення» and «Виправити», and for «Продовжити» when «ЗВ-7»
+  opens the same form): five ticks in the line's order, then from the ticks as
+  they stand «Виріб готовий до відправки після етапу «{last}».», «Без позначки:
+  {the unticked work stages}. Сканувати там можна, але це не обов'язково.» (an
+  unticked «Пакування» is never listed) and, with the warning mark and in words,
+  «Без «ВТК» вироби поїдуть без перевірки.». The last remaining tick is disabled
+  with the title «Потрібен хоча б один етап». The ticks ride in the plant's
+  question (`POST /orders/check` gains `route`), so the draft's date redraws
+  when a tick moves — asked at once, not after the typing pause. A draft keeps
+  them; «Повторити замовлення» starts on the four work stages like any new
+  order.
+- **A change of ticks is a correction** (`MANAGE_ORDERS`, no confirm window — a
+  tick is put back as easily): one revision change `{field: "route", old, new}`
+  (the ticked kinds), worded by `change_line` as «етапи: Збірка · Зварювання ·
+  Паяння · ВТК → Збірка · ВТК», and the journal and the Telegram correction
+  carry it as any other field. A correction without `route` keeps the ticks; the
+  same ticks again are «Нічого не змінено». After trucks left, a longer route
+  makes fewer packs ready than sent and the shelf reads 0, never negative; a
+  truck is still `APPROVE_ORDERS`.
+- **The plant card is gone.** `ScanRouteCard` left «Виробництво → Столи»; one
+  muted line stands there for one release, «Етапи зі сканером тепер задають у
+  кожному замовленні — у формі замовлення.». `PUT /production/route` answers
+  410 «Етапи тепер задають у кожному замовленні — оновіть сторінку» (still
+  behind `MANAGE_PRODUCTION`). `GET /production/settings` keeps `route`,
+  `ready_stage` and `orders_in_work`, filled with the whole line, for a tab
+  still running the old bundle; `production_settings.scan_*` stay so the
+  deploy's rollback runs the old image on the new schema. Row «ЗВ-5c» drops the
+  columns, the three keys, the 410 and the line.
+
+`tests/test_order_route.py`, `tests/test_scan_route.py`, `ScanStages.test.tsx`,
+`OrderForm.test.tsx` («the scan stages of the order»).
 
 `production_order_revisions` — revision 0 is the placement; every correction
 adds one with `changes` (`[{field, battery_id?, old, new}]`) and an optional
@@ -63,7 +123,7 @@ as bytea like `catalog_media` (the nightly dump carries them; the weight is in
 | «Довеземо до» | `MANAGE_ORDERS` | the order is not in work; the date is in the past; the note is over 300 |
 | correct | `MANAGE_ORDERS` | shipped or cancelled; a quantity below what was sent («ЗВ-1») or what is made; removing an article that has made packs or any shipment row; nothing changed |
 | cancel | the placer while nothing is made; `APPROVE_ORDERS` any time | no reason; shipped or cancelled |
-| ship («Відвантажено», kept for an old tab since «ЗВ-1») | `APPROVE_ORDERS` | any article with `ready < quantity` — the sentence names the article and the count; on a short route it names the stage, «… — відвантажити можна після етапу «{stage}» решти». The shipment stores `shipped_stage` (CHECK `ck_production_orders_shipped_stage`) and its journal line adds «, готовність за етапом «{stage}»» when it is not ВТК |
+| ship («Відвантажено», kept for an old tab since «ЗВ-1») | `APPROVE_ORDERS` | any article with `ready < quantity` — the sentence names the article and the count; on a short route — the order's own («ЗВ-5») — it names the stage, «… — відвантажити можна після етапу «{stage}» решти». The shipment stores `shipped_stage` (CHECK `ck_production_orders_shipped_stage`) and its journal line adds «, готовність за етапом «{stage}»» when it is not ВТК |
 | attach a file | `MANAGE_ORDERS` | cancelled; over 5 MiB; empty; not PDF / PNG / JPEG / xlsx / docx by its bytes; the eleventh |
 | delete a file | `MANAGE_ORDERS` | the order is not in work — a shipped order keeps its papers |
 
@@ -130,8 +190,8 @@ same before and after.
 - `remaining` — `quantity − shipped`, never below 0;
 - `sendable` — `min(on_shelf, remaining)`, what the form prefills.
 
-`ready` is the last ticked stage of «Етапи зі сканером» (ЗВ-0a), so «on the
-shelf» follows the route. With «Пакування» ticked («ЗВ-3») that stage is
+`ready` is the last ticked stage of the order's «Етапи зі сканером» (ЗВ-0a;
+the order's own since «ЗВ-5»), so «on the shelf» follows the route. With «Пакування» ticked («ЗВ-3») that stage is
 `packed`: a truck is capped by the packed packs, the refusal ends «спершу скани
 на етапі «Пакування»», and the order that closes records `shipped_stage =
 packed`. Unticked, a truck is capped by «ВТК» as before and the packed count is
@@ -280,9 +340,9 @@ passed nothing: it is back on somebody's bench before it ships.
 
 **The stage table counts what the bar counts («ЗВ-2b», 05.12.2026; plan P-131 and its amendment).** The items table under the bar draws what each article has *passed*, never where its packs stand now: «Надруковано» is the sum of all its `counts` (every labelled pack, uncapped — the one place an over-print shows), then one column per ticked stage with `item.bar.passed[stage]` under `STAGE_LOOK[stage].word` («Холдер · Зварено · Спаяно · ВТК»), read through `stageBar.passedByStage` — the same helper the bar's rows read, so the two cannot disagree — then «Упаковано» once a pack is packed and packing is not already a ticked column (`bar.packed`, held under done as the bar's own row holds it), then «Відправлено» (`item.shipped`) once a truck has left — what is still owed is no stage passed and stays in the «Відправки» subtitle, then the spoiled end states when non-zero. No column for a stage the route does not scan; the foot sums the cells; one muted line under the table says what a column counts. An item without `bar` reads `item.passed` for the four work stages; one without both keeps the old occupancy columns («Зібрано · … · Готово») and no line. `OrderPage.test.tsx`, `stageBar.test.ts`.
 
-**Packing, the fifth stage («ЗВ-3», 15.11.2026; P-91 §3 ★ a, P-127 §1, card В-116 ★ a).** `core/route.Route` has a fifth flag `packing` (`production_settings.scan_packing`, default false) and the unit stage `packed` ranks 5, after `ready`. **Unticked** — the deploy's state — every number is the old one (`Route.is_full` is true only for the four work stages with packing unticked, and `Route.through(None)` is still «through ВТК»): a packed pack is past `ready`, so it counts as ready, and «Упаковано» is a number per article (`item.packed`, `counts.packed`) and per order (`order.packed`) — a column on the order page, a line «Упаковано N з M» in the list, a row «Упаковано N · з готових M» beside the bar, all shown only once a pack is packed. **Ticked**, packing is `Route.last` and everything that reads the route follows it with no special case: the chain (a packing table requires «ВТК» when ВТК is ticked), readiness and «Відвантажено» (only packed packs are ready), the percent (a checked pack is 80 % on five stages, 50 % with ВТК and packing), the date (the queue walks `packed` too; the per-article minutes gain a `packed` key only while it is ticked, and with no packing intervals the date is unknown naming «Пакування»), the shipment cap and «На полиці» (packed − shipped), and the first-scan write-off (with packing ticked alone, the packing scan of a printed pack spends its bill of material once). Every wire field keyed by stage keeps its four keys (`eta.WORK_STAGES`): `passed` and the order-level sums never carry `packed`, which travels in its own `packed` field, so a bundle from before «ЗВ-3» parses every answer. The bar gives the packed packs their own part, neutral, between the sent part and the done green (`stageBar.barSegments`; seven parts at most); see `docs/frontend.md` «Кольори етапів». `tests/test_route.py`, `tests/test_packing_stage.py`, `OrderProgress.test.tsx`.
+**Packing, the fifth stage («ЗВ-3», 15.11.2026; P-91 §3 ★ a, P-127 §1, card В-116 ★ a).** `core/route.Route` has a fifth flag `packing` (`production_settings.scan_packing`, default false; the order's own `scan_packing` since «ЗВ-5») and the unit stage `packed` ranks 5, after `ready`. **Unticked** — the deploy's state — every number is the old one (`Route.is_full` is true only for the four work stages with packing unticked, and `Route.through(None)` is still «through ВТК»): a packed pack is past `ready`, so it counts as ready, and «Упаковано» is a number per article (`item.packed`, `counts.packed`) and per order (`order.packed`) — a column on the order page, a line «Упаковано N з M» in the list, a row «Упаковано N · з готових M» beside the bar, all shown only once a pack is packed. **Ticked**, packing is `Route.last` and everything that reads the route follows it with no special case: the chain (a packing table requires «ВТК» when ВТК is ticked), readiness and «Відвантажено» (only packed packs are ready), the percent (a checked pack is 80 % on five stages, 50 % with ВТК and packing), the date (the queue walks `packed` too; the per-article minutes gain a `packed` key only while it is ticked, and with no packing intervals the date is unknown naming «Пакування»), the shipment cap and «На полиці» (packed − shipped), and the first-scan write-off (with packing ticked alone, the packing scan of a printed pack spends its bill of material once). Every wire field keyed by stage keeps its four keys (`eta.WORK_STAGES`): `passed` and the order-level sums never carry `packed`, which travels in its own `packed` field, so a bundle from before «ЗВ-3» parses every answer. The bar gives the packed packs their own part, neutral, between the sent part and the done green (`stageBar.barSegments`; seven parts at most); see `docs/frontend.md` «Кольори етапів». `tests/test_route.py`, `tests/test_packing_stage.py`, `OrderProgress.test.tsx`.
 
-**On a short route («ЗВ-0a»).** A pack is worth the ticked stages it has passed over the ticked stages (`Route.pack_share`): with assembly and ВТК ticked, an assembled, welded or soldered pack is half. All four ticked is the quarter rule above, number for number. The date walks the ticked stages only, and `done` then carries `last`, the last ticked stage, so the line says «усе пройшло збирання» rather than ВТК. The order page says «Скануємо: {route_words}. Готовність рахується за етапом «{stage}».» under the bar (since «ЗВ-2a», card В-117 ★ a: the whole route, not only its last stage; an older server without `route_words` gets the second sentence alone) and drops the quarter sentence; the bar and its rows show the ticked stages only, and the rest is one muted line «не скануємо: {unscanned_words}»; a shipped order says «Відвантажено за етапом «{stage}».» when it went out before ВТК.
+**On a short route («ЗВ-0a»; the order's own ticks since «ЗВ-5»).** A pack is worth the ticked stages it has passed over the ticked stages (`Route.pack_share`): with assembly and ВТК ticked, an assembled, welded or soldered pack is half. All four ticked is the quarter rule above, number for number. The date walks the ticked stages only, and `done` then carries `last`, the last ticked stage, so the line says «усе пройшло збирання» rather than ВТК. Since «ЗВ-5» every order in the queue has its own route (`eta.QueuedOrder.route`): `estimate_queue` keys the rates and the work waiting ahead by every stage of the line, an order adds work only on its own ticked stages, and its slowest stage and its «done» are read over those — an order that skips «Паяння» waits for nobody there. The draft is walked over the form's ticks (`draft_eta(…, route)`). The order page says «Скануємо: {route_words}. Готовність рахується за етапом «{stage}».» under the bar (since «ЗВ-2a», card В-117 ★ a: the whole route, not only its last stage; an older server without `route_words` gets the second sentence alone) and drops the quarter sentence; the bar and its rows show the ticked stages only, and the rest is one muted line «не скануємо: {unscanned_words}»; a shipped order says «Відвантажено за етапом «{stage}».» when it went out before ВТК.
 
 **The date.** For a stage `s` and an article `a`:
 
@@ -327,7 +387,7 @@ stored or journaled, and the scan log's week comes from the cached window.
 
 **The clean term** (amendment A of «У-9b»). When the draft's term is set and
 not clean — the draft late itself, or somebody pushed — `eta.clean_due` is
-`eta.earliest_clean_due(window, queue, draft, today, route)`: the earliest
+`eta.earliest_clean_due(window, queue, draft, today)`: the earliest
 term at which the draft is ready in time AND nobody is pushed past their own.
 One candidate a place among the orders with a term, earliest first: at place
 k the term is the draft's own date there, raised to the first day that keeps

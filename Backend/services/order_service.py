@@ -34,7 +34,7 @@ from sqlalchemy.orm import selectinload
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.notification_kinds import audience, kind
 from core.permissions import Permission
-from core.route import stage_word
+from core.route import FULL_ROUTE, Route, stage_word
 from core.security import permissions_for
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
@@ -47,7 +47,7 @@ from database.models import (
     ProductionOrderShipment,
     Worker,
 )
-from services import order_stock, production_service
+from services import order_stock
 from services.notification_prefs import filter_chats
 from services.order_made import live_units, stage_counts
 from services.order_reads import (
@@ -60,6 +60,7 @@ from services.order_reads import (
     ship_sentence,
     shipped_counts,
 )
+from services.order_route import order_route, route_values
 from services.role_service import workers_with_permission
 
 # Imported as a module, not by name: the autouse test fixture stubs
@@ -110,7 +111,7 @@ def order_title(order: ProductionOrder) -> str:
 
 
 # «У-9b» (P-167 D10): the fields of the order form a refusal can stand at.
-WhereField = Literal["customer", "external_number", "due_date", "note", "items"]
+WhereField = Literal["customer", "external_number", "due_date", "note", "items", "route"]
 
 
 def where(field: WhereField, battery_id: int | None = None) -> dict[str, Any]:
@@ -129,6 +130,19 @@ def _text(value: str | None, limit: int, sentence: str, field: WhereField | None
     if len(cleaned) > limit:
         raise ValidationError(sentence, extra=where(field) if field else None)
     return cleaned
+
+
+# «ЗВ-5» (P-183 S6): the refusal at «Етапи зі сканером» -- the form disables
+# the last tick, so only an older tab or a hand-made request meets it.
+ROUTE_EMPTY = "Позначте хоча б один етап зі сканером"
+
+
+def _route(flags: dict[str, bool]) -> Route:
+    """The order's ticks as sent; none ticked is refused at the block."""
+    try:
+        return Route.from_flags(flags)
+    except ValueError:
+        raise ValidationError(ROUTE_EMPTY, extra=where("route")) from None
 
 
 def _customer(value: str | None) -> str:
@@ -243,9 +257,14 @@ async def place_order(
     items: list[tuple[int, int]],
     acknowledge_short: bool = False,
     client_token: str | None = None,
+    route: dict[str, bool] | None = None,
     background_tasks: BackgroundTasks,
 ) -> ProductionOrder:
     """A new order with its rows and revision 0; everybody it concerns is told.
+
+    `route` is the form's «Етапи зі сканером» («ЗВ-5», P-183): the stages its
+    packs are scanned at. None -- an older tab -- is the four work stages,
+    «Пакування» off, the default every new order takes.
 
     The stock is checked again here, whatever the form showed: a short answer
     places the order only with `acknowledge_short` -- the partner pressed
@@ -267,6 +286,7 @@ async def place_order(
     external = _external_number(external_number)
     note_text = _note(note)
     due = _due(due_date)
+    chosen = _route(route) if route is not None else FULL_ROUTE
     cards = await _checked_items(db, items)
     stock = await order_stock.check(db, _rows(items, cards))
     if stock["status"] == order_stock.SHORT and not acknowledge_short:
@@ -288,6 +308,7 @@ async def place_order(
                 stock_status=stock["status"],
                 stock_report=order_stock.report(stock),
                 client_token=token,
+                **route_values(chosen),
             )
             .on_conflict_do_nothing(constraint=ONE_PRESS_KEY)
             .returning(ProductionOrder.id)
@@ -382,16 +403,19 @@ async def check_draft(
     *,
     due_date: date | None = None,
     order_id: int | None = None,
+    route: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     """«Завод відповідає»: the shelf, the date and the queue for the rows as typed.
 
     Nothing written. `order_id` is the order being corrected: the shelf does
     not count it against itself, and the queue moves it rather than adding a
     second one («У-9b», P-167 D11). `eta` and `queue` are new keys beside the
-    stock answer, so a form that reads only the shelf reads it as before."""
+    stock answer, so a form that reads only the shelf reads it as before.
+    `route` is the form's ticks as they stand («ЗВ-5»): the date follows them."""
+    chosen = _route(route) if route is not None else None
     cards = await _checked_items(db, items)
     answer = await order_stock.check(db, _rows(items, cards), order_id)
-    answer["eta"], answer["queue"] = await draft_eta(db, items, due_date, order_id)
+    answer["eta"], answer["queue"] = await draft_eta(db, items, due_date, order_id, chosen)
     return answer
 
 
@@ -406,15 +430,22 @@ async def update_order(
     note: str | None,
     items: list[tuple[int, int]],
     change_note: str | None,
+    route: dict[str, bool] | None = None,
     background_tasks: BackgroundTasks,
 ) -> ProductionOrder:
-    """A correction: the new state in full, stored as its difference from the old."""
+    """A correction: the new state in full, stored as its difference from the old.
+
+    `route` («ЗВ-5», P-183 S7): new ticks are one more correction, one line
+    «етапи: було → стало»; None -- an older tab -- keeps the stored ones.
+    """
     order = await _locked_order(db, order_id)
     _assert_placed(order)
     customer = _customer(customer)
     external = _external_number(external_number)
     note_text = _note(note)
     reason = _text(change_note, REASON_MAX, f"Пояснення до зміни — до {REASON_MAX} символів")
+    old_route = order_route(order)
+    new_route = _route(route) if route is not None else old_route
     cards = await _checked_items(db, items)
 
     changes: list[dict[str, Any]] = []
@@ -434,6 +465,11 @@ async def update_order(
                 "old": order.due_date.isoformat() if order.due_date else None,
                 "new": due_date.isoformat() if due_date else None,
             }
+        )
+    if new_route != old_route:
+        # The ticked kinds, in the line's order: `change_line` words them.
+        changes.append(
+            {"field": "route", "old": list(old_route.kinds), "new": list(new_route.kinds)}
         )
 
     made = await live_units(db, order.id)
@@ -510,6 +546,8 @@ async def update_order(
     order.external_number = external
     order.note = note_text
     order.due_date = due_date
+    for column, value in route_values(new_route).items():
+        setattr(order, column, value)
     kept = []
     for index, (battery_id, quantity) in enumerate(items):
         row = current.get(battery_id)
@@ -526,8 +564,7 @@ async def update_order(
     # was sent -- the correction itself is the act that closes it.
     closes = all(row.id is not None and row.quantity <= sent.get(row.id, 0) for row in order.items)
     if closes:
-        route = await production_service.scan_route(db)
-        _close(order, actor, route.last)
+        _close(order, actor, new_route.last)
     # The answer follows the quantities: a correction upward can make the
     # order short, and the warehouse hears it the way it heard the placement.
     stock_before = order.stock_status
@@ -724,8 +761,8 @@ async def ship_order(
     """The whole remainder in one act -- the old «Відвантажено», kept for an old tab.
 
     Every row must have as many packs done as were ordered; done is past the
-    last stage the plant scans («ЗВ-0a», `core.route`) -- «ВТК» while all
-    four are ticked. Since «ЗВ-1» it is a thin wrapper over the shipments: it
+    last stage the order's own route ticks («ЗВ-5», `core.route`) -- «ВТК»
+    while all four are ticked. Since «ЗВ-1» it is a thin wrapper over the shipments: it
     writes one row per article for what is still owed (all of it is on the
     shelf, or the sentence refuses) and closes the order, with the journal
     line and the message it always had. The order keeps the stage
@@ -733,7 +770,7 @@ async def ship_order(
     """
     order = await _locked_order(db, order_id)
     _assert_placed(order)
-    route = await production_service.scan_route(db)
+    route = order_route(order)
     counts = (await stage_counts(db, [order.id])).get(order.id, {})
     sent = (await shipped_counts(db, [order.id])).get(order.id, {})
     for item in order.items:
@@ -876,7 +913,7 @@ async def send_shipment(
 
     order = await _locked_order(db, order_id)
     _assert_sendable(order)
-    route = await production_service.scan_route(db)
+    route = order_route(order)
     counts = (await stage_counts(db, [order.id])).get(order.id, {})
     sent = (await shipped_counts(db, [order.id])).get(order.id, {})
     items = {item.id: item for item in order.items}

@@ -2370,7 +2370,7 @@ back-fill, and the service writes NULL for a new table. (3)
 '$[*].payload.planned_code')`), each with its sentence in `CONSTRAINT_MESSAGES`.
 Down: both constraints and the column go, the lost dates counted; minted rows
 stay rows. `workplaces.display_order` stays in the schema, unread. The rehearsal
-is `scripts/check_migration_repairs.py` stage `[79/80]`: a stub «Стіл 1» stops
+is `scripts/check_migration_repairs.py` stage `[79/81]`: a stub «Стіл 1» stops
 the migration with the revision and the scheme untouched; then three stubs (one
 over a switched-on row, spelled «Y19_Have »), a dated plan keyed by them and a
 day that already names the row — two rows minted off and undated, one linked and
@@ -3087,6 +3087,15 @@ Item «КЯ-4» (designed 25.10.2026 on Fable; `down_revision` `c4a8e2f6d913`, �
 - **`production_orders.shipped_stage`** — TEXT NULL, the last ticked stage at the moment of the shipment (`assembled` / `welded` / `soldered` / `ready`, `ck_production_orders_shipped_stage`, «Невідомий етап відвантаження.»). NULL — shipped before the setting — reads as `ready`; nothing is back-filled. A shipped order is read by `Route.through(shipped_stage)`, so a later route change never reopens it.
 - **Repair, then constrain.** The columns are added `IF NOT EXISTS`: a column somebody added by hand is adopted — a NULL tick becomes `true` and the column NOT NULL with its default, a settings row with nothing ticked gets all four back, a `shipped_stage` outside the four is cleared — each counted in «[МІГРАЦІЯ] Етапи зі сканером: …» before its CHECK is created. The downgrade drops both CHECKs and the five columns and counts the shipped stages it forgets.
 - **The harness.** Stage [70/73] runs after [69/73] has brought the two norms to head: down to `157880891d9a`, the five columns planted nullable and default-less with nothing ticked and an unknown shipped stage, up (repaired, counted, both CHECKs and NOT NULL bite), down (the kept stage counted), up again over a NULL tick (only the NULL counted).
+
+## The scan stages on each order (`production_orders.scan_*`, `b8f4d2e6a917`)
+
+«ЗВ-5» (06.12.2026; `down_revision` `a4e7c2b9d153`; plan P-183 S1). The owner: the ticks leave the plant's settings and sit on each order, every work stage ticked from the start. The rule stays in `core/route.py`; `services/order_route.py` maps the five columns onto it.
+
+- **`production_orders.scan_assembly`, `scan_welding`, `scan_soldering`, `scan_testing`, `scan_packing`** — BOOLEAN NOT NULL, server default `true` for the four work stages and `false` for packing (a new order is the line itself; packing is a tick an order adds where the plant packs by scan). `ck_production_orders_route_not_empty` (at least one), its sentence «Позначте хоча б один етап зі сканером» in `CONSTRAINT_MESSAGES` — the same words the service refuses with before the database sees the row.
+- **Repair, then constrain, in the same migration.** The columns are added `IF NOT EXISTS` and nullable, a CHECK of the same name somebody made by hand is dropped, then: an order `placed` or `cancelled` whose five ticks are all NULL (a column just added) takes the plant's ticks of that moment (`production_settings.scan_*`), a `shipped` one with all five NULL every stage up to its `shipped_stage` (NULL = through «ВТК», `Route.through`), a NULL tick left after that its column default, a row with every tick off the plant's ticks — each counted in its `[MIGRATION]` line — and only then the defaults, NOT NULL and the CHECK. `production_settings.scan_*` stay (a rollback runs the old image on the new schema); «ЗВ-5c» drops them.
+- **The downgrade** drops the CHECK and the five columns and counts the orders whose route was anything but the four work stages — what it forgets.
+- **The harness.** Stage `[80/81]` goes down to `a4e7c2b9d153`, plants under a plant route of «Збірка · ВТК» an order in work, a cancelled one and three shipped ones (by «Збірка», with no stage, by «Пакування»), and migrates: the placed and the cancelled read the plant's ticks, the shipped ones their stages up to their stage, the CHECK and NOT NULL bite and a new row takes the four work stages. Down again, the five columns made by hand nullable and default-less with a CHECK of the same name that allows anything, NULL ticks beside set ones and a row with every tick off; up: the NULL ticks take their defaults, the empty row the plant's route, the real CHECK replaces the false one. The planted rows and the plant's ticks are put back for `[81/81]`.
 
 ## The management shift (`shifts.is_management`, `e7b3d9f2a614`)
 

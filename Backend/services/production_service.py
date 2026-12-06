@@ -133,6 +133,7 @@ from services.admin_posts import RETIRED_POST
 from services.defect_service import get_defect_reasons
 from services.foreman_service import on_the_floor_today, print_reach_of, reaches
 from services.label_render import TitleSetting
+from services.order_route import unit_route
 from services.post_roles import post_trade, post_trades
 from services.print_agent_service import (
     agent_and_state,
@@ -386,11 +387,6 @@ _MISSING_STAGE = {
 # A pack already past this table that skipped its stage, unticked on the route:
 # there is no earlier scan to name, so the sentence says where the pack is.
 PASSED_ON = "Цей виріб уже пройшов далі — зараз він «{stage}»."
-# A copy of the CONSTRAINT_MESSAGES line of `ck_production_settings_route_not_empty`.
-ROUTE_EMPTY = "Потрібен хоча б один етап зі сканером."
-# The route decides when an order ships, so its journal row stands with the
-# orders' (`order_service.JOURNAL_TYPE`; that module imports this one).
-ROUTE_JOURNAL_ACTION = "Замовлення"
 
 TESTING_NEEDS_VERDICT = (
     "Це стіл ВТК: скан на екрані стола записує «Готово», а для браку спершу натисніть «Брак»."
@@ -1595,22 +1591,6 @@ async def current_battery(db: AsyncSession) -> BatteryConfig | None:
     return await db.get(BatteryConfig, settings.current_battery_id)
 
 
-def route_of(settings: ProductionSettings) -> Route:
-    """The plant's «Етапи зі сканером» as `core.route` reads them («ЗВ-0a»)."""
-    return Route(
-        assembly=bool(settings.scan_assembly),
-        welding=bool(settings.scan_welding),
-        soldering=bool(settings.scan_soldering),
-        testing=bool(settings.scan_testing),
-        packing=bool(settings.scan_packing),
-    )
-
-
-async def scan_route(db: AsyncSession) -> Route:
-    """The route, read once per scan inside its transaction -- a plain read, no lock."""
-    return route_of(await ensure_settings(db))
-
-
 async def _orders_in_work(db: AsyncSession) -> int:
     return int(
         await db.scalar(
@@ -1625,62 +1605,22 @@ async def _orders_in_work(db: AsyncSession) -> int:
 async def settings_view(db: AsyncSession) -> dict[str, Any]:
     settings = await ensure_settings(db)
     battery = await current_battery(db)
-    route = route_of(settings)
     return {
         "current_battery": battery_dict(battery) if battery else None,
         "idle_after_minutes": settings.idle_after_minutes,
         "assembly_pick_mode": settings.assembly_pick_mode,
-        # «ЗВ-0a»: the ticked stages, the one an order is ready by, and how
-        # many orders in work a change re-reads (the card's confirm says so).
-        "route": route.view(),
-        "ready_stage": route.last,
+        # «ЗВ-5» (P-183 S5): the route lives on each order now. The three keys
+        # stay for one release, filled with the whole line, so a tab still
+        # running yesterday's bundle parses; row «ЗВ-5c» drops them.
+        "route": FULL_ROUTE.view(),
+        "ready_stage": FULL_ROUTE.last,
         "orders_in_work": await _orders_in_work(db),
     }
 
 
-async def set_route(db: AsyncSession, flags: dict[str, bool], actor: Worker) -> dict[str, Any]:
-    """«Етапи зі сканером» («ЗВ-0a»): where packs are scanned, journaled under «Замовлення».
-
-    Nothing ticked is refused with the CHECK's own sentence before the write.
-    The same set saved twice writes nothing. Every station and every order
-    screen refetches on the signal: what a table takes and when an order is
-    ready both moved.
-
-    A body without `packing` («ЗВ-3») is a tab opened before the fifth tick:
-    it keeps the stored packing tick rather than clearing a box it never drew.
-    """
-    settings = await ensure_settings(db)
-    before = route_of(settings)
-    if flags.get("packing") is None:
-        flags = {**flags, "packing": before.packing}
-    try:
-        route = Route.from_flags(flags)
-    except ValueError:
-        raise ValidationError(ROUTE_EMPTY) from None
-    if before != route:
-        settings.scan_assembly = route.assembly
-        settings.scan_welding = route.welding
-        settings.scan_soldering = route.soldering
-        settings.scan_testing = route.testing
-        settings.scan_packing = route.packing
-        db.add(
-            AdminActionLog(
-                admin_name=actor.full_name,
-                action_type=ROUTE_JOURNAL_ACTION,
-                description=(
-                    f"Змінив етапи зі сканером: було {before.words()}, стало {route.words()}"
-                ),
-            )
-        )
-        await db.commit()
-        codes = (
-            (await db.execute(select(Workplace.code).where(Workplace.is_active.is_(True))))
-            .scalars()
-            .all()
-        )
-        await _notify(["production", *(_station_topic(c) for c in codes)], "route")
-        await manager.notify_dashboard("orders")
-    return await settings_view(db)
+# «ЗВ-5» (P-183 S5): what `PUT /production/route` answers since the ticks moved
+# onto each order -- a tab opened before the deploy is told to reload.
+ROUTE_MOVED = "Етапи тепер задають у кожному замовленні — оновіть сторінку"
 
 
 async def set_pick_mode(db: AsyncSession, mode: str, actor: Worker) -> dict[str, Any]:
@@ -3507,7 +3447,8 @@ async def record_scan(
         repeat = await _assembly_duplicate(db, unit)
         if repeat is not None:
             raise repeat
-    route = await scan_route(db)
+    # «ЗВ-5»: the pack's own order decides what this table requires.
+    route = await unit_route(db, unit)
     try:
         target = _next_stage(unit.current_stage, kind, route=route)
     except _SamePassError as same:
@@ -3643,7 +3584,7 @@ async def record_test_result(
     if replay is not None:
         return replay
     _assert_live(unit)
-    route = await scan_route(db)
+    route = await unit_route(db, unit)
     try:
         target = _next_stage(unit.current_stage, "testing", verdict, route)
     except ConflictError as refused:
@@ -3769,7 +3710,7 @@ async def _floor_defect(
         raise ConflictError(DEFECT_ON_A_BLANK.format(serial=unit.serial))
     if unit.current_stage == "defect":
         raise ConflictError(IN_DEFECT)
-    _assert_floor_holdable(unit, kind, await scan_route(db))
+    _assert_floor_holdable(unit, kind, await unit_route(db, unit))
     reached = PRODUCER_EVENT[stage]
     if _PASS_ORDER.index(reached) > _PASS_ORDER.index(unit.current_stage):
         raise ConflictError(FLOOR_DEFECT_NOT_REACHED.format(serial=unit.serial, stage=stage))

@@ -96,12 +96,6 @@ def test_the_words_are_the_products_own():
     assert FULL_ROUTE.words() == "Збірка · Зварювання · Паяння · ВТК"
 
 
-def test_the_route_journal_stands_with_the_orders():
-    from services.order_service import JOURNAL_TYPE
-
-    assert production.ROUTE_JOURNAL_ACTION == JOURNAL_TYPE
-
-
 # --- The bar and the date over two routes ---
 
 
@@ -130,7 +124,8 @@ def test_the_date_walks_the_ticked_stages_only():
     del w.days_worked["soldered"]
     queue = [eta.QueuedOrder(1, [eta.Row(1, 100, {})])]
     assert eta.estimate_queue(w, queue, date(2026, 10, 5))[1]["state"] == "unknown"
-    answer = eta.estimate_queue(w, queue, date(2026, 10, 5), ASSEMBLY_AND_VTK)[1]
+    short = [eta.QueuedOrder(1, [eta.Row(1, 100, {})], route=ASSEMBLY_AND_VTK)]
+    answer = eta.estimate_queue(w, short, date(2026, 10, 5))[1]
     assert answer["state"] == "estimate"
     assert [s["stage"] for s in answer["stages"]] == ["assembled", "testing"]
 
@@ -139,7 +134,8 @@ def test_done_on_a_short_route_names_its_last_stage():
     queue = [eta.QueuedOrder(1, [eta.Row(1, 5, {"assembled": 5})])]
     full = eta.estimate_queue(_every_stage(60.0), queue, date(2026, 10, 5))[1]
     assert full["state"] == "estimate"
-    short = eta.estimate_queue(_every_stage(60.0), queue, date(2026, 10, 5), ASSEMBLY_ONLY)[1]
+    alone = [eta.QueuedOrder(1, [eta.Row(1, 5, {"assembled": 5})], route=ASSEMBLY_ONLY)]
+    short = eta.estimate_queue(_every_stage(60.0), alone, date(2026, 10, 5))[1]
     assert short["state"] == "done"
     assert short["last"] == "assembled"
     done_full = eta.estimate_queue(
@@ -233,7 +229,8 @@ def test_the_date_is_unknown_naming_packing_until_it_has_intervals():
     queue = [eta.QueuedOrder(1, [eta.Row(1, 10, {"ready": 10})])]
     # Unticked: «ВТК» is done, the order is done -- packing is not waited for.
     assert eta.estimate_queue(w, queue, date(2026, 10, 5))[1]["state"] == "done"
-    answer = eta.estimate_queue(w, queue, date(2026, 10, 5), ALL_FIVE)[1]
+    five = [eta.QueuedOrder(1, [eta.Row(1, 10, {"ready": 10})], route=ALL_FIVE)]
+    answer = eta.estimate_queue(w, five, date(2026, 10, 5))[1]
     assert answer["state"] == "unknown"
     assert answer["unknown_stage"] == "packed"
     # The per-article minutes name packing only while it is ticked.
@@ -243,14 +240,13 @@ def test_the_date_is_unknown_naming_packing_until_it_has_intervals():
 
 
 def test_the_date_walks_packing_when_it_is_ticked_and_timed():
-    queue = [eta.QueuedOrder(1, [eta.Row(1, 10, {"ready": 10})])]
-    answer = eta.estimate_queue(_every_stage(60.0), queue, date(2026, 10, 5), ALL_FIVE)[1]
+    queue = [eta.QueuedOrder(1, [eta.Row(1, 10, {"ready": 10})], route=ALL_FIVE)]
+    answer = eta.estimate_queue(_every_stage(60.0), queue, date(2026, 10, 5))[1]
     assert answer["state"] == "estimate"
     assert [s["stage"] for s in answer["stages"]] == ["packed"]
     done = eta.estimate_queue(
         _every_stage(60.0),
-        [eta.QueuedOrder(1, [eta.Row(1, 10, {"packed": 10})])],
+        [eta.QueuedOrder(1, [eta.Row(1, 10, {"packed": 10})], route=ALL_FIVE)],
         date(2026, 10, 5),
-        ALL_FIVE,
     )[1]
     assert done == {"state": "done", "articles": done["articles"], "last": "packed"}

@@ -836,6 +836,8 @@ export const orderKeys = {
         items: { battery_id: number; quantity: number }[];
         due_date: string | null;
         order_id: number | null;
+        /** «ЗВ-5»: the form's «Етапи зі сканером» — a moved tick asks anew. */
+        route?: Record<string, boolean>;
     }) => ['orders', 'check', question] as const,
     /** The warehouse's «До замовлення» list — under `orders` so an order change refreshes it. */
     arrivals: () => ['orders', 'arrivals'] as const,
