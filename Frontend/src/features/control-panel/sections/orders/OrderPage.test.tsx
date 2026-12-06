@@ -6,7 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import OrderPage from './OrderPage';
 import { ApiError } from '@/api/client';
-import { ordersApi, type OrderDetail } from '@/api/orders.api';
+import {
+    ordersApi,
+    type OrderDetail,
+    type OrderFile,
+    type OrderShipment,
+    type OrderTruck,
+} from '@/api/orders.api';
 import { foremanKeys } from '@/api/queryKeys';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { orderDetail, orderItem, stockAnswer, stockLine } from '@/test/orders';
@@ -36,6 +42,10 @@ vi.mock('@/api/orders.api', async (importOriginal) => {
             ship: vi.fn(),
             sendShipment: vi.fn(),
             voidShipment: vi.fn(),
+            setWaybill: vi.fn(),
+            attachWaybill: vi.fn(),
+            downloadWaybill: vi.fn(),
+            removeWaybill: vi.fn(),
             attach: vi.fn(),
             download: vi.fn(),
             removeFile: vi.fn(),
@@ -769,11 +779,15 @@ describe('OrderPage — shipments («ЗВ-1»)', () => {
     beforeEach(() => {
         vi.mocked(ordersApi.sendShipment).mockReset();
         vi.mocked(ordersApi.voidShipment).mockReset();
+        vi.mocked(ordersApi.attachWaybill).mockReset();
     });
 
     it('prefills what may leave, caps the field at the shelf and sends only the lines above zero', async () => {
         const user = userEvent.setup();
-        vi.mocked(ordersApi.sendShipment).mockResolvedValue(shippingDetail());
+        vi.mocked(ordersApi.sendShipment).mockResolvedValue({
+            order: shippingDetail(),
+            truck: { id: 70, number: 2 },
+        });
         renderPage(shippingDetail());
 
         await user.click(await screen.findByRole('button', { name: 'Нова відправка' }));
@@ -797,8 +811,11 @@ describe('OrderPage — shipments («ЗВ-1»)', () => {
             expect(ordersApi.sendShipment).toHaveBeenCalledWith(12, {
                 lines: [{ item_id: 41, quantity: 150 }],
                 note: 'машина ВВ5678',
+                waybill_number: null,
             }),
         );
+        // No file picked: nothing is sent after the truck.
+        expect(ordersApi.attachWaybill).not.toHaveBeenCalled();
         expect(await screen.findByRole('button', { name: 'Нова відправка' })).toBeInTheDocument();
     });
 
@@ -897,5 +914,310 @@ describe('OrderPage — shipments («ЗВ-1»)', () => {
         expect(await screen.findByText(refusal)).toBeInTheDocument();
         expect(screen.getByText('Відправок ще не було.')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Нова відправка' })).not.toBeInTheDocument();
+    });
+});
+
+const WAYBILL_ACTS: OrderDetail['acts'] = {
+    may_edit: true,
+    may_cancel: true,
+    may_ship: false,
+    ship_refusal: null,
+    may_send: true,
+    send_refusal: null,
+    may_void: true,
+    may_waybill: true,
+    may_delete_waybill_file: true,
+};
+
+const WAYBILL_SCAN: OrderFile = {
+    id: 9,
+    kind: 'waybill',
+    truck_id: 72,
+    filename: 'ttn-0123456.pdf',
+    content_type: 'application/pdf',
+    size_bytes: 48_000,
+    uploaded_by_name: 'Офіс Накладних',
+    uploaded_at: '2026-11-15T09:00:00+02:00',
+};
+
+function truckRow(overrides: Partial<OrderShipment> = {}): OrderShipment {
+    return {
+        id: 5,
+        truck_id: 71,
+        truck_number: 1,
+        item_id: 41,
+        article: 'PRO-3S4P-21700-EVE50E',
+        quantity: 300,
+        shipped_at: '2026-11-14T10:00:00+02:00',
+        shipped_by_name: 'Директор Заводу',
+        note: 'машина АА1234',
+        voided_at: null,
+        voided_by_name: null,
+        void_reason: null,
+        ...overrides,
+    };
+}
+
+function truck(overrides: Partial<OrderTruck> = {}): OrderTruck {
+    return {
+        id: 71,
+        number: 1,
+        sent_at: '2026-11-14T10:00:00+02:00',
+        sent_by_name: 'Директор Заводу',
+        note: 'машина АА1234',
+        waybill_number: null,
+        waybill_by_name: null,
+        waybill_at: null,
+        voided: false,
+        rows: [truckRow()],
+        files: [],
+        ...overrides,
+    };
+}
+
+/** «ЗВ-6»: truck № 2 carries its waybill number and a scan; truck № 1 owes both. */
+function truckDetail(overrides: Partial<OrderDetail> = {}): OrderDetail {
+    const second = truckRow({
+        id: 6,
+        truck_id: 72,
+        truck_number: 2,
+        quantity: 100,
+        shipped_at: '2026-11-15T08:30:00+02:00',
+        note: null,
+    });
+    return shippingDetail({
+        acts: WAYBILL_ACTS,
+        shipments: [second, truckRow()],
+        trucks: [
+            truck({
+                id: 72,
+                number: 2,
+                sent_at: second.shipped_at,
+                note: null,
+                waybill_number: '0123456',
+                waybill_by_name: 'Директор Заводу',
+                waybill_at: second.shipped_at,
+                rows: [second],
+                files: [WAYBILL_SCAN],
+            }),
+            truck(),
+        ],
+        without_waybill: 1,
+        ...overrides,
+    });
+}
+
+const pdf = (name: string) => new File(['%PDF-1.4'], name, { type: 'application/pdf' });
+
+describe('OrderPage — a truck and its waybill («ЗВ-6»)', () => {
+    beforeEach(() => {
+        vi.mocked(ordersApi.sendShipment).mockReset();
+        vi.mocked(ordersApi.setWaybill).mockReset();
+        vi.mocked(ordersApi.attachWaybill).mockReset();
+        vi.mocked(ordersApi.removeWaybill).mockReset();
+    });
+
+    it('draws every truck newest first with its waybill, and counts the trucks that owe one', async () => {
+        renderPage(truckDetail());
+        const list = await screen.findByRole('list', { name: 'Відправки' });
+        const second = within(list).getByRole('listitem', { name: 'Відправка № 2' });
+        const first = within(list).getByRole('listitem', { name: 'Відправка № 1' });
+        expect(second.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+        expect(second).toHaveTextContent(/^Відправка № 2 · .+ · Директор Заводу/);
+        expect(second).toHaveTextContent('PRO-3S4P-21700-EVE50E × 100');
+        expect(second).toHaveTextContent('ТТН № 0123456');
+        expect(within(second).getByText('ttn-0123456.pdf')).toBeInTheDocument();
+        expect(within(second).getByRole('button', { name: 'Змінити номер' })).toBeInTheDocument();
+        expect(first).toHaveTextContent('машина АА1234');
+        expect(first).toHaveTextContent('ТТН не додано');
+        expect(within(first).getByRole('button', { name: 'Додати ТТН' })).toBeInTheDocument();
+        expect(within(first).getByRole('button', { name: 'Додати файл' })).toBeInTheDocument();
+        expect(screen.getByText(/· без ТТН: 1$/)).toHaveTextContent(/^Відправлено 300 з /);
+    });
+
+    it('sends the waybill number with the truck, then its file to the truck the answer names', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.sendShipment).mockResolvedValue({
+            order: truckDetail(),
+            truck: { id: 73, number: 3 },
+        });
+        vi.mocked(ordersApi.attachWaybill).mockResolvedValue(WAYBILL_SCAN);
+        renderPage(truckDetail());
+
+        await user.click(await screen.findByRole('button', { name: 'Нова відправка' }));
+        const form = screen.getByRole('form', { name: 'Нова відправка' });
+        expect(within(form).getByText('Номер машини, водій. До 300 символів')).toBeInTheDocument();
+        expect(within(form).getByText("Необов'язково. До 40 символів")).toBeInTheDocument();
+        expect(within(form).getByText('PDF або фото, до 5 МБ')).toBeInTheDocument();
+        await user.type(within(form).getByLabelText('Номер ТТН'), ' 0123999 ');
+        const scan = pdf('ttn-0123999.pdf');
+        await user.upload(within(form).getByLabelText('Файл ТТН'), scan);
+        expect(form).toHaveTextContent('ttn-0123999.pdf');
+        await user.click(within(form).getByRole('button', { name: 'Відправити' }));
+
+        await waitFor(() => expect(ordersApi.attachWaybill).toHaveBeenCalledWith(12, 73, scan));
+        expect(ordersApi.sendShipment).toHaveBeenCalledWith(12, {
+            lines: [{ item_id: 41, quantity: 200 }],
+            note: null,
+            waybill_number: '0123999',
+        });
+        expect(await screen.findByRole('button', { name: 'Нова відправка' })).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('a file the server refuses never un-sends the truck: both outcomes are said, the file offered again', async () => {
+        const user = userEvent.setup();
+        const third = truck({
+            id: 73,
+            number: 3,
+            note: null,
+            rows: [truckRow({ id: 7, truck_id: 73, truck_number: 3, quantity: 200, note: null })],
+        });
+        const after = truckDetail({
+            trucks: [third, ...(truckDetail().trucks ?? [])],
+            without_waybill: 2,
+        });
+        vi.mocked(ordersApi.sendShipment).mockResolvedValue({
+            order: after,
+            truck: { id: 73, number: 3 },
+        });
+        vi.mocked(ordersApi.attachWaybill).mockRejectedValue(
+            new ApiError(422, { detail: 'Файл має бути PDF, зображенням або документом Office' }),
+        );
+        renderPage(truckDetail());
+        vi.mocked(ordersApi.get).mockResolvedValue(after);
+
+        await user.click(await screen.findByRole('button', { name: 'Нова відправка' }));
+        const form = screen.getByRole('form', { name: 'Нова відправка' });
+        await user.upload(within(form).getByLabelText('Файл ТТН'), pdf('scan.pdf'));
+        await user.click(within(form).getByRole('button', { name: 'Відправити' }));
+
+        const row = await screen.findByRole('listitem', { name: 'Відправка № 3' });
+        expect(await within(row).findByRole('alert')).toHaveTextContent(
+            'Відправку № 3 записано. Файл ТТН не додано: Файл має бути PDF, зображенням або документом Office.',
+        );
+        expect(within(row).getByRole('button', { name: 'Додати файл' })).toBeInTheDocument();
+        expect(screen.queryByRole('form', { name: 'Нова відправка' })).toBeNull();
+    });
+
+    it('a file over 5 MB is refused in the form, before anything is sent', async () => {
+        const user = userEvent.setup();
+        renderPage(truckDetail());
+        await user.click(await screen.findByRole('button', { name: 'Нова відправка' }));
+        const form = screen.getByRole('form', { name: 'Нова відправка' });
+        const big = pdf('big.pdf');
+        Object.defineProperty(big, 'size', { value: 5 * 1024 * 1024 + 1 });
+        await user.upload(within(form).getByLabelText('Файл ТТН'), big);
+
+        expect(within(form).getByRole('alert')).toHaveTextContent(
+            'big.pdf: файл до 5 МБ — зменште його або зробіть PDF.',
+        );
+        expect(within(form).queryByRole('button', { name: 'Прибрати файл' })).toBeNull();
+        expect(ordersApi.sendShipment).not.toHaveBeenCalled();
+    });
+
+    it('adds a number later, changes it and clears it', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.setWaybill).mockResolvedValue(truckDetail());
+        renderPage(truckDetail());
+
+        const first = await screen.findByRole('listitem', { name: 'Відправка № 1' });
+        await user.click(within(first).getByRole('button', { name: 'Додати ТТН' }));
+        await user.type(within(first).getByLabelText('Номер ТТН'), 'АБ-55');
+        await user.click(within(first).getByRole('button', { name: 'Зберегти номер' }));
+        await waitFor(() => expect(ordersApi.setWaybill).toHaveBeenCalledWith(12, 71, 'АБ-55'));
+
+        const second = screen.getByRole('listitem', { name: 'Відправка № 2' });
+        await user.click(within(second).getByRole('button', { name: 'Змінити номер' }));
+        const field = within(second).getByLabelText('Номер ТТН');
+        expect(field).toHaveValue('0123456');
+        await user.clear(field);
+        await user.click(within(second).getByRole('button', { name: 'Зберегти номер' }));
+        await waitFor(() => expect(ordersApi.setWaybill).toHaveBeenCalledWith(12, 72, null));
+    });
+
+    it('a scan is added through its truck and deleted only after asking', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.attachWaybill).mockResolvedValue(WAYBILL_SCAN);
+        vi.mocked(ordersApi.removeWaybill).mockResolvedValue(undefined);
+        renderPage(truckDetail());
+
+        const first = await screen.findByRole('listitem', { name: 'Відправка № 1' });
+        const scan = pdf('ttn-1.pdf');
+        await user.upload(within(first).getByLabelText('Файл ТТН відправки № 1'), scan);
+        await waitFor(() => expect(ordersApi.attachWaybill).toHaveBeenCalledWith(12, 71, scan));
+
+        const second = screen.getByRole('listitem', { name: 'Відправка № 2' });
+        await user.click(
+            within(second).getByRole('button', { name: 'Видалити файл ttn-0123456.pdf' }),
+        );
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Видалити файл ТТН «ttn-0123456.pdf»?');
+        expect(ordersApi.removeWaybill).not.toHaveBeenCalled();
+        await user.click(within(dialog).getByRole('button', { name: 'Видалити файл' }));
+        await waitFor(() => expect(ordersApi.removeWaybill).toHaveBeenCalledWith(12, 72, 9));
+    });
+
+    it('a truck whose every row is voided says so and keeps its waybill; a shipped order keeps its scans', async () => {
+        renderPage(
+            truckDetail({
+                acts: { ...WAYBILL_ACTS, may_send: false, may_delete_waybill_file: false },
+                trucks: [
+                    truck({
+                        id: 72,
+                        number: 2,
+                        voided: true,
+                        waybill_number: '0123456',
+                        rows: [
+                            truckRow({
+                                id: 6,
+                                truck_id: 72,
+                                truck_number: 2,
+                                voided_at: '2026-11-15T09:30:00+02:00',
+                                voided_by_name: 'Мельник Олег',
+                                void_reason: 'Машина не поїхала',
+                            }),
+                        ],
+                        files: [WAYBILL_SCAN],
+                    }),
+                    truck(),
+                ],
+            }),
+        );
+        const second = await screen.findByRole('listitem', { name: 'Відправка № 2' });
+        expect(second).toHaveTextContent(/^Відправку № 2 скасовано/);
+        expect(second).toHaveTextContent('ТТН № 0123456');
+        expect(second).toHaveTextContent(/Скасовано .* · Мельник Олег: Машина не поїхала/);
+        expect(
+            within(second).getByRole('button', { name: 'Завантажити ttn-0123456.pdf' }),
+        ).toBeInTheDocument();
+        expect(within(second).queryByRole('button', { name: /^Видалити файл/ })).toBeNull();
+        expect(within(second).queryByRole('button', { name: 'Додати файл' })).toBeNull();
+    });
+
+    it('a cancelled order reads its trucks and their waybills and takes none', async () => {
+        renderPage(
+            truckDetail({
+                acts: {
+                    ...WAYBILL_ACTS,
+                    may_send: false,
+                    may_void: false,
+                    may_waybill: false,
+                    may_delete_waybill_file: false,
+                },
+            }),
+        );
+        const list = await screen.findByRole('list', { name: 'Відправки' });
+        expect(list).toHaveTextContent('ТТН № 0123456');
+        expect(
+            within(list).queryByRole('button', {
+                name: /^(Додати ТТН|Змінити номер|Додати файл|Видалити файл|Скасувати)/,
+            }),
+        ).toBeNull();
+        expect(
+            within(list).getByRole('button', { name: 'Завантажити ttn-0123456.pdf' }),
+        ).toBeInTheDocument();
     });
 });

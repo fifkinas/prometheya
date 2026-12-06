@@ -153,6 +153,9 @@ async def test_placing_numbers_the_order_and_tells_three_audiences_not_the_place
         "may_send": False,
         "send_refusal": None,
         "may_void": False,
+        # «ЗВ-6»: the office attaches a truck's waybill with MANAGE_ORDERS alone.
+        "may_waybill": True,
+        "may_delete_waybill_file": True,
     }
     assert order["shipments"] == []
     assert (order["shipped"], order["remaining"]) == (0, 1500)

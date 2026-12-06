@@ -45,6 +45,7 @@ from database.models import (
     ProductionOrderItem,
     ProductionOrderRevision,
     ProductionOrderShipment,
+    ProductionOrderTruck,
     Worker,
 )
 from services import order_stock
@@ -784,17 +785,20 @@ async def ship_order(
             )
 
     now = now_kyiv()
+    # «ЗВ-6» (P-183 T5): the old act is one truck too, without a waybill yet.
+    truck = await _new_truck(db, order, actor, now, None)
     for item in order.items:
         owed = item.quantity - sent.get(item.id, 0)
         if owed > 0:
-            db.add(_shipment_row(order, item, owed, actor, now, None))
+            db.add(_shipment_row(order, truck, item, owed, actor, now, None))
     _close(order, actor, route.last, now)
     total = sum(item.quantity for item in order.items)
     by_stage = "" if route.last == "ready" else f", готовність за етапом «{stage_word(route.last)}»"
     _journal(
         db,
         actor,
-        f"Відвантажив замовлення {order_title(order)} ({order.customer}): {total} шт{by_stage}",
+        f"Відвантажив замовлення {order_title(order)} ({order.customer}), "
+        f"відправка № {truck.number}: {total} шт{by_stage}",
     )
     await db.commit()
 
@@ -802,7 +806,8 @@ async def ship_order(
         db,
         "order_shipped",
         actor,
-        f"<b>Замовлення {order_title(order)} відвантажено</b> ({html.escape(order.customer)})\n"
+        f"<b>Замовлення {order_title(order)} відвантажено</b> ({html.escape(order.customer)}), "
+        f"відправка № {truck.number}\n"
         f"Відвантажив(ла): {html.escape(actor.full_name)}\n"
         f"{html.escape(_items_line(order))} — разом {total} шт",
         background_tasks,
@@ -830,8 +835,67 @@ def _close(order: ProductionOrder, actor: Worker, stage: str, at: datetime | Non
     order.shipped_stage = stage
 
 
+# ── The truck and its waybill («ЗВ-6», P-183 T1–T7) ─────────────────────────
+#
+# A truck is a row: its number counts the order's trucks from 1 and is never
+# reused, the waybill («ТТН») number is written once on it, and the scans of
+# the paper are files hung on it. Numbering runs under the order's row lock;
+# `uq_production_order_trucks_order_number` is the floor.
+
+WAYBILL_MAX = 40
+TRUCK_FILES_MAX = 3
+# T2 ★: the waybill is optional when the truck leaves -- the paper is often
+# written while it is loaded, and a refused press at the gate is worse than a
+# visible debt («ТТН не додано»). Setting this True makes it a refusal.
+WAYBILL_REQUIRED = False
+WAYBILL_MISSING = "Вкажіть номер ТТН — без нього відправку не записано"
+TRUCK_NOT_FOUND = "Відправку не знайдено в цьому замовленні"
+
+
+def _waybill(value: str | None) -> str | None:
+    """The waybill number as typed, trimmed; blank is none."""
+    number = (value or "").strip()
+    if len(number) > WAYBILL_MAX:
+        raise ValidationError(f"Номер ТТН — до {WAYBILL_MAX} символів")
+    return number or None
+
+
+def truck_head(order: ProductionOrder, truck: ProductionOrderTruck) -> str:
+    """How a truck's journal line opens: «Замовлення № 12 (замовник), відправка № 3»."""
+    return f"Замовлення {order_title(order)} ({order.customer}), відправка № {truck.number}"
+
+
+async def _new_truck(
+    db: AsyncSession,
+    order: ProductionOrder,
+    actor: Worker,
+    at: datetime,
+    waybill: str | None,
+) -> ProductionOrderTruck:
+    """The order's next truck; the caller holds the order's row lock."""
+    number = (
+        await db.execute(
+            select(func.coalesce(func.max(ProductionOrderTruck.number), 0)).where(
+                ProductionOrderTruck.order_id == order.id
+            )
+        )
+    ).scalar_one() + 1
+    truck = ProductionOrderTruck(
+        order_id=order.id,
+        number=number,
+        sent_at=at,
+        waybill_number=waybill,
+        waybill_by_name=actor.full_name if waybill else None,
+        waybill_at=at if waybill else None,
+    )
+    db.add(truck)
+    await db.flush()
+    return truck
+
+
 def _shipment_row(
     order: ProductionOrder,
+    truck: ProductionOrderTruck,
     item: ProductionOrderItem,
     quantity: int,
     actor: Worker,
@@ -840,6 +904,7 @@ def _shipment_row(
 ) -> ProductionOrderShipment:
     return ProductionOrderShipment(
         order_id=order.id,
+        truck_id=truck.id,
         item_id=item.id,
         quantity=quantity,
         shipped_at=at,
@@ -888,19 +953,25 @@ async def send_shipment(
     *,
     lines: list[tuple[int, int]],
     note: str | None,
+    waybill_number: str | None = None,
     background_tasks: BackgroundTasks,
-) -> ProductionOrder:
+) -> tuple[ProductionOrder, ProductionOrderTruck]:
     """One truck: `lines` are (item id, packs). Refused whole, in one sentence, or written whole.
 
     A line is capped by what is still owed and by the shelf -- packs done for
     the order (`Route.done`) less what already went. When every article is
     owed nothing more the order closes by this act (`shipped_stage` =
     `Route.last`, the «ЗВ-0a» rule). The journal and Telegram name each
-    article with what went and what is left.
+    article with what went and what is left, the truck's number and the
+    waybill number when one was typed («ЗВ-6»). The truck is returned so the
+    answer can name it and the form can hang the waybill's file on it.
     """
     note_text = _text(
         note, SHIPMENT_NOTE_MAX, f"Примітка до відправки — до {SHIPMENT_NOTE_MAX} символів"
     )
+    waybill = _waybill(waybill_number)
+    if WAYBILL_REQUIRED and waybill is None:
+        raise ValidationError(WAYBILL_MISSING)
     # The form leaves out the articles nobody typed a number for; a 0 that
     # arrives is a line somebody meant, and it is refused by name below.
     wanted = list(lines)
@@ -941,12 +1012,13 @@ async def send_shipment(
             )
 
     now = now_kyiv()
+    truck = await _new_truck(db, order, actor, now, waybill)
     words: list[str] = []
     told: list[str] = []
     label = order.external_number or order_title(order)
     for item_id, quantity in wanted:
         item = items[item_id]
-        db.add(_shipment_row(order, item, quantity, actor, now, note_text or None))
+        db.add(_shipment_row(order, truck, item, quantity, actor, now, note_text or None))
         sent[item.id] = sent.get(item.id, 0) + quantity
         left = item.quantity - sent[item.id]
         words.append(f"{grouped(quantity)} × {article(item)} (залишилось {grouped(left)})")
@@ -958,9 +1030,9 @@ async def send_shipment(
     if closes:
         _close(order, actor, route.last, now)
     by_stage = "" if route.last == "ready" else f", готовність за етапом «{stage_word(route.last)}»"
-    description = f"Замовлення {order_title(order)} ({order.customer}): відправлено " + ", ".join(
-        words
-    )
+    description = f"{truck_head(order, truck)}: відправлено " + ", ".join(words)
+    if waybill:
+        description += f"; ТТН № {waybill}"
     if note_text:
         description += f"; примітка: {note_text}"
     if closes:
@@ -969,16 +1041,19 @@ async def send_shipment(
     await db.commit()
 
     message = [
-        f"<b>Відправка за замовленням {order_title(order)}</b> ({html.escape(order.customer)})",
+        f"<b>Відправка № {truck.number} за замовленням {order_title(order)}</b> "
+        f"({html.escape(order.customer)})",
         f"Відправив(ла): {html.escape(actor.full_name)}",
         *(html.escape(line) for line in told),
     ]
+    if waybill:
+        message.append(f"ТТН № {html.escape(waybill)}")
     if note_text:
         message.append(f"Примітка: {html.escape(note_text)}")
     if closes:
         message.append("Усе замовлене відправлено — замовлення закрито")
     await announce(db, "order_shipped", actor, "\n".join(message), background_tasks)
-    return order
+    return order, truck
 
 
 async def void_shipment(
@@ -1133,11 +1208,15 @@ async def add_file(
     order = await _locked_order(db, order_id)
     if order.status == "cancelled":
         raise ConflictError("Замовлення скасовано — файли до нього не додаються")
+    # A truck's waybill scans («ЗВ-6») have their own three and are not counted here.
     count = (
         await db.execute(
             select(func.count())
             .select_from(ProductionOrderFile)
-            .where(ProductionOrderFile.order_id == order.id)
+            .where(
+                ProductionOrderFile.order_id == order.id,
+                ProductionOrderFile.truck_id.is_(None),
+            )
         )
     ).scalar_one()
     if count >= ORDER_FILES_MAX:
@@ -1164,10 +1243,13 @@ async def add_file(
 
 
 async def _order_file(db: AsyncSession, order_id: int, file_id: int) -> ProductionOrderFile:
+    """One of the order's own papers; a truck's waybill is reached through its truck."""
     row = (
         await db.execute(
             select(ProductionOrderFile).where(
-                ProductionOrderFile.id == file_id, ProductionOrderFile.order_id == order_id
+                ProductionOrderFile.id == file_id,
+                ProductionOrderFile.order_id == order_id,
+                ProductionOrderFile.truck_id.is_(None),
             )
         )
     ).scalar_one_or_none()
@@ -1191,6 +1273,149 @@ async def delete_file(db: AsyncSession, order_id: int, file_id: int, actor: Work
     name = row.filename
     await db.delete(row)
     _journal(db, actor, f"Видалив файл «{name}» із замовлення {order_title(order)}")
+    await db.commit()
+
+
+# ── The waybill on a truck («ЗВ-6», P-183 T3, T5, T7) ───────────────────────
+#
+# A number or a file added after the truck left writes the journal only: the
+# group heard about the truck when it left, and a scan arriving an hour later
+# is the office's housekeeping, not news.
+
+
+async def _order_truck(
+    db: AsyncSession, order: ProductionOrder, truck_id: int
+) -> ProductionOrderTruck:
+    truck = (
+        await db.execute(
+            select(ProductionOrderTruck)
+            .where(ProductionOrderTruck.id == truck_id, ProductionOrderTruck.order_id == order.id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if truck is None:
+        raise NotFoundError(TRUCK_NOT_FOUND)
+    return truck
+
+
+def _assert_waybill_open(order: ProductionOrder) -> None:
+    if order.status == "cancelled":
+        raise ConflictError("Замовлення скасовано — ТТН до нього не додаються")
+
+
+async def set_waybill(
+    db: AsyncSession,
+    order_id: int,
+    truck_id: int,
+    actor: Worker,
+    number: str | None,
+) -> ProductionOrder:
+    """The truck's waybill number written, changed or cleared; the same one again is a no-op."""
+    waybill = _waybill(number)
+    order = await _locked_order(db, order_id)
+    _assert_waybill_open(order)
+    truck = await _order_truck(db, order, truck_id)
+    old = truck.waybill_number
+    if old == waybill:
+        return order
+    truck.waybill_number = waybill
+    truck.waybill_by_name = actor.full_name if waybill else None
+    truck.waybill_at = now_kyiv() if waybill else None
+    head = truck_head(order, truck)
+    if old is None:
+        description = f"{head}: ТТН № «{waybill}»"
+    else:
+        description = f"{head}: ТТН: «{old}» → " + (f"«{waybill}»" if waybill else "—")
+    _journal(db, actor, description)
+    await db.commit()
+    return order
+
+
+async def add_truck_file(
+    db: AsyncSession,
+    order_id: int,
+    truck_id: int,
+    actor: Worker,
+    *,
+    filename: str | None,
+    data: bytes,
+) -> ProductionOrderFile:
+    """A scan of the truck's waybill: three a truck, 5 MiB each, the type read from the bytes."""
+    if not data:
+        raise ValidationError("Файл порожній")
+    if len(data) > ORDER_FILE_MAX_BYTES:
+        raise ValidationError("Файл до 5 МБ")
+    content_type = sniff(data)
+    if content_type is None:
+        raise ValidationError("Файл має бути PDF, зображенням або документом Office")
+    order = await _locked_order(db, order_id)
+    _assert_waybill_open(order)
+    truck = await _order_truck(db, order, truck_id)
+    count = (
+        await db.execute(
+            select(func.count())
+            .select_from(ProductionOrderFile)
+            .where(ProductionOrderFile.truck_id == truck.id)
+        )
+    ).scalar_one()
+    if count >= TRUCK_FILES_MAX:
+        raise ConflictError("До однієї відправки можна додати не більше трьох файлів ТТН")
+    name = safe_filename(filename, content_type)
+    row = ProductionOrderFile(
+        order_id=order.id,
+        truck_id=truck.id,
+        kind="waybill",
+        filename=name,
+        content_type=content_type,
+        size_bytes=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+        data=data,
+        uploaded_by_name=actor.full_name,
+        uploaded_at=now_kyiv(),
+    )
+    db.add(row)
+    _journal(db, actor, f"{truck_head(order, truck)}: додано файл ТТН «{name}»")
+    await db.commit()
+    return row
+
+
+async def _truck_file(
+    db: AsyncSession, order_id: int, truck_id: int, file_id: int
+) -> ProductionOrderFile:
+    row = (
+        await db.execute(
+            select(ProductionOrderFile).where(
+                ProductionOrderFile.id == file_id,
+                ProductionOrderFile.order_id == order_id,
+                ProductionOrderFile.truck_id == truck_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise NotFoundError("Файл не знайдено — можливо, його вже видалили. Оновіть сторінку")
+    return row
+
+
+async def truck_file_bytes(
+    db: AsyncSession, order_id: int, truck_id: int, file_id: int
+) -> ProductionOrderFile:
+    """A waybill scan with its bytes (the column is deferred everywhere else)."""
+    row = await _truck_file(db, order_id, truck_id, file_id)
+    await db.refresh(row, ["data"])
+    return row
+
+
+async def delete_truck_file(
+    db: AsyncSession, order_id: int, truck_id: int, file_id: int, actor: Worker
+) -> None:
+    """Only while the order is in work: a shipped order keeps its papers, as its files do."""
+    order = await _locked_order(db, order_id)
+    _assert_placed(order)
+    truck = await _order_truck(db, order, truck_id)
+    row = await _truck_file(db, order.id, truck.id, file_id)
+    name = row.filename
+    await db.delete(row)
+    _journal(db, actor, f"{truck_head(order, truck)}: видалено файл ТТН «{name}»")
     await db.commit()
 
 

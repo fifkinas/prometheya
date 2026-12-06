@@ -323,7 +323,10 @@ export const orderRoute = (order: Pick<Order, 'route'>): OrderRoute => order.rou
 
 export const OrderFileSchema = z.object({
     id: z.number().int(),
-    kind: z.enum(['invoice', 'other']),
+    /** «ЗВ-6»: 'waybill' is a truck's scan, listed under its truck. */
+    kind: z.enum(['invoice', 'other', 'waybill']),
+    /** The truck a waybill scan belongs to; null for the order's own papers. */
+    truck_id: z.number().int().nullable().optional(),
     filename: z.string(),
     content_type: z.string(),
     size_bytes: z.number().int(),
@@ -345,6 +348,10 @@ export const OrderActsSchema = z.object({
     send_refusal: z.string().nullable().optional(),
     /** «Скасувати» on a shipment row. */
     may_void: z.boolean().optional(),
+    /** «ЗВ-6»: a truck's waybill number and scans may be added — either right, not cancelled. */
+    may_waybill: z.boolean().optional(),
+    /** «Видалити файл» on a waybill scan — only while the order is in work. */
+    may_delete_waybill_file: z.boolean().optional(),
 });
 export type OrderActs = z.infer<typeof OrderActsSchema>;
 
@@ -362,6 +369,9 @@ export type OrderArrival = z.infer<typeof OrderArrivalSchema>;
 /** One article of one truck («ЗВ-1»); a voided row stays and says who voided it and why. */
 export const OrderShipmentSchema = z.object({
     id: z.number().int(),
+    /** «ЗВ-6»: the truck the row left on; absent from an older server. */
+    truck_id: z.number().int().optional(),
+    truck_number: z.number().int().nullable().optional(),
     item_id: z.number().int(),
     article: z.string(),
     quantity: z.number().int(),
@@ -374,6 +384,23 @@ export const OrderShipmentSchema = z.object({
 });
 export type OrderShipment = z.infer<typeof OrderShipmentSchema>;
 
+/** «ЗВ-6»: one truck — its number in the order, its rows, its note and its waybill. */
+export const OrderTruckSchema = z.object({
+    id: z.number().int(),
+    number: z.number().int(),
+    sent_at: z.string().nullable(),
+    sent_by_name: z.string(),
+    note: z.string().nullable(),
+    waybill_number: z.string().nullable(),
+    waybill_by_name: z.string().nullable(),
+    waybill_at: z.string().nullable(),
+    /** Every row voided: the truck reads «Відправку № k скасовано» and keeps its waybill. */
+    voided: z.boolean(),
+    rows: z.array(OrderShipmentSchema),
+    files: z.array(OrderFileSchema),
+});
+export type OrderTruck = z.infer<typeof OrderTruckSchema>;
+
 export const OrderDetailSchema = OrderSchema.extend({
     revisions: z.array(OrderRevisionSchema),
     files: z.array(OrderFileSchema),
@@ -383,6 +410,10 @@ export const OrderDetailSchema = OrderSchema.extend({
     people: z.array(ProductivityPersonSchema).nullable().optional(),
     /** «ЗВ-1»: every shipment row, newest first; absent from an older server. */
     shipments: z.array(OrderShipmentSchema).optional(),
+    /** «ЗВ-6»: the same rows drawn by truck, newest first; absent from an older server. */
+    trucks: z.array(OrderTruckSchema).optional(),
+    /** Live trucks with neither a waybill number nor a scan. */
+    without_waybill: z.number().int().optional(),
 });
 export type OrderDetail = z.infer<typeof OrderDetailSchema>;
 
@@ -414,7 +445,8 @@ export interface OrderDraft {
     client_token?: string;
 }
 
-export type OrderFileKind = OrderFile['kind'];
+/** What the order's own «Файли» block attaches; a waybill scan goes through its truck. */
+export type OrderFileKind = 'invoice' | 'other';
 
 /** The route's own ceiling and sentence, so the browser refuses a big file in a second. */
 export const ORDER_FILE_MAX_BYTES = 5 * 1024 * 1024;
@@ -424,6 +456,13 @@ interface Envelope {
     status: string;
     data: unknown;
 }
+
+/** «ЗВ-6»: the send answer also names the truck it made, so the form sends its scan there. */
+interface SentEnvelope extends Envelope {
+    truck?: unknown;
+}
+
+const SentTruckSchema = z.object({ id: z.number().int(), number: z.number().int() });
 
 const BASE = '/api/v1/orders';
 
@@ -504,14 +543,47 @@ export const ordersApi = {
         return validate(OrderDetailSchema, res.data, 'orders/ship');
     },
 
-    /** «Відправити»: one truck — a count per article, capped by the shelf («ЗВ-1»). */
+    /** «Відправити»: one truck — a count per article, capped by the shelf («ЗВ-1»); the answer
+        names the truck («ЗВ-6») its waybill scan is then sent to. */
     sendShipment: async (
         id: number,
-        body: { lines: { item_id: number; quantity: number }[]; note: string | null },
-    ): Promise<OrderDetail> => {
-        const res = await api.post<Envelope>(`${BASE}/${id}/shipments`, body);
-        return validate(OrderDetailSchema, res.data, 'orders/shipments');
+        body: {
+            lines: { item_id: number; quantity: number }[];
+            note: string | null;
+            waybill_number?: string | null;
+        },
+    ): Promise<{ order: OrderDetail; truck: { id: number; number: number } }> => {
+        const res = await api.post<SentEnvelope>(`${BASE}/${id}/shipments`, body);
+        return {
+            order: validate(OrderDetailSchema, res.data, 'orders/shipments'),
+            truck: validate(SentTruckSchema, res.truck, 'orders/shipments/truck'),
+        };
     },
+
+    /** «Додати ТТН» / «Змінити номер»: a truck's waybill number; null clears it («ЗВ-6»). */
+    setWaybill: async (
+        id: number,
+        truckId: number,
+        number: string | null,
+    ): Promise<OrderDetail> => {
+        const res = await api.put<Envelope>(`${BASE}/${id}/trucks/${truckId}/waybill`, { number });
+        return validate(OrderDetailSchema, res.data, 'orders/trucks/waybill');
+    },
+
+    /** «Додати файл»: a scan of a truck's waybill, the same 5 MB ceiling as the order's papers. */
+    attachWaybill: async (id: number, truckId: number, file: File): Promise<OrderFile> => {
+        const res = await api.upload<Envelope>(`${BASE}/${id}/trucks/${truckId}/files`, file, {
+            maxBytes: ORDER_FILE_MAX_BYTES,
+            tooLarge: FILE_TOO_LARGE,
+        });
+        return validate(OrderFileSchema, res.data, 'orders/trucks/files');
+    },
+
+    downloadWaybill: (id: number, truckId: number, file: OrderFile) =>
+        api.download(`${BASE}/${id}/trucks/${truckId}/files/${file.id}`, file.filename),
+
+    removeWaybill: (id: number, truckId: number, fileId: number) =>
+        api.delete(`${BASE}/${id}/trucks/${truckId}/files/${fileId}`),
 
     /** «Скасувати» a shipment row with its reason; a closed order owed something reopens. */
     voidShipment: async (id: number, shipmentId: number, reason: string): Promise<OrderDetail> => {

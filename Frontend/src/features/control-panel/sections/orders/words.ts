@@ -48,7 +48,7 @@ export function isOverdue(order: Pick<Order, 'status' | 'due_date'>, today: stri
 export const FLOW_STAGES = ['printed', 'assembled', 'welded', 'soldered', 'ready'] as const;
 export const SPOILED_STAGES = ['defect', 'scrapped', 'discarded'] as const;
 
-export const FILE_KIND_WORDS = { invoice: 'Накладна', other: 'Документ' } as const;
+export const FILE_KIND_WORDS = { invoice: 'Накладна', other: 'Документ', waybill: 'ТТН' } as const;
 
 /** «1,2 МБ» / «340 КБ» — the size beside a file. */
 export function fileSize(bytes: number): string {

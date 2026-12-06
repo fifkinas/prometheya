@@ -1031,6 +1031,44 @@ class ProductionOrderItem(Base):
     )
 
 
+class ProductionOrderTruck(Base):
+    """One truck that left with part of an order, and its waybill («ЗВ-6»).
+
+    `number` counts an order's trucks from 1 and is never reused, so the page's
+    «Відправка № 3» names the same truck forever, voided or not. The waybill number is
+    optional when the truck leaves and may be added later; its files are rows
+    of `production_order_files` with kind `waybill`. `(id, order_id)` is unique
+    so a shipment row and a file can point at a truck of their own order only.
+    """
+
+    __tablename__ = "production_order_trucks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(
+            "production_orders.id", name="fk_production_order_trucks_order", ondelete="CASCADE"
+        ),
+        nullable=False,
+    )
+    number: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    waybill_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    waybill_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    waybill_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("order_id", "number", name="uq_production_order_trucks_order_number"),
+        UniqueConstraint("id", "order_id", name="uq_production_order_trucks_id_order"),
+        CheckConstraint("number >= 1", name="ck_production_order_trucks_number"),
+        # A waybill number is either absent or says something.
+        CheckConstraint(
+            "waybill_number IS NULL OR char_length(btrim(waybill_number)) >= 1",
+            name="ck_production_order_trucks_waybill",
+        ),
+    )
+
+
 class ProductionOrderShipment(Base):
     """One article on one truck: how many of an order went out, by whom («ЗВ-1»).
 
@@ -1052,6 +1090,9 @@ class ProductionOrderShipment(Base):
         nullable=False,
     )
     item_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The truck the row left on («ЗВ-6»); `(truck_id, order_id)` points at the
+    # truck's own `(id, order_id)`.
+    truck_id: Mapped[int] = mapped_column(Integer, nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     shipped_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     shipped_by_id: Mapped[int | None] = mapped_column(
@@ -1083,6 +1124,11 @@ class ProductionOrderShipment(Base):
             ["production_order_items.id", "production_order_items.order_id"],
             name="fk_production_order_shipments_item",
         ),
+        ForeignKeyConstraint(
+            ["truck_id", "order_id"],
+            ["production_order_trucks.id", "production_order_trucks.order_id"],
+            name="fk_production_order_shipments_truck",
+        ),
         CheckConstraint(
             "quantity BETWEEN 1 AND 100000", name="ck_production_order_shipments_quantity"
         ),
@@ -1100,6 +1146,7 @@ class ProductionOrderShipment(Base):
             "item_id",
             postgresql_where=sa_text("voided_at IS NULL"),
         ),
+        Index("ix_production_order_shipments_truck", "truck_id"),
     )
 
 
@@ -1152,7 +1199,8 @@ class ProductionOrderFile(Base):
     there is no second thing to back up. 5 MiB a file, ten an order (the
     second is the service's count). The type is read from the bytes when the
     file arrives, never from its name; `data` is deferred so the order page's
-    list of files loads no bytes.
+    list of files loads no bytes. A truck's waybill scan is a file of kind
+    `waybill` with its `truck_id` («ЗВ-6»): three a truck, outside the ten.
     """
 
     __tablename__ = "production_order_files"
@@ -1166,6 +1214,7 @@ class ProductionOrderFile(Base):
         nullable=False,
     )
     kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    truck_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     filename: Mapped[str] = mapped_column(String(160), nullable=False)
     content_type: Mapped[str] = mapped_column(String(80), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -1177,9 +1226,22 @@ class ProductionOrderFile(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("kind IN ('invoice', 'other')", name="ck_production_order_files_kind"),
+        CheckConstraint(
+            "kind IN ('invoice', 'other', 'waybill')", name="ck_production_order_files_kind"
+        ),
+        # A waybill belongs to a truck, and only a waybill does.
+        CheckConstraint(
+            "(kind = 'waybill') = (truck_id IS NOT NULL)",
+            name="ck_production_order_files_waybill_truck",
+        ),
         CheckConstraint("size_bytes BETWEEN 1 AND 5242880", name="ck_production_order_files_size"),
+        ForeignKeyConstraint(
+            ["truck_id", "order_id"],
+            ["production_order_trucks.id", "production_order_trucks.order_id"],
+            name="fk_production_order_files_truck",
+        ),
         Index("ix_production_order_files_order", "order_id"),
+        Index("ix_production_order_files_truck", "truck_id"),
     )
 
 
