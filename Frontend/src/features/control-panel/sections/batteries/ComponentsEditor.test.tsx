@@ -7,7 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '@/components/ui';
 import { directorApi } from '@/api/director.api';
 import type { ComponentRow } from './cardDraft';
-import ComponentsEditor, { derivedCellsShown, type CellLine } from './ComponentsEditor';
+import ComponentsEditor from './ComponentsEditor';
+import { derivedCellsShown, type CellLine } from './cellLine';
 
 vi.mock('@/api/director.api', () => ({
     directorApi: {

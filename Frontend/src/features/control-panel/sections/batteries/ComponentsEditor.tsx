@@ -9,6 +9,10 @@ import {
     parseWeight,
     type ComponentRow,
 } from '@/features/control-panel/sections/batteries/cardDraft';
+import {
+    derivedCellsShown,
+    type CellLine,
+} from '@/features/control-panel/sections/batteries/cellLine';
 import WarehouseMaterialModal from '@/TabletApp/components/modals/WarehouseMaterialModal';
 
 /** The material list's answer for «the shelf does not hold this yet». */
@@ -16,20 +20,6 @@ const ADD_MATERIAL = '__add__';
 
 /** What the dictionary deliberately has no row for: «вид не вказано». */
 const NO_KIND_GROUP = 'Без виду';
-
-/**
- * The card's cells line («Ж-10», P-184 E4): what the article says about its
- * cells and whether the cell model is bought onto a shelf. The server counts
- * «that material × S·P» among the card's needs by itself; nothing is stored.
- */
-export interface CellLine {
-    /** The cell code of the article, «EVE50E». */
-    code: string;
-    series: number;
-    parallel: number;
-    /** The cell model's «Матеріал складу», or null when it is not linked. */
-    materialId: number | null;
-}
 
 interface ComponentsEditorProps {
     rows: ComponentRow[];
@@ -42,15 +32,6 @@ interface ComponentsEditorProps {
     cellLine?: CellLine | null;
     /** Opens the cell model's card; absent where the person may not edit it. */
     onOpenCell?: () => void;
-}
-
-/** Whether the cells line counts by itself: linked, and no typed line for that shelf. */
-export function derivedCellsShown(cellLine: CellLine | null | undefined, rows: ComponentRow[]) {
-    return (
-        cellLine != null &&
-        cellLine.materialId !== null &&
-        !rows.some((row) => row.material_id === cellLine.materialId)
-    );
 }
 
 /**
@@ -166,8 +147,8 @@ export default function ComponentsEditor({
     // «Ж-10» E4: the cells line the server counts by itself, from the article.
     const cellsCount = cellLine ? cellLine.series * cellLine.parallel : 0;
     const showDerived = derivedCellsShown(cellLine, rows);
-    const isCellsRow = (row: ComponentRow) =>
-        cellLine !== null && cellLine.materialId !== null && row.material_id === cellLine.materialId;
+    const cellsShelf = cellLine?.materialId ?? null;
+    const isCellsRow = (row: ComponentRow) => cellsShelf !== null && row.material_id === cellsShelf;
 
     return (
         <div className="flex flex-col gap-3">
@@ -178,7 +159,7 @@ export default function ComponentsEditor({
                 </p>
             )}
 
-            {cellLine !== null && cellLine.materialId === null && (
+            {cellLine !== null && cellsShelf === null && (
                 <div className="flex flex-col gap-1">
                     <p className="m-0 text-sm text-ink">
                         Елементи не рахуються: модель «{cellLine.code}» не прив&apos;язана до
@@ -196,7 +177,7 @@ export default function ComponentsEditor({
                 </div>
             )}
 
-            {showDerived && cellLine !== null && cellLine.materialId !== null && (
+            {showDerived && cellLine !== null && cellsShelf !== null && (
                 // Read-only: the line is derived from the article and stored
                 // nowhere; «Задати вручну» turns it into a typed line, which wins.
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2">
@@ -211,7 +192,7 @@ export default function ComponentsEditor({
                         onClick={() =>
                             onChange([
                                 {
-                                    material_id: cellLine.materialId ?? 0,
+                                    material_id: cellsShelf,
                                     quantity: String(cellsCount),
                                 },
                                 ...rows,

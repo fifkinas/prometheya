@@ -30,10 +30,11 @@ import ArticleBuilder, {
 import { NormHistory, NormSince } from '@/features/control-panel/sections/batteries/NormDates';
 import ColorField from '@/features/control-panel/sections/batteries/ColorField';
 import CellFormModal from '@/features/control-panel/sections/batteries/CellFormModal';
-import ComponentsEditor, {
+import ComponentsEditor from '@/features/control-panel/sections/batteries/ComponentsEditor';
+import {
     derivedCellsShown,
     type CellLine,
-} from '@/features/control-panel/sections/batteries/ComponentsEditor';
+} from '@/features/control-panel/sections/batteries/cellLine';
 import RenameBatteryModal from '@/features/control-panel/sections/batteries/RenameBatteryModal';
 import TitleFitNotes from '@/features/control-panel/sections/batteries/TitleFitNotes';
 import TitleSettingField from '@/features/control-panel/sections/batteries/TitleSettingField';
