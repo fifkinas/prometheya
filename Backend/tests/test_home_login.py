@@ -1350,11 +1350,12 @@ async def test_the_block_state_carries_the_switch_and_the_belt_for_the_cabinet_c
     """«СК-50»: the card reads the plant's switch and this phone's belt from the block's own read."""
     await _switch(db, False)
     old = await make_worker("worker", phone=_phone())
-    state = (await client.get(PROFILE_BLOCK, headers=await known_phone_cookie(old))).json()
+    known = await known_phone_cookie(old)
+    state = (await client.get(PROFILE_BLOCK, headers=known)).json()
     assert (state["switch_on"], state["belt_lifts_at"]) == (False, None)
 
     await _switch(db, True)
-    state = (await client.get(PROFILE_BLOCK, headers=await known_phone_cookie(old))).json()
+    state = (await client.get(PROFILE_BLOCK, headers=known)).json()
     assert (state["switch_on"], state["belt_lifts_at"]) == (True, None), "past the belt"
 
     fresh = await make_worker("worker", phone=_phone())
