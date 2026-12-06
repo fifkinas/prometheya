@@ -219,57 +219,57 @@ export default function ComponentsEditor({
                     // rows may legally sit empty side by side while one is being
                     // filled in.
                     <div key={index} className="flex flex-col gap-1">
-                    <div className="flex items-end gap-2">
-                        <div className="min-w-0 flex-1">
-                            <Select
-                                {...(index === 0 ? { label: 'Комплектуюча' } : {})}
-                                selectSize="sm"
-                                value={String(row.material_id)}
-                                options={optionsFor(row)}
-                                onChange={(e) => {
-                                    const chosen = e.target.value;
-                                    if (chosen === ADD_MATERIAL) {
-                                        setNewName('');
-                                        setNewUnit('шт');
-                                        setNewKind(null);
-                                        setNewForRow(index);
-                                        return;
+                        <div className="flex items-end gap-2">
+                            <div className="min-w-0 flex-1">
+                                <Select
+                                    {...(index === 0 ? { label: 'Комплектуюча' } : {})}
+                                    selectSize="sm"
+                                    value={String(row.material_id)}
+                                    options={optionsFor(row)}
+                                    onChange={(e) => {
+                                        const chosen = e.target.value;
+                                        if (chosen === ADD_MATERIAL) {
+                                            setNewName('');
+                                            setNewUnit('шт');
+                                            setNewKind(null);
+                                            setNewForRow(index);
+                                            return;
+                                        }
+                                        choose(index, Number(chosen));
+                                    }}
+                                />
+                            </div>
+                            <div className="w-28 shrink-0">
+                                <Input
+                                    {...(index === 0 ? { label: 'На одну' } : {})}
+                                    inputSize="sm"
+                                    type="tel"
+                                    inputMode="decimal"
+                                    value={row.quantity}
+                                    onChange={(e) =>
+                                        replace(index, { quantity: parseWeight(e.target.value) })
                                     }
-                                    choose(index, Number(chosen));
-                                }}
-                            />
+                                    {...(material ? { hint: material.unit } : {})}
+                                />
+                            </div>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                type="button"
+                                className="mb-1 shrink-0"
+                                aria-label={`Прибрати «${material?.name || 'позицію'}»`}
+                                onClick={() => onChange(rows.filter((_, i) => i !== index))}
+                            >
+                                <Trash2 size={14} aria-hidden="true" />
+                            </Button>
                         </div>
-                        <div className="w-28 shrink-0">
-                            <Input
-                                {...(index === 0 ? { label: 'На одну' } : {})}
-                                inputSize="sm"
-                                type="tel"
-                                inputMode="decimal"
-                                value={row.quantity}
-                                onChange={(e) =>
-                                    replace(index, { quantity: parseWeight(e.target.value) })
-                                }
-                                {...(material ? { hint: material.unit } : {})}
-                            />
-                        </div>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            type="button"
-                            className="mb-1 shrink-0"
-                            aria-label={`Прибрати «${material?.name || 'позицію'}»`}
-                            onClick={() => onChange(rows.filter((_, i) => i !== index))}
-                        >
-                            <Trash2 size={14} aria-hidden="true" />
-                        </Button>
-                    </div>
-                    {/* «Ж-10» E4: the typed line for the cells' shelf wins over
+                        {/* «Ж-10» E4: the typed line for the cells' shelf wins over
                         the derived one, and says what the article would count. */}
-                    {isCellsRow(row) && row.quantity !== '' && (
-                        <p className="m-0 text-xs text-ink-muted">
-                            Задано вручну: {row.quantity} шт (за артикулом {cellsCount})
-                        </p>
-                    )}
+                        {isCellsRow(row) && row.quantity !== '' && (
+                            <p className="m-0 text-xs text-ink-muted">
+                                Задано вручну: {row.quantity} шт (за артикулом {cellsCount})
+                            </p>
+                        )}
                     </div>
                 );
             })}

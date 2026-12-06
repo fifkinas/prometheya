@@ -134,8 +134,7 @@ export default function CellFormModal({ cell, prefill, onClose, onSaved }: CellF
     // it (not loaded, or not readable with this person's rights): a dropdown
     // that dropped the value it shows would unlink the cell on an unrelated save.
     const linkedMissing =
-        cell?.material_id != null &&
-        !materials.some((material) => material.id === cell.material_id)
+        cell?.material_id != null && !materials.some((material) => material.id === cell.material_id)
             ? [
                   {
                       value: String(cell.material_id),

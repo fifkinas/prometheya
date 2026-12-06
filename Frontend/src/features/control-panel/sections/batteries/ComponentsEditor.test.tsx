@@ -109,8 +109,6 @@ describe('ComponentsEditor — the cells line («Ж-10» E4)', () => {
         expect(screen.queryByText(/Елементи/)).not.toBeInTheDocument();
         expect(derivedCellsShown(null, [])).toBe(false);
         expect(derivedCellsShown(LINKED, [])).toBe(true);
-        expect(derivedCellsShown(LINKED, [{ material_id: CELLS_SHELF, quantity: '' }])).toBe(
-            false,
-        );
+        expect(derivedCellsShown(LINKED, [{ material_id: CELLS_SHELF, quantity: '' }])).toBe(false);
     });
 });
