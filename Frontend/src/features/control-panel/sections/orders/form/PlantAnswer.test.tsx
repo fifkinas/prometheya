@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import PlantAnswer from './PlantAnswer';
-import type { OrderCheck } from '@/api/orders.api';
+import { OrderCheckSchema, type OrderCheck } from '@/api/orders.api';
 import { stockAnswer, stockLine } from '@/test/orders';
 import { sentence } from '@/test/text';
 
@@ -151,5 +151,30 @@ describe('PlantAnswer — the shelf (amendment C)', () => {
         const short = within(blocks).getByText(/^Не вистачає 400 шт$/);
         expect(short).toHaveClass('text-danger');
         expect(short.parentElement).toHaveClass('dot-row-group');
+    });
+});
+
+describe('PlantAnswer — counted by the cells alone («Ж-10» E5)', () => {
+    const PARTIAL = 'Перевірено тільки елементи — решту складу виробу не внесено.';
+
+    it('a card counted by its cells line alone: the form says only the cells were checked', () => {
+        draw(check({ partial: true }), '2026-12-14');
+        expect(screen.getByText('Складу вистачає')).toBeInTheDocument();
+        expect(screen.getByText(PARTIAL)).toBeInTheDocument();
+    });
+
+    it('a whole answer adds nothing', () => {
+        draw(check({ partial: false }), '2026-12-14');
+        expect(screen.queryByText(PARTIAL)).not.toBeInTheDocument();
+    });
+
+    it('an answer without the new field still parses and adds nothing', () => {
+        const raw: Record<string, unknown> = { ...stockAnswer() };
+        delete raw.partial;
+        const parsed = OrderCheckSchema.parse(raw);
+        expect(parsed.partial).toBeUndefined();
+        draw(check(parsed), '2026-12-14');
+        expect(screen.queryByText(PARTIAL)).not.toBeInTheDocument();
+        expect(OrderCheckSchema.parse({ ...raw, partial: true }).partial).toBe(true);
     });
 });

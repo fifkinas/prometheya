@@ -29,7 +29,11 @@ import ArticleBuilder, {
 } from '@/features/control-panel/sections/batteries/ArticleBuilder';
 import { NormHistory, NormSince } from '@/features/control-panel/sections/batteries/NormDates';
 import ColorField from '@/features/control-panel/sections/batteries/ColorField';
-import ComponentsEditor from '@/features/control-panel/sections/batteries/ComponentsEditor';
+import CellFormModal from '@/features/control-panel/sections/batteries/CellFormModal';
+import ComponentsEditor, {
+    derivedCellsShown,
+    type CellLine,
+} from '@/features/control-panel/sections/batteries/ComponentsEditor';
 import RenameBatteryModal from '@/features/control-panel/sections/batteries/RenameBatteryModal';
 import TitleFitNotes from '@/features/control-panel/sections/batteries/TitleFitNotes';
 import TitleSettingField from '@/features/control-panel/sections/batteries/TitleSettingField';
@@ -220,6 +224,8 @@ export default function BatteryCardModal({
     const [savedId, setSavedId] = useState<number | null>(null);
 
     const [renameOpen, setRenameOpen] = useState(false);
+    // «Ж-10»: the cell model's card, opened from «Комплектуючі» to link a shelf.
+    const [cellCardOpen, setCellCardOpen] = useState(false);
     const [unitModalOpen, setUnitModalOpen] = useState(false);
     const [newUnit, setNewUnit] = useState('');
 
@@ -312,6 +318,19 @@ export default function BatteryCardModal({
         }));
 
     const componentInputs = toComponentInputs(componentRows);
+
+    // «Ж-10» E4: the article's cells, and the shelf the cell model is bought onto.
+    const cellLine: CellLine | null =
+        article.parts && article.cell
+            ? {
+                  code: article.cell.code,
+                  series: article.parts.cells_series,
+                  parallel: article.parts.cells_parallel,
+                  materialId: article.cell.material_id ?? null,
+              }
+            : null;
+    const componentCount =
+        componentInputs.length + (derivedCellsShown(cellLine, componentRows) ? 1 : 0);
     const componentsChanged =
         componentDraft !== null && !sameComponents(componentInputs, serverComponents);
 
@@ -898,7 +917,7 @@ export default function BatteryCardModal({
                             title="Комплектуючі"
                             badge={
                                 <span className="text-sm text-ink-muted">
-                                    · {componentInputs.length || 'не вказано'}
+                                    · {componentCount || 'не вказано'}
                                 </span>
                             }
                         >
@@ -907,6 +926,10 @@ export default function BatteryCardModal({
                                 onChange={setComponentDraft}
                                 canViewWarehouse={canViewWarehouse}
                                 canManageWarehouse={canManageWarehouse}
+                                cellLine={cellLine}
+                                {...(canManage && article.cell
+                                    ? { onOpenCell: () => setCellCardOpen(true) }
+                                    : {})}
                             />
                         </Collapsible>
 
@@ -1101,6 +1124,14 @@ export default function BatteryCardModal({
                     maxLength={12}
                 />
             </Modal>
+
+            {cellCardOpen && article.cell && (
+                <CellFormModal
+                    cell={article.cell}
+                    onClose={() => setCellCardOpen(false)}
+                    onSaved={() => onCellsChanged()}
+                />
+            )}
 
             {renameOpen && card !== null && (
                 <RenameBatteryModal

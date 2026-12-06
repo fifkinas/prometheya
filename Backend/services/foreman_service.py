@@ -53,7 +53,6 @@ from database.models import (
     AdminActionLog,
     Attendance,
     AttendanceReset,
-    BatterySpec,
     MaterialTransaction,
     Shift,
     Specialization,
@@ -64,7 +63,13 @@ from database.models import (
 # The module, not `from ... import send_message`: the test suite's autouse
 # Telegram stub patches the attribute on the module (docs/testing.md), and a
 # direct import would keep a private reference to the real sender.
-from services import director_batteries, scan_write_off, telegram_service, warehouse_ledger
+from services import (
+    card_needs,
+    director_batteries,
+    scan_write_off,
+    telegram_service,
+    warehouse_ledger,
+)
 from services.auth_service import tell_the_keepers_of_a_password
 from services.director_common import mark_source_label
 from services.employment_dates import on_the_staff
@@ -1649,25 +1654,17 @@ async def _consumption_for_output(db: AsyncSession, logs) -> dict:
     if not per_card:
         return {}
 
-    specs = (
-        (
-            await db.execute(
-                select(BatterySpec).where(
-                    BatterySpec.battery_id.in_(per_card.keys()),
-                    BatterySpec.material_id.is_not(None),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
+    # The card's needs through the one reader («Ж-10»): the typed lines plus
+    # the cells line of the article.
+    found = await card_needs.needs_for(db, per_card.keys())
 
     consumption: dict = {}
-    for spec in specs:
-        # Decimal * int stays Decimal, so this is the same number the ledger
-        # holds rather than one that happens to be within 1e-9 of it.
-        quantity = spec.quantity_per_unit * per_card[spec.battery_id]
-        consumption[spec.material_id] = consumption.get(spec.material_id, Decimal(0)) + quantity
+    for card_id, needs in found.items():
+        for material_id, per_unit in needs.lines:
+            # Decimal * int stays Decimal, so this is the same number the ledger
+            # holds rather than one that happens to be within 1e-9 of it.
+            quantity = per_unit * per_card[card_id]
+            consumption[material_id] = consumption.get(material_id, Decimal(0)) + quantity
     return consumption
 
 

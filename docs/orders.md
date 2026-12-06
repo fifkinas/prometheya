@@ -260,11 +260,21 @@ the bar never carries more than six parts (sent, done, three boundaries, idle).
 `services/order_stock.py` — a pure read, no writes, so the form, the list, the
 order page and the warehouse picker all ask the same function.
 
-- **Needed** = Σ quantity × `battery_specs.quantity_per_unit` per material, over
-  `battery_specs.battery_id` (the card's «Комплектуючі»), in the material's own
-  unit — metres of strip are decimals. An article with no spec rows makes the
-  answer `unknown`, and the sentence names it with the way to fill it
+- **Needed** = Σ quantity × the card's per-pack need per material, in the
+  material's own unit — metres of strip are decimals. The needs come from
+  `card_needs.needs_for` («Ж-10», the one reader): the typed `battery_specs`
+  lines (the card's «Комплектуючі») plus the **cells line** — when the card's
+  cell model has «Матеріал складу» (`battery_cells.material_id`) and the card
+  has S and P, «that material × S·P», derived at read and never stored; a typed
+  line for the same material wins. An article with neither makes the answer
+  `unknown`, and the sentence names it with the way to fill it
   («Батареї → картка → Комплектуючі»).
+- **`partial`** («Ж-10» E5): true when some card of the rows was counted by its
+  cells line alone. The form («Завод відповідає») then adds «Перевірено тільки
+  елементи — решту складу виробу не внесено.» under the sentence; the sentence
+  itself, the list and the order page are unchanged. An answer stored before
+  the field, or an older server's, has no key and parses (`partial` optional
+  in zod).
 - **Reserved** = what the *other* placed orders still need: their need minus the
   `AUTO_SPEND` rows that carry their `order_id` (amounts are stored negative).
   The foreman book's write-offs carry `shift_id` only and belong to no order, so
@@ -742,7 +752,11 @@ pack's lines by its card's id. The book records output by
 `battery_renames.old_name`) and charges that card's lines. So the two read the
 same lines, a renamed card keeps charging, and a report replayed after a rename
 charges what it charged before it (invariant 7;
-`test_the_book_finds_a_renamed_card_by_either_name`).
+`test_the_book_finds_a_renamed_card_by_either_name`). Both — and the stock
+answer — read a card's needs through `card_needs.needs_for` («Ж-10»), so the
+cells line derived from the article is written off by the scan and charged by
+the book like a typed line; `tests/test_card_needs.py` greps that no other
+service names `BatterySpec` for a need.
 
 **«Списано за сканами»** (`GET /director/scan-write-offs`, `VIEW_WAREHOUSE`): per
 Kyiv day, newest first, the packs and what they took — «03.10: 148 шт → Стрічка

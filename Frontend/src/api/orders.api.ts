@@ -187,6 +187,12 @@ export const StockAnswerSchema = z.object({
     missing: z.array(z.string()),
     short_words: z.string(),
     sentence: z.string(),
+    /**
+     * «Ж-10» E5: some card was counted by its cells line alone (S × P of the
+     * article), so only the cells were checked. Optional: an answer stored
+     * before the field existed, or an older server's, still parses.
+     */
+    partial: z.boolean().optional(),
 });
 export type StockAnswer = z.infer<typeof StockAnswerSchema>;
 

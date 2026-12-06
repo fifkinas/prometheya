@@ -555,6 +555,14 @@ export const BatteryCellSchema = z.object({
     max_discharge_ma: z.number().nullable(),
     datasheet_url: z.string().nullable(),
     is_active: z.boolean(),
+    /**
+     * «Матеріал складу» («Ж-10»): the shelf the cell is bought onto, and what
+     * the card and «Комплектуючі» print for it — null together when the cell
+     * is not linked. Optional, so an older server's answer still parses.
+     */
+    material_id: z.number().nullable().optional(),
+    material_name: z.string().nullable().optional(),
+    material_unit: z.string().nullable().optional(),
     // See `MaterialSchema.media` for why this one key is optional.
     media: CatalogMediaSchema.optional(),
 });
@@ -1269,6 +1277,8 @@ export interface BatteryCellPayload {
     nominal_voltage_mv: number | null;
     max_discharge_ma: number | null;
     datasheet_url: string | null;
+    /** «Матеріал складу»; null unlinks. Left out, the server keeps the link as it is. */
+    material_id?: number | null;
 }
 
 // ==========================================
