@@ -934,6 +934,26 @@ class ProductionOrder(Base):
     # second one -- a lost answer over the internet is not a second order.
     # NULL for every order placed without one (all of them before «У-9b»).
     client_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # «ЗВ-5» (P-183): «Етапи зі сканером» belong to the order, not the plant.
+    # A table scanning a pack of this order requires the highest ticked stage
+    # below its own, and the order is ready past the last ticked one
+    # (`core.route`, read through `services.order_route`). A new order gets
+    # the four work stages; «Пакування» stays off. At least one, by CHECK.
+    scan_assembly: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
+    scan_welding: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
+    scan_soldering: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
+    scan_testing: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
+    scan_packing: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false"), nullable=False
+    )
 
     items: Mapped[list["ProductionOrderItem"]] = relationship(
         "ProductionOrderItem",
@@ -962,6 +982,10 @@ class ProductionOrder(Base):
             "shipped_stage IS NULL OR shipped_stage IN "
             "('assembled', 'welded', 'soldered', 'ready', 'packed')",
             name="ck_production_orders_shipped_stage",
+        ),
+        CheckConstraint(
+            "scan_assembly OR scan_welding OR scan_soldering OR scan_testing OR scan_packing",
+            name="ck_production_orders_route_not_empty",
         ),
         UniqueConstraint("client_token", name="uq_production_orders_client_token"),
     )

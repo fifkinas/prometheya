@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 
 import type { SessionCheck } from '@/api/foreman.api';
+import { FULL_LINE, OrderRouteSchema, type OrderRoute } from '@/api/orders.api';
 import { foremanKeys } from '@/api/queryKeys';
 
 import type { Line } from './entry';
@@ -33,6 +34,8 @@ export interface DraftFields {
     token: string;
     /** How many files were chosen: a file itself cannot be kept, only the fact. */
     files: number;
+    /** «ЗВ-5»: the ticks of «Етапи зі сканером»; a draft kept before them has none. */
+    route?: OrderRoute;
 }
 
 export interface StoredDraft extends DraftFields {
@@ -57,6 +60,7 @@ const DraftSchema = z.object({
     lines: z.array(LineSchema),
     token: z.string().min(1),
     files: z.number().int().nonnegative(),
+    route: OrderRouteSchema.optional(),
     saved_at: z.string(),
 });
 
@@ -106,7 +110,11 @@ export function hasContent(fields: DraftFields, defaultCustomer: string): boolea
         fields.due !== '' ||
         fields.note.trim() !== '' ||
         fields.files > 0 ||
-        fields.customer !== defaultCustomer
+        fields.customer !== defaultCustomer ||
+        (fields.route !== undefined &&
+            (Object.keys(FULL_LINE) as (keyof OrderRoute)[]).some(
+                (kind) => fields.route?.[kind] !== FULL_LINE[kind],
+            ))
     );
 }
 

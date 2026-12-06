@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import OrderForm from './OrderForm';
 import { CHECK_DELAY_MS } from './press';
 import { ApiError, NetworkError } from '@/api/client';
-import { ordersApi, type OrderArticle, type OrderCheck } from '@/api/orders.api';
+import { FULL_LINE, ordersApi, type OrderArticle, type OrderCheck } from '@/api/orders.api';
 import { foremanKeys } from '@/api/queryKeys';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { orderArticle, orderDetail, orderItem, stockAnswer, stockLine } from '@/test/orders';
@@ -818,5 +818,153 @@ describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
         ).toBeInTheDocument();
         await waitFor(() => expect(screen.getByLabelText('Термін')).toHaveFocus());
         expect(ordersApi.place).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * «Етапи зі сканером» in the form («ЗВ-5», P-183 S6/S7): a new order starts on
+ * the four work stages; the ticks ride with the plant's question, so a moved
+ * tick redraws the date at once; the press and the correction send them; the
+ * server's refusal stands at the block; a correction starts from the order's
+ * own ticks, and an order from a server before them reads as the whole line.
+ */
+describe('OrderForm — the scan stages of the order («ЗВ-5»)', () => {
+    const WITHOUT_WELDING = {
+        assembly: true,
+        welding: false,
+        soldering: true,
+        testing: true,
+        packing: false,
+    };
+    const tick = (name: string) => screen.getByRole('checkbox', { name });
+
+    beforeEach(() => {
+        window.localStorage.clear();
+        vi.mocked(ordersApi.articles).mockResolvedValue(ARTICLES);
+        vi.mocked(ordersApi.customers).mockResolvedValue(['ТОВ «Дніпро-Енерго»']);
+        vi.mocked(ordersApi.place).mockReset();
+        vi.mocked(ordersApi.correct).mockReset();
+        vi.mocked(ordersApi.get).mockReset();
+        vi.mocked(ordersApi.checkStock).mockReset();
+        vi.mocked(ordersApi.checkStock).mockResolvedValue(answer());
+    });
+
+    it('a new order starts on the four work stages and the check carries them', async () => {
+        const user = userEvent.setup();
+        renderForm({ lastCustomer: 'ТОВ «Дніпро-Енерго»' });
+        expect(tick('Збірка')).toBeChecked();
+        expect(tick('ВТК')).toBeChecked();
+        expect(tick('Пакування')).not.toBeChecked();
+        await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
+
+        await waitFor(() => expect(ordersApi.checkStock).toHaveBeenCalled());
+        expect(vi.mocked(ordersApi.checkStock).mock.calls[0]?.[1]).toMatchObject({
+            route: FULL_LINE,
+        });
+    });
+
+    it('a moved tick asks the plant at once with the new ticks, and the press places them', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.place).mockResolvedValue(orderDetail({ id: 46 }));
+        const { onSaved } = renderForm({ lastCustomer: 'ТОВ «Дніпро-Енерго»' });
+        await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
+        await waitFor(() => expect(ordersApi.checkStock).toHaveBeenCalledTimes(1));
+
+        await user.click(tick('Зварювання'));
+        await waitFor(() => expect(ordersApi.checkStock).toHaveBeenCalledTimes(2));
+        expect(vi.mocked(ordersApi.checkStock).mock.calls[1]?.[1]).toMatchObject({
+            route: WITHOUT_WELDING,
+        });
+        expect(
+            screen.getByText(
+                "Без позначки: Зварювання. Сканувати там можна, але це не обов'язково.",
+            ),
+        ).toBeInTheDocument();
+
+        await user.click(await screen.findByRole('button', { name: /^Розмістити замовлення: / }));
+        await waitFor(() => expect(onSaved).toHaveBeenCalledWith(46, []));
+        expect(vi.mocked(ordersApi.place).mock.calls[0]?.[0].route).toEqual(WITHOUT_WELDING);
+    });
+
+    it('the server refusal of the ticks stands at the block and the page goes there', async () => {
+        const user = userEvent.setup();
+        const scroll = vi.fn();
+        Element.prototype.scrollIntoView = scroll;
+        vi.mocked(ordersApi.place).mockRejectedValue(
+            new ApiError(422, {
+                detail: 'Позначте хоча б один етап зі сканером',
+                where: { field: 'route' },
+            }),
+        );
+        renderForm({ lastCustomer: 'ТОВ «Дніпро-Енерго»' });
+        await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
+        await user.click(await screen.findByRole('button', { name: /^Розмістити замовлення: / }));
+
+        const block = document.getElementById('order-form-route');
+        if (!block) throw new Error('the block carries no refusal anchor');
+        expect(
+            await within(block).findByText('Позначте хоча б один етап зі сканером'),
+        ).toBeInTheDocument();
+        await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'center' }));
+    });
+
+    it('«Виправити» starts from the order own ticks and sends the moved ones', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.get).mockResolvedValue(
+            orderDetail({
+                id: 12,
+                route: {
+                    assembly: true,
+                    welding: false,
+                    soldering: false,
+                    testing: true,
+                    packing: false,
+                },
+                items: [
+                    orderItem({
+                        battery_id: 3,
+                        article: 'PRO-3S4P-21700-EVE50PL-C01',
+                        quantity: 1500,
+                    }),
+                ],
+            }),
+        );
+        vi.mocked(ordersApi.correct).mockResolvedValue(orderDetail({ id: 12 }));
+        const { onSaved } = renderForm({ orderId: 12 });
+
+        await waitFor(() => expect(tick('Зварювання')).not.toBeChecked());
+        expect(tick('Збірка')).toBeChecked();
+        expect(tick('Паяння')).not.toBeChecked();
+        await user.click(tick('Паяння'));
+        await user.click(screen.getByRole('button', { name: 'Зберегти зміни' }));
+
+        await waitFor(() => expect(onSaved).toHaveBeenCalledWith(12, []));
+        expect(vi.mocked(ordersApi.correct).mock.calls[0]?.[1].route).toEqual({
+            assembly: true,
+            welding: false,
+            soldering: true,
+            testing: true,
+            packing: false,
+        });
+    });
+
+    it('«Виправити» of an order from a server before the ticks shows the whole line', async () => {
+        vi.mocked(ordersApi.get).mockResolvedValue(orderDetail({ id: 13 }));
+        renderForm({ orderId: 13 });
+        await waitFor(() => expect(tick('Зварювання')).toBeChecked());
+        expect(
+            screen.getByText('Виріб готовий до відправки після етапу «ВТК».'),
+        ).toBeInTheDocument();
+    });
+
+    it('the draft keeps the ticks across a reload', async () => {
+        const user = userEvent.setup();
+        const first = renderForm({ lastCustomer: 'ТОВ «Дніпро-Енерго»' });
+        await user.click(await screen.findByRole('checkbox', { name: 'Зварювання' }));
+        first.unmount();
+
+        renderForm({ lastCustomer: 'ТОВ «Дніпро-Енерго»' });
+        expect(await screen.findByRole('checkbox', { name: 'Зварювання' })).not.toBeChecked();
+        expect(tick('Паяння')).toBeChecked();
     });
 });

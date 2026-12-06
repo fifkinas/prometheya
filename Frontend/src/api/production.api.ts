@@ -1282,13 +1282,6 @@ export const ScanRouteSchema = z.object({
     packing: z.boolean().default(false),
 });
 export type ScanRoute = z.infer<typeof ScanRouteSchema>;
-export const FULL_SCAN_ROUTE: ScanRoute = {
-    assembly: true,
-    welding: true,
-    soldering: true,
-    testing: true,
-    packing: false,
-};
 
 export const ProductionSettingsSchema = z.object({
     current_battery: CurrentBatterySchema.nullable(),
@@ -1298,8 +1291,9 @@ export const ProductionSettingsSchema = z.object({
     /** «У-4»: «both» offers «За виробом» beside the orders, «order» only the
         orders. Optional for the same reason as the field above. */
     assembly_pick_mode: z.enum(['both', 'order']).optional(),
-    /** «ЗВ-0a»: the stages packs are scanned at. Absent from an older server, which
-        scanned at all four: a reader takes `FULL_SCAN_ROUTE` when it is absent. */
+    /** «ЗВ-0a»: the stages packs are scanned at. Since «ЗВ-5» the ticks are each
+        order's own and the server fills this with the whole line for one release,
+        for a tab still running the bundle before it; «ЗВ-5c» drops it. */
     route: ScanRouteSchema.optional(),
     /** The unit stage a pack must reach to count as done for its order. */
     ready_stage: z.string().optional(),
@@ -2560,12 +2554,6 @@ export const productionApi = {
     setPickMode: async (mode: PickMode): Promise<ProductionSettings> => {
         const res = await api.put<Envelope>(`${BASE}/pick-mode`, { mode });
         return validate(ProductionSettingsSchema, res.data, 'production/pick-mode');
-    },
-
-    /** «ЗВ-0a»: an empty set comes back as the server's own sentence on a 422. */
-    setRoute: async (route: ScanRoute): Promise<ProductionSettings> => {
-        const res = await api.put<Envelope>(`${BASE}/route`, route);
-        return validate(ProductionSettingsSchema, res.data, 'production/route');
     },
 
     /** Which printers a table may be sent to, and what prints when none is chosen. */

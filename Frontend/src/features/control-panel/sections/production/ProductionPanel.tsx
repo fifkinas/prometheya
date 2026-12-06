@@ -28,7 +28,6 @@ import PrintedLabelsCard from './PrintedLabelsCard';
 import ProductivityView from './ProductivityView';
 import ReadyTodayCard from './ReadyTodayCard';
 import ReconciliationView from './ReconciliationView';
-import ScanRouteCard from './ScanRouteCard';
 import StageWipCard from './StageWipCard';
 import TempoByArticleCard from './TempoByArticleCard';
 import WorkplacesCard from './WorkplacesCard';
@@ -312,7 +311,12 @@ export default function ProductionPanel({
                 <TabPanel id="tables" active={tab} nested={asked !== undefined}>
                     <div className="flex flex-col gap-6">
                         <CurrentBatteryCard />
-                        <ScanRouteCard />
+                        {/* «ЗВ-5» (P-183 S5): the plant card left for the order's form;
+                            this line stands one release where it stood, «ЗВ-5c» removes it. */}
+                        <p className="m-0 text-sm text-ink-muted">
+                            Етапи зі сканером тепер задають у кожному замовленні — у формі
+                            замовлення.
+                        </p>
                         <PrintedLabelsCard />
                         <LabelBinCard canErase={canErase} />
                         <WorkplacesCard canManageDevices={canManageDevices} />

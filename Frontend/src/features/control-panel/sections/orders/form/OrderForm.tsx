@@ -4,11 +4,14 @@ import { ArrowLeft } from 'lucide-react';
 
 import { ApiError } from '@/api/client';
 import {
+    FULL_LINE,
+    orderRoute,
     ordersApi,
     type OrderArticle,
     type OrderCheck,
     type OrderDetail,
     type OrderDraft,
+    type OrderRoute,
 } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
 import { Button, Card, DotRow, Skeleton } from '@/components/ui';
@@ -29,6 +32,7 @@ import {
     type OrderField,
     type Refusal,
 } from './refusal';
+import ScanStages from './ScanStages';
 import { FINE_POINTER, matchesNow, PHONE, useMedia } from './useMedia';
 import { CHECK_DELAY_MS, mintToken, termWarning } from './press';
 import {
@@ -46,17 +50,19 @@ interface Question {
     items: { battery_id: number; quantity: number }[];
     due_date: string | null;
     order_id: number | null;
+    /** «ЗВ-5»: the ticks as they stand — the date is walked over them. */
+    route: OrderRoute;
 }
 
 /** The key of the query that is not enabled yet: nothing typed is never sent. */
-const NO_QUESTION: Question = { items: [], due_date: null, order_id: null };
+const NO_QUESTION: Question = { items: [], due_date: null, order_id: null, route: FULL_LINE };
 
 const askPlant = (question: Question, signal?: AbortSignal): Promise<OrderCheck> =>
     ordersApi.checkStock(
         question.items,
         question.order_id === null
-            ? { due_date: question.due_date }
-            : { due_date: question.due_date, order_id: question.order_id },
+            ? { due_date: question.due_date, route: question.route }
+            : { due_date: question.due_date, order_id: question.order_id, route: question.route },
         signal,
     );
 
@@ -123,6 +129,11 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
         if (repeat) return linesOf(repeat.items, false);
         return [];
     });
+    // «ЗВ-5»: the order's own ticks; a new order — a repeat too — starts on the four work
+    // stages, a draft keeps what was ticked.
+    const [route, setRoute] = useState<OrderRoute>(() =>
+        order ? orderRoute(order) : (draft?.route ?? FULL_LINE),
+    );
     const [files, setFiles] = useState<PendingFile[]>([]);
     // D7: the token is minted with the draft and kept in it, so a reload
     // followed by the press still sends the first one.
@@ -145,6 +156,7 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
             lines,
             token,
             files: files.length,
+            route,
         },
         lastCustomer,
     );
@@ -195,6 +207,7 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
               })),
               due_date: due || null,
               order_id: order?.id ?? null,
+              route,
           }
         : null;
     const questionKey = question === null ? '' : JSON.stringify(question);
@@ -249,6 +262,7 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
             battery_id: line.battery_id,
             quantity: quantityOf(line.quantity) ?? 0,
         })),
+        route,
     });
 
     const save = useMutation({
@@ -387,6 +401,13 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
         if (question) askNow({ ...question, due_date: iso || null });
     };
 
+    // A tick is one deliberate move: the plant is asked at once, not after the typing pause.
+    const setRouteAndAsk = (next: OrderRoute) => {
+        touched();
+        setRoute(next);
+        if (question) askNow({ ...question, route: next });
+    };
+
     // An order being corrected arrives without the card's colour mark and
     // photo; the catalogue supplies them once it has loaded.
     const card = new Map((articles.data ?? []).map((article) => [article.id, article]));
@@ -478,6 +499,7 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
             errors={fieldErrors}
         />
     );
+    const stages = <ScanStages route={route} onChange={setRouteAndAsk} error={fieldErrors.route} />;
     const answer = <PlantAnswer state={plant} due={due || null} onSetDue={setDueAndAsk} />;
     const bar = (
         <PlaceBar
@@ -591,6 +613,7 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
                     </div>
                     <div className="flex flex-col gap-4">
                         {header}
+                        {stages}
                         {answer}
                         {bar}
                     </div>
@@ -600,6 +623,7 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
                     {band}
                     <div className={cardBox}>{linesBlock}</div>
                     {header}
+                    {stages}
                     {answer}
                     <div className={cardBox}>
                         {noteBlock}

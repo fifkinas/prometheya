@@ -395,16 +395,20 @@ class QueuedOrder:
     the rank of its placement among the orders (`placed_at`, then id) -- what
     a draft is set among, and what «pushed past its own term» is measured by.
     The walk itself reads neither: the list's order is the queue.
+
+    `route` is the order's own «Етапи зі сканером» («ЗВ-5», P-183): the
+    stages it adds work to, its bottleneck and its «done» are over these.
     """
 
     order_id: int
     rows: list[Row]
     due_date: date | None = None
     seq: int = 0
+    route: Route = FULL_ROUTE
 
 
 def estimate_queue(
-    window: Window, queue: list[QueuedOrder], today: date, route: Route = FULL_ROUTE
+    window: Window, queue: list[QueuedOrder], today: date
 ) -> dict[int, dict[str, Any]]:
     """Every order's answer, walking the queue once: what stands before an
     order is the work of the orders already walked.
@@ -412,16 +416,20 @@ def estimate_queue(
     An answer is one of three shapes: `done` (every pack is past the last
     ticked stage, «ВТК» on the full route), `unknown` with the stage that has
     no tempo yet, or the date with its basis. `ahead` is the ids of the orders
-    before it -- the screen names them «№ 11». Rates, the slowest stage and
-    «done» are over the route's ticked stages only («ЗВ-0a»).
+    before it -- the screen names them «№ 11».
+
+    Each order has its own route («ЗВ-5», P-183): the rates and the work
+    waiting ahead are kept for every stage of the line, an order adds work
+    only on its own ticked stages, and its slowest stage and «done» are read
+    over those -- an order that skips «Паяння» waits for nobody there.
     """
-    stages = route_stages(route)
-    outputs = {stage: stage_output(window, stage) for stage in stages}
-    rates = {stage: packs_a_day(window, stage) for stage in stages}
-    ahead_seconds = dict.fromkeys(stages, 0.0)
+    outputs = {stage: stage_output(window, stage) for stage in STAGES}
+    rates = {stage: packs_a_day(window, stage) for stage in STAGES}
+    ahead_seconds = dict.fromkeys(STAGES, 0.0)
     ahead_ids: list[int] = []
     answers: dict[int, dict[str, Any]] = {}
     for order in queue:
+        stages = route_stages(order.route)
         work, left, unknown = order_work(window, order.rows, stages)
         articles = _article_times(window, order.rows, stages)
         if not left:
@@ -575,7 +583,6 @@ def earliest_clean_due(
     queue: list[QueuedOrder],
     draft: QueuedOrder,
     today: date,
-    route: Route = FULL_ROUTE,
 ) -> date | None:
     """The earliest term at which the draft is ready in time and pushes nobody past theirs.
 
@@ -592,11 +599,11 @@ def earliest_clean_due(
     (`unknown`, or every pack already done). At most n + 1 walks with the
     draft plus one without, for a queue of n."""
     rest = [order for order in queue if order.order_id != draft.order_id]
-    before = estimate_queue(window, queue, today, route)
+    before = estimate_queue(window, queue, today)
     dated = [order for order in rest if order.due_date is not None]
     for place in range(len(dated) + 1):
         trial = [*rest[:place], draft, *rest[place:]]
-        answer = estimate_queue(window, trial, today, route)
+        answer = estimate_queue(window, trial, today)
         own = answer[draft.order_id]
         if own.get("state") != "estimate":
             return None

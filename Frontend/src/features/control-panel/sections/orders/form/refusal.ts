@@ -18,6 +18,8 @@ export const OrderFieldSchema = z.enum([
     'due_date',
     'note',
     'items',
+    // «ЗВ-5»: «Етапи зі сканером» — the server refuses an order with no tick.
+    'route',
 ]);
 export type OrderField = z.infer<typeof OrderFieldSchema>;
 
