@@ -543,6 +543,28 @@ every home session. `DELETE /auth/profile/home-login` switches it off;
 `DELETE …/sessions/{id}` ends one. `/auth/identify` carries `home_login` (the
 switch) on all three answers, so the login page knows whether to offer the door.
 
+**The phone says the road («СК-50», P-185 L4, 06.12.2026).** The switch had been
+on for a day and of 105 floor people 2 had a phone of their own bound, 1 a
+Telegram and 0 a home password: nothing on the phone said the road existed. So
+the cabinet's first screen («Сьогодні», `MobileAuth/components/HomeRoadCard.tsx`)
+carries one card, «Зарплата й виробіток з дому — два кроки», with
+«Підключити Telegram» and «Задати пароль для входу з дому»; a done step is
+ticked, a step not done opens «Мій профіль» scrolled to its block (`focus`
+on `MyProfileModal`). No route of its own: it reads `telegram_bound` and
+`password_login` from `GET /auth/profile` and the home block's
+`GET /auth/profile/home-login`, which carries two fields for it — `switch_on`
+(the plant's switch, so the card does not compare sentences) and
+`belt_lifts_at`, the moment a known phone under the 2 h belt may take both
+steps (`belt_lifts_at` of `worker_devices`, as `GET /auth/devices` names it in
+`can_answer_at`; null past the belt and on a phone the plant does not know).
+While it runs the card says
+«Можна буде о {гг:хх} — цей телефон щойно прив'язано». Not drawn while the switch is off (or a rolled-back server does not
+name it), for a password post, on a table session (both reads are refused
+there), and once both steps are done; «Не зараз» hides it on this phone for
+this person (`localStorage`, `prometheya.homeRoad.notNow.{payroll number}`, a
+refused storage hides it for the visit). The two blocks in «Мій профіль» stay
+as they are; the belt and «СК-48» are unchanged (P-185 L2, L3).
+
 **Signing in from home.** `POST /home/login` with the number and the password.
 The door FAILS CLOSED: it pings Redis first and answers 503 «Вхід з дому тимчасово
 недоступний» before reading any account, because `RateLimit` fails open and

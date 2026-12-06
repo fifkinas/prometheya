@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { Dashboard } from './Dashboard';
 import { authApi, type MyProduction, type MyTable } from '@/api/authService';
+import { homeApi } from '@/api/home.api';
 import { productionApi } from '@/api/production.api';
 import { ApiError, NetworkError } from '@/api/client';
 import { authKeys } from '@/api/queryKeys';
@@ -39,6 +40,26 @@ vi.mock('@/api/authService', async (importOriginal) => {
             getMyPay: vi.fn(),
         },
     };
+});
+
+// «СК-50»: the card about the road home reads the home block's state; off by
+// the plant's switch unless a test turns it on.
+const HOME_STATE = {
+    status: 'success',
+    available: false,
+    enabled: false,
+    set_at: null,
+    reason: null,
+    sessions: [],
+    switch_on: false,
+    belt_lifts_at: null,
+};
+vi.mock('@/api/home.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/home.api')>();
+    return { ...actual, homeApi: { ...actual.homeApi, blockState: vi.fn() } };
+});
+beforeEach(() => {
+    vi.mocked(homeApi.blockState).mockResolvedValue(HOME_STATE);
 });
 
 // Partial on both sides: `authService` parses its own answers with schemas
@@ -463,6 +484,31 @@ describe('Dashboard day picker', () => {
  * Invariant 29: a refused read is not an empty day. Both used to reach this
  * screen as `stats === null` and were drawn as the same blank «Огляд».
  */
+describe('Dashboard: the road home on the first screen («СК-50»)', () => {
+    it('stands on «Сьогодні» and a step opens «Мій профіль»', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getProfile).mockResolvedValue({
+            full_name: 'Тест Людина',
+            unique_code: '042',
+            specialization: null,
+            phone: null,
+            email: null,
+            editable: [],
+            telegram_bound: false,
+        });
+        vi.mocked(homeApi.blockState).mockResolvedValue({ ...HOME_STATE, switch_on: true });
+        renderCabinet();
+
+        const step = await screen.findByRole('button', { name: /Підключити Telegram/ });
+        expect(
+            screen.getByRole('heading', { name: 'Зарплата й виробіток з дому — два кроки' }),
+        ).toBeInTheDocument();
+        await user.click(step);
+
+        expect(screen.getByText('profile-modal-stub')).toBeInTheDocument();
+    });
+});
+
 describe('Dashboard when the chat went with a phone («СК-35»)', () => {
     const PROFILE = {
         full_name: 'Тест Людина',

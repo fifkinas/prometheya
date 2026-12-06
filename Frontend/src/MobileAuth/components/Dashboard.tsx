@@ -15,7 +15,7 @@ import { authApi } from '@/api/authService';
 import { authKeys } from '@/api/queryKeys';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { ChunkUnavailable } from '@/features/instructions/ChunkUnavailable';
-import MyProfileModal from '@/features/profile/MyProfileModal';
+import MyProfileModal, { type ProfileFocus } from '@/features/profile/MyProfileModal';
 import type { WorkerStats } from '@/api/stats.api';
 import {
     Avatar,
@@ -47,6 +47,7 @@ import { SelfProfile } from '@/features/people/SelfProfile';
 import { PayCard } from './PayCard';
 import { CabinetIdentity } from './CabinetIdentity';
 import { CabinetDayField } from './CabinetDayField';
+import { HomeRoadCard } from './HomeRoadCard';
 
 /**
  * The chat went with the phone that bound it («СК-35»): told on the next open of the
@@ -192,6 +193,12 @@ export function Dashboard({
 }: DashboardProps) {
     const logout = useLogout();
     const [profileOpen, setProfileOpen] = useState(false);
+    /** The block «Мій профіль» opens at, from a step of the card about home («СК-50»). */
+    const [profileFocus, setProfileFocus] = useState<ProfileFocus | undefined>(undefined);
+    const openProfile = (focus?: ProfileFocus) => {
+        setProfileFocus(focus);
+        setProfileOpen(true);
+    };
     const [badgeOpen, setBadgeOpen] = useState(false);
     // The card: the face, the post and whether «Мій бейдж» is offered («Т-7»).
     const { profile, offersBadge, ownPhoto } = useMyBadgeOffer();
@@ -362,7 +369,9 @@ export function Dashboard({
                             {panelAction.label}
                         </Button>
                     )}
-                    <ChatWentWithPhone onOpenProfile={() => setProfileOpen(true)} />
+                    <ChatWentWithPhone onOpenProfile={() => openProfile()} />
+                    {/* «СК-50»: the road home, until both steps are done or «Не зараз». */}
+                    <HomeRoadCard workerNumber={workerNumber} onOpen={openProfile} />
                     <TodayCard />
                     <TableCard
                         table={table}
@@ -478,7 +487,7 @@ export function Dashboard({
                             variant="secondary"
                             size="lg"
                             className="w-full"
-                            onClick={() => setProfileOpen(true)}
+                            onClick={() => openProfile()}
                         >
                             <UserRound size={16} aria-hidden="true" />
                             Налаштування акаунта
@@ -533,7 +542,12 @@ export function Dashboard({
                 </SubScreen>
             )}
 
-            {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
+            {profileOpen && (
+                <MyProfileModal
+                    onClose={() => setProfileOpen(false)}
+                    {...(profileFocus ? { focus: profileFocus } : {})}
+                />
+            )}
             {badgeOpen && (
                 <MyBadge
                     name={workerName}

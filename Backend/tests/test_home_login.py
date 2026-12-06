@@ -1344,6 +1344,40 @@ async def test_the_block_says_why_instead_of_a_button(
     assert (state["enabled"], state["reason"]) == (False, home_login.CHAT_CHANGED)
 
 
+async def test_the_block_state_carries_the_switch_and_the_belt_for_the_cabinet_card(
+    client, db, make_worker, known_phone_cookie, device_cookie
+):
+    """«СК-50»: the card reads the plant's switch and this phone's belt from the block's own read."""
+    await _switch(db, False)
+    old = await make_worker("worker", phone=_phone())
+    state = (await client.get(PROFILE_BLOCK, headers=await known_phone_cookie(old))).json()
+    assert (state["switch_on"], state["belt_lifts_at"]) == (False, None)
+
+    await _switch(db, True)
+    state = (await client.get(PROFILE_BLOCK, headers=await known_phone_cookie(old))).json()
+    assert (state["switch_on"], state["belt_lifts_at"]) == (True, None), "past the belt"
+
+    fresh = await make_worker("worker", phone=_phone())
+    headers = await known_phone_cookie(fresh, trusted_hours_ago=0.25)
+    await db.execute(
+        update(WorkerSession)
+        .where(WorkerSession.worker_id == fresh.id)
+        .values(created_at=now_kyiv() - timedelta(minutes=5))
+    )
+    await db.flush()
+    state = (await client.get(PROFILE_BLOCK, headers=headers)).json()
+    trusted_at = (
+        await db.execute(select(WorkerDevice.trusted_at).where(WorkerDevice.worker_id == fresh.id))
+    ).scalar_one()
+    assert state["belt_lifts_at"] == (trusted_at + worker_devices.BELT_WINDOW).isoformat()
+
+    stranger = await make_worker("worker", phone=_phone())
+    state = (await client.get(PROFILE_BLOCK, headers=await device_cookie(stranger))).json()
+    assert state["belt_lifts_at"] is None, (
+        "a phone the plant does not know is no «щойно прив'язано»"
+    )
+
+
 async def test_a_pending_promotion_reads_the_promotion_sentence_then_the_management_one(
     client, db, make_worker, auth_cookie, device_cookie, switch_on, outbox
 ):

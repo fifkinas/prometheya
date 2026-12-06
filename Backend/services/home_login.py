@@ -205,8 +205,9 @@ async def home_login_state(db: AsyncSession, worker: Worker, floor_proved: bool)
     """`GET /auth/profile/home-login`: what the block in «Мій профіль» draws.
 
     `available` says whether the PUT would be taken now; `reason` is the
-    sentence drawn instead of a button that would fail. Never the hash, never
-    the chat id.
+    sentence drawn instead of a button that would fail; `switch_on` is the
+    plant's switch, read by the cabinet's card («СК-50»). Never the hash,
+    never the chat id.
     """
     settings = await read_auth_settings(db)
     reason = home_door_open(worker, settings)
@@ -225,6 +226,9 @@ async def home_login_state(db: AsyncSession, worker: Worker, floor_proved: bool)
     return {
         "available": sentence is None,
         "enabled": enabled,
+        # «СК-50»: the cabinet's card about the road home is not drawn while
+        # the plant's switch is off — the fact, not a sentence to compare.
+        "switch_on": bool(settings is not None and settings.home_login_enabled),
         "set_at": worker.home_password_set_at.isoformat() if worker.home_password_set_at else None,
         "reason": sentence,
         "sessions": [
