@@ -35,9 +35,15 @@ from database.models import (
     MaterialTransaction,
     Workplace,
 )
-from services import card_needs, director_cells, foreman_service, order_stock, scan_write_off
+from services import (
+    card_needs,
+    director_cells,
+    foreman_service,
+    order_stock,
+    scan_write_off,
+    unit_labels,
+)
 from services import production_service as production
-from services import unit_labels
 from services.unit_labels import LabelRun
 from services.ws_manager import manager
 
