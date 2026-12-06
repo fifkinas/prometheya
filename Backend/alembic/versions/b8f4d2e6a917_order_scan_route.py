@@ -64,13 +64,34 @@ THROUGH: dict[str, tuple[str, ...]] = {
     "scan_packing": ("packed",),
 }
 
-ROUTE_SQL = " OR ".join(COLUMNS)
-ALL_NULL_SQL = " AND ".join(f"{column} IS NULL" for column in COLUMNS)
-ANY_NULL_SQL = " OR ".join(f"{column} IS NULL" for column in COLUMNS)
-
 
 def _sql_bool(value: bool) -> str:
     return "true" if value else "false"
+
+
+# Every clause is built once, here, from the literal tables above: SQL a
+# migration builds with an f-string interpolates constants only
+# (`tests/test_sql_surface.py`, «M2-20l»).
+ROUTE_SQL = " OR ".join(COLUMNS)
+ALL_NULL_SQL = " AND ".join(f"{column} IS NULL" for column in COLUMNS)
+ANY_NULL_SQL = " OR ".join(f"{column} IS NULL" for column in COLUMNS)
+ADD_SQL = ", ".join(f"ADD COLUMN IF NOT EXISTS {column} BOOLEAN" for column in COLUMNS)
+# The plant's ticks are values read from a row: they are bound, never written in.
+PLANT_SET_SQL = ", ".join(f"{column} = :{column}" for column in COLUMNS)
+THROUGH_SET_SQL = ", ".join(
+    f"{column} = COALESCE(shipped_stage, 'ready') IN ({', '.join(repr(stage) for stage in stages)})"
+    for column, stages in THROUGH.items()
+)
+FILL_SET_SQL = ", ".join(
+    f"{column} = COALESCE({column}, {_sql_bool(default)})" for column, default in DEFAULTS.items()
+)
+TIGHTEN_SQL = ", ".join(
+    f"ALTER COLUMN {column} SET DEFAULT {_sql_bool(default)}, ALTER COLUMN {column} SET NOT NULL"
+    for column, default in DEFAULTS.items()
+)
+DEFAULT_ROUTE_SQL = " AND ".join(
+    f"{column} = {_sql_bool(default)}" for column, default in DEFAULTS.items()
+)
 
 
 def _plant_ticks(bind: sa.engine.Connection) -> dict[str, bool]:
@@ -88,44 +109,33 @@ def _plant_ticks(bind: sa.engine.Connection) -> dict[str, bool]:
 
 def upgrade() -> None:
     bind = op.get_bind()
-    added = ", ".join(f"ADD COLUMN IF NOT EXISTS {column} BOOLEAN" for column in COLUMNS)
-    op.execute(f"ALTER TABLE {ORDERS} {added}")
+    op.execute(f"ALTER TABLE {ORDERS} {ADD_SQL}")
     op.execute(f"ALTER TABLE {ORDERS} DROP CONSTRAINT IF EXISTS {CK_ROUTE}")
 
     plant = _plant_ticks(bind)
-    plant_sql = ", ".join(f"{column} = {_sql_bool(plant[column])}" for column in COLUMNS)
     from_plant = bind.execute(
         sa.text(
-            f"UPDATE {ORDERS} SET {plant_sql} "
+            f"UPDATE {ORDERS} SET {PLANT_SET_SQL} "
             f"WHERE status IN ('placed', 'cancelled') AND {ALL_NULL_SQL}"
+        ),
+        plant,
+    ).rowcount
+
+    from_shipped = bind.execute(
+        sa.text(
+            f"UPDATE {ORDERS} SET {THROUGH_SET_SQL} WHERE status = 'shipped' AND {ALL_NULL_SQL}"
         )
     ).rowcount
 
-    through_sql = ", ".join(
-        f"{column} = COALESCE(shipped_stage, 'ready') IN "
-        f"({', '.join(repr(stage) for stage in stages)})"
-        for column, stages in THROUGH.items()
-    )
-    from_shipped = bind.execute(
-        sa.text(f"UPDATE {ORDERS} SET {through_sql} WHERE status = 'shipped' AND {ALL_NULL_SQL}")
+    filled = bind.execute(
+        sa.text(f"UPDATE {ORDERS} SET {FILL_SET_SQL} WHERE {ANY_NULL_SQL}")
     ).rowcount
-
-    fill_sql = ", ".join(
-        f"{column} = COALESCE({column}, {_sql_bool(default)})"
-        for column, default in DEFAULTS.items()
-    )
-    filled = bind.execute(sa.text(f"UPDATE {ORDERS} SET {fill_sql} WHERE {ANY_NULL_SQL}")).rowcount
 
     emptied = bind.execute(
-        sa.text(f"UPDATE {ORDERS} SET {plant_sql} WHERE NOT ({ROUTE_SQL})")
+        sa.text(f"UPDATE {ORDERS} SET {PLANT_SET_SQL} WHERE NOT ({ROUTE_SQL})"), plant
     ).rowcount
 
-    tighten = ", ".join(
-        f"ALTER COLUMN {column} SET DEFAULT {_sql_bool(default)}, "
-        f"ALTER COLUMN {column} SET NOT NULL"
-        for column, default in DEFAULTS.items()
-    )
-    op.execute(f"ALTER TABLE {ORDERS} {tighten}")
+    op.execute(f"ALTER TABLE {ORDERS} {TIGHTEN_SQL}")
     op.create_check_constraint(CK_ROUTE, ORDERS, ROUTE_SQL)
     print(
         "[MIGRATION] production_orders.scan_*: "
@@ -138,11 +148,10 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
-    default_sql = " AND ".join(
-        f"{column} = {_sql_bool(default)}" for column, default in DEFAULTS.items()
-    )
     forgotten = (
-        bind.execute(sa.text(f"SELECT count(*) FROM {ORDERS} WHERE NOT ({default_sql})")).scalar()
+        bind.execute(
+            sa.text(f"SELECT count(*) FROM {ORDERS} WHERE NOT ({DEFAULT_ROUTE_SQL})")
+        ).scalar()
         or 0
     )
     op.drop_constraint(CK_ROUTE, ORDERS, type_="check")
