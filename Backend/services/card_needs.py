@@ -91,9 +91,9 @@ async def needs_for(db: AsyncSession, battery_ids: Iterable[int]) -> dict[int, C
         derived = cells_line(series, parallel, cell_material_id)
         needs = CardNeeds(lines=lines)
         if derived is not None and all(m != derived[0] for m, _ in lines):
+            needs.derived_only = not needs.lines
             needs.lines.append(derived)
             needs.derived_material_id = derived[0]
-            needs.derived_only = not lines
         if needs.lines:
             out[battery_id] = needs
     return out
