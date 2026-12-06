@@ -17,6 +17,7 @@ vi.mock('@/api/director.api', () => ({
         deleteCell: vi.fn(),
         getCellManufacturers: vi.fn(),
         createCellManufacturer: vi.fn(),
+        getMaterials: vi.fn(),
     },
 }));
 
@@ -73,6 +74,7 @@ function renderPanel({ canManage = true }: { canManage?: boolean } = {}) {
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(directorApi.getCells).mockResolvedValue([EVE, CAPTURED]);
+    vi.mocked(directorApi.getMaterials).mockResolvedValue([]);
     vi.mocked(directorApi.getCellManufacturers).mockResolvedValue([
         { id: 1, code: 'eve', name: 'EVE', display_order: 1, is_active: true },
         { id: 2, code: 'samsung', name: 'Samsung', display_order: 2, is_active: true },
@@ -261,6 +263,7 @@ describe('the cell form', () => {
                 nominal_voltage_mv: null,
                 max_discharge_ma: null,
                 datasheet_url: null,
+                material_id: null,
             }),
         );
     });
