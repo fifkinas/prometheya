@@ -642,8 +642,32 @@ async def printers_name_fit(
 
     A route of its own rather than a field of `/printers`: that list is polled
     every fifteen seconds, and this lays out the whole catalogue.
+
+    `cure` («НЛ-4», F2): per printer, `draw` when a name kind that a card
+    overflows prints by the printer's font and «Друкувати малюнком» switches
+    it, `layout` when a saved «П-9» layout holds every such kind. A field
+    beside `data`, so an older panel reads the answer it always read.
     """
-    return {"status": "success", "data": await printer_admin_service.name_fit_by_printer(db)}
+    found, cures = await printer_admin_service.name_fit_report(db)
+    return {"status": "success", "data": found, "cure": cures}
+
+
+@router.post("/printers/{code}/draw-names")
+async def printer_draw_names(
+    code: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
+):
+    """«Друкувати малюнком» («НЛ-4», F2): the printer's mode and its name kinds' switch in one go.
+
+    One request and one transaction, journalled as the two panel changes it
+    stands for; refused with the reason when a saved layout holds every name
+    kind printed by the font, or there is none.
+    """
+    return {
+        "status": "success",
+        "data": await printer_admin_service.draw_names(db, code, current_user),
+    }
 
 
 class LabelRunDefaultBody(BaseModel):
