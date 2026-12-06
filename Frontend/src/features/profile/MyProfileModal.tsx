@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { authApi } from '@/api/authService';
@@ -45,15 +45,32 @@ import TelegramLinkBlock from './TelegramLinkBlock';
  */
 type Tab = 'me' | 'devices' | 'notifications' | 'settings';
 
+/** A block of the «me» tab the modal opens at («СК-50»: the cabinet card's two steps). */
+export type ProfileFocus = 'telegram' | 'home';
+
 interface MyProfileModalProps {
     onClose: () => void;
+    /** Scroll to this block once it is drawn; absent opens at the top, as always. */
+    focus?: ProfileFocus;
 }
 
-export default function MyProfileModal({ onClose }: MyProfileModalProps) {
+export default function MyProfileModal({ onClose, focus }: MyProfileModalProps) {
     const toast = useToast();
     const queryClient = useQueryClient();
 
     const [tab, setTab] = useState<Tab>('me');
+    // Once per open: a ref callback runs again on every render, and scrolling
+    // the person back while they type a password would be the modal fighting them.
+    const focused = useRef(false);
+    const focusRef = useCallback(
+        (target: ProfileFocus) => (el: HTMLDivElement | null) => {
+            if (!el || focus !== target || focused.current) return;
+            focused.current = true;
+            // Native and instant: no smooth scrolling anywhere (owner, 30.10.2026).
+            el.scrollIntoView?.({ block: 'start' });
+        },
+        [focus],
+    );
     // `null` means «ще не чіпали»: the field shows whatever the server last
     // answered. Seeding these from an effect would be a setState inside an
     // effect, and a half-typed number thrown away by the next refetch.
@@ -234,14 +251,20 @@ export default function MyProfileModal({ onClose }: MyProfileModalProps) {
                             {/* An account on a password post binds at the bot's
                                 own door, with its payroll number and password. */}
                             {profile.password_login !== true && (
-                                <TelegramLinkBlock
-                                    bound={profile.telegram_bound === true}
-                                    lostWithPhone={profile.telegram_lost_with_phone === true}
-                                />
+                                <div ref={focusRef('telegram')} data-focus="telegram">
+                                    <TelegramLinkBlock
+                                        bound={profile.telegram_bound === true}
+                                        lostWithPhone={profile.telegram_lost_with_phone === true}
+                                    />
+                                </div>
                             )}
                             {/* «СК-45», D5: under the Telegram it hangs on. A
                                 password post has its own door from home. */}
-                            {profile.password_login !== true && <HomeLoginBlock />}
+                            {profile.password_login !== true && (
+                                <div ref={focusRef('home')} data-focus="home">
+                                    <HomeLoginBlock />
+                                </div>
+                            )}
                         </div>
                     )}
                 </TabPanel>

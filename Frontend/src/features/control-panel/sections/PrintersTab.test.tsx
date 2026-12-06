@@ -31,6 +31,7 @@ vi.mock('@/api/staff.api', () => ({
         revokePrintAgent: vi.fn(),
         createNetworkPrinter: vi.fn(),
         getPrintersNameFit: vi.fn(),
+        drawNames: vi.fn(),
         getLabelRunDefault: vi.fn(),
         setLabelRunDefault: vi.fn(),
     },
@@ -181,7 +182,11 @@ beforeEach(() => {
     vi.mocked(staffApi.resetKioskPassword).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.getStationPrinters).mockResolvedValue({ pcs: [], cards_without_pc: [] });
     vi.mocked(productionApi.getWorkplaces).mockResolvedValue([]);
-    vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({});
+    vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({ names: {}, cure: {} });
+    vi.mocked(staffApi.drawNames).mockResolvedValue({
+        status: 'success',
+        data: { drawn_kinds: ['battery_spec'] },
+    });
     vi.mocked(staffApi.getLabelRunDefault).mockResolvedValue({ quantity: 10 });
     vi.mocked(foremanApi.checkSession).mockResolvedValue(sessionWith([]));
 });
@@ -692,10 +697,13 @@ describe('a printer that hangs off a station PC', () => {
 describe('«Назви, що не влазять» («НЛ-3b»)', () => {
     it('counts the cards per printer and links each to its card', async () => {
         vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({
-            spec: [
-                { id: 41, name: 'PRO-3S4P-21700-EVE50PL-01' },
-                { id: 42, name: 'PRO-4S4P-21700-EVE50PL-01' },
-            ],
+            names: {
+                spec: [
+                    { id: 41, name: 'PRO-3S4P-21700-EVE50PL-01' },
+                    { id: 42, name: 'PRO-4S4P-21700-EVE50PL-01' },
+                ],
+            },
+            cure: {},
         });
         renderTab();
 
@@ -707,12 +715,82 @@ describe('«Назви, що не влазять» («НЛ-3b»)', () => {
     });
 
     it('draws no line for a printer where every name fits', async () => {
-        vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({ spec: [] });
+        vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({
+            names: { spec: [] },
+            cure: {},
+        });
         renderTab();
 
         await screen.findByText('Великі наклейки');
         await waitFor(() => expect(staffApi.getPrintersNameFit).toHaveBeenCalled());
         expect(screen.queryByText(/Назви, що не влазять/)).toBeNull();
+    });
+});
+
+describe('«Друкувати малюнком» («НЛ-4», P-182 F2)', () => {
+    const LONG = { id: 41, name: 'PRO-3S4P-21700-EVE50PL-01' };
+    const DRAW_LINE = 'Назви, що не влазять: 1 — цей формат друкується шрифтом принтера.';
+    const PRESS = 'Друкувати малюнком';
+
+    it('names the font as the cause and switches the printer in one request', async () => {
+        vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({
+            names: { spec: [LONG] },
+            cure: { spec: 'draw' },
+        });
+        renderTab();
+        const user = userEvent.setup();
+
+        expect(await screen.findByText(DRAW_LINE)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: PRESS }));
+
+        await waitFor(() => expect(staffApi.drawNames).toHaveBeenCalledWith('spec'));
+        expect(staffApi.drawNames).toHaveBeenCalledTimes(1);
+        expect(
+            await screen.findByText('«Великі наклейки» тепер друкує назви малюнком'),
+        ).toBeInTheDocument();
+        await waitFor(() => expect(staffApi.getPrintersNameFit).toHaveBeenCalledTimes(2));
+    });
+
+    it('says the server reason under the press when it is refused', async () => {
+        const reason = 'Діє збережений макет — він друкується шрифтом принтера.';
+        vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({
+            names: { spec: [LONG] },
+            cure: { spec: 'draw' },
+        });
+        vi.mocked(staffApi.drawNames).mockRejectedValue(new ApiError(422, { detail: reason }));
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: PRESS }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(reason);
+        expect(screen.queryByText(/тепер друкує назви малюнком/)).toBeNull();
+    });
+
+    it('says a saved layout holds the font and offers nothing', async () => {
+        vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({
+            names: { spec: [LONG] },
+            cure: { spec: 'layout' },
+        });
+        renderTab();
+
+        expect(
+            await screen.findByText(
+                'Назви, що не влазять: 1 — діє збережений макет, він друкується шрифтом принтера.',
+            ),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: PRESS })).toBeNull();
+    });
+
+    it('keeps the bare count where the names overflow even drawn', async () => {
+        vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({
+            names: { spec: [LONG] },
+            cure: {},
+        });
+        renderTab();
+
+        expect(await screen.findByText('Назви, що не влазять: 1')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: PRESS })).toBeNull();
     });
 });
 

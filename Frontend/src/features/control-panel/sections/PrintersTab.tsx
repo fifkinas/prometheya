@@ -296,6 +296,18 @@ export default function PrintersTab() {
             toast.error(error.message || 'Не вдалося змінити спосіб друку', 6000),
     });
 
+    // «НЛ-4» (F2): «Друкувати малюнком» under a card whose names overflow the
+    // font — the printer's mode and its name stickers' «Малюнком» in one
+    // request. The toast names the printer; a refusal is said under the press,
+    // in the server's words, by that printer's line (`variables` says whose).
+    const drawNamesMutation = useMutation({
+        mutationFn: (printer: PrinterCard) => staffApi.drawNames(printer.code),
+        onSuccess: (_res, printer) => {
+            void refresh();
+            toast.success(`«${printer.label_uk}» тепер друкує назви малюнком`);
+        },
+    });
+
     // The proof beside the switch: that kind's own sticker, drawn, on its printer.
     const testKindMutation = useMutation({
         mutationFn: ({ kind }: { kind: LabelKindRow }) =>
@@ -488,7 +500,22 @@ export default function PrintersTab() {
                                 </span>
                             </Card>
                         </button>
-                        <NameFitLine names={nameFit.data?.[printer.code] ?? []} />
+                        <NameFitLine
+                            names={nameFit.data?.names[printer.code] ?? []}
+                            cure={nameFit.data?.cure[printer.code]}
+                            onDraw={() => drawNamesMutation.mutate(printer)}
+                            pending={
+                                drawNamesMutation.isPending &&
+                                drawNamesMutation.variables?.code === printer.code
+                            }
+                            error={
+                                drawNamesMutation.isError &&
+                                drawNamesMutation.variables?.code === printer.code
+                                    ? drawNamesMutation.error.message ||
+                                      'Не вдалося перевести принтер на малюнок'
+                                    : null
+                            }
+                        />
                     </div>
                 ))}
 

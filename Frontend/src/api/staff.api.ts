@@ -874,7 +874,18 @@ export const PrintersNameFitSchema = z.record(
     z.string(),
     z.array(z.object({ id: z.number().int(), name: z.string() })),
 );
-export type PrintersNameFit = z.infer<typeof PrintersNameFitSchema>;
+/**
+ * «НЛ-4» (P-182 F2): per printer, what the line under its card may offer —
+ * `draw` (its name kinds print by the font: «Друкувати малюнком»), `layout`
+ * (a saved «П-9» layout holds them on the font: said, nothing offered). A
+ * printer missing from the map offers nothing.
+ */
+export const PrintersNameCureSchema = z.record(z.string(), z.enum(['draw', 'layout']));
+export type PrintersNameCure = z.infer<typeof PrintersNameCureSchema>;
+export interface PrintersNameFit {
+    names: z.infer<typeof PrintersNameFitSchema>;
+    cure: PrintersNameCure;
+}
 
 /** «ДР-7»: the plant's first offer for a run by order, 1..200. */
 export const LabelRunDefaultSchema = z.object({ quantity: z.number().int() });
@@ -1616,11 +1627,25 @@ export const staffApi = {
 
     /** «НЛ-3b»: per printer code, the active cards whose name may not fit its roll. */
     getPrintersNameFit: async (): Promise<PrintersNameFit> => {
-        const res = await api.get<{ status: string; data: unknown }>(
+        const res = await api.get<{ status: string; data: unknown; cure?: unknown }>(
             '/api/v1/admin/printers/name-fit',
         );
-        return validate(PrintersNameFitSchema, res.data, 'admin/printers/name-fit');
+        return {
+            names: validate(PrintersNameFitSchema, res.data, 'admin/printers/name-fit'),
+            // A server from before «НЛ-4» names no cure: the line offers nothing.
+            cure: validate(PrintersNameCureSchema, res.cure ?? {}, 'admin/printers/name-fit'),
+        };
     },
+
+    /**
+     * «НЛ-4»: «Друкувати малюнком» — the printer's mode and its name kinds'
+     * «Малюнком» in one request, journalled by the server as one change.
+     */
+    drawNames: (code: string) =>
+        api.post<{ status: string; data: { drawn_kinds: string[] } }>(
+            `/api/v1/admin/printers/${encodeURIComponent(code)}/draw-names`,
+            {},
+        ),
 
     /** «ДР-7»: «Скільки етикеток пропонувати спочатку», the plant's one number. */
     getLabelRunDefault: async (): Promise<LabelRunDefault> => {

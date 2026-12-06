@@ -1493,12 +1493,28 @@ async def home_login_state(
     current_user: Worker = Depends(refuse_table_session_profile),
     db: AsyncSession = Depends(get_db),
 ):
-    """Whether the home door is on for this person, what to draw instead, and its phones."""
+    """Whether the home door is on for this person, what to draw instead, and its phones.
+
+    `belt_lifts_at` («СК-50»): when this phone, a known phone of this person
+    still under the 2 h belt, may bind Telegram and set the home password --
+    the moment `GET /auth/devices` names as `can_answer_at`, from the same
+    predicate. Null past the belt and on a phone the plant does not know. The
+    cabinet's card says «Можна буде о …» from it instead of offering two
+    presses whose routes would refuse.
+    """
     floor_proved = not floor_proof_required(current_user) or proved_today(
         getattr(request.state, "proved_at", None)
     )
     data = await home_login.home_login_state(db, current_user, floor_proved)
-    return {"status": "success", **data}
+    jti = session_id_of(request)
+    session, _device = await worker_devices.device_of_session(db, jti)
+    trusted = await worker_devices.trusted_device_of(db, jti, current_user.id)
+    lifts_at = worker_devices.belt_lifts_at(session, trusted) if trusted is not None else None
+    return {
+        "status": "success",
+        **data,
+        "belt_lifts_at": lifts_at.isoformat() if lifts_at is not None else None,
+    }
 
 
 @router.put(

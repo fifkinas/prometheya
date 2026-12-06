@@ -40,6 +40,13 @@ export const HomeLoginStateSchema = z.object({
     set_at: z.string().nullable(),
     reason: z.string().nullable(),
     sessions: z.array(HomeSessionRowSchema),
+    /**
+     * «СК-50»: the plant's switch «Вхід з дому для працівників». Optional so a
+     * rolled-back server, which answers without it, hides the cabinet's card.
+     */
+    switch_on: z.boolean().optional(),
+    /** «СК-50»: when this phone's 2 h belt lifts; null past it. Only on the GET. */
+    belt_lifts_at: z.string().nullable().optional(),
 });
 export type HomeLoginState = z.infer<typeof HomeLoginStateSchema>;
 

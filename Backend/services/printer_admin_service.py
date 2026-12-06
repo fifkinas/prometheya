@@ -67,6 +67,7 @@ from services.printer_service import (
     TRANSPORT_AGENT,
     TRANSPORT_TCP,
     card_rows,
+    drawn_kind,
     name_fit_line,
     network_probe,
     probe_printer,
@@ -295,12 +296,55 @@ _OVERFLOW_STATES = ("warn", "refused")
 async def name_fit_by_printer(db: AsyncSession) -> dict[str, list[dict[str, object]]]:
     """`{printer code: [{id, name}]}` -- the active cards whose name may not fit there («НЛ-3b»).
 
+    A printer that carries no name sticker is absent; one where everything
+    fits answers an empty list. The script `name_fit_report.py` reads this.
+    """
+    found, _cures = await name_fit_report(db)
+    return found
+
+
+async def name_fit_report(
+    db: AsyncSession,
+) -> tuple[dict[str, list[dict[str, object]]], dict[str, str]]:
+    """The overflowing cards per printer, and per printer the cure the line offers («НЛ-4», F2).
+
+    The cure is `draw` where a name kind that a card overflows still prints by
+    the printer's font and «Друкувати малюнком» can switch it (`draw_names`),
+    `layout` where every such kind is held by a saved «П-9» layout (the line
+    says so and offers nothing). No entry where only drawn kinds overflow: the
+    engine itself refused those, and no switch cures that.
+
     Four bounded reads, whatever the size of the catalogue: the printers'
     kinds, the tables that own a printer (their unit labels print on it), the
     active cards and their characteristic lines (which bound how large the
     spec sticker sets a name). The layouts themselves run in a thread (invariant 21).
-    A printer that carries no name sticker is absent; one where everything
-    fits answers an empty list.
+    """
+    plan = await _name_kind_plan(db)
+    cards = [
+        (row.id, row.name, TitleSetting(row.label_title_break, row.label_title_font))
+        for row in (
+            await db.execute(
+                select(
+                    BatteryConfig.id,
+                    BatteryConfig.name,
+                    BatteryConfig.label_title_break,
+                    BatteryConfig.label_title_font,
+                )
+                .where(BatteryConfig.is_active.isnot(False))
+                .order_by(BatteryConfig.name, BatteryConfig.id)
+            )
+        ).all()
+    ]
+    rows = await card_rows(db, [card_id for card_id, _name, _title in cards])
+    return await asyncio.to_thread(_overflow_names, plan, cards, rows)
+
+
+async def _name_kind_plan(db: AsyncSession) -> dict[str, list[str]]:
+    """`{printer code: [name kinds]}`: the name stickers each printer prints.
+
+    A kind's own printer (`label_kinds.printer_code`), and the unit label on
+    every printer an active table owns -- a station prints its unit labels
+    on the table's machine, whatever the kind's row points at.
     """
     kinds = (await db.execute(select(LabelKind.code, LabelKind.printer_code))).all()
     table_printers = set(
@@ -323,45 +367,45 @@ async def name_fit_by_printer(db: AsyncSession) -> dict[str, list[dict[str, obje
         on = plan.setdefault(str(printer_code), [])
         if UNIT_QR_KIND not in on:
             on.append(UNIT_QR_KIND)
-    cards = [
-        (row.id, row.name, TitleSetting(row.label_title_break, row.label_title_font))
-        for row in (
-            await db.execute(
-                select(
-                    BatteryConfig.id,
-                    BatteryConfig.name,
-                    BatteryConfig.label_title_break,
-                    BatteryConfig.label_title_font,
-                )
-                .where(BatteryConfig.is_active.isnot(False))
-                .order_by(BatteryConfig.name, BatteryConfig.id)
-            )
-        ).all()
-    ]
-    rows = await card_rows(db, [card_id for card_id, _name, _title in cards])
-    return await asyncio.to_thread(_overflow_names, plan, cards, rows)
+    return plan
+
+
+CURE_DRAW = "draw"
+CURE_LAYOUT = "layout"
 
 
 def _overflow_names(
     plan: dict[str, list[str]],
     cards: list[tuple[int, str, TitleSetting]],
     rows: dict[int, list[LabelRow]],
-) -> dict[str, list[dict[str, object]]]:
+) -> tuple[dict[str, list[dict[str, object]]], dict[str, str]]:
     found: dict[str, list[dict[str, object]]] = {}
+    cures: dict[str, str] = {}
     for code, kinds in plan.items():
         try:
             printer = printer_for(code)
         except KeyError:
             continue
-        found[code] = [
-            {"id": card_id, "name": name}
-            for card_id, name, title in cards
-            if any(
-                name_fit_line(kind, name, printer, title, rows.get(card_id))[0] in _OVERFLOW_STATES
+        names: list[dict[str, object]] = []
+        by_font: set[str] = set()
+        for card_id, name, title in cards:
+            over = [
+                kind
                 for kind in kinds
+                if name_fit_line(kind, name, printer, title, rows.get(card_id))[0]
+                in _OVERFLOW_STATES
+            ]
+            if over:
+                names.append({"id": card_id, "name": name})
+                by_font.update(kind for kind in over if not drawn_kind(kind, printer))
+        found[code] = names
+        if by_font:
+            held = all(
+                active_layout(kind, printer.width_mm, printer.height_mm) is not None
+                for kind in by_font
             )
-        ]
-    return found
+            cures[code] = CURE_LAYOUT if held else CURE_DRAW
+    return found, cures
 
 
 async def discover_new_printers(db: AsyncSession) -> list[dict[str, str]]:
@@ -800,6 +844,91 @@ async def set_label_kind_drawn(db: AsyncSession, code: str, drawn: bool, actor: 
     return _label_kind_dict(kind, [printer])
 
 
+DRAW_NAMES_NOTHING = "На цьому принтері немає наклейок із назвою, які друкуються шрифтом принтера."
+
+
+def _picture_lines(printer: Printer, kinds: list[LabelKind]) -> list[str]:
+    """Put `printer` on «Малюнок» and switch `kinds` on; the panel's own journal lines.
+
+    The same two lines the card's save and the kind's switch write
+    (`update_printer`, `set_label_kind_drawn`), so the journal reads one
+    press of «Друкувати малюнком» or one birth exactly as the two clicks it
+    stands for. Nothing is committed here.
+    """
+    lines: list[str] = []
+    if printer.print_mode != PRINT_MODE_PICTURE:
+        lines.append(
+            f"Змінив принтер «{printer.label_uk}» ({printer.code}): "
+            f"print_mode: {printer.print_mode} -> {PRINT_MODE_PICTURE}"
+        )
+        printer.print_mode = PRINT_MODE_PICTURE
+    for kind in kinds:
+        if not kind.drawn:
+            kind.drawn = True
+            lines.append(
+                f"Наклейки «{kind.label_uk}» на «{printer.label_uk}» тепер друкуються малюнком"
+            )
+    return lines
+
+
+async def draw_names(db: AsyncSession, code: str, actor: Worker) -> dict:
+    """«Друкувати малюнком» under «Назви, що не влазять» («НЛ-4», F2).
+
+    One request, one transaction: the printer goes to «Малюнок (рівні поля)»
+    and every name kind it prints by its font gets «Малюнком» -- except a kind
+    a saved «П-9» layout holds on this roll, which prints by the font whatever
+    the switch says (N4). Nothing to switch is refused with the reason: the
+    layout's sentence when a layout holds every such kind, otherwise that
+    there is no such kind. The text path stays; turning a kind off on the
+    panel is the rollback.
+    """
+    printer = await _load_printer(db, code)
+    names = (await _name_kind_plan(db)).get(code, [])
+    record = printer_for(code)
+    by_font = [kind for kind in names if not drawn_kind(kind, record)]
+    free = [
+        kind for kind in by_font if active_layout(kind, printer.width_mm, printer.height_mm) is None
+    ]
+    if not free:
+        raise ValidationError(DRAWN_LAYOUT_WINS if by_font else DRAW_NAMES_NOTHING)
+    rows = list((await db.execute(select(LabelKind).where(LabelKind.code.in_(free)))).scalars())
+    for line in _picture_lines(printer, rows):
+        await _log(db, actor, "Зміна", line)
+    await db.commit()
+    await refresh_printers(db)
+    logger.info(f"[PRINTERS] {actor.full_name}: {code} draws {', '.join(sorted(free))}")
+    kinds = list((await db.execute(select(LabelKind))).scalars().all())
+    return {
+        **_printer_dict(printer, kinds),
+        "drawn_kinds": sorted(free),
+    }
+
+
+async def _born_carrying_names(db: AsyncSession, printer: Printer, kind: LabelKind) -> bool:
+    """Whether `kind` is the first sticker on a server card and a name kind («НЛ-4», F1).
+
+    A card is created with no kind on it (`create_printer`); it «is added
+    with a name kind on it» when the first kind it receives is one. A table
+    printer -- a station card on a PC's agent, a network card (made for a
+    table, `create_network_printer`), or any card a table owns -- is born as
+    it always was, on the printer's font: the unit label's run time at a
+    station is the bench's question (N6), not this one.
+    """
+    if kind.code not in NAME_KINDS or printer.transport in (TRANSPORT_AGENT, TRANSPORT_TCP):
+        return False
+    others = await db.scalar(
+        select(func.count())
+        .select_from(LabelKind)
+        .where(LabelKind.printer_code == printer.code, LabelKind.code != kind.code)
+    )
+    if others:
+        return False
+    owned = await db.scalar(
+        select(func.count()).select_from(Workplace).where(Workplace.printer_id == printer.id)
+    )
+    return not owned
+
+
 async def assign_label_kind(db: AsyncSession, code: str, printer_code: str, actor: Worker) -> dict:
     """Send one kind of sticker to a different machine.
 
@@ -818,6 +947,8 @@ async def assign_label_kind(db: AsyncSession, code: str, printer_code: str, acto
     if was == printer_code:
         return {"code": kind.code, "label_uk": kind.label_uk, "printer_code": kind.printer_code}
 
+    # «НЛ-4», F1: asked before the move, while the card still holds what it held.
+    born = await _born_carrying_names(db, printer, kind)
     kind.printer_code = printer_code
     await _log(
         db,
@@ -825,6 +956,12 @@ async def assign_label_kind(db: AsyncSession, code: str, printer_code: str, acto
         "Зміна",
         f"Наклейки «{kind.label_uk}» тепер друкуються на «{printer.label_uk}» (було {was})",
     )
+    if born:
+        # A saved layout on this roll keeps the kind on the font (N4), so its
+        # switch would be refused; the card itself is still born on «Малюнок».
+        held = active_layout(kind.code, printer.width_mm, printer.height_mm) is not None
+        for line in _picture_lines(printer, [] if held else [kind]):
+            await _log(db, actor, "Зміна", line)
     await db.commit()
     await refresh_printers(db)
     logger.info(f"[ПРИНТЕРИ] {actor.full_name}: «{kind.label_uk}» -> «{printer.label_uk}»")
