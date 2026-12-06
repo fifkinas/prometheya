@@ -38,6 +38,7 @@ export default function ScanStages({
     error: string | undefined;
 }) {
     const titleId = useId();
+    const errorId = `${titleId}-refusal`;
     const last = lastStageWord(route);
     const skipped = unscannedWords(route);
     const alone = tickedCount(route) === 1;
@@ -54,7 +55,8 @@ export default function ScanStages({
             <div
                 role="group"
                 aria-labelledby={titleId}
-                aria-invalid={error ? true : undefined}
+                // A group cannot be `aria-invalid`; the refusal is read with it instead.
+                aria-describedby={error ? errorId : undefined}
                 className="flex flex-wrap gap-x-5"
             >
                 {KINDS.map((kind) => {
@@ -101,7 +103,11 @@ export default function ScanStages({
                 </p>
             )}
             {error && (
-                <p role="alert" className="m-0 text-[13px] font-semibold text-danger sm:text-xs">
+                <p
+                    id={errorId}
+                    role="alert"
+                    className="m-0 text-[13px] font-semibold text-danger sm:text-xs"
+                >
                     {error}
                 </p>
             )}

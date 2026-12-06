@@ -119,12 +119,11 @@ describe('ScanStages', () => {
         draw(FULL_LINE, 'Позначте хоча б один етап зі сканером');
         const block = document.getElementById('order-form-route');
         expect(block).not.toBeNull();
-        expect(screen.getByRole('alert')).toHaveTextContent(
-            'Позначте хоча б один етап зі сканером',
-        );
+        const refusal = screen.getByRole('alert');
+        expect(refusal).toHaveTextContent('Позначте хоча б один етап зі сканером');
         expect(screen.getByRole('group', { name: 'Етапи зі сканером' })).toHaveAttribute(
-            'aria-invalid',
-            'true',
+            'aria-describedby',
+            refusal.id,
         );
     });
 
