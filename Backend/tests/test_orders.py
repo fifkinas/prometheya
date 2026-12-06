@@ -156,6 +156,8 @@ async def test_placing_numbers_the_order_and_tells_three_audiences_not_the_place
         # «ЗВ-6»: the office attaches a truck's waybill with MANAGE_ORDERS alone.
         "may_waybill": True,
         "may_delete_waybill_file": True,
+        # «ЗВ-7»: only a shipped order is continued.
+        "may_continue": False,
     }
     assert order["shipments"] == []
     assert (order["shipped"], order["remaining"]) == (0, 1500)
@@ -409,8 +411,11 @@ async def test_shipping_is_the_plants_act_and_needs_every_pack_through_vtk(
         json={"customer": "x", "items": [{"battery_id": card.id, "quantity": 3}]},
         headers=auth_cookie(partner),
     )
-    assert edit.status_code == 409
-    assert edit.json()["detail"] == "Замовлення вже відвантажено — зміни неможливі, оформіть нове"
+    # «ЗВ-7»: a shipped order goes on only by a correction that leaves something owed.
+    assert edit.status_code == 422
+    assert (
+        edit.json()["detail"] == "Щоб продовжити замовлення, збільште кількість або додайте виріб"
+    )
 
 
 # ---------------------------------------------------------------------------

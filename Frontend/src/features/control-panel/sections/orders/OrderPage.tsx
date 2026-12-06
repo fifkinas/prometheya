@@ -1539,15 +1539,23 @@ export default function OrderPage({
                     </p>
                 )}
                 {order.status === 'shipped' && (
-                    <p className="mt-4 mb-0 rounded-md border border-success/30 bg-success/10 px-4 py-3 text-sm text-ink">
-                        Відвантажено {kyivDayClock(order.shipped_at)} · {order.shipped_by_name}
-                        {counted.shippedStage !== null && counted.shippedStage !== 'ready' && (
-                            <>
-                                <br />
-                                Відвантажено за етапом «{counted.word}».
-                            </>
+                    <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border border-success/30 bg-success/10 px-4 py-3 text-sm text-ink">
+                        <p className="m-0 min-w-0 flex-1 basis-64">
+                            Відвантажено {kyivDayClock(order.shipped_at)} · {order.shipped_by_name}
+                            {counted.shippedStage !== null && counted.shippedStage !== 'ready' && (
+                                <>
+                                    <br />
+                                    Відвантажено за етапом «{counted.word}».
+                                </>
+                            )}
+                        </p>
+                        {/* «ЗВ-7»: the same order goes on — the correction form, under its number. */}
+                        {order.acts.may_continue && (
+                            <Button size="sm" variant="outline" onClick={onEdit}>
+                                Продовжити замовлення
+                            </Button>
                         )}
-                    </p>
+                    </div>
                 )}
                 {notes.length > 0 && (
                     <div

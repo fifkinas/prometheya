@@ -352,6 +352,8 @@ export const OrderActsSchema = z.object({
     may_waybill: z.boolean().optional(),
     /** «Видалити файл» on a waybill scan — only while the order is in work. */
     may_delete_waybill_file: z.boolean().optional(),
+    /** «ЗВ-7»: «Продовжити замовлення» on a shipped order — `MANAGE_ORDERS`. */
+    may_continue: z.boolean().optional(),
 });
 export type OrderActs = z.infer<typeof OrderActsSchema>;
 

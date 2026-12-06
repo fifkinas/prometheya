@@ -1221,3 +1221,44 @@ describe('OrderPage — a truck and its waybill («ЗВ-6»)', () => {
         ).toBeInTheDocument();
     });
 });
+
+describe('OrderPage — a shipped order goes on («ЗВ-7»)', () => {
+    const shipped = {
+        status: 'shipped' as const,
+        shipped_at: '2026-10-05T15:00:00+03:00',
+        shipped_by_name: 'Мельник Олег',
+        shipped_stage: 'ready',
+    };
+
+    it('the banner offers «Продовжити замовлення» to the right and opens the correction', async () => {
+        const user = userEvent.setup();
+        const { onEdit } = renderPage(
+            orderDetail({
+                ...shipped,
+                acts: {
+                    may_edit: false,
+                    may_cancel: false,
+                    may_ship: false,
+                    ship_refusal: null,
+                    may_continue: true,
+                },
+            }),
+        );
+        await user.click(await screen.findByRole('button', { name: 'Продовжити замовлення' }));
+        expect(onEdit).toHaveBeenCalled();
+        expect(screen.queryByRole('button', { name: 'Виправити' })).not.toBeInTheDocument();
+    });
+
+    it('without the right, or from an older server, the banner has no button', async () => {
+        renderPage(
+            orderDetail({
+                ...shipped,
+                acts: { may_edit: false, may_cancel: false, may_ship: false, ship_refusal: null },
+            }),
+        );
+        expect(await screen.findByText(/Відвантажено .* · Мельник Олег/)).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Продовжити замовлення' }),
+        ).not.toBeInTheDocument();
+    });
+});

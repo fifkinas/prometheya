@@ -45,6 +45,7 @@ export function termWarning(check: OrderCheck | null, due: string | null): TermW
 
 export function pressLabel({
     editing,
+    continuing = false,
     short,
     total,
     due,
@@ -52,12 +53,15 @@ export function pressLabel({
     phone,
 }: {
     editing: boolean;
+    /** «ЗВ-7»: the correction of a shipped order returns it to work. */
+    continuing?: boolean;
     short: boolean;
     total: number;
     due: string | null;
     lines: number;
     phone: boolean;
 }): string {
+    if (continuing) return 'Повернути в роботу';
     if (editing) return 'Зберегти зміни';
     if (lines === 0) return 'Розмістити замовлення';
     if (short) return `Розмістити попри нестачу: ${pieces(total)} шт`;

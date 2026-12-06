@@ -968,3 +968,91 @@ describe('OrderForm — the scan stages of the order («ЗВ-5»)', () => {
         expect(tick('Паяння')).toBeChecked();
     });
 });
+
+describe('OrderForm — a shipped order goes on («ЗВ-7»)', () => {
+    const ARTICLE = 'PRO-3S4P-21700-EVE50PL-C01';
+    const shippedOrder = (due_date: string | null) =>
+        orderDetail({
+            id: 12,
+            status: 'shipped',
+            due_date,
+            shipped_at: '2026-10-05T15:00:00+03:00',
+            shipped_by_name: 'Мельник Олег',
+            items: [orderItem({ battery_id: 3, article: ARTICLE, quantity: 5, made: 5 })],
+            acts: {
+                may_edit: false,
+                may_cancel: false,
+                may_ship: false,
+                ship_refusal: null,
+                may_continue: true,
+            },
+        });
+
+    beforeEach(() => {
+        window.localStorage.clear();
+        vi.mocked(ordersApi.articles).mockResolvedValue(ARTICLES);
+        vi.mocked(ordersApi.customers).mockResolvedValue(['ТОВ «Дніпро-Енерго»']);
+        vi.mocked(ordersApi.correct).mockReset();
+        vi.mocked(ordersApi.get).mockReset();
+        vi.mocked(ordersApi.checkStock).mockReset();
+        vi.mocked(ordersApi.checkStock).mockResolvedValue(answer());
+    });
+
+    it('names itself, says what returns it to work, and presses «Повернути в роботу»', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.get).mockResolvedValue(shippedOrder(null));
+        vi.mocked(ordersApi.correct).mockResolvedValue(orderDetail({ id: 12 }));
+        const { onSaved } = renderForm({ orderId: 12 });
+
+        expect(
+            await screen.findByRole('heading', { name: /^Продовжити замовлення/ }),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Замовлення відвантажено повністю. Збільште кількість або додайте виріб — воно повернеться в роботу під тим самим номером.',
+            ),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/минув — вкажіть новий/)).not.toBeInTheDocument();
+
+        await user.clear(quantityOf(ARTICLE));
+        await user.type(quantityOf(ARTICLE), '8');
+        await user.click(screen.getByRole('button', { name: 'Повернути в роботу' }));
+        await waitFor(() => expect(onSaved).toHaveBeenCalledWith(12, []));
+        expect(vi.mocked(ordersApi.correct).mock.calls[0]?.[1]).toMatchObject({
+            items: [{ battery_id: 3, quantity: 8 }],
+        });
+    });
+
+    it('a term already past opens empty and says so, and a new term silences the note', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.get).mockResolvedValue(shippedOrder('2020-03-15'));
+        renderForm({ orderId: 12 });
+
+        expect(
+            await screen.findByText('Термін 15.03.2020 минув — вкажіть новий або залиште порожнім'),
+        ).toBeInTheDocument();
+        expect(screen.getByLabelText('Термін')).toHaveValue('');
+
+        await typeTerm(user, '12.12.2099');
+        expect(screen.getByLabelText('Термін')).toHaveValue('12.12.2099');
+        expect(screen.queryByText(/минув — вкажіть новий/)).not.toBeInTheDocument();
+    });
+
+    it('the correction of an order still in work keeps its past term and its own words', async () => {
+        vi.mocked(ordersApi.get).mockResolvedValue(
+            orderDetail({
+                id: 12,
+                due_date: '2020-03-15',
+                items: [orderItem({ battery_id: 3, article: ARTICLE, quantity: 5 })],
+            }),
+        );
+        renderForm({ orderId: 12 });
+
+        expect(
+            await screen.findByRole('heading', { name: /^Виправити замовлення/ }),
+        ).toBeInTheDocument();
+        expect(screen.getByLabelText('Термін')).toHaveValue('15.03.2020');
+        expect(screen.queryByText(/минув — вкажіть новий/)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Зберегти зміни' })).toBeInTheDocument();
+    });
+});

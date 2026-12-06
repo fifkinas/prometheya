@@ -160,6 +160,9 @@ def change_line(change: dict[str, Any]) -> str:
     if field == "route":
         # «ЗВ-5» (P-183 S7): the ticks before and after, in the stage words.
         return f"етапи: {_route_words(old)} → {_route_words(new)}"
+    if field == "status":
+        # «ЗВ-7» (P-183 C2): the marker a continue opens its revision with.
+        return "замовлення продовжено"
     word = FIELD_WORDS.get(str(field), str(field))
     return f"{word}: {old or '—'} → {new or '—'}"
 
@@ -361,13 +364,21 @@ async def _last_revisions(db: AsyncSession, order_ids: list[int]) -> dict[int, d
     return {rev.order_id: _revision_view(rev) for rev in rows.scalars().all()}
 
 
+def _revision_lines(changes: list[dict[str, Any]]) -> list[str]:
+    """The revision's lines; a continue («ЗВ-7») reads as one: «Замовлення продовжено: …»."""
+    if changes and changes[0].get("field") == "status":
+        rest = "; ".join(change_line(c) for c in changes[1:])
+        return [f"Замовлення продовжено: {rest}" if rest else "Замовлення продовжено"]
+    return [change_line(c) for c in changes]
+
+
 def _revision_view(rev: ProductionOrderRevision) -> dict[str, Any]:
     return {
         "revision": rev.revision,
         "changed_by_name": rev.changed_by_name,
         "changed_at": _iso(rev.changed_at),
         "changes": rev.changes or [],
-        "lines": [change_line(c) for c in rev.changes or []],
+        "lines": _revision_lines(rev.changes or []),
         "note": rev.note,
     }
 
@@ -407,6 +418,9 @@ def acts(order: ProductionOrder, view: dict[str, Any], viewer: Worker) -> dict[s
         # deleted only while the order is in work, like the order's own papers.
         "may_waybill": waybill_hand and order.status != "cancelled",
         "may_delete_waybill_file": waybill_hand and placed,
+        # «ЗВ-7» (P-183 C1): a shipped order goes on under its number by a
+        # correction that leaves something owed -- the correction's own right.
+        "may_continue": order.status == "shipped" and Permission.MANAGE_ORDERS in rights,
     }
 
 
@@ -929,9 +943,12 @@ def _placement_ranks(orders: list[ProductionOrder]) -> dict[int, int]:
 
 
 def _queued(
-    orders: list[ProductionOrder], counts: dict[int, dict[int, dict[str, int]]]
+    orders: list[ProductionOrder],
+    counts: dict[int, dict[int, dict[str, int]]],
+    ranks: dict[int, int] | None = None,
 ) -> list[eta.QueuedOrder]:
-    ranks = _placement_ranks(orders)
+    """The orders as the queue walks them; `ranks` when an order outside them is ranked too."""
+    ranks = ranks if ranks is not None else _placement_ranks(orders)
     return [
         eta.QueuedOrder(
             order_id=order.id,
@@ -983,6 +1000,17 @@ async def _placed_queue(db: AsyncSession) -> list[ProductionOrder]:
     )
 
 
+async def _shipped_order(db: AsyncSession, order_id: int) -> ProductionOrder | None:
+    """A shipped order with its items, the one a continue («ЗВ-7») puts back; None otherwise."""
+    return (
+        await db.execute(
+            select(ProductionOrder)
+            .where(ProductionOrder.id == order_id, ProductionOrder.status == "shipped")
+            .options(_with_items())
+        )
+    ).scalar_one_or_none()
+
+
 async def order_eta(db: AsyncSession, order: ProductionOrder) -> dict[str, Any] | None:
     """One order's answer: the whole queue is walked, because what stands before it counts."""
     queue = await _placed_queue(db)
@@ -1012,18 +1040,24 @@ async def draft_eta(
     `route` is the form's «Етапи зі сканером» as ticked («ЗВ-5», P-183 S6),
     so the date redraws when a tick moves; None -- an older tab -- is the
     moved order's own route, or the four work stages of a new order.
+
+    «ЗВ-7» (P-183 C2): a shipped order being continued is not in the queue
+    yet; it goes in as that order would on the press -- its own scans, ticks
+    and placement rank -- never as a new draft from nothing.
     """
     orders = await _placed_queue(db)
-    counts = await stage_counts(db, [o.id for o in orders])
+    continued = await _shipped_order(db, order_id) if order_id is not None else None
+    ranked = orders + ([continued] if continued is not None else [])
+    counts = await stage_counts(db, [o.id for o in ranked])
     today = today_kyiv()
     window = await eta_window(db, today)
-    queue = _queued(orders, counts)
-    ranks = {q.order_id: q.seq for q in queue}
-    moved = order_id is not None and order_id in ranks
-    draft_id = order_id if moved and order_id is not None else eta.DRAFT_ID
-    own_counts = counts.get(draft_id, {}) if moved else {}
+    ranks = _placement_ranks(ranked)
+    queue = _queued(orders, counts, ranks)
+    own = order_id is not None and order_id in ranks
+    draft_id = order_id if own and order_id is not None else eta.DRAFT_ID
+    own_counts = counts.get(draft_id, {}) if own else {}
     if route is None:
-        stored = next((o for o in orders if o.id == draft_id), None) if moved else None
+        stored = next((o for o in ranked if o.id == draft_id), None) if own else None
         route = order_route(stored) if stored is not None else FULL_ROUTE
     draft = eta.QueuedOrder(
         order_id=draft_id,
@@ -1033,7 +1067,7 @@ async def draft_eta(
         ],
         due_date=due_date,
         # A new draft is the newest placement; a moved order keeps its own rank.
-        seq=ranks[draft_id] if moved else len(queue),
+        seq=ranks[draft_id] if own else len(ranks),
         route=route,
     )
     before = eta.estimate_queue(window, queue, today)

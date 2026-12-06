@@ -438,9 +438,17 @@ async def update_order(
 
     `route` («ЗВ-5», P-183 S7): new ticks are one more correction, one line
     «етапи: було → стало»; None -- an older tab -- keeps the stored ones.
+
+    «ЗВ-7» (P-183 C1–C4): a shipped order is continued by the same correction
+    when, after it, some article is owed more than was sent -- it goes back in
+    work under its number, and the revision opens with a status marker. A
+    continue may not keep a term already past; a cancelled order is not
+    continued.
     """
     order = await _locked_order(db, order_id)
-    _assert_placed(order)
+    if order.status == "cancelled":
+        raise ConflictError("Замовлення скасовано — зміни неможливі, оформіть нове")
+    continuing = order.status == "shipped"
     customer = _customer(customer)
     external = _external_number(external_number)
     note_text = _note(note)
@@ -458,6 +466,12 @@ async def update_order(
         old = getattr(order, field)
         if (old or None) != (new or None):
             changes.append({"field": field, "old": old or None, "new": new or None})
+    kept_past = due_date is not None and due_date == order.due_date and due_date < today_kyiv()
+    if continuing and kept_past:
+        raise ValidationError(
+            f"Термін {day_words(due_date)} уже минув — вкажіть новий або приберіть його",
+            extra=where("due_date"),
+        )
     if due_date != order.due_date:
         _due(due_date)
         changes.append(
@@ -540,6 +554,16 @@ async def update_order(
                     "new": quantity,
                 }
             )
+    if continuing:
+        # Owed after the change: a raised quantity above what was sent, or a
+        # new article. Anything else would close the order again at once.
+        owes = any(
+            quantity > (sent.get(current[battery_id].id, 0) if battery_id in current else 0)
+            for battery_id, quantity in items
+        )
+        if not owes:
+            raise ValidationError(CONTINUE_OWES_NOTHING, extra=where("items"))
+        changes.insert(0, {"field": "status", "old": "shipped", "new": "placed"})
     if not changes:
         raise ValidationError("Нічого не змінено — виправте кількість, термін чи примітку")
 
@@ -563,9 +587,13 @@ async def update_order(
     order.items = kept
     # «ЗВ-1»: a short order is closed by bringing every quantity down to what
     # was sent -- the correction itself is the act that closes it.
-    closes = all(row.id is not None and row.quantity <= sent.get(row.id, 0) for row in order.items)
+    closes = not continuing and all(
+        row.id is not None and row.quantity <= sent.get(row.id, 0) for row in order.items
+    )
     if closes:
         _close(order, actor, new_route.last)
+    if continuing:
+        _reopen(order)
     # The answer follows the quantities: a correction upward can make the
     # order short, and the warehouse hears it the way it heard the placement.
     stock_before = order.stock_status
@@ -591,19 +619,28 @@ async def update_order(
             note=reason or None,
         )
     )
-    words = "; ".join(change_line(c) for c in changes)
+    # The status marker is the revision's; the journal and the notice say it in words.
+    told = [c for c in changes if c["field"] != "status"]
+    words = "; ".join(change_line(c) for c in told)
     closed_words = f"; {CLOSED_BY_CORRECTION}" if closes else ""
+    reopened_words = f"; {REOPENED}" if continuing else ""
     _journal(
         db,
         actor,
-        f"Змінив замовлення {order_title(order)} (виправлення {revision}): {words}{closed_words}",
+        f"Змінив замовлення {order_title(order)} (виправлення {revision}): "
+        f"{words}{closed_words}{reopened_words}",
     )
     await db.commit()
 
+    head = (
+        f"<b>{CONTINUED}: {order_title(order)}</b>"
+        if continuing
+        else f"<b>Замовлення {order_title(order)} змінено</b>"
+    )
     lines = [
-        f"<b>Замовлення {order_title(order)} змінено</b> ({html.escape(order.customer)})",
+        f"{head} ({html.escape(order.customer)})",
         f"Змінив(ла): {html.escape(actor.full_name)}",
-        *(html.escape(change_line(c)) for c in changes),
+        *(html.escape(change_line(c)) for c in told),
     ]
     if reason:
         lines.append(f"Пояснення: {html.escape(reason)}")
@@ -833,6 +870,20 @@ def _close(order: ProductionOrder, actor: Worker, stage: str, at: datetime | Non
     order.shipped_at = at or now_kyiv()
     order.shipped_by_name = actor.full_name
     order.shipped_stage = stage
+
+
+def _reopen(order: ProductionOrder) -> None:
+    """Back in work: a void that leaves something owed, or a continue («ЗВ-7», P-183 C2)."""
+    order.status = "placed"
+    order.shipped_at = None
+    order.shipped_by_name = None
+    order.shipped_stage = None
+
+
+# «ЗВ-7» (P-183 C1, C3): the refusals of a continue and the words it writes.
+CONTINUE_OWES_NOTHING = "Щоб продовжити замовлення, збільште кількість або додайте виріб"
+CONTINUED = "Замовлення продовжено"
+REOPENED = "замовлення знову в роботі"
 
 
 # ── The truck and its waybill («ЗВ-6», P-183 T1–T7) ─────────────────────────
@@ -1106,10 +1157,7 @@ async def void_shipment(
     if order.status == "shipped" and any(
         item.quantity > sent.get(item.id, 0) for item in order.items
     ):
-        order.status = "placed"
-        order.shipped_at = None
-        order.shipped_by_name = None
-        order.shipped_stage = None
+        _reopen(order)
         reopened = True
     item = next((item for item in order.items if item.id == row.item_id), None)
     name = article(item) if item is not None else "виріб"
