@@ -144,7 +144,7 @@ from database.models import (
 )
 from services import presence, worker_journal
 from services.admin_archive import _close_open_promotion
-from services.admin_authority import assert_can_manage
+from services.admin_authority import assert_can_manage, wears_programmer
 from services.admin_rights import FIRST_CREATOR_ID
 from services.director_attendance import void_marks_by_id
 from services.production_service import release_for_worker
@@ -399,6 +399,13 @@ WORKED_HOURS = "відпрацьовані години"
 STALE_PLAN = "Дані змінилися — перегляньте ще раз"
 NOT_FOUND = "Співробітника не знайдено"
 SAME_CARD = "Картку не можна об'єднати саму з собою"
+# «ДЛ-2» M3 (P-184 «В-126»): the actor's own card on either side. Without it a
+# keeper could pour a subordinate's shifts, output and payouts onto his own
+# card. The preview lists it as a blocker, so the press is never offered.
+OWN_CARD = "Власну картку об'єднує інший керівник."
+# «Програміст» is exempt from OWN_CARD (nobody stands above him), and keeps
+# the «ДЛ-1b» refusal for his own card as the duplicate only.
+PROGRAMMER_OWN_DUPLICATE = "Власну картку не об'єднують і не видаляють: це робить інший програміст"
 # A lock the act could not take at once (NOWAIT): nothing was written.
 BUSY = "Зараз хтось зберігає явку однієї з цих карток — повторіть за хвилину"
 LOCK_NOT_AVAILABLE = "55P03"
@@ -1036,12 +1043,28 @@ def _manager_rights_gap(removed: Worker, kept: Worker) -> set[str]:
     return {str(p) for p in set(permissions_for(removed)) - set(permissions_for(kept)) - floor}
 
 
+def own_card_refusal(actor: Worker, removed: Worker, kept: Worker) -> str | None:
+    """«ДЛ-2» M3: the sentence that refuses a merge touching the actor's own card.
+
+    Anybody but «Програміст»: his card on either side is merged by another
+    manager (`OWN_CARD`). «Програміст» is exempt — nobody stands above him —
+    except as the duplicate, the «ДЛ-1b» rule. The rank guard
+    (`assert_can_manage` over both cards) is a separate check and stays.
+    """
+    if wears_programmer(actor):
+        return PROGRAMMER_OWN_DUPLICATE if removed.id == actor.id else None
+    if actor.id in (removed.id, kept.id):
+        return OWN_CARD
+    return None
+
+
 def _card_blockers(removed: Worker, kept: Worker, actor: Worker) -> list[str]:
     blockers: list[str] = []
     if removed.id == FIRST_CREATOR_ID:
         blockers.append("Картку Творця не об'єднують і не видаляють")
-    if removed.id == actor.id:
-        blockers.append("Власну картку не об'єднують і не видаляють: це робить інший програміст")
+    own = own_card_refusal(actor, removed, kept)
+    if own:
+        blockers.append(own)
     if removed.is_hidden or kept.is_hidden:
         blockers.append("Прихована картка не об'єднується: спершу зніміть з неї приховування")
     if kept.archived_at is not None:
@@ -1595,6 +1618,11 @@ async def _merge(
     removed, kept = await _load_pair(db, removed_id, kept_id, actor, lock=True)
     assert_can_manage(actor, removed)
     assert_can_manage(actor, kept)
+    # «ДЛ-2» M3: the sentence itself, before the digest — a stale plan must not
+    # hide it behind «Дані змінилися».
+    own = own_card_refusal(actor, removed, kept)
+    if own:
+        raise ConflictError(own, code="merge_own_card")
     plan = await build_plan(db, removed, kept, actor)
     if plan.digest != digest:
         raise ConflictError(STALE_PLAN, code="merge_stale")

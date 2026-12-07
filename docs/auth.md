@@ -1530,7 +1530,7 @@ A senior appointed before Д1 may still wear `sub_admin` («К-N8», 11.09.2026)
 `approve_orders`, `assign_roles`, `delete_workers`, `erase_labels`, `export_salary`,
 `manage_devices`, `manage_orders`, `manage_system`, `manage_warehouse`, `view_as_other` — and the
 rule is one test over the whole enum: every bundle at rank ≥ `SUPERVISOR_RANK` holds every
-`Permission` except `PROGRAMMER_ONLY_PERMISSIONS` (`delete_action_logs`, `assign_external_posts`, and since «ДЛ-1b» `merge_workers`).
+`Permission` except `PROGRAMMER_ONLY_PERMISSIONS` (`delete_action_logs`, `assign_external_posts`; `merge_workers` stood there from «ДЛ-1b» until «ДЛ-2», 06.12.2026 — see «Who merges duplicate cards» below).
 The doors that stood at `FULL_AUTHORITY_RANK` open at rank 5 over a strictly lower target («Х-2»,
 `admin_authority.has_supervisor_authority`): the password reset, view-as, the two stealth switches,
 archiving and restoring management, management trainee promotions and the maintenance-key floors —
@@ -2296,6 +2296,34 @@ grants above its holder and `POWER_RANK` already watches every rank-4 account.
 options under those headings (`<optgroup>` through `Select`'s `group`), keeps
 the drag-order inside a heading, and greys an office post with the note for a
 reader without the key. `tests/test_office_posts.py`.
+
+### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
+
+The owner: the merge was built for HR and the keepers, and only the programmer
+held it. `merge_workers` («Об'єднує дублі карток і видаляє порожні картки») left
+`PROGRAMMER_ONLY_PERMISSIONS` and the group «Лише програміст» for «Дії над
+людьми», beside `archive_workers`, tickable like any other right; its
+`condition_uk` says the two guards below in words. `d6b3f9a2c847` seeds it on the
+builtin «Директор», «Керівник зміни» and «HR-Менеджер» by code and on the bundles
+of the posts `director`, `shift_supervisor`, `group_leader` and `hr_manager`,
+found by the post's code (`ON CONFLICT DO NOTHING`); `BUILTIN_ROLES` says the
+same. Not seeded: «Старший», «Бригадир» (`sub_admin`), «Бухгалтер». The
+downgrade takes it off every bundle but «Програміст» and out of the personal
+grants of everybody who does not wear «Програміст».
+
+Two guards keep it safe. **The ladder, unchanged:** `worker_merge` asks
+`assert_can_manage(actor, removed)` and `(actor, kept)`, so the actor stands
+above both cards — a group leader merges floor people and seniors, never an HR's
+card or another group leader's, and a phone that fills the kept card's gap opens
+an account only below the one who merged. **The own card, new (M3):** the
+actor's card on either side refuses with «Власну картку об'єднує інший
+керівник.» (`worker_merge.own_card_refusal`) — a blocker in the preview, so the
+press is never offered, and 409 `merge_own_card` at the press, read before the
+digest so a stale plan does not hide it. Without it a keeper could pour a
+subordinate's shifts, output and payouts onto his own card. «Програміст» is
+exempt (nobody stands above him) except as the duplicate, the «ДЛ-1b» sentence.
+No new screen: every press of the duplicates (`can('merge_workers')`) reads the
+person's effective rights. `tests/test_merge_rights.py`.
 
 ## Leaving the plant: archive or delete
 

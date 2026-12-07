@@ -332,11 +332,12 @@ async def test_the_empty_preview_counts_the_absences_and_lists_what_a_card_holds
 # -- the routes --------------------------------------------------------------
 
 
-async def test_a_director_is_refused_the_new_routes(client, make_worker, auth_cookie):
-    director = await make_worker("super_admin")
+async def test_a_senior_is_refused_the_new_routes(client, make_worker, auth_cookie):
+    """«ДЛ-2»: a director holds `merge_workers` since 06.12.2026; a senior never does."""
+    senior = await make_worker("senior")
     a = await make_worker()
     b = await make_worker()
-    headers = auth_cookie(director)
+    headers = auth_cookie(senior)
     answers = [
         await client.get(f"{ADMIN}/workers/duplicates", headers=headers),
         await client.get(f"{ADMIN}/workers/removals", headers=headers),

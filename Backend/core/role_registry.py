@@ -144,18 +144,22 @@ FULL_AUTHORITY_RANK = 6
 # here, always over a person strictly below the actor.
 SUPERVISOR_RANK = 5
 
-# The three rights no rank-5 or rank-6 bundle holds except «Програміст»: erasing
+# The two rights no rank-5 or rank-6 bundle holds except «Програміст»: erasing
 # the journal (maintenance, not management — the journal is the record of what
 # management did) and handing out the order partner's post («У-1», the owner's
-# «посада, яку може призначати лише програміст»), and merging two cards of one
-# person («ДЛ-1b»: it moves pay rows and has no undo). The rule «rank 5 and up hold
+# «посада, яку може призначати лише програміст»). The rule «rank 5 and up hold
 # every right but these» is tested over the whole enum (`test_permissions.py`),
 # so a right seeded to the director and forgotten on the shift lead fails CI.
+#
+# The merge of two cards of one person stood here from «ДЛ-1b» (25.11.2026)
+# until «ДЛ-2» (06.12.2026, P-184 «В-126»): the owner built it for HR and the
+# keepers, so it is a right like any other now, held by the director, the
+# shift lead, HR and the four management posts. What keeps it safe is the
+# ladder (the actor above BOTH cards) and the own-card refusal in
+# `services/worker_merge.own_card_refusal`, not this list.
 PROGRAMMER_ONLY_PERMISSIONS: tuple[Permission, ...] = (
     Permission.DELETE_ACTION_LOGS,
     Permission.ASSIGN_EXTERNAL_POSTS,
-    # «ДЛ-1b» (P-159 D10): merging duplicates and removing empty cards.
-    Permission.MERGE_WORKERS,
 )
 
 # The one right the two owners hold and the shift lead does not («И-5b»,
@@ -297,6 +301,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_ACCESSES,
             # 13.11.2026, «БХ-1»: the posts of «Інше», rank 5 and up.
             Permission.ASSIGN_OFFICE_POSTS,
+            # 06.12.2026, «ДЛ-2»: the merge of duplicate cards left the
+            # programmer's list — the owner named HR, the group leader, the
+            # shift supervisor, the director and above.
+            Permission.MERGE_WORKERS,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -387,7 +395,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_ACCESSES,
             # 13.11.2026, «БХ-1»: the posts of «Інше», rank 5 and up.
             Permission.ASSIGN_OFFICE_POSTS,
-            # 25.11.2026, «ДЛ-1b»: the merge of duplicates. This bundle only.
+            # 25.11.2026, «ДЛ-1b»: the merge of duplicates — this bundle only
+            # until «ДЛ-2» (06.12.2026) gave it to the keepers as well.
             Permission.MERGE_WORKERS,
         ],
     ),
@@ -488,6 +497,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # 13.11.2026, «БХ-1»: the posts of «Інше» — the owner named
             # «керівник зміни» first among those who assign them.
             Permission.ASSIGN_OFFICE_POSTS,
+            # 06.12.2026, «ДЛ-2»: the merge of duplicate cards, by the rank-5
+            # rule above and by the owner's own list.
+            Permission.MERGE_WORKERS,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -588,6 +600,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # holds neither SUBMIT_REPORTS nor PRINT_FOR_OTHERS, so there is no
             # roster or print screen for it to widen.
             Permission.LEAD_EVERYONE,
+            # 06.12.2026, «ДЛ-2»: the merge of duplicate cards — the owner built
+            # it to make HR's work easier. The ladder keeps it to cards below
+            # rank 4, and her own card is merged by somebody else.
+            Permission.MERGE_WORKERS,
         ],
     ),
     # «БХ-1» (the owner, 07.11.2026: the accountant has the list of all our
