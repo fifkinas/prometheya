@@ -333,7 +333,13 @@ class TestPayingThem:
         await payments.pay_days(db, person.id, [days_ago(2)], boss)
 
         entry = (
-            (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Оплати")))
+            (
+                await db.execute(
+                    select(AdminActionLog)
+                    .where(AdminActionLog.action_type == "Оплати")
+                    .order_by(AdminActionLog.id)
+                )
+            )
             .scalars()
             .all()[-1]
         )
@@ -370,7 +376,13 @@ class TestPayingThem:
         # The route keeps first–last for the callers that read it.
         assert result["period"] == f"{first:%d.%m.%Y}–{last:%d.%m.%Y}"
         entry = (
-            (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Оплати")))
+            (
+                await db.execute(
+                    select(AdminActionLog)
+                    .where(AdminActionLog.action_type == "Оплати")
+                    .order_by(AdminActionLog.id)
+                )
+            )
             .scalars()
             .all()[-1]
         )
@@ -743,7 +755,13 @@ class TestFlexiblePayments:
         await payments.void_payout(db, paid["payout_id"], boss)
 
         entry = (
-            (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Оплати")))
+            (
+                await db.execute(
+                    select(AdminActionLog)
+                    .where(AdminActionLog.action_type == "Оплати")
+                    .order_by(AdminActionLog.id)
+                )
+            )
             .scalars()
             .all()[-1]
         )

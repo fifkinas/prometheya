@@ -563,7 +563,13 @@ class TestAnswering:
         )
 
         entry = (
-            (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Оплати")))
+            (
+                await db.execute(
+                    select(AdminActionLog)
+                    .where(AdminActionLog.action_type == "Оплати")
+                    .order_by(AdminActionLog.id)
+                )
+            )
             .scalars()
             .all()[-1]
         )
@@ -574,7 +580,9 @@ class TestAnswering:
         line = (
             (
                 await db.execute(
-                    select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == person.id)
+                    select(WorkerJournalEntry)
+                    .where(WorkerJournalEntry.worker_id == person.id)
+                    .order_by(WorkerJournalEntry.id)
                 )
             )
             .scalars()
@@ -600,7 +608,9 @@ class TestAnswering:
         line = (
             (
                 await db.execute(
-                    select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == person.id)
+                    select(WorkerJournalEntry)
+                    .where(WorkerJournalEntry.worker_id == person.id)
+                    .order_by(WorkerJournalEntry.id)
                 )
             )
             .scalars()

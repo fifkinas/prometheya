@@ -403,7 +403,14 @@ class TestThePayoutVoidIsAStatus:
         await payments.void_payout(db, paid["payout_id"], boss)
 
         entry = (
-            (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Оплати")))
+            (
+                await db.execute(
+                    # Ordered by id: without ORDER BY Postgres may return the pay line last (run 702).
+                    select(AdminActionLog)
+                    .where(AdminActionLog.action_type == "Оплати")
+                    .order_by(AdminActionLog.id)
+                )
+            )
             .scalars()
             .all()[-1]
         )
