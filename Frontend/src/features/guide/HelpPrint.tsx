@@ -12,9 +12,14 @@ import { Actions, GuideSentenceLine, StepPicture } from './GuideViews';
  *
  * Page 1 is «Початок зміни» with the scanner's check code and the QR to the
  * phone's help; pages 2 and 3 are the twelve commonest problems
- * (`PAPER_CARDS`), six a page. `scripts/worker_guide/build.mjs` prints it to
- * the committed PDF with `?origin=` set to the plant's public address; opened
- * by hand it takes the address it was opened on.
+ * (`PAPER_CARDS`), six a page.
+ *
+ * The QR to the phone's help takes the address the page was opened on and
+ * nothing else: never a value from the URL. Workers are taught to scan the
+ * codes at their table, so a `?origin=` would let a crafted link print a
+ * sheet whose code leads to a fake sign-in. `scripts/worker_guide/build.mjs`
+ * opens the page at the plant's own address, serving every file from the
+ * local build, to print the committed PDF.
  */
 const PRINT_CSS = `
 @page { size: A4 portrait; margin: 0; }
@@ -27,17 +32,11 @@ const PRINT_CSS = `
 
 const PAGE = 'guide-print-page mx-auto flex h-[297mm] w-[210mm] flex-col overflow-hidden bg-surface p-[12mm] text-ink';
 
-function originOf(search: string): string {
-    const given = new URLSearchParams(search).get('origin');
-    if (given && /^https?:\/\/[^/\s]+$/.test(given)) return given;
-    return window.location.origin;
-}
-
 export default function HelpPrint() {
     useEffect(() => {
         document.title = GUIDE.title;
     }, []);
-    const origin = originOf(window.location.search);
+    const helpUrl = `${window.location.origin}/help`;
     const steps = cardsOf(START_GROUP, ALL_DEVICES);
     const cards = PAPER_CARDS.map(guideCardById).filter((card): card is GuideCard => card !== undefined);
 
@@ -72,8 +71,13 @@ export default function HelpPrint() {
                         <h2 className="text-[16pt] font-semibold">Перевірка сканера</h2>
                     </div>
                     <div className="flex items-center gap-[4mm] rounded-md border-2 border-ink p-[4mm]">
-                        <QRCodeSVG value={`${origin}/help`} size={110} level="M" marginSize={0} />
-                        <h2 className="text-[16pt] font-semibold">Допомога на телефоні</h2>
+                        <QRCodeSVG value={helpUrl} size={110} level="M" marginSize={0} />
+                        <div className="flex min-w-0 flex-col gap-[1mm]">
+                            <h2 className="text-[16pt] font-semibold">Допомога на телефоні</h2>
+                            <p className="text-[10pt] break-all" data-testid="help-url">
+                                {helpUrl}
+                            </p>
+                        </div>
                     </div>
                 </div>
                 <p className="mt-[5mm] text-[14pt] font-semibold">{GUIDE.last}</p>
