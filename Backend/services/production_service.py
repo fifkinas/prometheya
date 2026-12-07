@@ -420,7 +420,7 @@ INACTIVE_BATTERY = (
     "Картку «{name}» знято з виробництва. Виберіть іншу батарею або поверніть картку в довіднику."
 )
 QUANTITY_RANGE = "Кількість етикеток — від 1 до 200 за раз."
-TABLE_TAKEN = "Ваш стіл зайняв інший працівник. Відскануйте код стола ще раз."
+TABLE_TAKEN = "Ваш стіл зайняв інший працівник. Відскануйте код столу ще раз."
 # What the wall says when the table changed hands between the page it drew
 # and the button somebody pressed on it.
 TABLE_CHANGED_HANDS = "За столом тепер {name}. Оновіть сторінку і надрукуйте знову."

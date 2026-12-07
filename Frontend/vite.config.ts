@@ -41,7 +41,9 @@ export default defineConfig({
                 // Dockerfile deletes every map, and a sw.js pointing at one
                 // would only point at a 404.
                 sourcemap: false,
-                globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
+                // «ПГ-5b»: `webp` is the pictures of «Допомога за столом» — the
+                // station's drawer must open them with no server (P-174 D2).
+                globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json,webp}'],
                 // three.js is 622 KB raw / 156 KB gzipped and is asked for
                 // only by somebody who opened a 3D model. Precaching it would
                 // put it on every phone that installs the app, including the

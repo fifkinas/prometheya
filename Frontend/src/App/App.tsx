@@ -43,6 +43,9 @@ const StationApp = lazy(() => import('@/features/stations/StationApp.tsx'));
 const PersonnelBoard = lazy(() => import('@/features/personnel/PersonnelBoard.tsx'));
 // «Р-27» pass 3: one person's card and dossier as a page.
 const PersonPage = lazy(() => import('@/features/people/PersonPage.tsx'));
+// «ПГ-5b»: «Допомога за столом» on a phone and on paper; no sign-in.
+const HelpPage = lazy(() => import('@/features/guide/HelpPage.tsx'));
+const HelpPrint = lazy(() => import('@/features/guide/HelpPrint.tsx'));
 // The one route whose chunk the service worker does NOT precache
 // (vite.config.ts, «З-11»): the station screens install the precache and
 // never open an instruction. So it is also the one route whose import can
@@ -172,6 +175,11 @@ export default function App() {
                             any signed-in reader, the lists and one instruction. */}
                         <Route path="/instructions" element={<InstructionsViewer />} />
                         <Route path="/instructions/:id" element={<InstructionsViewer />} />
+                        {/* «Допомога за столом» («ПГ-5b»): open to anybody, it
+                            asks the server nothing. `/help/print` is the paper. */}
+                        <Route path="/help" element={<HelpPage />} />
+                        <Route path="/help/print" element={<HelpPrint />} />
+                        <Route path="/help/:id" element={<HelpPage />} />
                     </Routes>
                 </Suspense>
             </main>

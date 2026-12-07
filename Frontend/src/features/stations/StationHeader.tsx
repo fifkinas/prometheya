@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
-import type { StationView, TablePlan } from '@/api/production.api';
+import type { StationView, TablePlan, TablePrinter } from '@/api/production.api';
 import { Avatar, Modal } from '@/components/ui';
 import { printerLine } from '@/features/production/printerLine';
 import { stationKindLabel } from '@/features/production/stageLabels';
+import { guideCard, type GuideCardRef } from '@/features/guide/guide';
+import { WhatToDo } from '@/features/guide/WhatToDo';
 import { StationLoginModal } from '@/features/workplace/StationLoginModal';
 import { StationOccupiedModal } from '@/features/workplace/StationOccupiedModal';
 import type { StationLoginQr } from '@/hooks/useStationLoginQr';
@@ -68,6 +70,20 @@ function hmOf(at: number): string {
 
 const STRIP_ROW =
     'flex h-[clamp(44px,6vmin,64px)] min-w-0 items-center gap-[2vmin] overflow-hidden whitespace-nowrap text-st-body';
+
+/**
+ * «ПГ-5b»: which card of «Допомога за столом» a printer that will not print
+ * opens. A silent or never-heard PC is the button on the PC; a PC that does
+ * not see its printer is the cable; everything else is not mended at the table.
+ */
+function printerHelp(printer: TablePrinter): GuideCardRef {
+    if (printer.state === 'agent_no_device') return guideCard('printer-unseen');
+    // A PC removed from the system is also `agent_offline`; only its line tells.
+    if (printer.state === 'agent_offline' && !(printer.short ?? '').includes('прибрано')) {
+        return guideCard('printer-pc-off');
+    }
+    return guideCard('printer-setup');
+}
 
 /** The wall clock in the header's corner, to the minute. */
 function useMinuteClock(): string {
@@ -203,7 +219,7 @@ export default function StationHeader({
         // (`PrinterNotReadyNotice` reads `data-printer-folded`). Where the
         // strip's other words leave no room for one line (1024 px with the
         // kiosk's code beside it) it takes the strip's second line, never «…».
-        strip = printer.folded ? (
+        const line = printer.folded ? (
             <p
                 data-testid="printer-strip"
                 data-printer-folded=""
@@ -220,6 +236,13 @@ export default function StationHeader({
             <p data-testid="printer-strip" className="min-w-0 truncate font-semibold text-warning">
                 {printerLine(printer)}
             </p>
+        );
+        // «ПГ-5b» (P-174 D5 b): the press beside the sentence opens its card.
+        strip = (
+            <div className="flex min-w-0 items-center gap-[2vmin]">
+                {line}
+                <WhatToDo card={printerHelp(printer)} />
+            </div>
         );
     } else if (view.batch) {
         // «Р-27»: the last print job on an assembly table. The time estimate

@@ -388,7 +388,7 @@ async def test_an_unlock_to_a_screen_that_is_away_is_reported_as_a_failure(manag
     manager.disconnect(ws)
 
     # The code is spent either way — it reached a phone that used it — but the
-    # caller is told, so /auth/login answers «Екран стола не відповідає» instead of
+    # caller is told, so /auth/login answers «Екран столу не відповідає» instead of
     # reporting a success nobody saw.
     assert not await manager.send_auth_success(session.session_id, "007", "Робітник Тест")
 
