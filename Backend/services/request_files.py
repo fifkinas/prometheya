@@ -155,6 +155,11 @@ REQUEST_PROBE_TIMEOUT_S: float = 10
 # The remux reads the whole file (up to 50 MB) and writes it again, decoding
 # nothing; a phone's clip takes well under a second.
 REQUEST_REMUX_TIMEOUT_S: float = 20
+# A stream copy can be told to write far more than it reads — an MP4 whose
+# sample tables point many chunks at the same bytes — so the write is capped
+# (`-fs`), and a copy larger than its upload by more than a mebibyte is refused.
+REMUX_GROWTH_BYTES = 1024**2
+REMUX_MAX_OUTPUT_BYTES = MAX_VIDEO_BYTES + REMUX_GROWTH_BYTES
 # The demuxer is never guessed: it is the one the magic bytes already named.
 _DEMUXER = {"video/mp4": "mov", "video/webm": "matroska"}
 _MUXER = {
@@ -254,7 +259,9 @@ def _remux_argv(source: Path, target: Path, content_type: str) -> list[str]:
     The first video stream and the first audio stream, if any, are copied;
     data and subtitle tracks, chapters and every tag, global and per stream,
     are left behind. The rotation is the stream's display matrix (side data),
-    which `-map_metadata` does not touch.
+    which `-map_metadata` does not touch. The output is capped by `-fs`,
+    because sample tables that point many chunks at the same bytes make a
+    stream copy write far more than it reads.
     """
     return [
         "ffmpeg",
@@ -283,6 +290,8 @@ def _remux_argv(source: Path, target: Path, content_type: str) -> list[str]:
         "-1",
         "-map_chapters",
         "-1",
+        "-fs",
+        str(REMUX_MAX_OUTPUT_BYTES),
         *_MUXER[content_type],
         str(target),
     ]
@@ -319,6 +328,34 @@ def _remux(source: Path, target: Path, content_type: str) -> None:
             f"{written} bytes written): {tail}"
         )
         raise ValidationError(instruction_service.VIDEO_UNREADABLE)
+
+
+def _check_the_copy(
+    source: Path, stored: Path, byte_count: int, codec: str, content_type: str
+) -> int | None:
+    """Remux `source` into `stored` and prove the copy is the video that was checked.
+
+    Same first codec, and no more than `REMUX_GROWTH_BYTES` larger than the
+    upload: a stream copy that drops tracks and tags never grows by that much,
+    and one that does was told to by its sample tables. Returns the copy's
+    length in milliseconds.
+    """
+    _remux(source, stored, content_type)
+    stored_bytes = stored.stat().st_size
+    if stored_bytes > byte_count + REMUX_GROWTH_BYTES:
+        logger.warning(
+            f"[ЗВЕРНЕННЯ] A remuxed video grew from {byte_count} to {stored_bytes} bytes: refused"
+        )
+        raise ValidationError(instruction_service.VIDEO_UNREADABLE)
+    stored_codec, duration_ms = instruction_service.probe_video_file(
+        stored, timeout_s=REQUEST_PROBE_TIMEOUT_S
+    )
+    if stored_codec != codec:
+        logger.warning(
+            f"[ЗВЕРНЕННЯ] A remuxed video came out as {stored_codec}, not {codec}: refused"
+        )
+        raise ValidationError(instruction_service.VIDEO_UNREADABLE)
+    return duration_ms
 
 
 def prepare(path: Path) -> PreparedFile:
@@ -361,16 +398,12 @@ def prepare(path: Path) -> PreparedFile:
         if content_type == "video/webm" and codec not in instruction_service.WEBM_CODECS:
             raise ValidationError(instruction_service.VIDEO_CONTAINER.format(codec=codec))
         stored = path.with_name(f"stored-{uuid.uuid4().hex}.{_EXTENSIONS[content_type]}")
-        _remux(path, stored, content_type)
-        # The copy must still be the video that was checked: same first codec.
-        stored_codec, duration_ms = instruction_service.probe_video_file(
-            stored, timeout_s=REQUEST_PROBE_TIMEOUT_S
-        )
-        if stored_codec != codec:
-            logger.warning(
-                f"[ЗВЕРНЕННЯ] A remuxed video came out as {stored_codec}, not {codec}: refused"
-            )
-            raise ValidationError(instruction_service.VIDEO_UNREADABLE)
+        try:
+            duration_ms = _check_the_copy(path, stored, byte_count, codec, content_type)
+        except BaseException:
+            # A refused copy leaves nothing beside the upload for anyone to store.
+            stored.unlink(missing_ok=True)
+            raise
         return PreparedFile(
             kind="video",
             content_type=content_type,

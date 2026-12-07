@@ -1649,6 +1649,8 @@ class TestRemux:
         assert prepared.sha256 == hashlib.sha256(stored).hexdigest()
         assert prepared.sha256 != hashlib.sha256(raw).hexdigest()
         assert prepared.duration_ms is not None and 900 <= prepared.duration_ms <= 1100
+        # An honest copy does not grow past the upload's size plus a mebibyte.
+        assert prepared.byte_count <= len(raw) + 1024**2
 
     def test_a_webm_keeps_no_tags_either(self, tmp_path):
         _needs_ffmpeg()
@@ -1836,6 +1838,8 @@ class TestRemux:
             assert argv[argv.index("-map_chapters") + 1] == "-1"
             assert {"-dn", "-sn", "-nostdin"} <= set(argv)
             assert [argv[i + 1] for i, a in enumerate(argv) if a == "-map"] == ["0:v:0", "0:a:0?"]
+            assert argv[argv.index("-fs") + 1] == str(request_files.MAX_VIDEO_BYTES + 1024**2)
+            assert argv.index("-fs") > argv.index("-i")  # an output option
         assert mp4[mp4.index("-f") + 1] == "mov"
         assert webm[webm.index("-f") + 1] == "matroska"
         assert mp4[-3:] == ["-f", "mp4", str(tmp_path / "out")]
@@ -1920,6 +1924,33 @@ class TestRemuxFailures:
         with pytest.raises(instruction_service.ProbeUnavailableError) as raised:
             request_files.prepare(self._clip(tmp_path))
         assert raised.value.detail == request_files.REMUX_MISSING
+
+    def test_a_copy_that_grows_past_its_upload_is_refused_and_removed(
+        self, monkeypatch, tmp_path, caplog
+    ):
+        """Sample tables pointing many chunks at the same bytes make a stream
+        copy write far more than it reads; the copy must not reach the volume."""
+        from services import instruction_service
+
+        clip = self._clip(tmp_path)
+        upload_bytes = clip.stat().st_size
+
+        def balloons(source, target, content_type):
+            target.write_bytes(b"\x00" * (upload_bytes + 2 * 1024**2))
+
+        monkeypatch.setattr(request_files, "_remux", balloons)
+        with (
+            caplog.at_level(logging.WARNING, logger="prometheya"),
+            pytest.raises(ValidationError) as raised,
+        ):
+            request_files.prepare(clip)
+
+        assert raised.value.detail == instruction_service.VIDEO_UNREADABLE
+        assert [p.name for p in tmp_path.iterdir()] == ["upload"]
+        warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warned) == 1
+        assert str(upload_bytes) in warned[0]
+        assert str(upload_bytes + 2 * 1024**2) in warned[0]
 
     def test_a_copy_that_comes_out_another_codec_is_refused(self, monkeypatch, tmp_path):
         from services import instruction_service
