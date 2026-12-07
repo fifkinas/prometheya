@@ -609,8 +609,7 @@ class TestAnswering:
         assert line.action_type == "other"
         assert f"{days_ago(2):%d.%m.%Y}" in line.details
 
-    async def test_the_office_list_puts_the_newest_open_ask_on_top(self, db, make_worker):
-        # «ЗК» D11a: the worklist reads newest first, open rows above answered ones.
+    async def test_the_office_list_puts_the_longest_wait_on_top(self, db, make_worker):
         older = await make_worker("worker", full_name="Давній Тест")
         newer = await make_worker("worker", full_name="Свіжий Тест")
         first = await an_open_ask(db, older, kind="payout")
@@ -621,7 +620,7 @@ class TestAnswering:
         board = await worker_requests.list_requests(db)
 
         names = [r["worker_name"] for r in board["open"]]
-        assert names.index("Свіжий Тест") < names.index("Давній Тест")
+        assert names.index("Давній Тест") < names.index("Свіжий Тест")
 
     async def test_an_answered_ask_leaves_the_worklist_for_the_tail(self, db, make_worker):
         person = await make_worker("worker")

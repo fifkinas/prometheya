@@ -354,8 +354,8 @@ async def readers_of(db: AsyncSession) -> dict[str, list[str]]:
 
 
 async def list_requests(db: AsyncSession, kinds: tuple[str, ...] | None = None) -> dict[str, Any]:
-    """The office worklist (D11a): everything open, newest first, then a short
-    tail of answered ones, newest answer first, so «а що з учорашнім?» is
+    """The office worklist (D11a): everything open, the OLDEST ask on top (the
+    person who has waited longest is answered first), then a short tail of answered ones, newest answer first, so «а що з учорашнім?» is
     answerable from the same card.
 
     `kinds` is the reader's part, filtered here in SQL (D4) — the client never
@@ -371,7 +371,7 @@ async def list_requests(db: AsyncSession, kinds: tuple[str, ...] | None = None) 
         (
             await db.execute(
                 scoped(select(WorkerRequest).where(WorkerRequest.status == "open"))
-                .order_by(WorkerRequest.created_at.desc())
+                .order_by(WorkerRequest.created_at)
                 .limit(OFFICE_LIST_LIMIT)
             )
         )
