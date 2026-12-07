@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Banknote, ChevronLeft, ChevronRight, Loader2, TrendingUp } from 'lucide-react';
+import {
+    Banknote,
+    ChevronLeft,
+    ChevronRight,
+    Loader2,
+    MessageCircleQuestion,
+    TrendingUp,
+} from 'lucide-react';
 
 import { authApi } from '@/api/authService';
 import { authKeys } from '@/api/queryKeys';
@@ -23,6 +30,8 @@ import {
     useToast,
 } from '@/components/ui';
 import { findAbsenceReason } from '@/features/control-panel/sections/director.utils';
+import { RequestComposer } from '@/features/requests/RequestComposer';
+import { KIND_TITLES, PAY_KINDS } from '@/features/requests/requestWords';
 import {
     dateTime,
     dayMonth,
@@ -71,12 +80,8 @@ interface WorkerPayTabProps {
     onMonthChange: (month: string) => void;
 }
 
-/** What each ask is called on screen. The server has its own copy for Telegram. */
-const KIND_LABELS: Record<WorkerRequestKind, string> = {
-    payout: 'Виплата',
-    raise: 'Підвищення ставки',
-    dispute: 'Оскарження дня',
-};
+/** What each ask is called on screen — one dictionary with «Звернення» («ЗК-2»). */
+const KIND_LABELS: Record<WorkerRequestKind, string> = KIND_TITLES;
 
 const STATUS_LOOK: Record<
     WorkerRequest['status'],
@@ -124,6 +129,8 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
      * only way to file it was to find a row that was there.
      */
     const [disputeNeedsDay, setDisputeNeedsDay] = useState(false);
+    /** «Інше питання про оплату» («ЗК-2», P-180 D2b): the written form, kind `pay`. */
+    const [writing, setWriting] = useState(false);
 
     const reads = useCabinetReads();
     const asks = !reads.home;
@@ -133,6 +140,12 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
         queryKey: authKeys.myRequests(),
         queryFn: () => authApi.getMyRequests(),
         enabled: asks,
+    });
+    // Who reads a pay question (D2a), asked only once the form is opened.
+    const appeals = useQuery({
+        queryKey: authKeys.myAppeals(),
+        queryFn: () => authApi.getMyAppeals(),
+        enabled: asks && writing,
     });
 
     const ask = useMutation({
@@ -201,6 +214,9 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
         ...data.absences.map((a) => ({ date: a.date, day: null, absence: a.reason })),
     ].sort((a, b) => a.date.localeCompare(b.date));
 
+    // The pay asks only: «Помилка в програмі» and «Інше» live in «Мій профіль».
+    const payAsks = (requests.data ?? []).filter((request) => PAY_KINDS.includes(request.kind));
+
     const openDispute = (date: string) => {
         setDisputeText('');
         setDisputeNeedsDay(false);
@@ -256,11 +272,12 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                 </Card>
             )}
 
-            {/* THE TWO ASKS THAT NAME NO DAY. A third — «Оскаржити день» —
-                sits on the day it is about, because a dispute that does not
-                name its day gives the office nothing to check. */}
+            {/* THE ASKS THAT NAME NO DAY. «Оскаржити день» sits on the day
+                it is about, because a dispute that does not name its day gives
+                the office nothing to check. The fourth press («ЗК-2»)
+                is a question about pay in the person's own words. */}
             {asks && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <Button
                         variant="secondary"
                         size="lg"
@@ -278,6 +295,10 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                     >
                         <TrendingUp size={16} aria-hidden="true" />
                         Попросити підвищення
+                    </Button>
+                    <Button variant="secondary" size="lg" onClick={() => setWriting(true)}>
+                        <MessageCircleQuestion size={16} aria-hidden="true" />
+                        Інше питання про оплату
                     </Button>
                 </div>
             )}
@@ -419,9 +440,9 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                                 Спробувати ще раз
                             </Button>
                         </div>
-                    ) : requests.data && requests.data.length > 0 ? (
+                    ) : payAsks.length > 0 ? (
                         <ul className="flex flex-col gap-3">
-                            {requests.data.map((request) => (
+                            {payAsks.map((request) => (
                                 <li
                                     key={request.id}
                                     className="flex flex-col gap-1 border-b border-line pb-3 last:border-0 last:pb-0"
@@ -532,6 +553,27 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                         onChange={(e) => setDisputeText(e.target.value)}
                     />
                 </label>
+            </Modal>
+
+            <Modal
+                isOpen={asks && writing}
+                onClose={() => setWriting(false)}
+                title="Інше питання про оплату"
+                size="md"
+                placement="bottom"
+            >
+                <RequestComposer
+                    topics={['pay']}
+                    initialKind="pay"
+                    readers={appeals.data?.readers}
+                    onBack={() => setWriting(false)}
+                    backLabel="До оплати"
+                    page={window.location.pathname}
+                    onChanged={() => {
+                        void queryClient.invalidateQueries({ queryKey: authKeys.myRequests() });
+                        void queryClient.invalidateQueries({ queryKey: authKeys.myAppeals() });
+                    }}
+                />
             </Modal>
         </div>
     );

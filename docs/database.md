@@ -607,6 +607,45 @@ records what was asked and what was answered, both halves dated.
 
 `tests/test_worker_requests.py`.
 
+### The written kinds and their files («ЗК-1», `e4a7c9d2f816`)
+
+«Мій профіль › Звернення» writes into the same table rather than a second
+worklist (P-180 D1): three more kinds, `pay` («питання про оплату»), `other`
+(«інше») and `bug` («помилка в програмі»).
+
+- **`message` widens to 2 000** and is required for the three
+  (`ck_worker_requests_message`); the old three keep 500 in the service.
+  **A closed written row carries its answer in words**
+  (`ck_worker_requests_answer_words`) — an answer with no words is not an
+  answer.
+- **`uq_worker_requests_open_kind` narrows to `kind IN ('payout', 'raise')`**:
+  one open payout ask is a rule, one open bug report is not — two bugs are two
+  rows. The written kinds are bounded instead by a count of five a person a
+  Kyiv day, read from the rows in SQL (`worker_requests.WRITTEN_PER_DAY`) so it
+  survives a Redis flush.
+- **New columns:** `worker_post` (the author's post at writing, for the
+  programmer's Telegram line and the office card), `context` (JSONB, a bug's
+  whitelisted description of where it was written — version, page, browser,
+  screen, online, table; never a name, token or cookie), `seen_at` and
+  `seen_by_name` (`ck_worker_requests_seen`: both or neither), `handed_at`,
+  `handed_by_name` and `handed_from` (`ck_worker_requests_handed`: all three
+  or none, and only between the written kinds).
+- **`worker_request_files`** holds one row per photo or video: the request
+  (`fk_worker_request_files_request_id`, `ON DELETE CASCADE`), `kind`, the
+  allowlisted `content_type` (`ck_worker_request_files_type`: a photo is
+  `image/webp`, a video `video/mp4` or `video/webm`), `byte_count`, `sha256`,
+  `storage_path` (`<request id>/<uuid>.<ext>`, unique), the label `filename`,
+  `width`/`height` or `duration_ms`, the uploader and the time. **The bytes are
+  not in the database** — they live on the `request_media` volume, outside the
+  dump (`docs/backups.md`); nothing deletes a row or a file.
+- **The downgrade** takes both new rights off every bundle and personal array,
+  drops the files table, deletes the rows of the three new kinds and cuts any
+  message over 500 characters back to 500 before the old CHECK and index
+  return — each count printed. The repair checker proves upgrade, downgrade
+  and re-upgrade on a database holding a written row and a file.
+
+`tests/test_staff_requests.py`.
+
 ## When a trial period ends (`specializations.is_trainee`, `trainee_promotions`, `c4d8b1f7a293`)
 
 The plant has had trainee posts since `d7f2c5e8a9b4` and, until 27.08.2026, no

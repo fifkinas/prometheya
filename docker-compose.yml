@@ -179,6 +179,11 @@ services:
       # /tmp, which every deploy empties; the backend's alone, and never in
       # the image (docs/backups.md, «The copy that waits on the server»).
       - backup_spool:/var/spool/prometheya/backups
+      # «ЗК-1»: the photos and videos on workers' «Звернення». The backend's
+      # alone, outside the image and outside the nightly dump -- a dead disk
+      # loses them while the words and answers survive (docs/backups.md).
+      # Nothing deletes a file; the backend refuses new ones past 20 GiB.
+      - request_media:/var/lib/prometheya/request_media
       # The password vault's SEALED copies («В-32»), read-only: the nightly
       # backup job puts the newest on Drive beside the dump. NOT the vault's
       # data -- read access to `vault_data` is the vault's server side (the
@@ -589,6 +594,8 @@ volumes:
   model_spool:
   # «И-13»: sealed database copies waiting for Drive -- at most six, the backend's alone.
   backup_spool:
+  # «ЗК-1»: files of workers' «Звернення» -- the backend's alone, not in the dump.
+  request_media:
   # The vault's db.sqlite3, rsa_key*, config.json and attachments/.
   vault_data:
   # The vault's sealed copies («В-32»): written by vault_backup, read by the backend.

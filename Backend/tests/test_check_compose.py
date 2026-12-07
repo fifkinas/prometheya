@@ -863,6 +863,19 @@ def test_the_repositorys_own_compose_files_pass(tmp_path: Path, quarantine: bool
         for m in backend_mounts
         if m.get("source") == "backup_spool"
     ] == [("volume", "/var/spool/prometheya/backups", False)]
+    # «ЗК-1»: the files of workers' «Звернення» are the backend's alone, in a
+    # named volume outside the image and the dump, and writable there.
+    keepers = sorted(
+        name
+        for name, service in config["services"].items()
+        if any(m.get("source") == "request_media" for m in service.get("volumes", []))
+    )
+    assert keepers == ["backend"]
+    assert [
+        (m["type"], m["target"], m.get("read_only", False))
+        for m in backend_mounts
+        if m.get("source") == "request_media"
+    ] == [("volume", "/var/lib/prometheya/request_media", False)]
     readers = sorted(
         name
         for name, service in config["services"].items()

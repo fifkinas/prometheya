@@ -459,11 +459,14 @@ that `exp` is present, but does not enforce `exp`: it is the row's
 decides when the cookie ends and the person reads the sentence below. HttpOnly, `Secure` by `COOKIE_SECURE`, SameSite lax, and
 `Path=/api/v1/home`: a browser never sends it to a route that acts. Only
 `api/routers/home.py` depends on `get_home_user`, and that router only reads:
-`check`, `profile`, `pay`, `production`, `production/days`, each calling the
-cabinet's own service with the session's worker id and dropping every field that
-names another person (`marked_by`, `voided_by_name`, `found_by_name`, at any
-depth). No instruction, request, attendance mark, badge, PIN, table, print,
-device list or socket.
+`check`, `profile`, `pay`, `production`, `production/days` and, since «ЗК-2»,
+`requests`, each calling the cabinet's own service with the session's worker id
+and dropping every field that names another person (`marked_by`,
+`voided_by_name`, `found_by_name`, at any depth; `requests` also drops
+`resolved_by_name` and carries a file COUNT, never a file). No instruction,
+writing of a request, upload, attendance mark, badge, PIN, table, print, device
+list or socket — «Звернення» are written at the plant (P-180 D3, the owner's
+q1 «a» of 06.12.2026).
 
 **Ninety days, fixed.** A home session lives `HOME_SESSION_DAYS = 90` from its
 birth and is never renewed by use; at most `MAX_LIVE_HOME_SESSIONS = 3` live per
@@ -1530,7 +1533,7 @@ A senior appointed before Д1 may still wear `sub_admin` («К-N8», 11.09.2026)
 `approve_orders`, `assign_roles`, `delete_workers`, `erase_labels`, `export_salary`,
 `manage_devices`, `manage_orders`, `manage_system`, `manage_warehouse`, `view_as_other` — and the
 rule is one test over the whole enum: every bundle at rank ≥ `SUPERVISOR_RANK` holds every
-`Permission` except `PROGRAMMER_ONLY_PERMISSIONS` (`delete_action_logs`, `assign_external_posts`; `merge_workers` stood there from «ДЛ-1b» until «ДЛ-2», 06.12.2026 — see «Who merges duplicate cards» below).
+`Permission` except `PROGRAMMER_ONLY_PERMISSIONS` (`delete_action_logs`, `assign_external_posts`, and since «ЗК-1» `answer_bug_reports`; `merge_workers` stood there from «ДЛ-1b» until «ДЛ-2», 06.12.2026 — see «Who merges duplicate cards» below) and `OWNERS_ONLY_PERMISSIONS` (`manage_accesses`, and since «ЗК-1» `answer_staff_requests` — see «Who reads «Звернення»» below).
 The doors that stood at `FULL_AUTHORITY_RANK` open at rank 5 over a strictly lower target («Х-2»,
 `admin_authority.has_supervisor_authority`): the password reset, view-as, the two stealth switches,
 archiving and restoring management, management trainee promotions and the maintenance-key floors —
@@ -2337,6 +2340,42 @@ included; a stored plan without a role is unreadable below full authority.
 Before this a group leader holding the new right read an HR card's contacts
 off its tombstone.
 
+### Who reads «Звернення» («ЗК-1», P-180 D4, 07.12.2026)
+
+The workers' written requests from «Мій профіль › Звернення» are read by part,
+each part by its own right, and nobody else sees a row of it:
+
+| Kind | Topic | Right | Builtins holding it |
+|---|---|---|---|
+| `pay` (and the old `payout`, `raise`, `dispute`) | Питання про оплату | `export_salary` | as before |
+| `other` | Інше | `answer_staff_requests` «Звернення працівників» | «Директор», «Програміст», «HR-Менеджер» |
+| `bug` | Помилка в програмі | `answer_bug_reports` «Повідомлення про помилки» | «Програміст» |
+
+`answer_bug_reports` sits in `PROGRAMMER_ONLY_PERMISSIONS`: the owner's «bugs by
+the programmer», and a personal grant of it to anybody else is blocked like the
+other two programmer keys. `answer_staff_requests` sits in
+`OWNERS_ONLY_PERMISSIONS` beside `manage_accesses`, so the shift lead's
+equal-rights rule stops at it; «HR-Менеджер» holds it by its own bundle. The plan
+named «директор і HR» — the programmer reads «Інше» too, because the tested rule
+«Програміст holds every right» admits no exception; the form's readers line says
+so truthfully. `e4a7c9d2f816` seeds both rights on the builtins above and on the
+post bundles `director` and `hr_manager` (`ON CONFLICT DO NOTHING`); its downgrade
+takes them off every bundle and out of every personal array.
+
+The routes ask the right per kind, in SQL: `GET /director/worker-requests`
+admits any of the three rights and returns only the kinds the reader holds (and
+`kinds`, so the panel draws only those tabs); `PUT …/{id}`, `POST …/{id}/seen`,
+`POST …/{id}/handover` and `GET …/files/{file_id}` answer a row outside the
+reader's part with the same 404 as a missing one. Writing is
+`POST /auth/profile/requests` from a personal session only — a table session
+(`refuse_table_session`) and a partner account
+(«Звернення пишуть працівники заводу зі свого входу.») are refused; files go
+one by one to `POST /auth/profile/requests/{id}/files` (own open row, 30
+minutes, five a row, twenty a day) and are read back through
+`GET /auth/profile/requests/files/{file_id}` (own rows only). Every file
+answer carries the stored allowlisted type, `nosniff`, `Cache-Control:
+private, no-store` and an `attachment` disposition. `tests/test_staff_requests.py`.
+
 ## Leaving the plant: archive or delete
 
 `DELETE /admin/worker/{id}` takes a `mode`, because taking somebody off the roster is two different acts and the owner asked for the choice at the moment of pressing (20.08.2026). The difference is the payroll number.
@@ -2791,6 +2830,9 @@ the resolve test is there so the column cannot rot again.
 | `refusal_streak` | Стіл кілька разів поспіль відмовив у скануванні | routine | `SUBMIT_REPORTS` reaching the table's holder, `MANAGE_PRODUCTION`; a free table: `MANAGE_PRODUCTION` | yes | `quality_alerts.check_streak` (once a streak) |
 | `label_runs_closed` | Уночі закрито зупинені запуски друку наклейок | routine | `MANAGE_PRODUCTION` | yes | `label_run.close_undecided` (23:40, one message a night, only when a stopped run was closed; «ДР-1», `docs/printing.md`) |
 | `worker_request_new` | Новий запит працівника | routine | `EXPORT_SALARY` | yes | `worker_requests._tell_the_office` |
+| `worker_request_other_new` | Нове звернення: інше | routine | `ANSWER_STAFF_REQUESTS` | yes | `worker_requests._tell_the_office` («Нове звернення працівника: інше.» — no words, no name, «ЗК-1» D9) |
+| `worker_request_bug_new` | Нове повідомлення про помилку | routine | `ANSWER_BUG_REPORTS` | yes | `worker_requests._tell_the_office` (the post, 120 characters, the count of files) |
+| `request_media_storage_full` | Сховище файлів звернень заповнюється | important | `ANSWER_BUG_REPORTS` | yes | `request_files.warn_the_programmer` (from 16 GiB, once a day) |
 | `worker_request_answer` | Відповідь на ваш запит | important | — | **no** | `worker_requests._tell_the_worker` |
 | `post_added` | Нова посада у довіднику | routine | `MANAGE_POSTS` | yes | `admin_posts.create_specialization` |
 | `post_deletion_requested` | Запит на видалення посади | important | `MANAGE_POSTS` (sent to rank ≥ 5 only) | yes | `post_requests._tell_the_deciders` |

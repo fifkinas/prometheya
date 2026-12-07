@@ -32,6 +32,7 @@ vi.mock('@/api/home.api', () => ({
         production: vi.fn(),
         scanDays: vi.fn(),
         profile: vi.fn(),
+        requests: vi.fn(),
         logout: vi.fn(),
     },
 }));
@@ -88,6 +89,7 @@ describe('HomeCabinet', () => {
         vi.clearAllMocks();
         vi.mocked(homeApi.pay).mockResolvedValue(PAY);
         vi.mocked(homeApi.production).mockReturnValue(new Promise(() => {}));
+        vi.mocked(homeApi.requests).mockResolvedValue([]);
         vi.mocked(homeApi.profile).mockResolvedValue({
             full_name: 'Тест Людина',
             unique_code: '027',
@@ -171,6 +173,53 @@ describe('HomeCabinet', () => {
         expect(homePay()).toHaveLength(0);
         // The sentence about the session that ended stays for the login door.
         expect(queryClient.getQueryData(homeKeys.session())).toEqual(session);
+    });
+
+    it('reads «Мої звернення» with a file count and says writing is done at the plant', async () => {
+        const user = userEvent.setup();
+        vi.mocked(homeApi.requests).mockResolvedValue([
+            {
+                id: 5,
+                worker_id: 7,
+                worker_name: 'Тест Людина',
+                kind: 'bug',
+                work_date: null,
+                message: 'Екран столу не відповідає після сканування.',
+                status: 'open',
+                created_at: '2026-12-05T14:02:00+02:00',
+                resolved_at: null,
+                resolution_comment: null,
+                seen_at: '2026-12-05T15:10:00+02:00',
+                file_count: 2,
+            },
+            {
+                id: 4,
+                worker_id: 7,
+                worker_name: 'Тест Людина',
+                kind: 'payout',
+                work_date: null,
+                message: null,
+                status: 'open',
+                created_at: '2026-12-04T09:00:00+02:00',
+                resolved_at: null,
+                resolution_comment: null,
+                file_count: 0,
+            },
+        ]);
+        renderCabinet();
+
+        await user.click(screen.getByRole('tab', { name: 'Профіль' }));
+
+        expect(await screen.findByText('Помилка в програмі')).toBeInTheDocument();
+        expect(
+            screen.getByText('Написати керівництву можна із заводу: увійдіть через код на столі.'),
+        ).toBeInTheDocument();
+        expect(screen.getByText('2 файли — відкриваються на заводі')).toBeInTheDocument();
+        expect(screen.getByText('Прочитано 05.12 о 15:10')).toBeInTheDocument();
+        // The pay ask is «Виплати»'s; nothing on this card writes or opens a file.
+        expect(screen.queryByText('Виплата')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Написати керівництву' })).toBeNull();
+        expect(authApi.createRequest).not.toHaveBeenCalled();
     });
 
     it('«Вийти» ends the home session and leaves for the login page', async () => {

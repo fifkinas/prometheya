@@ -20,6 +20,26 @@ Models compressed on the server («Р-25», `docs/3d-models.md` «The server pip
 
 **`BACKUP_SIZE_WARN_MB` (default 200) is the one size threshold in the job, and it only warns.** When the dump is bigger than that many megabytes, the nightly Telegram report gains a ⚠️ line under the size: «Дамп більший за N МБ. Найважче в ньому — відео інструкцій: видаліть зайві або стисніть їх, інакше нічний бекап перестане вкладатися у свій час.» The same line goes to the log. The job still uploads, verifies and reports success: the copy is good, and a backup that refused to run because the plant filmed too much would be worse. Nothing is pruned by size. 200 is chosen against the one measured figure above: the catalogue's models are about 36 MB, so 200 leaves more than five times that for the text, the photos and a normal set of videos, and three full-size videos past that are enough to set it off. `0` turns the warning off. Beyond the warning, a night where the dump jumps by more than that day's uploads explain is the signal to look, and a 04:00 window that stops finishing is what growth looks like before anything fails.
 
+## What is NOT in the copy: the files of «Звернення» («ЗК-1»)
+
+The photos and videos workers attach to their «Звернення» live on the named
+volume `request_media` (`/var/lib/prometheya/request_media`, the backend's
+alone; on the plant's host `/var/lib/docker/volumes/prometheya_request_media/_data`),
+**not in the database and so not in any dump, on Drive or on the standby**.
+The owner chose this on 06.12.2026 (P-180 D5, question 2 «a»): every dump would
+otherwise carry every video into each of the dozens of copies Drive holds, for
+ever. The price, said plainly: **a dead disk loses these files.** The words of
+every request, its answer and the file rows (name, size, sha256) are in the
+dump and survive; a restored database shows each lost file as «Файл не знайдено
+на диску сервера. Слова звернення збереглися, а файл — ні.» Nothing deletes a
+file (rule «Ш»). The guard is the volume's size: from 16 GiB the programmer gets
+one Telegram line a day, from 20 GiB a new file is refused while the words
+still go. Expected growth is a hypothesis: 5–20 videos a month at about 30 MB,
+2–7 GB a year. The standby does not pull the volume either, as it does not pull
+`model_spool`. Copying it is a manual `docker run --rm -v
+prometheya_request_media:/m -v "$PWD":/out alpine tar -C /m -czf
+/out/request_media.tgz .` when somebody wants one.
+
 ## Restore
 
 ```bash

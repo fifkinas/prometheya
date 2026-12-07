@@ -216,10 +216,12 @@ class TestTheProgrammerAtTheTop:
         # bundles alone until 02.10.2026, when the order partner's post («У-1»)
         # was given to the programmer and nobody else. «ДЛ-1b» (25.11.2026,
         # P-159) added the merge of duplicate cards, programmer-only until
-        # «ДЛ-2» (06.12.2026) gave it to the director and the keepers.
+        # «ДЛ-2» (06.12.2026) gave it to the director and the keepers. «ЗК-1»
+        # (07.12.2026, P-180 D4) added the bug reports, the programmer's alone.
         assert programmer_rights - owner_rights == {
             Permission.DELETE_ACTION_LOGS,
             Permission.ASSIGN_EXTERNAL_POSTS,
+            Permission.ANSWER_BUG_REPORTS,
         }
 
 

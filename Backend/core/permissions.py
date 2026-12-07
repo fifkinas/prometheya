@@ -315,6 +315,19 @@ class Permission(str, Enum):
     # moves pay rows and has no undo, so the actor stands above BOTH cards and
     # never merges his own (`worker_merge.own_card_refusal`).
     MERGE_WORKERS = "merge_workers"
+    # «ЗК-1» (P-180 D4, 05.12.2026): reading and answering the workers'
+    # «Звернення» of the topic «Інше». The owner: «директор і HR» — seeded to
+    # «Директор», «HR-Менеджер» and the posts «Директор» and «HR-менеджер»;
+    # «Програміст» holds every right by the «Х-3» rule. Not the shift lead:
+    # it sits in `OWNERS_ONLY_PERMISSIONS`, the one written exception to «the
+    # shift lead holds what the director holds». The pay questions stay with
+    # EXPORT_SALARY, the bug reports with ANSWER_BUG_REPORTS.
+    ANSWER_STAFF_REQUESTS = "answer_staff_requests"
+    # «ЗК-1» (P-180 D4): reading and answering the bug reports
+    # «Помилка в програмі». «Програміст» alone (`PROGRAMMER_ONLY_PERMISSIONS`): the
+    # owner's «bugs by the programmer, each sees only their part», and the
+    # plan's refusal of MANAGE_SYSTEM for them — the shift lead holds that one.
+    ANSWER_BUG_REPORTS = "answer_bug_reports"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -380,6 +393,8 @@ PERMISSION_LABELS = {
     ),
     Permission.ASSIGN_OFFICE_POSTS: "Призначає офісні посади",
     Permission.MERGE_WORKERS: "Об'єднує дублі карток і видаляє порожні картки",
+    Permission.ANSWER_STAFF_REQUESTS: "Звернення працівників",
+    Permission.ANSWER_BUG_REPORTS: "Повідомлення про помилки",
 }
 
 
@@ -479,6 +494,9 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             # in «Замовлення».
             Permission.APPROVE_ORDERS,
             Permission.EXPORT_SALARY,
+            # «ЗК-1»: the workers' «Звернення» of the topic «Інше», read on the
+            # same card as the pay questions («Оплати»).
+            Permission.ANSWER_STAFF_REQUESTS,
             # Not named by the owner: the attendance workbooks, the reports
             # beside the payroll one.
             Permission.DOWNLOAD_EXCEL,
@@ -531,6 +549,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
         members=(
             Permission.DELETE_ACTION_LOGS,
             Permission.ASSIGN_EXTERNAL_POSTS,
+            # «ЗК-1»: the bug reports, read on «Система».
+            Permission.ANSWER_BUG_REPORTS,
             # «Ш-3»: dormant beside DELETE_ACTION_LOGS. Still seeded in the
             # top-tier bundles, so it is not in PROGRAMMER_ONLY_PERMISSIONS —
             # the group is where the dormant keys sit, not who may hold them.
@@ -561,6 +581,9 @@ PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
     Permission.VIEW_ACTION_LOGS: (Permission.ACCESS_CONTROL_PANEL, Permission.VIEW_ALL_LOGS),
     # The card «Доступи та офбординг» is drawn on «Система».
     Permission.MANAGE_ACCESSES: (Permission.ACCESS_CONTROL_PANEL, Permission.MANAGE_SYSTEM),
+    # «ЗК-1»: both cards of «Звернення» are drawn in the panel.
+    Permission.ANSWER_STAFF_REQUESTS: (Permission.ACCESS_CONTROL_PANEL,),
+    Permission.ANSWER_BUG_REPORTS: (Permission.ACCESS_CONTROL_PANEL,),
     # «Х-9»: the press is drawn in the person's card, on a mark the holder
     # could already rewrite on an ordinary day.
     Permission.CORRECT_EXPORTED_DAY: (

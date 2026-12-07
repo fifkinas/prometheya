@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authApi } from '@/api/authService';
 import { authKeys } from '@/api/queryKeys';
 import { Button, Input, Modal, Skeleton, TabPanel, Tabs, useToast } from '@/components/ui';
+import { MyRequestsTab } from '@/features/requests/MyRequestsTab';
 import { emailError, firstError, normalizePhone, phoneError } from '@/lib/validators';
 import { getRoleLabel } from '@/lib/roles';
 import DevicesPanel from './DevicesPanel';
@@ -42,8 +43,12 @@ import TelegramLinkBlock from './TelegramLinkBlock';
  * 09.10.2026 («И-6»). Since «И-6e» (16.10.2026) it is a section of the control
  * panel, «Розподіл», right of «Люди», for rank 5 and up — the owner's words:
  * «нужно отдельный раздел, перенеси кнопку». Nothing of the board is left here.
+ *
+ * «Звернення» («ЗК-2», P-180 D2, 07.12.2026) is the fifth tab on the same
+ * argument: a message to management is written by a person about themselves,
+ * and this modal already stands on the phone, the tablet and the panel.
  */
-type Tab = 'me' | 'devices' | 'notifications' | 'settings';
+type Tab = 'me' | 'devices' | 'notifications' | 'settings' | 'requests';
 
 /** A block of the «me» tab the modal opens at («СК-50»: the cabinet card's two steps). */
 export type ProfileFocus = 'telegram' | 'home';
@@ -161,6 +166,7 @@ export default function MyProfileModal({ onClose, focus }: MyProfileModalProps) 
                         { id: 'devices', label: 'Пристрої' },
                         { id: 'notifications', label: 'Сповіщення' },
                         { id: 'settings', label: 'Налаштування' },
+                        { id: 'requests', label: 'Звернення' },
                     ]}
                 />
 
@@ -279,6 +285,10 @@ export default function MyProfileModal({ onClose, focus }: MyProfileModalProps) 
 
                 <TabPanel id="settings" active={tab}>
                     <SettingsPanel />
+                </TabPanel>
+
+                <TabPanel id="requests" active={tab}>
+                    <MyRequestsTab />
                 </TabPanel>
             </div>
         </Modal>

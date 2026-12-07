@@ -265,7 +265,18 @@ def test_the_registry_of_accesses_is_the_two_owners_and_not_the_shift_lead():
         if Permission.MANAGE_ACCESSES in record.permissions
     }
     assert holders == {"super_admin", "programmer"}
-    assert set(OWNERS_ONLY_PERMISSIONS) == {Permission.MANAGE_ACCESSES}
+    # «ЗК-1»: «Звернення» of the topic «Інше» joined the list — the owner's
+    # «директор і HR»; «HR-Менеджер» (rank 4) holds it by its own bundle.
+    assert set(OWNERS_ONLY_PERMISSIONS) == {
+        Permission.MANAGE_ACCESSES,
+        Permission.ANSWER_STAFF_REQUESTS,
+    }
+    staff_readers = {
+        code
+        for code, record in BUILTIN_ROLES.items()
+        if Permission.ANSWER_STAFF_REQUESTS in record.permissions
+    }
+    assert staff_readers == {"super_admin", "programmer", "hr"}
     assert Permission.MANAGE_ACCESSES not in BUILTIN_ROLES["shift_lead"].permissions
 
 
@@ -284,13 +295,16 @@ def test_the_two_owners_hold_everything_but_the_named_exceptions():
     """
     everything = set(Permission)
     assert set(ROLE_PERMISSIONS["programmer"]) == everything
+    # «ЗК-1»: the bug reports are the programmer's alone (P-180 D4).
     assert everything - set(ROLE_PERMISSIONS["super_admin"]) == {
         Permission.DELETE_ACTION_LOGS,
         Permission.ASSIGN_EXTERNAL_POSTS,
+        Permission.ANSWER_BUG_REPORTS,
     }
     assert set(PROGRAMMER_ONLY_PERMISSIONS) == {
         Permission.DELETE_ACTION_LOGS,
         Permission.ASSIGN_EXTERNAL_POSTS,
+        Permission.ANSWER_BUG_REPORTS,
     }
 
 

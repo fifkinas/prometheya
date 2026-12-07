@@ -170,10 +170,13 @@ COPY . .
 # shut to every other user. /var/spool/prometheya/backups («И-13») is the model
 # spool's twin: the `backup_spool` volume where a sealed copy Drive did not take
 # waits is `app`'s from its first mount, and shut to everyone else.
+# /var/lib/prometheya/request_media («ЗК-1») the same way: the `request_media`
+# volume holding the photos and videos of workers' «Звернення».
 RUN chmod +x /app/prestart.sh \
     && install -d -o app -g app /app/logs \
     && install -d -o app -g app /var/spool/prometheya/models \
     && install -d -o app -g app -m 700 /var/spool/prometheya/backups \
+    && install -d -o app -g app -m 700 /var/lib/prometheya/request_media \
     && install -d -o app -g app /vault-backups \
     && install -d -o app -g app -m 700 /sign \
     && install -d -o app -g app -m 750 /run/waker

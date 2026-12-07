@@ -169,7 +169,9 @@ def test_the_flood_guard_covers_both_api_locations():
         # A location that only answers 404 reaches no backend and needs no guard.
         if "/api/" in opener and "proxy_pass" in body
     ]
-    assert len(api) == 3, "the /api/ prefix and the two upload regexes (instructions, «Р-25»)"
+    assert len(api) == 4, (
+        "the /api/ prefix and the three upload regexes (instructions, «Р-25», «ЗК-1»)"
+    )
     for body in api:
         assert "limit_req zone=api_per_address" in body
     assert "limit_req_status 429;" in _own_lines(server)

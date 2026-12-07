@@ -1,0 +1,682 @@
+"""«Звернення» («ЗК-1», P-180): the written kinds, their readers and their files.
+
+The three buttons of the «Оплата» tab are test_worker_requests.py's. This file
+pins what the batch added on top of the same table:
+
+- **three written kinds** (`pay`, `other`, `bug`): words required, up to 2 000
+  characters, five a person a day, closed only with words;
+- **each part read by its right** (D4): pay questions by EXPORT_SALARY,
+  «інше» by ANSWER_STAFF_REQUESTS, bugs by ANSWER_BUG_REPORTS — filtered in
+  SQL, a row outside the part answering 404 exactly like a missing one;
+- **«Прочитано» and the hand-over** (D8, D4);
+- **Telegram that says only what it may** (D9): «інше» with no words and no
+  name, a bug with the post and 120 characters;
+- **files** (D5-D7): untrusted bytes re-encoded or probed, stored on the
+  volume outside the image, served only through the two right-checking
+  routes, with every refusal its own sentence.
+
+No real people: made-up names. Telegram goes to the recorder below, never out.
+"""
+
+import io
+from datetime import timedelta
+
+import pytest
+from PIL import Image
+from sqlalchemy import select, update
+
+from core.errors import ConflictError, NotFoundError, TooSoonError, ValidationError
+from core.permissions import Permission
+from core.timeutils import now_kyiv
+from database.models import AdminActionLog, WorkerJournalEntry, WorkerRequest, WorkerRequestFile
+from services import request_files, worker_requests
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.db]
+
+MY_REQUESTS = "/api/v1/auth/profile/requests"
+OFFICE = "/api/v1/director/worker-requests"
+
+
+def _png(side: int = 64) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (side, side), (40, 90, 160)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+# The first bytes of an iPhone photo: an ISO-BMFF box whose brand is HEIC.
+HEIC_HEAD = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic" + b"\x00" * 64
+
+
+@pytest.fixture(autouse=True)
+def media_dir(tmp_path, monkeypatch):
+    """Every file this module writes lands in the test's own folder."""
+    monkeypatch.setattr(request_files, "MEDIA_DIR", tmp_path)
+    return tmp_path
+
+
+@pytest.fixture(autouse=True)
+async def drained_fanout():
+    yield
+    await worker_requests.wait_for_notifications()
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Every outbound Telegram message as (chat_id, text, reply_markup)."""
+    import services.telegram_service as tg
+
+    out: list[tuple[str, str, dict | None]] = []
+
+    async def record(chat_id, text, *args, **kwargs):
+        out.append((chat_id, text, kwargs.get("reply_markup")))
+        return True
+
+    monkeypatch.setattr(tg, "send_message", record)
+    return out
+
+
+async def _written(db, worker, *, kind="other", message="Прошу перевірити графік") -> WorkerRequest:
+    created = await worker_requests.create_request(
+        db, worker, kind=kind, work_date=None, message=message
+    )
+    return (
+        await db.execute(select(WorkerRequest).where(WorkerRequest.id == created["id"]))
+    ).scalar_one()
+
+
+class TestWriting:
+    async def test_a_written_kind_without_words_is_refused_with_the_form_sentence(
+        self, db, make_worker
+    ):
+        person = await make_worker("worker")
+
+        with pytest.raises(ValidationError) as raised:
+            await worker_requests.create_request(
+                db, person, kind="bug", work_date=None, message="   "
+            )
+
+        assert str(raised.value.detail) == "Напишіть текст — тоді звернення можна надіслати."
+
+    async def test_two_thousand_characters_go_and_one_more_does_not(self, db, make_worker):
+        person = await make_worker("worker")
+
+        ok = await worker_requests.create_request(
+            db, person, kind="other", work_date=None, message="а" * 2000
+        )
+        assert len(ok["message"]) == 2000
+        with pytest.raises(ValidationError):
+            await worker_requests.create_request(
+                db, person, kind="other", work_date=None, message="а" * 2001
+            )
+
+    async def test_the_old_three_keep_their_five_hundred(self, db, make_worker):
+        person = await make_worker("worker")
+
+        with pytest.raises(ValidationError):
+            await worker_requests.create_request(
+                db, person, kind="payout", work_date=None, message="а" * 501
+            )
+
+    async def test_two_bugs_are_two_rows(self, db, make_worker):
+        person = await make_worker("worker")
+
+        first = await _written(db, person, kind="bug", message="Не друкує наклейку")
+        second = await _written(db, person, kind="bug", message="Екран не оновлюється")
+
+        assert first.id != second.id
+
+    async def test_the_sixth_written_ask_of_a_day_is_refused_by_name(self, db, make_worker):
+        person = await make_worker("worker")
+        for n in range(5):
+            await _written(db, person, message=f"Звернення {n}")
+
+        with pytest.raises(TooSoonError) as raised:
+            await _written(db, person, message="Шосте")
+
+        assert str(raised.value.detail) == (
+            "Сьогодні ви вже надіслали 5 звернень. Наступне можна надіслати завтра."
+        )
+
+    async def test_a_bug_keeps_only_the_whitelisted_context(self, db, make_worker):
+        person = await make_worker("worker")
+
+        created = await worker_requests.create_request(
+            db,
+            person,
+            kind="bug",
+            work_date=None,
+            message="Зависло після сканування",
+            context={
+                "version": "1.02.55",
+                "page": "/station/w1_0",
+                "online": True,
+                "token": "secret-cookie-value",
+                "name": "Тестовий Працівник",
+                "browser": "x" * 500,
+            },
+        )
+        row = (
+            await db.execute(select(WorkerRequest).where(WorkerRequest.id == created["id"]))
+        ).scalar_one()
+
+        assert set(row.context) == {"version", "page", "online", "browser"}
+        assert row.context["online"] is True
+        assert len(row.context["browser"]) == worker_requests.CONTEXT_VALUE_MAX
+        # The author's own view never carries it back.
+        assert "context" not in created
+
+    async def test_context_on_any_other_kind_is_dropped(self, db, make_worker):
+        person = await make_worker("worker")
+
+        row = await worker_requests.create_request(
+            db, person, kind="other", work_date=None, message="Слова", context={"page": "/x"}
+        )
+        stored = (
+            await db.execute(select(WorkerRequest).where(WorkerRequest.id == row["id"]))
+        ).scalar_one()
+
+        assert stored.context is None
+
+    async def test_the_journal_records_the_topic_and_never_the_words(self, db, make_worker):
+        person = await make_worker("worker")
+
+        await _written(db, person, kind="pay", message="Чому менше за минулий місяць")
+
+        line = (
+            (
+                await db.execute(
+                    select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == person.id)
+                )
+            )
+            .scalars()
+            .all()[-1]
+        )
+        assert line.details == "Надіслано звернення: питання про оплату"
+        assert line.action_type == "payout"
+
+    async def test_the_route_refuses_a_partner_account(self, client, db, make_worker, auth_cookie):
+        from sqlalchemy import text
+
+        from core.role_registry import refresh_roles
+
+        code = (
+            await db.execute(
+                text("SELECT default_role_code FROM specializations WHERE code = 'order_manager'")
+            )
+        ).scalar_one()
+        await refresh_roles(db)
+        partner = await make_worker(
+            code,
+            full_name="Партнер Звернення",
+            specialization="order_manager",
+            tg_chat_id="4700101",
+            first_password_open_until=now_kyiv() + timedelta(hours=1),
+        )
+
+        res = await client.post(
+            MY_REQUESTS,
+            json={"kind": "other", "message": "Слова"},
+            headers=auth_cookie(partner),
+        )
+
+        assert res.status_code == 403
+        assert res.json()["detail"] == "Звернення пишуть працівники заводу зі свого входу."
+
+    async def test_the_form_names_the_posts_that_will_read(self, client, make_worker, auth_cookie):
+        person = await make_worker("worker")
+        await make_worker("programmer", full_name="Програміст Тестовий")
+
+        res = await client.get(MY_REQUESTS, headers=auth_cookie(person))
+
+        assert res.status_code == 200
+        readers = res.json()["readers"]
+        assert set(readers) == {"pay", "other", "bug"}
+        assert "Програміст" in readers["bug"]
+        # Posts, never names.
+        assert not any("Тестовий" in label for labels in readers.values() for label in labels)
+
+
+class TestReading:
+    async def test_each_reader_sees_only_their_part(self, client, db, make_worker, auth_cookie):
+        person = await make_worker("worker")
+        bug = await _written(db, person, kind="bug", message="Помилка")
+        other = await _written(db, person, kind="other", message="Інше")
+        pay = await _written(db, person, kind="pay", message="Оплата")
+        bug_reader = await make_worker(
+            "worker",
+            granted_permissions=[
+                Permission.ACCESS_CONTROL_PANEL.value,
+                Permission.ANSWER_BUG_REPORTS.value,
+            ],
+        )
+
+        res = await client.get(OFFICE, headers=auth_cookie(bug_reader))
+
+        assert res.status_code == 200
+        data = res.json()["data"]
+        ids = {r["id"] for r in data["open"]}
+        assert bug.id in ids
+        assert other.id not in ids and pay.id not in ids
+        assert data["kinds"] == ["bug"]
+
+    async def test_a_row_outside_the_part_answers_404_on_every_door(
+        self, client, db, make_worker, auth_cookie
+    ):
+        person = await make_worker("worker")
+        other = await _written(db, person, kind="other", message="Особисте")
+        bug_reader = await make_worker(
+            "worker",
+            granted_permissions=[
+                Permission.ACCESS_CONTROL_PANEL.value,
+                Permission.ANSWER_BUG_REPORTS.value,
+            ],
+        )
+        headers = auth_cookie(bug_reader)
+
+        seen = await client.post(f"{OFFICE}/{other.id}/seen", headers=headers)
+        answer = await client.put(
+            f"{OFFICE}/{other.id}", json={"action": "resolve", "comment": "Так"}, headers=headers
+        )
+        hand = await client.post(
+            f"{OFFICE}/{other.id}/handover", json={"to": "bug"}, headers=headers
+        )
+
+        assert seen.status_code == answer.status_code == hand.status_code == 404
+
+    async def test_a_worker_with_no_reading_right_is_refused(
+        self, client, make_worker, auth_cookie
+    ):
+        worker = await make_worker("worker")
+
+        res = await client.get(OFFICE, headers=auth_cookie(worker))
+
+        assert res.status_code == 403
+
+    async def test_seen_is_stamped_once_and_the_author_sees_when_not_who(self, db, make_worker):
+        person = await make_worker("worker")
+        boss = await make_worker("super_admin", full_name="Читач Перший")
+        other_boss = await make_worker("super_admin", full_name="Читач Другий")
+        req = await _written(db, person)
+
+        first = await worker_requests.mark_seen(db, req.id, actor=boss, kinds=("other",))
+        again = await worker_requests.mark_seen(db, req.id, actor=other_boss, kinds=("other",))
+
+        assert first["seen_by_name"] == again["seen_by_name"] == "Читач Перший"
+        assert first["seen_at"] == again["seen_at"]
+        own = await worker_requests.own_requests(db, person)
+        assert own[0]["seen_at"] == first["seen_at"]
+        assert "seen_by_name" not in own[0]
+        logs = (
+            (
+                await db.execute(
+                    select(AdminActionLog).where(AdminActionLog.action_type == "Звернення")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert sum(1 for line in logs if "Прочитано" in line.description) == 1
+
+    async def test_a_written_kind_is_not_closed_without_words(self, db, make_worker):
+        person = await make_worker("worker")
+        boss = await make_worker("super_admin")
+        req = await _written(db, person)
+
+        with pytest.raises(ValidationError) as raised:
+            await worker_requests.resolve_request(
+                db, req.id, action="resolve", comment="  ", actor=boss, kinds=("other",)
+            )
+
+        assert str(raised.value.detail) == "Без тексту відповіді звернення не закривається."
+
+    async def test_a_bug_closes_as_fixed_and_says_so_to_the_author(self, db, make_worker, sent):
+        person = await make_worker("worker", tg_chat_id="4700201")
+        dev = await make_worker("programmer")
+        req = await _written(db, person, kind="bug", message="Не працює кнопка")
+
+        row = await worker_requests.resolve_request(
+            db,
+            req.id,
+            action="resolve",
+            comment="Виправлено у версії 1.02.56",
+            actor=dev,
+            kinds=("bug",),
+        )
+        await worker_requests.wait_for_notifications()
+
+        assert row["status"] == "resolved"
+        # An answer is a reading: the author's steps never skip «Прочитано».
+        assert row["seen_at"] is not None
+        mine = [text for chat, text, _ in sent if chat == "4700201"]
+        assert mine and "помилка в програмі): виправлено" in mine[-1]
+        log = (
+            (await db.execute(select(AdminActionLog).order_by(AdminActionLog.id.desc())))
+            .scalars()
+            .first()
+        )
+        assert log.action_type == "Звернення"
+
+    async def test_a_hand_over_moves_the_row_and_keeps_both_parts(self, db, make_worker, sent):
+        person = await make_worker("worker")
+        dev = await make_worker("programmer", full_name="Передав Тест")
+        req = await _written(db, person, kind="bug", message="Чому мені не доплатили")
+        await worker_requests.mark_seen(db, req.id, actor=dev, kinds=("bug",))
+
+        row = await worker_requests.hand_over(db, req.id, to="pay", actor=dev, kinds=("bug",))
+
+        assert row["kind"] == "pay"
+        assert row["handed_from"] == "bug"
+        assert row["handed_by_name"] == "Передав Тест"
+        assert row["context"] is None
+        log = (
+            (await db.execute(select(AdminActionLog).order_by(AdminActionLog.id.desc())))
+            .scalars()
+            .first()
+        )
+        assert "передано тим, хто веде оплату" in log.description
+        assert "«помилка в програмі» → «питання про оплату»" in log.description
+
+    async def test_a_handed_row_is_new_to_its_new_part(self, db, make_worker):
+        person = await make_worker("worker")
+        dev = await make_worker("programmer", full_name="Перший Читач")
+        boss = await make_worker("super_admin", full_name="Новий Читач")
+        req = await _written(db, person, kind="bug", message="Питання про графік")
+        await worker_requests.mark_seen(db, req.id, actor=dev, kinds=("bug",))
+        await worker_requests.hand_over(db, req.id, to="other", actor=dev, kinds=("bug",))
+        await db.execute(
+            update(WorkerRequest)
+            .where(WorkerRequest.id == req.id)
+            .values(handed_at=now_kyiv() + timedelta(seconds=1))
+        )
+
+        row = await worker_requests.mark_seen(db, req.id, actor=boss, kinds=("other",))
+
+        assert row["seen_by_name"] == "Новий Читач"
+
+    async def test_only_a_written_open_row_can_be_handed(self, db, make_worker):
+        person = await make_worker("worker")
+        boss = await make_worker("super_admin")
+        payout = await worker_requests.create_request(
+            db, person, kind="payout", work_date=None, message=None
+        )
+        closed = await _written(db, person, kind="other", message="Слова")
+        await worker_requests.resolve_request(
+            db, closed.id, action="resolve", comment="Так", actor=boss, kinds=("other",)
+        )
+
+        with pytest.raises(ValidationError):
+            await worker_requests.hand_over(
+                db, payout["id"], to="bug", actor=boss, kinds=worker_requests.REQUEST_KINDS
+            )
+        with pytest.raises(ConflictError):
+            await worker_requests.hand_over(
+                db, closed.id, to="bug", actor=boss, kinds=worker_requests.REQUEST_KINDS
+            )
+
+
+class TestTelegram:
+    async def test_other_goes_with_no_words_and_no_name(self, db, make_worker, sent):
+        boss = await make_worker("super_admin", tg_chat_id="4700301")
+        person = await make_worker("worker", full_name="Секретний Автор")
+
+        await _written(db, person, kind="other", message="Конфлікт із бригадиром")
+        await worker_requests.wait_for_notifications()
+
+        mine = [(text, markup) for chat, text, markup in sent if chat == boss.tg_chat_id]
+        assert len(mine) == 1
+        text, _markup = mine[0]
+        assert text.startswith("Нове звернення працівника: інше.")
+        assert "Секретний" not in text and "бригадиром" not in text
+
+    async def test_a_bug_carries_the_post_the_first_words_and_the_files(
+        self, db, make_worker, sent
+    ):
+        dev = await make_worker("programmer", tg_chat_id="4700302")
+        person = await make_worker("worker", full_name="Автор Помилки")
+        words = "Після сканування наклейки екран <столу> зависає. " * 6
+
+        await worker_requests.create_request(
+            db, person, kind="bug", work_date=None, message=words, photos=2, videos=1
+        )
+        await worker_requests.wait_for_notifications()
+
+        mine = [text for chat, text, _ in sent if chat == dev.tg_chat_id]
+        assert len(mine) == 1
+        assert mine[0].startswith("Помилка в програмі, пише ")
+        assert "Автор" not in mine[0]
+        assert "&lt;столу&gt;" in mine[0]
+        assert "…» · 2 фото, 1 відео" in mine[0]
+
+    async def test_a_bug_never_reaches_the_director(self, db, make_worker, sent):
+        boss = await make_worker("super_admin", tg_chat_id="4700303")
+        person = await make_worker("worker")
+
+        await _written(db, person, kind="bug", message="Не друкує")
+        await worker_requests.wait_for_notifications()
+
+        assert [t for chat, t, _ in sent if chat == boss.tg_chat_id] == []
+
+
+class TestFiles:
+    async def _upload(self, client, auth_cookie, worker, request_id, raw, name="знімок.png"):
+        return await client.post(
+            f"{MY_REQUESTS}/{request_id}/files",
+            params={"name": name},
+            content=raw,
+            headers={**auth_cookie(worker), "Content-Type": "application/octet-stream"},
+        )
+
+    async def test_a_photo_is_stored_as_webp_and_read_back_by_its_author_only(
+        self, client, db, make_worker, auth_cookie, media_dir
+    ):
+        person = await make_worker("worker")
+        stranger = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Ось знімок")
+
+        res = await self._upload(client, auth_cookie, person, req.id, _png(2000))
+
+        assert res.status_code == 200, res.text
+        stored = res.json()["file"]
+        assert stored["kind"] == "photo"
+        assert stored["content_type"] == "image/webp"
+        assert max(stored["width"], stored["height"]) <= 1600
+        assert stored["filename"] == "знімок.webp"
+        row = (
+            await db.execute(select(WorkerRequestFile).where(WorkerRequestFile.id == stored["id"]))
+        ).scalar_one()
+        assert (media_dir / row.storage_path).is_file()
+        assert row.storage_path.startswith(f"{req.id}/")
+
+        mine = await client.get(f"{MY_REQUESTS}/files/{stored['id']}", headers=auth_cookie(person))
+        assert mine.status_code == 200
+        assert mine.headers["content-type"] == "image/webp"
+        assert mine.headers["x-content-type-options"] == "nosniff"
+        assert mine.headers["cache-control"] == "private, no-store"
+        assert mine.content[:4] == b"RIFF"
+        theirs = await client.get(
+            f"{MY_REQUESTS}/files/{stored['id']}", headers=auth_cookie(stranger)
+        )
+        assert theirs.status_code == 404
+
+    async def test_the_office_reads_a_file_only_within_its_part(
+        self, client, db, make_worker, auth_cookie
+    ):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="other", message="Ось фото")
+        res = await self._upload(client, auth_cookie, person, req.id, _png())
+        file_id = res.json()["file"]["id"]
+        boss = await make_worker("super_admin")
+        bug_reader = await make_worker(
+            "worker",
+            granted_permissions=[
+                Permission.ACCESS_CONTROL_PANEL.value,
+                Permission.ANSWER_BUG_REPORTS.value,
+            ],
+        )
+
+        allowed = await client.get(f"{OFFICE}/files/{file_id}", headers=auth_cookie(boss))
+        refused = await client.get(f"{OFFICE}/files/{file_id}", headers=auth_cookie(bug_reader))
+
+        assert allowed.status_code == 200
+        assert refused.status_code == 404
+        board = await client.get(OFFICE, headers=auth_cookie(boss))
+        row = next(r for r in board.json()["data"]["open"] if r["id"] == req.id)
+        assert [f["id"] for f in row["files"]] == [file_id]
+
+    async def test_heic_is_refused_with_the_repair(self, client, db, make_worker, auth_cookie):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Фото з айфона")
+
+        res = await self._upload(client, auth_cookie, person, req.id, HEIC_HEAD, name="IMG.HEIC")
+
+        assert res.status_code == 422
+        assert res.json()["detail"] == request_files.HEIC_REFUSED
+
+    async def test_a_sixth_file_is_refused(self, client, db, make_worker, auth_cookie):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Багато фото")
+        for _ in range(5):
+            ok = await self._upload(client, auth_cookie, person, req.id, _png())
+            assert ok.status_code == 200
+
+        res = await self._upload(client, auth_cookie, person, req.id, _png())
+
+        assert res.status_code == 409
+        assert res.json()["detail"] == request_files.TOO_MANY_FILES
+
+    async def test_files_wait_thirty_minutes_and_no_longer(
+        self, client, db, make_worker, auth_cookie
+    ):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Пізніше")
+        await db.execute(
+            update(WorkerRequest)
+            .where(WorkerRequest.id == req.id)
+            .values(created_at=now_kyiv() - timedelta(minutes=31))
+        )
+
+        res = await self._upload(client, auth_cookie, person, req.id, _png())
+
+        assert res.status_code == 409
+        assert res.json()["detail"] == request_files.WINDOW_CLOSED
+
+    async def test_no_file_onto_somebody_elses_or_a_button_request(
+        self, client, db, make_worker, auth_cookie
+    ):
+        person = await make_worker("worker")
+        stranger = await make_worker("worker")
+        mine = await _written(db, person, kind="bug", message="Моє")
+        payout = await worker_requests.create_request(
+            db, person, kind="payout", work_date=None, message=None
+        )
+
+        theirs = await self._upload(client, auth_cookie, stranger, mine.id, _png())
+        button = await self._upload(client, auth_cookie, person, payout["id"], _png())
+
+        assert theirs.status_code == 404
+        assert button.status_code == 422
+        assert button.json()["detail"] == request_files.NOT_A_WRITTEN_KIND
+
+    async def test_an_unknown_file_and_an_empty_one_are_refused(
+        self, client, db, make_worker, auth_cookie
+    ):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Дивний файл")
+
+        junk = await self._upload(client, auth_cookie, person, req.id, b"%PDF-1.7 " + b"x" * 100)
+        empty = await self._upload(client, auth_cookie, person, req.id, b"")
+
+        assert junk.json()["detail"] == request_files.UNSUPPORTED
+        assert empty.json()["detail"] == request_files.EMPTY_FILE
+
+    async def test_a_body_past_fifty_megabytes_is_refused_by_size(
+        self, client, db, make_worker, auth_cookie
+    ):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Довге відео")
+        head = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isommp42"
+        raw = head + b"\x00" * (request_files.MAX_VIDEO_BYTES + 1 - len(head))
+
+        res = await self._upload(client, auth_cookie, person, req.id, raw, name="clip.mp4")
+
+        assert res.status_code == 413
+        assert res.json()["detail"].startswith("Відео не надіслано: файл 50 МБ")
+
+    async def test_a_full_volume_refuses_the_file_and_keeps_the_words(
+        self, client, db, make_worker, auth_cookie, monkeypatch
+    ):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Слова лишаються")
+        monkeypatch.setattr(
+            request_files, "media_bytes", lambda root=None: request_files.FULL_BYTES
+        )
+
+        res = await self._upload(client, auth_cookie, person, req.id, _png())
+
+        assert res.status_code == 409
+        assert res.json()["detail"] == request_files.STORAGE_FULL
+        still = (
+            await db.execute(select(WorkerRequest).where(WorkerRequest.id == req.id))
+        ).scalar_one()
+        assert still.message == "Слова лишаються"
+
+    async def test_a_video_is_probed_and_stored_as_received(
+        self, client, db, make_worker, auth_cookie, monkeypatch
+    ):
+        from services import instruction_service
+
+        monkeypatch.setattr(
+            instruction_service, "probe_video_details", lambda raw: ("h264", 14_000)
+        )
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Ось відео")
+        raw = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isommp42" + b"\x01" * 4096
+
+        res = await self._upload(client, auth_cookie, person, req.id, raw, name="clip.mov")
+
+        assert res.status_code == 200, res.text
+        stored = res.json()["file"]
+        assert stored["kind"] == "video"
+        assert stored["content_type"] == "video/mp4"
+        assert stored["duration_ms"] == 14_000
+        assert stored["byte_count"] == len(raw)
+        assert stored["filename"] == "clip.mp4"
+
+    async def test_a_file_lost_from_the_disk_says_so(self, db, make_worker, media_dir):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Зник файл")
+        row = WorkerRequestFile(
+            request_id=req.id,
+            kind="photo",
+            content_type="image/webp",
+            byte_count=10,
+            sha256="0" * 64,
+            storage_path=f"{req.id}/missing.webp",
+            filename="фото.webp",
+            uploaded_by_name=person.full_name,
+        )
+        db.add(row)
+        await db.flush()
+
+        with pytest.raises(NotFoundError) as raised:
+            request_files.file_response(row)
+
+        assert str(raised.value.detail) == request_files.FILE_GONE
+
+
+class TestVolumeGuard:
+    async def test_sixteen_gigabytes_warns_the_programmer_once_a_day(self, db, make_worker, sent):
+        from core.redis_client import redis_client
+        from services.telegram_service import wait_for_detached_sends
+
+        dev = await make_worker("programmer", tg_chat_id="4700401")
+        await redis_client.delete(f"request_media_warned:{now_kyiv():%Y-%m-%d}")
+
+        await request_files.warn_the_programmer(db, request_files.WARN_BYTES)
+        await request_files.warn_the_programmer(db, request_files.WARN_BYTES)
+        await wait_for_detached_sends()
+
+        mine = [text for chat, text, _ in sent if chat == dev.tg_chat_id]
+        assert len(mine) == 1
+        assert "Зайнято 16,0 ГБ із 20 ГБ" in mine[0]
+        await redis_client.delete(f"request_media_warned:{now_kyiv():%Y-%m-%d}")

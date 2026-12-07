@@ -30,9 +30,11 @@ from core.ratelimit import RateLimit
 from core.role_registry import SUPERVISOR_RANK
 from core.security import (
     Permission,
+    RequireAnyPermission,
     RequirePermission,
     RequireProgrammer,
     RequireRank,
+    permissions_for,
     viewing_as_of,
 )
 from core.timeutils import content_disposition, now_kyiv, today_kyiv
@@ -65,6 +67,7 @@ from services import (
     production_reads,
     production_service,
     quality_alerts,
+    request_files,
     retention_windows,
     worker_requests,
 )
@@ -2820,15 +2823,78 @@ class WorkerRequestVerdict(BaseModel):
     comment: str | None = Field(default=None, max_length=500)
 
 
+class WorkerRequestHandover(BaseModel):
+    to: Literal["pay", "other", "bug"]
+
+
+# «ЗК-1» D4: three rights, each a part of the worklist. The gate admits any of
+# them; which rows a reader sees is decided per kind in SQL from what they hold.
+_REQUEST_READERS = RequireAnyPermission(
+    Permission.EXPORT_SALARY,
+    Permission.ANSWER_STAFF_REQUESTS,
+    Permission.ANSWER_BUG_REPORTS,
+)
+
+
+def _request_kinds(user: Worker) -> tuple[str, ...]:
+    return worker_requests.kinds_for(set(permissions_for(user)))
+
+
 @router.get("/worker-requests")
 async def list_worker_requests(
     db: AsyncSession = Depends(get_db),
-    # EXPORT_SALARY like the whole payments block: the asks are about money
-    # and days, and this is the right that already opens both.
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    current_user: Worker = Depends(_REQUEST_READERS),
 ):
-    """The workers' asks: everything open, oldest first, and a short answered tail."""
-    return {"status": "success", "data": await worker_requests.list_requests(db)}
+    """The workers' asks of the reader's own part: everything open, the oldest
+    ask on top, and a short answered tail. `kinds` names the parts this reader
+    holds, so the panel draws only their tabs."""
+    kinds = _request_kinds(current_user)
+    data = await worker_requests.list_requests(db, kinds)
+    return {"status": "success", "data": {**data, "kinds": list(kinds)}}
+
+
+@router.post("/worker-requests/{request_id}/seen")
+async def see_worker_request(
+    request_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_REQUEST_READERS),
+):
+    """D8: the reader opened the row — the author's list now says «Прочитано»."""
+    data = await worker_requests.mark_seen(
+        db, request_id, actor=current_user, kinds=_request_kinds(current_user)
+    )
+    await manager.notify_dashboard("worker_requests")
+    return {"status": "success", "request": data}
+
+
+@router.post("/worker-requests/{request_id}/handover")
+async def hand_over_worker_request(
+    request_id: int,
+    payload: WorkerRequestHandover,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_REQUEST_READERS),
+):
+    """D4: give a written ask to another part — a pay question filed as a bug."""
+    data = await worker_requests.hand_over(
+        db,
+        request_id,
+        to=payload.to,
+        actor=current_user,
+        kinds=_request_kinds(current_user),
+    )
+    await manager.notify_dashboard("worker_requests")
+    return {"status": "success", "request": data}
+
+
+@router.get("/worker-requests/files/{file_id}")
+async def worker_request_file(
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_REQUEST_READERS),
+):
+    """D7: a file of a row the reader's part covers — any other answers 404."""
+    row = await request_files.office_file(db, file_id, _request_kinds(current_user))
+    return request_files.file_response(row)
 
 
 @router.put("/worker-requests/{request_id}")
@@ -2836,13 +2902,14 @@ async def answer_worker_request(
     request_id: int,
     payload: WorkerRequestVerdict,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    current_user: Worker = Depends(_REQUEST_READERS),
 ):
     """Answer one ask: done, or no with the reason in words.
 
     Answering moves no money — a payout still happens in this same tab, a
     disputed day is corrected in the dossier. The verdict lands in both
-    journals and, when the bot knows the person, on their Telegram.
+    journals and, when the bot knows the person, on their Telegram. A row
+    outside the reader's part answers 404.
     """
     data = await worker_requests.resolve_request(
         db,
@@ -2850,6 +2917,7 @@ async def answer_worker_request(
         action=payload.action,
         comment=payload.comment,
         actor=current_user,
+        kinds=_request_kinds(current_user),
     )
     # Other open management panels learn now. The phone does NOT: a dashboard
     # subscription needs VIEW_ALL_LOGS, so a worker's socket is never in that

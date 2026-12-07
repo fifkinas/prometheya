@@ -8,6 +8,8 @@ import { dropHomeReads } from '@/api/homeCache';
 import { homeKeys } from '@/api/queryKeys';
 import { Button, Card, ThemeToggleButton, TabPanel, useConfirm, useToast } from '@/components/ui';
 import { monthStart } from '@/features/control-panel/sections/payments/payments.utils';
+import { OwnRequestList } from '@/features/requests/OwnRequestList';
+import { isWritten } from '@/features/requests/requestWords';
 import { formatKyivDate } from '@/features/workplace/kyivTime';
 import { todayKyivISO } from '@/lib/date';
 import { CabinetReadsContext, HOME_READS } from '@/MobileAuth/cabinetReads';
@@ -39,7 +41,8 @@ interface HomeCabinetProps {
  * `MyProductionBlock` — so the figures cannot drift from what the phone shows at
  * the plant. No badge, no table, no attendance mark, no «Нововведення», no asks,
  * no socket: none of them has a route under `/home`, and a control that can only
- * be refused is not drawn.
+ * be refused is not drawn. «Мої звернення» («ЗК-2», P-180 D3) is read here and
+ * written at the plant — the sentence on the card says where.
  *
  * When any read answers 401 the session has ended (a new password, a changed
  * chat, the plant's switch, day 90): the cabinet asks `/home/check` again, and
@@ -55,6 +58,11 @@ export function HomeCabinet({ check }: HomeCabinetProps) {
     const [leaving, setLeaving] = useState(false);
 
     const profile = useQuery({ queryKey: homeKeys.profile(), queryFn: homeApi.profile });
+    const requests = useQuery({
+        queryKey: homeKeys.requests(),
+        queryFn: homeApi.requests,
+        enabled: screen === 'profile',
+    });
 
     // A 401 on any home read is the end of this session, whichever read it was.
     useEffect(() => {
@@ -98,6 +106,8 @@ export function HomeCabinet({ check }: HomeCabinetProps) {
     };
 
     const post = check.specialization_label;
+    // The pay asks have their own list on «Виплати»; this card is «Звернення».
+    const appeals = requests.data?.filter((request) => isWritten(request.kind));
 
     return (
         <CabinetReadsContext.Provider value={HOME_READS}>
@@ -158,6 +168,29 @@ export function HomeCabinet({ check }: HomeCabinetProps) {
                         ) : (
                             <p className="m-0 text-sm text-ink-muted">Читаємо ваш профіль…</p>
                         )}
+                        <Card padding="md" className="flex flex-col gap-3">
+                            <h3 className="m-0 text-base font-semibold text-ink">Мої звернення</h3>
+                            <p className="m-0 text-sm text-ink-muted">
+                                Написати керівництву можна із заводу: увійдіть через код на столі.
+                            </p>
+                            {requests.isError ? (
+                                <p role="alert" className="m-0 text-sm font-semibold text-danger">
+                                    {requests.error.message}
+                                </p>
+                            ) : appeals ? (
+                                appeals.length > 0 ? (
+                                    <OwnRequestList requests={appeals} home />
+                                ) : (
+                                    <p className="m-0 text-sm text-ink-muted">
+                                        Ви ще нічого не надсилали керівництву.
+                                    </p>
+                                )
+                            ) : (
+                                <p className="m-0 text-sm text-ink-muted">
+                                    Читаємо ваші звернення…
+                                </p>
+                            )}
+                        </Card>
                         <Card padding="md" className="flex items-center justify-between gap-3">
                             <span className="text-sm font-semibold text-ink">Тема екрана</span>
                             <ThemeToggleButton />

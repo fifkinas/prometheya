@@ -6954,10 +6954,18 @@ class WorkerRequest(Base):
     Ukrainian word a person reads is the frontend's. `message` is the worker's
     own words and rides along verbatim.
 
-    One open request of a kind per person, one open dispute per day — partial
+    One open payout or raise ask per person, one open dispute per day — partial
     uniques, because the second tap of an impatient thumb must land on
     «у вас вже є відкритий запит», not on a second row for the office to
     answer twice.
+
+    «ЗК-1» (P-180, 06.12.2026): three kinds more, written from «Мій профіль» —
+    `pay` (a pay question in the person's own words), `other` and `bug`. They
+    carry up to 2 000 characters, are never unique (two bugs are two rows),
+    are read by right (`worker_requests.KIND_RIGHT`), carry a «Прочитано»
+    stamp, may be handed between the three parts, and close only with words.
+    A bug also carries the `context` the phone showed the person before they
+    sent it. Files hang off `WorkerRequestFile`, on a volume, not in the dump.
     """
 
     __tablename__ = "worker_requests"
@@ -6976,7 +6984,14 @@ class WorkerRequest(Base):
     # The disputed day. Only a dispute has one — the CHECK below makes the
     # pairing structural rather than a service-layer habit.
     work_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    message: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    # «ЗК-1»: the author's post when they wrote, as the office reads it under
+    # the name; the post may change later, the letter was written from this one.
+    worker_post: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # «ЗК-1» D10: what the program sent with a bug report — the version, the
+    # page, the browser, the screen, online or not, the table. Never a name, a
+    # token or a cookie; the keys are filtered on the server.
+    context: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
 
     status: Mapped[str] = mapped_column(String(10), nullable=False, server_default="open")
     created_at: Mapped[datetime] = mapped_column(
@@ -6985,11 +7000,40 @@ class WorkerRequest(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resolved_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     resolution_comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # «ЗК-1» D8: set once, when a reader with the row's right first opens it.
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    seen_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # «ЗК-1» D4: the last hand-over between the three parts — who passed it on,
+    # when, and from which part. The office person, never the author.
+    handed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    handed_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    handed_from: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('payout', 'raise', 'dispute')",
+            "kind IN ('payout', 'raise', 'dispute', 'pay', 'other', 'bug')",
             name="ck_worker_requests_kind",
+        ),
+        # «ЗК-1»: the three written kinds are nothing without their words.
+        CheckConstraint(
+            "kind NOT IN ('pay', 'other', 'bug') OR message IS NOT NULL",
+            name="ck_worker_requests_message",
+        ),
+        # «ЗК-1» D8: an answer to a written kind is words, not a click.
+        CheckConstraint(
+            "status = 'open' OR kind NOT IN ('pay', 'other', 'bug') "
+            "OR resolution_comment IS NOT NULL",
+            name="ck_worker_requests_answer_words",
+        ),
+        CheckConstraint(
+            "(seen_at IS NULL) = (seen_by_name IS NULL)",
+            name="ck_worker_requests_seen",
+        ),
+        CheckConstraint(
+            "(handed_at IS NULL AND handed_by_name IS NULL AND handed_from IS NULL) "
+            "OR (handed_at IS NOT NULL AND handed_by_name IS NOT NULL "
+            "    AND handed_from IN ('pay', 'other', 'bug') AND kind IN ('pay', 'other', 'bug'))",
+            name="ck_worker_requests_handed",
         ),
         CheckConstraint(
             "status IN ('open', 'resolved', 'declined')",
@@ -7015,7 +7059,7 @@ class WorkerRequest(Base):
             "worker_id",
             "kind",
             unique=True,
-            postgresql_where=sa_text("status = 'open' AND kind <> 'dispute'"),
+            postgresql_where=sa_text("status = 'open' AND kind IN ('payout', 'raise')"),
         ),
         Index(
             "uq_worker_requests_open_dispute",
@@ -7033,6 +7077,57 @@ class WorkerRequest(Base):
             "created_at",
             postgresql_where=sa_text("status = 'open'"),
         ),
+    )
+
+
+class WorkerRequestFile(Base):
+    """A photo or a video hung on a worker's request («ЗК-1», P-180 D5).
+
+    The bytes are NOT here: they live on the `request_media` volume at
+    `storage_path` (`<request id>/<uuid>.<ext>`), so the nightly dump does not
+    carry a single video and the copies on Drive do not grow with them. The
+    price is said in docs/backups.md: a dead disk loses the files, while the
+    words and the answers survive in the database. Nothing deletes a row or a
+    file (rule «Ш»).
+
+    `content_type` is one of three, from the allowlist the upload checked by
+    magic bytes — never what the browser claimed.
+    """
+
+    __tablename__ = "worker_request_files"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(
+            "worker_requests.id", ondelete="CASCADE", name="fk_worker_request_files_request_id"
+        ),
+        nullable=False,
+    )
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    byte_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    storage_path: Mapped[str] = mapped_column(String(200), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    uploaded_by_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('photo', 'video')", name="ck_worker_request_files_kind"),
+        CheckConstraint(
+            "(kind = 'photo' AND content_type = 'image/webp') "
+            "OR (kind = 'video' AND content_type IN ('video/mp4', 'video/webm'))",
+            name="ck_worker_request_files_type",
+        ),
+        CheckConstraint("byte_count > 0", name="ck_worker_request_files_bytes"),
+        UniqueConstraint("storage_path", name="uq_worker_request_files_path"),
+        Index("ix_worker_request_files_request", "request_id"),
     )
 
 

@@ -142,19 +142,53 @@ export type VoidedReceipt = NonNullable<PayDay['voided_receipts']>[number];
  * own sentence and is rendered verbatim — a decline without one is refused by
  * the server, so a closed row always says why.
  */
+export const WorkerRequestFileSchema = z.object({
+    id: z.number(),
+    kind: z.enum(['photo', 'video']),
+    content_type: z.string(),
+    byte_count: z.number(),
+    filename: z.string(),
+    width: z.number().nullable().optional(),
+    height: z.number().nullable().optional(),
+    duration_ms: z.number().nullable().optional(),
+    created_at: z.string().nullable().optional(),
+});
+export type WorkerRequestFile = z.infer<typeof WorkerRequestFileSchema>;
+
+/** The three written kinds of «Звернення» («ЗК», P-180 D1); the other three are the pay asks. */
+export const WRITTEN_KINDS = ['bug', 'pay', 'other'] as const;
+export type WrittenKind = (typeof WRITTEN_KINDS)[number];
+
 export const WorkerRequestSchema = z.object({
     id: z.number(),
     worker_id: z.number().nullable(),
     worker_name: z.string(),
-    kind: z.enum(['payout', 'raise', 'dispute']),
+    kind: z.enum(['payout', 'raise', 'dispute', 'pay', 'other', 'bug']),
     /** Only a dispute names a day; the CHECK behind it makes that structural. */
     work_date: z.string().nullable(),
     message: z.string().nullable(),
     status: z.enum(['open', 'resolved', 'declined']),
     created_at: z.string().nullable(),
     resolved_at: z.string().nullable(),
-    resolved_by_name: z.string().nullable(),
+    // Absent from the home read: who answered is another person.
+    resolved_by_name: z.string().nullable().optional(),
     resolution_comment: z.string().nullable(),
+    // «ЗК-1»: the rest is optional so an older server still parses. The office
+    // gets all of it; the author gets `seen_at` and the files, never the
+    // reader's name or the hand-over; the home read gets a file COUNT only.
+    worker_post: z.string().nullable().optional(),
+    context: z.record(z.string(), z.unknown()).nullable().optional(),
+    seen_at: z.string().nullable().optional(),
+    seen_by_name: z.string().nullable().optional(),
+    handed_at: z.string().nullable().optional(),
+    handed_by_name: z.string().nullable().optional(),
+    handed_from: z.enum(WRITTEN_KINDS).nullable().optional(),
+    files: z.array(WorkerRequestFileSchema).optional(),
+    file_count: z.number().optional(),
 });
 export type WorkerRequest = z.infer<typeof WorkerRequestSchema>;
 export type WorkerRequestKind = WorkerRequest['kind'];
+
+/** D2a: for each written kind, the posts that will read it, from the server. */
+export const RequestReadersSchema = z.record(z.string(), z.array(z.string()));
+export type RequestReaders = z.infer<typeof RequestReadersSchema>;

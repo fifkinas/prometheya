@@ -22,7 +22,10 @@ vi.mock('@/api/director.api', () => ({
     directorApi: {
         getWorkerRequests: vi.fn(),
         answerWorkerRequest: vi.fn(),
+        seeWorkerRequest: vi.fn(),
+        handOverWorkerRequest: vi.fn(),
     },
+    officeRequestFileUrl: (id: number) => `/api/v1/director/worker-requests/files/${id}`,
 }));
 
 // The card subscribes to the dashboard socket the way useDirectorData does.
@@ -242,5 +245,241 @@ describe('WorkerRequestsPanel', () => {
 
         expect(screen.getByText('Перегляд ставок у жовтні')).toBeInTheDocument();
         expect(screen.getByText(/Директор Тест/)).toBeInTheDocument();
+    });
+});
+
+/**
+ * «ЗК-3» (P-180 D4, D8, D11): the written requests in the same card — a tab
+ * per part the server says is the reader's, a row that opens and by opening
+ * tells the author «Прочитано», an answer that needs words at either end, and
+ * the hand-over to another part.
+ */
+describe('WorkerRequestsPanel — the written requests', () => {
+    const written = (over: Partial<WorkerRequest> = {}): WorkerRequest =>
+        request({
+            id: 31,
+            worker_name: 'Вигадана Олена',
+            worker_post: 'Пакувальниця',
+            kind: 'other',
+            message: 'Прошу перенести мою зміну з четверга на п’ятницю.',
+            created_at: '2026-12-03T09:15:00+02:00',
+            seen_at: null,
+            files: [],
+            ...over,
+        });
+
+    beforeEach(() => {
+        vi.mocked(directorApi.answerWorkerRequest).mockReset();
+        vi.mocked(directorApi.seeWorkerRequest).mockReset();
+        vi.mocked(directorApi.handOverWorkerRequest).mockReset();
+        vi.mocked(directorApi.seeWorkerRequest).mockResolvedValue({
+            status: 'success',
+            request: {},
+        });
+    });
+
+    it('draws a tab only for the parts the server says are the reader’s', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.getWorkerRequests).mockResolvedValue({
+            open: [
+                written(),
+                request({ id: 2, kind: 'pay', message: 'Чому за 28.11 шість годин?' }),
+            ],
+            closed: [],
+            kinds: ['payout', 'raise', 'dispute', 'pay', 'other'],
+        });
+        renderPanel();
+
+        const tabs = await screen.findAllByRole('tab');
+        expect(tabs.map((t) => t.textContent)).toEqual(['Усі', 'Оплата', 'Інше']);
+        expect(screen.getByText('Вигадана Олена')).toBeInTheDocument();
+        expect(screen.getByText('Коваль Іван')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('tab', { name: 'Інше' }));
+
+        expect(screen.getByText('Вигадана Олена')).toBeInTheDocument();
+        expect(screen.queryByText('Коваль Іван')).not.toBeInTheDocument();
+        // The header still counts every open request of the reader's parts.
+        expect(screen.getByText('2')).toBeInTheDocument();
+    });
+
+    it('a reader of one part gets no tabs at all', async () => {
+        vi.mocked(directorApi.getWorkerRequests).mockResolvedValue({
+            open: [written({ kind: 'bug' })],
+            closed: [],
+            kinds: ['bug'],
+        });
+        renderPanel();
+
+        expect(await screen.findByText('Вигадана Олена')).toBeInTheDocument();
+        expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    });
+
+    it('opening an unread row marks it read, and the badge says so after the refetch', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.getWorkerRequests)
+            .mockResolvedValueOnce({ open: [written()], closed: [], kinds: ['other'] })
+            .mockResolvedValue({
+                open: [
+                    written({
+                        seen_at: '2026-12-03T09:40:00+02:00',
+                        seen_by_name: 'Тестова Ірина Олегівна',
+                    }),
+                ],
+                closed: [],
+                kinds: ['other'],
+            });
+        renderPanel();
+
+        expect(await screen.findByText('нове')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: /Вигадана Олена/ }));
+
+        await waitFor(() => expect(directorApi.seeWorkerRequest).toHaveBeenCalledWith(31));
+        expect(await screen.findByText('прочитано')).toBeInTheDocument();
+        expect(
+            screen.getByText('Ви відкрили звернення 03.12 о 09:40 — працівник бачить «Прочитано».'),
+        ).toBeInTheDocument();
+    });
+
+    it('does not mark again a row somebody already read', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.getWorkerRequests).mockResolvedValue({
+            open: [
+                written({
+                    seen_at: '2026-12-03T09:40:00+02:00',
+                    seen_by_name: 'Тестова Ірина Олегівна',
+                }),
+            ],
+            closed: [],
+            kinds: ['other'],
+        });
+        renderPanel();
+
+        await user.click(await screen.findByRole('button', { name: /Вигадана Олена/ }));
+
+        expect(
+            screen.getByText(
+                'Відкрито 03.12 о 09:40, Тестова І. О. — працівник бачить «Прочитано».',
+            ),
+        ).toBeInTheDocument();
+        expect(directorApi.seeWorkerRequest).not.toHaveBeenCalled();
+    });
+
+    it('will not close a written request without words, whichever end', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.getWorkerRequests).mockResolvedValue({
+            open: [written()],
+            closed: [],
+            kinds: ['other'],
+        });
+        vi.mocked(directorApi.answerWorkerRequest).mockResolvedValue({
+            status: 'success',
+            request: {},
+        });
+        renderPanel();
+        await user.click(await screen.findByRole('button', { name: /Вигадана Олена/ }));
+
+        const agree = screen.getByRole('button', { name: 'Погодити й відповісти' });
+        const refuse = screen.getByRole('button', { name: 'Відмовити й відповісти' });
+        expect(agree).toBeDisabled();
+        expect(refuse).toBeDisabled();
+        expect(
+            screen.getByText('Без тексту відповіді звернення не закривається.'),
+        ).toBeInTheDocument();
+
+        await user.type(
+            screen.getByLabelText('Відповідь працівнику'),
+            'Погоджено, зміна в п’ятницю.',
+        );
+        await user.click(agree);
+
+        await waitFor(() =>
+            expect(directorApi.answerWorkerRequest).toHaveBeenCalledWith(
+                31,
+                'resolve',
+                'Погоджено, зміна в п’ятницю.',
+            ),
+        );
+        expect(
+            await screen.findByText(/«Інше» — погоджено\. Вигадана Олена побачить/),
+        ).toBeInTheDocument();
+    });
+
+    it('hands a request to another part and names the part', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.getWorkerRequests).mockResolvedValue({
+            open: [written()],
+            closed: [],
+            kinds: ['other'],
+        });
+        vi.mocked(directorApi.handOverWorkerRequest).mockResolvedValue({
+            status: 'success',
+            request: {},
+        });
+        renderPanel();
+        await user.click(await screen.findByRole('button', { name: /Вигадана Олена/ }));
+
+        // The two other parts, never its own.
+        expect(
+            screen.queryByRole('button', { name: 'Передати керівництву' }),
+        ).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Передати програмісту' }));
+
+        await waitFor(() =>
+            expect(directorApi.handOverWorkerRequest).toHaveBeenCalledWith(31, 'bug'),
+        );
+        expect(
+            await screen.findByText('Звернення від Вигадана Олена передано: «Помилка в програмі»'),
+        ).toBeInTheDocument();
+    });
+
+    it('shows a bug report’s files, its context and who passed it on', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.getWorkerRequests).mockResolvedValue({
+            open: [
+                written({
+                    kind: 'bug',
+                    seen_at: '2026-12-05T14:20:00+02:00',
+                    handed_at: '2026-12-05T09:20:00+02:00',
+                    handed_by_name: 'Шевченко Наталія Миколаївна',
+                    handed_from: 'other',
+                    context: { version: '1.02.55', page: '/station/a1_0', online: true },
+                    files: [
+                        {
+                            id: 5,
+                            kind: 'photo',
+                            content_type: 'image/webp',
+                            byte_count: 2_400_000,
+                            filename: 'a.webp',
+                        },
+                        {
+                            id: 6,
+                            kind: 'video',
+                            content_type: 'video/mp4',
+                            byte_count: 22_000_000,
+                            filename: 'b.mp4',
+                            duration_ms: 14_000,
+                        },
+                    ],
+                }),
+            ],
+            closed: [],
+            kinds: ['bug'],
+        });
+        renderPanel();
+
+        expect(await screen.findByText('1 фото, 1 відео')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: /Вигадана Олена/ }));
+
+        expect(
+            screen.getByText('Передано програмісту 05.12 о 09:20 — Шевченко Н. М.'),
+        ).toBeInTheDocument();
+        expect(screen.getByText('Що надіслала програма')).toBeInTheDocument();
+        expect(screen.getByText('1.02.55')).toBeInTheDocument();
+        expect(screen.getByText('є')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Виправлено — відповісти' })).toBeDisabled();
+        expect(
+            screen.getByRole('button', { name: 'Передати тим, хто веде оплату' }),
+        ).toBeInTheDocument();
     });
 });
