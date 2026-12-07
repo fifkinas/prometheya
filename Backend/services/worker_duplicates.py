@@ -52,7 +52,7 @@ from database.models import (
     WorkLog,
 )
 from services import worker_journal
-from services.admin_authority import assert_can_manage
+from services.admin_authority import assert_can_manage, can_manage, has_full_authority
 from services.spec_order import spec_priority_map, worker_sort_key
 
 # The verdict in words, as S1 draws it.
@@ -200,6 +200,25 @@ def _visible(roster: _Roster, worker_id: int, viewer: Worker) -> bool:
     return roster.sees or card.is_hidden is not True or card.id == viewer.id
 
 
+def _offerable(roster: _Roster, worker_id: int, viewer: Worker) -> bool:
+    """Visible AND within the viewer's ladder -- a card the merge can take."""
+    return _visible(roster, worker_id, viewer) and can_manage(viewer, roster.cards[worker_id])
+
+
+def _reads_removed_contacts(viewer: Worker, card: dict[str, Any]) -> bool:
+    """«ДЛ-2»: the removed card's phone and e-mail go to whoever could read
+    them on the live card -- the ladder of `admin_people.get_worker_contacts`,
+    asked of the stored role. A plan with no role is unreadable below full
+    authority: the ladder cannot be asked, so it is not guessed."""
+    role = card.get("system_role")
+    if not role:
+        return has_full_authority(viewer)
+    # A transient stand-in, never added to the session: `can_manage` reads
+    # only the id and the role. A removed id is never issued again, so it
+    # cannot be the viewer's own.
+    return can_manage(viewer, Worker(id=card.get("id"), system_role=role))
+
+
 async def _counts(db: AsyncSession, model: Any, ids: Iterable[int]) -> dict[int, int]:
     wanted = list(ids)
     if not wanted:
@@ -281,10 +300,13 @@ async def open_pairs(db: AsyncSession, viewer: Worker) -> list[dict[str, Any]]:
         else:
             pairs.append((card_id, match[0], match[1]))
 
+    # «ДЛ-2»: a pair is offered only when the viewer passes the ladder on BOTH
+    # cards -- the merge would answer anything else with a 403, and a list
+    # must not offer a card the save refuses (`can_manage`, «До заповнення»).
     pairs = [
         (a, b, kind)
         for a, b, kind in pairs
-        if _visible(roster, a, viewer) and (b is None or _visible(roster, b, viewer))
+        if _offerable(roster, a, viewer) and (b is None or _offerable(roster, b, viewer))
     ]
     ids = {a for a, _, _ in pairs} | {b for _, b, _ in pairs if b is not None}
     marks = await _counts(db, Attendance, ids)
@@ -404,7 +426,9 @@ async def removals(db: AsyncSession, viewer: Worker) -> list[dict[str, Any]]:
 
     The record never held a secret (E6); this read passes on only the names,
     the number and the two contact fields — nothing of `sign_in` but nothing
-    of a hash either.
+    of a hash either. Since «ДЛ-2» the phone and the e-mail are null for a
+    viewer the ladder keeps below the removed card's stored role
+    (`_reads_removed_contacts`); the rest of the row stays.
     """
     roster = await _roster(db, viewer)
     rows = (
@@ -435,6 +459,7 @@ async def removals(db: AsyncSession, viewer: Worker) -> list[dict[str, Any]]:
         elif row.kept_worker_id is not None:
             # A hidden kept card: the row would name it by its link.
             continue
+        readable = _reads_removed_contacts(viewer, card)
         out.append(
             {
                 "id": row.id,
@@ -444,8 +469,8 @@ async def removals(db: AsyncSession, viewer: Worker) -> list[dict[str, Any]]:
                 "full_name": row.full_name,
                 "number": plan.get("number") or row.unique_code,
                 "kept": kept,
-                "phone": card.get("phone"),
-                "email": card.get("email"),
+                "phone": card.get("phone") if readable else None,
+                "email": card.get("email") if readable else None,
             }
         )
     return out

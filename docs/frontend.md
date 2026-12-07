@@ -1977,9 +1977,10 @@ Pinned by `RegisterWorkerPanel.test.tsx`, `test_registration_namesake.py`,
 ### Two cards of one person become one («ДЛ-1b», P-159 D6–D8, D10, D11, 25.11.2026)
 
 The server side; the screens are «ДЛ-1c» (below). Three routes under `/api/v1/admin`,
-each behind `merge_workers` alone («Об'єднання дублів і видалення порожніх
-карток», `PROGRAMMER_ONLY_PERMISSIONS` — a director holds every right but this
-one, `test_permissions`): `GET /workers/{id}/merge-preview?into=`,
+each behind `merge_workers` alone («Об'єднує дублі карток і видаляє порожні
+картки»; programmer-only until «ДЛ-2», 06.12.2026 — since then the director, the
+shift lead, HR and the four management posts hold it, `docs/auth.md` «Who merges
+duplicate cards»): `GET /workers/{id}/merge-preview?into=`,
 `POST /workers/{id}/merge {into, digest}` and `POST /workers/{id}/remove-empty`.
 `{id}` is the card that goes, `into` the card that stays. The service is
 `services/worker_merge.py`.
@@ -2018,7 +2019,9 @@ one, `test_permissions`): `GET /workers/{id}/merge-preview?into=`,
   finished one goes into the tombstone with its steps.
 - **What refuses a merge.** The preview lists blockers as sentences with the
   repair, and the merge refuses while one stands (409, `merge_blocked`): the
-  creator's card; one's own card; a hidden card (to somebody who may not see
+  creator's card; one's own card — on either side since «ДЛ-2», «Власну картку
+  об'єднує інший керівник.», which the press answers by itself (409,
+  `merge_own_card`), the programmer exempt but for his card as the duplicate; a hidden card (to somebody who may not see
   hidden people the pair answers the same 404 as a card that does not exist);
   an archived kept card («спершу відновіть картку з архіву» — the preview says
   `kept_archived`); a duplicate carrying manager rights the kept card lacks;
@@ -2087,7 +2090,11 @@ may not see it, a hidden registrar or remover reads «приховано».
   moves to the fold «Позначено як різних людей · {n}», where «Зняти позначку»
   (`DELETE ?a=&b=`) brings it back. The fold «Об’єднані та видалені картки ·
   {n}» reads `GET /admin/workers/removals`, newest first; a row opens to the
-  removed card's phone and e-mail (A7) and links to the kept card.
+  removed card's phone and e-mail (A7) and links to the kept card. Since
+  «ДЛ-2» the list offers only pairs the viewer may merge (both cards within
+  his ladder), and a removed card's phone and e-mail come as null — drawn
+  «не вказано» — to a viewer below its stored role (docs/auth.md «Who
+  merges duplicate cards»).
 - **S2 — «Об’єднання карток»** (`staff/MergeWorkersModal`, the `Modal` at
   `xl`): the two columns with the row «Вхід» (E4, `mergeWords.signInLines`),
   «Поміняти місцями», the gains in sentences, «Що буде з записами», the fixed

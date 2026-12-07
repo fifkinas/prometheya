@@ -308,9 +308,12 @@ class Permission(str, Enum):
     ASSIGN_OFFICE_POSTS = "assign_office_posts"
     # «ДЛ-1b» (P-159 D10): merging two cards of one person into the one that
     # stays, and removing a card typed by mistake that holds nothing a person
-    # did (`services/worker_merge.py`). A merge moves pay rows and has no
-    # undo, so «Програміст» alone holds it (PROGRAMMER_ONLY_PERMISSIONS); HR
-    # archives a duplicate as «Дубль реєстрації» and the programmer merges it.
+    # did (`services/worker_merge.py`). «Програміст» alone held it until «ДЛ-2»
+    # (06.12.2026, P-184 «В-126»): seeded since to the director, the shift lead,
+    # HR and the posts «Директор», «Керівник зміни», «Груп лідер» and
+    # «HR-менеджер» — never the seniors, «Бригадир» or «Бухгалтер». A merge
+    # moves pay rows and has no undo, so the actor stands above BOTH cards and
+    # never merges his own (`worker_merge.own_card_refusal`).
     MERGE_WORKERS = "merge_workers"
 
 
@@ -376,7 +379,7 @@ PERMISSION_LABELS = {
         "Виправляє явку після зведення дня: розблоковує, переписує, формує корекцію"
     ),
     Permission.ASSIGN_OFFICE_POSTS: "Призначає офісні посади",
-    Permission.MERGE_WORKERS: "Об'єднання дублів і видалення порожніх карток",
+    Permission.MERGE_WORKERS: "Об'єднує дублі карток і видаляє порожні картки",
 }
 
 
@@ -507,6 +510,9 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             Permission.MANAGE_POSTS,
             # Not named by the owner: the archive of a card.
             Permission.ARCHIVE_WORKERS,
+            # «ДЛ-2»: out of «Лише програміст» — the other end of a card's life,
+            # beside its archive.
+            Permission.MERGE_WORKERS,
             # Not named by the owner: rewriting somebody else's attendance.
             Permission.OVERRIDE_ATTENDANCE,
             # «Х-9»: the same correction on a day already on Drive.
@@ -525,8 +531,6 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
         members=(
             Permission.DELETE_ACTION_LOGS,
             Permission.ASSIGN_EXTERNAL_POSTS,
-            # «ДЛ-1b»: a merge moves pay rows and cannot be undone.
-            Permission.MERGE_WORKERS,
             # «Ш-3»: dormant beside DELETE_ACTION_LOGS. Still seeded in the
             # top-tier bundles, so it is not in PROGRAMMER_ONLY_PERMISSIONS —
             # the group is where the dormant keys sit, not who may hold them.
@@ -589,6 +593,11 @@ PERMISSION_CONDITIONS: dict[Permission, str] = {
     ),
     # «Ш-5» (16.10.2026): the one card in «Система» behind a rank, not this right.
     Permission.MANAGE_SYSTEM: "Вікна зберігання даних — з рівня керівника зміни.",
+    # «ДЛ-2»: the ladder and the own-card refusal of `worker_merge`, in words.
+    Permission.MERGE_WORKERS: (
+        "Діє лише на картки, які людина може редагувати за посадою, — обидві. "
+        "Власну картку об'єднує інший керівник."
+    ),
 }
 
 # The rights the control panel's sections are behind (`nav.ts`, plus the

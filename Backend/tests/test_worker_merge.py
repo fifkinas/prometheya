@@ -1008,11 +1008,13 @@ async def test_a_card_that_holds_what_a_person_did_is_refused_with_the_list(
 # -- the routes and the right ------------------------------------------------
 
 
-async def test_a_director_is_refused_all_three_routes(client, make_worker, auth_cookie):
-    director = await make_worker("super_admin")
+async def test_a_senior_is_refused_all_three_routes(client, make_worker, auth_cookie):
+    """«ДЛ-2»: the director holds the right since 06.12.2026; a senior never
+    does (the owner's «кроме старших»), so he is who meets the 403 now."""
+    senior = await make_worker("senior")
     kept = await make_worker()
     removed = await make_worker()
-    headers = auth_cookie(director)
+    headers = auth_cookie(senior)
 
     preview = await client.get(
         f"{ADMIN}/workers/{removed.id}/merge-preview", params={"into": kept.id}, headers=headers

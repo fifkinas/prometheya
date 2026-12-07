@@ -420,10 +420,11 @@ async def test_the_director_may_not_wear_the_programmers_screen(client, make_wor
         for p in permissions_for_role("programmer")
         if p not in set(permissions_for_role("super_admin"))
     ]
+    # The merge of duplicates («ДЛ-1b») left this list with «ДЛ-2»: the
+    # director holds it too.
     assert missing == [
         Permission.DELETE_ACTION_LOGS,
         Permission.ASSIGN_EXTERNAL_POSTS,
-        Permission.MERGE_WORKERS,  # «ДЛ-1b», programmer-only (P-159)
     ]
     names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
     assert resp.status_code == 403, resp.text

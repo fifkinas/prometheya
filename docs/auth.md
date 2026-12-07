@@ -159,7 +159,7 @@ The self-forget's cost, chosen: a person who wipes their own phone links Telegra
 
 **The position stays a flag, never a gate** (В-63): a confirmed login from home is a login. `tests/test_worker_devices.py`.
 
-**A merge erases the duplicate's ways to sign in, never moves them** («ДЛ-1c», card В-131, P-159 amendment 2 E1). Until 28.11.2026 `worker_merge._fill_card_gaps` handed the duplicate's `password_hash` and Telegram chat to a kept card that had none, and moved its phones and badges the same way: a duplicate made with somebody's own password and chat, merged into a real card without them, signed that somebody in as the kept card. A moved phone row was a defect in the honest case too: its `token_hash` is sha256(`<duplicate's id>:<cookie>`), so it never matched again on the kept card and took the first-use slot (`uq_worker_devices_one_first`) — the person's next login from the very same handset was «a new phone». Now a merge moves facts about a person and nothing that proves who is at the keyboard: the duplicate's password, legacy PIN, table PIN, home password, chat with its anchor and stamp, the first-password window, every row of `worker_sessions`, `home_sessions`, `worker_devices` and `worker_badges` go with the card (`MERGE_RULES` DROP; `CARD_FATES` names the fate of every column of `workers`, `tests/test_worker_merge_rules.py` refuses a column without one and a SECRET filled as a gap). Phone and e-mail still fill a gap: an identifier, not a secret, and the preview says what it means — «Телефон {number} перейде на картку № {kept}: за цим номером людина входитиме з телефона. Перевірте, що це її номер.» The floor login matches e-mail as well (`auth_service._find_by_contact`), so an e-mail says the same: «Пошта {email} перейде на картку № {kept}: з цією адресою людина входитиме з телефона. Перевірте, що це її адреса.» So the kept card's next phone login is a first use when it had no trusted phone, its own badge is untouched, and the person needs the kept card's badge. The preview shows each card's «Вхід» as booleans and counts (`sign_in`: password, Telegram, trusted phones, the last seen moment — never a chat id, a hash or a cookie) and warns when only the duplicate signs in: «Увага: на картці-дублі № {dup} налаштовано вхід (…), а на картці № {kept}, що залишається, — ні. Якщо людина користується карткою № {dup}, залиште її.» The tombstone lists the duplicate's phones and badges by their plain fields (`plan.sign_in`, `plan.phones`, `plan.badges`, no hash), and the kept card's journal line ends «Вхід картки-дубля стерто: …». `tests/test_worker_merge_sign_in.py`. The screen draws that row in «Об’єднання карток» and offers «Залишити № {dup}» under the warning (`staff/MergeWorkersModal`, docs/frontend.md «The screens of duplicates»); the list of removed cards (`GET /admin/workers/removals`) passes on a removed card's name, number, phone and e-mail and nothing of `plan.sign_in`.
+**A merge erases the duplicate's ways to sign in, never moves them** («ДЛ-1c», card В-131, P-159 amendment 2 E1). Until 28.11.2026 `worker_merge._fill_card_gaps` handed the duplicate's `password_hash` and Telegram chat to a kept card that had none, and moved its phones and badges the same way: a duplicate made with somebody's own password and chat, merged into a real card without them, signed that somebody in as the kept card. A moved phone row was a defect in the honest case too: its `token_hash` is sha256(`<duplicate's id>:<cookie>`), so it never matched again on the kept card and took the first-use slot (`uq_worker_devices_one_first`) — the person's next login from the very same handset was «a new phone». Now a merge moves facts about a person and nothing that proves who is at the keyboard: the duplicate's password, legacy PIN, table PIN, home password, chat with its anchor and stamp, the first-password window, every row of `worker_sessions`, `home_sessions`, `worker_devices` and `worker_badges` go with the card (`MERGE_RULES` DROP; `CARD_FATES` names the fate of every column of `workers`, `tests/test_worker_merge_rules.py` refuses a column without one and a SECRET filled as a gap). Phone and e-mail still fill a gap: an identifier, not a secret, and the preview says what it means — «Телефон {number} перейде на картку № {kept}: за цим номером людина входитиме з телефона. Перевірте, що це її номер.» The floor login matches e-mail as well (`auth_service._find_by_contact`), so an e-mail says the same: «Пошта {email} перейде на картку № {kept}: з цією адресою людина входитиме з телефона. Перевірте, що це її адреса.» So the kept card's next phone login is a first use when it had no trusted phone, its own badge is untouched, and the person needs the kept card's badge. The preview shows each card's «Вхід» as booleans and counts (`sign_in`: password, Telegram, trusted phones, the last seen moment — never a chat id, a hash or a cookie) and warns when only the duplicate signs in: «Увага: на картці-дублі № {dup} налаштовано вхід (…), а на картці № {kept}, що залишається, — ні. Якщо людина користується карткою № {dup}, залиште її.» The tombstone lists the duplicate's phones and badges by their plain fields (`plan.sign_in`, `plan.phones`, `plan.badges`, no hash), and the kept card's journal line ends «Вхід картки-дубля стерто: …». `tests/test_worker_merge_sign_in.py`. The screen draws that row in «Об’єднання карток» and offers «Залишити № {dup}» under the warning (`staff/MergeWorkersModal`, docs/frontend.md «The screens of duplicates»); the list of removed cards (`GET /admin/workers/removals`) passes on a removed card's name, number, phone and e-mail and nothing of `plan.sign_in` — the phone and the e-mail only to a viewer the ladder lets read them («ДЛ-2», «Who merges duplicate cards» below).
 
 ### Why a code outlives its socket
 
@@ -1530,7 +1530,7 @@ A senior appointed before Д1 may still wear `sub_admin` («К-N8», 11.09.2026)
 `approve_orders`, `assign_roles`, `delete_workers`, `erase_labels`, `export_salary`,
 `manage_devices`, `manage_orders`, `manage_system`, `manage_warehouse`, `view_as_other` — and the
 rule is one test over the whole enum: every bundle at rank ≥ `SUPERVISOR_RANK` holds every
-`Permission` except `PROGRAMMER_ONLY_PERMISSIONS` (`delete_action_logs`, `assign_external_posts`, and since «ДЛ-1b» `merge_workers`).
+`Permission` except `PROGRAMMER_ONLY_PERMISSIONS` (`delete_action_logs`, `assign_external_posts`; `merge_workers` stood there from «ДЛ-1b» until «ДЛ-2», 06.12.2026 — see «Who merges duplicate cards» below).
 The doors that stood at `FULL_AUTHORITY_RANK` open at rank 5 over a strictly lower target («Х-2»,
 `admin_authority.has_supervisor_authority`): the password reset, view-as, the two stealth switches,
 archiving and restoring management, management trainee promotions and the maintenance-key floors —
@@ -2296,6 +2296,46 @@ grants above its holder and `POWER_RANK` already watches every rank-4 account.
 options under those headings (`<optgroup>` through `Select`'s `group`), keeps
 the drag-order inside a heading, and greys an office post with the note for a
 reader without the key. `tests/test_office_posts.py`.
+
+### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
+
+The owner: the merge was built for HR and the keepers, and only the programmer
+held it. `merge_workers` («Об'єднує дублі карток і видаляє порожні картки») left
+`PROGRAMMER_ONLY_PERMISSIONS` and the group «Лише програміст» for «Дії над
+людьми», beside `archive_workers`, tickable like any other right; its
+`condition_uk` says the two guards below in words. `d6b3f9a2c847` seeds it on the
+builtin «Директор», «Керівник зміни» and «HR-Менеджер» by code and on the bundles
+of the posts `director`, `shift_supervisor`, `group_leader` and `hr_manager`,
+found by the post's code (`ON CONFLICT DO NOTHING`); `BUILTIN_ROLES` says the
+same. Not seeded: «Старший», «Бригадир» (`sub_admin`), «Бухгалтер». The
+downgrade takes it off every bundle but «Програміст» and out of the personal
+grants of everybody who does not wear «Програміст».
+
+Two guards keep it safe. **The ladder, unchanged:** `worker_merge` asks
+`assert_can_manage(actor, removed)` and `(actor, kept)`, so the actor stands
+above both cards — a group leader merges floor people and seniors, never an HR's
+card or another group leader's, and a phone that fills the kept card's gap opens
+an account only below the one who merged. **The own card, new (M3):** the
+actor's card on either side refuses with «Власну картку об'єднує інший
+керівник.» (`worker_merge.own_card_refusal`) — a blocker in the preview, so the
+press is never offered, and 409 `merge_own_card` at the press, read before the
+digest so a stale plan does not hide it. Without it a keeper could pour a
+subordinate's shifts, output and payouts onto his own card. «Програміст» is
+exempt (nobody stands above him) except as the duplicate, the «ДЛ-1b» sentence.
+No new screen: every press of the duplicates (`can('merge_workers')`) reads the
+person's effective rights. `tests/test_merge_rights.py`.
+
+**The two lists follow the same ladder.** «Можливі дублі»
+(`worker_duplicates.open_pairs`) offers only a pair whose BOTH cards pass
+`can_manage` for the viewer — the merge would answer anything else with a 403,
+and a list does not offer what the save refuses («До заповнення» is the
+precedent). The removed cards (`removals`, `GET /admin/workers/removals`) keep
+every row, but a removed card's phone and e-mail are null for a viewer the
+ladder keeps below the role stored in `plan.card.system_role` — the question
+`admin_people.get_worker_contacts` asks of a live card, the programmer's card
+included; a stored plan without a role is unreadable below full authority.
+Before this a group leader holding the new right read an HR card's contacts
+off its tombstone.
 
 ## Leaving the plant: archive or delete
 
