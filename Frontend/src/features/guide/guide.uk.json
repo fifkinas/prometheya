@@ -13,7 +13,9 @@
     ],
     "afterShift": {
         "text": "Після зміни натисніть «Звільнити стіл» і відскануйте свій бейдж.",
-        "quotes": [{ "text": "Звільнити стіл", "file": "Frontend/src/features/stations/StationHeader.tsx" }]
+        "quotes": [
+            { "text": "Звільнити стіл", "file": "Frontend/src/features/stations/StationHeader.tsx" }
+        ]
     },
     "home": {
         "text": "Зарплату й виробіток можна дивитися з дому: «Мій профіль» → «Вхід з дому».",
@@ -44,7 +46,12 @@
             "group": "start",
             "title": "Екран",
             "line": "Торкніться екрана: має бути «Стіл вільний».",
-            "quotes": [{ "text": "Стіл вільний", "file": "Frontend/src/features/stations/StationHeader.tsx" }],
+            "quotes": [
+                {
+                    "text": "Стіл вільний",
+                    "file": "Frontend/src/features/stations/StationHeader.tsx"
+                }
+            ],
             "picture": {
                 "kind": "screen",
                 "file": "stand-free-table.webp",
@@ -58,7 +65,12 @@
             "title": "ПК столу і принтер",
             "line": "Лише коли екран пише «ПК вимкнений» — натисніть кнопку.",
             "needs": "pc",
-            "sees": [{ "text": "Принтер: ПК вимкнений з …", "file": "Backend/services/print_agent_service.py" }],
+            "sees": [
+                {
+                    "text": "Принтер: ПК вимкнений з …",
+                    "file": "Backend/services/print_agent_service.py"
+                }
+            ],
             "look": "strip",
             "picture": {
                 "kind": "outline",
@@ -85,7 +97,12 @@
             "group": "start",
             "title": "Сканер",
             "line": "Відскануйте код перевірки: має бути «Сканер працює».",
-            "quotes": [{ "text": "Сканер працює", "file": "Frontend/src/features/stations/scanFlashCue.ts" }],
+            "quotes": [
+                {
+                    "text": "Сканер працює",
+                    "file": "Frontend/src/features/stations/scanFlashCue.ts"
+                }
+            ],
             "picture": {
                 "kind": "screen",
                 "file": "stand-scanner-check.webp",
@@ -98,7 +115,12 @@
             "group": "start",
             "title": "Працюйте",
             "line": "Після кожного скану дивіться на екран.",
-            "sees": [{ "text": "Останнє сканування", "file": "Frontend/src/features/stations/LastScanFeedback.tsx" }],
+            "sees": [
+                {
+                    "text": "Останнє сканування",
+                    "file": "Frontend/src/features/stations/LastScanFeedback.tsx"
+                }
+            ],
             "look": "plain",
             "picture": {
                 "kind": "screen",
@@ -125,9 +147,18 @@
             "group": "screen",
             "title": "Немає зв'язку",
             "sees": [
-                { "text": "Немає зв'язку", "file": "Frontend/src/features/stations/StationHeader.tsx" },
-                { "text": "Сервер недоступний з …", "file": "Frontend/src/features/stations/StationHeader.tsx" },
-                { "text": "Код з'явиться, щойно стіл з'єднається з сервером", "file": "Frontend/src/features/stations/StationLoginQrCard.tsx" }
+                {
+                    "text": "Немає зв'язку",
+                    "file": "Frontend/src/features/stations/StationHeader.tsx"
+                },
+                {
+                    "text": "Сервер недоступний з …",
+                    "file": "Frontend/src/features/stations/StationHeader.tsx"
+                },
+                {
+                    "text": "Код з'явиться, щойно стіл з'єднається з сервером",
+                    "file": "Frontend/src/features/stations/StationLoginQrCard.tsx"
+                }
             ],
             "look": "warn",
             "do": [
@@ -144,10 +175,22 @@
             "group": "screen",
             "title": "Сторінка не відкрилась",
             "sees": [
-                { "text": "Сервер тимчасово не відповідає. Спробуйте ще раз.", "file": "Frontend/src/features/stations/stationErrors.ts" },
-                { "text": "Помилка з'єднання з сервером. Перевірте підключення.", "file": "Frontend/src/api/client.ts" },
-                { "text": "Сервер не відповідає. Перевірте зв'язок і спробуйте ще раз.", "file": "Frontend/src/api/client.ts" },
-                { "text": "Стіл сам спробує ще раз за пів хвилини.", "file": "Frontend/src/features/stations/StationApp.tsx" }
+                {
+                    "text": "Сервер тимчасово не відповідає. Спробуйте ще раз.",
+                    "file": "Frontend/src/features/stations/stationErrors.ts"
+                },
+                {
+                    "text": "Помилка з'єднання з сервером. Перевірте підключення.",
+                    "file": "Frontend/src/api/client.ts"
+                },
+                {
+                    "text": "Сервер не відповідає. Перевірте зв'язок і спробуйте ще раз.",
+                    "file": "Frontend/src/api/client.ts"
+                },
+                {
+                    "text": "Стіл сам спробує ще раз за пів хвилини.",
+                    "file": "Frontend/src/features/stations/StationApp.tsx"
+                }
             ],
             "look": "plain",
             "do": ["Зачекайте хвилину: сторінка відкриється сама."],
@@ -159,8 +202,14 @@
             "group": "screen",
             "title": "Стіл заблоковано",
             "sees": [
-                { "text": "Стіл заблоковано. Введіть пароль планшета.", "file": "Backend/core/netpolicy.py" },
-                { "text": "Пароль планшета змінено. Попросіть бригадира ввести новий.", "file": "Backend/core/netpolicy.py" }
+                {
+                    "text": "Стіл заблоковано. Введіть пароль планшета.",
+                    "file": "Backend/core/netpolicy.py"
+                },
+                {
+                    "text": "Пароль планшета змінено. Попросіть бригадира ввести новий.",
+                    "file": "Backend/core/netpolicy.py"
+                }
             ],
             "look": "plain",
             "do": ["Пароль планшета вводить бригадир: покличте його."],
@@ -171,7 +220,12 @@
             "kind": "trouble",
             "group": "screen",
             "title": "Стіл вимкнено",
-            "sees": [{ "text": "Стіл «…» вимкнено. Попросіть керівника зміни увімкнути його.", "file": "Backend/services/production_service.py" }],
+            "sees": [
+                {
+                    "text": "Стіл «…» вимкнено. Попросіть керівника зміни увімкнути його.",
+                    "file": "Backend/services/production_service.py"
+                }
+            ],
             "look": "plain",
             "do": ["Покличте керівника зміни."],
             "asks": ["стіл вимкнено", "не працює стіл"]
@@ -181,7 +235,12 @@
             "kind": "trouble",
             "group": "screen",
             "title": "Екран не слухає сканер",
-            "sees": [{ "text": "Екран не слухає сканер — торкніться екрана", "file": "Frontend/src/features/stations/useScreenListens.ts" }],
+            "sees": [
+                {
+                    "text": "Екран не слухає сканер — торкніться екрана",
+                    "file": "Frontend/src/features/stations/useScreenListens.ts"
+                }
+            ],
             "look": "warn",
             "do": ["Торкніться екрана."],
             "next": ["scanner-silent"],
@@ -204,8 +263,14 @@
             "first": "Рядка «ПК вимкнений» немає — кнопку не чіпайте.",
             "needs": "pc",
             "sees": [
-                { "text": "Принтер: ПК вимкнений з …", "file": "Backend/services/print_agent_service.py" },
-                { "text": "Принтер: ПК не виходив на зв'язок", "file": "Backend/services/print_agent_service.py" }
+                {
+                    "text": "Принтер: ПК вимкнений з …",
+                    "file": "Backend/services/print_agent_service.py"
+                },
+                {
+                    "text": "Принтер: ПК не виходив на зв'язок",
+                    "file": "Backend/services/print_agent_service.py"
+                }
             ],
             "look": "strip",
             "do": [
@@ -232,7 +297,12 @@
             "group": "printer",
             "title": "ПК не бачить принтер",
             "needs": "pc",
-            "sees": [{ "text": "Принтер: ПК не бачить принтер", "file": "Backend/services/print_agent_service.py" }],
+            "sees": [
+                {
+                    "text": "Принтер: ПК не бачить принтер",
+                    "file": "Backend/services/print_agent_service.py"
+                }
+            ],
             "look": "strip",
             "do": ["Увімкніть принтер.", "Перевірте кабель USB між принтером і ПК з обох боків."],
             "asks": ["не друкує", "принтер вимкнений", "кабель"]
@@ -243,12 +313,30 @@
             "group": "printer",
             "title": "Принтер не налаштовано",
             "sees": [
-                { "text": "Принтер: ПК прибрано з системи", "file": "Backend/services/print_agent_service.py" },
-                { "text": "Принтер: не прикріплено до ПК", "file": "Backend/services/print_agent_service.py" },
-                { "text": "Принтер: ПК не зареєстровано", "file": "Backend/services/print_agent_service.py" },
-                { "text": "Принтер: емуляція, папір не вийде", "file": "Backend/services/print_agent_service.py" },
-                { "text": "Принтер: не налаштовано", "file": "Backend/services/production_service.py" },
-                { "text": "Принтер: немає зв'язку", "file": "Backend/services/production_service.py" }
+                {
+                    "text": "Принтер: ПК прибрано з системи",
+                    "file": "Backend/services/print_agent_service.py"
+                },
+                {
+                    "text": "Принтер: не прикріплено до ПК",
+                    "file": "Backend/services/print_agent_service.py"
+                },
+                {
+                    "text": "Принтер: ПК не зареєстровано",
+                    "file": "Backend/services/print_agent_service.py"
+                },
+                {
+                    "text": "Принтер: емуляція, папір не вийде",
+                    "file": "Backend/services/print_agent_service.py"
+                },
+                {
+                    "text": "Принтер: не налаштовано",
+                    "file": "Backend/services/production_service.py"
+                },
+                {
+                    "text": "Принтер: немає зв'язку",
+                    "file": "Backend/services/production_service.py"
+                }
             ],
             "look": "strip",
             "do": ["За столом це не лагодиться.", "Покличте бригадира і покажіть йому рядок."],
@@ -259,7 +347,12 @@
             "kind": "trouble",
             "group": "printer",
             "title": "Принтер не готовий",
-            "sees": [{ "text": "… не приймає дані: перевірте папір, кришку головки і паузу на принтері.", "file": "Backend/services/print_agent_service.py" }],
+            "sees": [
+                {
+                    "text": "… не приймає дані: перевірте папір, кришку головки і паузу на принтері.",
+                    "file": "Backend/services/print_agent_service.py"
+                }
+            ],
             "look": "red",
             "do": [
                 "Натисніть кнопки з боків, підніміть кришку: рулон не закінчився?",
@@ -286,8 +379,14 @@
             "group": "printer",
             "title": "Друк зупинився",
             "sees": [
-                { "text": "Друк зупинився …", "file": "Frontend/src/features/production/labelRun.ts" },
-                { "text": "Наклейка … вийшла цілою?", "file": "Frontend/src/features/stations/LabelRunCard.tsx" }
+                {
+                    "text": "Друк зупинився …",
+                    "file": "Frontend/src/features/production/labelRun.ts"
+                },
+                {
+                    "text": "Наклейка … вийшла цілою?",
+                    "file": "Frontend/src/features/stations/LabelRunCard.tsx"
+                }
             ],
             "look": "plain",
             "do": [
@@ -297,8 +396,14 @@
             "quotes": [
                 { "text": "Так, ціла", "file": "Frontend/src/features/stations/LabelRunCard.tsx" },
                 { "text": "Ні", "file": "Frontend/src/features/stations/LabelRunCard.tsx" },
-                { "text": "Продовжити друк: ще …", "file": "Frontend/src/features/stations/LabelRunCard.tsx" },
-                { "text": "Не друкувати решту (…)", "file": "Frontend/src/features/stations/LabelRunCard.tsx" }
+                {
+                    "text": "Продовжити друк: ще …",
+                    "file": "Frontend/src/features/stations/LabelRunCard.tsx"
+                },
+                {
+                    "text": "Не друкувати решту (…)",
+                    "file": "Frontend/src/features/stations/LabelRunCard.tsx"
+                }
             ],
             "asks": ["не друкує", "зупинився", "недодрукував"]
         },
@@ -307,7 +412,12 @@
             "kind": "trouble",
             "group": "printer",
             "title": "Незавершений друк",
-            "sees": [{ "text": "На цьому столі є незавершений запуск друку …", "file": "Backend/services/label_run.py" }],
+            "sees": [
+                {
+                    "text": "На цьому столі є незавершений запуск друку …",
+                    "file": "Backend/services/label_run.py"
+                }
+            ],
             "look": "plain",
             "do": ["Продовжте його або не друкуйте решту.", "Тоді можна почати новий."],
             "asks": ["незавершений", "не дає друкувати"]
@@ -345,7 +455,12 @@
             "kind": "trouble",
             "group": "scanner",
             "title": "Сканер повільний",
-            "sees": [{ "text": "Сканер повільний — перевірте кабель або USB-хаб", "file": "Frontend/src/features/stations/LastScanFeedback.tsx" }],
+            "sees": [
+                {
+                    "text": "Сканер повільний — перевірте кабель або USB-хаб",
+                    "file": "Frontend/src/features/stations/LastScanFeedback.tsx"
+                }
+            ],
             "look": "warn",
             "do": ["Перевірте кабель сканера і хаб.", "Повторюється — скажіть бригадиру."],
             "asks": ["повільно", "довго сканує"]
@@ -355,7 +470,12 @@
             "kind": "trouble",
             "group": "scanner",
             "title": "Код закороткий",
-            "sees": [{ "text": "Код закороткий: … — відскануйте етикетку ще раз", "file": "Frontend/src/features/stations/LastScanFeedback.tsx" }],
+            "sees": [
+                {
+                    "text": "Код закороткий: … — відскануйте етикетку ще раз",
+                    "file": "Frontend/src/features/stations/LastScanFeedback.tsx"
+                }
+            ],
             "look": "red",
             "do": ["Відскануйте ще раз.", "Наклейка затерта — покличте бригадира."],
             "asks": ["закороткий", "наклейка затерта"]
@@ -383,23 +503,48 @@
             "group": "login",
             "title": "Код у телефоні не спрацював",
             "sees": [
-                { "text": "Код уже використано — відскануйте новий код з екрана", "file": "Backend/services/table_login.py" },
-                { "text": "Екран столу не відповідає або код застарів — відскануйте новий код з екрана", "file": "Backend/services/auth_service.py" },
-                { "text": "Код з екрана належить іншому столу — відскануйте код цього столу", "file": "Backend/services/table_login.py" }
+                {
+                    "text": "Код уже використано — відскануйте новий код з екрана",
+                    "file": "Backend/services/table_login.py"
+                },
+                {
+                    "text": "Екран столу не відповідає або код застарів — відскануйте новий код з екрана",
+                    "file": "Backend/services/auth_service.py"
+                },
+                {
+                    "text": "Код з екрана належить іншому столу — відскануйте код цього столу",
+                    "file": "Backend/services/table_login.py"
+                }
             ],
             "look": "red",
             "do": ["Наведіть камеру на код ще раз: він оновлюється сам."],
-            "asks": ["код не працює", "не можу сісти", "не можу увійти", "вхід виконано за столом", "стіл не зайняли"]
+            "asks": [
+                "код не працює",
+                "не можу сісти",
+                "не можу увійти",
+                "вхід виконано за столом",
+                "стіл не зайняли"
+            ]
         },
         {
             "id": "login-phone-offline",
             "kind": "trouble",
             "group": "login",
             "title": "Телефон без зв'язку",
-            "sees": [{ "text": "Немає зв'язку із сервером. Спробуйте ще раз.", "file": "Frontend/src/features/workplace/TableSeatScreen.tsx" }],
+            "sees": [
+                {
+                    "text": "Немає зв'язку із сервером. Спробуйте ще раз.",
+                    "file": "Frontend/src/features/workplace/TableSeatScreen.tsx"
+                }
+            ],
             "look": "red",
             "do": ["Спробуйте ще раз.", "Не виходить — бейдж або «Увійти паролем»."],
-            "quotes": [{ "text": "Увійти паролем", "file": "Frontend/src/features/stations/StationHeader.tsx" }],
+            "quotes": [
+                {
+                    "text": "Увійти паролем",
+                    "file": "Frontend/src/features/stations/StationHeader.tsx"
+                }
+            ],
             "asks": ["немає інтернету", "телефон без інтернету", "не можу увійти"]
         },
         {
@@ -407,7 +552,12 @@
             "kind": "trouble",
             "group": "login",
             "title": "Новий телефон",
-            "sees": [{ "text": "Новий телефон — потрібне підтвердження", "file": "Backend/services/worker_devices.py" }],
+            "sees": [
+                {
+                    "text": "Новий телефон — потрібне підтвердження",
+                    "file": "Backend/services/worker_devices.py"
+                }
+            ],
             "look": "plain",
             "do": [
                 "Підтвердіть у Telegram або на старому телефоні: «Мій профіль» → «Пристрої».",
@@ -425,7 +575,9 @@
             "kind": "trouble",
             "group": "login",
             "title": "Користувача не знайдено",
-            "sees": [{ "text": "Користувача не знайдено", "file": "Backend/services/auth_service.py" }],
+            "sees": [
+                { "text": "Користувача не знайдено", "file": "Backend/services/auth_service.py" }
+            ],
             "look": "red",
             "do": ["Вашого номера немає в системі: бригадир або відділ кадрів."],
             "asks": ["не знайдено", "немає мого номера", "не можу увійти"]
@@ -435,10 +587,20 @@
             "kind": "trouble",
             "group": "login",
             "title": "Стіл зайнятий",
-            "sees": [{ "text": "Стіл «…» зайнятий", "file": "Frontend/src/features/workplace/occupiedCopy.ts" }],
+            "sees": [
+                {
+                    "text": "Стіл «…» зайнятий",
+                    "file": "Frontend/src/features/workplace/occupiedCopy.ts"
+                }
+            ],
             "look": "plain",
             "do": ["Сьогодні це ваш стіл — «Пересісти сюди».", "Ні — знайдіть свій стіл."],
-            "quotes": [{ "text": "Пересісти сюди", "file": "Frontend/src/features/workplace/occupiedCopy.ts" }],
+            "quotes": [
+                {
+                    "text": "Пересісти сюди",
+                    "file": "Frontend/src/features/workplace/occupiedCopy.ts"
+                }
+            ],
             "asks": ["зайнятий", "хтось сидить"]
         },
         {
@@ -446,7 +608,12 @@
             "kind": "trouble",
             "group": "login",
             "title": "Бейдж не діє",
-            "sees": [{ "text": "Бейдж не діє. Новий видає бригадир або відділ кадрів.", "file": "Backend/services/worker_badges.py" }],
+            "sees": [
+                {
+                    "text": "Бейдж не діє. Новий видає бригадир або відділ кадрів.",
+                    "file": "Backend/services/worker_badges.py"
+                }
+            ],
             "look": "red",
             "do": ["Увійдіть телефоном.", "Новий бейдж — у бригадира."],
             "asks": ["бейдж", "картка не працює"]
@@ -457,11 +624,20 @@
             "group": "login",
             "title": "Пароль не підходить",
             "sees": [
-                { "text": "Номер або пароль невірні. …", "file": "Backend/services/station_pin.py" },
-                { "text": "Забагато спроб. Спробуйте пізніше.", "file": "Backend/core/ratelimit.py" }
+                {
+                    "text": "Номер або пароль невірні. …",
+                    "file": "Backend/services/station_pin.py"
+                },
+                {
+                    "text": "Забагато спроб. Спробуйте пізніше.",
+                    "file": "Backend/core/ratelimit.py"
+                }
             ],
             "look": "red",
-            "do": ["Увійдіть телефоном або бейджем.", "Пароль для столу задається у «Мій профіль» або у відділі кадрів."],
+            "do": [
+                "Увійдіть телефоном або бейджем.",
+                "Пароль для столу задається у «Мій профіль» або у відділі кадрів."
+            ],
             "quotes": [{ "text": "Мій профіль", "file": "Backend/services/worker_devices.py" }],
             "asks": ["пароль", "забув пароль", "не підходить"]
         },
@@ -470,7 +646,12 @@
             "kind": "trouble",
             "group": "login",
             "title": "Скан нікому не зараховано",
-            "sees": [{ "text": "Записано, але нікому не зараховано — за столом нікого. Увійдіть бейджем або QR", "file": "Frontend/src/features/stations/LastScanFeedback.tsx" }],
+            "sees": [
+                {
+                    "text": "Записано, але нікому не зараховано — за столом нікого. Увійдіть бейджем або QR",
+                    "file": "Frontend/src/features/stations/LastScanFeedback.tsx"
+                }
+            ],
             "look": "warn",
             "do": ["Ви не сіли за стіл: наведіть телефон на код."],
             "next": ["start-seat"],
@@ -481,7 +662,12 @@
             "kind": "trouble",
             "group": "login",
             "title": "Ваш стіл зайняв інший",
-            "sees": [{ "text": "Ваш стіл зайняв інший працівник. Відскануйте код столу ще раз.", "file": "Backend/services/production_service.py" }],
+            "sees": [
+                {
+                    "text": "Ваш стіл зайняв інший працівник. Відскануйте код столу ще раз.",
+                    "file": "Backend/services/production_service.py"
+                }
+            ],
             "look": "red",
             "do": ["Якщо стіл ваш — відскануйте код ще раз."],
             "asks": ["зайняв інший", "мій стіл"]
@@ -492,7 +678,12 @@
             "kind": "trouble",
             "group": "work",
             "title": "Скан збережено без зв'язку",
-            "sees": [{ "text": "Збережено на цьому пристрої — сервер не відповідає. Піде само, коли зв'язок повернеться", "file": "Frontend/src/features/stations/outboxWords.ts" }],
+            "sees": [
+                {
+                    "text": "Збережено на цьому пристрої — сервер не відповідає. Піде само, коли зв'язок повернеться",
+                    "file": "Frontend/src/features/stations/outboxWords.ts"
+                }
+            ],
             "look": "warn",
             "do": ["Працюйте далі: скан не загублено.", "Скажіть бригадиру, що немає зв'язку."],
             "asks": ["збережено на пристрої", "немає зв'язку", "жовтий"]
@@ -502,7 +693,12 @@
             "kind": "trouble",
             "group": "work",
             "title": "Черга повна",
-            "sees": [{ "text": "Черга повна (500) — зупиніться і покличте бригадира", "file": "Frontend/src/features/stations/scanOutbox.ts" }],
+            "sees": [
+                {
+                    "text": "Черга повна (500) — зупиніться і покличте бригадира",
+                    "file": "Frontend/src/features/stations/scanOutbox.ts"
+                }
+            ],
             "look": "red",
             "do": ["Зупиніться, покличте бригадира."],
             "asks": ["черга"]
@@ -512,7 +708,12 @@
             "kind": "trouble",
             "group": "work",
             "title": "Попередній етап не надійшов",
-            "sees": [{ "text": "Не прийнято: попередній етап не надійшов за добу — покличте бригадира", "file": "Frontend/src/features/stations/outboxWords.ts" }],
+            "sees": [
+                {
+                    "text": "Не прийнято: попередній етап не надійшов за добу — покличте бригадира",
+                    "file": "Frontend/src/features/stations/outboxWords.ts"
+                }
+            ],
             "look": "red",
             "do": ["Покличте бригадира."],
             "asks": ["не прийнято", "етап"]

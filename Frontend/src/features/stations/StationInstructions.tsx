@@ -41,7 +41,13 @@ const LIST_STALE_MS = 5 * 60_000;
  * still shows its trade's general instructions (review of 11.09.2026: the
  * first filter compared against a null article and dropped them all).
  */
-function StationInstructionList({ view, onOpen }: { view: StationView; onOpen: (id: number) => void }) {
+function StationInstructionList({
+    view,
+    onOpen,
+}: {
+    view: StationView;
+    onOpen: (id: number) => void;
+}) {
     // The whole published list, filtered here: one request answers both
     // halves, where the server's filters would take one per post and one for
     // the article. It carries no bodies.
@@ -128,7 +134,10 @@ function SheetBody({ view, help }: { view: StationView; help: StationHelp }) {
             <GuideHome devices={devices} surface="station" onOpen={go} />
             <section className="flex flex-col gap-[1.5vmin] border-t border-line pt-[2vmin]">
                 <h3 className="text-st-body font-semibold text-ink">Інструкції цього столу</h3>
-                <StationInstructionList view={view} onOpen={(id) => help.push({ kind: 'instruction', id })} />
+                <StationInstructionList
+                    view={view}
+                    onOpen={(id) => help.push({ kind: 'instruction', id })}
+                />
             </section>
         </div>
     );

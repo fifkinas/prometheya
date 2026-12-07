@@ -42,16 +42,38 @@ function Mark({ n, left, top, large }: { n: number; left: string; top: string; l
 }
 
 function Box({ style }: { style: CSSProperties }) {
-    return <span aria-hidden="true" style={style} className="absolute rounded-sm border-2 border-ink" />;
+    return (
+        <span
+            aria-hidden="true"
+            style={style}
+            className="absolute rounded-sm border-2 border-ink"
+        />
+    );
 }
 
 function PcOutline() {
     return (
         <svg viewBox={`0 0 ${OUTLINE_W} ${OUTLINE_H}`} className="size-full" aria-hidden="true">
-            <rect x="70" y="14" width="100" height="140" rx="8" className="fill-surface stroke-ink" strokeWidth="2" />
+            <rect
+                x="70"
+                y="14"
+                width="100"
+                height="140"
+                rx="8"
+                className="fill-surface stroke-ink"
+                strokeWidth="2"
+            />
             <circle cx="96" cy="36" r="8" className="fill-none stroke-ink" strokeWidth="2" />
             <line x1="96" y1="30" x2="96" y2="36" className="stroke-ink" strokeWidth="2" />
-            <rect x="84" y="92" width="72" height="22" rx="2" className="fill-canvas stroke-ink" strokeWidth="1.5" />
+            <rect
+                x="84"
+                y="92"
+                width="72"
+                height="22"
+                rx="2"
+                className="fill-canvas stroke-ink"
+                strokeWidth="1.5"
+            />
             <line x1="120" y1="154" x2="120" y2="166" className="stroke-ink" strokeWidth="2" />
         </svg>
     );
@@ -65,8 +87,20 @@ function ScannerOutline() {
                 className="fill-surface stroke-ink"
                 strokeWidth="2"
             />
-            <path d="M82 134 C 90 160, 150 150, 190 120" className="fill-none stroke-ink" strokeWidth="2" />
-            <rect x="186" y="104" width="34" height="24" rx="3" className="fill-canvas stroke-ink" strokeWidth="2" />
+            <path
+                d="M82 134 C 90 160, 150 150, 190 120"
+                className="fill-none stroke-ink"
+                strokeWidth="2"
+            />
+            <rect
+                x="186"
+                y="104"
+                width="34"
+                height="24"
+                rx="3"
+                className="fill-canvas stroke-ink"
+                strokeWidth="2"
+            />
         </svg>
     );
 }
@@ -75,10 +109,21 @@ interface GuidePictureProps {
     picture: Picture;
     /** Bigger marks on the paper and the phone's card. */
     large?: boolean;
+    /**
+     * `width` (the default) fills its column; `height` fills a box of fixed
+     * height and takes its width from its own proportions -- the paper.
+     */
+    fill?: 'width' | 'height';
     className?: string;
 }
 
-export function GuidePicture({ picture, large = false, className = '' }: GuidePictureProps) {
+export function GuidePicture({
+    picture,
+    large = false,
+    fill = 'width',
+    className = '',
+}: GuidePictureProps) {
+    const sizing = fill === 'height' ? 'h-full w-auto max-w-full' : 'w-full';
     const isOutline = picture.kind === 'outline';
     const w = isOutline ? OUTLINE_W : (picture.w ?? 0);
     const h = isOutline ? OUTLINE_H : (picture.h ?? 0);
@@ -89,7 +134,7 @@ export function GuidePicture({ picture, large = false, className = '' }: GuidePi
             <img
                 src={url}
                 alt={picture.alt}
-                className={`block w-full rounded-md border border-line bg-surface object-contain ${className}`}
+                className={`block ${sizing} rounded-md border border-line bg-surface object-contain ${className}`}
             />
         );
     }
@@ -99,7 +144,7 @@ export function GuidePicture({ picture, large = false, className = '' }: GuidePi
             role="img"
             aria-label={picture.alt}
             style={{ aspectRatio: `${w} / ${h}` }}
-            className={`relative w-full overflow-hidden rounded-md border border-line bg-surface ${className}`}
+            className={`relative ${sizing} overflow-hidden rounded-md border border-line bg-surface ${className}`}
         >
             {isOutline ? (
                 picture.outline === 'scanner' ? (
@@ -113,7 +158,12 @@ export function GuidePicture({ picture, large = false, className = '' }: GuidePi
             {(picture.boxes ?? []).map(([x, y, bw, bh], index) => (
                 <Box
                     key={`box-${index}`}
-                    style={{ left: pct(x - 4, w), top: pct(y - 4, h), width: pct(bw + 8, w), height: pct(bh + 8, h) }}
+                    style={{
+                        left: pct(x - 4, w),
+                        top: pct(y - 4, h),
+                        width: pct(bw + 8, w),
+                        height: pct(bh + 8, h),
+                    }}
                 />
             ))}
             {lens && (
@@ -153,14 +203,29 @@ export function GuidePicture({ picture, large = false, className = '' }: GuidePi
                         <Mark
                             n={lens.n}
                             large={large}
-                            left={pct(Math.min(lens.box[0] - lens.region[0] + lens.box[2] + 14, lens.region[2] - 8), lens.region[2])}
-                            top={pct(lens.box[1] - lens.region[1] + lens.box[3] / 2, lens.region[3])}
+                            left={pct(
+                                Math.min(
+                                    lens.box[0] - lens.region[0] + lens.box[2] + 14,
+                                    lens.region[2] - 8,
+                                ),
+                                lens.region[2],
+                            )}
+                            top={pct(
+                                lens.box[1] - lens.region[1] + lens.box[3] / 2,
+                                lens.region[3],
+                            )}
                         />
                     </span>
                 </>
             )}
             {(picture.marks ?? []).map((mark) => (
-                <Mark key={mark.n} n={mark.n} large={large} left={pct(mark.x, w)} top={pct(mark.y, h)} />
+                <Mark
+                    key={mark.n}
+                    n={mark.n}
+                    large={large}
+                    left={pct(mark.x, w)}
+                    top={pct(mark.y, h)}
+                />
             ))}
         </figure>
     );

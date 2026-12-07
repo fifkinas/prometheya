@@ -5,6 +5,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionApi } from '@/api/production.api';
@@ -55,7 +56,13 @@ function renderSeat(value: Seat, onOpenCabinet = vi.fn()) {
     const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
     render(
         <QueryClientProvider client={client}>
-            <TableSeatScreen seat={value} sessionId="code-abc12345" onOpenCabinet={onOpenCabinet} />
+            <MemoryRouter>
+                <TableSeatScreen
+                    seat={value}
+                    sessionId="code-abc12345"
+                    onOpenCabinet={onOpenCabinet}
+                />
+            </MemoryRouter>
         </QueryClientProvider>,
     );
     return onOpenCabinet;
@@ -105,6 +112,36 @@ describe('TableSeatScreen', () => {
         expect(screen.getByText('Ви увійшли в систему, але стіл не зайняли.')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Відкрити кабінет' }));
         expect(open).toHaveBeenCalledWith(false);
+    });
+
+    it('offers «Що робити?» at the guide card that quotes the refusal («ПГ-5b»)', () => {
+        renderSeat(
+            seat({
+                result: 'used',
+                detail: 'Цей код уже використано — відскануйте новий код з екрана столу',
+                workplace: null,
+            }),
+        );
+        expect(screen.getByRole('link', { name: 'Що робити?' })).toHaveAttribute(
+            'href',
+            '/help/login-code-failed',
+        );
+    });
+
+    it('names the card by the sentence, not by the kind of refusal', () => {
+        renderSeat(seat({ result: 'refused', detail: 'Користувача не знайдено', workplace: null }));
+        expect(screen.getByRole('link', { name: 'Що робити?' })).toHaveAttribute(
+            'href',
+            '/help/login-unknown',
+        );
+    });
+
+    it('offers the sign-in card when no card quotes the refusal', () => {
+        renderSeat(seat({ result: 'refused', detail: 'Щось зовсім інше', workplace: null }));
+        expect(screen.getByRole('link', { name: 'Що робити?' })).toHaveAttribute(
+            'href',
+            '/help/login-code-failed',
+        );
     });
 
     it('heads a refusal with no table as a code that did not work, not as a free table', () => {

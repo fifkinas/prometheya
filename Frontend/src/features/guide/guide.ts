@@ -41,7 +41,11 @@ export interface GuidePicture {
     /** Frames around what a mark points at: [x, y, width, height]. */
     boxes?: [number, number, number, number][];
     /** A corner too small to see, enlarged beside the photo: region, the framed key, its number. */
-    lens?: { region: [number, number, number, number]; box: [number, number, number, number]; n: number };
+    lens?: {
+        region: [number, number, number, number];
+        box: [number, number, number, number];
+        n: number;
+    };
     alt: string;
 }
 
@@ -157,9 +161,12 @@ export function searchGuide(query: string, devices: GuideDevices = ALL_DEVICES):
         .map((card) => {
             const title = fold(card.title);
             const rest = fold(
-                [...(card.sees ?? []).map((s) => s.text), ...(card.asks ?? []), card.line ?? '', ...(card.do ?? [])].join(
-                    ' | ',
-                ),
+                [
+                    ...(card.sees ?? []).map((s) => s.text),
+                    ...(card.asks ?? []),
+                    card.line ?? '',
+                    ...(card.do ?? []),
+                ].join(' | '),
             );
             const all = `${title} | ${rest}`;
             const whole = all.includes(q);

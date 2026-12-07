@@ -532,20 +532,20 @@ function StationScreen({ code, view, isError, updatedAt, homing }: StationScreen
             {/* «ПГ-5b»: one sheet state for the header, the work and the
                 sheet, so «Що робити?» anywhere opens the sheet at a card. */}
             <StationHelpProvider>
-            <StationHeader
-                code={code}
-                view={view}
-                isLive={isLive}
-                isError={isError}
-                updatedAt={updatedAt}
-                loginQr={loginQr}
-                qrTileShown={qrTileShown}
-                homing={homing}
-            />
-            <StationWork code={code} view={view} />
-            {/* «З-11»: the instructions for the current article and this
+                <StationHeader
+                    code={code}
+                    view={view}
+                    isLive={isLive}
+                    isError={isError}
+                    updatedAt={updatedAt}
+                    loginQr={loginQr}
+                    qrTileShown={qrTileShown}
+                    homing={homing}
+                />
+                <StationWork code={code} view={view} />
+                {/* «З-11»: the instructions for the current article and this
                 table's trade, as a sheet over the right edge. */}
-            <StationInstructions view={view} />
+                <StationInstructions view={view} />
             </StationHelpProvider>
         </StationLoginContext.Provider>
     );

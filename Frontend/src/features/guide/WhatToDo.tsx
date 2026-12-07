@@ -12,7 +12,13 @@ import { useStationHelp } from './stationHelp';
  * resolves against the guide. Only beside a problem — never beside good news,
  * or people learn to look past it (amendment 1).
  */
-export function WhatToDo({ card, on = 'station' }: { card: GuideCardRef; on?: 'station' | 'phone' }) {
+export function WhatToDo({
+    card,
+    on = 'station',
+}: {
+    card: GuideCardRef;
+    on?: 'station' | 'phone';
+}) {
     const help = useStationHelp();
     if (on === 'phone') {
         return (

@@ -184,7 +184,10 @@ export function TableSeatScreen({ seat: first, sessionId, onOpenCabinet }: Table
                     Ви увійшли в систему, але стіл не зайняли.
                 </p>
                 <div className="mt-4 flex">
-                    <WhatToDo on="phone" card={cardForSentence(seat.detail) ?? guideCard('login-code-failed')} />
+                    <WhatToDo
+                        on="phone"
+                        card={cardForSentence(seat.detail) ?? guideCard('login-code-failed')}
+                    />
                 </div>
                 <Button size="xl" className="mt-6" onClick={() => onOpenCabinet(false)}>
                     Відкрити кабінет

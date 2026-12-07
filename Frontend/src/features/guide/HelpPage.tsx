@@ -13,7 +13,13 @@ import {
     searchGuide,
     type GuideCard,
 } from './guide';
-import { GuideCardView, GuideGroupList, GuideHome, GuideStart, type GuideTarget } from './GuideViews';
+import {
+    GuideCardView,
+    GuideGroupList,
+    GuideHome,
+    GuideStart,
+    type GuideTarget,
+} from './GuideViews';
 
 /**
  * `/help` and `/help/<id>` — «Допомога за столом» on a phone («ПГ-5b», P-174
@@ -42,7 +48,8 @@ export default function HelpPage() {
         if (location.key !== 'default') navigate(-1);
         else navigate('/help');
     };
-    const open = (target: GuideTarget) => navigate(`/help/${target.kind === 'start' ? START_GROUP : target.id}`);
+    const open = (target: GuideTarget) =>
+        navigate(`/help/${target.kind === 'start' ? START_GROUP : target.id}`);
 
     const card: GuideCard | undefined = id ? guideCardById(id) : undefined;
     const isGroup = id !== undefined && id !== START_GROUP && groupTitle(id) !== '';
@@ -71,7 +78,12 @@ export default function HelpPage() {
                 </label>
                 {hits === null ? (
                     <>
-                        <GuideHome devices={ALL_DEVICES} surface="phone" onOpen={open} heading={false} />
+                        <GuideHome
+                            devices={ALL_DEVICES}
+                            surface="phone"
+                            onOpen={open}
+                            heading={false}
+                        />
                         <p className="text-base text-ink-muted">{GUIDE.last}</p>
                         <div className="flex flex-col gap-2 border-t border-line pt-4">
                             <p className="text-base text-ink">{GUIDE.home.text}</p>
@@ -97,8 +109,13 @@ export default function HelpPage() {
     } else {
         body = (
             <div className="flex flex-col gap-3">
-                <p className="text-base text-ink">Такої сторінки в допомозі немає — посилання застаріло.</p>
-                <Link to="/help" className="self-start text-base font-semibold text-accent-text underline underline-offset-4">
+                <p className="text-base text-ink">
+                    Такої сторінки в допомозі немає — посилання застаріло.
+                </p>
+                <Link
+                    to="/help"
+                    className="self-start text-base font-semibold text-accent-text underline underline-offset-4"
+                >
                     Відкрити допомогу
                 </Link>
             </div>
@@ -119,7 +136,9 @@ export default function HelpPage() {
                             Назад
                         </button>
                     )}
-                    <h1 className="text-2xl font-semibold tracking-tight text-ink">{GUIDE.title}</h1>
+                    <h1 className="text-2xl font-semibold tracking-tight text-ink">
+                        {GUIDE.title}
+                    </h1>
                 </header>
                 {body}
             </div>
@@ -127,7 +146,13 @@ export default function HelpPage() {
     );
 }
 
-function SearchHits({ hits, onOpen }: { hits: GuideCard[]; onOpen: (target: GuideTarget) => void }) {
+function SearchHits({
+    hits,
+    onOpen,
+}: {
+    hits: GuideCard[];
+    onOpen: (target: GuideTarget) => void;
+}) {
     if (hits.length === 0) {
         return (
             <p className="text-base text-ink">

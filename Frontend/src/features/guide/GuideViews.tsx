@@ -22,19 +22,22 @@ import { GuidePicture } from './GuidePicture';
  * `/help` (P-174 D5): the top with «Початок зміни» and the five groups, the
  * steps, a group's cards, one card. The surface only sets the type scale —
  * the station's arm's-length sizes or the phone's — so the two faces say the
- * same words in the same order. The paper is drawn by `HelpPrint` from the
- * same cards.
+ * same words in the same order. The paper (`HelpPrint`) draws the same cards
+ * with the `paper` sizes, in points.
  */
-export type GuideSurface = 'station' | 'phone';
+export type GuideSurface = 'station' | 'phone' | 'paper';
 
 /** Where a press inside the guide goes. */
-export type GuideTarget = { kind: 'start' } | { kind: 'group'; id: string } | { kind: 'card'; id: string };
+export type GuideTarget =
+    { kind: 'start' } | { kind: 'group'; id: string } | { kind: 'card'; id: string };
 
 interface Sizes {
     body: string;
     title: string;
     heading: string;
     small: string;
+    /** The round number of an action. */
+    number: string;
 }
 
 const SIZES: Record<GuideSurface, Sizes> = {
@@ -43,8 +46,22 @@ const SIZES: Record<GuideSurface, Sizes> = {
         title: 'text-st-title',
         heading: 'text-st-header',
         small: 'text-st-small',
+        number: 'size-7 text-sm',
     },
-    phone: { body: 'text-base', title: 'text-3xl', heading: 'text-xl', small: 'text-sm' },
+    phone: {
+        body: 'text-base',
+        title: 'text-3xl',
+        heading: 'text-xl',
+        small: 'text-sm',
+        number: 'size-7 text-sm',
+    },
+    paper: {
+        body: 'text-[10pt] leading-snug',
+        title: 'text-[13pt] leading-tight',
+        heading: 'text-[13pt]',
+        small: 'text-[8pt]',
+        number: 'size-[5mm] text-[8pt]',
+    },
 };
 
 const LOOK: Record<GuideLook, string> = {
@@ -55,7 +72,13 @@ const LOOK: Record<GuideLook, string> = {
 };
 
 /** A screen sentence drawn the way the screen draws it (D8). */
-export function GuideSentenceLine({ sentence, look }: { sentence: GuideSentence; look: GuideLook }) {
+export function GuideSentenceLine({
+    sentence,
+    look,
+}: {
+    sentence: GuideSentence;
+    look: GuideLook;
+}) {
     return <p className={LOOK[look]}>{sentence.text}</p>;
 }
 
@@ -85,11 +108,17 @@ function Row({
         >
             <span className="min-w-0 flex-1">
                 {eyebrow && (
-                    <span className={`block font-semibold tracking-wide text-ink-muted uppercase ${size.small}`}>
+                    <span
+                        className={`block font-semibold tracking-wide text-ink-muted uppercase ${size.small}`}
+                    >
                         {eyebrow}
                     </span>
                 )}
-                <span className={`block font-semibold text-ink ${strong ? size.heading : size.body}`}>{title}</span>
+                <span
+                    className={`block font-semibold text-ink ${strong ? size.heading : size.body}`}
+                >
+                    {title}
+                </span>
             </span>
             {hint && <span className={`shrink-0 text-ink-muted tnum ${size.body}`}>{hint}</span>}
             <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-ink-muted" />
@@ -104,7 +133,12 @@ interface ViewProps {
 }
 
 /** The top: «Початок зміни» first, then the groups with their counts. */
-export function GuideHome({ devices, surface, onOpen, heading = true }: ViewProps & { heading?: boolean }) {
+export function GuideHome({
+    devices,
+    surface,
+    onOpen,
+    heading = true,
+}: ViewProps & { heading?: boolean }) {
     const size = SIZES[surface];
     const groups = visibleGroups(devices);
     const hidden = hiddenGroups(devices);
@@ -159,7 +193,9 @@ export function GuideStart({ devices, surface }: Omit<ViewProps, 'onOpen'>) {
                                 : 'flex flex-col gap-2'
                         }
                     >
-                        <span className={`font-semibold text-ink tnum ${size.heading}`}>{index + 1}</span>
+                        <span className={`font-semibold text-ink tnum ${size.heading}`}>
+                            {index + 1}
+                        </span>
                         {step.picture && <StepPicture card={step} />}
                         <p className={`text-ink ${size.body}`}>
                             <span className="block font-semibold">{step.title}</span>
@@ -168,24 +204,43 @@ export function GuideStart({ devices, surface }: Omit<ViewProps, 'onOpen'>) {
                     </li>
                 ))}
             </ol>
-            <p className={`border-t border-line pt-3 text-ink ${size.body}`}>{GUIDE.afterShift.text}</p>
+            <p className={`border-t border-line pt-3 text-ink ${size.body}`}>
+                {GUIDE.afterShift.text}
+            </p>
         </section>
     );
 }
 
-/** A step's picture; the PC step shows the strip it waits for above the outline. */
-export function StepPicture({ card }: { card: GuideCard }) {
+/**
+ * A step's picture; the PC step shows the strip it waits for above the
+ * outline. `fill="height"` on the paper, where each step has a box of its own.
+ */
+export function StepPicture({
+    card,
+    fill = 'width',
+}: {
+    card: GuideCard;
+    fill?: 'width' | 'height';
+}) {
     if (!card.picture) return null;
     const strip = card.look === 'strip' ? card.sees?.[0] : undefined;
     if (strip) {
         return (
-            <div className="flex flex-col gap-1 rounded-md border border-line bg-surface p-2">
+            <div
+                className={`flex flex-col gap-1 rounded-md border border-line bg-surface p-2 ${fill === 'height' ? 'h-full' : ''}`}
+            >
                 <GuideSentenceLine sentence={strip} look="strip" />
-                <GuidePicture picture={card.picture} className="mx-auto max-h-28 border-0" />
+                {fill === 'height' ? (
+                    <div className="flex min-h-0 flex-1 justify-center">
+                        <GuidePicture picture={card.picture} fill="height" className="border-0" />
+                    </div>
+                ) : (
+                    <GuidePicture picture={card.picture} className="mx-auto max-h-28 border-0" />
+                )}
             </div>
         );
     }
-    return <GuidePicture picture={card.picture} />;
+    return <GuidePicture picture={card.picture} fill={fill} />;
 }
 
 /** A group: its cards, one row each. */
@@ -195,7 +250,12 @@ export function GuideGroupList({ group, devices, surface, onOpen }: ViewProps & 
         <section className="flex flex-col gap-3">
             <h3 className={`font-semibold text-ink ${size.heading}`}>{groupTitle(group)}</h3>
             {cardsOf(group, devices).map((card) => (
-                <Row key={card.id} surface={surface} title={card.title} onClick={() => onOpen({ kind: 'card', id: card.id })} />
+                <Row
+                    key={card.id}
+                    surface={surface}
+                    title={card.title}
+                    onClick={() => onOpen({ kind: 'card', id: card.id })}
+                />
             ))}
         </section>
     );
@@ -207,7 +267,9 @@ export function OnScreen({ card, surface }: { card: GuideCard; surface: GuideSur
     if (sees.length === 0 || !card.look) return null;
     const size = SIZES[surface];
     return (
-        <div className={`flex flex-col gap-2 rounded-lg border border-line bg-canvas p-3 ${size.body}`}>
+        <div
+            className={`flex flex-col gap-2 rounded-lg border border-line bg-canvas p-3 ${size.body}`}
+        >
             <p className={`font-semibold text-ink-muted ${size.small}`}>На екрані</p>
             {sees.map((sentence) => (
                 <GuideSentenceLine key={sentence.text} sentence={sentence} look={card.look!} />
@@ -224,12 +286,12 @@ export function Actions({ card, surface }: { card: GuideCard; surface: GuideSurf
         ...(card.picture?.lens ? [card.picture.lens.n] : []),
     ]);
     return (
-        <ol className={`flex flex-col gap-2 ${size.body}`}>
+        <ol className={`flex flex-col ${surface === 'paper' ? 'gap-[1mm]' : 'gap-2'} ${size.body}`}>
             {(card.do ?? []).map((action, index) => (
                 <li key={action} className="flex items-start gap-3">
                     <span
                         aria-hidden="true"
-                        className={`mt-[0.1em] flex size-7 shrink-0 items-center justify-center rounded-full border-2 border-ink text-sm font-semibold tnum ${
+                        className={`mt-[0.1em] flex shrink-0 items-center justify-center rounded-full border-2 border-ink font-semibold tnum ${size.number} ${
                             marked.has(index + 1) ? 'bg-ink text-surface' : 'text-ink'
                         }`}
                     >
@@ -256,7 +318,9 @@ export function GuideCardView({
     footer?: ReactNode;
 }) {
     const size = SIZES[surface];
-    const next = (card.next ?? []).map(guideCardById).filter((c): c is GuideCard => c !== undefined);
+    const next = (card.next ?? [])
+        .map(guideCardById)
+        .filter((c): c is GuideCard => c !== undefined);
     const wide = surface === 'station' && card.picture !== undefined;
     return (
         <article className="flex flex-col gap-3">
@@ -264,7 +328,9 @@ export function GuideCardView({
                 <p className={`font-semibold tracking-wide text-ink-muted uppercase ${size.small}`}>
                     {groupTitle(card.group)}
                 </p>
-                <h3 className={`font-semibold tracking-tight text-ink ${size.title}`}>{card.title}</h3>
+                <h3 className={`font-semibold tracking-tight text-ink ${size.title}`}>
+                    {card.title}
+                </h3>
             </div>
             {card.kind === 'step' ? (
                 <>
@@ -273,10 +339,20 @@ export function GuideCardView({
                 </>
             ) : (
                 <>
-                    {card.first && <p className={`font-semibold text-ink ${size.body}`}>{card.first}</p>}
+                    {card.first && (
+                        <p className={`font-semibold text-ink ${size.body}`}>{card.first}</p>
+                    )}
                     <OnScreen card={card} surface={surface} />
-                    <div className={wide ? 'grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start gap-4' : 'flex flex-col gap-3'}>
-                        {card.picture && <GuidePicture picture={card.picture} large={surface === 'phone'} />}
+                    <div
+                        className={
+                            wide
+                                ? 'grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start gap-4'
+                                : 'flex flex-col gap-3'
+                        }
+                    >
+                        {card.picture && (
+                            <GuidePicture picture={card.picture} large={surface === 'phone'} />
+                        )}
                         <Actions card={card} surface={surface} />
                     </div>
                 </>

@@ -36,7 +36,9 @@ describe('HelpPrint', () => {
         window.history.replaceState({}, '', '/help/print');
         const { container } = render(<HelpPrint />);
         expect(container.querySelectorAll('.guide-print-page')).toHaveLength(3);
-        expect(screen.getAllByRole('heading', { level: 1, name: 'Якщо не працює' })).toHaveLength(2);
+        expect(screen.getAllByRole('heading', { level: 1, name: 'Якщо не працює' })).toHaveLength(
+            2,
+        );
         expect(container.querySelectorAll('article')).toHaveLength(12);
     });
 });
