@@ -41,7 +41,9 @@ export default defineConfig({
                 // Dockerfile deletes every map, and a sw.js pointing at one
                 // would only point at a 404.
                 sourcemap: false,
-                globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
+                // «ПГ-5b»: `webp` is the pictures of «Допомога за столом» — the
+                // station's drawer must open them with no server (P-174 D2).
+                globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json,webp}'],
                 // three.js is 622 KB raw / 156 KB gzipped and is asked for
                 // only by somebody who opened a 3D model. Precaching it would
                 // put it on every phone that installs the app, including the
@@ -138,13 +140,19 @@ export default defineConfig({
     server: {
         host: true,
         port: 5173,
+        // `VITE_PROXY_TARGET` points the dev server at a backend outside the
+        // compose network -- the screenshot stand of «ПГ-5b»
+        // (`scripts/worker_guide/shoot.mjs`); unset, it is the compose service.
         proxy: {
             '/api': {
-                target: 'http://backend:8000',
+                target: process.env.VITE_PROXY_TARGET ?? 'http://backend:8000',
                 changeOrigin: true,
             },
             '/ws': {
-                target: 'ws://backend:8000',
+                target: (process.env.VITE_PROXY_TARGET ?? 'http://backend:8000').replace(
+                    /^http/,
+                    'ws',
+                ),
                 ws: true,
             },
         },

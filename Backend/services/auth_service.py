@@ -127,7 +127,7 @@ RESET_NEEDS_A_KEEPER = (
 
 # A code that is dead, or whose screen is not on its socket right now. One
 # sentence for every door a QR code goes through; `table_login` imports it.
-SCREEN_GONE = "Екран стола не відповідає або код застарів — відскануйте новий код з екрана"
+SCREEN_GONE = "Екран столу не відповідає або код застарів — відскануйте новий код з екрана"
 
 
 def remote_first_password(worker: Worker, bundle: str | None) -> bool:

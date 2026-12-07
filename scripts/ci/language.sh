@@ -6,10 +6,10 @@ set -euo pipefail
 printf '\n==> %s\n' "Comments English, UI Ukrainian"
 python scripts/check_comment_language.py
 
-# «ПГ-5»: the workers' sheet quotes the screen word for word; a reworded
-# screen sentence fails here, so the paper at the tables is reissued.
-printf '\n==> %s\n' "The workers' sheet still quotes the screen"
-python scripts/check_worker_sheet.py
+# «ПГ-5b»: «Допомога за столом» quotes the screen word for word; a reworded
+# screen sentence, a lost picture or a «Що робити?» naming no card fails here.
+printf '\n==> %s\n' "The table guide still quotes the screen"
+python scripts/check_worker_guide.py
 
 # On a main push only (pr.yml passes the commit before it): one warning line
 # when the deploy carries code without a changes.json entry. Never a failure.

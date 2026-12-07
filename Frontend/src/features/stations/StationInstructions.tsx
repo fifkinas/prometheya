@@ -1,10 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { instructionsApi } from '@/api/instructions.api';
 import type { StationView } from '@/api/production.api';
 import { instructionKeys } from '@/api/queryKeys';
 import { Skeleton } from '@/components/ui';
+import { guideCardById, type GuideDevices } from '@/features/guide/guide';
+import {
+    GuideCardView,
+    GuideGroupList,
+    GuideHome,
+    GuideStart,
+    type GuideTarget,
+} from '@/features/guide/GuideViews';
+import { useSheetState, type StationHelp } from '@/features/guide/stationHelp';
 import { InstructionDetail } from '@/features/instructions/InstructionDetail';
 import { stationPostCodes } from '@/features/instructions/instructionLabels';
 import { InstructionRows } from '@/features/instructions/InstructionRows';
@@ -32,9 +41,13 @@ const LIST_STALE_MS = 5 * 60_000;
  * still shows its trade's general instructions (review of 11.09.2026: the
  * first filter compared against a null article and dropped them all).
  */
-function StationInstructionList({ view }: { view: StationView }) {
-    const [openId, setOpenId] = useState<number | null>(null);
-
+function StationInstructionList({
+    view,
+    onOpen,
+}: {
+    view: StationView;
+    onOpen: (id: number) => void;
+}) {
     // The whole published list, filtered here: one request answers both
     // halves, where the server's filters would take one per post and one for
     // the article. It carries no bodies.
@@ -43,10 +56,6 @@ function StationInstructionList({ view }: { view: StationView }) {
         queryFn: () => instructionsApi.list(),
         staleTime: LIST_STALE_MS,
     });
-
-    if (openId !== null) {
-        return <InstructionDetail id={openId} onBack={() => setOpenId(null)} station />;
-    }
 
     if (list.isPending) return <Skeleton lines={3} />;
 
@@ -70,9 +79,67 @@ function StationInstructionList({ view }: { view: StationView }) {
     return (
         <InstructionRows
             items={[...forArticle, ...forTrade]}
-            onOpen={setOpenId}
+            onOpen={onOpen}
             emptyTitle="Для цього столу інструкцій ще немає"
         />
+    );
+}
+
+/** What this table has, so the guide hides the cards about what it has not (P-174 D4). */
+function stationDevices(view: StationView): GuideDevices {
+    return { printer: view.printer !== null, pc: view.printer?.own === true };
+}
+
+/** What the sheet shows: its top, or the entry on top of the way in. */
+function SheetBody({ view, help }: { view: StationView; help: StationHelp }) {
+    const devices = stationDevices(view);
+    const top = help.stack[help.stack.length - 1];
+    const go = (target: GuideTarget) => help.push(target);
+
+    if (top?.kind === 'instruction') {
+        return <InstructionDetail id={top.id} onBack={help.back} station />;
+    }
+    const back = (
+        <StationButton size="header" onClick={help.back} className="self-start">
+            Назад
+        </StationButton>
+    );
+    if (top?.kind === 'start') {
+        return (
+            <div className="flex flex-col gap-[2vmin]">
+                {back}
+                <GuideStart devices={devices} surface="station" />
+            </div>
+        );
+    }
+    if (top?.kind === 'group') {
+        return (
+            <div className="flex flex-col gap-[2vmin]">
+                {back}
+                <GuideGroupList group={top.id} devices={devices} surface="station" onOpen={go} />
+            </div>
+        );
+    }
+    const card = top?.kind === 'card' ? guideCardById(top.id) : undefined;
+    if (card) {
+        return (
+            <div className="flex flex-col gap-[2vmin]">
+                {back}
+                <GuideCardView card={card} surface="station" onOpen={go} />
+            </div>
+        );
+    }
+    return (
+        <div className="flex flex-col gap-[2.5vmin]">
+            <GuideHome devices={devices} surface="station" onOpen={go} />
+            <section className="flex flex-col gap-[1.5vmin] border-t border-line pt-[2vmin]">
+                <h3 className="text-st-body font-semibold text-ink">Інструкції цього столу</h3>
+                <StationInstructionList
+                    view={view}
+                    onOpen={(id) => help.push({ kind: 'instruction', id })}
+                />
+            </section>
+        </div>
     );
 }
 
@@ -88,6 +155,13 @@ function StationInstructionList({ view }: { view: StationView }) {
  * «Закрити» puts it away. Closed, it asks the server nothing — the list is
  * mounted with the sheet.
  *
+ * «ПГ-5b» (P-174 D5): the sheet opens with «Допомога за столом» on top —
+ * «Початок зміни» and the five groups, drawn from the guide inside the app,
+ * so it opens with no server — above the director's own instructions, which
+ * stay as they are. A «Що робити?» beside a problem sentence on the screen
+ * opens the sheet at that problem's card (`stationHelp.tsx`); a link from a
+ * card to a card moves inside the sheet, and «Назад» walks back.
+ *
  * Nothing is remembered between openings any more: a sheet over the work that
  * reopened by itself after a Chromium restart would cover the scan tile of
  * the next person at the table.
@@ -99,7 +173,8 @@ function StationInstructionList({ view }: { view: StationView }) {
  * fetched when first opened, and each falls back to words if it cannot be.
  */
 export default function StationInstructions({ view }: { view: StationView }) {
-    const [open, setOpen] = useState(false);
+    const help = useSheetState();
+    const { open, setOpen } = help;
     const sheet = useRef<HTMLElement>(null);
     const tab = useRef<HTMLButtonElement>(null);
 
@@ -115,7 +190,7 @@ export default function StationInstructions({ view }: { view: StationView }) {
         };
         document.addEventListener('pointerdown', onDown);
         return () => document.removeEventListener('pointerdown', onDown);
-    }, [open]);
+    }, [open, setOpen]);
 
     return (
         <>
@@ -124,7 +199,7 @@ export default function StationInstructions({ view }: { view: StationView }) {
                 type="button"
                 aria-expanded={open}
                 aria-controls="station-instructions"
-                onClick={() => setOpen((now) => !now)}
+                onClick={() => setOpen(!open)}
                 className="fixed right-0 top-1/2 z-30 min-w-11 -translate-y-1/2 rounded-l-md border border-r-0 border-line-strong bg-surface px-2 py-[2.5vmin] text-st-body font-semibold text-ink [writing-mode:vertical-rl] hover:bg-surface-hover"
             >
                 Інструкції
@@ -143,7 +218,7 @@ export default function StationInstructions({ view }: { view: StationView }) {
                         </StationButton>
                     </div>
                     <div className={`flex-1 px-[2.5vmin] py-[2vmin] ${STATION_SCROLL}`}>
-                        <StationInstructionList view={view} />
+                        <SheetBody view={view} help={help} />
                     </div>
                 </aside>
             )}

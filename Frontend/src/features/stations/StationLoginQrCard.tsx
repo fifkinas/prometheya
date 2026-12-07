@@ -4,6 +4,8 @@ import { QRCodeSVG } from 'qrcode.react';
 import type { TablePlan } from '@/api/production.api';
 import { stationPersonPhotoUrl } from '@/api/workerPhotos.api';
 import { AvatarInitials } from '@/components/ui/Avatar';
+import { guideCard } from '@/features/guide/guide';
+import { WhatToDo } from '@/features/guide/WhatToDo';
 import type { StationLoginQr } from '@/hooks/useStationLoginQr';
 
 import { signedInText, useStationLogin } from './stationLogin';
@@ -70,12 +72,15 @@ function LoginCaption({ qr }: { qr: StationLoginQr }) {
             </p>
         );
     }
+    if (qr.sessionId) return <p className="text-st-body text-ink-muted">Код оновлюється сам</p>;
+    // «ПГ-5b»: no code is a lasting problem, so its card is one press away.
     return (
-        <p className="text-st-body text-ink-muted">
-            {qr.sessionId
-                ? 'Код оновлюється сам'
-                : "Код з'явиться, щойно стіл з'єднається з сервером"}
-        </p>
+        <div className="flex flex-wrap items-center gap-[2vmin]">
+            <p className="text-st-body text-ink-muted">
+                Код з&apos;явиться, щойно стіл з&apos;єднається з сервером
+            </p>
+            <WhatToDo card={guideCard('screen-no-link')} />
+        </div>
     );
 }
 
@@ -111,7 +116,7 @@ export default function StationLoginQrCard({ qr }: { qr: StationLoginQr }) {
 
 /** The how-to under the free table's name, word for word since «СК-23». */
 const HOW_TO =
-    'Наведіть камеру телефона на цей код — ви увійдете і сядете за цей стіл. Першого разу телефон попросить ваш номер. Без телефона — прикладіть бейдж до сканера стола або натисніть «Увійти паролем».';
+    'Наведіть камеру телефона на цей код — ви увійдете і сядете за цей стіл. Першого разу телефон попросить ваш номер. Без телефона — прикладіть бейдж до сканера столу або натисніть «Увійти паролем».';
 
 /*
  * Grid B's measures («Р-27n», the approved picture F-B, P-165 D2): the band

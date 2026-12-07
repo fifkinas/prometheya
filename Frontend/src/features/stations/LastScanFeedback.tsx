@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ScanEvent, ScanResult, StationKind } from '@/api/production.api';
 import { plural } from '@/lib/plural';
 import { eventStageLabel, STATION_KIND_LABELS } from '@/features/production/stageLabels';
+import { cardForSentence, guideCard, type GuideCardRef } from '@/features/guide/guide';
+import { WhatToDo } from '@/features/guide/WhatToDo';
 import { serialForPeople } from '@/lib/serial';
 import type { FloorDefectKind } from './floorDefect';
 import BatteryPreview from './BatteryPreview';
@@ -286,27 +288,50 @@ interface Strip {
     text: string;
     read: { serial: string; at: number } | null;
     look: StripLook;
+    /** «ПГ-5b»: the guide's card about this sentence, for «Що робити?» beside it. */
+    help: GuideCardRef | null;
+}
+
+/** A server's refusal the guide has a card for; none for a sentence it does not quote. */
+function helpForSentence(text: string): GuideCardRef | null {
+    return cardForSentence(text);
 }
 
 function refusalOf(feedback: StationFeedback | null, notice: ScannerNotice | null): Strip | null {
     if (notice?.kind === 'short') {
-        return { text: shortText(notice.length), read: null, look: 'refused' };
+        return {
+            text: shortText(notice.length),
+            read: null,
+            look: 'refused',
+            help: guideCard('scanner-short-code'),
+        };
     }
     if (notice?.kind === 'no-enter') {
-        return { text: noEnterScanText(notice.text), read: null, look: 'refused' };
+        return {
+            text: noEnterScanText(notice.text),
+            read: null,
+            look: 'refused',
+            help: guideCard('scanner-no-enter'),
+        };
     }
     if (feedback?.kind === 'refusal' || feedback?.kind === 'diagnostic') {
         return {
             text: feedback.message,
             read: { serial: feedback.serial, at: feedback.at },
             look: feedback.kind === 'refusal' ? 'refused' : 'neutral',
+            help: feedback.kind === 'refusal' ? helpForSentence(feedback.message) : null,
         };
     }
     if (feedback?.kind === 'queued') {
         const { waiting } = feedback;
         let text = QUEUED_TEXT;
-        if (waiting) text = waiting.stuck ? CHAIN_STUCK_TEXT : chainWaitText(waiting.attempts);
-        return { text, read: { serial: feedback.serial, at: feedback.at }, look: 'queued' };
+        let help: GuideCardRef | null = guideCard('work-offline');
+        if (waiting) {
+            text = waiting.stuck ? CHAIN_STUCK_TEXT : chainWaitText(waiting.attempts);
+            // A wait for the stage before is not a lost connection.
+            help = waiting.stuck ? guideCard('work-stage-missing') : null;
+        }
+        return { text, read: { serial: feedback.serial, at: feedback.at }, look: 'queued', help };
     }
     return null;
 }
@@ -491,7 +516,10 @@ export default function LastScanFeedback({
                             data-look={refusal.look}
                             className={`shrink-0 rounded-md border-2 px-[2vmin] py-[1.2vmin] ${STRIP_LOOK[refusal.look]}`}
                         >
-                            <p className="text-st-header font-semibold">{refusal.text}</p>
+                            <div className="flex items-start justify-between gap-[2vmin]">
+                                <p className="text-st-header font-semibold">{refusal.text}</p>
+                                {refusal.help && <WhatToDo card={refusal.help} />}
+                            </div>
                             {refusal.read && (
                                 <p className="text-st-body">
                                     {'Прочитано: '}

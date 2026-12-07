@@ -51,7 +51,7 @@ CODE_USED = "Код уже використано — відскануйте н�
 # `SCREEN_GONE` lives in `auth_service` since «СК-9b» and is re-exported from
 # the import above: one sentence for a dead code or a screen off its socket,
 # whichever door the code went through.
-WRONG_TABLE = "Код з екрана належить іншому столу — відскануйте код цього стола"
+WRONG_TABLE = "Код з екрана належить іншому столу — відскануйте код цього столу"
 
 BOUND = "bound"
 OCCUPIED = "occupied"

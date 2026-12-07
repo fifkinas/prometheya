@@ -27,6 +27,7 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/features/foreman/offlineShiftQueue.ts` — «СК-43»: the one owner of IndexedDB `pending_shifts`, every write through `update()` — `enqueue`, `readQueue`, `removeSent`, `onQueueChange`
 - `Frontend/src/features/foreman/useOfflineShiftReplay.ts` — «СК-43»: the book's replay of its own queued reports, on mount, every 30 s and on `online`, with each report's state for the page load — `useOfflineShiftReplay`, `isOwnReport`, `OfflineReportRow`
 - `Frontend/src/features/foreman/OfflineShiftNotice.tsx` — «СК-43»: the rows at the top of the book — waiting, refused with «Надіслати ще раз» and «Прибрати з пристрою», another foreman's — `OfflineShiftNotice`
+- `Frontend/src/features/guide` — «Допомога за столом» («ПГ-5b», P-174), one source for three faces: the station's «Інструкції» sheet, the phone's `/help` with no sign-in, the A4 paper at `/help/print` — the cards in `guide.uk.json`; the rules every face shares (devices, search, the «Що робити?» pair, the paper's twelve) `guide.searchGuide`, `guide.guideCard`, `guide.cardForSentence`, `guide.visibleGroups`, `guide.PAPER_CARDS`; the shared screens `GuideViews` (`GuideHome`, `GuideStart`, `GuideGroupList`, `GuideCardView`, `Actions`); photos with numbered marks and the two outlines `GuidePicture`; the sheet's open/stack state shared with every press on the screen `stationHelp` (`StationHelpProvider`, `useSheetState`); the press beside a problem sentence `WhatToDo`; the phone `HelpPage`; the paper `HelpPrint`
 - `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, drawn in «Розподіл»'s «Схема» mode since «Я» — `HallCanvas` (its `under` / `over` passive layers and `locked` items; the floor plan of «Я-3»: `TableFace`, `SCALE_NOTE`), `hallCodes` (`ZONE_TINTS`, `zoneColorAt`, `rotateItem`, `makeItem`), `tableOrder` (`orderTables`, `compareCodes` — the twin of `core/table_order.py`); «Я-20»/«Я-21»: `TableInspector` (one table's card in three homes — the scheme, the board, «Столи»), `TablePicker` («Поставити на стіл…» on «Пристрої»), `DevicePicker` («Поставити пристрій…» in the card), `QuickTableForm` (the one form a table is made with), `tableWords` (`foldForMatch`, `tableMatches`, `standsLine`, `deviceState`, `printerState`, `groupOf`)
 - `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
 - `Frontend/src/features/personnel` — «Розподіл персоналу», the board of people for rank 5 and up, the panel's section «Розподіл» (`embedded`) and its own route: cards with today's mark, frames that count the cards inside, notes and tables, saved by itself — `PersonnelBoard` (with `PrintSheet`, «Друкувати» and «Завантажити Excel»), `boardAutosave.createAutosave`, `personnelCodes` (`frameCounts`, `attendanceLine`, `pickerGroups`), `PersonnelInspector` (one inspector, sections by mode «Люди» / «Схема»), `PersonnelPicker`, `schemeCodes` (`overScheme`, `toStored`, `offSchemeLine` — the plan over the hall's scheme; `keepScheme` — the draft kept across sections; `printPages` — «Вся схема» or a page per zone), `HallRedirect` (`/hall` → `/personnel?mode=scheme`)
@@ -395,20 +396,19 @@ Copied to a table's PC alone; standard library only; never imported by the serve
 One script per gate of `.github/workflows/pr.yml`, run from the repo root inside a throwaway container on the plant runner that cloned the commit itself (`docs/ci.md`, «The gates on the plant runner»). `CI_STRICT=1` everywhere but `main` makes the coverage floor and the audits blocking.
 
 - `scripts/ci/secrets.sh` — `check_committed_secrets.py` on the depth-1 clone
-- `scripts/ci/language.sh` — `check_comment_language.py`, `check_worker_sheet.py` («ПГ-5»); on a `main` push also `check_changes_entry.py` against the commit before it
+- `scripts/ci/language.sh` — `check_comment_language.py`, `check_worker_guide.py` («ПГ-5b»); on a `main` push also `check_changes_entry.py` against the commit before it
 - `scripts/ci/frontend.sh` — npm ci, `tsc -b --force`, eslint, prettier, vitest (with the coverage floor when strict), the build, npm audit
 - `scripts/ci/backend.sh` — requirements sync, the font and the Postgres 15 client, pip install, ruff, mypy, alembic, pytest, the stock-totals gate, the migration-repair, backup-restore and DB-roles checks, pip-audit; `DATABASE_URL` / `REDIS_URL` name the run's own containers
 
-## The workers' sheet (`scripts/worker_sheet/`)
+## «Допомога за столом» — the stand and the paper (`scripts/worker_guide/`)
 
-The paper «Початок зміни за столом» at each pilot table («ПГ-5», plan P-173); `docs/stations.md`, «The workers' sheet», says how it is rebuilt and when it is reissued.
+The guide itself lives in the app (`Frontend/src/features/guide`); these build its four stand screenshots and its PDF («ПГ-5b», plan P-174). `docs/stations.md`, «Допомога за столом», says when they are rerun.
 
-- `scripts/worker_sheet/sheet.html` — the source: the Ukrainian text of both sides, the print CSS for two A4 pages, placeholders build.mjs fills
-- `scripts/worker_sheet/build.mjs` — one PDF per table into `docs/worker-sheets/`: names filled, fonts embedded, the check code by `qrcode.react`, the picture with its marks, G8's folds, two pages checked — `TABLES`, `picture`, `checkCode`, `sheetFor`
-- `scripts/worker_sheet/stand_seed.py` — the throwaway stand for the picture: two free tables, their PCs enrolled and silent, into an empty `*_pg5` database
-- `scripts/worker_sheet/shoot.mjs` — the free table's screenshot per table at 1280×800 and the measured boxes of the four marks (`free-table-<code>.png`, `.json`)
-- `scripts/worker_sheet/quotes.json` — every screen sentence the sheet quotes, with the file that holds it
-- `scripts/check_worker_sheet.py` — the gate (in `scripts/ci/language.sh`): a quoted sentence gone from its file or from the sheet fails CI — `main`, `normalise`
+- `scripts/worker_guide/stand_seed.py` — the throwaway stand: a free assembly table, a table with a made-up person seated, one battery card, the tablet password, into an empty `*_pg5b` database
+- `scripts/worker_guide/shoot.mjs` — the four screens at 1280×800 from the stand (the free table, its code, «Сканер працює», the tile after a scan) and the code's boxes
+- `scripts/worker_guide/to_webp.py` — the screenshots into `pictures/*.webp`: the stand's code blurred so a picture cannot be scanned, 1600 px at most, the 1.5 MB precache budget checked
+- `scripts/worker_guide/build.mjs` — `/help/print` from `Frontend/dist`, opened at the plant's public address with no network, printed to `docs/worker-guide/dopomoha-za-stolom.pdf`; three pages or it fails
+- `scripts/check_worker_guide.py` — the gate (in `scripts/ci/language.sh`): a quoted screen sentence gone from its file, a word budget passed, a phone number or an address in a card, a picture missing, a mark with no action, a `guideCard('…')` naming no card — `main`, `normalise`
 
 ## The warm standby (`scripts/standby/`)
 
