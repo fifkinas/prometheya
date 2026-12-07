@@ -45,8 +45,8 @@ export default function HelpPage() {
     // Inside the app a press came from somewhere, so «Назад» walks back; a
     // page opened straight from a link or a QR has no history, so it goes up.
     const back = () => {
-        if (location.key !== 'default') navigate(-1);
-        else navigate('/help');
+        if (location.key !== 'default') void navigate(-1);
+        else void navigate('/help');
     };
     const open = (target: GuideTarget) =>
         navigate(`/help/${target.kind === 'start' ? START_GROUP : target.id}`);

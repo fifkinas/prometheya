@@ -264,7 +264,8 @@ export function GuideGroupList({ group, devices, surface, onOpen }: ViewProps & 
 /** What the screen says, in a box headed «На екрані». */
 export function OnScreen({ card, surface }: { card: GuideCard; surface: GuideSurface }) {
     const sees = card.sees ?? [];
-    if (sees.length === 0 || !card.look) return null;
+    const look = card.look;
+    if (sees.length === 0 || !look) return null;
     const size = SIZES[surface];
     return (
         <div
@@ -272,7 +273,7 @@ export function OnScreen({ card, surface }: { card: GuideCard; surface: GuideSur
         >
             <p className={`font-semibold text-ink-muted ${size.small}`}>На екрані</p>
             {sees.map((sentence) => (
-                <GuideSentenceLine key={sentence.text} sentence={sentence} look={card.look!} />
+                <GuideSentenceLine key={sentence.text} sentence={sentence} look={look} />
             ))}
         </div>
     );

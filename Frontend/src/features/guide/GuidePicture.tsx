@@ -19,7 +19,7 @@ const FILES = import.meta.glob<string>('./pictures/*.webp', {
     import: 'default',
 });
 
-export const pictureUrl = (file: string): string | undefined => FILES[`./pictures/${file}`];
+const pictureUrl = (file: string): string | undefined => FILES[`./pictures/${file}`];
 
 /** The outlines' own drawing box; their marks are in these units. */
 const OUTLINE_W = 240;

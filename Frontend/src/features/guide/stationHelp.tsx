@@ -52,9 +52,11 @@ export function StationHelpProvider({ children }: { children: ReactNode }) {
 }
 
 /** The screen's shared sheet state, or null outside a station screen. */
+// eslint-disable-next-line react-refresh/only-export-components
 export const useStationHelp = (): StationHelp | null => useContext(StationHelpContext);
 
 /** The sheet's own state: the screen's when there is one, its own otherwise. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function useSheetState(): StationHelp {
     const shared = useContext(StationHelpContext);
     const own = useHelpState();

@@ -86,7 +86,7 @@ function StationInstructionList({
 }
 
 /** What this table has, so the guide hides the cards about what it has not (P-174 D4). */
-export function stationDevices(view: StationView): GuideDevices {
+function stationDevices(view: StationView): GuideDevices {
     return { printer: view.printer !== null, pc: view.printer?.own === true };
 }
 
