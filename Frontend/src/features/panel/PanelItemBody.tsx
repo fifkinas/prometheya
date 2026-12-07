@@ -11,6 +11,7 @@ import MainTab, { type OverviewView } from '@/features/control-panel/sections/wi
 import PhaseDynamics from '@/features/control-panel/sections/widgets/PhaseDynamics';
 import PrintMatrixPanel from '@/features/control-panel/sections/widgets/PrintMatrixPanel';
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
+import WorkerRequestsPanel from '@/features/control-panel/sections/widgets/WorkerRequestsPanel';
 import WarehouseTab, {
     type WarehouseSectionId,
 } from '@/features/control-panel/sections/WarehouseTab';
@@ -348,6 +349,19 @@ export default function PanelItemBody({
         </NeedsDashboard>
     );
 
+    // «ЗК-3» (P-180 D11): «Інше» is answered by a right that does not open
+    // «Оплати», where the card lives — so for such a reader the same card
+    // stands above the list on «Люди». Whoever opens «Оплати» reads it there.
+    const withStaffAsks = (list: ReactNode) =>
+        can('answer_staff_requests') && !ctx.opens('payments') ? (
+            <Stack>
+                <WorkerRequestsPanel />
+                {list}
+            </Stack>
+        ) : (
+            list
+        );
+
     // «Список» (3d-1): the one list, its chips, the sheet «Новий працівник».
     // `workers` null is the foreman's «Штат» — the form alone, no list.
     const roster = (workers: DashboardData['workers'] | null) => (
@@ -416,20 +430,20 @@ export default function PanelItemBody({
             switch (tab) {
                 case 'list':
                     if (has('panel')) {
-                        return (
+                        return withStaffAsks(
                             <NeedsDashboard dashboard={ctx.dashboard} shape={shape}>
                                 {(data) => roster(data.workers)}
-                            </NeedsDashboard>
+                            </NeedsDashboard>,
                         );
                     }
                     if (has('staff')) {
-                        return (
+                        return withStaffAsks(
                             <StaffRoster ctx={ctx} shape={shape}>
                                 {roster}
-                            </StaffRoster>
+                            </StaffRoster>,
                         );
                     }
-                    return roster(null);
+                    return withStaffAsks(roster(null));
                 case 'attendance':
                     return (
                         <Stack>
@@ -598,14 +612,22 @@ export default function PanelItemBody({
                     return <AudioTab />;
                 case 'changes':
                     return <ChangesTab />;
-                default:
-                    return (
-                        <SystemTab
-                            part={SYSTEM_PART[tab] ?? 'state'}
-                            viewerRole={ctx.role || ''}
-                            viewerRank={ctx.rank}
-                        />
+                default: {
+                    const part = SYSTEM_PART[tab] ?? 'state';
+                    const state = (
+                        <SystemTab part={part} viewerRole={ctx.role || ''} viewerRank={ctx.rank} />
                     );
+                    // «ЗК-3» (P-180 D11): the bug reports are read on «Стан»
+                    // by whoever holds their right — the same card as on
+                    // «Оплати», showing only the parts the server sends.
+                    if (part !== 'state' || !can('answer_bug_reports')) return state;
+                    return (
+                        <Stack>
+                            <WorkerRequestsPanel />
+                            {state}
+                        </Stack>
+                    );
+                }
             }
 
         case 'security':
