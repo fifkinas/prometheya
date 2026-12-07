@@ -23,7 +23,7 @@ from core.home_session import home_login_enabled, read_auth_settings, set_home_c
 from core.netpolicy import KIOSK_UNSET_DETAIL, require_factory_lan
 from core.passwords import hash_secret, password_too_short
 from core.ratelimit import RateLimit, client_ip
-from core.role_registry import password_2fa_roles, role_label, role_rank
+from core.role_registry import is_external_role, password_2fa_roles, role_label, role_rank
 from core.schemas import AttendanceUpdate
 from core.security import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
@@ -82,6 +82,7 @@ from services import (
     phone_badges,
     production_service,
     productivity,
+    request_files,
     self_attendance,
     self_production,
     self_profile,
@@ -1897,9 +1898,35 @@ async def discard_my_labels(
 
 
 class WorkerRequestCreate(BaseModel):
-    kind: str = Field(pattern="^(payout|raise|dispute)$")
+    kind: str = Field(pattern="^(payout|raise|dispute|pay|other|bug)$")
     work_date: date | None = None
-    message: str | None = Field(default=None, max_length=500)
+    # 2 000 for the written kinds of «Звернення» («ЗК-1» D1); the old three
+    # keep their 500, enforced in `create_request` with its own sentence.
+    message: str | None = Field(default=None, max_length=2000)
+    # D10: a bug's own description of where it was written. Whitelisted and
+    # cut short in the service; ignored for every other kind.
+    context: dict[str, Any] | None = None
+    # What the form is about to upload — the programmer's Telegram line counts
+    # them («· 2 фото, 1 відео») before the files themselves arrive.
+    photos: int = Field(default=0, ge=0, le=5)
+    videos: int = Field(default=0, ge=0, le=5)
+
+
+async def refuse_shared_or_partner(
+    request: Request, current_user: Worker = Depends(refuse_table_session)
+) -> Worker:
+    """«ЗК-1» D2: a request is written from a personal session only.
+
+    A table's session is refused by `refuse_table_session` (the screen is
+    shared); a partner account is not the plant's staff and has no office to
+    write to.
+    """
+    if is_external_role(current_user.system_role):
+        raise HTTPException(
+            status_code=403,
+            detail="Звернення пишуть працівники заводу зі свого входу.",
+        )
+    return current_user
 
 
 @router.get("/profile/pay", dependencies=[Depends(RateLimit("my_pay", limit=240, window=600))])
@@ -1933,10 +1960,13 @@ async def my_requests(
     """Your own asks, newest first, each with the office's answer on it.
 
     A payout and a raise are money: refused on a table session («Т-1»).
+    `readers` is «ЗК-1» D2a: for each written kind, the posts that will read
+    it — the true audience, from who holds the right now.
     """
     return {
         "status": "success",
         "requests": await worker_requests.own_requests(db, current_user),
+        "readers": await worker_requests.readers_of(db),
     }
 
 
@@ -1952,7 +1982,7 @@ async def my_requests(
 )
 async def make_request(
     data: WorkerRequestCreate,
-    current_user: Worker = Depends(refuse_table_session),
+    current_user: Worker = Depends(refuse_shared_or_partner),
     db: AsyncSession = Depends(get_db),
 ):
     """Ask the office: a payout, a raise, or that a day is wrong.
@@ -1969,11 +1999,88 @@ async def make_request(
         kind=data.kind,
         work_date=data.work_date,
         message=data.message,
+        context=data.context,
+        photos=data.photos,
+        videos=data.videos,
     )
     # An office panel already open learns about the new ask now, not at its
     # next refetch.
     await manager.notify_dashboard("worker_requests")
     return {"status": "success", "request": created}
+
+
+async def _read_capped(request: Request) -> bytes:
+    """The raw body, refused the moment it passes the largest ceiling.
+
+    The declared length is checked first (an honest client is refused before
+    a byte is read), then the stream itself — a client may lie about the
+    length or send none. The refusal names what the file is and how big, from
+    its first bytes (D6a).
+    """
+    ceiling = request_files.MAX_VIDEO_BYTES
+    declared = request.headers.get("content-length")
+    head = b""
+    if declared and declared.isdigit() and int(declared) > ceiling:
+        async for chunk in request.stream():
+            head = chunk[:64]
+            break
+        raise HTTPException(
+            status_code=413, detail=request_files.too_large_refusal(head, int(declared))
+        )
+    parts: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not parts and chunk:
+            head = chunk[:64]
+        total += len(chunk)
+        if total > ceiling:
+            raise HTTPException(
+                status_code=413, detail=request_files.too_large_refusal(head, total)
+            )
+        parts.append(chunk)
+    return b"".join(parts)
+
+
+@router.post(
+    "/profile/requests/{request_id}/files",
+    dependencies=[
+        Depends(RateLimit("request_file", limit=40, window=600, key_by=cookie_worker_subject)),
+        Depends(RateLimit("request_file_ip", limit=600, window=600)),
+    ],
+)
+async def add_request_file(
+    request_id: int,
+    request: Request,
+    name: str | None = Query(default=None, max_length=255),
+    current_user: Worker = Depends(refuse_shared_or_partner),
+    db: AsyncSession = Depends(get_db),
+):
+    """«ЗК-1» D6: one photo or video onto one of your own open written asks.
+
+    The raw body is the file (the API layer's `xhrUpload`, with progress);
+    `name` is the label the phone gave it, never a path. Own row, still open,
+    within 30 minutes of sending, fewer than five files, twenty a day — each
+    refusal its own sentence, and a refused file leaves the words and the other
+    files alone. nginx admits 60 MB on exactly this path.
+    """
+    raw = await _read_capped(request)
+    stored = await request_files.add_file(db, current_user, request_id, raw, filename=name)
+    await manager.notify_dashboard("worker_requests")
+    return {"status": "success", "file": stored}
+
+
+@router.get(
+    "/profile/requests/files/{file_id}",
+    dependencies=[Depends(RateLimit("my_request_file", limit=240, window=600))],
+)
+async def my_request_file(
+    file_id: int,
+    current_user: Worker = Depends(refuse_table_session),
+    db: AsyncSession = Depends(get_db),
+):
+    """D7: a file of one of your own asks — anybody else's answers the same 404."""
+    row = await request_files.own_file(db, current_user, file_id)
+    return request_files.file_response(row)
 
 
 # --------------------------------------------------------------------------

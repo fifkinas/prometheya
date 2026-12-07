@@ -157,9 +157,14 @@ SUPERVISOR_RANK = 5
 # shift lead, HR and the four management posts. What keeps it safe is the
 # ladder (the actor above BOTH cards) and the own-card refusal in
 # `services/worker_merge.own_card_refusal`, not this list.
+#
+# «ЗК-1» (P-180 D4, 06.12.2026) adds the bug reports: the owner's «bugs by the
+# programmer, each sees only their part», and the plan refused MANAGE_SYSTEM
+# for them because the shift lead holds that one.
 PROGRAMMER_ONLY_PERMISSIONS: tuple[Permission, ...] = (
     Permission.DELETE_ACTION_LOGS,
     Permission.ASSIGN_EXTERNAL_POSTS,
+    Permission.ANSWER_BUG_REPORTS,
 )
 
 # The one right the two owners hold and the shift lead does not («И-5b»,
@@ -168,7 +173,14 @@ PROGRAMMER_ONLY_PERMISSIONS: tuple[Permission, ...] = (
 # lead's MANAGE_SYSTEM was ruled not to be the door to it. The rank-5 rule in
 # `test_permissions.py` reads «every right but PROGRAMMER_ONLY_PERMISSIONS and
 # these» for «Керівник зміни»; «Директор» and «Програміст» hold it.
-OWNERS_ONLY_PERMISSIONS: tuple[Permission, ...] = (Permission.MANAGE_ACCESSES,)
+#
+# «ЗК-1» (P-180 D4) adds the workers' «Звернення» of the topic «Інше»: the
+# owner's answer of 05.12.2026 named «директор і HR» as their readers, so the
+# shift lead's equal-rights rule stops here too; «HR-Менеджер» holds it below.
+OWNERS_ONLY_PERMISSIONS: tuple[Permission, ...] = (
+    Permission.MANAGE_ACCESSES,
+    Permission.ANSWER_STAFF_REQUESTS,
+)
 
 # From here up a person runs at least a brigade; «Старший» (rank 1) and
 # «Працівник» (rank 0) sit below it. The owner, 12.09.2026: a senior solderer
@@ -305,6 +317,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # programmer's list — the owner named HR, the group leader, the
             # shift supervisor, the director and above.
             Permission.MERGE_WORKERS,
+            # «ЗК-1»: the workers' «Звернення» of the topic «Інше» — the
+            # owner's «директор і HR» (`OWNERS_ONLY_PERMISSIONS`).
+            Permission.ANSWER_STAFF_REQUESTS,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -398,6 +413,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # 25.11.2026, «ДЛ-1b»: the merge of duplicates — this bundle only
             # until «ДЛ-2» (06.12.2026) gave it to the keepers as well.
             Permission.MERGE_WORKERS,
+            # «ЗК-1»: every right, so «Інше» too; the bug reports are this
+            # bundle's alone (`PROGRAMMER_ONLY_PERMISSIONS`).
+            Permission.ANSWER_STAFF_REQUESTS,
+            Permission.ANSWER_BUG_REPORTS,
         ],
     ),
     # The person who settles the working day, one step under the two who own
@@ -604,6 +623,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # it to make HR's work easier. The ladder keeps it to cards below
             # rank 4, and her own card is merged by somebody else.
             Permission.MERGE_WORKERS,
+            # «ЗК-1»: the workers' «Звернення» of the topic «Інше» — the
+            # owner's «директор і HR».
+            Permission.ANSWER_STAFF_REQUESTS,
         ],
     ),
     # «БХ-1» (the owner, 07.11.2026: the accountant has the list of all our

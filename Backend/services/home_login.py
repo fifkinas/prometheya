@@ -65,7 +65,7 @@ from core.security import promotion_step
 from core.sessions import device_label_from
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, AuthSettings, HomeSession, Worker
-from services import payments, self_production, self_profile, telegram_service
+from services import payments, self_production, self_profile, telegram_service, worker_requests
 from services.auth_service import _find_by_contact, normalise_contact
 
 # --- Sentences a person reads -------------------------------------------------
@@ -678,6 +678,23 @@ async def home_profile(db: AsyncSession, user: HomeUser) -> dict[str, Any]:
 async def home_pay(db: AsyncSession, user: HomeUser, month: Any) -> Any:
     # «БХ-5»: the same narrowing as `/auth/profile/pay` — `owed` days only.
     return _without_other_people(await payments.own_payments(db, user.worker.id, month))
+
+
+async def home_requests(db: AsyncSession, user: HomeUser) -> list[dict[str, Any]]:
+    """«ЗК-2» D3: the person's own asks from home — read only, by decision.
+
+    Statuses and answers, and the COUNT of files only: a file opens at the
+    plant («— відкриваються на заводі»), so no file id or name leaves for an
+    internet-facing session. Who answered is another person, dropped like the
+    other home reads drop names.
+    """
+    rows = await worker_requests.own_requests(db, user.worker)
+    out = []
+    for row in rows:
+        files = row.pop("files", [])
+        row.pop("resolved_by_name", None)
+        out.append({**row, "file_count": len(files)})
+    return out
 
 
 async def home_production(db: AsyncSession, user: HomeUser, day: Any) -> Any:

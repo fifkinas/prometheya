@@ -189,6 +189,16 @@ def probe_video(raw: bytes) -> str:
     not a verdict on the file — the audio pipeline makes the same distinction,
     for the same reason: a broken image must not read as «your video is bad».
     """
+    return probe_video_details(raw)[0]
+
+
+def probe_video_details(raw: bytes) -> tuple[str, int | None]:
+    """`probe_video`, plus the length in milliseconds when the container says it.
+
+    The workers' requests («ЗК-1») show a video's length before it is opened;
+    the same one ffprobe call answers both, so nothing is probed twice. The
+    length is None when the header carries none — never a refusal.
+    """
     with tempfile.TemporaryDirectory(prefix="instruction-") as tmp:
         path = Path(tmp) / "upload"
         path.write_bytes(raw)
@@ -199,7 +209,7 @@ def probe_video(raw: bytes) -> str:
                     "-v",
                     "error",
                     "-show_entries",
-                    "stream=codec_type,codec_name",
+                    "stream=codec_type,codec_name:format=duration",
                     "-of",
                     "json",
                     str(path),
@@ -218,8 +228,9 @@ def probe_video(raw: bytes) -> str:
     if result.returncode != 0:
         raise ValidationError(VIDEO_UNREADABLE)
     try:
-        streams = json.loads(result.stdout or "{}").get("streams", [])
-    except ValueError as exc:
+        parsed = json.loads(result.stdout or "{}")
+        streams = parsed.get("streams", [])
+    except (ValueError, AttributeError) as exc:
         raise ValidationError(VIDEO_UNREADABLE) from exc
     codecs = [
         str(stream.get("codec_name") or "?")
@@ -230,7 +241,16 @@ def probe_video(raw: bytes) -> str:
         raise ValidationError(VIDEO_UNREADABLE)
     if codecs[0] not in PLAYABLE_CODECS:
         raise ValidationError(VIDEO_CODEC.format(codec=codecs[0]))
-    return codecs[0]
+    duration_ms: int | None = None
+    fmt = parsed.get("format")
+    if isinstance(fmt, dict):
+        try:
+            seconds = float(str(fmt.get("duration")))
+        except (TypeError, ValueError):
+            seconds = -1.0
+        if 0 <= seconds < 86_400:
+            duration_ms = round(seconds * 1000)
+    return codecs[0], duration_ms
 
 
 def video_poster(raw: bytes) -> bytes | None:

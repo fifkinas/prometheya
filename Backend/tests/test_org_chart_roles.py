@@ -388,13 +388,16 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
 
     Thirty-five since 07.12.2026 («ДЛ-2»): `merge_workers`, the merge of
     duplicate cards, no longer the programmer's alone.
+
+    Thirty-six since 07.12.2026 («ЗК-1»): `answer_staff_requests`, the
+    workers' «Звернення» of the topic «Інше» — the director's and HR's.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 35
+    assert len(director.permissions) == 36
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 

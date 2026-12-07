@@ -412,6 +412,38 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="worker_requests._tell_the_office",
         audience_note="whoever opens «Оплати»",
     ),
+    # «ЗК-1» (P-180 D9): the two written kinds that are not about pay. «Інше»
+    # says nothing but that it came — a lock screen is not the place for
+    # somebody's complaint; a bug carries the post, the first 120 characters
+    # and the count of files. Files never go to Telegram.
+    NotificationKind(
+        code="worker_request_other_new",
+        label_uk="Нове звернення: інше",
+        importance=ROUTINE,
+        offered_to=Permission.ANSWER_STAFF_REQUESTS,
+        mutable=True,
+        sent_by="worker_requests._tell_the_office",
+        audience_note="whoever answers «Інше»; no text and no name in the message",
+    ),
+    NotificationKind(
+        code="worker_request_bug_new",
+        label_uk="Нове повідомлення про помилку",
+        importance=ROUTINE,
+        offered_to=Permission.ANSWER_BUG_REPORTS,
+        mutable=True,
+        sent_by="worker_requests._tell_the_office",
+        audience_note="the programmer; the post, 120 characters, the count of files",
+    ),
+    # «ЗК-1» D5: the request files' volume past 16 GiB, once a day.
+    NotificationKind(
+        code="request_media_storage_full",
+        label_uk="Сховище файлів звернень заповнюється",
+        importance=IMPORTANT,
+        offered_to=Permission.ANSWER_BUG_REPORTS,
+        mutable=True,
+        sent_by="request_files.warn_the_programmer",
+        audience_note="the programmer, at most once a day from 16 GiB",
+    ),
     NotificationKind(
         code="worker_request_answer",
         label_uk="Відповідь на ваш запит",

@@ -139,6 +139,22 @@ async def home_pay(
 
 
 @router.get(
+    "/requests",
+    dependencies=[Depends(RateLimit("home_read", limit=240, window=600, key_by=_home_subject))],
+)
+async def home_requests(
+    user: HomeUser = Depends(get_home_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """«ЗК-2» D3: your own «Звернення» with their answers — reading only.
+
+    Writing one is done at the plant; an upload from an internet-facing door
+    is exactly the surface this router exists without.
+    """
+    return {"status": "success", "requests": await home_login.home_requests(db, user)}
+
+
+@router.get(
     "/production",
     dependencies=[Depends(RateLimit("home_read", limit=240, window=600, key_by=_home_subject))],
 )

@@ -1570,6 +1570,49 @@ async def test_home_reads_name_only_the_caller(client, db, make_worker, switch_o
     assert days.status_code == 200, days.text
 
 
+async def test_home_reads_its_own_requests_with_a_file_count_only(
+    client, db, make_worker, switch_on
+):
+    """«ЗК-2» D3: from home the person reads their «Звернення» and the answers;
+    a file is a count (it opens at the plant), and who answered is dropped."""
+    from database.models import WorkerRequest, WorkerRequestFile
+    from services import worker_requests
+
+    worker = await _armed(make_worker, db, full_name="Бондар Звернення")
+    boss = await make_worker("super_admin", full_name="Відповідач Удома")
+    created = await worker_requests.create_request(
+        db, worker, kind="other", work_date=None, message="Прошу змінити графік"
+    )
+    db.add(
+        WorkerRequestFile(
+            request_id=created["id"],
+            kind="photo",
+            content_type="image/webp",
+            byte_count=10,
+            sha256="0" * 64,
+            storage_path=f"{created['id']}/a.webp",
+            filename="фото.webp",
+            uploaded_by_name=worker.full_name,
+        )
+    )
+    await db.flush()
+    await worker_requests.resolve_request(
+        db, created["id"], action="resolve", comment="Погоджено з понеділка", actor=boss
+    )
+    await worker_requests.wait_for_notifications()
+    headers = await _home_cookie(db, worker)
+
+    resp = await client.get("/api/v1/home/requests", headers=headers)
+
+    assert resp.status_code == 200, resp.text
+    row = next(r for r in resp.json()["requests"] if r["id"] == created["id"])
+    assert row["file_count"] == 1
+    assert "files" not in row
+    assert row["resolution_comment"] == "Погоджено з понеділка"
+    assert boss.full_name not in resp.text
+    assert (await db.get(WorkerRequest, created["id"])).status == "resolved"
+
+
 async def test_home_pay_names_owed_days_only(client, db, make_worker, switch_on):
     """«БХ-5»: with no «Виплати ведуться з» the cabinet at home is told of no
     debt; with one, of the days on or after it."""

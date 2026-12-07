@@ -398,7 +398,7 @@ async def test_the_office_notice_skips_whoever_asked_for_important_only(
 
     sent: list[set] = []
 
-    async def capture(chat_ids, text, document=None):
+    async def capture(chat_ids, text, document=None, **kwargs):
         sent.append(set(chat_ids))
 
     monkeypatch.setattr(worker_requests, "notify_chats", capture)
