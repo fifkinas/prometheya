@@ -28,10 +28,11 @@ python scripts/check_requirements_sync.py
 # bookworm's own postgresql-client-15 is exactly that, so no PGDG source.
 # openssh-client: `ssh-keygen -Y verify` checks the agent's release signature
 # (tests/test_agent_release.py) and the launcher's tests use it («ПГ-6a»).
-step "DejaVu Sans, the Postgres 15 client and ssh-keygen (apt)"
+# ffmpeg: the request-file and instruction tests prove on real bytes what is stored (no metadata, rotation kept); without it they skip («ЗК-4»).
+step "DejaVu Sans, the Postgres 15 client, ssh-keygen and ffmpeg (apt)"
 apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-    fonts-dejavu-core postgresql-client-15 openssh-client > /dev/null
+    fonts-dejavu-core postgresql-client-15 openssh-client ffmpeg > /dev/null
 # The versioned directory, not /usr/bin: there pg_dump is Debian's pg_wrapper,
 # which picks the highest installed version.
 export PATH="/usr/lib/postgresql/15/bin:$PATH"

@@ -20,8 +20,11 @@ No real people: made-up names. Telegram goes to the recorder below, never out.
 
 import asyncio
 import gc
+import hashlib
 import io
+import json
 import logging
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -62,6 +65,22 @@ def media_dir(tmp_path, monkeypatch):
     """Every file this module writes lands in the test's own folder."""
     monkeypatch.setattr(request_files, "MEDIA_DIR", tmp_path)
     return tmp_path
+
+
+PLENTY = 500 * 1024**3
+
+
+def _disk(free: int):
+    """What `shutil.disk_usage` answers for a filesystem with `free` bytes free."""
+    return shutil._ntuple_diskusage(PLENTY * 2, PLENTY * 2 - free, free)
+
+
+@pytest.fixture(autouse=True)
+def plenty_of_disk(monkeypatch):
+    """The free-disk floor reads the machine the suite runs on; a laptop with
+    9 GiB free must not turn every upload here into a refusal. The floor's own
+    tests below replace this with the numbers they test."""
+    monkeypatch.setattr(request_files.shutil, "disk_usage", lambda path: _disk(PLENTY))
 
 
 @pytest.fixture(autouse=True)
@@ -630,14 +649,26 @@ class TestFiles:
         ).scalar_one()
         assert still.message == "Слова лишаються"
 
-    async def test_a_video_is_probed_and_stored_as_received(
-        self, client, db, make_worker, auth_cookie, monkeypatch
+    async def test_a_video_is_probed_and_stored_remuxed(
+        self, client, db, make_worker, auth_cookie, monkeypatch, media_dir
     ):
+        """What lands on the volume is the remux's output, never the upload («ЗК-4»)."""
         from services import instruction_service
 
-        monkeypatch.setattr(
-            instruction_service, "probe_video_file", lambda path, timeout_s=None: ("h264", 14_000)
-        )
+        probed: list[Path] = []
+
+        def probe(path, timeout_s=None):
+            probed.append(path)
+            return ("h264", 14_000)
+
+        remuxed = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" + b"\x02" * 1000
+
+        def remux(source, target, content_type):
+            assert content_type == "video/mp4"
+            target.write_bytes(remuxed)
+
+        monkeypatch.setattr(instruction_service, "probe_video_file", probe)
+        monkeypatch.setattr(request_files, "_remux", remux)
         person = await make_worker("worker")
         req = await _written(db, person, kind="bug", message="Ось відео")
         raw = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isommp42" + b"\x01" * 4096
@@ -649,8 +680,18 @@ class TestFiles:
         assert stored["kind"] == "video"
         assert stored["content_type"] == "video/mp4"
         assert stored["duration_ms"] == 14_000
-        assert stored["byte_count"] == len(raw)
+        assert stored["byte_count"] == len(remuxed)
         assert stored["filename"] == "clip.mp4"
+        row = (
+            await db.execute(select(WorkerRequestFile).where(WorkerRequestFile.id == stored["id"]))
+        ).scalar_one()
+        assert (media_dir / row.storage_path).read_bytes() == remuxed
+        assert row.sha256 == hashlib.sha256(remuxed).hexdigest()
+        assert row.sha256 != hashlib.sha256(raw).hexdigest()
+        # The upload is probed, then the copy: the length comes from the copy.
+        assert len(probed) == 2
+        assert probed[0].name == "upload"
+        assert probed[1].name.startswith("stored-")
 
     async def test_a_file_lost_from_the_disk_says_so(self, db, make_worker, media_dir):
         person = await make_worker("worker")
@@ -1443,6 +1484,12 @@ class TestOnePersonOneTurn:
             )
 
         monkeypatch.setattr(instruction_service.subprocess, "run", answers)
+        # The remux is ffmpeg's, not ffprobe's: copied here, timed elsewhere.
+        monkeypatch.setattr(
+            request_files,
+            "_remux",
+            lambda source, target, content_type: target.write_bytes(source.read_bytes()),
+        )
         raw = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isommp42" + b"\x01" * 256
         clip = tmp_path / "clip.mp4"
         clip.write_bytes(raw)
@@ -1450,11 +1497,13 @@ class TestOnePersonOneTurn:
         request_files.prepare(clip)
         instruction_service.probe_video_details(raw)
 
+        # The upload and its remuxed copy, each for 10 s; an instruction's for 30.
         assert timeouts == [
+            request_files.REQUEST_PROBE_TIMEOUT_S,
             request_files.REQUEST_PROBE_TIMEOUT_S,
             instruction_service.PROBE_TIMEOUT_S,
         ]
-        assert timeouts == [10, 30]
+        assert timeouts == [10, 10, 30]
 
         def hangs(argv, **kwargs):
             raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
@@ -1466,3 +1515,587 @@ class TestOnePersonOneTurn:
         ):
             request_files.prepare(clip)
         assert any("after 10 s" in r.getMessage() for r in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# «ЗК-4»: a stored video carries no metadata; a floor under the free disk
+# ---------------------------------------------------------------------------
+
+MP4_HEAD = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isommp42"
+EBML_HEAD = b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\xf7\x81\x01"
+
+
+def _needs_ffmpeg() -> None:
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        pytest.skip("ffmpeg/ffprobe are not installed here; the backend image carries both")
+
+
+def _ffmpeg(*args: str) -> None:
+    """One ffmpeg run that must succeed (a sample for a test, never a stranger's file)."""
+    result = subprocess.run(  # noqa: S603 — fixed argv
+        ["ffmpeg", "-nostdin", "-v", "error", "-y", *args],  # noqa: S607 — ffmpeg from PATH
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise AssertionError(f"ffmpeg {args!r}: {result.stderr.decode(errors='replace')[-400:]}")
+
+
+def _probe(path: Path, *entries: str) -> dict:
+    result = subprocess.run(  # noqa: S603 — fixed argv
+        [  # noqa: S607 — ffprobe from PATH
+            "ffprobe",
+            "-v",
+            "error",
+            *[arg for entry in entries for arg in ("-show_entries", entry)],
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    return json.loads(result.stdout)
+
+
+def _rotation(path: Path) -> float | None:
+    """The first video stream's rotation, from its display matrix or an old `rotate` tag."""
+    parsed = _probe(path, "stream=codec_type:stream_side_data=rotation:stream_tags=rotate")
+    for stream in parsed.get("streams", []):
+        if stream.get("codec_type") != "video":
+            continue
+        for side in stream.get("side_data_list", []):
+            if "rotation" in side:
+                return float(side["rotation"])
+        if "rotate" in stream.get("tags", {}):
+            return float(stream["tags"]["rotate"])
+    return None
+
+
+def _boxes(raw: bytes) -> list[bytes]:
+    """The top-level ISO-BMFF box types of an MP4, in file order."""
+    out: list[bytes] = []
+    at = 0
+    while at + 8 <= len(raw):
+        size = int.from_bytes(raw[at : at + 4], "big")
+        kind = raw[at + 4 : at + 8]
+        if size == 1:
+            size = int.from_bytes(raw[at + 8 : at + 16], "big")
+        elif size == 0:
+            size = len(raw) - at
+        out.append(kind)
+        if size < 8:
+            break
+        at += size
+    return out
+
+
+_TESTSRC = ["-f", "lavfi", "-i", "testsrc=duration=1:size=96x64:rate=10"]
+_SINE = ["-f", "lavfi", "-i", "sine=frequency=440:duration=1"]
+_H264 = ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast"]
+_PRIVATE = [
+    "-metadata",
+    "location=+50.4501+030.5234/",
+    "-metadata",
+    "make=TESTMAKE",
+    "-metadata",
+    "model=TESTMODEL",
+    "-metadata",
+    "creation_time=2020-01-02T03:04:05Z",
+    "-metadata",
+    "title=TESTTITLE",
+]
+_TAG_WORDS = ("location", "make", "model", "title", "creation_time")
+
+
+def _private_tags(path: Path) -> list[str]:
+    """Every format or stream tag of `path` that names a place, a phone, a title or a date."""
+    parsed = _probe(path, "format_tags:stream_tags")
+    tags = dict(parsed.get("format", {}).get("tags", {}))
+    for stream in parsed.get("streams", []):
+        tags.update(stream.get("tags", {}))
+    return [
+        f"{key}={value}"
+        for key, value in tags.items()
+        if any(word in key.lower() for word in _TAG_WORDS)
+        or any(word in str(value) for word in ("TEST", "+50.4501"))
+    ]
+
+
+class TestRemux:
+    """A stored video is a stream copy: what it shows stays, what it says about the phone goes."""
+
+    def test_place_phone_title_and_date_are_gone_from_the_stored_bytes(self, tmp_path):
+        _needs_ffmpeg()
+        upload = tmp_path / "upload"
+        _ffmpeg(*_TESTSRC, *_SINE, *_H264, "-c:a", "aac", *_PRIVATE, "-f", "mov", str(upload))
+        raw = upload.read_bytes()
+        # Else the test proves nothing: the sample must carry what must go.
+        assert b"+50.4501" in raw
+        assert b"TESTMODEL" in raw
+
+        prepared = request_files.prepare(upload)
+
+        assert prepared.source is not None
+        stored = prepared.source.read_bytes()
+        for secret in (b"+50.4501", b"TESTMODEL", b"TESTMAKE", b"TESTTITLE", b"2020-01-02"):
+            assert secret not in stored, secret
+        assert _private_tags(prepared.source) == []
+        kinds = [s["codec_type"] for s in _probe(prepared.source, "stream=codec_type")["streams"]]
+        assert kinds == ["video", "audio"]
+        assert prepared.content_type == "video/mp4"
+        assert prepared.byte_count == len(stored)
+        assert prepared.sha256 == hashlib.sha256(stored).hexdigest()
+        assert prepared.sha256 != hashlib.sha256(raw).hexdigest()
+        assert prepared.duration_ms is not None and 900 <= prepared.duration_ms <= 1100
+        # An honest copy does not grow past the upload's size plus a mebibyte.
+        assert prepared.byte_count <= len(raw) + 1024**2
+
+    def test_a_webm_keeps_no_tags_either(self, tmp_path):
+        _needs_ffmpeg()
+        upload = tmp_path / "upload"
+        _ffmpeg(
+            *_TESTSRC,
+            "-c:v",
+            "libvpx",
+            "-deadline",
+            "realtime",
+            "-b:v",
+            "200k",
+            *_PRIVATE,
+            "-f",
+            "webm",
+            str(upload),
+        )
+        raw = upload.read_bytes()
+        assert b"+50.4501" in raw
+        assert b"TESTMODEL" in raw
+
+        prepared = request_files.prepare(upload)
+
+        assert prepared.source is not None
+        stored = prepared.source.read_bytes()
+        assert b"+50.4501" not in stored
+        assert b"TESTMODEL" not in stored
+        assert _private_tags(prepared.source) == []
+        assert prepared.content_type == "video/webm"
+        assert stored[:4] == EBML_HEAD[:4]
+
+    def test_subtitle_data_and_chapter_tracks_are_left_behind(self, tmp_path):
+        _needs_ffmpeg()
+        subs = tmp_path / "subs.srt"
+        subs.write_text("1\n00:00:00,000 --> 00:00:00,900\nTESTSUBTITLE\n", encoding="utf-8")
+        chapters = tmp_path / "chapters.txt"
+        chapters.write_text(
+            ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=TESTCHAPTER\n",
+            encoding="utf-8",
+        )
+        upload = tmp_path / "upload"
+        _ffmpeg(
+            *_TESTSRC,
+            "-i",
+            str(subs),
+            "-i",
+            str(chapters),
+            "-map",
+            "0:v",
+            "-map",
+            "1:s",
+            "-map_chapters",
+            "2",
+            *_H264,
+            "-c:s",
+            "mov_text",
+            "-timecode",
+            "01:02:03:04",
+            "-f",
+            "mov",
+            str(upload),
+        )
+        before = [s["codec_type"] for s in _probe(upload, "stream=codec_type")["streams"]]
+        assert "subtitle" in before
+        assert "data" in before  # the timecode track
+        assert b"TESTSUBTITLE" in upload.read_bytes()
+
+        prepared = request_files.prepare(upload)
+
+        assert prepared.source is not None
+        after = _probe(prepared.source, "stream=codec_type")
+        assert [s["codec_type"] for s in after["streams"]] == ["video"]
+        assert _probe(prepared.source, "chapter=id").get("chapters", []) == []
+        stored = prepared.source.read_bytes()
+        assert b"TESTSUBTITLE" not in stored
+        assert b"TESTCHAPTER" not in stored
+
+    def test_the_rotation_of_a_portrait_video_survives(self, tmp_path):
+        _needs_ffmpeg()
+        plain = tmp_path / "plain.mp4"
+        _ffmpeg(*_TESTSRC, *_H264, str(plain))
+        upload = tmp_path / "upload"
+        try:
+            _ffmpeg(
+                "-display_rotation:v:0",
+                "90",
+                "-i",
+                str(plain),
+                "-c",
+                "copy",
+                "-f",
+                "mp4",
+                str(upload),
+            )
+        except AssertionError:  # an ffmpeg older than 6.1 knows only the tag
+            _ffmpeg(
+                "-i",
+                str(plain),
+                "-c",
+                "copy",
+                "-metadata:s:v",
+                "rotate=90",
+                "-f",
+                "mp4",
+                str(upload),
+            )
+        before = _rotation(upload)
+        assert before is not None and abs(before) == 90
+
+        prepared = request_files.prepare(upload)
+
+        assert prepared.source is not None
+        assert _rotation(prepared.source) == before
+
+    def test_an_mp4_with_moov_at_the_end_is_stored_with_moov_first(self, tmp_path):
+        _needs_ffmpeg()
+        upload = tmp_path / "upload"
+        _ffmpeg(*_TESTSRC, *_H264, "-f", "mp4", str(upload))
+        before = _boxes(upload.read_bytes())
+        assert before.index(b"mdat") < before.index(b"moov")
+
+        prepared = request_files.prepare(upload)
+
+        assert prepared.source is not None
+        after = _boxes(prepared.source.read_bytes())
+        assert after.index(b"moov") < after.index(b"mdat")
+
+    @pytest.mark.parametrize(
+        ("head", "body"),
+        [
+            (
+                MP4_HEAD,
+                b"\n#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n/etc/hostname\n#EXT-X-ENDLIST\n",
+            ),
+            (MP4_HEAD, b"\nffconcat version 1.0\nfile '/etc/hostname'\n"),
+            (EBML_HEAD, b"\n#EXTM3U\n#EXTINF:1,\n/etc/hostname\n#EXT-X-ENDLIST\n"),
+            (EBML_HEAD, b"\nffconcat version 1.0\nfile '/etc/hostname'\n"),
+        ],
+        ids=["mp4-playlist", "mp4-concat", "webm-playlist", "webm-concat"],
+    )
+    async def test_a_text_file_dressed_as_a_video_is_refused_and_nothing_is_stored(
+        self, client, db, make_worker, auth_cookie, media_dir, tmp_path, head, body
+    ):
+        from services import instruction_service
+
+        _needs_ffmpeg()
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Підозрілий файл")
+
+        res = await client.post(
+            f"{MY_REQUESTS}/{req.id}/files",
+            params={"name": "clip.mp4"},
+            content=head + body,
+            headers={**auth_cookie(person), "Content-Type": "application/octet-stream"},
+        )
+
+        assert res.status_code == 422, res.text
+        assert res.json()["detail"] == instruction_service.VIDEO_UNREADABLE
+        rows = (
+            await db.execute(
+                select(WorkerRequestFile.id).where(WorkerRequestFile.request_id == req.id)
+            )
+        ).all()
+        assert rows == []
+        assert not (media_dir / str(req.id)).exists()
+
+        # And the remux refuses on its own, should a probe ever be fooled: its
+        # demuxer is the one the head claims, never one guessed from the body.
+        upload = tmp_path / "upload"
+        upload.write_bytes(head + body)
+        content_type = "video/mp4" if head == MP4_HEAD else "video/webm"
+        with pytest.raises(ValidationError) as raised:
+            request_files._remux(upload, tmp_path / "stored", content_type)
+        assert raised.value.detail == instruction_service.VIDEO_UNREADABLE
+
+    def test_the_command_forces_the_demuxer_and_copies_without_metadata(self, tmp_path):
+        mp4 = request_files._remux_argv(tmp_path / "upload", tmp_path / "out", "video/mp4")
+        webm = request_files._remux_argv(tmp_path / "upload", tmp_path / "out", "video/webm")
+
+        for argv in (mp4, webm):
+            assert argv[argv.index("-protocol_whitelist") + 1] == "file"
+            assert argv.index("-f") < argv.index("-i")
+            assert argv[argv.index("-c") + 1] == "copy"
+            assert argv[argv.index("-map_metadata") + 1] == "-1"
+            assert argv[argv.index("-map_chapters") + 1] == "-1"
+            assert {"-dn", "-sn", "-nostdin"} <= set(argv)
+            assert [argv[i + 1] for i, a in enumerate(argv) if a == "-map"] == ["0:v:0", "0:a:0?"]
+            assert argv[argv.index("-fs") + 1] == str(request_files.MAX_VIDEO_BYTES + 1024**2)
+            assert argv.index("-fs") > argv.index("-i")  # an output option
+        assert mp4[mp4.index("-f") + 1] == "mov"
+        assert webm[webm.index("-f") + 1] == "matroska"
+        assert mp4[-3:] == ["-f", "mp4", str(tmp_path / "out")]
+        assert mp4[mp4.index("-movflags") + 1] == "+faststart"
+        assert webm[-3:] == ["-f", "webm", str(tmp_path / "out")]
+
+
+class TestRemuxFailures:
+    """Runs without ffmpeg: the probe answers, the remux's subprocess is replaced."""
+
+    @pytest.fixture(autouse=True)
+    def probe_answers(self, monkeypatch):
+        from services import instruction_service
+
+        monkeypatch.setattr(
+            instruction_service, "probe_video_file", lambda path, timeout_s=None: ("h264", 1000)
+        )
+
+    def _clip(self, tmp_path) -> Path:
+        clip = tmp_path / "upload"
+        clip.write_bytes(MP4_HEAD + b"\x01" * 256)
+        return clip
+
+    def test_a_failed_remux_is_the_files_fault_with_one_warning(
+        self, monkeypatch, tmp_path, caplog
+    ):
+        from services import instruction_service
+
+        timeouts: list[float] = []
+
+        def fails(argv, **kwargs):
+            timeouts.append(kwargs["timeout"])
+            return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"Invalid data")
+
+        monkeypatch.setattr(request_files.subprocess, "run", fails)
+        with (
+            caplog.at_level(logging.WARNING, logger="prometheya"),
+            pytest.raises(ValidationError) as raised,
+        ):
+            request_files.prepare(self._clip(tmp_path))
+
+        assert raised.value.detail == instruction_service.VIDEO_UNREADABLE
+        assert timeouts == [request_files.REQUEST_REMUX_TIMEOUT_S] == [20]
+        assert [r.levelno for r in caplog.records if "ffmpeg" in r.getMessage()] == [
+            logging.WARNING
+        ]
+
+    def test_an_empty_output_is_the_files_fault(self, monkeypatch, tmp_path):
+        from services import instruction_service
+
+        def writes_nothing(argv, **kwargs):
+            Path(argv[-1]).write_bytes(b"")
+            return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+
+        monkeypatch.setattr(request_files.subprocess, "run", writes_nothing)
+        with pytest.raises(ValidationError) as raised:
+            request_files.prepare(self._clip(tmp_path))
+        assert raised.value.detail == instruction_service.VIDEO_UNREADABLE
+
+    def test_a_remux_that_runs_out_of_time_is_the_files_fault(self, monkeypatch, tmp_path, caplog):
+        from services import instruction_service
+
+        def hangs(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+        monkeypatch.setattr(request_files.subprocess, "run", hangs)
+        with (
+            caplog.at_level(logging.WARNING, logger="prometheya"),
+            pytest.raises(ValidationError) as raised,
+        ):
+            request_files.prepare(self._clip(tmp_path))
+        assert raised.value.detail == instruction_service.VIDEO_UNREADABLE
+        assert any("after 20 s" in r.getMessage() for r in caplog.records)
+
+    def test_a_missing_ffmpeg_is_the_servers_fault(self, monkeypatch, tmp_path):
+        from services import instruction_service
+
+        def missing(argv, **kwargs):
+            raise FileNotFoundError("ffmpeg")
+
+        monkeypatch.setattr(request_files.subprocess, "run", missing)
+        with pytest.raises(instruction_service.ProbeUnavailableError) as raised:
+            request_files.prepare(self._clip(tmp_path))
+        assert raised.value.detail == request_files.REMUX_MISSING
+
+    def test_a_copy_that_grows_past_its_upload_is_refused_and_removed(
+        self, monkeypatch, tmp_path, caplog
+    ):
+        """Sample tables pointing many chunks at the same bytes make a stream
+        copy write far more than it reads; the copy must not reach the volume."""
+        from services import instruction_service
+
+        clip = self._clip(tmp_path)
+        upload_bytes = clip.stat().st_size
+
+        def balloons(source, target, content_type):
+            target.write_bytes(b"\x00" * (upload_bytes + 2 * 1024**2))
+
+        monkeypatch.setattr(request_files, "_remux", balloons)
+        with (
+            caplog.at_level(logging.WARNING, logger="prometheya"),
+            pytest.raises(ValidationError) as raised,
+        ):
+            request_files.prepare(clip)
+
+        assert raised.value.detail == instruction_service.VIDEO_UNREADABLE
+        assert [p.name for p in tmp_path.iterdir()] == ["upload"]
+        warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warned) == 1
+        assert str(upload_bytes) in warned[0]
+        assert str(upload_bytes + 2 * 1024**2) in warned[0]
+
+    def test_a_copy_that_comes_out_another_codec_is_refused(self, monkeypatch, tmp_path):
+        from services import instruction_service
+
+        answers = iter([("h264", 1000), ("hevc", 1000)])
+        monkeypatch.setattr(
+            instruction_service, "probe_video_file", lambda path, timeout_s=None: next(answers)
+        )
+        monkeypatch.setattr(
+            request_files,
+            "_remux",
+            lambda source, target, content_type: target.write_bytes(source.read_bytes()),
+        )
+        with pytest.raises(ValidationError) as raised:
+            request_files.prepare(self._clip(tmp_path))
+        assert raised.value.detail == instruction_service.VIDEO_UNREADABLE
+
+
+class TestDiskFloor:
+    """Under 10 GiB free where the volume lives or where /tmp lives: refused before the body."""
+
+    def _free(self, monkeypatch, *, media: int, temp: int, seen: list | None = None, db=None):
+        temp_dir = Path(tempfile.gettempdir())
+
+        def usage(path):
+            if seen is not None:
+                seen.append(db.in_transaction() if db is not None else Path(path))
+            return _disk(temp if Path(path) == temp_dir else media)
+
+        monkeypatch.setattr(request_files.shutil, "disk_usage", usage)
+
+    async def _post(self, client, auth_cookie, worker, request_id, body):
+        return await client.post(
+            f"{MY_REQUESTS}/{request_id}/files",
+            params={"name": "знімок.png"},
+            content=body,
+            headers={**auth_cookie(worker), "Content-Type": "application/octet-stream"},
+        )
+
+    @pytest.mark.parametrize(
+        ("media", "temp"),
+        [
+            (request_files.FREE_DISK_FLOOR - 1, PLENTY),
+            (PLENTY, request_files.FREE_DISK_FLOOR - 1),
+        ],
+        ids=["volume-filesystem", "temp-filesystem"],
+    )
+    async def test_under_the_floor_the_file_is_refused_before_its_body(
+        self, client, db, make_worker, auth_cookie, monkeypatch, media, temp
+    ):
+        self._free(monkeypatch, media=media, temp=temp)
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Диск майже повний")
+        body = _WatchedBody(_png())
+
+        res = await self._post(client, auth_cookie, person, req.id, body)
+
+        assert res.status_code == 409
+        assert res.json()["detail"] == (
+            "На диску сервера лишилося мало місця, тому файл не прийнято. "
+            "Скажіть про це програмісту. Текст звернення вже надіслано."
+        )
+        assert body.read is False
+        still = (
+            await db.execute(select(WorkerRequest).where(WorkerRequest.id == req.id))
+        ).scalar_one()
+        assert still.message == "Диск майже повний"
+
+    @pytest.mark.parametrize(
+        "free", [request_files.FREE_DISK_FLOOR, request_files.FREE_DISK_FLOOR + 1]
+    )
+    async def test_at_the_floor_and_above_the_file_goes(
+        self, client, db, make_worker, auth_cookie, monkeypatch, free
+    ):
+        self._free(monkeypatch, media=free, temp=free)
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Місця рівно досить")
+
+        res = await self._post(client, auth_cookie, person, req.id, _png())
+
+        assert res.status_code == 200, res.text
+
+    async def test_the_programmer_is_told_once_and_a_volume_warning_does_not_stop_it(
+        self, client, db, make_worker, auth_cookie, monkeypatch, sent
+    ):
+        from core.redis_client import redis_client
+        from services.telegram_service import wait_for_detached_sends
+
+        today = f"{now_kyiv():%Y-%m-%d}"
+        await redis_client.delete(f"request_media_warned:{today}", f"request_disk_warned:{today}")
+        dev = await make_worker("programmer", tg_chat_id="4700402")
+        try:
+            # The volume's warning went out this morning.
+            await request_files.warn_the_programmer(db, request_files.WARN_BYTES)
+            self._free(monkeypatch, media=request_files.FREE_DISK_FLOOR - 1, temp=PLENTY)
+            person = await make_worker("worker")
+            req = await _written(db, person, kind="bug", message="Двічі")
+
+            first = await self._post(client, auth_cookie, person, req.id, _png())
+            second = await self._post(client, auth_cookie, person, req.id, _png())
+            await wait_for_detached_sends()
+        finally:
+            await redis_client.delete(
+                f"request_media_warned:{today}", f"request_disk_warned:{today}"
+            )
+
+        assert first.status_code == second.status_code == 409
+        # The bug report itself also reaches the programmer; only the storage lines count here.
+        mine = [
+            text
+            for chat, text, _ in sent
+            if chat == dev.tg_chat_id and text.startswith("<b>СХОВИЩЕ ФАЙЛІВ ЗВЕРНЕНЬ</b>")
+        ]
+        disk = [text for text in mine if "менше 10 ГБ вільного місця" in text]
+        assert len(mine) == 2
+        assert disk == [
+            "<b>СХОВИЩЕ ФАЙЛІВ ЗВЕРНЕНЬ</b>\n\n"
+            "На диску сервера менше 10 ГБ вільного місця — файли до звернень не приймаються."
+        ]
+
+    async def test_the_free_space_is_read_with_no_transaction_open(
+        self, client, db, make_worker, auth_cookie, monkeypatch
+    ):
+        seen: list[bool] = []
+        self._free(
+            monkeypatch, media=request_files.FREE_DISK_FLOOR - 1, temp=PLENTY, seen=seen, db=db
+        )
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Без транзакції")
+
+        res = await self._post(client, auth_cookie, person, req.id, _png())
+
+        assert res.status_code == 409
+        assert seen == [False, False]
+
+    def test_a_volume_folder_not_made_yet_is_measured_by_its_parent(self, monkeypatch, tmp_path):
+        seen: list[Path] = []
+        self._free(monkeypatch, media=PLENTY, temp=PLENTY, seen=seen)
+        monkeypatch.setattr(request_files, "MEDIA_DIR", tmp_path / "not" / "yet")
+
+        assert request_files._free_disk_bytes() == PLENTY
+        assert seen[0] == tmp_path
+
+    def test_the_real_reading_of_a_missing_folder_does_not_raise(self, monkeypatch, tmp_path):
+        monkeypatch.undo()  # the real `shutil.disk_usage`, not this module's stand-in
+        monkeypatch.setattr(request_files, "MEDIA_DIR", tmp_path / "not" / "yet")
+
+        assert request_files._free_disk_bytes() > 0

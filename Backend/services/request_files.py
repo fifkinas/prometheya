@@ -11,11 +11,20 @@ as hostile: the pipeline is chosen by magic bytes, never by the browser's
 at most 1 600 px (`catalog_media_service.prepare_photo`), which also drops EXIF
 and with it the GPS of somebody's home; HEIC is refused with the sentence that
 names the repair. A video is probed (`instruction_service.probe_video_file`,
-the codec allowlist) and stored as received, with no poster. The probe does run
-a stranger's bytes through ffprobe's demuxer and, over the first packets, its
-decoder, inside the backend container: `-probesize`, `-analyzeduration` and a
-timeout bound how much of the file it reads and for how long, and at most two
-files are prepared at once.
+the codec allowlist), then remuxed, never decoded, and stored with no poster
+(«ЗК-4»): ffmpeg copies the first video stream and the first audio stream
+into a new file and nothing else — no global or per-stream tags, no chapters,
+no data or subtitle tracks — because a phone's video names the place it was
+filmed, and a video filmed at home shows where the worker lives. The display
+rotation is side data, not a tag, and survives the copy. The demuxer is forced
+from the magic bytes (`mov` for an `ftyp` file, `matroska` for EBML) and only
+the `file` protocol is allowed, so ffmpeg never guesses what a stranger's file
+is: a playlist or a concat script dressed as a video is refused, not followed.
+The probe does run a stranger's bytes through ffprobe's demuxer and, over the
+first packets, its decoder, inside the backend container: `-probesize`,
+`-analyzeduration` and a timeout bound how much of the file it reads and for
+how long, the remux has its own timeout, and at most two files are prepared at
+once.
 
 **The order of one upload** (the review of 07.12.2026: forty 50 MB uploads
 from one cookie must not take the process's memory or the pool). Every refusal
@@ -40,7 +49,10 @@ locks the request row, asks the counts again, writes the file and its row
 the two routes that check the right, with the stored allowlisted type and
 `nosniff`. Nothing deletes a file (rule «Ш»); the guard is the volume's size —
 from 16 GiB the programmer is told once a day, from 20 GiB a new file is
-refused while the words still go.
+refused while the words still go — and a floor under the free disk: with less
+than 10 GiB free where the volume lives or where the upload is spooled, a new
+file is refused before its body is read and the programmer is told, once a day
+on a warning of its own (`_guard_the_disk`).
 """
 
 import asyncio
@@ -49,6 +61,7 @@ import functools
 import hashlib
 import os
 import shutil
+import subprocess
 import tempfile
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -79,6 +92,9 @@ FILES_PER_DAY = 20
 UPLOAD_WINDOW = timedelta(minutes=30)
 WARN_BYTES = 16 * 1024**3
 FULL_BYTES = 20 * 1024**3
+# Below this much free space on the volume's filesystem or the temporary
+# folder's, a new file is refused before its body is read («ЗК-4»).
+FREE_DISK_FLOOR = 10 * 1024**3
 
 # Every sentence a person reads, word for word from P-180 amendment 1 where it
 # names one.
@@ -98,6 +114,14 @@ HEIC_REFUSED = (
 UNSUPPORTED = "Такий файл не приймається: додайте фото (JPEG, PNG, WebP) або відео (MP4, WebM)."
 EMPTY_FILE = "Файл порожній — виберіть інший."
 STORAGE_FULL = "Сховище файлів заповнене — звернення надіслано без цього файлу, програміст уже знає"
+DISK_LOW = (
+    "На диску сервера лишилося мало місця, тому файл не прийнято. Скажіть про це програмісту. "
+    "Текст звернення вже надіслано."
+)
+# A missing ffmpeg is the server's fault, said the way a missing ffprobe is.
+REMUX_MISSING = (
+    "Не вдалося обробити відео: на сервері немає ffmpeg — потрібен деплой з оновленим образом."
+)
 TOO_MANY_FILES = "До одного звернення можна додати до 5 файлів."
 WINDOW_CLOSED = (
     "Файли додаються протягом 30 хвилин після надсилання. Якщо треба показати ще щось, "
@@ -128,6 +152,20 @@ TURN_WAIT_S: float = 30
 # A request's video holds a slot somebody else may be waiting for: its probe
 # gets a third of an instruction's 30 s. A phone's MP4 answers in well under one.
 REQUEST_PROBE_TIMEOUT_S: float = 10
+# The remux reads the whole file (up to 50 MB) and writes it again, decoding
+# nothing; a phone's clip takes well under a second.
+REQUEST_REMUX_TIMEOUT_S: float = 20
+# A stream copy can be told to write far more than it reads — an MP4 whose
+# sample tables point many chunks at the same bytes — so the write is capped
+# (`-fs`), and a copy larger than its upload by more than a mebibyte is refused.
+REMUX_GROWTH_BYTES = 1024**2
+REMUX_MAX_OUTPUT_BYTES = MAX_VIDEO_BYTES + REMUX_GROWTH_BYTES
+# The demuxer is never guessed: it is the one the magic bytes already named.
+_DEMUXER = {"video/mp4": "mov", "video/webm": "matroska"}
+_MUXER = {
+    "video/mp4": ("-movflags", "+faststart", "-f", "mp4"),
+    "video/webm": ("-f", "webm"),
+}
 # The body goes to disk in pieces of about this size, each write in a thread.
 SPOOL_FLUSH_BYTES = 1024 * 1024
 # The first bytes kept from the stream, to name the file in a size refusal.
@@ -187,7 +225,7 @@ def ceiling_for(head: bytes) -> int:
 
 @dataclass(frozen=True)
 class PreparedFile:
-    """What will be stored: a re-encoded photo in memory, or the received video on disk."""
+    """What is stored: a re-encoded photo in memory, or a video on disk, remuxed, never decoded."""
 
     kind: str
     content_type: str
@@ -212,13 +250,123 @@ def _sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _remux_argv(source: Path, target: Path, content_type: str) -> list[str]:
+    """The one ffmpeg command a request's video goes through: demux, copy, mux.
+
+    `-c copy` decodes nothing. The demuxer is forced and only `file` may be
+    opened, so a playlist or a concat script under an MP4 or WebM head is
+    read as the container its head claims — and refused when it is not one.
+    The first video stream and the first audio stream, if any, are copied;
+    data and subtitle tracks, chapters and every tag, global and per stream,
+    are left behind. The rotation is the stream's display matrix (side data),
+    which `-map_metadata` does not touch. The output is capped by `-fs`,
+    because sample tables that point many chunks at the same bytes make a
+    stream copy write far more than it reads.
+    """
+    return [
+        "ffmpeg",
+        "-nostdin",
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        _DEMUXER[content_type],
+        "-i",
+        str(source),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-dn",
+        "-sn",
+        "-c",
+        "copy",
+        "-map_metadata",
+        "-1",
+        "-map_metadata:s:v",
+        "-1",
+        "-map_metadata:s:a",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-fs",
+        str(REMUX_MAX_OUTPUT_BYTES),
+        *_MUXER[content_type],
+        str(target),
+    ]
+
+
+def _remux(source: Path, target: Path, content_type: str) -> None:
+    """Write `source`'s streams, copied and without metadata, to `target`.
+
+    A non-zero exit, a timeout or no output is the file's fault: refused with
+    the sentence of a file that cannot be read, one warning in the log. An
+    ffmpeg that cannot be run at all is the server's: a 503 that says so.
+    """
+    try:
+        result = subprocess.run(  # noqa: S603 — fixed argv, both paths are ours
+            _remux_argv(source, target, content_type),
+            check=False,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=REQUEST_REMUX_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        logger.warning(
+            f"[ЗВЕРНЕННЯ] ffmpeg gave up remuxing a video after {REQUEST_REMUX_TIMEOUT_S} s"
+        )
+        raise ValidationError(instruction_service.VIDEO_UNREADABLE) from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.error(f"[ЗВЕРНЕННЯ] ffmpeg cannot be run ({type(exc).__name__}: {exc})")
+        raise instruction_service.ProbeUnavailableError(REMUX_MISSING) from exc
+    written = target.stat().st_size if target.exists() else 0
+    if result.returncode != 0 or not written:
+        tail = result.stderr.decode("utf-8", errors="replace").strip()[-300:]
+        logger.warning(
+            f"[ЗВЕРНЕННЯ] ffmpeg could not remux a video (exit {result.returncode}, "
+            f"{written} bytes written): {tail}"
+        )
+        raise ValidationError(instruction_service.VIDEO_UNREADABLE)
+
+
+def _check_the_copy(
+    source: Path, stored: Path, byte_count: int, codec: str, content_type: str
+) -> int | None:
+    """Remux `source` into `stored` and prove the copy is the video that was checked.
+
+    Same first codec, and no more than `REMUX_GROWTH_BYTES` larger than the
+    upload: a stream copy that drops tracks and tags never grows by that much,
+    and one that does was told to by its sample tables. Returns the copy's
+    length in milliseconds.
+    """
+    _remux(source, stored, content_type)
+    stored_bytes = stored.stat().st_size
+    if stored_bytes > byte_count + REMUX_GROWTH_BYTES:
+        logger.warning(
+            f"[ЗВЕРНЕННЯ] A remuxed video grew from {byte_count} to {stored_bytes} bytes: refused"
+        )
+        raise ValidationError(instruction_service.VIDEO_UNREADABLE)
+    stored_codec, duration_ms = instruction_service.probe_video_file(
+        stored, timeout_s=REQUEST_PROBE_TIMEOUT_S
+    )
+    if stored_codec != codec:
+        logger.warning(
+            f"[ЗВЕРНЕННЯ] A remuxed video came out as {stored_codec}, not {codec}: refused"
+        )
+        raise ValidationError(instruction_service.VIDEO_UNREADABLE)
+    return duration_ms
+
+
 def prepare(path: Path) -> PreparedFile:
     """Untrusted bytes in, the stored shape out — or the sentence that says why not.
 
-    Synchronous and slow (Pillow, ffprobe): the caller runs it in a thread,
-    through `prepare_in_turn`. A video is never read into memory — it is
-    probed, hashed and later copied from the file it arrived in. A 3D model is
-    a valid instruction attachment and not a request's: refused.
+    Synchronous and slow (Pillow, ffprobe, ffmpeg): the caller runs it in a
+    thread, through `prepare_in_turn`. A video is never read into memory — it
+    is probed, remuxed into a second file of the same private folder, probed
+    again, and that second file is hashed and later copied onto the volume;
+    the upload itself is never stored. A 3D model is a valid instruction
+    attachment and not a request's: refused.
     """
     byte_count = path.stat().st_size
     if not byte_count:
@@ -245,21 +393,26 @@ def prepare(path: Path) -> PreparedFile:
     if kind == "video":
         if byte_count > MAX_VIDEO_BYTES:
             raise ValidationError(VIDEO_TOO_LARGE.format(size=megabytes(byte_count)))
-        codec, duration_ms = instruction_service.probe_video_file(
-            path, timeout_s=REQUEST_PROBE_TIMEOUT_S
-        )
+        codec, _ = instruction_service.probe_video_file(path, timeout_s=REQUEST_PROBE_TIMEOUT_S)
         content_type = "video/mp4" if head[4:8] == b"ftyp" else "video/webm"
         if content_type == "video/webm" and codec not in instruction_service.WEBM_CODECS:
             raise ValidationError(instruction_service.VIDEO_CONTAINER.format(codec=codec))
+        stored = path.with_name(f"stored-{uuid.uuid4().hex}.{_EXTENSIONS[content_type]}")
+        try:
+            duration_ms = _check_the_copy(path, stored, byte_count, codec, content_type)
+        except BaseException:
+            # A refused copy leaves nothing beside the upload for anyone to store.
+            stored.unlink(missing_ok=True)
+            raise
         return PreparedFile(
             kind="video",
             content_type=content_type,
-            byte_count=byte_count,
-            sha256=_sha256_of(path),
+            byte_count=stored.stat().st_size,
+            sha256=_sha256_of(stored),
             width=None,
             height=None,
             duration_ms=duration_ms,
-            source=path,
+            source=stored,
         )
     raise ValidationError(UNSUPPORTED)
 
@@ -287,7 +440,7 @@ async def to_the_end(fn: Callable[..., T], *args: Any) -> T:
         # runs. A shielded scope is not cancelled from outside, so the wait
         # sleeps until the thread ends. The `while` still covers a plain
         # `task.cancel()` (a shutdown), which no anyio shield stops. The thread
-        # is bounded — the probe's 10 s, one file's copy — and that is the
+        # is bounded — two probes of 10 s, a remux of 20 s, one file's copy — and that is the
         # longest a shutdown waits here.
         while not future.done():
             with contextlib.suppress(asyncio.CancelledError), anyio.CancelScope(shield=True):
@@ -527,30 +680,76 @@ async def _guard_the_volume(db: AsyncSession) -> None:
         raise ConflictError(STORAGE_FULL)
 
 
+def _free_bytes(path: Path) -> int:
+    """Free bytes on the filesystem holding `path`, or its nearest existing parent.
+
+    The volume's folder may not exist yet before the first file; its parent
+    lives on the same filesystem as it will.
+    """
+    probe = path
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    return shutil.disk_usage(probe).free
+
+
+def _free_disk_bytes() -> int:
+    """The smaller free space of the two filesystems an upload needs: the volume's and /tmp's."""
+    return min(_free_bytes(MEDIA_DIR), _free_bytes(Path(tempfile.gettempdir())))
+
+
+async def _guard_the_disk(db: AsyncSession) -> None:
+    """Refuse a file while either filesystem has less than `FREE_DISK_FLOOR` free.
+
+    The volume's own 20 GiB guard counts only its files; a disk filled by
+    anything else — the database, the images, the logs — would let a 50 MB
+    upload be spooled and copied into the last free bytes the database needs.
+    """
+    free = await asyncio.to_thread(_free_disk_bytes)
+    if free < FREE_DISK_FLOOR:
+        await _tell_the_programmer(
+            db,
+            "request_disk_warned",
+            "На диску сервера менше 10 ГБ вільного місця — файли до звернень не приймаються.",
+        )
+        raise ConflictError(DISK_LOW)
+
+
 async def warn_the_programmer(db: AsyncSession, used: int) -> None:
-    """One Telegram line a day to whoever reads the bug reports. Best effort."""
+    """The volume's line from 16 GiB: once a day, to whoever reads the bug reports."""
+    gigabytes = f"{used / 1024**3:.1f}".replace(".", ",")
+    await _tell_the_programmer(
+        db,
+        "request_media_warned",
+        f"Зайнято {gigabytes} ГБ із 20 ГБ. Від 20 ГБ нові фото й відео "
+        "не прийматимуться, а слова звернень надходитимуть і далі.",
+    )
+
+
+async def _tell_the_programmer(db: AsyncSession, key_prefix: str, line: str) -> None:
+    """One Telegram line a day per cause to whoever reads the bug reports. Best effort.
+
+    Each cause has its own Redis key, so a volume warning sent in the morning
+    does not swallow a free-disk warning in the afternoon. The preference key
+    is the same for both: it is one subject, the request files' storage.
+    """
     from core.redis_client import redis_client
     from services.notification_prefs import filter_chats
     from services.role_service import workers_with_permission
     from services.telegram_service import notify_chats, send_detached
 
     try:
-        key = f"request_media_warned:{now_kyiv():%Y-%m-%d}"
+        key = f"{key_prefix}:{now_kyiv():%Y-%m-%d}"
         if not await redis_client.set(key, "1", nx=True, ex=2 * 86_400):
             return
         people = await workers_with_permission(db, Permission.ANSWER_BUG_REPORTS, skip_hidden=False)
         chats = await filter_chats(db, "request_media_storage_full", people)
         if not chats:
             return
-        gigabytes = f"{used / 1024**3:.1f}".replace(".", ",")
-        text = (
-            "<b>СХОВИЩЕ ФАЙЛІВ ЗВЕРНЕНЬ</b>\n\n"
-            f"Зайнято {gigabytes} ГБ із 20 ГБ. Від 20 ГБ нові фото й відео "
-            "не прийматимуться, а слова звернень надходитимуть і далі."
-        )
-        send_detached(notify_chats(chats, text))
+        send_detached(notify_chats(chats, f"<b>СХОВИЩЕ ФАЙЛІВ ЗВЕРНЕНЬ</b>\n\n{line}"))
     except Exception:
-        logger.exception("[ЗВЕРНЕННЯ] Could not warn about the request files' volume")
+        logger.exception(
+            f"[ЗВЕРНЕННЯ] Could not warn about the request files' storage ({key_prefix})"
+        )
 
 
 async def _open_request(
@@ -594,14 +793,17 @@ async def admit(db: AsyncSession, worker: Worker, request_id: int) -> None:
     """Step one of an upload: every refusal that needs no byte of the file.
 
     Own request, written kind, open, inside its 30 minutes, under five files
-    and twenty a day, room on the volume — answered before the body is read,
-    so a refused upload costs the server a few queries and not 50 MB. Each
-    step ends its transaction: the walk over the volume runs with no
-    connection held, and the body is then read with none either.
+    and twenty a day, room on the volume, 10 GiB free on the disk — answered
+    before the body is read, so a refused upload costs the server a few
+    queries and not 50 MB. Each step ends its transaction: the walk over the
+    volume and the free-space reading run with no connection held, and the
+    body is then read with none either.
     """
     await _open_request(db, worker, request_id, lock=False, window=True)
     await db.commit()
     await _guard_the_volume(db)
+    await db.commit()
+    await _guard_the_disk(db)
     await db.commit()
 
 

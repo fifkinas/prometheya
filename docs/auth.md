@@ -2378,6 +2378,26 @@ minutes, five a row, twenty a day) and are read back through
 answer carries the stored allowlisted type, `nosniff`, `Cache-Control:
 private, no-store` and an `attachment` disposition. `tests/test_staff_requests.py`.
 
+**A stored video carries no metadata, and the disk keeps a floor** («ЗК-4»,
+07.12.2026). A phone writes where a clip was filmed, the phone's make and model
+and the time into the file, and a video filmed at home shows where the worker
+lives — so the upload itself is never stored. After the probe,
+`request_files.prepare` remuxes it: one ffmpeg run, `-c copy` (nothing is
+decoded), the first video and the first audio stream only, no data or subtitle
+tracks, no chapters, `-map_metadata -1` globally and per stream, `+faststart`
+for an MP4; the copy is probed again (same codec, its length) and that copy is
+hashed and stored. The rotation is the stream's display matrix, side data that
+`-map_metadata` leaves alone, so a portrait clip stays portrait. The demuxer is
+forced from the magic bytes — `mov` for `ftyp`, `matroska` for EBML — with
+`-protocol_whitelist file`, so a playlist or an `ffconcat` script dressed as a
+video is refused («Відео не читається…») and never followed. A failed or timed-out
+remux (20 s) is the file's fault; a missing ffmpeg is the server's (503). Before
+the body is read, `admit` also refuses a file while the volume's filesystem or
+the temporary folder's has less than 10 GiB free: «На диску сервера лишилося
+мало місця, тому файл не прийнято. Скажіть про це програмісту. Текст звернення
+вже надіслано.» — and the programmer is told once a day, on a Redis key of its
+own, so the 16 GiB volume warning of the same day does not swallow it.
+
 ## Leaving the plant: archive or delete
 
 `DELETE /admin/worker/{id}` takes a `mode`, because taking somebody off the roster is two different acts and the owner asked for the choice at the moment of pressing (20.08.2026). The difference is the payroll number.
@@ -2834,7 +2854,7 @@ the resolve test is there so the column cannot rot again.
 | `worker_request_new` | Новий запит працівника | routine | `EXPORT_SALARY` | yes | `worker_requests._tell_the_office` |
 | `worker_request_other_new` | Нове звернення: інше | routine | `ANSWER_STAFF_REQUESTS` | yes | `worker_requests._tell_the_office` («Нове звернення працівника: інше.» — no words, no name, «ЗК-1» D9) |
 | `worker_request_bug_new` | Нове повідомлення про помилку | routine | `ANSWER_BUG_REPORTS` | yes | `worker_requests._tell_the_office` (the post, 120 characters, the count of files) |
-| `request_media_storage_full` | Сховище файлів звернень заповнюється | important | `ANSWER_BUG_REPORTS` | yes | `request_files.warn_the_programmer` (from 16 GiB, once a day) |
+| `request_media_storage_full` | Сховище файлів звернень заповнюється | important | `ANSWER_BUG_REPORTS` | yes | `request_files.warn_the_programmer` (from 16 GiB, once a day) and `_guard_the_disk` (under 10 GiB free, once a day, its own key) |
 | `worker_request_answer` | Відповідь на ваш запит | important | — | **no** | `worker_requests._tell_the_worker` |
 | `post_added` | Нова посада у довіднику | routine | `MANAGE_POSTS` | yes | `admin_posts.create_specialization` |
 | `post_deletion_requested` | Запит на видалення посади | important | `MANAGE_POSTS` (sent to rank ≥ 5 only) | yes | `post_requests._tell_the_deciders` |
