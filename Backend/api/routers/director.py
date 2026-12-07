@@ -453,6 +453,10 @@ class BatteryCellPayload(BaseModel):
     nominal_voltage_mv: int | None = Field(default=None, le=2_147_483_647)
     max_discharge_ma: int | None = Field(default=None, le=2_147_483_647)
     datasheet_url: str | None = Field(default=None, max_length=1000)
+    # «Матеріал складу» («Ж-10»): the shelf the cell is bought onto, null for
+    # none. A request that leaves the key out leaves the link as it was
+    # (`model_fields_set`), so a form that predates it cannot unlink a cell.
+    material_id: int | None = None
 
 
 class CellActivePayload(BaseModel):
@@ -2354,7 +2358,7 @@ async def create_battery_cell(
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
     """Add a cell the constructor may build articles on."""
-    data = await director_cells.create_cell(db, payload, current_user)
+    data = await director_cells.create_cell(db, payload, current_user, payload.material_id)
     return {"status": "success", "data": data}
 
 
@@ -2372,7 +2376,8 @@ async def update_battery_cell(
     a new code is trying to do something, and saving the rest of the form
     silently would leave them believing it worked.
     """
-    data = await director_cells.update_cell(db, cell_id, payload, current_user)
+    material = (payload.material_id,) if "material_id" in payload.model_fields_set else None
+    data = await director_cells.update_cell(db, cell_id, payload, current_user, material)
     return {"status": "success", "data": data}
 
 

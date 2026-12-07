@@ -1,10 +1,10 @@
 """Whether the shelf holds what an order needs («У-6», 02.10.2026).
 
 The owner's «разместил → очікуйте → зелёный или красный»: an order's
-components are totalled from the battery cards' bills of material
-(`battery_specs`), set against the «Склад» book, and the answer is stored with
-the order when it is placed or corrected (`stock_status`, `stock_report`) and
-re-read live on every screen that shows it.
+components are totalled from the battery cards' needs (`card_needs`: the
+typed `battery_specs` plus the cells line of the article, «Ж-10»), set against
+the «Склад» book, and the answer is stored with the order when it is placed
+or corrected (`stock_status`, `stock_report`) and re-read live on every screen that shows it.
 
 The honest caveat, said on the order page too: the answer is as true as the
 book. Arrivals are booked by hand on «Склад», and nothing leaves the shelf by
@@ -32,12 +32,12 @@ from sqlalchemy.orm.strategy_options import _AbstractLoad
 from core.timeutils import now_kyiv
 from database.models import (
     BatteryConfig,
-    BatterySpec,
     Material,
     MaterialTransaction,
     ProductionOrder,
     ProductionOrderItem,
 )
+from services import card_needs
 
 OK, SHORT, UNKNOWN = "ok", "short", "unknown"
 
@@ -67,20 +67,17 @@ def _number(value: Decimal) -> float:
 
 async def _specs(
     db: AsyncSession, battery_ids: Iterable[int]
-) -> dict[int, list[tuple[int, Decimal]]]:
-    """battery id → [(material id, per pack)] -- the card's bill of material."""
-    ids = set(battery_ids)
-    out: dict[int, list[tuple[int, Decimal]]] = defaultdict(list)
-    if not ids:
-        return out
-    rows = await db.execute(
-        select(
-            BatterySpec.battery_id, BatterySpec.material_id, BatterySpec.quantity_per_unit
-        ).where(BatterySpec.battery_id.in_(ids), BatterySpec.material_id.is_not(None))
-    )
-    for battery_id, material_id, per_unit in rows.all():
-        out[battery_id].append((material_id, Decimal(per_unit)))
-    return out
+) -> tuple[dict[int, list[tuple[int, Decimal]]], set[int]]:
+    """battery id → [(material id, per pack)], and the cards whose only line is the cells one.
+
+    Through `card_needs` («Ж-10»), the one reader of a card's needs: the stored
+    lines plus the cells line derived from the article.
+    """
+    found = await card_needs.needs_for(db, battery_ids)
+    specs: dict[int, list[tuple[int, Decimal]]] = defaultdict(list)
+    for battery_id, needs in found.items():
+        specs[battery_id] = needs.lines
+    return specs, {b for b, needs in found.items() if needs.derived_only}
 
 
 async def _placed_rows(db: AsyncSession) -> dict[int, Rows]:
@@ -156,9 +153,11 @@ class _Book:
         specs: dict[int, list[tuple[int, Decimal]]],
         taken: dict[int, dict[int, Decimal]],
         materials: dict[int, Material],
+        cells_only: set[int] | None = None,
     ) -> None:
         self.rows = rows
         self.specs = specs
+        self.cells_only = cells_only or set()
         self.taken = taken
         self.materials = materials
         self.remaining: dict[int, dict[int, Decimal]] = {}
@@ -222,10 +221,14 @@ class _Book:
             status = UNKNOWN
         else:
             status = OK
+        # «Ж-10» E5: a card counted by its cells line alone had only its cells
+        # checked; the form says so rather than overstate «Складу вистачає».
+        partial = any(battery_id in self.cells_only for battery_id, _, _ in rows)
         return {
             "status": status,
             "lines": lines,
             "missing": missing,
+            "partial": partial,
             "short_words": short_words,
             "sentence": sentence(status, short_words, missing),
         }
@@ -250,7 +253,7 @@ async def _book(db: AsyncSession, extra: Rows | None = None) -> _Book:
     rows = await _placed_rows(db)
     battery_ids = {b for order_rows in rows.values() for b, _, _ in order_rows}
     battery_ids |= {b for b, _, _ in extra or []}
-    specs = await _specs(db, battery_ids)
+    specs, cells_only = await _specs(db, battery_ids)
     taken = await _written_off(db, rows.keys())
     material_ids = {m for lines in specs.values() for m, _ in lines}
     materials = {}
@@ -270,7 +273,7 @@ async def _book(db: AsyncSession, extra: Rows | None = None) -> _Book:
             .scalars()
             .all()
         }
-    return _Book(rows, specs, taken, materials)
+    return _Book(rows, specs, taken, materials, cells_only)
 
 
 async def check(db: AsyncSession, rows: Rows, order_id: int | None = None) -> dict[str, Any]:

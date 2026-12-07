@@ -55,6 +55,7 @@ from database.models import (
     BatteryCell,
     BatteryConfig,
     CellManufacturer,
+    Material,
     MaterialKind,
     Worker,
 )
@@ -69,6 +70,9 @@ from services import catalog_media_service
 # card's cell picker — and a nullable field invites each of them to invent its
 # own wording for the same fact.
 MANUFACTURER_UNKNOWN = "Виробник не вказано"
+
+# The journal's word for a cell bought onto no shelf («Ж-10»).
+NOT_LINKED = "не прив'язано"
 
 # A cell's code and its form factor are two fields of the article grammar, and
 # that grammar is already frozen in four places which have to agree byte for
@@ -111,9 +115,9 @@ class CellDraft(Protocol):
     somebody forgot to tick take a cell out of the constructor while they were
     only correcting a datasheet link.
 
-    `material_id` is absent too: it has no reader in «Ж-1» and no writer yet.
-    The batch that attaches to it («Ж-4») is the one that decides how a cell is
-    bound to a shelf.
+    `material_id` is absent too, and passed beside the draft instead
+    («Ж-10»): an edit that does not name the shelf leaves the link as it was,
+    so a form that predates the field cannot unlink a cell by saving it.
     """
 
     code: str
@@ -197,6 +201,7 @@ def _cell_dict(
     cell: BatteryCell,
     manufacturer_name: str | None,
     media: dict[str, str | None] | None = None,
+    material: tuple[str, str] | None = None,
 ) -> dict:
     """One row as both screens that read it need it.
 
@@ -210,6 +215,10 @@ def _cell_dict(
     it answers with three nulls rather than omitting the key: a panel that has
     to test whether the field exists before testing whether the picture does
     is a panel with two ways of saying the same thing.
+
+    `material_id` is the shelf the cell is bought onto («Ж-10»), and
+    `material_name` / `material_unit` what the card and the battery's
+    «Комплектуючі» print for it — null together when the cell is not linked.
     """
     return {
         "id": cell.id,
@@ -224,6 +233,9 @@ def _cell_dict(
         "max_discharge_ma": cell.max_discharge_ma,
         "datasheet_url": cell.datasheet_url,
         "is_active": cell.is_active,
+        "material_id": cell.material_id if material else None,
+        "material_name": material[0] if material else None,
+        "material_unit": material[1] if material else None,
         "media": media or {"photo": None, "model3d": None, "model3d_thumb": None},
     }
 
@@ -298,10 +310,45 @@ async def _cell_media(db: AsyncSession, cell_id: int) -> dict[str, str | None]:
     return catalog_media_service.media_block(versions, cell_id)
 
 
+async def _material(db: AsyncSession, material_id: int | None) -> tuple[str, str] | None:
+    """The shelf's name and unit, or None when the cell is not linked."""
+    if material_id is None:
+        return None
+    row = (
+        await db.execute(select(Material.name, Material.unit).where(Material.id == material_id))
+    ).one_or_none()
+    return (row[0], row[1]) if row else None
+
+
+async def _link_material(
+    db: AsyncSession, cell: BatteryCell, material_id: int | None
+) -> str | None:
+    """«Матеріал складу» («Ж-10»): link the cell to a shelf, or unlink it.
+
+    The writer `battery_cells.material_id` never had. Once a cell is linked,
+    every card built on it counts «the material × S·P» among its needs
+    (`card_needs`) — nothing is stored on the cards. Answers the journal clause
+    when the link changed, None when it did not.
+    """
+    if material_id == cell.material_id:
+        return None
+    was = await _material(db, cell.material_id)
+    now = await _material(db, material_id)
+    if material_id is not None and now is None:
+        raise ValidationError("Такого матеріалу немає на складі")
+    cell.material_id = material_id
+    return f"матеріал складу: {was[0] if was else NOT_LINKED} → {now[0] if now else NOT_LINKED}"
+
+
 async def _cell_answer(db: AsyncSession, cell: BatteryCell) -> dict:
-    """One saved row, with the maker's name resolved for the panel."""
+    """One saved row, with the maker's name and the shelf resolved for the panel."""
     maker = await _manufacturer(db, cell.manufacturer_code)
-    return _cell_dict(cell, maker.name if maker else None, await _cell_media(db, cell.id))
+    return _cell_dict(
+        cell,
+        maker.name if maker else None,
+        await _cell_media(db, cell.id),
+        await _material(db, cell.material_id),
+    )
 
 
 def _apply_cell_fields(cell: BatteryCell, data: CellDraft) -> None:
@@ -352,8 +399,9 @@ async def list_cells(db: AsyncSession, include_retired: bool = False) -> list[di
     reversible and the row has to be reachable to be reversed.
     """
     stmt = (
-        select(BatteryCell, CellManufacturer.name)
+        select(BatteryCell, CellManufacturer.name, Material.name, Material.unit)
         .outerjoin(CellManufacturer, CellManufacturer.code == BatteryCell.manufacturer_code)
+        .outerjoin(Material, Material.id == BatteryCell.material_id)
         .order_by(BatteryCell.code)
     )
     if not include_retired:
@@ -362,15 +410,25 @@ async def list_cells(db: AsyncSession, include_retired: bool = False) -> list[di
     # One query for the whole page's media, never one per cell and never the
     # bytes: this list is what the constructor's picker reads, and a cell's
     # photograph is a file, not a column («Ж-2»).
-    versions = await catalog_media_service.versions_for(db, "cell", [cell.id for cell, _ in rows])
+    versions = await catalog_media_service.versions_for(db, "cell", [cell.id for cell, *_ in rows])
     return [
-        _cell_dict(cell, maker_name, catalog_media_service.media_block(versions, cell.id))
-        for cell, maker_name in rows
+        _cell_dict(
+            cell,
+            maker_name,
+            catalog_media_service.media_block(versions, cell.id),
+            (material_name, material_unit) if material_name is not None else None,
+        )
+        for cell, maker_name, material_name, material_unit in rows
     ]
 
 
-async def create_cell(db: AsyncSession, data: CellDraft, director: Worker) -> dict:
-    """Add a cell the constructor may build articles on."""
+async def create_cell(
+    db: AsyncSession,
+    data: CellDraft,
+    director: Worker,
+    material_id: int | None = None,
+) -> dict:
+    """Add a cell the constructor may build articles on, linked to a shelf or not."""
     code = " ".join((data.code or "").split())
     if not _reads_back(code=code, form_factor=_PROBE_FORM_FACTOR):
         raise ValidationError(
@@ -400,6 +458,7 @@ async def create_cell(db: AsyncSession, data: CellDraft, director: Worker) -> di
     cell = BatteryCell(code=code, is_active=True)
     _apply_cell_fields(cell, data)
     cell.manufacturer_code = maker.code if maker else None
+    await _link_material(db, cell, material_id)
     db.add(cell)
 
     db.add(
@@ -417,11 +476,23 @@ async def create_cell(db: AsyncSession, data: CellDraft, director: Worker) -> di
     # No media lookup here and nowhere else in this function: the row was
     # created a line ago, so nothing can be hanging on it yet, and `_cell_dict`
     # answers with the three nulls a card with no picture has.
-    return _cell_dict(cell, maker.name if maker else None)
+    return _cell_dict(
+        cell, maker.name if maker else None, material=await _material(db, cell.material_id)
+    )
 
 
-async def update_cell(db: AsyncSession, cell_id: int, data: CellDraft, director: Worker) -> dict:
-    """Edit a cell. Everything but its code, which is part of every article."""
+async def update_cell(
+    db: AsyncSession,
+    cell_id: int,
+    data: CellDraft,
+    director: Worker,
+    material: tuple[int | None] | None = None,
+) -> dict:
+    """Edit a cell. Everything but its code, which is part of every article.
+
+    `material` is `(material_id,)` when the form named the shelf — `(None,)`
+    unlinks — and None when it did not, which leaves the link as it was.
+    """
     cell = await _load_cell(db, cell_id)
 
     if " ".join((data.code or "").split()) != cell.code:
@@ -444,6 +515,10 @@ async def update_cell(db: AsyncSession, cell_id: int, data: CellDraft, director:
             f"виробник: {was_maker.name if was_maker else MANUFACTURER_UNKNOWN} → "
             f"{maker.name if maker else MANUFACTURER_UNKNOWN}"
         )
+    if material is not None:
+        linked = await _link_material(db, cell, material[0])
+        if linked:
+            clauses.append(linked)
     if was_form_factor != cell.form_factor:
         # Counted and written down because this edit is the one that reaches
         # outside the dictionary. A card's article spells the form factor it
@@ -467,7 +542,7 @@ async def update_cell(db: AsyncSession, cell_id: int, data: CellDraft, director:
     )
     await db.commit()
     await db.refresh(cell)
-    return _cell_dict(cell, maker.name if maker else None, await _cell_media(db, cell.id))
+    return await _cell_answer(db, cell)
 
 
 async def set_cell_active(db: AsyncSession, cell_id: int, active: bool, director: Worker) -> dict:

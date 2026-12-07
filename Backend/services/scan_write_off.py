@@ -57,14 +57,13 @@ from core.errors import ValidationError
 from core.timeutils import KYIV_TZ, today_kyiv
 from database.models import (
     AdminActionLog,
-    BatterySpec,
     BatteryUnit,
     Material,
     MaterialTransaction,
     WarehouseSettings,
     Worker,
 )
-from services import warehouse_ledger
+from services import card_needs, warehouse_ledger
 from services.order_stock import quantity_words
 
 logger = logging.getLogger(f"prometheya.{__name__}")
@@ -156,15 +155,12 @@ async def write_off_unit(
         return []
 
     need: dict[int, Decimal] = defaultdict(lambda: ZERO)
-    lines = await db.execute(
-        select(BatterySpec.material_id, BatterySpec.quantity_per_unit).where(
-            BatterySpec.battery_id == unit.battery_id,
-            BatterySpec.material_id.is_not(None),
-        )
-    )
-    for material_id, quantity in lines.all():
+    # The card's needs through the one reader («Ж-10»): the typed lines plus
+    # the cells line of the article.
+    card = (await card_needs.needs_for(db, [unit.battery_id])).get(unit.battery_id)
+    for material_id, quantity in card.lines if card else []:
         if quantity:
-            need[material_id] += Decimal(quantity)
+            need[material_id] += quantity
 
     try:
         warehouse_id = await warehouse_ledger.default_warehouse_id(db)

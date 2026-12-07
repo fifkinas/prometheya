@@ -33,6 +33,9 @@ interface CellFormModalProps {
 const NO_MAKER = '';
 const ADD_MAKER = '__add__';
 
+/** «Матеріал складу» left empty: the cell is bought onto no shelf. */
+const NO_MATERIAL = '';
+
 /**
  * The character class both the cell code and the form factor are held to.
  *
@@ -63,6 +66,8 @@ interface CellForm {
     nominal_voltage_mv: string;
     max_discharge_ma: string;
     datasheet_url: string;
+    /** A `materials.id` as text, or `NO_MATERIAL`. */
+    material_id: string;
 }
 
 /** A measured value as the field shows it, and an empty box for «не вказано». */
@@ -83,6 +88,10 @@ const draftOf = (
     nominal_voltage_mv: numberText(cell?.nominal_voltage_mv),
     max_discharge_ma: numberText(cell?.max_discharge_ma),
     datasheet_url: cell?.datasheet_url ?? '',
+    material_id:
+        cell?.material_id === null || cell?.material_id === undefined
+            ? NO_MATERIAL
+            : String(cell.material_id),
 });
 
 /**
@@ -112,7 +121,32 @@ export default function CellFormModal({ cell, prefill, onClose, onSaved }: CellF
         queryFn: () => directorApi.getCellManufacturers(),
     });
 
+    // «Ж-10»: the shelves a cell may be bought onto — the warehouse's own list.
+    const materialsQuery = useQuery({
+        queryKey: directorKeys.materials(),
+        queryFn: () => directorApi.getMaterials(),
+    });
+    const materials = materialsQuery.data ?? [];
+
     const set = (patch: Partial<CellForm>) => setForm((current) => ({ ...current, ...patch }));
+
+    // The cell's own shelf stays in the list even when the list does not carry
+    // it (not loaded, or not readable with this person's rights): a dropdown
+    // that dropped the value it shows would unlink the cell on an unrelated save.
+    const linkedMissing =
+        cell?.material_id != null && !materials.some((material) => material.id === cell.material_id)
+            ? [
+                  {
+                      value: String(cell.material_id),
+                      label: cell.material_name ?? `№${cell.material_id}`,
+                  },
+              ]
+            : [];
+    const materialOptions = [
+        { value: NO_MATERIAL, label: "Не прив'язано" },
+        ...materials.map((material) => ({ value: String(material.id), label: material.name })),
+        ...linkedMissing,
+    ];
 
     // The row's own maker is kept in the list even if it has since been retired
     // — the same guard the weight-unit selector carries. The server leaves
@@ -162,6 +196,7 @@ export default function CellFormModal({ cell, prefill, onClose, onSaved }: CellF
                 nominal_voltage_mv: toCount(form.nominal_voltage_mv),
                 max_discharge_ma: toCount(form.max_discharge_ma),
                 datasheet_url: orNull(form.datasheet_url),
+                material_id: form.material_id ? Number(form.material_id) : null,
             };
             return cell
                 ? directorApi.updateCell(cell.id, payload)
@@ -310,6 +345,18 @@ export default function CellFormModal({ cell, prefill, onClose, onSaved }: CellF
                         Усі три значення потрібні, щоб конструктор підставив рядки наклейки на
                         картці батареї.
                     </p>
+
+                    <Select
+                        label="Матеріал складу"
+                        value={form.material_id}
+                        options={materialOptions}
+                        onChange={(e) => set({ material_id: e.target.value })}
+                        hint={
+                            materialsQuery.isError
+                                ? `Склад не завантажився: ${materialsQuery.error.message}`
+                                : 'Тоді елементи в комплектуючих кожної картки на цьому елементі рахуються самі: S × P за артикулом'
+                        }
+                    />
 
                     <Input
                         label="Посилання на datasheet"

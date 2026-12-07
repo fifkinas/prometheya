@@ -61,6 +61,13 @@ function Shelf({ check }: { check: OrderCheck }) {
             >
                 {check.sentence}
             </p>
+            {/* «Ж-10» E5: a card counted by its cells line alone — the form does
+                not let «Складу вистачає» stand for what was never checked. */}
+            {check.partial === true && (
+                <p className="m-0 text-sm text-ink-muted">
+                    Перевірено тільки елементи — решту складу виробу не внесено.
+                </p>
+            )}
             {check.lines.length > 0 && (
                 <TextButton onClick={() => setShown(!open)}>
                     {open ? 'Сховати залишки' : 'Показати залишки'}

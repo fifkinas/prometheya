@@ -9,6 +9,10 @@ import {
     parseWeight,
     type ComponentRow,
 } from '@/features/control-panel/sections/batteries/cardDraft';
+import {
+    derivedCellsShown,
+    type CellLine,
+} from '@/features/control-panel/sections/batteries/cellLine';
 import WarehouseMaterialModal from '@/TabletApp/components/modals/WarehouseMaterialModal';
 
 /** The material list's answer for «the shelf does not hold this yet». */
@@ -24,6 +28,10 @@ interface ComponentsEditorProps {
     canViewWarehouse: boolean;
     /** `manage_warehouse` — the right «Нова комплектуюча…» actually needs. */
     canManageWarehouse: boolean;
+    /** The article's cells, or null when the card has no article parts. */
+    cellLine?: CellLine | null;
+    /** Opens the cell model's card; absent where the person may not edit it. */
+    onOpenCell?: () => void;
 }
 
 /**
@@ -45,6 +53,8 @@ export default function ComponentsEditor({
     onChange,
     canViewWarehouse,
     canManageWarehouse,
+    cellLine = null,
+    onOpenCell,
 }: ComponentsEditorProps) {
     const toast = useToast();
 
@@ -134,6 +144,12 @@ export default function ComponentsEditor({
     const nameOf = (materialId: number): Material | undefined =>
         materials.find((material) => material.id === materialId);
 
+    // «Ж-10» E4: the cells line the server counts by itself, from the article.
+    const cellsCount = cellLine ? cellLine.series * cellLine.parallel : 0;
+    const showDerived = derivedCellsShown(cellLine, rows);
+    const cellsShelf = cellLine?.materialId ?? null;
+    const isCellsRow = (row: ComponentRow) => cellsShelf !== null && row.material_id === cellsShelf;
+
     return (
         <div className="flex flex-col gap-3">
             {materialsQuery.isError && (
@@ -141,6 +157,51 @@ export default function ComponentsEditor({
                     Склад не завантажився: {materialsQuery.error.message}. Оновіть сторінку — решта
                     картки зберігається і без цього списку.
                 </p>
+            )}
+
+            {cellLine !== null && cellsShelf === null && (
+                <div className="flex flex-col gap-1">
+                    <p className="m-0 text-sm text-ink">
+                        Елементи не рахуються: модель «{cellLine.code}» не прив&apos;язана до
+                        матеріалу складу
+                    </p>
+                    {onOpenCell && (
+                        <button
+                            type="button"
+                            onClick={onOpenCell}
+                            className="self-start text-sm font-semibold text-accent-text underline underline-offset-4 hover:no-underline"
+                        >
+                            Відкрити картку елемента «{cellLine.code}»
+                        </button>
+                    )}
+                </div>
+            )}
+
+            {showDerived && cellLine !== null && cellsShelf !== null && (
+                // Read-only: the line is derived from the article and stored
+                // nowhere; «Задати вручну» turns it into a typed line, which wins.
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2">
+                    <p className="m-0 text-sm text-ink">
+                        Елементи {cellLine.code} — {cellsCount} шт на виріб (за артикулом{' '}
+                        {cellLine.series}S{cellLine.parallel}P)
+                    </p>
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        type="button"
+                        onClick={() =>
+                            onChange([
+                                {
+                                    material_id: cellsShelf,
+                                    quantity: String(cellsCount),
+                                },
+                                ...rows,
+                            ])
+                        }
+                    >
+                        Задати вручну
+                    </Button>
+                </div>
             )}
 
             {rows.length === 0 && (
@@ -157,49 +218,58 @@ export default function ComponentsEditor({
                     // identity of its own until a material is chosen, and two
                     // rows may legally sit empty side by side while one is being
                     // filled in.
-                    <div key={index} className="flex items-end gap-2">
-                        <div className="min-w-0 flex-1">
-                            <Select
-                                {...(index === 0 ? { label: 'Комплектуюча' } : {})}
-                                selectSize="sm"
-                                value={String(row.material_id)}
-                                options={optionsFor(row)}
-                                onChange={(e) => {
-                                    const chosen = e.target.value;
-                                    if (chosen === ADD_MATERIAL) {
-                                        setNewName('');
-                                        setNewUnit('шт');
-                                        setNewKind(null);
-                                        setNewForRow(index);
-                                        return;
+                    <div key={index} className="flex flex-col gap-1">
+                        <div className="flex items-end gap-2">
+                            <div className="min-w-0 flex-1">
+                                <Select
+                                    {...(index === 0 ? { label: 'Комплектуюча' } : {})}
+                                    selectSize="sm"
+                                    value={String(row.material_id)}
+                                    options={optionsFor(row)}
+                                    onChange={(e) => {
+                                        const chosen = e.target.value;
+                                        if (chosen === ADD_MATERIAL) {
+                                            setNewName('');
+                                            setNewUnit('шт');
+                                            setNewKind(null);
+                                            setNewForRow(index);
+                                            return;
+                                        }
+                                        choose(index, Number(chosen));
+                                    }}
+                                />
+                            </div>
+                            <div className="w-28 shrink-0">
+                                <Input
+                                    {...(index === 0 ? { label: 'На одну' } : {})}
+                                    inputSize="sm"
+                                    type="tel"
+                                    inputMode="decimal"
+                                    value={row.quantity}
+                                    onChange={(e) =>
+                                        replace(index, { quantity: parseWeight(e.target.value) })
                                     }
-                                    choose(index, Number(chosen));
-                                }}
-                            />
+                                    {...(material ? { hint: material.unit } : {})}
+                                />
+                            </div>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                type="button"
+                                className="mb-1 shrink-0"
+                                aria-label={`Прибрати «${material?.name || 'позицію'}»`}
+                                onClick={() => onChange(rows.filter((_, i) => i !== index))}
+                            >
+                                <Trash2 size={14} aria-hidden="true" />
+                            </Button>
                         </div>
-                        <div className="w-28 shrink-0">
-                            <Input
-                                {...(index === 0 ? { label: 'На одну' } : {})}
-                                inputSize="sm"
-                                type="tel"
-                                inputMode="decimal"
-                                value={row.quantity}
-                                onChange={(e) =>
-                                    replace(index, { quantity: parseWeight(e.target.value) })
-                                }
-                                {...(material ? { hint: material.unit } : {})}
-                            />
-                        </div>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            type="button"
-                            className="mb-1 shrink-0"
-                            aria-label={`Прибрати «${material?.name || 'позицію'}»`}
-                            onClick={() => onChange(rows.filter((_, i) => i !== index))}
-                        >
-                            <Trash2 size={14} aria-hidden="true" />
-                        </Button>
+                        {/* «Ж-10» E4: the typed line for the cells' shelf wins over
+                        the derived one, and says what the article would count. */}
+                        {isCellsRow(row) && row.quantity !== '' && (
+                            <p className="m-0 text-xs text-ink-muted">
+                                Задано вручну: {row.quantity} шт (за артикулом {cellsCount})
+                            </p>
+                        )}
                     </div>
                 );
             })}
