@@ -2050,14 +2050,18 @@ async def add_request_file(
     files alone. nginx admits 60 MB on exactly this path.
 
     The order is the one `services/request_files.py` describes: the refusals
-    that need no byte of the file before the body is read; the body into a
-    private temporary file; Pillow and ffprobe with no connection held, two at
-    a time; one short locked transaction to store it.
+    that need no byte of the file before the body is read; the person's turn
+    (one upload of theirs at a time); the body into a private temporary file;
+    Pillow and ffprobe with no connection held, two at a time; one short
+    locked transaction to store it.
     """
     await request_files.admit(db, current_user, request_id)
-    async with request_files.incoming() as path:
+    async with (
+        request_files.person_turn(current_user.id),
+        request_files.incoming() as path,
+    ):
         await request_files.spool(request.stream(), request.headers.get("content-length"), path)
-        prepared = await request_files.prepare_in_turn(path)
+        prepared = await request_files.prepare_in_turn(path, current_user.id)
         stored = await request_files.add_file(db, current_user, request_id, prepared, filename=name)
     await manager.notify_dashboard("worker_requests")
     return {"status": "success", "file": stored}

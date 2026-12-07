@@ -21,10 +21,14 @@ files are prepared at once.
 from one cookie must not take the process's memory or the pool). Every refusal
 that needs no byte of the file — own request, open, inside its 30 minutes,
 under its counts, room on the volume — is answered first, in a short
-transaction, before the body is read (`admit`). The body then goes to a file in
+transaction, before the body is read (`admit`). Then the person takes their
+turn: one upload per person at a time, so one person never holds both
+preparation slots, and a second upload of theirs waits at most 30 s before its
+body is read, then is refused with a 429 (`person_turn`). The body then goes to a file in
 a private temporary folder as it arrives, refused at the ceiling plus one byte
 (`spool`). Pillow and ffprobe run with no transaction open and no connection
-held, at most two at once (`prepare_in_turn`). Only then a short transaction
+held, at most two at once, a slot waited for at most 60 s, a request's video
+probed for at most 10 s (`prepare_in_turn`). Only then a short transaction
 locks the request row, asks the counts again, writes the file and its row
 (`add_file`). The walk over the volume never runs under that lock.
 
@@ -55,7 +59,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.errors import ConflictError, DomainError, NotFoundError, ValidationError
+from core.errors import ConflictError, DomainError, NotFoundError, TooSoonError, ValidationError
 from core.logger import logger
 from core.permissions import Permission
 from core.timeutils import content_disposition, now_kyiv, start_of_day_kyiv, to_kyiv
@@ -102,6 +106,10 @@ DAY_LIMIT = "Сьогодні ви вже надіслали 20 файлів. Н
 REQUEST_MISSING = "Звернення не знайдено."
 FILE_MISSING = "Файл не знайдено — оновіть сторінку."
 FILE_GONE = "Файл не знайдено на диску сервера. Слова звернення збереглися, а файл — ні."
+PREVIOUS_FILE_BUSY = (
+    "Ваш попередній файл ще обробляється. Зачекайте хвилину й надішліть цей файл ще раз."
+)
+SERVER_BUSY = "Сервер зараз обробляє інші файли. Надішліть цей файл ще раз за хвилину."
 
 WRITTEN_KINDS = ("pay", "other", "bug")
 _EXTENSIONS = {"image/webp": "webp", "video/mp4": "mp4", "video/webm": "webm"}
@@ -110,6 +118,13 @@ _EXTENSIONS = {"image/webp": "webp", "video/mp4": "mp4", "video/webm": "webm"}
 # whatever arrives. A third upload waits here with its body on disk and nothing
 # of the database in its hands.
 _PREPARE_SLOTS = asyncio.Semaphore(2)
+# How long an upload waits for a slot before it is told to send again (503).
+SLOT_WAIT_S: float = 60
+# How long a second upload of one person waits for the first to end (429).
+TURN_WAIT_S: float = 30
+# A request's video holds a slot somebody else may be waiting for: its probe
+# gets a third of an instruction's 30 s. A phone's MP4 answers in well under one.
+REQUEST_PROBE_TIMEOUT_S: float = 10
 # The body goes to disk in pieces of about this size, each write in a thread.
 SPOOL_FLUSH_BYTES = 1024 * 1024
 # The first bytes kept from the stream, to name the file in a size refusal.
@@ -120,6 +135,27 @@ class FileTooLargeError(DomainError):
     """A body past the largest ceiling: refused by size, named by what it is."""
 
     status_code = 413
+
+
+class ServerBusyError(DomainError):
+    """Both preparation slots stayed taken past `SLOT_WAIT_S`: the server's state, not the file's."""
+
+    status_code = 503
+
+
+@dataclass
+class _Turn:
+    """One person's lock, and how many of their uploads hold or wait for it."""
+
+    lock: asyncio.Lock
+    users: int = 0
+
+
+# One entry per person with an upload in flight; an entry leaves the moment
+# nobody holds or waits for it, so the registry is as large as the uploads in
+# flight and never grows. In-process, which is exact: the backend runs one
+# uvicorn process (docker-compose.yml, no --workers).
+_TURNS: dict[int, _Turn] = {}
 
 
 def megabytes(byte_count: int) -> str:
@@ -206,7 +242,9 @@ def prepare(path: Path) -> PreparedFile:
     if kind == "video":
         if byte_count > MAX_VIDEO_BYTES:
             raise ValidationError(VIDEO_TOO_LARGE.format(size=megabytes(byte_count)))
-        codec, duration_ms = instruction_service.probe_video_file(path)
+        codec, duration_ms = instruction_service.probe_video_file(
+            path, timeout_s=REQUEST_PROBE_TIMEOUT_S
+        )
         content_type = "video/mp4" if head[4:8] == b"ftyp" else "video/webm"
         if content_type == "video/webm" and codec not in instruction_service.WEBM_CODECS:
             raise ValidationError(instruction_service.VIDEO_CONTAINER.format(codec=codec))
@@ -223,14 +261,64 @@ def prepare(path: Path) -> PreparedFile:
     raise ValidationError(UNSUPPORTED)
 
 
-async def prepare_in_turn(path: Path) -> PreparedFile:
+async def prepare_in_turn(path: Path, worker_id: int) -> PreparedFile:
     """`prepare` in a thread (invariant 21), at most two at once in the process.
 
     The caller holds no transaction here: whoever waits for a slot waits with
-    nothing of the pool in its hands.
+    nothing of the pool in its hands. The wait ends after `SLOT_WAIT_S` with
+    a 503 that says to send again — a phone left spinning for minutes is
+    worse than a sentence. A waiter that times out or is cancelled takes no
+    permit with it: `Semaphore.acquire` hands a permit it was granted in the
+    same instant back, and the release below runs only for one acquired.
     """
-    async with _PREPARE_SLOTS:
+    try:
+        async with asyncio.timeout(SLOT_WAIT_S):
+            await _PREPARE_SLOTS.acquire()
+    except TimeoutError:
+        logger.warning(
+            f"[ЗВЕРНЕННЯ] Worker {worker_id}: no preparation slot within {SLOT_WAIT_S} s"
+        )
+        raise ServerBusyError(SERVER_BUSY) from None
+    try:
         return await asyncio.to_thread(prepare, path)
+    finally:
+        _PREPARE_SLOTS.release()
+
+
+@contextlib.asynccontextmanager
+async def person_turn(worker_id: int) -> AsyncIterator[None]:
+    """One upload per person at a time, held from before the body to the end.
+
+    Forty files in ten minutes are within one person's bucket, and a hostile
+    video holds a slot for the whole probe; without a turn one person could
+    keep both slots busy while everybody else waits with a body on disk. The
+    page sends a request's files one by one, so a person using it never
+    waits here. A second upload waits at most `TURN_WAIT_S` and is then
+    refused (429) with its body unread. The entry leaves `_TURNS` when the
+    last holder or waiter is gone — refused, stored, failed or cancelled.
+    """
+    turn = _TURNS.get(worker_id)
+    if turn is None:
+        turn = _TURNS[worker_id] = _Turn(asyncio.Lock())
+    turn.users += 1
+    try:
+        try:
+            async with asyncio.timeout(TURN_WAIT_S):
+                await turn.lock.acquire()
+        except TimeoutError:
+            logger.warning(
+                f"[ЗВЕРНЕННЯ] Worker {worker_id}: a second upload waited {TURN_WAIT_S} s "
+                "for the first and was refused"
+            )
+            raise TooSoonError(PREVIOUS_FILE_BUSY) from None
+        try:
+            yield
+        finally:
+            turn.lock.release()
+    finally:
+        turn.users -= 1
+        if turn.users == 0 and _TURNS.get(worker_id) is turn:
+            del _TURNS[worker_id]
 
 
 @contextlib.asynccontextmanager

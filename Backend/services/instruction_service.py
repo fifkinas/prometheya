@@ -210,7 +210,7 @@ def probe_video_details(raw: bytes) -> tuple[str, int | None]:
         return probe_video_file(path)
 
 
-def probe_video_file(path: Path) -> tuple[str, int | None]:
+def probe_video_file(path: Path, timeout_s: float = PROBE_TIMEOUT_S) -> tuple[str, int | None]:
     """`probe_video_details` for bytes already on disk — a 50 MB upload is never read into memory.
 
     ffprobe reads a stranger's file, and reading a container means running the
@@ -218,7 +218,10 @@ def probe_video_file(path: Path) -> tuple[str, int | None]:
     first packets: `-probesize` and `-analyzeduration` bound how much of it is
     read and decoded, and the timeout bounds the rest. A probe that runs out
     of time is the file's fault, not the server's: refused with the same
-    sentence as a file that cannot be read, logged as a warning.
+    sentence as a file that cannot be read, logged as a warning. `timeout_s`
+    is the instructions' 30 s by default; a worker's request passes its own,
+    shorter one (`request_files.REQUEST_PROBE_TIMEOUT_S`), since a slot it
+    holds is a slot somebody else waits for.
     """
     try:
         result = subprocess.run(  # noqa: S603 — fixed argv, the path is ours
@@ -241,10 +244,10 @@ def probe_video_file(path: Path) -> tuple[str, int | None]:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=PROBE_TIMEOUT_S,
+            timeout=timeout_s,
         )
     except subprocess.TimeoutExpired as exc:
-        logger.warning(f"[ІНСТРУКЦІЇ] ffprobe gave up on a file after {PROBE_TIMEOUT_S} s")
+        logger.warning(f"[ІНСТРУКЦІЇ] ffprobe gave up on a file after {timeout_s} s")
         raise ValidationError(VIDEO_UNREADABLE) from exc
     except (OSError, subprocess.SubprocessError) as exc:
         logger.error(f"[ІНСТРУКЦІЇ] ffprobe cannot be run ({type(exc).__name__}: {exc})")

@@ -634,7 +634,9 @@ class TestFiles:
     ):
         from services import instruction_service
 
-        monkeypatch.setattr(instruction_service, "probe_video_file", lambda path: ("h264", 14_000))
+        monkeypatch.setattr(
+            instruction_service, "probe_video_file", lambda path, timeout_s=None: ("h264", 14_000)
+        )
         person = await make_worker("worker")
         req = await _written(db, person, kind="bug", message="Ось відео")
         raw = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isommp42" + b"\x01" * 4096
@@ -882,7 +884,7 @@ class TestUploadOrder:
         await request_files.admit(db, person, req.id)
         upload = media_dir / "incoming.png"
         upload.write_bytes(_png())
-        prepared = await request_files.prepare_in_turn(upload)
+        prepared = await request_files.prepare_in_turn(upload, person.id)
         await _a_stored_file(db, media_dir, req, person)  # the neighbour won the race
         on_disk = {p for p in media_dir.rglob("*") if p.is_file()}
 
@@ -912,7 +914,7 @@ class TestUploadOrder:
         monkeypatch.setattr(request_files, "_PREPARE_SLOTS", asyncio.Semaphore(2))
         monkeypatch.setattr(request_files, "prepare", slow)
 
-        await asyncio.gather(*(request_files.prepare_in_turn(tmp_path) for _ in range(6)))
+        await asyncio.gather(*(request_files.prepare_in_turn(tmp_path, n) for n in range(6)))
 
         assert widest == 2
 
@@ -1062,3 +1064,257 @@ class TestDisposition:
         assert content_disposition(f"a{backslash}b.mp4")["Content-Disposition"].startswith(
             f'attachment; filename="a{backslash}{backslash}b.mp4"'
         )
+
+
+# ---------------------------------------------------------------------------
+# F6: one person never holds both preparation slots, and no wait is endless
+# ---------------------------------------------------------------------------
+
+
+class _HeldPrepare:
+    """`request_files.prepare`, its first call held in its thread until the test lets it go.
+
+    `widest` is the most prepares that ran at once; in a test where every
+    upload is one person's, it is that person's.
+    """
+
+    def __init__(self):
+        self.real = request_files.prepare
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.hold = True
+        self.lock = threading.Lock()
+        self.running = 0
+        self.widest = 0
+
+    def __call__(self, path):
+        with self.lock:
+            self.running += 1
+            self.widest = max(self.widest, self.running)
+            holding = self.hold
+            self.hold = False  # only the first call is held
+        self.entered.set()
+        try:
+            if holding:
+                self.release.wait(10)
+            return self.real(path)
+        finally:
+            with self.lock:
+                self.running -= 1
+
+
+async def _until(condition, *, tries: int = 500) -> None:
+    """Give the event loop turns until `condition()` holds — no real seconds slept."""
+    for _ in range(tries):
+        if condition():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the condition never held")
+
+
+class TestOnePersonOneTurn:
+    @pytest.fixture(autouse=True)
+    def fresh_slots(self, monkeypatch):
+        """Slots and turns of this test's own loop, empty at the start."""
+        monkeypatch.setattr(request_files, "_PREPARE_SLOTS", asyncio.Semaphore(2))
+        monkeypatch.setattr(request_files, "_TURNS", {})
+
+    async def _post(self, client, auth_cookie, worker, request_id, body):
+        return await client.post(
+            f"{MY_REQUESTS}/{request_id}/files",
+            params={"name": "знімок.png"},
+            content=body,
+            headers={**auth_cookie(worker), "Content-Type": "application/octet-stream"},
+        )
+
+    async def _rows(self, db, request_id) -> int:
+        return len(
+            (
+                await db.execute(
+                    select(WorkerRequestFile.id).where(WorkerRequestFile.request_id == request_id)
+                )
+            ).all()
+        )
+
+    async def test_a_second_upload_of_one_person_waits_with_its_body_unread(
+        self, client, db, make_worker, auth_cookie, monkeypatch
+    ):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Два знімки")
+        held = _HeldPrepare()
+        monkeypatch.setattr(request_files, "prepare", held)
+        second_body = _WatchedBody(_png())
+
+        first = asyncio.create_task(self._post(client, auth_cookie, person, req.id, _png()))
+        await asyncio.to_thread(held.entered.wait, 5)
+        second = asyncio.create_task(self._post(client, auth_cookie, person, req.id, second_body))
+        await _until(lambda: request_files._TURNS[person.id].users == 2)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert second_body.read is False
+
+        held.release.set()
+        one, two = await first, await second
+
+        assert one.status_code == 200, one.text
+        assert two.status_code == 200, two.text
+        assert second_body.read is True
+        assert held.widest == 1
+        assert request_files._TURNS == {}
+
+    async def test_another_person_is_not_kept_waiting_by_one_held_upload(
+        self, client, db, make_worker, auth_cookie, monkeypatch
+    ):
+        slow = await make_worker("worker")
+        quick = await make_worker("worker")
+        slow_req = await _written(db, slow, kind="bug", message="Довге відео")
+        quick_req = await _written(db, quick, kind="bug", message="Швидке фото")
+        held = _HeldPrepare()
+        monkeypatch.setattr(request_files, "prepare", held)
+
+        first = asyncio.create_task(self._post(client, auth_cookie, slow, slow_req.id, _png()))
+        await asyncio.to_thread(held.entered.wait, 5)
+        other = await self._post(client, auth_cookie, quick, quick_req.id, _png())
+
+        assert other.status_code == 200, other.text
+        assert not first.done()
+        held.release.set()
+        assert (await first).status_code == 200
+        assert request_files._TURNS == {}
+
+    async def test_a_turn_waited_for_too_long_is_a_429_with_the_body_unread(
+        self, client, db, make_worker, auth_cookie, monkeypatch, caplog
+    ):
+        monkeypatch.setattr(request_files, "TURN_WAIT_S", 0.05)
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Два знімки")
+        held = _HeldPrepare()
+        monkeypatch.setattr(request_files, "prepare", held)
+        second_body = _WatchedBody(_png())
+
+        first = asyncio.create_task(self._post(client, auth_cookie, person, req.id, _png()))
+        await asyncio.to_thread(held.entered.wait, 5)
+        with caplog.at_level(logging.WARNING, logger="prometheya"):
+            refused = await self._post(client, auth_cookie, person, req.id, second_body)
+
+        assert refused.status_code == 429
+        assert refused.json()["detail"] == request_files.PREVIOUS_FILE_BUSY
+        assert second_body.read is False
+        warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert any(f"Worker {person.id}:" in m for m in warned)
+        assert not any(person.full_name in m for m in warned)
+        held.release.set()
+        assert (await first).status_code == 200
+        assert await self._rows(db, req.id) == 1
+        assert request_files._TURNS == {}
+
+    async def test_a_slot_waited_for_too_long_is_a_503_and_leaves_nothing(
+        self, client, db, make_worker, auth_cookie, monkeypatch, media_dir, tmp_path
+    ):
+        monkeypatch.setattr(request_files, "SLOT_WAIT_S", 0.05)
+        monkeypatch.setattr(request_files, "_PREPARE_SLOTS", asyncio.Semaphore(0))
+        folders: list[Path] = []
+        real_mkdtemp = tempfile.mkdtemp
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+
+        def recorded(*args, **kwargs):
+            kwargs["dir"] = str(scratch)
+            folder = real_mkdtemp(*args, **kwargs)
+            folders.append(Path(folder))
+            return folder
+
+        monkeypatch.setattr(request_files.tempfile, "mkdtemp", recorded)
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Сервер зайнятий")
+
+        res = await self._post(client, auth_cookie, person, req.id, _png())
+
+        assert res.status_code == 503
+        assert res.json()["detail"] == request_files.SERVER_BUSY
+        assert len(folders) == 1 and not folders[0].exists()
+        assert await self._rows(db, req.id) == 0
+        assert not (media_dir / str(req.id)).exists()
+        assert request_files._TURNS == {}
+        # The waiter that timed out took no permit: the one the test adds is still there.
+        request_files._PREPARE_SLOTS.release()
+        assert not request_files._PREPARE_SLOTS.locked()
+
+    async def test_the_registry_empties_after_stored_refused_and_cancelled_uploads(
+        self, client, db, make_worker, auth_cookie
+    ):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Різні файли")
+
+        stored = await self._post(client, auth_cookie, person, req.id, _png())
+        junk = await self._post(client, auth_cookie, person, req.id, b"%PDF-1.7 " + b"x" * 64)
+
+        assert stored.status_code == 200
+        assert junk.json()["detail"] == request_files.UNSUPPORTED
+        assert request_files._TURNS == {}
+
+        # A waiter cancelled mid-wait (a phone that hung up) leaves no entry either.
+        entered = asyncio.Event()
+        leave = asyncio.Event()
+
+        async def holder():
+            async with request_files.person_turn(person.id):
+                entered.set()
+                await leave.wait()
+
+        async def waiter():
+            async with request_files.person_turn(person.id):
+                pass
+
+        first = asyncio.create_task(holder())
+        await entered.wait()
+        second = asyncio.create_task(waiter())
+        await _until(lambda: request_files._TURNS[person.id].users == 2)
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+        assert request_files._TURNS[person.id].users == 1
+        leave.set()
+        await first
+        assert request_files._TURNS == {}
+
+    def test_a_requests_video_is_probed_for_ten_seconds_an_instructions_for_thirty(
+        self, monkeypatch, tmp_path, caplog
+    ):
+        from services import instruction_service
+
+        timeouts: list[float] = []
+
+        def answers(argv, **kwargs):
+            timeouts.append(kwargs["timeout"])
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                stdout='{"streams": [{"codec_type": "video", "codec_name": "h264"}]}',
+                stderr="",
+            )
+
+        monkeypatch.setattr(instruction_service.subprocess, "run", answers)
+        raw = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isommp42" + b"\x01" * 256
+        clip = tmp_path / "clip.mp4"
+        clip.write_bytes(raw)
+
+        request_files.prepare(clip)
+        instruction_service.probe_video_details(raw)
+
+        assert timeouts == [
+            request_files.REQUEST_PROBE_TIMEOUT_S,
+            instruction_service.PROBE_TIMEOUT_S,
+        ]
+        assert timeouts == [10, 30]
+
+        def hangs(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+        monkeypatch.setattr(instruction_service.subprocess, "run", hangs)
+        with (
+            caplog.at_level(logging.WARNING, logger="prometheya"),
+            pytest.raises(ValidationError),
+        ):
+            request_files.prepare(clip)
+        assert any("after 10 s" in r.getMessage() for r in caplog.records)
