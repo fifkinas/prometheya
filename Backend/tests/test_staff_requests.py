@@ -1327,6 +1327,41 @@ class TestOnePersonOneTurn:
         await asyncio.sleep(0)
         assert not any("never retrieved" in r.getMessage() for r in caplog.records)
 
+    async def test_a_broken_off_upload_waits_for_its_thread_without_spinning_the_loop(
+        self, client, db, make_worker, auth_cookie, monkeypatch
+    ):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Телефон поклав слухавку")
+        held = _HeldPrepare()
+        monkeypatch.setattr(request_files, "prepare", held)
+        real_wait = asyncio.wait
+        waits = 0
+
+        async def counted(fs, *args, **kwargs):
+            nonlocal waits
+            if len(fs) == 1 and next(iter(fs)).get_coro().__name__ == "to_thread":
+                waits += 1
+            return await real_wait(fs, *args, **kwargs)
+
+        monkeypatch.setattr(asyncio, "wait", counted)
+
+        upload = asyncio.create_task(self._post(client, auth_cookie, person, req.id, _png()))
+        await asyncio.to_thread(held.entered.wait, 5)
+        upload.cancel()
+        started = time.monotonic()
+        await asyncio.sleep(0.2)
+        seconds = time.monotonic() - started
+        counted_while_held = waits
+        held.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await upload
+
+        rate = counted_while_held / seconds
+        assert counted_while_held <= 3, (
+            f"{counted_while_held} waits in {seconds:.2f} s ({rate:.0f}/s)"
+        )
+        assert request_files._TURNS == {}
+
     async def test_while_an_orphan_runs_the_next_person_gets_the_free_slot_and_a_third_waits(
         self, client, db, make_worker, auth_cookie, monkeypatch
     ):

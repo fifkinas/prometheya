@@ -57,6 +57,7 @@ from datetime import timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, TypeVar
 
+import anyio
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -281,12 +282,15 @@ async def to_the_end(fn: Callable[..., T], *args: Any) -> T:
     except asyncio.CancelledError:
         # Every route runs inside anyio cancel scopes (`@app.middleware("http")`
         # is a BaseHTTPMiddleware), and a cancelled scope cancels again on every
-        # turn of the loop: one more wait would end at once. So the wait goes
-        # on however often the cancellation repeats. The thread is bounded —
-        # the probe's 10 s, one file's copy — and that is the longest a
-        # shutdown waits here.
+        # turn of the loop: an unshielded wait would end at once and, looped,
+        # spin the plant's one event loop at 100 % for as long as the thread
+        # runs. A shielded scope is not cancelled from outside, so the wait
+        # sleeps until the thread ends. The `while` still covers a plain
+        # `task.cancel()` (a shutdown), which no anyio shield stops. The thread
+        # is bounded — the probe's 10 s, one file's copy — and that is the
+        # longest a shutdown waits here.
         while not future.done():
-            with contextlib.suppress(asyncio.CancelledError):
+            with contextlib.suppress(asyncio.CancelledError), anyio.CancelScope(shield=True):
                 await asyncio.wait([future])
         if not future.cancelled():
             future.exception()  # consumed: no «never retrieved» in the log
