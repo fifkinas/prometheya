@@ -95,6 +95,13 @@ def content_disposition(filename: str) -> dict[str, str]:
         suffix = filename.rsplit(".", 1)[-1] if "." in filename else "xlsx"
         stripped = f"report.{suffix}"
 
+    # The fallback sits inside a quoted-string (RFC 6266): a `"` in a name
+    # (a phone's label «звіт "березень".mp4») would close it early and hand the
+    # rest of the header to whoever parses it, so `\` and `"` are escaped and
+    # control characters dropped.
+    stripped = "".join(ch for ch in stripped if " " <= ch <= "~")
+    stripped = stripped.replace("\\", "\\\\").replace('"', '\\"')
+
     quoted = quote(filename, safe="")
     return {
         "Content-Disposition": f"attachment; filename=\"{stripped}\"; filename*=UTF-8''{quoted}"

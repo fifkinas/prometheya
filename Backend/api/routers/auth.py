@@ -57,6 +57,7 @@ from core.security import (
     session_matches,
     verify_token_safe,
     view_as_target,
+    viewing_as_of,
 )
 from core.sessions import (
     device_proved_today,
@@ -1954,6 +1955,7 @@ async def my_pay(
     dependencies=[Depends(RateLimit("my_requests", limit=240, window=600))],
 )
 async def my_requests(
+    request: Request,
     current_user: Worker = Depends(refuse_table_session),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1961,11 +1963,16 @@ async def my_requests(
 
     A payout and a raise are money: refused on a table session («Т-1»).
     `readers` is «ЗК-1» D2a: for each written kind, the posts that will read
-    it — the true audience, from who holds the right now.
+    it — the true audience, from who holds the right now. Under view-as the
+    bug reports are left out: they are the programmer's to read
+    (`ANSWER_BUG_REPORTS`), and the mode would otherwise hand them to whoever
+    looks through the author's screen (docs/auth.md, «The programmer's door»).
     """
     return {
         "status": "success",
-        "requests": await worker_requests.own_requests(db, current_user),
+        "requests": await worker_requests.own_requests(
+            db, current_user, without_bugs=viewing_as_of(request) is not None
+        ),
         "readers": await worker_requests.readers_of(db),
     }
 
@@ -2009,50 +2016,29 @@ async def make_request(
     return {"status": "success", "request": created}
 
 
-async def _read_capped(request: Request) -> bytes:
-    """The raw body, refused the moment it passes the largest ceiling.
-
-    The declared length is checked first (an honest client is refused before
-    a byte is read), then the stream itself — a client may lie about the
-    length or send none. The refusal names what the file is and how big, from
-    its first bytes (D6a).
-    """
-    ceiling = request_files.MAX_VIDEO_BYTES
-    declared = request.headers.get("content-length")
-    head = b""
-    if declared and declared.isdigit() and int(declared) > ceiling:
-        async for chunk in request.stream():
-            head = chunk[:64]
-            break
-        raise HTTPException(
-            status_code=413, detail=request_files.too_large_refusal(head, int(declared))
-        )
-    parts: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        if not parts and chunk:
-            head = chunk[:64]
-        total += len(chunk)
-        if total > ceiling:
-            raise HTTPException(
-                status_code=413, detail=request_files.too_large_refusal(head, total)
-            )
-        parts.append(chunk)
-    return b"".join(parts)
-
-
-@router.post(
-    "/profile/requests/{request_id}/files",
-    dependencies=[
-        Depends(RateLimit("request_file", limit=40, window=600, key_by=cookie_worker_subject)),
-        Depends(RateLimit("request_file_ip", limit=600, window=600)),
-    ],
+# The buckets of the two file routes are spent only by a signed-in person: each
+# is a parameter of its route AFTER the gate, which FastAPI resolves in order,
+# so a call without a cookie — or anybody's refused one — is answered 401 or
+# 403 without touching them (docs/auth.md, «The programmer's door»). Counted by
+# the person behind the cookie, never by the address the whole plant shares.
+_request_file_limit = RateLimit("request_file", limit=40, window=600, key_by=cookie_worker_subject)
+# The flood ceiling for the whole plant behind one address. After the gate it
+# no longer bounds the key space (the roster does); it bounds how many bodies
+# the server takes in ten minutes, whoever sends them.
+_request_file_flood_limit = RateLimit("request_file_ip", limit=600, window=600)
+_my_request_file_limit = RateLimit(
+    "my_request_file", limit=240, window=600, key_by=cookie_worker_subject
 )
+
+
+@router.post("/profile/requests/{request_id}/files")
 async def add_request_file(
     request_id: int,
     request: Request,
     name: str | None = Query(default=None, max_length=255),
     current_user: Worker = Depends(refuse_shared_or_partner),
+    _rate: None = Depends(_request_file_limit),
+    _flood: None = Depends(_request_file_flood_limit),
     db: AsyncSession = Depends(get_db),
 ):
     """«ЗК-1» D6: one photo or video onto one of your own open written asks.
@@ -2062,24 +2048,37 @@ async def add_request_file(
     within 30 minutes of sending, fewer than five files, twenty a day — each
     refusal its own sentence, and a refused file leaves the words and the other
     files alone. nginx admits 60 MB on exactly this path.
+
+    The order is the one `services/request_files.py` describes: the refusals
+    that need no byte of the file before the body is read; the body into a
+    private temporary file; Pillow and ffprobe with no connection held, two at
+    a time; one short locked transaction to store it.
     """
-    raw = await _read_capped(request)
-    stored = await request_files.add_file(db, current_user, request_id, raw, filename=name)
+    await request_files.admit(db, current_user, request_id)
+    async with request_files.incoming() as path:
+        await request_files.spool(request.stream(), request.headers.get("content-length"), path)
+        prepared = await request_files.prepare_in_turn(path)
+        stored = await request_files.add_file(db, current_user, request_id, prepared, filename=name)
     await manager.notify_dashboard("worker_requests")
     return {"status": "success", "file": stored}
 
 
-@router.get(
-    "/profile/requests/files/{file_id}",
-    dependencies=[Depends(RateLimit("my_request_file", limit=240, window=600))],
-)
+@router.get("/profile/requests/files/{file_id}")
 async def my_request_file(
     file_id: int,
+    request: Request,
     current_user: Worker = Depends(refuse_table_session),
+    _rate: None = Depends(_my_request_file_limit),
     db: AsyncSession = Depends(get_db),
 ):
-    """D7: a file of one of your own asks — anybody else's answers the same 404."""
-    row = await request_files.own_file(db, current_user, file_id)
+    """D7: a file of one of your own asks — anybody else's answers the same 404.
+
+    Under view-as a bug report's file answers that same 404: it is the
+    programmer's to read, as `my_requests` leaves the row out.
+    """
+    row = await request_files.own_file(
+        db, current_user, file_id, without_bugs=viewing_as_of(request) is not None
+    )
     return request_files.file_response(row)
 
 

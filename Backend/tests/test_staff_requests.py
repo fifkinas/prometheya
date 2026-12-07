@@ -18,10 +18,19 @@ pins what the batch added on top of the same table:
 No real people: made-up names. Telegram goes to the recorder below, never out.
 """
 
+import asyncio
 import io
+import logging
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
+import pytest_asyncio
 from PIL import Image
 from sqlalchemy import select, update
 
@@ -625,9 +634,7 @@ class TestFiles:
     ):
         from services import instruction_service
 
-        monkeypatch.setattr(
-            instruction_service, "probe_video_details", lambda raw: ("h264", 14_000)
-        )
+        monkeypatch.setattr(instruction_service, "probe_video_file", lambda path: ("h264", 14_000))
         person = await make_worker("worker")
         req = await _written(db, person, kind="bug", message="Ось відео")
         raw = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00isommp42" + b"\x01" * 4096
@@ -680,3 +687,378 @@ class TestVolumeGuard:
         assert len(mine) == 1
         assert "Зайнято 16,0 ГБ із 20 ГБ" in mine[0]
         await redis_client.delete(f"request_media_warned:{now_kyiv():%Y-%m-%d}")
+
+
+# ---------------------------------------------------------------------------
+# The review of 07.12.2026: the upload's order, its buckets, view-as, ffprobe
+# ---------------------------------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def fresh_redis_connections():
+    """The buckets and the view-as mode live in Redis; a pooled connection must
+    not outlive this test's event loop (`test_view_as.py`)."""
+    from core.redis_client import redis_client
+
+    await redis_client.connection_pool.disconnect()
+    yield
+    await redis_client.connection_pool.disconnect()
+
+
+class _WatchedBody:
+    """A request body that remembers whether the server asked for a byte of it."""
+
+    def __init__(self, raw: bytes):
+        self.raw = raw
+        self.read = False
+
+    async def __aiter__(self):
+        self.read = True
+        yield self.raw
+
+
+async def _a_stored_file(db, media_dir, req, person) -> WorkerRequestFile:
+    """A file row with its bytes on the volume, without going through the route."""
+    relative = f"{req.id}/{uuid.uuid4().hex}.webp"
+    (media_dir / str(req.id)).mkdir(parents=True, exist_ok=True)
+    (media_dir / relative).write_bytes(b"RIFF0000WEBPVP8 ")
+    row = WorkerRequestFile(
+        request_id=req.id,
+        kind="photo",
+        content_type="image/webp",
+        byte_count=16,
+        sha256="0" * 64,
+        storage_path=relative,
+        filename="фото.webp",
+        uploaded_by_name=person.full_name,
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+class TestUploadOrder:
+    async def _post(self, client, auth_cookie, worker, request_id, body):
+        return await client.post(
+            f"{MY_REQUESTS}/{request_id}/files",
+            params={"name": "знімок.png"},
+            content=body,
+            headers={**auth_cookie(worker), "Content-Type": "application/octet-stream"},
+        )
+
+    async def test_an_accepted_upload_does_read_its_body(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """The control for the refusals below: the watched body is read when it should be."""
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Ось знімок")
+        body = _WatchedBody(_png())
+
+        res = await self._post(client, auth_cookie, person, req.id, body)
+
+        assert res.status_code == 200, res.text
+        assert body.read is True
+
+    @pytest.mark.parametrize(
+        ("case", "status", "detail"),
+        [
+            ("foreign", 404, request_files.REQUEST_MISSING),
+            ("missing", 404, request_files.REQUEST_MISSING),
+            ("closed", 409, request_files.REQUEST_CLOSED),
+            ("expired", 409, request_files.WINDOW_CLOSED),
+            ("full", 409, request_files.TOO_MANY_FILES),
+        ],
+    )
+    async def test_a_refused_upload_never_reads_its_body(
+        self, client, db, make_worker, auth_cookie, media_dir, case, status, detail
+    ):
+        """Forty 50 MB bodies onto somebody else's request used to be read whole first."""
+        person = await make_worker("worker")
+        owner = await make_worker("worker") if case == "foreign" else person
+        req = await _written(db, owner, kind="bug", message="Чуже або закрите")
+        request_id = req.id
+        if case == "missing":
+            request_id = req.id + 1_000_000
+        elif case == "closed":
+            await db.execute(
+                update(WorkerRequest)
+                .where(WorkerRequest.id == req.id)
+                .values(
+                    status="resolved",
+                    resolved_at=now_kyiv(),
+                    resolved_by_name="Тестовий Програміст",
+                    resolution_comment="Виправлено",
+                )
+            )
+        elif case == "expired":
+            await db.execute(
+                update(WorkerRequest)
+                .where(WorkerRequest.id == req.id)
+                .values(created_at=now_kyiv() - timedelta(minutes=31))
+            )
+        elif case == "full":
+            for _ in range(request_files.FILES_PER_REQUEST):
+                await _a_stored_file(db, media_dir, req, person)
+        body = _WatchedBody(_png())
+
+        res = await self._post(client, auth_cookie, person, request_id, body)
+
+        assert res.status_code == status, res.text
+        assert res.json()["detail"] == detail
+        assert body.read is False
+
+    async def test_a_full_volume_is_refused_before_the_body_too(
+        self, client, db, make_worker, auth_cookie, monkeypatch
+    ):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Місця немає")
+        monkeypatch.setattr(
+            request_files, "media_bytes", lambda root=None: request_files.FULL_BYTES
+        )
+        body = _WatchedBody(_png())
+
+        res = await self._post(client, auth_cookie, person, req.id, body)
+
+        assert res.status_code == 409
+        assert body.read is False
+
+    async def test_pillow_and_ffprobe_run_with_no_transaction_open(
+        self, client, db, make_worker, auth_cookie, monkeypatch
+    ):
+        """The session the route holds has ended its transaction — and with it
+        given its connection back to the pool — before `prepare` starts."""
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Ось знімок")
+        seen: list[bool] = []
+        real_prepare = request_files.prepare
+
+        def watched(path):
+            seen.append(db.in_transaction())
+            return real_prepare(path)
+
+        monkeypatch.setattr(request_files, "prepare", watched)
+
+        res = await self._post(client, auth_cookie, person, req.id, _png())
+
+        assert res.status_code == 200, res.text
+        assert seen == [False]
+
+    async def test_the_temporary_file_is_removed_whatever_the_answer(
+        self, client, db, make_worker, auth_cookie, monkeypatch, tmp_path
+    ):
+        folders: list[Path] = []
+        real_mkdtemp = tempfile.mkdtemp
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+
+        def recorded(*args, **kwargs):
+            kwargs["dir"] = str(scratch)
+            folder = real_mkdtemp(*args, **kwargs)
+            folders.append(Path(folder))
+            return folder
+
+        monkeypatch.setattr(request_files.tempfile, "mkdtemp", recorded)
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Два файли")
+
+        good = await self._post(client, auth_cookie, person, req.id, _png())
+        junk = await self._post(client, auth_cookie, person, req.id, b"%PDF-1.7 " + b"x" * 100)
+
+        assert good.status_code == 200
+        assert junk.json()["detail"] == request_files.UNSUPPORTED
+        assert len(folders) == 2
+        assert not any(folder.exists() for folder in folders)
+
+    async def test_the_last_step_asks_the_counts_again_under_the_lock(
+        self, db, make_worker, media_dir
+    ):
+        """Two files of one request prepared side by side: the door let both
+        in at four, and the locked transaction refuses the one that would be
+        the sixth — before anything is written."""
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Майже повне")
+        for _ in range(request_files.FILES_PER_REQUEST - 1):
+            await _a_stored_file(db, media_dir, req, person)
+        await request_files.admit(db, person, req.id)
+        upload = media_dir / "incoming.png"
+        upload.write_bytes(_png())
+        prepared = await request_files.prepare_in_turn(upload)
+        await _a_stored_file(db, media_dir, req, person)  # the neighbour won the race
+        on_disk = {p for p in media_dir.rglob("*") if p.is_file()}
+
+        with pytest.raises(ConflictError) as raised:
+            await request_files.add_file(db, person, req.id, prepared, filename="x.png")
+
+        assert raised.value.detail == request_files.TOO_MANY_FILES
+        assert {p for p in media_dir.rglob("*") if p.is_file()} == on_disk
+
+    async def test_no_more_than_two_files_are_prepared_at_once(self, monkeypatch, tmp_path):
+        lock = threading.Lock()
+        running = 0
+        widest = 0
+
+        def slow(path):
+            nonlocal running, widest
+            with lock:
+                running += 1
+                widest = max(widest, running)
+            time.sleep(0.05)
+            with lock:
+                running -= 1
+            return path
+
+        # A semaphore of this test's own loop: the module's binds to whichever
+        # loop first has to wait on it.
+        monkeypatch.setattr(request_files, "_PREPARE_SLOTS", asyncio.Semaphore(2))
+        monkeypatch.setattr(request_files, "prepare", slow)
+
+        await asyncio.gather(*(request_files.prepare_in_turn(tmp_path) for _ in range(6)))
+
+        assert widest == 2
+
+
+class TestFileBuckets:
+    async def test_a_call_without_a_cookie_spends_no_bucket(
+        self, client, db, make_worker, auth_cookie, fresh_redis_connections
+    ):
+        """The buckets sit after the gate: an unauthenticated flood from the
+        plant's one address is answered 401 and leaves the counters alone. A
+        signed-in call is counted against the person, not the address."""
+        from core.redis_client import redis_client
+
+        async def keys() -> set[str]:
+            found: set[str] = set()
+            for pattern in ("rl:request_file*", "rl:my_request_file*"):
+                async for key in redis_client.scan_iter(pattern):
+                    found.add(key.decode() if isinstance(key, bytes) else key)
+            return found
+
+        for key in await keys():
+            await redis_client.delete(key)
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Ось знімок")
+
+        for _ in range(3):
+            upload = await client.post(f"{MY_REQUESTS}/{req.id}/files", content=_png())
+            read = await client.get(f"{MY_REQUESTS}/files/1")
+            assert upload.status_code == 401
+            assert read.status_code == 401
+        assert await keys() == set()
+
+        ok = await client.post(
+            f"{MY_REQUESTS}/{req.id}/files",
+            content=_png(),
+            headers={**auth_cookie(person), "Content-Type": "application/octet-stream"},
+        )
+        file_id = ok.json()["file"]["id"]
+        mine = await client.get(f"{MY_REQUESTS}/files/{file_id}", headers=auth_cookie(person))
+
+        assert ok.status_code == 200
+        assert mine.status_code == 200
+        counted = await keys()
+        assert f"rl:request_file:worker:{person.unique_code}" in counted
+        assert f"rl:my_request_file:worker:{person.unique_code}" in counted
+        for key in counted:
+            await redis_client.delete(key)
+
+
+class TestViewAs:
+    async def test_bug_reports_stay_out_of_somebody_elses_view(
+        self,
+        client,
+        db,
+        make_worker,
+        auth_cookie,
+        device_cookie,
+        media_dir,
+        fresh_redis_connections,
+    ):
+        """A bug report is the programmer's to read; whoever looks through the
+        author's screen reads the rest of the cabinet and not that."""
+        person = await make_worker("worker")
+        bug = await _written(db, person, kind="bug", message="Кнопка не працює")
+        other = await _written(db, person, kind="other", message="Прошу графік")
+        bug_file = await _a_stored_file(db, media_dir, bug, person)
+        other_file = await _a_stored_file(db, media_dir, other, person)
+        actor = await make_worker("super_admin")
+        headers = await device_cookie(actor)
+        entered = await client.post(f"/api/v1/admin/view-as/{person.id}", headers=headers)
+        assert entered.status_code == 200, entered.text
+        worn = {"Cookie": f"{headers['Cookie']}; view_as={entered.cookies.get('view_as')}"}
+
+        listed = await client.get(MY_REQUESTS, headers=worn)
+        bug_read = await client.get(f"{MY_REQUESTS}/files/{bug_file.id}", headers=worn)
+        other_read = await client.get(f"{MY_REQUESTS}/files/{other_file.id}", headers=worn)
+
+        assert listed.status_code == 200
+        assert {r["id"] for r in listed.json()["requests"]} == {other.id}
+        assert bug_read.status_code == 404
+        assert bug_read.json()["detail"] == request_files.FILE_MISSING
+        assert other_read.status_code == 200
+        # The author still reads their own bug report and its file.
+        own = await client.get(MY_REQUESTS, headers=auth_cookie(person))
+        assert {r["id"] for r in own.json()["requests"]} == {bug.id, other.id}
+        own_file = await client.get(
+            f"{MY_REQUESTS}/files/{bug_file.id}", headers=auth_cookie(person)
+        )
+        assert own_file.status_code == 200
+
+
+class TestProbe:
+    def test_ffprobe_is_capped_and_a_timeout_is_the_files_fault(
+        self, monkeypatch, tmp_path, caplog
+    ):
+        from services import instruction_service
+
+        calls: list[tuple[str, ...]] = []
+
+        def hangs(argv, **kwargs):
+            calls.append(tuple(argv))
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+
+        monkeypatch.setattr(instruction_service.subprocess, "run", hangs)
+        clip = tmp_path / "clip.mp4"
+        clip.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
+
+        with (
+            caplog.at_level(logging.WARNING, logger="prometheya"),
+            pytest.raises(ValidationError) as raised,
+        ):
+            instruction_service.probe_video_file(clip)
+
+        assert raised.value.detail == instruction_service.VIDEO_UNREADABLE
+        argv = calls[0]
+        assert argv[argv.index("-probesize") + 1] == str(instruction_service.PROBE_SIZE_BYTES)
+        assert argv[argv.index("-analyzeduration") + 1] == str(instruction_service.PROBE_ANALYZE_US)
+        assert [r.levelno for r in caplog.records if "ffprobe" in r.getMessage()] == [
+            logging.WARNING
+        ]
+
+    def test_a_missing_ffprobe_is_still_the_servers_fault(self, monkeypatch, tmp_path):
+        from services import instruction_service
+
+        def missing(argv, **kwargs):
+            raise FileNotFoundError("ffprobe")
+
+        monkeypatch.setattr(instruction_service.subprocess, "run", missing)
+        clip = tmp_path / "clip.mp4"
+        clip.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
+
+        with pytest.raises(instruction_service.ProbeUnavailableError):
+            instruction_service.probe_video_file(clip)
+
+
+class TestDisposition:
+    def test_a_quote_in_the_label_cannot_end_the_header_early(self):
+        from core.timeutils import content_disposition
+
+        backslash = chr(92)
+        header = content_disposition('clip "x"; filename=evil.mp4')["Content-Disposition"]
+        fallback = header.split("; filename*=", 1)[0]
+
+        assert fallback == (
+            f'attachment; filename="clip {backslash}"x{backslash}"; filename=evil.mp4"'
+        )
+        assert content_disposition(f"a{backslash}b.mp4")["Content-Disposition"].startswith(
+            f'attachment; filename="a{backslash}{backslash}b.mp4"'
+        )

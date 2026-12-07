@@ -299,17 +299,20 @@ async def create_request(
     return _own_row(req)
 
 
-async def own_requests(db: AsyncSession, worker: Worker) -> list[dict[str, Any]]:
-    """The cabinet's own list, newest first: every ask and what came of it."""
+async def own_requests(
+    db: AsyncSession, worker: Worker, *, without_bugs: bool = False
+) -> list[dict[str, Any]]:
+    """The cabinet's own list, newest first: every ask and what came of it.
+
+    `without_bugs` is the view-as mode: a bug report is read by the programmer
+    alone (`ANSWER_BUG_REPORTS`), and a director looking through a worker's
+    screen would otherwise read that worker's bug reports as the worker.
+    """
+    query = select(WorkerRequest).where(WorkerRequest.worker_id == worker.id)
+    if without_bugs:
+        query = query.where(WorkerRequest.kind != "bug")
     rows = (
-        (
-            await db.execute(
-                select(WorkerRequest)
-                .where(WorkerRequest.worker_id == worker.id)
-                .order_by(WorkerRequest.created_at.desc())
-                .limit(OWN_LIST_LIMIT)
-            )
-        )
+        (await db.execute(query.order_by(WorkerRequest.created_at.desc()).limit(OWN_LIST_LIMIT)))
         .scalars()
         .all()
     )
