@@ -1,7 +1,7 @@
 // src/api/authService.ts
 import { z } from 'zod';
 
-import { api } from '@/api/client';
+import { API_BASE_URL, api } from '@/api/client';
 import {
     MyPhonesSchema,
     OwnPhoneAnswerResultSchema,
@@ -11,10 +11,15 @@ import {
 } from '@/api/phones.schema';
 import {
     PayDaySchema,
+    RequestReadersSchema,
+    WorkerRequestFileSchema,
     WorkerRequestSchema,
+    type RequestReaders,
     type WorkerRequest,
+    type WorkerRequestFile,
     type WorkerRequestKind,
 } from '@/api/payments.schema';
+import { type UploadProgress, xhrUpload } from '@/api/upload';
 import {
     BatteryCardSchema,
     BindResultSchema,
@@ -617,6 +622,22 @@ const MyRequestsEnvelope = z.object({
     requests: z.array(WorkerRequestSchema),
 });
 const OneRequestEnvelope = z.object({ status: z.string(), request: WorkerRequestSchema });
+/**
+ * Five minutes for one file of «Звернення»: 50 MB over a 2 Mbit/s corner of the
+ * hall is about 200 s. nginx's location for the path reads a body for as long.
+ */
+const REQUEST_FILE_DEADLINE_MS = 300_000;
+
+/** Where the author's own file is read back from (D7): the cookie travels with an <img>. */
+export const myRequestFileUrl = (fileId: number): string =>
+    `${API_BASE_URL}/api/v1/auth/profile/requests/files/${fileId}`;
+
+const MyAppealsEnvelope = z.object({
+    status: z.string(),
+    requests: z.array(WorkerRequestSchema),
+    readers: RequestReadersSchema.optional(),
+});
+const OneFileEnvelope = z.object({ status: z.string(), file: WorkerRequestFileSchema });
 const SelfAttendanceEnvelope = z.object({
     status: z.string(),
     attendance: SelfAttendanceSchema,
@@ -932,9 +953,49 @@ export const authApi = {
         kind: WorkerRequestKind;
         work_date?: string;
         message?: string;
+        /** A bug's own description of where it was written (D10). */
+        context?: Record<string, string | boolean>;
+        /** The files that will follow, for the Telegram line (D9). */
+        photos?: number;
+        videos?: number;
     }): Promise<WorkerRequest> => {
         const data = await api.post<unknown>('/api/v1/auth/profile/requests', payload);
         return validate(OneRequestEnvelope, data, 'auth/profile/requests POST').request;
+    },
+
+    /**
+     * «Мої звернення» («ЗК-2»): the same rows as `getMyRequests`, plus who
+     * reads each written kind (D2a). A key of its own — the two answers have
+     * different shapes and must never meet in one cache entry.
+     */
+    getMyAppeals: async (): Promise<{ requests: WorkerRequest[]; readers: RequestReaders }> => {
+        const data = await api.get<unknown>('/api/v1/auth/profile/requests');
+        const parsed = validate(MyAppealsEnvelope, data, 'auth/profile/requests');
+        return { requests: parsed.requests, readers: parsed.readers ?? {} };
+    },
+
+    /**
+     * One photo or video onto one's own open request (D6): a raw body with its
+     * progress, the phone's own name for it in the query. A refusal is the
+     * server's sentence (`ApiError`), word for word.
+     */
+    uploadRequestFile: async (
+        requestId: number,
+        file: File,
+        options: { onProgress?: (progress: UploadProgress) => void; signal?: AbortSignal } = {},
+    ): Promise<WorkerRequestFile> => {
+        const data = await xhrUpload<unknown>(
+            `/api/v1/auth/profile/requests/${requestId}/files?name=${encodeURIComponent(file.name)}`,
+            file,
+            {
+                method: 'POST',
+                contentType: file.type || 'application/octet-stream',
+                onProgress: options.onProgress,
+                signal: options.signal,
+                timeoutMs: REQUEST_FILE_DEADLINE_MS,
+            },
+        );
+        return validate(OneFileEnvelope, data, 'auth/profile/requests/files').file;
     },
 
     /** Every device this account has signed in on, the current one first. */

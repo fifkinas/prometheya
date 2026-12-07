@@ -881,6 +881,9 @@ export type PaymentsGrid = z.infer<typeof PaymentsGridSchema>;
 export const WorkerRequestsBoardSchema = z.object({
     open: z.array(WorkerRequestSchema),
     closed: z.array(WorkerRequestSchema),
+    // «ЗК-1» D11: the kinds this reader's rights cover — the panel draws only
+    // their parts. Absent from an older server: every kind, as before.
+    kinds: z.array(WorkerRequestSchema.shape.kind).optional(),
 });
 export type WorkerRequestsBoard = z.infer<typeof WorkerRequestsBoardSchema>;
 
@@ -2855,4 +2858,21 @@ export const directorApi = {
             `/api/v1/director/worker-requests/${requestId}`,
             { action, ...(comment ? { comment } : {}) },
         ),
+
+    /** D8: the reader opened a written request — the author now reads «Прочитано». */
+    seeWorkerRequest: (requestId: number) =>
+        api.post<{ status: string; request: unknown }>(
+            `/api/v1/director/worker-requests/${requestId}/seen`,
+        ),
+
+    /** D4: give a written request to another part — a pay question filed as a bug. */
+    handOverWorkerRequest: (requestId: number, to: 'bug' | 'pay' | 'other') =>
+        api.post<{ status: string; request: unknown }>(
+            `/api/v1/director/worker-requests/${requestId}/handover`,
+            { to },
+        ),
 };
+
+/** A file of a request the reader's part covers (D7); the cookie travels with an <img>. */
+export const officeRequestFileUrl = (fileId: number): string =>
+    `${API_BASE_URL}/api/v1/director/worker-requests/files/${fileId}`;

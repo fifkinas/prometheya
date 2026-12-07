@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -24,7 +24,9 @@ vi.mock('@/api/authService', () => ({
     authApi: {
         getMyPay: vi.fn(),
         getMyRequests: vi.fn(),
+        getMyAppeals: vi.fn(),
         createRequest: vi.fn(),
+        uploadRequestFile: vi.fn(),
     },
 }));
 
@@ -320,6 +322,56 @@ describe('WorkerPayTab', () => {
         expect(await screen.findByText('Відхилено')).toBeInTheDocument();
         expect(screen.getByText('Перегляд ставок у жовтні')).toBeInTheDocument();
         expect(screen.getByText(/Директор Тест/)).toBeInTheDocument();
+    });
+
+    it('«Інше питання про оплату» writes a pay question in words, read by who holds the right', async () => {
+        // «ЗК-2», P-180 D2b: the fourth button, the written kind `pay`.
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyAppeals).mockResolvedValue({
+            requests: [],
+            readers: { pay: ['Бухгалтер', 'Директор'], bug: ['Програміст'], other: ['Директор'] },
+        });
+        vi.mocked(authApi.createRequest).mockResolvedValue(
+            request({ id: 21, kind: 'pay', message: 'Чи буде аванс до 10.12?' }),
+        );
+        renderTab();
+
+        await user.click(await screen.findByRole('button', { name: 'Інше питання про оплату' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(
+            await within(dialog).findByText('Прочитають: Бухгалтер, Директор.'),
+        ).toBeInTheDocument();
+        const press = within(dialog).getByRole('button', { name: 'Надіслати питання про оплату' });
+        expect(press).toBeDisabled();
+
+        await user.type(
+            within(dialog).getByLabelText('Текст звернення'),
+            'Чи буде аванс до 10.12?',
+        );
+        await user.click(press);
+
+        await waitFor(() =>
+            expect(authApi.createRequest).toHaveBeenCalledWith({
+                kind: 'pay',
+                message: 'Чи буде аванс до 10.12?',
+                photos: 0,
+                videos: 0,
+            }),
+        );
+        expect(
+            await within(dialog).findByText(/^Текст надіслано о \d\d:\d\d\.$/),
+        ).toBeInTheDocument();
+    });
+
+    it('lists the pay asks only: a bug report lives in «Мій профіль»', async () => {
+        vi.mocked(authApi.getMyRequests).mockResolvedValue([
+            request({ id: 31, kind: 'pay', message: 'Чи буде аванс до 10.12?' }),
+            request({ id: 32, kind: 'bug', message: 'Екран не відповідає' }),
+        ]);
+        renderTab();
+
+        expect(await screen.findByText('Питання про оплату')).toBeInTheDocument();
+        expect(screen.queryByText('Помилка в програмі')).toBeNull();
     });
 });
 

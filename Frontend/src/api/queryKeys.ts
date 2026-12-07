@@ -115,6 +115,11 @@ export const authKeys = {
     myScanDays: (from: string, to: string) => ['auth', 'my-scan-days', from, to] as const,
     /** The caller's own asks and the office's answers (GET /auth/profile/requests). */
     myRequests: () => ['auth', 'my-requests'] as const,
+    /**
+     * «Мої звернення» in «Мій профіль» («ЗК-2»): the same route as `myRequests`
+     * with the readers beside the rows — another shape, so another key.
+     */
+    myAppeals: () => ['auth', 'my-appeals'] as const,
     /** Whether the caller has a table PIN, and since when (GET /auth/station-pin). */
     myStationPin: () => ['auth', 'my-station-pin'] as const,
     /**
@@ -942,4 +947,6 @@ export const homeKeys = {
     pay: (month: string) => ['home', 'pay', month] as const,
     production: (day: string) => ['home', 'production', day] as const,
     scanDays: (from: string, to: string) => ['home', 'scan-days', from, to] as const,
+    /** «Мої звернення» read from home («ЗК-2», D3): no writing, a file count only. */
+    requests: () => ['home', 'requests'] as const,
 };

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { MyPaySchema, MyProductionSchema } from '@/api/authService';
 import type { MyPay, MyProduction } from '@/api/authService';
 import { ApiError, api } from '@/api/client';
+import { WorkerRequestSchema, type WorkerRequest } from '@/api/payments.schema';
 import { ScanDaysSchema, type ScanDays } from '@/api/production.api';
 import { validate } from '@/api/validate';
 
@@ -141,6 +142,16 @@ export const homeApi = {
     pay: async (month: string): Promise<MyPay> => {
         const data = await api.get<unknown>(`/api/v1/home/pay?month=${encodeURIComponent(month)}`);
         return validate(Envelope(MyPaySchema), data, 'home/pay').data;
+    },
+
+    /** «Мої звернення» from home («ЗК-2», D3): read only, each file a count. */
+    requests: async (): Promise<WorkerRequest[]> => {
+        const data = await api.get<unknown>('/api/v1/home/requests');
+        return validate(
+            z.object({ status: z.string(), requests: z.array(WorkerRequestSchema) }),
+            data,
+            'home/requests',
+        ).requests;
     },
 
     production: async (day: string): Promise<MyProduction> => {

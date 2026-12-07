@@ -6,6 +6,7 @@ import { directorApi, type WorkerRequest } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { Badge, Button, Card, CardHeader, Skeleton, useConfirm, useToast } from '@/components/ui';
 import { dateTime } from '@/features/control-panel/sections/payments/payments.utils';
+import { KIND_TITLES } from '@/features/requests/requestWords';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import { formatFullDate } from '@/lib/date';
 
@@ -28,11 +29,7 @@ import { formatFullDate } from '@/lib/date';
  * check yesterday's verdict, not on the way past.
  */
 
-const KIND_LABELS: Record<WorkerRequest['kind'], string> = {
-    payout: 'Виплата',
-    raise: 'Підвищення ставки',
-    dispute: 'Оскарження дня',
-};
+const KIND_LABELS: Record<WorkerRequest['kind'], string> = KIND_TITLES;
 
 const STATUS_LOOK: Record<
     WorkerRequest['status'],
