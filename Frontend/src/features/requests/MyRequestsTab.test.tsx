@@ -151,7 +151,10 @@ describe('MyRequestsTab', () => {
         const { container } = renderTab();
         await user.click(await screen.findByRole('button', { name: 'Написати керівництву' }));
         await user.type(screen.getByLabelText('Що сталося'), 'Екран не відповідає.');
-        await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, photo());
+        await user.upload(
+            container.querySelector<HTMLInputElement>('input[type="file"]')!,
+            photo(),
+        );
         await user.click(screen.getByRole('button', { name: 'Надіслати програмісту' }));
 
         expect(
