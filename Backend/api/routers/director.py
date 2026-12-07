@@ -2845,8 +2845,8 @@ async def list_worker_requests(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_REQUEST_READERS),
 ):
-    """The workers' asks of the reader's own part: everything open, newest
-    first, and a short answered tail. `kinds` names the parts this reader
+    """The workers' asks of the reader's own part: everything open, the oldest
+    ask on top, and a short answered tail. `kinds` names the parts this reader
     holds, so the panel draws only their tabs."""
     kinds = _request_kinds(current_user)
     data = await worker_requests.list_requests(db, kinds)
