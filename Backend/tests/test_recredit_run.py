@@ -139,9 +139,9 @@ async def journal_of(db, actor) -> list[str]:
     return list(
         (
             await db.execute(
-                select(AdminActionLog.description).where(
-                    AdminActionLog.admin_name == actor.full_name
-                )
+                select(AdminActionLog.description)
+                .where(AdminActionLog.admin_name == actor.full_name)
+                .order_by(AdminActionLog.id)
             )
         ).scalars()
     )

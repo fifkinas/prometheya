@@ -118,7 +118,11 @@ async def refusals_at(table: Workplace) -> int:
 
 
 async def journal_lines(db) -> list[str]:
-    return list((await db.execute(select(WorkerJournalEntry.details))).scalars().all())
+    return list(
+        (await db.execute(select(WorkerJournalEntry.details).order_by(WorkerJournalEntry.id)))
+        .scalars()
+        .all()
+    )
 
 
 async def live_keys() -> list[str]:

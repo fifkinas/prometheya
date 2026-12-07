@@ -101,9 +101,9 @@ async def board_journal(db, name: str) -> list[str]:
     return list(
         (
             await db.execute(
-                select(AdminActionLog.description).where(
-                    AdminActionLog.admin_name == name, AdminActionLog.action_type == "Розподіл"
-                )
+                select(AdminActionLog.description)
+                .where(AdminActionLog.admin_name == name, AdminActionLog.action_type == "Розподіл")
+                .order_by(AdminActionLog.id)
             )
         ).scalars()
     )

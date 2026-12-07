@@ -1078,7 +1078,9 @@ async def test_password_changed_records_when_who_and_manual(db, client, make_wor
     logged = list(
         (
             await db.execute(
-                select(AdminActionLog.description).where(AdminActionLog.action_type == "Доступи")
+                select(AdminActionLog.description)
+                .where(AdminActionLog.action_type == "Доступи")
+                .order_by(AdminActionLog.id)
             )
         ).scalars()
     )

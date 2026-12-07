@@ -125,7 +125,13 @@ async def lines_for(db, worker_id: int) -> list[WorkerJournalEntry]:
 
 async def unkeyed_lines(db) -> list[WorkerJournalEntry]:
     return list(
-        (await db.execute(select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id.is_(None))))
+        (
+            await db.execute(
+                select(WorkerJournalEntry)
+                .where(WorkerJournalEntry.worker_id.is_(None))
+                .order_by(WorkerJournalEntry.id)
+            )
+        )
         .scalars()
         .all()
     )

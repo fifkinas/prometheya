@@ -253,7 +253,9 @@ async def _journal(db, worker_id: int) -> list[str]:
     return list(
         (
             await db.execute(
-                select(WorkerJournalEntry.details).where(WorkerJournalEntry.worker_id == worker_id)
+                select(WorkerJournalEntry.details)
+                .where(WorkerJournalEntry.worker_id == worker_id)
+                .order_by(WorkerJournalEntry.id)
             )
         )
         .scalars()
@@ -2286,10 +2288,12 @@ async def _security_lines(db, needle: str) -> list[str]:
     return list(
         (
             await db.execute(
-                select(AdminActionLog.description).where(
+                select(AdminActionLog.description)
+                .where(
                     AdminActionLog.action_type == power_watch.JOURNAL_ACTION,
                     AdminActionLog.description.contains(needle),
                 )
+                .order_by(AdminActionLog.id)
             )
         )
         .scalars()

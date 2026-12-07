@@ -25,9 +25,9 @@ async def _journal(db) -> list[str]:
     return list(
         (
             await db.execute(
-                select(AdminActionLog.description).where(
-                    AdminActionLog.action_type == work_breaks.JOURNAL_ACTION
-                )
+                select(AdminActionLog.description)
+                .where(AdminActionLog.action_type == work_breaks.JOURNAL_ACTION)
+                .order_by(AdminActionLog.id)
             )
         ).scalars()
     )

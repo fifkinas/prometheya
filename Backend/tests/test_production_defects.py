@@ -98,10 +98,12 @@ async def journal_lines(db, serial: str) -> list[AdminActionLog]:
     return list(
         (
             await db.execute(
-                select(AdminActionLog).where(
+                select(AdminActionLog)
+                .where(
                     AdminActionLog.action_type == "Виробництво",
                     AdminActionLog.description.contains(serial),
                 )
+                .order_by(AdminActionLog.id)
             )
         )
         .scalars()

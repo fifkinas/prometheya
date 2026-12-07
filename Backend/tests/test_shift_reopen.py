@@ -122,7 +122,9 @@ async def test_the_owner_recalls_his_own_exported_shift(
     assert shift.reopened_at is not None
 
     log = await db.execute(
-        select(AdminActionLog).where(AdminActionLog.description.contains(f"#{shift.id}"))
+        select(AdminActionLog)
+        .where(AdminActionLog.description.contains(f"#{shift.id}"))
+        .order_by(AdminActionLog.id)
     )
     entry = log.scalars().first()
     assert entry is not None, "recalling an exported report left no audit trail"
