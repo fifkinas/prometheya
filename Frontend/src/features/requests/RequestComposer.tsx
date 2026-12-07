@@ -381,7 +381,7 @@ export function RequestComposer({
                         {picked.map((p) => (
                             <li
                                 key={p.key}
-                                className="flex w-[132px] flex-col gap-2 rounded-md border border-line p-2"
+                                className="flex w-full max-w-[132px] flex-col gap-2 rounded-md border border-line p-2"
                             >
                                 <span className="truncate text-sm font-semibold text-ink">
                                     {p.kind === 'photo'

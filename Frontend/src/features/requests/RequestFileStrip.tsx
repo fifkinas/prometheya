@@ -78,7 +78,7 @@ export function RequestFileStrip({ files, urlOf, viewer }: RequestFileStripProps
                             onClick={() => setOpenId(openId === file.id ? null : file.id)}
                             aria-pressed={viewer === 'inline' ? openId === file.id : undefined}
                             aria-label={`Відкрити: ${caption(file, files)}`}
-                            className="flex min-h-[44px] w-[112px] flex-col items-start gap-0.5 rounded-md border border-line bg-surface-raised px-3 py-2 text-left hover:border-accent focus-visible:border-accent"
+                            className="flex min-h-[44px] w-full max-w-[112px] flex-col items-start gap-0.5 rounded-md border border-line bg-surface-raised px-3 py-2 text-left hover:border-accent focus-visible:border-accent"
                         >
                             <span className="w-full truncate text-sm font-semibold text-ink">
                                 {fileTitle(file, files)}
