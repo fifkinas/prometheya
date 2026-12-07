@@ -29,6 +29,7 @@ from core.permissions import (
 from core.role_registry import BUILTIN_ROLES, PROGRAMMER_ONLY_PERMISSIONS, refresh_roles
 from core.spec_registry import refresh_specs
 from database.models import Worker
+from services import worker_duplicates, worker_merge
 from services.admin_rights import permission_catalog
 from services.worker_merge import OWN_CARD, PROGRAMMER_OWN_DUPLICATE
 
@@ -250,6 +251,104 @@ async def test_a_senior_is_refused_the_merge_and_the_list(client, make_worker, a
     listed = await client.get(f"{ADMIN}/workers/duplicates", headers=headers)
 
     assert (seen.status_code, listed.status_code) == (403, 403)
+
+
+# ---------------------------------------------------------------------------
+# The lists follow the ladder: the pairs offered and the removed contacts
+# ---------------------------------------------------------------------------
+
+
+def pair_of(entries, *ids):
+    return [e for e in entries if {c["id"] for c in e["cards"]} == set(ids)]
+
+
+async def test_a_group_leader_is_not_offered_a_pair_that_holds_an_hr_card(db, make_worker, posts):
+    leader = await make_worker(
+        posts["group_leader"], specialization="group_leader", tg_chat_id="1000003"
+    )
+    programmer = await make_worker("programmer")
+    hr_card = await make_worker("hr", full_name="Шевчишин Тарас Іванович")
+    hr_twin = await make_worker(full_name="Шевчишин Тарас")
+    floor = await make_worker(full_name="Гнатишин Остап Петрович")
+    floor_twin = await make_worker(full_name="Гнатишин Остап")
+
+    for_programmer = await worker_duplicates.open_pairs(db, programmer)
+    for_leader = await worker_duplicates.open_pairs(db, leader)
+
+    assert pair_of(for_programmer, hr_card.id, hr_twin.id), "the matcher must pair them"
+    assert not [e for e in for_leader if hr_card.id in {c["id"] for c in e["cards"]}]
+    assert pair_of(for_leader, floor.id, floor_twin.id)
+
+
+async def removed_into(db, actor: Worker, removed: Worker, kept: Worker) -> None:
+    seen = await worker_merge.preview(db, removed.id, kept.id, actor)
+    assert seen["blockers"] == [], seen["blockers"]
+    await worker_merge.merge(db, removed.id, kept.id, seen["digest"], actor)
+
+
+def row_of(rows, full_name: str) -> dict:
+    [row] = [r for r in rows if r["full_name"] == full_name]
+    return row
+
+
+async def test_a_removed_cards_contacts_follow_the_ladder(db, make_worker, posts):
+    """Live contacts go through `assert_can_manage`; the stored card's role
+    answers the same question. Below it the row stays, the two fields are null."""
+    leader = await make_worker(
+        posts["group_leader"], specialization="group_leader", tg_chat_id="1000004"
+    )
+    hr = await make_worker("hr")
+    programmer = await make_worker("programmer")
+    hr_gone = await make_worker(
+        "hr", full_name="Кравчишин Зоя", phone="+380000000201", email="z.dup@example.test"
+    )
+    hr_kept = await make_worker("hr", full_name="Кравчишин Зоя Ігорівна")
+    floor_gone = await make_worker(
+        full_name="Савчишин Лев", phone="+380000000202", email="l.dup@example.test"
+    )
+    floor_kept = await make_worker(full_name="Савчишин Лев Романович")
+    await removed_into(db, programmer, hr_gone, hr_kept)
+    await removed_into(db, programmer, floor_gone, floor_kept)
+
+    by_leader = await worker_duplicates.removals(db, leader)
+    by_hr = await worker_duplicates.removals(db, hr)
+    by_programmer = await worker_duplicates.removals(db, programmer)
+
+    hidden = row_of(by_leader, "Кравчишин Зоя")
+    assert (hidden["phone"], hidden["email"]) == (None, None)
+    assert hidden["kind"] == "merged" and hidden["number"]
+    assert row_of(by_leader, "Савчишин Лев")["phone"] == "+380000000202"
+    assert row_of(by_hr, "Савчишин Лев")["phone"] == "+380000000202"
+    assert row_of(by_hr, "Кравчишин Зоя")["phone"] is None
+    for name, phone, email in (
+        ("Кравчишин Зоя", "+380000000201", "z.dup@example.test"),
+        ("Савчишин Лев", "+380000000202", "l.dup@example.test"),
+    ):
+        row = row_of(by_programmer, name)
+        assert (row["phone"], row["email"]) == (phone, email)
+
+
+async def test_a_removed_card_without_a_stored_role_is_read_only_at_full_authority(db, make_worker):
+    gone = await make_worker(full_name="Луцишин Ганна", phone="+380000000203")
+    kept = await make_worker(full_name="Луцишин Ганна Василівна")
+    await removed_into(db, await make_worker("programmer"), gone, kept)
+    await db.execute(
+        text(
+            "UPDATE worker_removals SET plan = jsonb_set(plan, '{card,system_role}', 'null') "
+            "WHERE full_name = :n"
+        ),
+        {"n": "Луцишин Ганна"},
+    )
+    shift_lead = await make_worker("shift_lead")
+    director = await make_worker("super_admin")
+
+    assert (
+        row_of(await worker_duplicates.removals(db, shift_lead), "Луцишин Ганна")["phone"] is None
+    )
+    assert (
+        row_of(await worker_duplicates.removals(db, director), "Луцишин Ганна")["phone"]
+        == "+380000000203"
+    )
 
 
 # ---------------------------------------------------------------------------

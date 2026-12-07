@@ -2090,7 +2090,11 @@ may not see it, a hidden registrar or remover reads «приховано».
   moves to the fold «Позначено як різних людей · {n}», where «Зняти позначку»
   (`DELETE ?a=&b=`) brings it back. The fold «Об’єднані та видалені картки ·
   {n}» reads `GET /admin/workers/removals`, newest first; a row opens to the
-  removed card's phone and e-mail (A7) and links to the kept card.
+  removed card's phone and e-mail (A7) and links to the kept card. Since
+  «ДЛ-2» the list offers only pairs the viewer may merge (both cards within
+  his ladder), and a removed card's phone and e-mail come as null — drawn
+  «не вказано» — to a viewer below its stored role (docs/auth.md «Who
+  merges duplicate cards»).
 - **S2 — «Об’єднання карток»** (`staff/MergeWorkersModal`, the `Modal` at
   `xl`): the two columns with the row «Вхід» (E4, `mergeWords.signInLines`),
   «Поміняти місцями», the gains in sentences, «Що буде з записами», the fixed
