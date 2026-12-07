@@ -18,6 +18,7 @@ import {
     type TabItem,
 } from '@/components/ui';
 import { dateTime } from '@/features/control-panel/sections/payments/payments.utils';
+import { workerRequestsQuery } from '@/features/panel/queries/director';
 import { KIND_TITLES, VERDICTS, isWritten } from '@/features/requests/requestWords';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import { formatFullDate } from '@/lib/date';
@@ -50,6 +51,11 @@ import { WrittenRequestRow } from './WrittenRequestRow';
  * «Прочитано», and its answer closes it only with words, whichever end.
  * The same component is mounted on «Система › Стан» for the bug reports and
  * on «Люди» for «Інше» (`PanelItemBody`), for a reader «Оплати» is closed to.
+ *
+ * «ЗК-4»: where it stands for a reader is one rule (`panel/requestsHome`), and
+ * while a written row is open and nobody has opened it, the section of that
+ * place carries the menu's «нове» (`useUnreadRequestCount`) — the row's
+ * opening below is what puts it out.
  */
 
 const KIND_LABELS: Record<WorkerRequest['kind'], string> = KIND_TITLES;
@@ -117,16 +123,13 @@ export default function WorkerRequestsPanel() {
     const [drafts, setDrafts] = useState<Record<number, string>>({});
     const [seenByMe, setSeenByMe] = useState<ReadonlySet<number>>(() => new Set());
 
-    const query = useQuery({
-        queryKey: directorKeys.workerRequests(),
-        queryFn: () => directorApi.getWorkerRequests(),
-        // The house 120 s safety net (invariant 24), and here it is not merely
-        // a net: this card opens on EXPORT_SALARY while the dashboard socket
-        // below only accepts a subscription that holds VIEW_ALL_LOGS, so a
-        // bookkeeper with one right and not the other is pushed nothing at all
-        // and would learn of an ask only by reloading the tab.
-        refetchInterval: 120_000,
-    });
+    // One definition with the menu's «нове» count («ЗК-4»): the key, the read
+    // and the house 120 s safety net (invariant 24) — and here it is not
+    // merely a net: this card opens on EXPORT_SALARY while the dashboard
+    // socket below only accepts a subscription that holds VIEW_ALL_LOGS, so a
+    // bookkeeper with one right and not the other is pushed nothing at all
+    // and would learn of an ask only by reloading the tab.
+    const query = useQuery(workerRequestsQuery());
 
     // The same wiring the dashboard uses, pointed at this card's own key: the
     // backend calls notify_dashboard("worker_requests") both when a phone asks

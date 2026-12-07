@@ -22,6 +22,7 @@ import { useChanges } from '@/features/control-panel/changes/useChanges';
 import { NAV } from '@/features/control-panel/nav';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useOpenTrialCount } from '@/features/control-panel/useOpenTrialCount';
+import { useUnreadRequestCount } from '@/features/control-panel/useUnreadRequestCount';
 import MyProfileModal from '@/features/profile/MyProfileModal';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
@@ -46,6 +47,7 @@ import {
 import { resolvePanelPlace, type PanelPlace } from './panelLanding';
 import { ENTRY_CLASS, entryDirection, type EntryDirection } from './panelMotion';
 import { usePanelPrefetch } from './panelPrefetch';
+import { requestsHome } from './requestsHome';
 import { PanelSuspense } from './PanelSkeleton';
 import {
     SOURCE_HOME,
@@ -187,6 +189,12 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     const openTrials = useOpenTrialCount(
         askedAboutTrials && openIds.has('people') && permissions.includes('register_workers'),
     );
+
+    // «Звернення» («ЗК-4», P-180 D8): the tab that holds the office card for
+    // this viewer, and while a written request waits unopened, its section
+    // and that tab say «нове». Asked only for a reader of one of its parts.
+    const requests = requestsHome({ permissions, opens: (id) => openIds.has(id) }, open);
+    const unreadRequests = useUnreadRequestCount(isReady && requests !== null);
 
     // «Нововведення» («Ю»): one read for the «нове» marks and the line inside
     // an item; the site's version is told inside «Нововведення» itself
@@ -340,12 +348,18 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     // «Р-17»: the open trial questions, on «Стажування» and its section.
     const trialsOf = (section: string, tab: OpenTab) =>
         section === 'people' && tab.key === 'trainees' ? openTrials : 0;
+    // «ЗК-4»: an unread «Звернення» marks the tab that holds the card, by the
+    // same «нове» as a change — state while it is unread, not a visit stamp.
+    const unreadOn = (section: string, tab: OpenTab) =>
+        unreadRequests > 0 && requests?.section === section && requests.tab === tab.key;
+    const markedOf = (section: string, tab: OpenTab) =>
+        Boolean(freshOf(section, tab)) || unreadOn(section, tab);
 
     // Each section links its first open tab by the whole address: the bare
     // `/panel/<section>` is only ever redirected («Р-27e»).
     const sectionNav: (NavItem & { to: string })[] = open.map((section) => {
         const trials = section.tabs.reduce((sum, tab) => sum + trialsOf(section.path, tab), 0);
-        const dot = section.tabs.some((tab) => freshOf(section.path, tab));
+        const dot = section.tabs.some((tab) => markedOf(section.path, tab));
         const first = section.tabs[0];
         return {
             id: section.id,
@@ -428,6 +442,7 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
         openScheme: canOpenBoard ? openScheme : undefined,
         focusWorkerId,
         boardAsk,
+        requestsHome: requests,
     };
 
     // «И-6i»: on a computer «Розподіл» fills the panel's height and the page has
@@ -510,7 +525,7 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                             label={`Розділ «${section.label}»`}
                             tabs={tabs.map((entry) => {
                                 const trials = trialsOf(section.path, entry);
-                                const marked = Boolean(freshOf(section.path, entry));
+                                const marked = markedOf(section.path, entry);
                                 return {
                                     id: `${section.path}-${entry.key}`,
                                     label: entry.label,

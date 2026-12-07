@@ -47,6 +47,7 @@ import { todayLocalISO } from '@/lib/date';
 
 import { loadPersonnelBoard } from './panelPrefetch';
 import { PanelSuspense, PanelWait } from './PanelSkeleton';
+import { cardOnList, cardOnState, isFallbackHome, type RequestsHome } from './requestsHome';
 import type { SkeletonShape, SourceId } from './sections';
 import type { PanelSession } from './usePanelSession';
 
@@ -89,6 +90,8 @@ export interface PanelItemContext {
     focusWorkerId: number | null;
     /** «Розподіл» asked for in a mode (`?mode=scheme`, «Схема залу»). */
     boardAsk: 'scheme' | null;
+    /** Where the office card of «Звернення» stands for this viewer (`requestsHome`, «ЗК-4»). */
+    requestsHome: RequestsHome | null;
 }
 
 /**
@@ -239,21 +242,33 @@ const SHIFT_KEY: Record<ShiftTab, string> = {
  * rows. `open` holds the ids of the tab's parts this session opens
  * (`sections.ts`); a part that is shut draws nothing, and the registry is the
  * only place that decides which part opens.
+ *
+ * «ЗК-4»: a reader of «Звернення» none of the card's own three mounts reaches
+ * (`requestsHome`) finds the card on the first tab he opens, above that
+ * tab's own body — once, and never beside a mount of its own.
  */
-export default function PanelItemBody({
-    section,
-    tab,
-    open,
-    shape,
-    ctx,
-}: {
+export default function PanelItemBody(props: PanelItemProps) {
+    const { section, tab, ctx } = props;
+    if (!isFallbackHome(ctx.requestsHome, section, tab)) return <TabBody {...props} />;
+    return (
+        <Stack>
+            <WorkerRequestsPanel />
+            <TabBody {...props} />
+        </Stack>
+    );
+}
+
+interface PanelItemProps {
     section: string;
     tab: string;
     open: readonly string[];
     /** The tab's skeleton (`sections.ts`), for every wait inside it. */
     shape: SkeletonShape;
     ctx: PanelItemContext;
-}) {
+}
+
+/** The tab's own screens, by its section and key. */
+function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
     const { permissions } = ctx;
     // R4: every list of people opens the one card — the drawer, or the page
     // for a viewer the server reads no cards for (`usePersonOpener`).
@@ -352,8 +367,10 @@ export default function PanelItemBody({
     // «ЗК-3» (P-180 D11): «Інше» is answered by a right that does not open
     // «Оплати», where the card lives — so for such a reader the same card
     // stands above the list on «Люди». Whoever opens «Оплати» reads it there.
+    // The condition is `requestsHome`'s own («ЗК-4»), so the menu's «нове»
+    // points at the tab that really holds the card.
     const withStaffAsks = (list: ReactNode) =>
-        can('answer_staff_requests') && !ctx.opens('payments') ? (
+        cardOnList(ctx) ? (
             <Stack>
                 <WorkerRequestsPanel />
                 {list}
@@ -620,7 +637,7 @@ export default function PanelItemBody({
                     // «ЗК-3» (P-180 D11): the bug reports are read on «Стан»
                     // by whoever holds their right — the same card as on
                     // «Оплати», showing only the parts the server sends.
-                    if (part !== 'state' || !can('answer_bug_reports')) return state;
+                    if (part !== 'state' || !cardOnState(ctx)) return state;
                     return (
                         <Stack>
                             <WorkerRequestsPanel />

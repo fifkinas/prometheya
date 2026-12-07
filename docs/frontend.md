@@ -482,6 +482,24 @@ feeds three things and the update detector:
   (`freshBySection`, `FRESH_DAYS`). An entry about a place outside the panel
   (`station`, `cabinet`, `phone`, `tablet`, `bot`, `site`) marks nothing — there
   is no tab for it — and the «Нововведення» tab never marks itself.
+- **The same «нове» for an unread «Звернення»** («ЗК-4», P-180 D8): the office
+  card (`WorkerRequestsPanel`) has ONE home per reader, `requestsHome` — the
+  first of its three mounts that renders for him, in the order «Люди › Оплати»,
+  «Люди › Список» (the foreman's «Штат»), «Система › Стан»; each mount's
+  condition lives in that module once and `PanelItemBody` reads it from there.
+  A reader who holds `export_salary`, `answer_staff_requests` or
+  `answer_bug_reports` and whom none of the three reaches (a bundle narrowed
+  past them, a bug reader without «Стан») gets the **fallback**: the card above
+  the first tab of his first open section, once, never beside a mount of its
+  own. Without any of the three rights there is no home and nothing is asked.
+  While an open written request (`pay`, `other`, `bug`) has no `seen_at`, the
+  home tab and its section carry «нове», OR-ed with the change marks; a count
+  still wins. The count (`useUnreadRequestCount`) is the card's own read
+  (`queries/director.workerRequestsQuery`: one key, one 120 s poll, the same
+  dashboard signal) and counts exactly the rows the card marks «Прочитано» when
+  opened — the old `payout` / `raise` / `dispute` rows are never opened, so
+  never counted. It is state, not a visit stamp: the mark goes out when the
+  last unread row is opened, never by visiting the section.
 - **One line inside that section** (`ChangesStrip`): «Нове у цьому розділі: {the
   newest sentence}», «ще N» opens the rest, «Прочитано» sends the newest entry
   of the WHOLE list (as the «Р-24» card did) and clears every mark at once. The
