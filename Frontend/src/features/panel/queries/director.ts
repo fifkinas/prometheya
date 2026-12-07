@@ -31,3 +31,19 @@ export const actionLogsQuery = () =>
         queryKey: directorKeys.actionLogs(),
         queryFn: (): Promise<ActionLog[] | ActionLogPeriod> => directorApi.getActionLogs(),
     });
+
+/**
+ * The office card of «Звернення» (`WorkerRequestsPanel`) and the menu's
+ * «нове» count of the unread ones (`useUnreadRequestCount`, «ЗК-4») — one
+ * read, so the mark and the card can never disagree. The 120 s poll belongs
+ * to the definition, not to either caller (invariant 24): the card opens on
+ * rights the dashboard socket refuses (it accepts VIEW_ALL_LOGS only), so for
+ * a bookkeeper the poll is the only way an ask arrives, and the mark must
+ * arrive with it.
+ */
+export const workerRequestsQuery = () =>
+    queryOptions({
+        queryKey: directorKeys.workerRequests(),
+        queryFn: () => directorApi.getWorkerRequests(),
+        refetchInterval: 120_000,
+    });

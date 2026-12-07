@@ -10,6 +10,7 @@ import { ControlPanelRedirect } from './PanelRedirects';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useOpenTrialCount } from '@/features/control-panel/useOpenTrialCount';
+import { useUnreadRequestCount } from '@/features/control-panel/useUnreadRequestCount';
 import { useChanges, useMarkChangesSeen } from '@/features/control-panel/changes/useChanges';
 import type { ChangeEntry, ChangesList } from '@/api/changes.api';
 
@@ -23,6 +24,14 @@ vi.mock('@/features/auth/hooks/useLogout', () => ({ useLogout: () => vi.fn() }))
 // The count itself is the hook's own test; here it is only a number to draw.
 vi.mock('@/features/control-panel/useOpenTrialCount', () => ({
     useOpenTrialCount: vi.fn(() => 0),
+}));
+// «ЗК-4»: the unread count is its hook's own test; here it is a number, and
+// the office card only says where it was mounted.
+vi.mock('@/features/control-panel/useUnreadRequestCount', () => ({
+    useUnreadRequestCount: vi.fn(() => 0),
+}));
+vi.mock('@/features/control-panel/sections/widgets/WorkerRequestsPanel', () => ({
+    default: () => <div>requests-card</div>,
 }));
 vi.mock('@/features/control-panel/GlobalSearch', () => ({ default: () => null }));
 // «Нововведення» («Ю»): the read is a plain value here; the strip and the
@@ -256,6 +265,7 @@ beforeEach(() => {
     } as unknown as ReturnType<typeof useMarkChangesSeen>);
     // clearAllMocks keeps a return value set by an earlier test.
     vi.mocked(useOpenTrialCount).mockReturnValue(0);
+    vi.mocked(useUnreadRequestCount).mockReturnValue(0);
     window.localStorage.clear();
     vi.mocked(useDirectorData).mockReturnValue({
         data: { workers: [], materials: [] },
@@ -635,6 +645,87 @@ describe('The panel and the open trial questions', () => {
         renderAt('/panel');
 
         expect(useOpenTrialCount).toHaveBeenLastCalledWith(false);
+    });
+});
+
+/**
+ * «ЗК-4»: an unread «Звернення» marks the section and the tab that hold the
+ * office card for this reader, and a reader no mount reaches finds the card
+ * on his first tab.
+ */
+describe('The panel and the unread «Звернення»', () => {
+    const DOOR = 'access_control_panel';
+    const nav = () => screen.getByRole('navigation', { name: 'Розділи панелі' });
+
+    it('marks the home section while a request waits unread', () => {
+        vi.mocked(useUnreadRequestCount).mockReturnValue(2);
+        withSession([DOOR, 'view_all_logs', 'export_salary']);
+        renderAt('/panel');
+
+        expect(within(nav()).getByRole('link', { name: /Люди/ })).toHaveTextContent('нове');
+        expect(within(nav()).getByRole('link', { name: /Огляд/ })).not.toHaveTextContent('нове');
+        expect(useUnreadRequestCount).toHaveBeenLastCalledWith(true);
+    });
+
+    it('marks nothing when nothing waits unread', () => {
+        withSession([DOOR, 'view_all_logs', 'export_salary']);
+        renderAt('/panel');
+
+        expect(sidebar().some((label) => label?.includes('нове'))).toBe(false);
+    });
+
+    it('keeps the mark of a fresh change when nothing waits unread', () => {
+        withSession([DOOR, 'view_all_logs', 'export_salary']);
+        withChanges([entry(new Date().toISOString(), 'people', 'Люди: нова кнопка.')]);
+        renderAt('/panel');
+
+        expect(within(nav()).getByRole('link', { name: /Люди/ })).toHaveTextContent('нове');
+    });
+
+    it('lets a count on the same section win over the mark', () => {
+        vi.mocked(useOpenTrialCount).mockReturnValue(2);
+        vi.mocked(useUnreadRequestCount).mockReturnValue(1);
+        withSession([DOOR, 'view_all_logs', 'register_workers', 'export_salary'], {
+            askedAboutTrials: true,
+        });
+        renderAt('/panel');
+
+        expect(sidebar()).toContain('Люди2');
+    });
+
+    it('marks the tab that holds the card, by the same «нове» as a change', () => {
+        vi.mocked(useUnreadRequestCount).mockReturnValue(1);
+        withSession([DOOR, 'view_all_logs', 'answer_staff_requests']);
+        renderAt('/panel/people/attendance');
+
+        expect(screen.getByRole('tab', { name: /Список/ })).toHaveTextContent('нове');
+        expect(screen.getByRole('tab', { name: /Явка/ })).not.toHaveTextContent('нове');
+    });
+
+    it('asks nothing for a viewer without any of the three rights', () => {
+        withSession([DOOR, 'view_all_logs', 'manage_system']);
+        renderAt('/panel');
+
+        expect(useUnreadRequestCount).toHaveBeenLastCalledWith(false);
+    });
+
+    it('draws the card exactly once on the fallback tab of a bug reader without «Стан»', () => {
+        withSession([DOOR, 'view_all_logs', 'answer_bug_reports']);
+        renderAt('/panel/overview/today');
+
+        expect(screen.getAllByText('requests-card')).toHaveLength(1);
+        expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
+        expect(useUnreadRequestCount).toHaveBeenLastCalledWith(true);
+    });
+
+    it('never adds the fallback for a viewer whose card has a home', () => {
+        withSession([DOOR, 'view_all_logs', 'answer_staff_requests']);
+        const { unmount } = renderAt('/panel/overview/today');
+        expect(screen.queryByText('requests-card')).not.toBeInTheDocument();
+        unmount();
+
+        renderAt('/panel/people/list');
+        expect(screen.getAllByText('requests-card')).toHaveLength(1);
     });
 });
 
