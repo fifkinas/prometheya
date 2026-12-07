@@ -2027,7 +2027,12 @@ class TestDiskFloor:
             )
 
         assert first.status_code == second.status_code == 409
-        mine = [text for chat, text, _ in sent if chat == dev.tg_chat_id]
+        # The bug report itself also reaches the programmer; only the storage lines count here.
+        mine = [
+            text
+            for chat, text, _ in sent
+            if chat == dev.tg_chat_id and text.startswith("<b>СХОВИЩЕ ФАЙЛІВ ЗВЕРНЕНЬ</b>")
+        ]
         disk = [text for text in mine if "менше 10 ГБ вільного місця" in text]
         assert len(mine) == 2
         assert disk == [
