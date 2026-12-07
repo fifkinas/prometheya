@@ -40,6 +40,7 @@ from database.models import (
     ProductionOrderItem,
     ProductionOrderRevision,
     ProductionOrderShipment,
+    ProductionOrderTruck,
     StageEvent,
     Worker,
     Workplace,
@@ -159,6 +160,9 @@ def change_line(change: dict[str, Any]) -> str:
     if field == "route":
         # «ЗВ-5» (P-183 S7): the ticks before and after, in the stage words.
         return f"етапи: {_route_words(old)} → {_route_words(new)}"
+    if field == "status":
+        # «ЗВ-7» (P-183 C2): the marker a continue opens its revision with.
+        return "замовлення продовжено"
     word = FIELD_WORDS.get(str(field), str(field))
     return f"{word}: {old or '—'} → {new or '—'}"
 
@@ -360,13 +364,21 @@ async def _last_revisions(db: AsyncSession, order_ids: list[int]) -> dict[int, d
     return {rev.order_id: _revision_view(rev) for rev in rows.scalars().all()}
 
 
+def _revision_lines(changes: list[dict[str, Any]]) -> list[str]:
+    """The revision's lines; a continue («ЗВ-7») reads as one: «Замовлення продовжено: …»."""
+    if changes and changes[0].get("field") == "status":
+        rest = "; ".join(change_line(c) for c in changes[1:])
+        return [f"Замовлення продовжено: {rest}" if rest else "Замовлення продовжено"]
+    return [change_line(c) for c in changes]
+
+
 def _revision_view(rev: ProductionOrderRevision) -> dict[str, Any]:
     return {
         "revision": rev.revision,
         "changed_by_name": rev.changed_by_name,
         "changed_at": _iso(rev.changed_at),
         "changes": rev.changes or [],
-        "lines": [change_line(c) for c in rev.changes or []],
+        "lines": _revision_lines(rev.changes or []),
         "note": rev.note,
     }
 
@@ -379,6 +391,9 @@ def acts(order: ProductionOrder, view: dict[str, Any], viewer: Worker) -> dict[s
     """
     rights = permissions_for(viewer)
     approver = Permission.APPROVE_ORDERS in rights
+    # «ЗВ-6» (P-183 T5): the waybill opens for either right -- the director
+    # sends, the office attaches the scan.
+    waybill_hand = approver or Permission.MANAGE_ORDERS in rights
     placed = order.status == "placed"
     is_placer = order.placed_by_id is not None and order.placed_by_id == viewer.id
     short = [i for i in view["items"] if i["ready"] < i["quantity"]]
@@ -399,6 +414,13 @@ def acts(order: ProductionOrder, view: dict[str, Any], viewer: Worker) -> dict[s
         "send_refusal": send_refusal,
         # A void of a closed order's row reopens it, so it is offered there too.
         "may_void": approver and order.status != "cancelled",
+        # A waybill is added any time the order is not cancelled; its file is
+        # deleted only while the order is in work, like the order's own papers.
+        "may_waybill": waybill_hand and order.status != "cancelled",
+        "may_delete_waybill_file": waybill_hand and placed,
+        # «ЗВ-7» (P-183 C1): a shipped order goes on under its number by a
+        # correction that leaves something owed -- the correction's own right.
+        "may_continue": order.status == "shipped" and Permission.MANAGE_ORDERS in rights,
     }
 
 
@@ -414,10 +436,14 @@ def nothing_to_send(ready_stage: str) -> str:
     return f"На полиці немає готових виробів для відправки — {scan_first(ready_stage)}"
 
 
-def shipment_view(row: ProductionOrderShipment, names: dict[int, str]) -> dict[str, Any]:
+def shipment_view(
+    row: ProductionOrderShipment, names: dict[int, str], numbers: dict[int, int] | None = None
+) -> dict[str, Any]:
     """One row of the shipments block; a voided one says who voided it and why."""
     return {
         "id": row.id,
+        "truck_id": row.truck_id,
+        "truck_number": (numbers or {}).get(row.truck_id),
         "item_id": row.item_id,
         "article": names.get(row.item_id, f"#{row.item_id}"),
         "quantity": row.quantity,
@@ -428,6 +454,42 @@ def shipment_view(row: ProductionOrderShipment, names: dict[int, str]) -> dict[s
         "voided_by_name": row.voided_by_name,
         "void_reason": row.void_reason,
     }
+
+
+def truck_view(
+    truck: ProductionOrderTruck,
+    rows: list[dict[str, Any]],
+    files: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """One truck of the «Відправки» block («ЗВ-6», P-183 T6): its rows, note, waybill and scans.
+
+    The sender and the note are the rows' own (one press writes them alike);
+    `voided` is true when every row of the truck is voided -- the truck then
+    reads «Відправку № k скасовано» and keeps its waybill.
+    """
+    first = rows[-1] if rows else None
+    return {
+        "id": truck.id,
+        "number": truck.number,
+        "sent_at": _iso(truck.sent_at),
+        "sent_by_name": first["shipped_by_name"] if first else "",
+        "note": first["note"] if first else None,
+        "waybill_number": truck.waybill_number,
+        "waybill_by_name": truck.waybill_by_name,
+        "waybill_at": _iso(truck.waybill_at),
+        "voided": bool(rows) and all(row["voided_at"] is not None for row in rows),
+        "rows": rows,
+        "files": files,
+    }
+
+
+def without_waybill(trucks: list[dict[str, Any]]) -> int:
+    """The trucks still owing their paper: live, with neither a number nor a scan."""
+    return sum(
+        1
+        for truck in trucks
+        if not truck["voided"] and not truck["waybill_number"] and not truck["files"]
+    )
 
 
 def ship_sentence(item: dict[str, Any], ready_stage: str = "ready") -> str:
@@ -465,8 +527,10 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
             await db.execute(
                 select(ProductionOrderFile)
                 .where(ProductionOrderFile.order_id == order.id)
-                # The invoice first: it is what the plant opens the order for.
+                # The invoice first: it is what the plant opens the order for;
+                # a truck's waybill scans («ЗВ-6») are listed under their truck.
                 .order_by(
+                    ProductionOrderFile.truck_id.is_not(None),
                     (ProductionOrderFile.kind != "invoice"),
                     ProductionOrderFile.uploaded_at,
                     ProductionOrderFile.id,
@@ -489,11 +553,36 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
         .scalars()
         .all()
     )
+    trucks = (
+        (
+            await db.execute(
+                select(ProductionOrderTruck)
+                .where(ProductionOrderTruck.order_id == order.id)
+                .order_by(ProductionOrderTruck.number.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
     names = {item.id: article(item) for item in order.items}
+    numbers = {truck.id: truck.number for truck in trucks}
     view["revisions"] = [_revision_view(rev) for rev in revisions]
     # «ЗВ-1»: every truck, the voided ones too -- the partner reads them as well.
-    view["shipments"] = [shipment_view(row, names) for row in shipments]
-    view["files"] = [file_view(f) for f in files]
+    view["shipments"] = [shipment_view(row, names, numbers) for row in shipments]
+    view["files"] = [file_view(f) for f in files if f.truck_id is None]
+    # «ЗВ-6»: the same rows drawn by truck, newest first, each with its waybill.
+    rows_by_truck: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for row in view["shipments"]:
+        rows_by_truck[row["truck_id"]].append(row)
+    files_by_truck: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for f in files:
+        if f.truck_id is not None:
+            files_by_truck[f.truck_id].append(file_view(f))
+    view["trucks"] = [
+        truck_view(truck, rows_by_truck.get(truck.id, []), files_by_truck.get(truck.id, []))
+        for truck in trucks
+    ]
+    view["without_waybill"] = without_waybill(view["trucks"])
     view["stock"] = (await order_stock.answers(db, [order])).get(order.id)
     view["arrivals"] = await order_stock.arrivals(db, order.id)
     view["acts"] = acts(order, view, viewer)
@@ -735,6 +824,7 @@ def file_view(row: ProductionOrderFile) -> dict[str, Any]:
     return {
         "id": row.id,
         "kind": row.kind,
+        "truck_id": row.truck_id,
         "filename": row.filename,
         "content_type": row.content_type,
         "size_bytes": row.size_bytes,
@@ -853,9 +943,12 @@ def _placement_ranks(orders: list[ProductionOrder]) -> dict[int, int]:
 
 
 def _queued(
-    orders: list[ProductionOrder], counts: dict[int, dict[int, dict[str, int]]]
+    orders: list[ProductionOrder],
+    counts: dict[int, dict[int, dict[str, int]]],
+    ranks: dict[int, int] | None = None,
 ) -> list[eta.QueuedOrder]:
-    ranks = _placement_ranks(orders)
+    """The orders as the queue walks them; `ranks` when an order outside them is ranked too."""
+    ranks = ranks if ranks is not None else _placement_ranks(orders)
     return [
         eta.QueuedOrder(
             order_id=order.id,
@@ -907,6 +1000,17 @@ async def _placed_queue(db: AsyncSession) -> list[ProductionOrder]:
     )
 
 
+async def _shipped_order(db: AsyncSession, order_id: int) -> ProductionOrder | None:
+    """A shipped order with its items, the one a continue («ЗВ-7») puts back; None otherwise."""
+    return (
+        await db.execute(
+            select(ProductionOrder)
+            .where(ProductionOrder.id == order_id, ProductionOrder.status == "shipped")
+            .options(_with_items())
+        )
+    ).scalar_one_or_none()
+
+
 async def order_eta(db: AsyncSession, order: ProductionOrder) -> dict[str, Any] | None:
     """One order's answer: the whole queue is walked, because what stands before it counts."""
     queue = await _placed_queue(db)
@@ -936,18 +1040,24 @@ async def draft_eta(
     `route` is the form's «Етапи зі сканером» as ticked («ЗВ-5», P-183 S6),
     so the date redraws when a tick moves; None -- an older tab -- is the
     moved order's own route, or the four work stages of a new order.
+
+    «ЗВ-7» (P-183 C2): a shipped order being continued is not in the queue
+    yet; it goes in as that order would on the press -- its own scans, ticks
+    and placement rank -- never as a new draft from nothing.
     """
     orders = await _placed_queue(db)
-    counts = await stage_counts(db, [o.id for o in orders])
+    continued = await _shipped_order(db, order_id) if order_id is not None else None
+    ranked = orders + ([continued] if continued is not None else [])
+    counts = await stage_counts(db, [o.id for o in ranked])
     today = today_kyiv()
     window = await eta_window(db, today)
-    queue = _queued(orders, counts)
-    ranks = {q.order_id: q.seq for q in queue}
-    moved = order_id is not None and order_id in ranks
-    draft_id = order_id if moved and order_id is not None else eta.DRAFT_ID
-    own_counts = counts.get(draft_id, {}) if moved else {}
+    ranks = _placement_ranks(ranked)
+    queue = _queued(orders, counts, ranks)
+    own = order_id is not None and order_id in ranks
+    draft_id = order_id if own and order_id is not None else eta.DRAFT_ID
+    own_counts = counts.get(draft_id, {}) if own else {}
     if route is None:
-        stored = next((o for o in orders if o.id == draft_id), None) if moved else None
+        stored = next((o for o in ranked if o.id == draft_id), None) if own else None
         route = order_route(stored) if stored is not None else FULL_ROUTE
     draft = eta.QueuedOrder(
         order_id=draft_id,
@@ -957,7 +1067,7 @@ async def draft_eta(
         ],
         due_date=due_date,
         # A new draft is the newest placement; a moved order keeps its own rank.
-        seq=ranks[draft_id] if moved else len(queue),
+        seq=ranks[draft_id] if own else len(ranks),
         route=route,
     )
     before = eta.estimate_queue(window, queue, today)

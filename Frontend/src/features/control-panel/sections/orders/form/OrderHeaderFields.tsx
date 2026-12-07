@@ -74,6 +74,7 @@ export default function OrderHeaderFields({
     onTermReadable,
     onLeave,
     errors,
+    dueNote = null,
 }: {
     customer: string;
     onCustomer: (value: string) => void;
@@ -86,6 +87,8 @@ export default function OrderHeaderFields({
     /** Leaving the term asks the plant at once (D3). */
     onLeave: () => void;
     errors: Partial<Record<OrderField, string>>;
+    /** «ЗВ-7»: why the term of a continued order opened empty. */
+    dueNote?: string | null;
 }) {
     const listId = useId();
     return (
@@ -134,6 +137,14 @@ export default function OrderHeaderFields({
                 labelClassName="pl-2 overline text-[13px]! sm:text-xs!"
                 noteClassName="pl-2 text-[13px] sm:text-xs"
             />
+            {dueNote && (
+                <p
+                    role="status"
+                    className="m-0 pl-2 text-[13px] font-semibold text-warning sm:text-xs"
+                >
+                    {dueNote}
+                </p>
+            )}
         </section>
     );
 }

@@ -10,6 +10,7 @@ import {
     type OrderFileKind,
     type OrderItem,
     type OrderShipment,
+    type OrderTruck,
     readiness,
 } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
@@ -588,14 +589,40 @@ function StockCard({ order }: { order: OrderDetail }) {
     );
 }
 
+/** The server's ceiling on a truck's waybill scans («ЗВ-6», `TRUCK_FILES_MAX`). */
+const TRUCK_FILES_MAX = 3;
+
+/** «причина.» — the refusal's own closing stop dropped, so the sentence ends once. */
+const clause = (text: string) => text.replace(/[.\s]+$/, '');
+
+/** A file picked for a waybill: refused here when over 5 MB, so a truck never waits on it. */
+function tooBig(file: File): string | null {
+    return file.size > ORDER_FILE_MAX_BYTES
+        ? `${file.name}: файл до 5 МБ — зменште його або зробіть PDF.`
+        : null;
+}
+
 /**
  * The next truck («ЗВ-1»): a row per article with what is on the shelf, the
- * field prefilled with what may leave now and capped at it, a note. A line at
- * 0 is left out. A refusal keeps the form as typed and says the server's
- * sentence under it; only a sent truck closes it.
+ * field prefilled with what may leave now and capped at it, a note, and
+ * («ЗВ-6») the waybill's number and file, both optional. A refusal keeps the
+ * form as typed and says the server's sentence under it; only a sent truck
+ * closes it. The file follows to the truck the answer names: a refused file
+ * never un-sends the truck — `onSent` carries the sentence that says both.
  */
-function ShipmentForm({ order, onClose }: { order: OrderDetail; onClose: () => void }) {
+function ShipmentForm({
+    order,
+    onClose,
+    onSent,
+}: {
+    order: OrderDetail;
+    onClose: () => void;
+    onSent: (truckId: number, fileRefusal: string | null) => void;
+}) {
     const queryClient = useQueryClient();
+    const fileId = useId();
+    const fileHintId = useId();
+    const fileInput = useRef<HTMLInputElement>(null);
     const lines = order.items.flatMap((item) =>
         item.item_id === undefined
             ? []
@@ -605,6 +632,8 @@ function ShipmentForm({ order, onClose }: { order: OrderDetail; onClose: () => v
         Object.fromEntries(lines.map((line) => [line.id, String(line.cap)])),
     );
     const [note, setNote] = useState('');
+    const [waybill, setWaybill] = useState('');
+    const [file, setFile] = useState<File | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     const countOf = (id: number): number => {
@@ -616,11 +645,26 @@ function ShipmentForm({ order, onClose }: { order: OrderDetail; onClose: () => v
         .filter((line) => line.quantity > 0);
 
     const send = useMutation({
-        mutationFn: () =>
-            ordersApi.sendShipment(order.id, { lines: chosen, note: note.trim() || null }),
-        onSuccess: (detail) => {
+        mutationFn: async () => {
+            const sent = await ordersApi.sendShipment(order.id, {
+                lines: chosen,
+                note: note.trim() || null,
+                waybill_number: waybill.trim() || null,
+            });
+            let fileRefusal: string | null = null;
+            if (file) {
+                try {
+                    await ordersApi.attachWaybill(order.id, sent.truck.id, file);
+                } catch (e) {
+                    fileRefusal = `Відправку № ${sent.truck.number} записано. Файл ТТН не додано: ${clause(stationErrorText(e))}.`;
+                }
+            }
+            return { ...sent, fileRefusal };
+        },
+        onSuccess: ({ order: detail, truck, fileRefusal }) => {
             queryClient.setQueryData(orderKeys.one(detail.id), detail);
             void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+            onSent(truck.id, fileRefusal);
             onClose();
         },
         onError: (e) => setError(stationErrorText(e)),
@@ -634,6 +678,19 @@ function ShipmentForm({ order, onClose }: { order: OrderDetail; onClose: () => v
         const n = Math.floor(Number(raw));
         if (!Number.isFinite(n)) return;
         setCounts((now) => ({ ...now, [id]: String(Math.min(cap, Math.max(0, n))) }));
+    };
+
+    const pick = (picked: FileList | null) => {
+        setError(null);
+        const chosenFile = picked?.[0];
+        if (fileInput.current) fileInput.current.value = '';
+        if (!chosenFile) return;
+        const refusal = tooBig(chosenFile);
+        if (refusal) {
+            setError(refusal);
+            return;
+        }
+        setFile(chosenFile);
     };
 
     return (
@@ -690,8 +747,60 @@ function ShipmentForm({ order, onClose }: { order: OrderDetail; onClose: () => v
                 maxLength={300}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                hint="Номер машини чи накладної. До 300 символів, необов'язково."
+                hint="Номер машини, водій. До 300 символів"
             />
+            <div className="grid gap-3 sm:grid-cols-2">
+                <Input
+                    label="Номер ТТН"
+                    inputSize="sm"
+                    maxLength={40}
+                    value={waybill}
+                    onChange={(e) => setWaybill(e.target.value)}
+                    hint="Необов'язково. До 40 символів"
+                />
+                <div className="flex min-w-0 flex-col gap-2">
+                    <label htmlFor={fileId} className="pl-2 overline">
+                        Файл ТТН
+                    </label>
+                    <input
+                        ref={fileInput}
+                        id={fileId}
+                        type="file"
+                        className="sr-only"
+                        accept=".pdf,.png,.jpg,.jpeg"
+                        aria-describedby={fileHintId}
+                        onChange={(e) => pick(e.target.files)}
+                    />
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => fileInput.current?.click()}
+                        >
+                            {file ? 'Вибрати інший файл' : 'Вибрати файл'}
+                        </Button>
+                        {file && (
+                            <>
+                                <span className="min-w-0 truncate text-sm text-ink">
+                                    {file.name} · {fileSize(file.size)}
+                                </span>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => setFile(null)}
+                                >
+                                    Прибрати файл
+                                </Button>
+                            </>
+                        )}
+                    </div>
+                    <p id={fileHintId} className="m-0 pl-2 text-xs text-ink-subtle">
+                        PDF або фото, до 5 МБ
+                    </p>
+                </div>
+            </div>
             <div className="flex flex-wrap items-center gap-3">
                 <Button
                     type="submit"
@@ -727,37 +836,38 @@ function ShipmentForm({ order, onClose }: { order: OrderDetail; onClose: () => v
 }
 
 /**
- * «Відправки» («ЗВ-1»): every truck, newest first, and the form for the next.
- * The form and «Скасувати» are the plant's acts (`APPROVE_ORDERS`, the
- * server's `acts`); everyone else, the partner included, reads the rows. A
- * voided row stays, struck through, with who voided it and why.
+ * One article row that left on a truck. A voided row stays, struck through,
+ * with who voided it and why; «Скасувати» takes its reason in place and asks
+ * with it before the void. Inside a truck the time, the sender and the note
+ * are the truck's head; an older server's flat list says them on every row.
  */
-function Shipments({ order }: { order: OrderDetail }) {
+function ShipmentRow({
+    order,
+    row,
+    inTruck,
+}: {
+    order: OrderDetail;
+    row: OrderShipment;
+    inTruck: boolean;
+}) {
     const queryClient = useQueryClient();
     const confirm = useConfirm();
-    const [sending, setSending] = useState(false);
-    const [voiding, setVoiding] = useState<OrderShipment | null>(null);
+    const [voiding, setVoiding] = useState(false);
     const [reason, setReason] = useState('');
     const [error, setError] = useState<string | null>(null);
 
     const voidRow = useMutation({
-        mutationFn: (row: OrderShipment) => ordersApi.voidShipment(order.id, row.id, reason.trim()),
+        mutationFn: () => ordersApi.voidShipment(order.id, row.id, reason.trim()),
         onSuccess: (detail) => {
             queryClient.setQueryData(orderKeys.one(detail.id), detail);
             void queryClient.invalidateQueries({ queryKey: orderKeys.all });
-            setVoiding(null);
+            setVoiding(false);
             setReason('');
         },
         onError: (e) => setError(stationErrorText(e)),
     });
 
-    const { acts } = order;
-    const rows = order.shipments;
-    // An older server sends no shipments: the old «Відвантажено» stands in «Acts».
-    if (rows === undefined) return null;
-    if (rows.length === 0 && !acts.may_send && !acts.send_refusal) return null;
-
-    const askVoid = async (row: OrderShipment) => {
+    const askVoid = async () => {
         setError(null);
         const yes = await confirm({
             title: `Скасувати відправку ${row.article} × ${pieces(row.quantity)}?`,
@@ -765,23 +875,373 @@ function Shipments({ order }: { order: OrderDetail }) {
             confirmLabel: 'Скасувати відправку',
             danger: true,
         });
-        if (yes) voidRow.mutate(row);
+        if (yes) voidRow.mutate();
     };
 
+    const voided = row.voided_at !== null;
+    return (
+        <li className="flex flex-col gap-2 py-2">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <span className={`tnum ${voided ? 'text-ink-muted line-through' : 'text-ink'}`}>
+                    {!inTruck && (
+                        <>
+                            {kyivDayClock(row.shipped_at)} · {row.shipped_by_name || '—'} ·{' '}
+                        </>
+                    )}
+                    <span className="font-mono font-semibold">{row.article}</span> ×{' '}
+                    {pieces(row.quantity)}
+                    {!inTruck && row.note ? ` · ${row.note}` : ''}
+                </span>
+                {!voided && order.acts.may_void && !voiding && (
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                            setError(null);
+                            setReason('');
+                            setVoiding(true);
+                        }}
+                    >
+                        Скасувати
+                    </Button>
+                )}
+            </span>
+            {voided && (
+                <span className="text-sm text-ink-muted">
+                    Скасовано {kyivDayClock(row.voided_at)} · {row.voided_by_name ?? '—'}:{' '}
+                    {row.void_reason}
+                </span>
+            )}
+            {voiding && (
+                <div className="flex flex-wrap items-end gap-3">
+                    <div className="min-w-0 flex-1 basis-64">
+                        <Input
+                            label="Причина скасування відправки"
+                            inputSize="sm"
+                            maxLength={300}
+                            value={reason}
+                            onChange={(e) => setReason(e.target.value)}
+                            hint="Обов'язково. Її прочитають у журналі."
+                        />
+                    </div>
+                    <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={reason.trim() === ''}
+                        isLoading={voidRow.isPending}
+                        onClick={() => void askVoid()}
+                    >
+                        Скасувати відправку
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={voidRow.isPending}
+                        onClick={() => setVoiding(false)}
+                    >
+                        Не скасовувати
+                    </Button>
+                </div>
+            )}
+            {error && (
+                <p role="alert" className="m-0 text-sm font-semibold text-danger">
+                    {error}
+                </p>
+            )}
+        </li>
+    );
+}
+
+/**
+ * One truck («ЗВ-6», P-183 T6): «Відправка № k · дата, час · хто», its
+ * article rows, the note, then its waybill — the number with the scans by
+ * name, or «ТТН не додано» while it owes both. The holders of either right
+ * (`acts.may_waybill`) add or change the number and add a scan; a scan is
+ * deleted only while the order is in work. A truck whose every row is voided
+ * reads «Відправку № k скасовано» and keeps its waybill. `notice` is the send
+ * form's sentence about a file the server refused — said here, beside the
+ * button that offers the file again.
+ */
+function TruckBlock({
+    order,
+    truck,
+    notice,
+    onFiled,
+}: {
+    order: OrderDetail;
+    truck: OrderTruck;
+    notice: string | null;
+    onFiled: () => void;
+}) {
+    const queryClient = useQueryClient();
+    const confirm = useConfirm();
+    const fileInput = useRef<HTMLInputElement>(null);
+    const [editing, setEditing] = useState(false);
+    const [number, setNumber] = useState('');
+    const [error, setError] = useState<string | null>(null);
+
+    const { acts } = order;
+    const mayWaybill = acts.may_waybill ?? false;
+    const owes = !truck.waybill_number && truck.files.length === 0;
+    const title = truck.voided
+        ? `Відправку № ${truck.number} скасовано`
+        : `Відправка № ${truck.number}`;
+
+    const saveNumber = useMutation({
+        mutationFn: () => ordersApi.setWaybill(order.id, truck.id, number.trim() || null),
+        onSuccess: (detail) => {
+            queryClient.setQueryData(orderKeys.one(detail.id), detail);
+            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+            setEditing(false);
+            setNumber('');
+        },
+        onError: (e) => setError(stationErrorText(e)),
+    });
+    const attach = useMutation({
+        mutationFn: (file: File) => ordersApi.attachWaybill(order.id, truck.id, file),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+            onFiled();
+        },
+        onError: (e) => setError(stationErrorText(e)),
+    });
+    const remove = useMutation({
+        mutationFn: (file: OrderFile) => ordersApi.removeWaybill(order.id, truck.id, file.id),
+        onSuccess: () => void queryClient.invalidateQueries({ queryKey: orderKeys.all }),
+        onError: (e) => setError(stationErrorText(e)),
+    });
+    const download = useMutation({
+        mutationFn: (file: OrderFile) => ordersApi.downloadWaybill(order.id, truck.id, file),
+        onError: (e) => setError(stationErrorText(e)),
+    });
+
+    const pick = (picked: FileList | null) => {
+        setError(null);
+        const file = picked?.[0];
+        if (fileInput.current) fileInput.current.value = '';
+        if (!file) return;
+        const refusal = tooBig(file);
+        if (refusal) {
+            setError(refusal);
+            return;
+        }
+        attach.mutate(file);
+    };
+
+    const askRemove = async (file: OrderFile) => {
+        setError(null);
+        const yes = await confirm({
+            title: `Видалити файл ТТН «${file.filename}»?`,
+            message: `Файл зникне з відправки № ${truck.number} для всіх. Повернути його можна, лише додавши знову.`,
+            confirmLabel: 'Видалити файл',
+            danger: true,
+        });
+        if (yes) remove.mutate(file);
+    };
+
+    const said = error ?? notice;
+    return (
+        <li aria-label={`Відправка № ${truck.number}`} className="flex flex-col gap-1 py-3">
+            <p className="m-0 text-sm tnum">
+                <span className={`font-semibold ${truck.voided ? 'text-ink-muted' : 'text-ink'}`}>
+                    {title}
+                </span>
+                <span className="text-ink-muted">
+                    {' '}
+                    · {kyivDayClock(truck.sent_at)} · {truck.sent_by_name || '—'}
+                </span>
+            </p>
+            <ul className="m-0 list-none p-0">
+                {truck.rows.map((row) => (
+                    <ShipmentRow key={row.id} order={order} row={row} inTruck />
+                ))}
+            </ul>
+            {truck.note && <p className="m-0 text-sm text-ink-muted">{truck.note}</p>}
+            <div className="flex flex-col gap-2 pt-1">
+                <p className="m-0 text-sm">
+                    {truck.waybill_number ? (
+                        <span className="text-ink">
+                            ТТН №{' '}
+                            <span className="font-mono font-semibold">{truck.waybill_number}</span>
+                        </span>
+                    ) : owes ? (
+                        <span className={truck.voided ? 'text-ink-muted' : 'text-warning'}>
+                            ТТН не додано
+                        </span>
+                    ) : (
+                        <span className="text-ink">ТТН</span>
+                    )}
+                </p>
+                {truck.files.length > 0 && (
+                    <ul
+                        aria-label={`Файли ТТН відправки № ${truck.number}`}
+                        className="m-0 list-none p-0"
+                    >
+                        {truck.files.map((file) => (
+                            <li
+                                key={file.id}
+                                className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1"
+                            >
+                                <span className="min-w-0 flex-1 basis-48 truncate text-sm text-ink">
+                                    {file.filename}
+                                </span>
+                                <span className="text-xs text-ink-subtle">
+                                    {fileSize(file.size_bytes)} · {file.uploaded_by_name} ·{' '}
+                                    {kyivDayClock(file.uploaded_at)}
+                                </span>
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => download.mutate(file)}
+                                    aria-label={`Завантажити ${file.filename}`}
+                                >
+                                    Завантажити
+                                </Button>
+                                {acts.may_delete_waybill_file && (
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => void askRemove(file)}
+                                        aria-label={`Видалити файл ${file.filename}`}
+                                    >
+                                        Видалити файл
+                                    </Button>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                {editing ? (
+                    <form
+                        aria-label={`Номер ТТН відправки № ${truck.number}`}
+                        className="flex flex-wrap items-end gap-3"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            setError(null);
+                            saveNumber.mutate();
+                        }}
+                    >
+                        <div className="min-w-0 flex-1 basis-56">
+                            <Input
+                                label="Номер ТТН"
+                                inputSize="sm"
+                                maxLength={40}
+                                value={number}
+                                onChange={(e) => setNumber(e.target.value)}
+                                hint={
+                                    truck.waybill_number
+                                        ? 'До 40 символів. Порожнє поле прибирає номер'
+                                        : 'До 40 символів'
+                                }
+                            />
+                        </div>
+                        <Button type="submit" size="sm" isLoading={saveNumber.isPending}>
+                            Зберегти номер
+                        </Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={saveNumber.isPending}
+                            onClick={() => setEditing(false)}
+                        >
+                            Не змінювати
+                        </Button>
+                    </form>
+                ) : (
+                    mayWaybill && (
+                        <div className="flex flex-wrap items-center gap-2">
+                            {(truck.waybill_number || !truck.voided) && (
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                        setError(null);
+                                        setNumber(truck.waybill_number ?? '');
+                                        setEditing(true);
+                                    }}
+                                >
+                                    {truck.waybill_number ? 'Змінити номер' : 'Додати ТТН'}
+                                </Button>
+                            )}
+                            {!truck.voided && truck.files.length < TRUCK_FILES_MAX && (
+                                <>
+                                    <input
+                                        ref={fileInput}
+                                        type="file"
+                                        aria-label={`Файл ТТН відправки № ${truck.number}`}
+                                        className="sr-only"
+                                        accept=".pdf,.png,.jpg,.jpeg"
+                                        onChange={(e) => pick(e.target.files)}
+                                    />
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        isLoading={attach.isPending}
+                                        onClick={() => fileInput.current?.click()}
+                                    >
+                                        Додати файл
+                                    </Button>
+                                </>
+                            )}
+                        </div>
+                    )
+                )}
+                {said && (
+                    <p role="alert" className="m-0 text-sm font-semibold text-danger">
+                        {said}
+                    </p>
+                )}
+            </div>
+        </li>
+    );
+}
+
+/**
+ * «Відправки» («ЗВ-1»): every truck, newest first, and the form for the next.
+ * The form and «Скасувати» are the plant's acts (`APPROVE_ORDERS`, the
+ * server's `acts`); everyone else, the partner included, reads the rows.
+ * «ЗВ-6»: drawn by truck, each with its waybill, and the head line counts the
+ * trucks still owing it; an older server without `trucks` keeps the flat list.
+ */
+function Shipments({ order }: { order: OrderDetail }) {
+    const [sending, setSending] = useState(false);
+    const [notice, setNotice] = useState<{ truckId: number; text: string } | null>(null);
+
+    const { acts } = order;
+    const rows = order.shipments;
+    // An older server sends no shipments: the old «Відвантажено» stands in «Acts».
+    if (rows === undefined) return null;
+    if (rows.length === 0 && !acts.may_send && !acts.send_refusal) return null;
+
+    const trucks = order.trucks;
+    const owing = order.without_waybill ?? 0;
     return (
         <Card padding="lg" className="min-w-0">
             <CardHeader
                 title="Відправки"
-                subtitle={`Відправлено ${pieces(order.shipped ?? 0)} з ${pieces(order.total)} · залишилось ${pieces(order.remaining ?? 0)}`}
+                subtitle={`Відправлено ${pieces(order.shipped ?? 0)} з ${pieces(order.total)} · залишилось ${pieces(order.remaining ?? 0)}${owing > 0 ? ` · без ТТН: ${owing}` : ''}`}
             />
             <div className="flex flex-col gap-4">
                 {sending ? (
-                    <ShipmentForm order={order} onClose={() => setSending(false)} />
+                    <ShipmentForm
+                        order={order}
+                        onClose={() => setSending(false)}
+                        onSent={(truckId, fileRefusal) =>
+                            setNotice(fileRefusal ? { truckId, text: fileRefusal } : null)
+                        }
+                    />
                 ) : (
                     (acts.may_send || acts.send_refusal) && (
                         <div className="flex flex-wrap items-center gap-3">
                             {acts.may_send && (
-                                <Button variant="success" onClick={() => setSending(true)}>
+                                <Button
+                                    variant="success"
+                                    onClick={() => {
+                                        setNotice(null);
+                                        setSending(true);
+                                    }}
+                                >
                                     Нова відправка
                                 </Button>
                             )}
@@ -793,84 +1253,24 @@ function Shipments({ order }: { order: OrderDetail }) {
                 )}
                 {rows.length === 0 ? (
                     <p className="m-0 text-sm text-ink-muted">Відправок ще не було.</p>
+                ) : trucks ? (
+                    <ul aria-label="Відправки" className="m-0 list-none divide-y divide-line p-0">
+                        {trucks.map((truck) => (
+                            <TruckBlock
+                                key={truck.id}
+                                order={order}
+                                truck={truck}
+                                notice={notice?.truckId === truck.id ? notice.text : null}
+                                onFiled={() => setNotice(null)}
+                            />
+                        ))}
+                    </ul>
                 ) : (
                     <ul aria-label="Відправки" className="m-0 list-none divide-y divide-line p-0">
-                        {rows.map((row) => {
-                            const voided = row.voided_at !== null;
-                            return (
-                                <li key={row.id} className="flex flex-col gap-2 py-2">
-                                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                                        <span
-                                            className={`tnum ${voided ? 'text-ink-muted line-through' : 'text-ink'}`}
-                                        >
-                                            {kyivDayClock(row.shipped_at)} ·{' '}
-                                            {row.shipped_by_name || '—'} ·{' '}
-                                            <span className="font-mono font-semibold">
-                                                {row.article}
-                                            </span>{' '}
-                                            × {pieces(row.quantity)}
-                                            {row.note ? ` · ${row.note}` : ''}
-                                        </span>
-                                        {!voided && acts.may_void && voiding?.id !== row.id && (
-                                            <Button
-                                                size="sm"
-                                                variant="ghost"
-                                                onClick={() => {
-                                                    setError(null);
-                                                    setReason('');
-                                                    setVoiding(row);
-                                                }}
-                                            >
-                                                Скасувати
-                                            </Button>
-                                        )}
-                                    </span>
-                                    {voided && (
-                                        <span className="text-sm text-ink-muted">
-                                            Скасовано {kyivDayClock(row.voided_at)} ·{' '}
-                                            {row.voided_by_name ?? '—'}: {row.void_reason}
-                                        </span>
-                                    )}
-                                    {voiding?.id === row.id && (
-                                        <div className="flex flex-wrap items-end gap-3">
-                                            <div className="min-w-0 flex-1 basis-64">
-                                                <Input
-                                                    label="Причина скасування відправки"
-                                                    inputSize="sm"
-                                                    maxLength={300}
-                                                    value={reason}
-                                                    onChange={(e) => setReason(e.target.value)}
-                                                    hint="Обов'язково. Її прочитають у журналі."
-                                                />
-                                            </div>
-                                            <Button
-                                                size="sm"
-                                                variant="danger"
-                                                disabled={reason.trim() === ''}
-                                                isLoading={voidRow.isPending}
-                                                onClick={() => void askVoid(row)}
-                                            >
-                                                Скасувати відправку
-                                            </Button>
-                                            <Button
-                                                size="sm"
-                                                variant="ghost"
-                                                disabled={voidRow.isPending}
-                                                onClick={() => setVoiding(null)}
-                                            >
-                                                Не скасовувати
-                                            </Button>
-                                        </div>
-                                    )}
-                                </li>
-                            );
-                        })}
+                        {rows.map((row) => (
+                            <ShipmentRow key={row.id} order={order} row={row} inTruck={false} />
+                        ))}
                     </ul>
-                )}
-                {error && (
-                    <p role="alert" className="m-0 text-sm font-semibold text-danger">
-                        {error}
-                    </p>
                 )}
             </div>
         </Card>
@@ -1139,15 +1539,23 @@ export default function OrderPage({
                     </p>
                 )}
                 {order.status === 'shipped' && (
-                    <p className="mt-4 mb-0 rounded-md border border-success/30 bg-success/10 px-4 py-3 text-sm text-ink">
-                        Відвантажено {kyivDayClock(order.shipped_at)} · {order.shipped_by_name}
-                        {counted.shippedStage !== null && counted.shippedStage !== 'ready' && (
-                            <>
-                                <br />
-                                Відвантажено за етапом «{counted.word}».
-                            </>
+                    <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border border-success/30 bg-success/10 px-4 py-3 text-sm text-ink">
+                        <p className="m-0 min-w-0 flex-1 basis-64">
+                            Відвантажено {kyivDayClock(order.shipped_at)} · {order.shipped_by_name}
+                            {counted.shippedStage !== null && counted.shippedStage !== 'ready' && (
+                                <>
+                                    <br />
+                                    Відвантажено за етапом «{counted.word}».
+                                </>
+                            )}
+                        </p>
+                        {/* «ЗВ-7»: the same order goes on — the correction form, under its number. */}
+                        {order.acts.may_continue && (
+                            <Button size="sm" variant="outline" onClick={onEdit}>
+                                Продовжити замовлення
+                            </Button>
                         )}
-                    </p>
+                    </div>
                 )}
                 {notes.length > 0 && (
                     <div

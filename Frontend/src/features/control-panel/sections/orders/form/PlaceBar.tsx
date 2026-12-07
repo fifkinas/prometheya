@@ -91,6 +91,7 @@ const NOTHING_TO_PLACE = 'Додайте виріб — тоді замовле�
 
 export default function PlaceBar({
     editing,
+    continuing = false,
     short,
     total,
     due,
@@ -107,6 +108,8 @@ export default function PlaceBar({
     onBack,
 }: {
     editing: boolean;
+    /** «ЗВ-7»: a shipped order is being continued — the press says it returns it to work. */
+    continuing?: boolean;
     short: boolean;
     total: number;
     due: string | null;
@@ -129,7 +132,7 @@ export default function PlaceBar({
     const card = useRef<HTMLElement>(null);
     const offset = useStuckOffset(card);
     const empty = !editing && lines === 0;
-    const label = pressLabel({ editing, short, total, due, lines, phone });
+    const label = pressLabel({ editing, continuing, short, total, due, lines, phone });
 
     const button = (
         <Button

@@ -16,6 +16,7 @@ import {
 import { orderKeys } from '@/api/queryKeys';
 import { Button, Card, DotRow, Skeleton } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
+import { formatFullDate, todayKyivISO } from '@/lib/date';
 
 import { OrderNo } from '../OrderNo';
 import OrderFiles, { type PendingFile } from './OrderFiles';
@@ -107,6 +108,13 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
     const queryClient = useQueryClient();
     const order = start.kind === 'edit' ? start.order : null;
     const editing = order !== null;
+    // «ЗВ-7» (P-183 C1, C3): a shipped order is continued by this same form; a
+    // term already past is not carried silently — it opens empty and says so.
+    const continuing = order?.status === 'shipped';
+    const lapsed =
+        continuing && order.due_date !== null && order.due_date < todayKyivISO()
+            ? order.due_date
+            : null;
     const draft = start.kind === 'draft' ? start.draft : null;
     const repeat = start.kind === 'repeat' ? start.order : null;
     const phone = useMedia(PHONE);
@@ -120,7 +128,7 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
     const [externalNumber, setExternalNumber] = useState(
         order?.external_number ?? draft?.external_number ?? '',
     );
-    const [due, setDue] = useState(order?.due_date ?? draft?.due ?? '');
+    const [due, setDue] = useState(lapsed ? '' : (order?.due_date ?? draft?.due ?? ''));
     const [note, setNote] = useState(order?.note ?? draft?.note ?? '');
     const [changeNote, setChangeNote] = useState('');
     const [lines, setLines] = useState<Line[]>(() => {
@@ -497,6 +505,11 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
             onTermReadable={setTermReadable}
             onLeave={() => askNow()}
             errors={fieldErrors}
+            dueNote={
+                lapsed && !due
+                    ? `Термін ${formatFullDate(lapsed)} минув — вкажіть новий або залиште порожнім`
+                    : null
+            }
         />
     );
     const stages = <ScanStages route={route} onChange={setRouteAndAsk} error={fieldErrors.route} />;
@@ -504,6 +517,7 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
     const bar = (
         <PlaceBar
             editing={editing}
+            continuing={continuing}
             short={short}
             total={total}
             due={due || null}
@@ -592,12 +606,19 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
                 <h2 className="m-0 text-xl font-semibold tracking-tight text-ink">
                     {order ? (
                         <>
-                            Виправити замовлення <OrderNo id={order.id} />
+                            {continuing ? 'Продовжити замовлення' : 'Виправити замовлення'}{' '}
+                            <OrderNo id={order.id} />
                         </>
                     ) : (
                         'Нове замовлення'
                     )}
                 </h2>
+                {continuing && (
+                    <p className="m-0 max-w-[70ch] text-sm text-ink">
+                        Замовлення відвантажено повністю. Збільште кількість або додайте виріб —
+                        воно повернеться в роботу під тим самим номером.
+                    </p>
+                )}
             </div>
             {wide ? (
                 <div className="grid grid-cols-[minmax(0,62fr)_minmax(0,38fr)] items-start gap-5">

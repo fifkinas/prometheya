@@ -982,8 +982,20 @@ CONSTRAINT_MESSAGES = {
         "Замовлення щойно змінив хтось інший — оновіть сторінку й виправте ще раз"
     ),
     "ck_production_order_revisions_revision": "Номер зміни замовлення не буває від'ємним",
-    "ck_production_order_files_kind": "Файл замовлення — накладна або інший",
+    "ck_production_order_files_kind": "Файл замовлення — накладна, ТТН або інший",
     "ck_production_order_files_size": "Файл до 5 МБ",
+    # «ЗВ-6»: a truck is a row and carries its waybill. The acts check first; these are floors.
+    "ck_production_order_files_waybill_truck": (
+        "Файл ТТН належить відправці, інші файли — замовленню"
+    ),
+    "uq_production_order_trucks_order_number": (
+        "Відправку з таким номером уже записано — оновіть сторінку замовлення і повторіть"
+    ),
+    "uq_production_order_trucks_id_order": "Ця відправка вже існує — оновіть сторінку замовлення",
+    "ck_production_order_trucks_number": "Номер відправки починається з 1",
+    "ck_production_order_trucks_waybill": (
+        "Номер ТТН не може бути порожнім — впишіть його або приберіть"
+    ),
     "ck_production_settings_pick_mode": "Режим вибору на збиранні — both або order",
     # «ДР-7»: the number a run by order offers first.
     "ck_production_settings_label_run_default_quantity": (
@@ -1220,6 +1232,16 @@ CONSTRAINT_MESSAGES = {
     ),
     "fk_production_order_shipments_voided_by": (
         "Вашу картку не знайдено — увійдіть ще раз і повторіть скасування відправки"
+    ),
+    "fk_production_order_trucks_order": (
+        "Замовлення, за яким відправляєте, не знайдено — оновіть список замовлень і повторіть"
+    ),
+    "fk_production_order_shipments_truck": (
+        "Відправку не знайдено в цьому замовленні — оновіть сторінку замовлення і повторіть"
+    ),
+    "fk_production_order_files_truck": (
+        "Відправку не знайдено в цьому замовленні — оновіть сторінку замовлення "
+        "і додайте файл ще раз"
     ),
     # The rights matrix: a tick on a bundle another director just deleted.
     "fk_role_permissions_role_code": (

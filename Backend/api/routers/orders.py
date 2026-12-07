@@ -2,7 +2,8 @@
 
 Every route here is behind MANAGE_ORDERS, the partner's one right and the
 director's; «Відвантажено», a shipment and its void («ЗВ-1») need
-APPROVE_ORDERS, the plant's acts. The
+APPROVE_ORDERS, the plant's acts. A truck's waybill number and scans
+(«ЗВ-6») open for either right: the director sends, the office attaches. The
 partner reaches these from the public internet by password + Telegram, the
 chain that already exists -- nothing here is LAN-bound and nothing here opens
 anything a cookie without the right could read.
@@ -32,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import Permission
 from core.ratelimit import RateLimit
-from core.security import RequirePermission
+from core.security import RequireAnyPermission, RequirePermission
 from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
@@ -48,6 +49,7 @@ _order_files = Depends(RateLimit("order_files", limit=30, window=600))
 
 _may_order = RequirePermission(Permission.MANAGE_ORDERS)
 _may_ship = RequirePermission(Permission.APPROVE_ORDERS)
+_may_waybill = RequireAnyPermission(Permission.APPROVE_ORDERS, Permission.MANAGE_ORDERS)
 
 
 class OrderItemDraft(BaseModel):
@@ -126,6 +128,14 @@ class ShipmentDraft(BaseModel):
 
     lines: list[ShipmentLine] = Field(default_factory=list, max_length=200)
     note: str | None = Field(default=None, max_length=1000)
+    # «ЗВ-6»: the waybill's number, optional; its file follows to the truck the answer names.
+    waybill_number: str | None = Field(default=None, max_length=200)
+
+
+class WaybillDraft(BaseModel):
+    """A truck's waybill number; null or blank clears it («ЗВ-6»)."""
+
+    number: str | None = Field(default=None, max_length=200)
 
 
 class VoidDraft(BaseModel):
@@ -335,19 +345,23 @@ async def send_shipment(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_may_ship),
 ) -> dict:
-    """«Відправити»: one truck, a count per article, capped by the shelf («ЗВ-1»)."""
-    order = await order_service.send_shipment(
+    """«Відправити»: one truck, a count per article, capped by the shelf («ЗВ-1»).
+
+    The answer names the truck («ЗВ-6») so the form sends the waybill's file to it."""
+    order, truck = await order_service.send_shipment(
         db,
         order_id,
         current_user,
         lines=[(line.item_id, line.quantity) for line in data.lines],
         note=data.note,
+        waybill_number=data.waybill_number,
         background_tasks=background_tasks,
     )
     await _told()
     return {
         "status": "success",
         "data": await order_reads.order_detail(db, order.id, current_user),
+        "truck": {"id": truck.id, "number": truck.number},
     }
 
 
@@ -427,5 +441,71 @@ async def delete_file(
 ) -> dict:
     """While the order is in work; a shipped order keeps its papers."""
     await order_service.delete_file(db, order_id, file_id, current_user)
+    await _told()
+    return {"status": "success"}
+
+
+@router.put("/{order_id}/trucks/{truck_id}/waybill", dependencies=[_orders_write])
+async def set_waybill(
+    order_id: int,
+    truck_id: int,
+    data: WaybillDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_waybill),
+) -> dict:
+    """«Додати ТТН» / «Змінити номер»: the truck's waybill number («ЗВ-6»)."""
+    order = await order_service.set_waybill(db, order_id, truck_id, current_user, data.number)
+    await _told()
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order.id, current_user),
+    }
+
+
+@router.post("/{order_id}/trucks/{truck_id}/files", dependencies=[_order_files])
+async def attach_truck_file(
+    order_id: int,
+    truck_id: int,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_waybill),
+) -> dict:
+    """«Додати файл»: a scan of the truck's waybill, read with the same ceiling as an order's paper."""
+    limit = order_service.ORDER_FILE_MAX_BYTES
+    raw = await file.read(limit + 1)
+    if len(raw) > limit:
+        raise HTTPException(status_code=413, detail="Файл до 5 МБ — зменште його або зробіть PDF")
+    row = await order_service.add_truck_file(
+        db, order_id, truck_id, current_user, filename=file.filename, data=raw
+    )
+    await _told()
+    return {"status": "success", "data": file_view(row)}
+
+
+@router.get("/{order_id}/trucks/{truck_id}/files/{file_id}", dependencies=[_orders_read])
+async def download_truck_file(
+    order_id: int,
+    truck_id: int,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_waybill),
+) -> Response:
+    """Always an attachment, never rendered in the page; `nosniff` is global."""
+    row = await order_service.truck_file_bytes(db, order_id, truck_id, file_id)
+    headers = content_disposition(row.filename)
+    headers["Cache-Control"] = "private, no-store"
+    return Response(content=row.data, media_type=row.content_type, headers=headers)
+
+
+@router.delete("/{order_id}/trucks/{truck_id}/files/{file_id}", dependencies=[_orders_write])
+async def delete_truck_file(
+    order_id: int,
+    truck_id: int,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_waybill),
+) -> dict:
+    """«Видалити файл»: while the order is in work; a shipped order keeps its papers."""
+    await order_service.delete_truck_file(db, order_id, truck_id, file_id, current_user)
     await _told()
     return {"status": "success"}

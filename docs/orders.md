@@ -18,6 +18,7 @@ this file describes what is built and grows with each item.
 | У-5b | the norm only at welding and soldering: the assembly and ВТК norms removed (migration `157880891d9a`) | on dev 13.11.2026 |
 | У-7 | the write-off by the assembly scan, behind a «Склад» switch (off until the owner switches it on after a stocktake) | deployed 03.10.2026 |
 | ЗВ-1 | shipments by the truck: a count per article capped by the shelf, the order closes itself, a void reopens it (migration `c7e2a9f4b318`) | on dev 15.11.2026 |
+| ЗВ-6 | a truck is a row: its number in the order, its waybill number and up to three scans (migration `f2b7d9c4a518`) | on dev 07.12.2026 |
 | У-9b | the server side of the new order form (P-167): the draft's date, place and pushed-late orders on the check, the clean term, one press one order (migration `b4e8a2d6c915`), the customers, a refusal's field | on dev 25.11.2026 |
 | У-2c | money on the order — a price per item and a total | not built: the owner's word; needs a new migration after `b7e3d9a2c614` (`e5b8c2f7a931` is on the plant, so it cannot be amended in place) |
 
@@ -121,7 +122,7 @@ as bytea like `catalog_media` (the nightly dump carries them; the weight is in
 |---|---|---|
 | place | `MANAGE_ORDERS` | no customer; no item; > 50 items; a duplicate article; a quantity outside 1…100 000; a due date in the past; an article that does not exist; the shelf is short and `acknowledge_short` is not set (409) |
 | «Довеземо до» | `MANAGE_ORDERS` | the order is not in work; the date is in the past; the note is over 300 |
-| correct | `MANAGE_ORDERS` | shipped or cancelled; a quantity below what was sent («ЗВ-1») or what is made; removing an article that has made packs or any shipment row; nothing changed |
+| correct | `MANAGE_ORDERS` | cancelled; a quantity below what was sent («ЗВ-1») or what is made; removing an article that has made packs or any shipment row; nothing changed. On a shipped order it is the continue («ЗВ-7»): refused when nothing more is owed or a past term is kept |
 | cancel | the placer while nothing is made; `APPROVE_ORDERS` any time | no reason; shipped or cancelled |
 | ship («Відвантажено», kept for an old tab since «ЗВ-1») | `APPROVE_ORDERS` | any article with `ready < quantity` — the sentence names the article and the count; on a short route — the order's own («ЗВ-5») — it names the stage, «… — відвантажити можна після етапу «{stage}» решти». The shipment stores `shipped_stage` (CHECK `ck_production_orders_shipped_stage`) and its journal line adds «, готовність за етапом «{stage}»» when it is not ВТК |
 | attach a file | `MANAGE_ORDERS` | cancelled; over 5 MiB; empty; not PDF / PNG / JPEG / xlsx / docx by its bytes; the eleventh |
@@ -136,8 +137,8 @@ correcting and the check carry it — the customer's two sentences, the number,
 the note, the term, and on `items` the empty or oversized order and, with the
 line's `battery_id`, a duplicate, a quantity out of range, a card that is gone,
 and a correction below what is made or sent. A refusal about the whole order
-(«Нічого не змінено», a short shelf, a shipped or cancelled order) names no
-field and stands above the press. The words do not change: one wording, two
+(«Нічого не змінено», a short shelf, a cancelled order) names no field and
+stands above the press. The words do not change: one wording, two
 places it can stand.
 
 **One press, one order** («У-9b», P-167 D7). The form mints a UUID when it
@@ -156,7 +157,8 @@ the distinct customers of the orders not cancelled, newest first by their
 newest order, at most 20 (`order_reads.customers`) — the suggestions under
 «Замовник», so a typo does not become a second customer. What a viewer may press arrives with the
 order as `acts` (`may_edit`, `may_cancel`, `may_ship`, `ship_refusal`, and since
-«ЗВ-1» `may_send`, `send_refusal`, `may_void`), so a greyed act says why beside it.
+«ЗВ-1» `may_send`, `send_refusal`, `may_void`, since «ЗВ-7» `may_continue`), so a
+greyed act says why beside it.
 The trucks and their rules: «Shipments by the truck» below.
 
 Writes lock the order row (`SELECT … FOR UPDATE`), so two corrections cannot
@@ -255,6 +257,133 @@ sent packs are a neutral segment (`bg-ink-subtle`, never a stage hue) at the far
 left of done, with the row «Відправлено N — на полиці M» under the stage rows;
 the bar never carries more than six parts (sent, done, three boundaries, idle).
 
+## A truck is a row, and it carries its waybill («ЗВ-6», 07.12.2026)
+
+Plan P-183 T1–T7. Until «ЗВ-6» a truck was only the rows one press wrote alike;
+the waybill («ТТН») had nowhere to live but the note.
+
+**The row.** `production_order_trucks` (`f2b7d9c4a518`): `order_id` (CASCADE,
+`fk_production_order_trucks_order`), `number` smallint ≥ 1
+(`ck_production_order_trucks_number`, unique per order
+`uq_production_order_trucks_order_number`, never reused — a voided truck keeps
+its number and the next one takes max + 1, counted under `_locked_order`),
+`sent_at`, `waybill_number` varchar(40) NULL — never blank when set
+(`ck_production_order_trucks_waybill`) — `waybill_by_name`, `waybill_at`, and the
+unique `(id, order_id)` (`uq_production_order_trucks_id_order`) the two composite
+keys below point at. `production_order_shipments.truck_id` is NOT NULL with the
+key `(truck_id, order_id)` → the truck's `(id, order_id)`
+(`fk_production_order_shipments_truck`), so a row cannot ride another order's
+truck. The rows keep `shipped_at`, the sender and the note; the truck reads its
+sender and note from them. Every act that writes shipment rows makes its truck:
+«Відправити», and the old `POST /orders/{id}/ship`.
+
+**The migration** makes one truck per distinct `(order_id, shipped_at,
+shipped_by_id, coalesce(note, ''))` of the rows already written, numbered per
+order by `shipped_at` then the lowest row id, links the rows (the sender
+compared `IS NOT DISTINCT FROM`, so a NULL sender still finds its truck), then
+sets NOT NULL. A `truck_id` naming no truck of its order is cleared first and
+counted; the harness proves it on a filled database with voided rows (stage
+[81/82], `docs/database.md`).
+
+**The waybill is optional at sending and visible while missing** (T2). The send
+body gains `waybill_number` (≤ 40 after the trim, «Номер ТТН — до 40 символів»;
+blank is none). `order_service.WAYBILL_REQUIRED` is false; set true, a send
+without a number is refused with `WAYBILL_MISSING` — the one line that turns
+the visible debt into a refusal if the owner says so. A live truck with neither
+a number nor a scan is a debt: `order_detail.without_waybill` counts them and
+the block's head line gains « · без ТТН: {n}» while n > 0; a fully voided truck
+is no debt.
+
+**The scans** (T3). `production_order_files.truck_id` NULL-able with the key
+`(truck_id, order_id)` → the truck (`fk_production_order_files_truck`); the kind
+gains `waybill`, and CHECK `ck_production_order_files_waybill_truck` holds
+`(kind = 'waybill') = (truck_id IS NOT NULL)`. At most three a truck
+(`TRUCK_FILES_MAX`, «До однієї відправки можна додати не більше трьох файлів
+ТТН»), 5 MiB each, the same `sniff` allowlist; they do not count in the order's
+ten and never appear in the order's own «Файли» (`order_detail.files` holds
+only `truck_id IS NULL`; the order-file routes cannot reach a scan by its id).
+Attached at sending or any time later while the order is not cancelled;
+deleted only while the order is in work — a shipped order keeps its papers.
+
+| act | who | refused when |
+|---|---|---|
+| the number (`PUT /orders/{id}/trucks/{tid}/waybill`, `{number}`; null or blank clears) | `APPROVE_ORDERS` or `MANAGE_ORDERS` | over 40; the order is cancelled («Замовлення скасовано — ТТН до нього не додаються»); the truck is not of this order (404, «Відправку не знайдено в цьому замовленні»). The same value again changes nothing and writes nothing |
+| a scan (`POST /orders/{id}/trucks/{tid}/files`) | either right | empty, over 5 MiB (413), not an allowed type; cancelled; not of this order; a fourth scan (409) |
+| read a scan (`GET …/files/{fid}`) | either right | the file is not of this truck of this order (404) |
+| delete a scan (`DELETE …/files/{fid}`) | either right | the order is not in work (409); not of this truck (404) |
+
+**Two requests, one press** (T4). The form sends the truck (JSON, with the
+number); the answer names it (`truck: {id, number}` beside `data`), and the
+file goes to that truck. A refused file never un-sends the truck: the form
+closes and the truck's block says «Відправку № {k} записано. Файл ТТН не
+додано: {причина}.» beside «Додати файл». A file over 5 MB is refused in the
+browser at the pick, before anything is sent.
+
+**Journal and Telegram** (T7). The truck's line and the `order_shipped` notice
+name it: «Замовлення № N (customer), відправка № k: відправлено …», with «; ТТН
+№ {номер}» when typed at sending, and the notice's header «Відправка № k за
+замовленням № N». The old ship act's line reads «Відвантажив замовлення № N
+(customer), відправка № k: …». A number or a scan added later writes the journal
+only: «Замовлення № N (customer), відправка № k: ТТН № «X»», «…: ТТН: «X» → «Y»»
+(«→ —» when cleared), «…: додано файл ТТН «name»», «…: видалено файл ТТН «name»».
+
+**What a viewer may press.** `acts.may_waybill` — either right and the order not
+cancelled; `acts.may_delete_waybill_file` — either right and the order in work.
+
+**The page** (T6). «Відправки» is drawn by truck, newest first (`order.trucks`):
+«Відправка № k · {дата о час} · {хто}», its article rows (a void stays per row,
+«Скасувати» as before), the note, then «ТТН № {номер}» with the scans by name, or
+«ТТН не додано»; for `may_waybill`: «Додати ТТН» / «Змінити номер» (in place,
+«Зберегти номер»), «Додати файл»; «Видалити файл» asks first. A truck whose every
+row is voided reads «Відправку № k скасовано» and keeps its waybill; it offers
+no new scan. A server without `trucks` keeps the flat list of rows.
+
+**Not in this row:** a sheet of trucks in the xlsx export.
+
+## A closed order goes on under the same number («ЗВ-7», 07.12.2026)
+
+The owner, 06.12.2026: «даже если его закрыли, чтобы можно было добавлять еще и
+продолжать». A shipped order is not a dead end: the customer adds a batch, and
+the plant keeps one number, one history and one row of trucks.
+
+- **The act is the correction** (`PUT /orders/{id}`, `MANAGE_ORDERS`). On a
+  `shipped` order `update_order` accepts it when, after it, some article is owed
+  more than was sent — a raised quantity or a new article. The order goes back
+  to `placed` under its number through `_reopen` (the one reopening, shared with
+  the void of a truck row): `shipped_at`, `shipped_by_name` and `shipped_stage`
+  are cleared, and the next truck that leaves nothing owed closes it again and
+  stamps its stage anew. No new table, no new column, no migration.
+- **Refused:** a continue that owes nothing more — a note alone, the same
+  quantities — 422 «Щоб продовжити замовлення, збільште кількість або додайте
+  виріб» (`where: items`); a quantity below what was sent, as on any correction;
+  a stored term already past kept as it is — 422 «Термін {дата} уже минув —
+  вкажіть новий або приберіть його» (`where: due_date`); a new term follows the
+  placement's rule (not in the past), and a cleared one is accepted. A cancelled
+  order is never continued: 409 «Замовлення скасовано — зміни неможливі,
+  оформіть нове».
+- **The words.** The revision opens with a status marker
+  `{field: "status", old: "shipped", new: "placed"}`, and `order_reads` reads
+  the revision as one line, «Замовлення продовжено: {the changes}». The journal
+  line is the correction's with «; замовлення знову в роботі» at the end; the
+  Telegram notice to the correction's recipients opens with «Замовлення
+  продовжено: № N» and lists the changes without the marker.
+- **The date** (`POST /orders/check` with `order_id`). A shipped order is not in
+  the placed queue; `draft_eta` puts it in as the press would — its own scans,
+  its own ticks and its placement rank (`_shipped_order`), never as a new draft
+  from nothing — so «Завод відповідає» on the continue form dates only what is
+  still to make.
+- **What a viewer may press.** `acts.may_continue` — `MANAGE_ORDERS` and the
+  order `shipped`. The shipped banner of the page carries «Продовжити
+  замовлення» beside «Відвантажено …»; it opens the form of «Виправити» titled
+  «Продовжити замовлення № N», with the line «Замовлення відвантажено повністю.
+  Збільште кількість або додайте виріб — воно повернеться в роботу під тим
+  самим номером.» and the press «Повернути в роботу». A term already past opens
+  empty, with «Термін {дата} минув — вкажіть новий або залиште порожнім» under
+  it until a term is typed. A server without `may_continue` shows no button.
+
+`tests/test_order_continue.py`, `OrderPage.test.tsx` and `OrderForm.test.tsx`
+(«a shipped order goes on»).
+
 ## Components and the shelf («У-6»)
 
 `services/order_stock.py` — a pure read, no writes, so the form, the list, the
@@ -330,7 +459,8 @@ is always `Content-Disposition: attachment` with `Cache-Control: private,
 no-store`; `nosniff` is global.
 
 The kind (`invoice` / `other`) is a query parameter, because the panel's upload
-helper sends the file alone, as every other upload on the site does.
+helper sends the file alone, as every other upload on the site does. The third
+kind, `waybill`, is a truck's scan and goes only through its truck («ЗВ-6» above).
 
 ## How far, and when («У-3», «У-3a»)
 

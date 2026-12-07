@@ -37,6 +37,7 @@ from database.models import (
     ProductionOrder,
     ProductionOrderItem,
     ProductionOrderShipment,
+    ProductionOrderTruck,
     Worker,
 )
 from main import CONSTRAINT_MESSAGES
@@ -223,7 +224,7 @@ async def test_two_trucks_across_two_articles_count_sent_shelf_and_left(
 
     lines = await journal(db, "Директор Відправок")
     assert lines[-1] == (
-        f"Замовлення № {order['id']} (ТОВ «Дніпро-Енерго»): відправлено "
+        f"Замовлення № {order['id']} (ТОВ «Дніпро-Енерго»), відправка № 1: відправлено "
         f"3 × {first.name} (залишилось 2), 1 × {second.name} (залишилось 2); "
         "примітка: Нова пошта"
     )
@@ -580,29 +581,26 @@ async def test_the_schema_holds_the_article_to_its_order_and_a_void_to_its_reaso
     db.add_all([mine, theirs])
     await db.flush()
     item = ProductionOrderItem(order_id=theirs.id, battery_id=card.id, quantity=5, position=0)
-    db.add(item)
+    my_truck = ProductionOrderTruck(order_id=mine.id, number=1, sent_at=now_kyiv())
+    their_truck = ProductionOrderTruck(order_id=theirs.id, number=1, sent_at=now_kyiv())
+    db.add_all([item, my_truck, their_truck])
     await db.flush()
     insert = (
-        "INSERT INTO production_order_shipments (order_id, item_id, quantity, shipped_at, "
-        "voided_at, void_reason) VALUES (:o, :i, :q, now(), :v, :r)"
+        "INSERT INTO production_order_shipments (order_id, item_id, truck_id, quantity, "
+        "shipped_at, voided_at, void_reason) VALUES (:o, :i, :t, :q, now(), :v, :r)"
     )
+    mine_row = {"o": mine.id, "i": item.id, "t": my_truck.id}
+    theirs_row = {"o": theirs.id, "i": item.id, "t": their_truck.id}
     cases = [
+        ({**mine_row, "q": 1, "v": None, "r": None}, "fk_production_order_shipments_item"),
+        # «ЗВ-6»: a row cannot ride another order's truck.
         (
-            {"o": mine.id, "i": item.id, "q": 1, "v": None, "r": None},
-            "fk_production_order_shipments_item",
+            {**theirs_row, "t": my_truck.id, "q": 1, "v": None, "r": None},
+            "fk_production_order_shipments_truck",
         ),
-        (
-            {"o": theirs.id, "i": item.id, "q": 0, "v": None, "r": None},
-            "ck_production_order_shipments_quantity",
-        ),
-        (
-            {"o": theirs.id, "i": item.id, "q": 1, "v": now_kyiv(), "r": " "},
-            "ck_production_order_shipments_void",
-        ),
-        (
-            {"o": theirs.id, "i": item.id, "q": 1, "v": None, "r": "причина"},
-            "ck_production_order_shipments_void",
-        ),
+        ({**theirs_row, "q": 0, "v": None, "r": None}, "ck_production_order_shipments_quantity"),
+        ({**theirs_row, "q": 1, "v": now_kyiv(), "r": " "}, "ck_production_order_shipments_void"),
+        ({**theirs_row, "q": 1, "v": None, "r": "причина"}, "ck_production_order_shipments_void"),
     ]
     for params, constraint in cases:
         assert await _refusal(db, insert, params) == constraint
@@ -657,9 +655,13 @@ async def test_two_trucks_racing_for_one_shelf_cannot_both_leave():
     first, racer = AsyncSessionLocal(), AsyncSessionLocal()
     try:
         await order_service._locked_order(first, order_id)
+        truck = ProductionOrderTruck(order_id=order_id, number=1, sent_at=now_kyiv())
+        first.add(truck)
+        await first.flush()
         first.add(
             ProductionOrderShipment(
                 order_id=order_id,
+                truck_id=truck.id,
                 item_id=item_id,
                 quantity=2,
                 shipped_at=now_kyiv(),
@@ -689,6 +691,9 @@ async def test_two_trucks_racing_for_one_shelf_cannot_both_leave():
         async with AsyncSessionLocal() as cleaner:
             await cleaner.execute(
                 delete(ProductionOrderShipment).where(ProductionOrderShipment.order_id == order_id)
+            )
+            await cleaner.execute(
+                delete(ProductionOrderTruck).where(ProductionOrderTruck.order_id == order_id)
             )
             await cleaner.execute(delete(BatteryUnit).where(BatteryUnit.order_id == order_id))
             await cleaner.execute(delete(ProductionOrder).where(ProductionOrder.id == order_id))
