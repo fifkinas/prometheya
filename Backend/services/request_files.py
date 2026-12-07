@@ -28,7 +28,9 @@ body is read, then is refused with a 429 (`person_turn`). The body then goes to 
 a private temporary folder as it arrives, refused at the ceiling plus one byte
 (`spool`). Pillow and ffprobe run with no transaction open and no connection
 held, at most two at once, a slot waited for at most 60 s, a request's video
-probed for at most 10 s (`prepare_in_turn`). Only then a short transaction
+probed for at most 10 s (`prepare_in_turn`). A thread cannot be cancelled, so
+an upload broken off mid-preparation keeps its slot, its turn and its folder
+until the thread has ended (`to_the_end`). Only then a short transaction
 locks the request row, asks the counts again, writes the file and its row
 (`add_file`). The walk over the volume never runs under that lock.
 
@@ -49,11 +51,11 @@ import os
 import shutil
 import tempfile
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, TypeVar
 
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
@@ -261,6 +263,36 @@ def prepare(path: Path) -> PreparedFile:
     raise ValidationError(UNSUPPORTED)
 
 
+T = TypeVar("T")
+
+
+async def to_the_end(fn: Callable[..., T], *args: Any) -> T:
+    """`fn(*args)` in a thread (invariant 21); a cancelled caller waits for it.
+
+    A thread cannot be cancelled: left alone it would keep running while the
+    caller's `finally` blocks hand back the slot and the turn and remove the
+    folder it reads. So the caller's cancellation is held until the thread
+    ends, its outcome is consumed (no «exception was never retrieved» in the
+    log), and only then the cancellation goes on.
+    """
+    future = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    try:
+        return await asyncio.shield(future)
+    except asyncio.CancelledError:
+        # Every route runs inside anyio cancel scopes (`@app.middleware("http")`
+        # is a BaseHTTPMiddleware), and a cancelled scope cancels again on every
+        # turn of the loop: one more wait would end at once. So the wait goes
+        # on however often the cancellation repeats. The thread is bounded —
+        # the probe's 10 s, one file's copy — and that is the longest a
+        # shutdown waits here.
+        while not future.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait([future])
+        if not future.cancelled():
+            future.exception()  # consumed: no «never retrieved» in the log
+        raise
+
+
 async def prepare_in_turn(path: Path, worker_id: int) -> PreparedFile:
     """`prepare` in a thread (invariant 21), at most two at once in the process.
 
@@ -280,7 +312,7 @@ async def prepare_in_turn(path: Path, worker_id: int) -> PreparedFile:
         )
         raise ServerBusyError(SERVER_BUSY) from None
     try:
-        return await asyncio.to_thread(prepare, path)
+        return await to_the_end(prepare, path)
     finally:
         _PREPARE_SLOTS.release()
 
@@ -331,7 +363,9 @@ async def incoming() -> AsyncIterator[Path]:
     try:
         yield folder / "upload"
     finally:
-        await asyncio.to_thread(functools.partial(shutil.rmtree, folder, ignore_errors=True))
+        # A plain `to_thread` here is cancelled at once inside a cancelled scope,
+        # and a job the pool had not started yet never runs: the folder stayed.
+        await to_the_end(functools.partial(shutil.rmtree, folder, ignore_errors=True))
 
 
 async def spool(chunks: AsyncIterator[bytes], declared: str | None, target: Path) -> None:
@@ -401,11 +435,16 @@ def media_bytes(root: Path | None = None) -> int:
     return total
 
 
+def _part_of(target: Path) -> Path:
+    """The name a file is written under before it is renamed into place."""
+    return target.with_name(f".{target.name}.part")
+
+
 def _write(relative: str, prepared: PreparedFile) -> Path:
     """Write beside, then rename: a half-written file never has the final name."""
     target = MEDIA_DIR / relative
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    temp = target.with_name(f".{target.name}.part")
+    temp = _part_of(target)
     if prepared.content is not None:
         temp.write_bytes(prepared.content)
     elif prepared.source is not None:
@@ -579,8 +618,11 @@ async def add_file(
     """
     req = await _open_request(db, worker, request_id, lock=True, window=False)
     relative = f"{req.id}/{uuid.uuid4().hex}.{_EXTENSIONS[prepared.content_type]}"
-    target = await asyncio.to_thread(_write, relative, prepared)
+    target = MEDIA_DIR / relative
     try:
+        # A cancel while the thread copies waits for the copy to end, so the
+        # clean-up below finds the file it has to remove.
+        await to_the_end(_write, relative, prepared)
         row = WorkerRequestFile(
             request_id=req.id,
             kind=prepared.kind,
@@ -597,8 +639,9 @@ async def add_file(
         db.add(row)
         await db.commit()
     except BaseException:
-        # One unlink, in place: an await here could itself be cancelled.
+        # Unlinks in place: an await here could itself be cancelled.
         target.unlink(missing_ok=True)
+        _part_of(target).unlink(missing_ok=True)
         raise
     await db.refresh(row)
     return file_dict(row)

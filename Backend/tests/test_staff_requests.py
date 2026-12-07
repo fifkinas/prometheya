@@ -19,6 +19,7 @@ No real people: made-up names. Telegram goes to the recorder below, never out.
 """
 
 import asyncio
+import gc
 import io
 import logging
 import subprocess
@@ -1072,17 +1073,17 @@ class TestDisposition:
 
 
 class _HeldPrepare:
-    """`request_files.prepare`, its first call held in its thread until the test lets it go.
+    """`request_files.prepare`, its first `held` calls kept in their threads until the test lets go.
 
     `widest` is the most prepares that ran at once; in a test where every
     upload is one person's, it is that person's.
     """
 
-    def __init__(self):
+    def __init__(self, held: int = 1):
         self.real = request_files.prepare
         self.entered = threading.Event()
         self.release = threading.Event()
-        self.hold = True
+        self.hold = held
         self.lock = threading.Lock()
         self.running = 0
         self.widest = 0
@@ -1091,8 +1092,8 @@ class _HeldPrepare:
         with self.lock:
             self.running += 1
             self.widest = max(self.widest, self.running)
-            holding = self.hold
-            self.hold = False  # only the first call is held
+            holding = self.hold > 0
+            self.hold -= 1  # only the first `held` calls are held
         self.entered.set()
         try:
             if holding:
@@ -1277,6 +1278,118 @@ class TestOnePersonOneTurn:
         leave.set()
         await first
         assert request_files._TURNS == {}
+
+    async def test_a_broken_off_upload_keeps_its_slot_and_turn_until_its_thread_ends(
+        self, client, db, make_worker, auth_cookie, monkeypatch, tmp_path, caplog
+    ):
+        folders: list[Path] = []
+        real_mkdtemp = tempfile.mkdtemp
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+
+        def recorded(*args, **kwargs):
+            kwargs["dir"] = str(scratch)
+            folder = real_mkdtemp(*args, **kwargs)
+            folders.append(Path(folder))
+            return folder
+
+        monkeypatch.setattr(request_files.tempfile, "mkdtemp", recorded)
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Телефон поклав слухавку")
+        held = _HeldPrepare()
+        monkeypatch.setattr(request_files, "prepare", held)
+        caplog.set_level(logging.ERROR, logger="asyncio")
+
+        # A junk body: the orphaned thread ends in an exception nobody awaits
+        # unless the helper consumes it.
+        upload = asyncio.create_task(
+            self._post(client, auth_cookie, person, req.id, b"%PDF-1.7 " + b"x" * 64)
+        )
+        await asyncio.to_thread(held.entered.wait, 5)
+        upload.cancel()
+        for _ in range(10):
+            await asyncio.sleep(0.01)
+
+        assert not upload.done()
+        assert request_files._PREPARE_SLOTS._value == 1
+        assert request_files._TURNS[person.id].lock.locked()
+        assert len(folders) == 1 and folders[0].exists()
+
+        held.release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await upload
+
+        assert request_files._PREPARE_SLOTS._value == 2
+        assert request_files._TURNS == {}
+        assert not folders[0].exists()
+        assert await self._rows(db, req.id) == 0
+        gc.collect()
+        await asyncio.sleep(0)
+        assert not any("never retrieved" in r.getMessage() for r in caplog.records)
+
+    async def test_while_an_orphan_runs_the_next_person_gets_the_free_slot_and_a_third_waits(
+        self, client, db, make_worker, auth_cookie, monkeypatch
+    ):
+        monkeypatch.setattr(request_files, "SLOT_WAIT_S", 0.05)
+        gone, next_one, third = [await make_worker("worker") for _ in range(3)]
+        reqs = [
+            await _written(db, w, kind="bug", message="Черга на слоти")
+            for w in (gone, next_one, third)
+        ]
+        held = _HeldPrepare(held=2)
+        monkeypatch.setattr(request_files, "prepare", held)
+
+        orphan = asyncio.create_task(self._post(client, auth_cookie, gone, reqs[0].id, _png()))
+        await asyncio.to_thread(held.entered.wait, 5)
+        orphan.cancel()
+        second = asyncio.create_task(self._post(client, auth_cookie, next_one, reqs[1].id, _png()))
+        await _until(lambda: held.running == 2)
+        refused = await self._post(client, auth_cookie, third, reqs[2].id, _png())
+
+        assert refused.status_code == 503
+        assert refused.json()["detail"] == request_files.SERVER_BUSY
+        held.release.set()
+        assert (await second).status_code == 200
+        with pytest.raises(asyncio.CancelledError):
+            await orphan
+        assert held.widest == 2
+        assert request_files._PREPARE_SLOTS._value == 2
+        assert request_files._TURNS == {}
+
+    async def test_a_copy_broken_off_mid_write_leaves_no_file_and_no_row(
+        self, db, make_worker, media_dir, monkeypatch, tmp_path
+    ):
+        person = await make_worker("worker")
+        req = await _written(db, person, kind="bug", message="Обірване копіювання")
+        source = tmp_path / "upload.png"
+        source.write_bytes(_png())
+        prepared = request_files.prepare(source)
+        real_write = request_files._write
+        written = threading.Event()
+        release = threading.Event()
+
+        def write_then_wait(relative, prepared):
+            target = real_write(relative, prepared)
+            written.set()
+            release.wait(10)
+            return target
+
+        monkeypatch.setattr(request_files, "_write", write_then_wait)
+
+        task = asyncio.create_task(
+            request_files.add_file(db, person, req.id, prepared, filename="знімок.png")
+        )
+        await asyncio.to_thread(written.wait, 5)
+        task.cancel()
+        for _ in range(10):
+            await asyncio.sleep(0.01)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert [p for p in (media_dir / str(req.id)).rglob("*") if p.is_file()] == []
+        assert await self._rows(db, req.id) == 0
 
     def test_a_requests_video_is_probed_for_ten_seconds_an_instructions_for_thirty(
         self, monkeypatch, tmp_path, caplog
