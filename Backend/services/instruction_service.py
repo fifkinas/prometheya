@@ -120,6 +120,11 @@ STILL_IMAGE_BRANDS = frozenset(
 )
 
 PROBE_TIMEOUT_S = 30
+# How much of a file ffprobe may read (bytes) and how much of it may be decoded
+# to find the streams (microseconds). A phone's MP4 or WebM names its codec and
+# its length in the headers, well inside both; a hostile file gets no further.
+PROBE_SIZE_BYTES = 2_000_000
+PROBE_ANALYZE_US = 2_000_000
 POSTER_TIMEOUT_S = 60
 
 
@@ -202,28 +207,48 @@ def probe_video_details(raw: bytes) -> tuple[str, int | None]:
     with tempfile.TemporaryDirectory(prefix="instruction-") as tmp:
         path = Path(tmp) / "upload"
         path.write_bytes(raw)
-        try:
-            result = subprocess.run(  # noqa: S603 — fixed argv, the path is ours
-                (  # noqa: S607 — ffprobe comes from the image's apt layer, via PATH
-                    "ffprobe",
-                    "-v",
-                    "error",
-                    "-show_entries",
-                    "stream=codec_type,codec_name:format=duration",
-                    "-of",
-                    "json",
-                    str(path),
-                ),
-                check=False,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=PROBE_TIMEOUT_S,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            logger.error(f"[ІНСТРУКЦІЇ] ffprobe недоступний ({type(exc).__name__}: {exc})")
-            raise ProbeUnavailableError(PROBE_MISSING) from exc
+        return probe_video_file(path)
+
+
+def probe_video_file(path: Path) -> tuple[str, int | None]:
+    """`probe_video_details` for bytes already on disk — a 50 MB upload is never read into memory.
+
+    ffprobe reads a stranger's file, and reading a container means running the
+    demuxer and, to fill in what the headers leave out, the decoder over its
+    first packets: `-probesize` and `-analyzeduration` bound how much of it is
+    read and decoded, and the timeout bounds the rest. A probe that runs out
+    of time is the file's fault, not the server's: refused with the same
+    sentence as a file that cannot be read, logged as a warning.
+    """
+    try:
+        result = subprocess.run(  # noqa: S603 — fixed argv, the path is ours
+            (  # noqa: S607 — ffprobe comes from the image's apt layer, via PATH
+                "ffprobe",
+                "-v",
+                "error",
+                "-probesize",
+                str(PROBE_SIZE_BYTES),
+                "-analyzeduration",
+                str(PROBE_ANALYZE_US),
+                "-show_entries",
+                "stream=codec_type,codec_name:format=duration",
+                "-of",
+                "json",
+                str(path),
+            ),
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=PROBE_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        logger.warning(f"[ІНСТРУКЦІЇ] ffprobe gave up on a file after {PROBE_TIMEOUT_S} s")
+        raise ValidationError(VIDEO_UNREADABLE) from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.error(f"[ІНСТРУКЦІЇ] ffprobe cannot be run ({type(exc).__name__}: {exc})")
+        raise ProbeUnavailableError(PROBE_MISSING) from exc
 
     if result.returncode != 0:
         raise ValidationError(VIDEO_UNREADABLE)

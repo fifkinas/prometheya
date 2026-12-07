@@ -10,9 +10,23 @@ as hostile: the pipeline is chosen by magic bytes, never by the browser's
 `Content-Type` or the file name. A photo is decoded and re-encoded to WebP of
 at most 1 600 px (`catalog_media_service.prepare_photo`), which also drops EXIF
 and with it the GPS of somebody's home; HEIC is refused with the sentence that
-names the repair. A video is only probed (`instruction_service.
-probe_video_details`, the codec allowlist) and stored as received: ffmpeg never
-decodes a stranger's stream in the backend container, so there is no poster.
+names the repair. A video is probed (`instruction_service.probe_video_file`,
+the codec allowlist) and stored as received, with no poster. The probe does run
+a stranger's bytes through ffprobe's demuxer and, over the first packets, its
+decoder, inside the backend container: `-probesize`, `-analyzeduration` and a
+timeout bound how much of the file it reads and for how long, and at most two
+files are prepared at once.
+
+**The order of one upload** (the review of 07.12.2026: forty 50 MB uploads
+from one cookie must not take the process's memory or the pool). Every refusal
+that needs no byte of the file — own request, open, inside its 30 minutes,
+under its counts, room on the volume — is answered first, in a short
+transaction, before the body is read (`admit`). The body then goes to a file in
+a private temporary folder as it arrives, refused at the ceiling plus one byte
+(`spool`). Pillow and ffprobe run with no transaction open and no connection
+held, at most two at once (`prepare_in_turn`). Only then a short transaction
+locks the request row, asks the counts again, writes the file and its row
+(`add_file`). The walk over the volume never runs under that lock.
 
 **Where the bytes live.** On the `request_media` volume, `<request id>/<uuid>.
 <ext>`, outside the image, outside the web root and outside the nightly dump
@@ -24,9 +38,14 @@ refused while the words still go.
 """
 
 import asyncio
+import contextlib
+import functools
 import hashlib
 import os
+import shutil
+import tempfile
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
@@ -36,7 +55,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.errors import ConflictError, NotFoundError, ValidationError
+from core.errors import ConflictError, DomainError, NotFoundError, ValidationError
 from core.logger import logger
 from core.permissions import Permission
 from core.timeutils import content_disposition, now_kyiv, start_of_day_kyiv, to_kyiv
@@ -87,6 +106,21 @@ FILE_GONE = "Файл не знайдено на диску сервера. Сл
 WRITTEN_KINDS = ("pay", "other", "bug")
 _EXTENSIONS = {"image/webp": "webp", "video/mp4": "mp4", "video/webm": "webm"}
 
+# Pillow and ffprobe on a stranger's bytes: at most two at once in the process,
+# whatever arrives. A third upload waits here with its body on disk and nothing
+# of the database in its hands.
+_PREPARE_SLOTS = asyncio.Semaphore(2)
+# The body goes to disk in pieces of about this size, each write in a thread.
+SPOOL_FLUSH_BYTES = 1024 * 1024
+# The first bytes kept from the stream, to name the file in a size refusal.
+_HEAD_BYTES = 64
+
+
+class FileTooLargeError(DomainError):
+    """A body past the largest ceiling: refused by size, named by what it is."""
+
+    status_code = 413
+
 
 def megabytes(byte_count: int) -> str:
     """«68 МБ», «2,4 МБ» — the size a person sees in their phone's gallery."""
@@ -114,57 +148,141 @@ def ceiling_for(head: bytes) -> int:
 
 @dataclass(frozen=True)
 class PreparedFile:
+    """What will be stored: a re-encoded photo in memory, or the received video on disk."""
+
     kind: str
-    content: bytes
     content_type: str
+    byte_count: int
+    sha256: str
     width: int | None
     height: int | None
     duration_ms: int | None
+    content: bytes | None = None
+    source: Path | None = None
 
 
 def _is_heic(raw: bytes) -> bool:
     return raw[4:8] == b"ftyp" and raw[8:12] in instruction_service.STILL_IMAGE_BRANDS
 
 
-def prepare(raw: bytes) -> PreparedFile:
+def _sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(functools.partial(handle.read, SPOOL_FLUSH_BYTES), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def prepare(path: Path) -> PreparedFile:
     """Untrusted bytes in, the stored shape out — or the sentence that says why not.
 
-    Synchronous and slow (Pillow, ffprobe): the caller runs it in a thread.
-    A 3D model is a valid instruction attachment and not a request's: refused.
+    Synchronous and slow (Pillow, ffprobe): the caller runs it in a thread,
+    through `prepare_in_turn`. A video is never read into memory — it is
+    probed, hashed and later copied from the file it arrived in. A 3D model is
+    a valid instruction attachment and not a request's: refused.
     """
-    if not raw:
+    byte_count = path.stat().st_size
+    if not byte_count:
         raise ValidationError(EMPTY_FILE)
-    if _is_heic(raw):
+    with path.open("rb") as handle:
+        head = handle.read(_HEAD_BYTES)
+    if _is_heic(head):
         raise ValidationError(HEIC_REFUSED)
-    kind = instruction_service.detect_kind(raw)
+    kind = instruction_service.detect_kind(head)
     if kind == "photo":
-        if len(raw) > MAX_PHOTO_BYTES:
-            raise ValidationError(PHOTO_TOO_LARGE.format(size=megabytes(len(raw))))
-        photo = catalog_media_service.prepare_photo(raw)
+        if byte_count > MAX_PHOTO_BYTES:
+            raise ValidationError(PHOTO_TOO_LARGE.format(size=megabytes(byte_count)))
+        photo = catalog_media_service.prepare_photo(path.read_bytes())
         return PreparedFile(
             kind="photo",
-            content=photo.content,
             content_type=catalog_media_service.PHOTO_CONTENT_TYPE,
+            byte_count=len(photo.content),
+            sha256=hashlib.sha256(photo.content).hexdigest(),
             width=int(photo.report["width"]),
             height=int(photo.report["height"]),
             duration_ms=None,
+            content=photo.content,
         )
     if kind == "video":
-        if len(raw) > MAX_VIDEO_BYTES:
-            raise ValidationError(VIDEO_TOO_LARGE.format(size=megabytes(len(raw))))
-        codec, duration_ms = instruction_service.probe_video_details(raw)
-        content_type = "video/mp4" if raw[4:8] == b"ftyp" else "video/webm"
+        if byte_count > MAX_VIDEO_BYTES:
+            raise ValidationError(VIDEO_TOO_LARGE.format(size=megabytes(byte_count)))
+        codec, duration_ms = instruction_service.probe_video_file(path)
+        content_type = "video/mp4" if head[4:8] == b"ftyp" else "video/webm"
         if content_type == "video/webm" and codec not in instruction_service.WEBM_CODECS:
             raise ValidationError(instruction_service.VIDEO_CONTAINER.format(codec=codec))
         return PreparedFile(
             kind="video",
-            content=raw,
             content_type=content_type,
+            byte_count=byte_count,
+            sha256=_sha256_of(path),
             width=None,
             height=None,
             duration_ms=duration_ms,
+            source=path,
         )
     raise ValidationError(UNSUPPORTED)
+
+
+async def prepare_in_turn(path: Path) -> PreparedFile:
+    """`prepare` in a thread (invariant 21), at most two at once in the process.
+
+    The caller holds no transaction here: whoever waits for a slot waits with
+    nothing of the pool in its hands.
+    """
+    async with _PREPARE_SLOTS:
+        return await asyncio.to_thread(prepare, path)
+
+
+@contextlib.asynccontextmanager
+async def incoming() -> AsyncIterator[Path]:
+    """Where one upload's body lands: a file in a private (0700) temporary folder.
+
+    The folder is removed when the upload ends, refused, stored or broken off.
+    """
+    folder = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="request-file-"))
+    try:
+        yield folder / "upload"
+    finally:
+        await asyncio.to_thread(functools.partial(shutil.rmtree, folder, ignore_errors=True))
+
+
+async def spool(chunks: AsyncIterator[bytes], declared: str | None, target: Path) -> None:
+    """The body into `target` as it arrives, refused the moment it passes the largest ceiling.
+
+    The declared length is checked first (an honest client is refused before
+    a byte is stored), then the stream itself — a client may lie about the
+    length or send none. The refusal names what the file is and how big, from
+    its first bytes (D6a). Memory holds one piece of about a megabyte, never
+    the file.
+    """
+    ceiling = MAX_VIDEO_BYTES
+    head = b""
+    if declared and declared.isdigit() and int(declared) > ceiling:
+        async for chunk in chunks:
+            head = chunk[:_HEAD_BYTES]
+            break
+        raise FileTooLargeError(too_large_refusal(head, int(declared)))
+    total = 0
+    pending: list[bytes] = []
+    pending_bytes = 0
+    handle = await asyncio.to_thread(target.open, "wb")
+    try:
+        async for chunk in chunks:
+            if len(head) < _HEAD_BYTES:
+                head += chunk[: _HEAD_BYTES - len(head)]
+            total += len(chunk)
+            if total > ceiling:
+                raise FileTooLargeError(too_large_refusal(head, total))
+            pending.append(chunk)
+            pending_bytes += len(chunk)
+            if pending_bytes >= SPOOL_FLUSH_BYTES:
+                await asyncio.to_thread(handle.write, b"".join(pending))
+                pending.clear()
+                pending_bytes = 0
+        if pending:
+            await asyncio.to_thread(handle.write, b"".join(pending))
+    finally:
+        await asyncio.to_thread(handle.close)
 
 
 def clean_filename(name: str | None, kind: str, content_type: str) -> str:
@@ -195,13 +313,19 @@ def media_bytes(root: Path | None = None) -> int:
     return total
 
 
-def _write(relative: str, content: bytes) -> None:
+def _write(relative: str, prepared: PreparedFile) -> Path:
     """Write beside, then rename: a half-written file never has the final name."""
     target = MEDIA_DIR / relative
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temp = target.with_name(f".{target.name}.part")
-    temp.write_bytes(content)
+    if prepared.content is not None:
+        temp.write_bytes(prepared.content)
+    elif prepared.source is not None:
+        shutil.copyfile(prepared.source, temp)
+    else:  # pragma: no cover — `prepare` always sets one of the two
+        raise ValueError("a prepared file carries neither bytes nor a source")
     temp.replace(target)
+    return target
 
 
 def path_of(row: WorkerRequestFile) -> Path:
@@ -298,27 +422,26 @@ async def warn_the_programmer(db: AsyncSession, used: int) -> None:
         logger.exception("[ЗВЕРНЕННЯ] Could not warn about the request files' volume")
 
 
-async def add_file(
-    db: AsyncSession,
-    worker: Worker,
-    request_id: int,
-    raw: bytes,
-    *,
-    filename: str | None,
-) -> dict[str, Any]:
-    """One file onto one of the person's own open written requests."""
-    req = (
-        await db.execute(
-            select(WorkerRequest).where(WorkerRequest.id == request_id).with_for_update()
-        )
-    ).scalar_one_or_none()
+async def _open_request(
+    db: AsyncSession, worker: Worker, request_id: int, *, lock: bool, window: bool
+) -> WorkerRequest:
+    """The person's own open written request with room for a file — or the refusal.
+
+    `window` asks the 30 minutes as well: at the door, before the body. The
+    final transaction does not ask it again — a file started inside the window
+    is not refused for the minute its upload took.
+    """
+    query = select(WorkerRequest).where(WorkerRequest.id == request_id)
+    if lock:
+        query = query.with_for_update()
+    req = (await db.execute(query)).scalar_one_or_none()
     if req is None or req.worker_id != worker.id:
         raise NotFoundError(REQUEST_MISSING)
     if req.kind not in WRITTEN_KINDS:
         raise ValidationError(NOT_A_WRITTEN_KIND)
     if req.status != "open":
         raise ConflictError(REQUEST_CLOSED)
-    if req.created_at is not None and now_kyiv() - req.created_at > UPLOAD_WINDOW:
+    if window and req.created_at is not None and now_kyiv() - req.created_at > UPLOAD_WINDOW:
         raise ConflictError(WINDOW_CLOSED)
     count = int(
         (
@@ -333,40 +456,82 @@ async def add_file(
         raise ConflictError(TOO_MANY_FILES)
     if await _files_today(db, worker.id) >= FILES_PER_DAY:
         raise ConflictError(DAY_LIMIT)
-    await _guard_the_volume(db)
+    return req
 
-    prepared = await asyncio.to_thread(prepare, raw)
-    relative = f"{req.id}/{uuid.uuid4().hex}.{_EXTENSIONS[prepared.content_type]}"
-    await asyncio.to_thread(_write, relative, prepared.content)
 
-    row = WorkerRequestFile(
-        request_id=req.id,
-        kind=prepared.kind,
-        content_type=prepared.content_type,
-        byte_count=len(prepared.content),
-        sha256=hashlib.sha256(prepared.content).hexdigest(),
-        storage_path=relative,
-        filename=clean_filename(filename, prepared.kind, prepared.content_type),
-        width=prepared.width,
-        height=prepared.height,
-        duration_ms=prepared.duration_ms,
-        uploaded_by_name=worker.full_name,
-    )
-    db.add(row)
+async def admit(db: AsyncSession, worker: Worker, request_id: int) -> None:
+    """Step one of an upload: every refusal that needs no byte of the file.
+
+    Own request, written kind, open, inside its 30 minutes, under five files
+    and twenty a day, room on the volume — answered before the body is read,
+    so a refused upload costs the server a few queries and not 50 MB. Each
+    step ends its transaction: the walk over the volume runs with no
+    connection held, and the body is then read with none either.
+    """
+    await _open_request(db, worker, request_id, lock=False, window=True)
     await db.commit()
+    await _guard_the_volume(db)
+    await db.commit()
+
+
+async def add_file(
+    db: AsyncSession,
+    worker: Worker,
+    request_id: int,
+    prepared: PreparedFile,
+    *,
+    filename: str | None,
+) -> dict[str, Any]:
+    """The last step: one prepared file onto the request, in one short transaction.
+
+    The row is locked and the counts asked again — files of one request
+    prepared side by side must not make a sixth between them — and only then
+    the file is written and its row inserted. A file written for a row that
+    did not commit is removed again.
+    """
+    req = await _open_request(db, worker, request_id, lock=True, window=False)
+    relative = f"{req.id}/{uuid.uuid4().hex}.{_EXTENSIONS[prepared.content_type]}"
+    target = await asyncio.to_thread(_write, relative, prepared)
+    try:
+        row = WorkerRequestFile(
+            request_id=req.id,
+            kind=prepared.kind,
+            content_type=prepared.content_type,
+            byte_count=prepared.byte_count,
+            sha256=prepared.sha256,
+            storage_path=relative,
+            filename=clean_filename(filename, prepared.kind, prepared.content_type),
+            width=prepared.width,
+            height=prepared.height,
+            duration_ms=prepared.duration_ms,
+            uploaded_by_name=worker.full_name,
+        )
+        db.add(row)
+        await db.commit()
+    except BaseException:
+        # One unlink, in place: an await here could itself be cancelled.
+        target.unlink(missing_ok=True)
+        raise
     await db.refresh(row)
     return file_dict(row)
 
 
-async def own_file(db: AsyncSession, worker: Worker, file_id: int) -> WorkerRequestFile:
-    """A file of one of the person's own requests, or the same 404 for anything else."""
-    row = (
-        await db.execute(
-            select(WorkerRequestFile)
-            .join(WorkerRequest, WorkerRequest.id == WorkerRequestFile.request_id)
-            .where(WorkerRequestFile.id == file_id, WorkerRequest.worker_id == worker.id)
-        )
-    ).scalar_one_or_none()
+async def own_file(
+    db: AsyncSession, worker: Worker, file_id: int, *, without_bugs: bool = False
+) -> WorkerRequestFile:
+    """A file of one of the person's own requests, or the same 404 for anything else.
+
+    `without_bugs` is the view-as mode: a bug report is read by the programmer
+    alone, and somebody looking through the author's screen is not the author.
+    """
+    query = (
+        select(WorkerRequestFile)
+        .join(WorkerRequest, WorkerRequest.id == WorkerRequestFile.request_id)
+        .where(WorkerRequestFile.id == file_id, WorkerRequest.worker_id == worker.id)
+    )
+    if without_bugs:
+        query = query.where(WorkerRequest.kind != "bug")
+    row = (await db.execute(query)).scalar_one_or_none()
     if row is None:
         raise NotFoundError(FILE_MISSING)
     return row
