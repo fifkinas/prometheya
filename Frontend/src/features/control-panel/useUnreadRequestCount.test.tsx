@@ -132,7 +132,7 @@ describe('useUnreadRequestCount («ЗК-4»)', () => {
         vi.mocked(directorApi.seeWorkerRequest).mockResolvedValue({
             status: 'success',
             request: {},
-        } as unknown as Awaited<ReturnType<typeof directorApi.seeWorkerRequest>>);
+        });
         vi.mocked(directorApi.getWorkerRequests)
             .mockResolvedValueOnce(board([row({ id: 31 })]))
             .mockResolvedValue(board([row({ id: 31, seen_at: '2026-12-03T09:40:00+02:00' })]));
