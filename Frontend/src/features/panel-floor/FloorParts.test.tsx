@@ -3,21 +3,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FloorLive } from '@/api/floor.api';
 
-const live = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+const live = vi.hoisted(() => {
+    const box: { current: unknown } = { current: null };
+    return box;
+});
 const frame = vi.hoisted(() => ({ width: 0, height: 0 }));
 
 vi.mock('./useFloorLive', () => ({
-    FLOOR_POLL_MS: 30_000,
     useFloorLive: () => live.current,
 }));
 vi.mock('@/features/panel-overview/useFitHeight', () => ({
     useBoxSize: () => frame,
 }));
 
-import FloorHall, { madeWords, TWO_LINES_MIN_SCALE } from './FloorHall';
+import FloorHall from './FloorHall';
 import FloorStock from './FloorStock';
 import FloorToday from './FloorToday';
-import { FLOOR_POLL_MS } from './useFloorLive';
+import { madeWords, TWO_LINES_MIN_SCALE } from './floorWords';
 
 const ZONE = {
     id: 'zone-a',
@@ -80,7 +82,12 @@ const DATA: FloorLive = {
     },
     shelf: {
         materials: [
-            { name: 'Нікель', unit: 'м', quantity: 5, short: [{ order_number: 'ORD-7', quantity: 15 }] },
+            {
+                name: 'Нікель',
+                unit: 'м',
+                quantity: 5,
+                short: [{ order_number: 'ORD-7', quantity: 15 }],
+            },
             { name: 'Балансир', unit: 'шт', quantity: 44.4, short: [] },
         ],
         orders: [
@@ -107,8 +114,9 @@ beforeEach(() => {
 });
 
 describe('the partner’s floor («ЗВ-4»)', () => {
-    it('polls every thirty seconds', () => {
-        expect(FLOOR_POLL_MS).toBe(30_000);
+    it('polls every thirty seconds', async () => {
+        const real = await vi.importActual<typeof import('./useFloorLive')>('./useFloorLive');
+        expect(real.FLOOR_POLL_MS).toBe(30_000);
     });
 
     it('«Сьогодні»: the foremen in three words and who is on shift by name', () => {
@@ -164,7 +172,9 @@ describe('the partner’s floor («ЗВ-4»)', () => {
     it('says the failure in words and offers a retry', () => {
         live.current = { data: undefined, isPending: false, isError: true, refetch: vi.fn() };
         render(<FloorStock />);
-        expect(screen.getByRole('alert')).toHaveTextContent('Сервер не відповів: цех не прочитано.');
+        expect(screen.getByRole('alert')).toHaveTextContent(
+            'Сервер не відповів: цех не прочитано.',
+        );
         expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
     });
 });

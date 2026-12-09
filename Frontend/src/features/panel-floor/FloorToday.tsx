@@ -56,8 +56,8 @@ export default function FloorToday() {
                     <OverviewCard id="floor-people" title={`На зміні ${count(today.on_shift)}`}>
                         {today.people.length === 0 ? (
                             <CardNote>
-                                Поки жоден бригадир не здав зміну — тут з’являться люди з
-                                поданих відомостей.
+                                Поки жоден бригадир не здав зміну — тут з’являться люди з поданих
+                                відомостей.
                             </CardNote>
                         ) : (
                             <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-x-4 px-4 pb-3 pt-0">

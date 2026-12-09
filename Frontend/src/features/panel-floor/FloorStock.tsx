@@ -3,10 +3,7 @@ import { Badge } from '@/components/ui';
 import { CardNote, OverviewCard } from '@/features/panel-overview/parts';
 
 import FloorFrame from './FloorFrame';
-
-/** «44,4» — a quantity as a person writes it. */
-export const quantityWords = (n: number): string =>
-    n.toLocaleString('uk-UA', { maximumFractionDigits: 4 });
+import { quantityWords } from './floorWords';
 
 const shortWords = (material: FloorMaterial): string =>
     material.short
