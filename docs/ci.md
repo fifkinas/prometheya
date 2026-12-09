@@ -69,6 +69,8 @@ Every deploy is a release number `1.MM.NN`, two digits each, as the owner writes
 
 ## Deploying without taking the plant down
 
+**A push to `main` lands about forty minutes later, so the clock rule is about the swap, not the push** (09.12.2026, run 455). One runner does every job one after another: the deploy re-runs the frontend gate (≈ 20 min) and the backend gate (≈ 19 min) before its own steps, and waits longer still when a dev gate is already on the runner. A push at 16:50 would have swapped the containers at ≈ 17:35, inside the 17:40 export; the run was cancelled while it was still in its gates (nothing on the plant had changed) and pushed again after 18:20. Push to `main` before ≈ 16:30, or after 18:20; before ≈ 02:00, or after 03:45 — and look at the runner first (`ci_runs.sh` on the dev sha: a queued gate is the runner busy).
+
 The deploy job runs on the self-hosted runner **at the factory**, and its order matters:
 
 1. **tag** the running images as `<repo>:previous`;
