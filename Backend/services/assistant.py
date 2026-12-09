@@ -38,10 +38,10 @@ import contextlib
 import re
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import anthropic
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, DomainError, NotFoundError, ValidationError
@@ -650,19 +650,23 @@ async def purge(db: AsyncSession) -> tuple[int, int]:
     """
     settings = await assistant_settings.load(db)
     cutoff = now_kyiv() - timedelta(days=settings.keep_days)
-    messages = (
+    # A DELETE always comes back as a CursorResult; the base `Result` the
+    # stubs name has no `rowcount`.
+    messages = cast(
+        "CursorResult[Any]",
         await db.execute(
             delete(AssistantMessage)
             .where(AssistantMessage.created_at < cutoff)
             .execution_options(synchronize_session=False)
-        )
+        ),
     ).rowcount
-    threads = (
+    threads = cast(
+        "CursorResult[Any]",
         await db.execute(
             delete(AssistantThread)
             .where(AssistantThread.updated_at < cutoff)
             .execution_options(synchronize_session=False)
-        )
+        ),
     ).rowcount
     return int(messages or 0), int(threads or 0)
 
