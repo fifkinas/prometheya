@@ -260,6 +260,12 @@ The owner 05.12.2026 00:00: a person writes to management from «Мій проф
 | ЗК-А0 | The pilot before step 2 (plan P-180): one cloud routine fired by hand on a planted bug in a scratch repository — whether a subagent can change model, what a run draws on, whether a push to a protected branch is refused. After «ЗК-1…3» have carried about twenty real reports. | planned | 06.12.2026 |
 | ЗК-А | Step 2 (plan P-180): a bug report goes to analysis by itself and the programmer gets a proposed fix in Telegram with «Виправити» / «Ні». Nothing changes without his yes; the fix lands on dev first and reaches the plant by an ordinary release; no claude.ai sign-in and no API key on the plant server. Off by default. | planned | 06.12.2026 |
 
+## Scanners — the system to its ideal (05.10.2026)
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| СК-48b | After a reset the card names the road for a person outside the plant — owner 09.12.2026: the HR manager in another building, her password reset by hand, met «Потрібен код з екрана стола», then the bot's «4-значний PIN-код» and a chat lockout. Wording only (plan P-186): the reset's confirm and its toast, a line on the card under a missing password (switch off → turn on «Вхід без QR-коду» above), the switch's own sentence (needed only while there is no password; the daily login is password + Telegram from anywhere), the window is one hour and one code; the bot says «пароль», never «PIN-код». | planned | 09.12.2026 |
+
 ## Batch И — infrastructure
 
 | Item | What | Status | Date |
