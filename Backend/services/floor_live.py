@@ -180,7 +180,7 @@ async def _articles_today(db: AsyncSession) -> dict[int, str]:
             .order_by(StageEvent.workplace_id, StageEvent.scanned_at.desc(), StageEvent.id.desc())
         )
     ).tuples()
-    return dict(rows.all())
+    return {workplace_id: name for workplace_id, name in rows.all() if workplace_id is not None}
 
 
 async def _hall(db: AsyncSession, viewer: Worker) -> dict[str, Any]:
