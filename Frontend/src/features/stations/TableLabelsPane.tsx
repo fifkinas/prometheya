@@ -49,7 +49,7 @@ interface TableLabelsPaneProps {
      * «ДР-4»: «Вийшли не всі» at a run's head opens that run's picker on the
      * card; left out (the table has a run in progress), no run offers it.
      */
-    onPickRun?: (runId: number) => void;
+    onPickRun?: ((runId: number) => void) | undefined;
 }
 
 /**

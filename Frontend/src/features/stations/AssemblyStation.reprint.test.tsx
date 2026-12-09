@@ -84,7 +84,13 @@ describe('«Вийшли не всі» at the assembly table («ДР-4»)', () =
         const run = doneRun();
         vi.spyOn(productionApi, 'createUnits').mockResolvedValue({
             units: run.labels.map(({ serial }) => ({ serial })),
-            battery: { id: 9, name: '16S2P Scooter', display_name: null, norm: 10, norm_weld: null },
+            battery: {
+                id: 9,
+                name: '16S2P Scooter',
+                display_name: null,
+                norm: 10,
+                norm_weld: null,
+            },
             printer_label: run.printer_label,
             run_id: run.run_id,
             printed: null,
@@ -148,7 +154,8 @@ describe('«Вийшли не всі» at the assembly table («ДР-4»)', () =
     });
 
     it('a refused reprint keeps the choice and says the server’s sentence', async () => {
-        const sentence = 'На цьому столі зараз друкується запуск — дочекайтеся, поки він закінчиться.';
+        const sentence =
+            'На цьому столі зараз друкується запуск — дочекайтеся, поки він закінчиться.';
         vi.spyOn(productionApi, 'reprintLabelRun').mockRejectedValue(
             new ApiError(409, { detail: sentence, code: 'table_printing' }),
         );

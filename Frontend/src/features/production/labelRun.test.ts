@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-    canReprintFrom,
-    fateWord,
-    rangeAfter,
-    rangeLabels,
-    rangeLine,
-    tapRange,
-} from './labelRun';
+import { canReprintFrom, fateWord, rangeAfter, rangeLabels, rangeLine, tapRange } from './labelRun';
 import { makeLabelRun, runSerial } from './labelRunFixtures';
 
 /** «ДР-4»: the picker's words and ranges, read from the server's marks. */

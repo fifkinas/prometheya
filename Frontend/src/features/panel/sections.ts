@@ -522,8 +522,8 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
                 parts: printForm('print.boxes'),
             },
             {
-                // «ДР-2» (P-166): the day's unit runs, a state each, read-only
-                // until «ДР-4» gives the opened run its actions.
+                // «ДР-2» (P-166): the day's unit runs, a state each; «ДР-4»
+                // gives the opened run its actions.
                 key: 'runs',
                 skeleton: 'table',
                 label: 'Запуски друку',
