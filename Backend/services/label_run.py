@@ -35,6 +35,15 @@ From «ДР-1» a unit run is minted first and printed after (P-166 D2):
 * `close_undecided` (the nightly job): a run stopped and decided by nobody is
   closed the same way, one line per run in the job's Telegram report.
 
+From «ДР-4» (P-166 D7, «Вийшли не всі»), `reprint_chosen` prints one label or
+a range «з № по №» of a run again as a run of its own: `parent_run_id` points
+at the run the labels belong to, its items are the chosen labels, and it
+prints, stops and continues like any run. Two things differ. A reprint run
+mints nothing, so closing it never erases a unit -- the unit belongs to the
+parent. And each of its labels writes a `reprint` event the moment it is
+counted (`_write_reprints`), never when it is only queued or sent, so a
+reprint that printed nothing leaves no trace in a person's scan list.
+
 No tombstone (`erased_labels`) is written for a dropped label: a tombstone
 counts in «надруковано» as spent paper, and a dropped label was never paper.
 
@@ -69,6 +78,7 @@ from database.models import (
     LabelRun,
     LabelRunItem,
     StageEvent,
+    Worker,
     Workplace,
 )
 from services import unit_labels
@@ -117,6 +127,22 @@ RUN_IS_CLOSED = "Цей запуск друку вже закрито."
 RUN_IS_WHOLE = "У цьому запуску все надруковано — продовжувати чи закривати нічого."
 ANSWER_FIRST = "Спершу скажіть, чи вийшла цілою наклейка {number}."
 ANSWER_FIRST_CODE = "run_answer_first"
+
+# «ДР-4»: the refusals of «Надрукувати вибрані ще раз».
+REPRINT_NOT_IN_RUN = "Наклейки {number} немає в цьому запуску — виберіть номери з його списку."
+REPRINT_NOT_IN_RUN_CODE = "reprint_not_in_run"
+REPRINT_NOTHING = (
+    "Серед вибраних немає наклейки, яку можна надрукувати ще раз: відскановані вже є "
+    "на виробах, а ненадіслані друкує сам запуск кнопкою «Продовжити друк»."
+)
+REPRINT_NOTHING_CODE = "reprint_nothing"
+REPRINT_WHILE_PRINTING = (
+    "Запуск ще друкується — дочекайтеся кінця або зупиніть його, тоді виберіть, що не вийшло."
+)
+REPRINT_TABLE_PRINTING = (
+    "На цьому столі зараз друкується запуск — дочекайтеся, поки він закінчиться."
+)
+REPRINT_TABLE_PRINTING_CODE = "table_printing"
 
 # Who binned a dropped label's unit, for the one moment before it is deleted.
 _BINNED_BY = "Запуск друку закрито"
@@ -249,12 +275,82 @@ async def open_run(
 # =============================================================================
 
 
+@dataclass(frozen=True)
+class _Reprint:
+    """What a reprint run's `reprint` events carry («ДР-4»)."""
+
+    workplace_id: int | None
+    worker_id: int | None
+
+
+async def _reprint_of(db: AsyncSession, run_id: int) -> _Reprint | None:
+    """The reprint run's event context, or None for a run that minted its labels.
+
+    The event names the person the run was asked by at the table; a reprint
+    asked from the panel names nobody -- a manager's press is not a floor
+    person's work, and the run row keeps who pressed.
+    """
+    row = (
+        await db.execute(
+            select(
+                LabelRun.parent_run_id,
+                LabelRun.workplace_id,
+                LabelRun.actor_worker_id,
+                LabelRun.source,
+            ).where(LabelRun.id == run_id)
+        )
+    ).first()
+    if row is None or row.parent_run_id is None:
+        return None
+    worker = None if row.source == "panel" else row.actor_worker_id
+    return _Reprint(workplace_id=row.workplace_id, worker_id=worker)
+
+
+async def _write_reprints(db: AsyncSession, reprint: _Reprint, serials: list[str]) -> None:
+    """One `reprint` event per label of a reprint run that was just counted.
+
+    Called only where a label turns `printed` (and, on the server's own
+    printers, which never answer, where its write is all that will ever be
+    known) -- the rule `reprint_unit` keeps for a single label. Does not
+    commit; the caller's commit carries the event with the label's state.
+    """
+    if not serials:
+        return
+    units = (
+        await db.execute(
+            select(BatteryUnit.id, BatteryUnit.rework_pass).where(BatteryUnit.serial.in_(serials))
+        )
+    ).all()
+    specialization = None
+    if reprint.worker_id is not None:
+        specialization = await db.scalar(
+            select(Worker.specialization).where(Worker.id == reprint.worker_id)
+        )
+    moment = now_kyiv()
+    db.add_all(
+        [
+            StageEvent(
+                unit_id=unit_id,
+                stage="reprint",
+                pass_no=rework_pass,
+                worker_id=reprint.worker_id,
+                specialization_code=specialization,
+                workplace_id=reprint.workplace_id,
+                scanned_at=moment,
+                source="station",
+            )
+            for unit_id, rework_pass in units
+        ]
+    )
+
+
 class _Observer:
     """Writes each label's state the moment `queue_unit_labels` reports it."""
 
-    def __init__(self, db: AsyncSession, run_id: int) -> None:
+    def __init__(self, db: AsyncSession, run_id: int, reprint: _Reprint | None = None) -> None:
         self.db = db
         self.run_id = run_id
+        self.reprint = reprint
         self.seen: dict[str, str] = {}
 
     async def begin(self, token: str) -> None:
@@ -264,6 +360,7 @@ class _Observer:
             abort_run(token)
 
     async def label(self, serial: str, state: str, error: str | None = None) -> None:
+        counted_now = state == PRINTED and self.seen.get(serial) != PRINTED
         self.seen[serial] = state
         moment = now_kyiv()
         values: dict[str, Any] = {"state": state}
@@ -280,6 +377,8 @@ class _Observer:
             .values(**values)
             .execution_options(synchronize_session=False)
         )
+        if counted_now and self.reprint is not None:
+            await _write_reprints(self.db, self.reprint, [serial])
         await self.db.commit()
 
 
@@ -310,7 +409,8 @@ async def execute(
     stops the run with its label in hand `unconfirmed`, and is raised again.
     """
     live = _LIVE.setdefault(run_id, _Live())
-    observer = _Observer(db, run_id)
+    reprint = await _reprint_of(db, run_id)
+    observer = _Observer(db, run_id, reprint)
     marker = unit_labels.RUN_OBSERVER.set(observer)
     printed: list[str] | None = []
     unprinted: list[str] = []
@@ -363,6 +463,7 @@ async def execute(
         unprinted=unprinted,
         seen=observer.seen,
         cause=STOPPED_AT_TABLE if live.stop and unprinted else cause,
+        reprint=reprint,
     )
     if unprinted and detail is None:
         total = sum(len(group.serials) for group in groups)
@@ -381,12 +482,14 @@ async def _settle(
     unprinted: list[str],
     seen: dict[str, str],
     cause: str | None,
+    reprint: _Reprint | None = None,
 ) -> None:
     """Write what each sent label became, then the run's own state and counts.
 
     The observer has written most of it already; this is the reconciliation
     from the answer itself, which is all a test double or the server's own
-    printers (which are not awaited: `printed is None`) report.
+    printers (which are not awaited: `printed is None`) report. A reprint
+    run's labels counted here get their `reprint` event here («ДР-4»).
     """
     moment = now_kyiv()
     owed = set(unprinted)
@@ -399,6 +502,8 @@ async def _settle(
             .values(state=SENT, sent_at=moment)
             .execution_options(synchronize_session=False)
         )
+        if reprint is not None:
+            await _write_reprints(db, reprint, [s for s in sent if s not in owed])
     else:
         done = [s for s in printed if seen.get(s) != PRINTED]
         if done:
@@ -408,6 +513,8 @@ async def _settle(
                 .values(state=PRINTED, confirmed_by=CONFIRM_ACK, done_at=moment, error=None)
                 .execution_options(synchronize_session=False)
             )
+            if reprint is not None:
+                await _write_reprints(db, reprint, done)
         sent_set = set(sent)
         by_state: dict[str, list[str]] = {}
         for serial in owed:
@@ -616,6 +723,10 @@ async def answer_uncertain(db: AsyncSession, run_id: int, came_out: bool | None)
         )
         .execution_options(synchronize_session=False)
     )
+    if came_out:
+        reprint = await _reprint_of(db, run_id)
+        if reprint is not None:
+            await _write_reprints(db, reprint, uncertain)
     return None
 
 
@@ -719,10 +830,14 @@ async def _close(db: AsyncSession, run_id: int, *, detail: str | None) -> dict[s
     Units still `printed` (paper nobody has scanned) are binned and deleted by
     the bin's own delete; a unit already scanned somewhere has its label, so
     its item is counted printed by that scan. An `unconfirmed` label keeps its
-    unit -- the system never erases a label that may exist. Commits.
+    unit -- the system never erases a label that may exist. A reprint run
+    («ДР-4») minted nothing: its labels' units belong to the parent run and
+    stay, whatever the reprint did. Commits.
     """
     moment = now_kyiv()
     never = await _serials_in(db, run_id, _NEVER_SENT)
+    if await db.scalar(select(LabelRun.parent_run_id).where(LabelRun.id == run_id)) is not None:
+        return await _close_reprint(db, run_id, never, detail=detail, moment=moment)
     units = list(
         (
             await db.execute(
@@ -765,6 +880,29 @@ async def _close(db: AsyncSession, run_id: int, *, detail: str | None) -> dict[s
     return {"dropped": len(dropped), "erased": erased, "uncertain": counts[UNCONFIRMED]}
 
 
+async def _close_reprint(
+    db: AsyncSession, run_id: int, never: list[str], *, detail: str | None, moment: datetime
+) -> dict[str, int]:
+    """Close a reprint run: what it never sent is dropped from IT, no unit is touched."""
+    if never:
+        await _set(db, run_id, never, state=DROPPED, done_at=moment)
+    counts = await _counts(db, run_id)
+    await db.execute(
+        update(LabelRun)
+        .where(LabelRun.id == run_id)
+        .values(
+            state=RUN_CLOSED,
+            stop_detail=detail,
+            unprinted=None,
+            printed=counts[PRINTED],
+            finished_at=moment,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return {"dropped": len(never), "erased": 0, "uncertain": counts[UNCONFIRMED]}
+
+
 async def close_if_nothing_printed(db: AsyncSession, run_id: int, detail: str | None) -> bool:
     """The old call's zero-print end: close the run unless a label may have paper.
 
@@ -801,6 +939,187 @@ async def delete_binned_units(db: AsyncSession, ids: list[int]) -> int:
     # A DELETE always comes back as a CursorResult; the base `Result` the
     # session is declared to return is the one that has no rowcount.
     return int(cast("CursorResult[Any]", gone).rowcount)
+
+
+# =============================================================================
+# «Вийшли не всі»: the reprint of the chosen («ДР-4», P-166 D7)
+# =============================================================================
+
+
+async def _label_fates(
+    db: AsyncSession, run: LabelRun, items: list[LabelRunItem]
+) -> dict[str, dict[str, Any]]:
+    """What became of each label after its run, and whether it can be picked again.
+
+    `scanned_at` -- the unit has left `printed` (its first scan at work): the
+    label provably exists and is not offered. `reprinted` -- a reprint run of
+    this run counted it. `pickable` -- the label is paper the system believes
+    in, or may be: `printed`; `sent` once the run is over (the server's own
+    printers never say more); `unconfirmed` once nobody will ask about it any
+    more (a closed or done run -- a stopped run asks its own question). Never
+    a label still owed (`queued`, `failed`: «Продовжити друк» prints it), a
+    dropped one, or one whose unit was binned or erased.
+    """
+    serials = [item.serial for item in items]
+    units = {
+        serial: (int(unit_id), str(stage))
+        for unit_id, serial, stage in (
+            await db.execute(
+                select(BatteryUnit.id, BatteryUnit.serial, BatteryUnit.current_stage).where(
+                    BatteryUnit.serial.in_(serials)
+                )
+            )
+        ).all()
+    }
+    moved = [unit_id for unit_id, stage in units.values() if stage not in ("printed", "discarded")]
+    first_scan: dict[int, datetime] = {}
+    if moved:
+        first_scan = {
+            int(unit_id): at
+            for unit_id, at in (
+                await db.execute(
+                    select(StageEvent.unit_id, func.min(StageEvent.scanned_at))
+                    .where(StageEvent.unit_id.in_(moved), StageEvent.stage != "reprint")
+                    .group_by(StageEvent.unit_id)
+                )
+            ).all()
+        }
+    reprinted = set(
+        (
+            await db.execute(
+                select(LabelRunItem.serial)
+                .join(LabelRun, LabelRun.id == LabelRunItem.run_id)
+                .where(
+                    LabelRun.parent_run_id == run.id,
+                    or_(
+                        LabelRunItem.state == PRINTED,
+                        and_(LabelRunItem.state == SENT, LabelRun.state != RUN_PRINTING),
+                    ),
+                )
+            )
+        ).scalars()
+    )
+    over = run.state in (RUN_DONE, RUN_CLOSED)
+    fates: dict[str, dict[str, Any]] = {}
+    for item in items:
+        unit = units.get(item.serial)
+        stage = unit[1] if unit is not None else None
+        scanned = unit is not None and stage not in ("printed", "discarded")
+        paper = (
+            item.state == PRINTED
+            or (item.state == SENT and run.state != RUN_PRINTING)
+            or (item.state == UNCONFIRMED and over)
+        )
+        at = first_scan.get(unit[0]) if scanned and unit is not None else None
+        fates[item.serial] = {
+            "pickable": paper and stage == "printed",
+            "scanned_at": at.isoformat() if at is not None else None,
+            "scanned": scanned,
+            "reprinted": item.serial in reprinted,
+        }
+    return fates
+
+
+async def reprint_chosen(
+    db: AsyncSession,
+    parent: LabelRun,
+    *,
+    first: str,
+    last: str,
+    workplace_id: int,
+    printer_code: str,
+    actor_id: int | None,
+    source: str,
+) -> tuple[LabelRun, list[Group]]:
+    """«Надрукувати вибрані ще раз»: a run of its own for the chosen labels (D7).
+
+    `first` and `last` are two labels of `parent`; every label between them
+    (both included) that can be picked (`_label_fates`) is printed again, in
+    the parent's order -- one label when they are the same. A number outside
+    this run is refused: a range is a range of ONE run. The run is flushed
+    with `parent_run_id` and its items; the caller commits and prints it.
+    Under the parent's row lock (`locked_run`).
+    """
+    if parent.state == RUN_PRINTING:
+        raise ConflictError(REPRINT_WHILE_PRINTING)
+    items = list(
+        (
+            await db.execute(
+                select(LabelRunItem)
+                .where(LabelRunItem.run_id == parent.id)
+                .order_by(LabelRunItem.position)
+            )
+        ).scalars()
+    )
+    positions = {item.serial: item.position for item in items}
+    for serial in (first, last):
+        if serial not in positions:
+            raise ConflictError(
+                REPRINT_NOT_IN_RUN.format(number=serial_for_people(serial)),
+                code=REPRINT_NOT_IN_RUN_CODE,
+            )
+    low, high = sorted((positions[first], positions[last]))
+    fates = await _label_fates(db, parent, items)
+    chosen = [
+        item.serial
+        for item in items
+        if low <= item.position <= high and fates[item.serial]["pickable"]
+    ]
+    if not chosen:
+        raise ConflictError(REPRINT_NOTHING, code=REPRINT_NOTHING_CODE)
+
+    # A table prints one run at a time; the parent may stay stopped beside
+    # its reprint (its owed labels are still «Продовжити друк»'s), anything
+    # else open at the table is decided first.
+    printing = (
+        await db.execute(
+            select(LabelRun.id).where(
+                LabelRun.workplace_id == workplace_id, LabelRun.state == RUN_PRINTING
+            )
+        )
+    ).first()
+    if printing is not None:
+        raise ConflictError(REPRINT_TABLE_PRINTING, code=REPRINT_TABLE_PRINTING_CODE)
+    undecided = await open_run_of(db, workplace_id)
+    if undecided is not None and undecided.id != parent.id:
+        done = (await _counts(db, undecided.id))[PRINTED]
+        raise ConflictError(
+            RUN_UNDECIDED.format(done=done, total=undecided.requested), code=RUN_UNDECIDED_CODE
+        )
+    await claim_printer(db, printer_code, workplace_id)
+
+    units = {
+        unit.serial: unit
+        for unit in (
+            await db.execute(select(BatteryUnit).where(BatteryUnit.serial.in_(chosen)))
+        ).scalars()
+    }
+    groups: dict[tuple[int, date], Group] = {}
+    for serial in chosen:
+        unit = units[serial]
+        made_on = to_kyiv(unit.created_at).date()
+        key = (unit.battery_id, made_on)
+        if key not in groups:
+            battery = await db.get(BatteryConfig, unit.battery_id)
+            assert battery is not None  # noqa: S101 -- battery_id is RESTRICT, NOT NULL
+            groups[key] = Group(battery, made_on)
+        groups[key].serials.append(serial)
+
+    first_unit = units[chosen[0]]
+    row = await open_run(
+        db,
+        workplace_id=workplace_id,
+        printer_code=printer_code,
+        serials=chosen,
+        actor_id=actor_id,
+        source=source,
+        battery_id=parent.battery_id or first_unit.battery_id,
+        order_id=parent.order_id,
+        created_at=now_kyiv(),
+    )
+    row.parent_run_id = parent.id
+    await db.flush()
+    return row, list(groups.values())
 
 
 # =============================================================================
@@ -874,9 +1193,14 @@ async def run_view(db: AsyncSession, run: LabelRun) -> dict[str, Any]:
         if run.battery_id is not None
         else None
     )
+    # «ДР-4»: once a run is over, each label says what became of it and
+    # whether «Вийшли не всі» may pick it. Not while it prints: the card asks
+    # every second then, and nobody picks from a run in progress.
+    fates = await _label_fates(db, run, items) if run.state != RUN_PRINTING else {}
     return {
         "run_id": run.id,
         "state": run.state,
+        "parent_run_id": run.parent_run_id,
         "workplace_code": table.code if table is not None else None,
         "workplace_label": table.label_uk if table is not None else None,
         "printer_code": run.printer_code,
@@ -901,6 +1225,7 @@ async def run_view(db: AsyncSession, run: LabelRun) -> dict[str, Any]:
                 "serial": item.serial,
                 "state": item.state,
                 "confirmed_by": item.confirmed_by,
+                **fates.get(item.serial, {}),
             }
             for item in items
         ],
@@ -970,6 +1295,7 @@ async def runs_of_day(db: AsyncSession, day: date) -> list[dict[str, Any]]:
                 "owed": tally[QUEUED] + tally[FAILED],
                 "dropped": tally[DROPPED],
                 "confirm_mode": run.confirm_mode,
+                "parent_run_id": run.parent_run_id,
             }
         )
     return out

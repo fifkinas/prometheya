@@ -2003,9 +2003,11 @@ def _short_form(column: Any) -> Any:
 def _paper_of(workplace_id: int) -> Any:
     """The labels this table printed FIRST: the run that minted them was its own.
 
-    A reprint is a run without labels of its own (`label_run_items` is
-    written by the mint alone), so a label reprinted at welding stays the
-    assembly table's -- «a reprint elsewhere changes nothing» (P-169 F1).
+    A single reprint is a run without labels of its own, so a label
+    reprinted at welding stays the assembly table's -- «a reprint elsewhere
+    changes nothing» (P-169 F1). A reprint run of «Вийшли не всі» («ДР-4»)
+    does carry labels, the parent's own again: it is left out
+    (`parent_run_id`), so a label stays under the run that minted it, once.
     Starts from `label_runs` by table, which `ix_label_runs_workplace_created`
     serves.
     """
@@ -2014,6 +2016,7 @@ def _paper_of(workplace_id: int) -> Any:
         .join(LabelRun, LabelRun.id == LabelRunItem.run_id)
         .where(
             LabelRun.workplace_id == workplace_id,
+            LabelRun.parent_run_id.is_(None),
             LabelRunItem.state.in_(PAPER_ITEM_STATES),
         )
     )
@@ -2105,7 +2108,7 @@ async def _label_rows(
             )
             .join(LabelRun, LabelRun.id == LabelRunItem.run_id)
             .outerjoin(Workplace, Workplace.id == LabelRun.workplace_id)
-            .where(LabelRunItem.serial.in_(serials))
+            .where(LabelRunItem.serial.in_(serials), LabelRun.parent_run_id.is_(None))
             .order_by(LabelRunItem.run_id)
         )
     ).all():
@@ -2271,7 +2274,7 @@ async def search_labels(db: AsyncSession, workplace: Workplace, digits: str) -> 
     paper_any = (
         select(LabelRunItem.serial)
         .join(LabelRun, LabelRun.id == LabelRunItem.run_id)
-        .where(LabelRun.workplace_id == workplace.id)
+        .where(LabelRun.workplace_id == workplace.id, LabelRun.parent_run_id.is_(None))
         .subquery()
     )
     here = [
