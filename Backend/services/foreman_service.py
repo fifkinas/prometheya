@@ -611,10 +611,10 @@ async def process_auth_request(
         # tell that account apart from a number that burned the time above.
         if not looks_like_bcrypt(foreman.password_hash):
             await asyncio.to_thread(burn_verification_time, pin_code)
-        _, closed = await _count_a_login_miss(account, source_address, f"№{foreman.unique_code}")
+        _, door_shut = await _count_a_login_miss(account, source_address, f"№{foreman.unique_code}")
         # One warning per account per lockout period, however many addresses
         # are spending their budgets on it.
-        if closed and await redis_client.set(
+        if door_shut and await redis_client.set(
             f"lockout_alert:{foreman.id}", "1", nx=True, ex=door_budget.DOOR_LOCKOUT_SECONDS
         ):
             send_detached(send_tg_alert(foreman.tg_chat_id))
