@@ -146,7 +146,10 @@ describe('useStationChannel', () => {
         vi.useFakeTimers();
         const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
         renderHook(
-            () => useStationChannel('production', [['orders']], true, undefined, { minIntervalMs: 5000 }),
+            () =>
+                useStationChannel('production', [['orders']], true, undefined, {
+                    minIntervalMs: 5000,
+                }),
             { wrapper: wrapper(queryClient) },
         );
         const socket = FakeSocket.instances[0]!;

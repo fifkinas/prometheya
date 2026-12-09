@@ -180,7 +180,15 @@ function OrderLabel({ order, today }: { order: Order; today: string }) {
 }
 
 /** The opened order: the date in a sentence, what is missing in full, the way to the order page. */
-function OrderDetails({ order, colSpan, onOpen }: { order: Order; colSpan: number; onOpen: () => void }) {
+function OrderDetails({
+    order,
+    colSpan,
+    onOpen,
+}: {
+    order: Order;
+    colSpan: number;
+    onOpen: () => void;
+}) {
     return (
         <tr className="border-b border-line bg-surface-raised">
             <td colSpan={colSpan} className="py-2 pr-2 pl-8">

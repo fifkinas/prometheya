@@ -165,20 +165,20 @@ export function articleRows(
     orders: readonly Order[],
     columns: readonly BoardColumn[],
 ): ArticleRow[] {
-    const byArticle = new Map<number, ArticleLine[]>();
+    const byArticle = new Map<number, { first: OrderItem; lines: ArticleLine[] }>();
     for (const order of orders) {
         for (const line of articleLines(order)) {
-            const lines = byArticle.get(line.item.battery_id) ?? [];
-            lines.push(line);
-            byArticle.set(line.item.battery_id, lines);
+            const group = byArticle.get(line.item.battery_id);
+            if (group) group.lines.push(line);
+            else byArticle.set(line.item.battery_id, { first: line.item, lines: [line] });
         }
     }
     return [...byArticle.entries()]
-        .map(([batteryId, lines]) => ({
+        .map(([batteryId, { first, lines }]) => ({
             key: `article-${batteryId}`,
             batteryId,
-            article: lines[0]!.item.article,
-            displayName: lines[0]!.item.display_name,
+            article: first.article,
+            displayName: first.display_name,
             lines,
             cells: sumCells(
                 lines.map((line) => line.cells),

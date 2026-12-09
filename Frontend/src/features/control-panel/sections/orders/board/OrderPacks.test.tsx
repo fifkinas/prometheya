@@ -47,7 +47,10 @@ function renderPacks() {
 }
 
 describe('OrderPacks', () => {
-    beforeEach(() => vi.mocked(ordersApi.units).mockReset());
+    beforeEach(() => {
+        // A block, not an arrow's value: a function returned from beforeEach is run as its teardown.
+        vi.mocked(ordersApi.units).mockReset();
+    });
 
     it('the partner sees no person: no column, and an answer without the key parses', async () => {
         const parsed = OrderUnitsSchema.parse(page());
@@ -55,7 +58,7 @@ describe('OrderPacks', () => {
         renderPacks();
 
         expect(await screen.findByText('0000000101')).toBeInTheDocument();
-        expect(screen.getByText('Спаяно')).toBeInTheDocument();
+        expect(screen.getByRole('cell', { name: 'Спаяно' })).toBeInTheDocument();
         expect(screen.getByText('ще не скановано')).toBeInTheDocument();
         expect(screen.queryByRole('columnheader', { name: 'Хто' })).not.toBeInTheDocument();
         expect(ordersApi.units).toHaveBeenCalledWith(12, { itemId: 70, stage: null, page: 1 });

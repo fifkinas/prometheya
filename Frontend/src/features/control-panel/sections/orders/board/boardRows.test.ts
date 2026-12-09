@@ -49,7 +49,7 @@ describe('the board «В роботі»', () => {
     it('an article line is cumulative and never rises left to right', () => {
         const o = staged(1, FIVE, { assembled: 15, welded: 11, soldered: 8, ready: 6, packed: 1 });
         const cells = lineCells(o, o.items[0]!);
-        const run = FIVE.map((stage) => cells[stage as keyof typeof cells] as number);
+        const run = FIVE.map((stage) => cells[stage as keyof typeof cells] ?? -1);
 
         expect(run).toEqual([15, 11, 8, 6, 1]);
         for (let i = 1; i < run.length; i += 1) expect(run[i]).toBeLessThanOrEqual(run[i - 1]!);
@@ -117,7 +117,9 @@ describe('the board «В роботі»', () => {
         // One row shown: «Всього» is that row.
         const one = orderRows([a], boardColumns([a]));
         expect(sumCells([one[0]!.cells], boardColumns([a]))).toEqual(one[0]!.cells);
-        expect(sumCells([{ welded: null }, { welded: null }], [{ key: 'welded', header: '' }])).toEqual({
+        expect(
+            sumCells([{ welded: null }, { welded: null }], [{ key: 'welded', header: '' }]),
+        ).toEqual({
             welded: null,
         });
     });
@@ -135,7 +137,13 @@ describe('the board «В роботі»', () => {
     });
 
     it('a spoiled column stands only when a pack is spoiled, in the order page’s words', () => {
-        const clean = staged(9, FIVE, { assembled: 1, welded: 1, soldered: 1, ready: 1, packed: 0 });
+        const clean = staged(9, FIVE, {
+            assembled: 1,
+            welded: 1,
+            soldered: 1,
+            ready: 1,
+            packed: 0,
+        });
         expect(boardColumns([clean]).some((c) => c.muted)).toBe(false);
 
         const spoiled = order({ items: [orderItem({ counts: { defect: 2 } })] });

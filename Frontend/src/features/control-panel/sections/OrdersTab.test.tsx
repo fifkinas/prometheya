@@ -242,7 +242,9 @@ describe('OrdersTab', () => {
         await user.click(screen.getByRole('button', { name: 'Відвантажено' }));
 
         expect(
-            await screen.findByText(/Зміна 2 · Мельник Олег · .*: PRO-3S4P-21700-EVE50E: 1000 → 1500 шт/),
+            await screen.findByText(
+                /Зміна 2 · Мельник Олег · .*: PRO-3S4P-21700-EVE50E: 1000 → 1500 шт/,
+            ),
         ).toBeInTheDocument();
     });
 
