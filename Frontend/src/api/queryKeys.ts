@@ -950,3 +950,14 @@ export const homeKeys = {
     /** «Мої звернення» read from home («ЗК-2», D3): no writing, a file count only. */
     requests: () => ['home', 'requests'] as const,
 };
+
+/* «ПМ-1a»: the panel's assistant. `status` decides whether the section shows;
+   a thread is polled while its answer is pending; `settings` is the «Система»
+   card (MANAGE_SYSTEM). */
+export const assistantKeys = {
+    all: ['assistant'] as const,
+    status: () => ['assistant', 'status'] as const,
+    threads: () => ['assistant', 'threads'] as const,
+    thread: (threadId: number) => ['assistant', 'threads', threadId] as const,
+    settings: () => ['assistant', 'settings'] as const,
+};

@@ -38,6 +38,7 @@ import SecurityTab from '@/features/control-panel/sections/SecurityTab';
 import DevicesTab from '@/features/control-panel/sections/DevicesTab';
 import ChangesTab from '@/features/control-panel/sections/ChangesTab';
 import DoorTab from '@/features/control-panel/sections/door/DoorTab';
+import AssistantScreen from '@/features/assistant/AssistantScreen';
 import ForemanDashboard, { type ShiftTab } from '@/TabletApp/components/ForemanDashboard';
 import HRDashboardBody, { type HrTab } from '@/TabletApp/components/HRDashboardDirect';
 import TablesTab from '@/TabletApp/components/tabs/TablesTab';
@@ -656,6 +657,9 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
                     canManageSystem={can('manage_system')}
                 />
             );
+
+        case 'assistant':
+            return <AssistantScreen />;
 
         default:
             return null;

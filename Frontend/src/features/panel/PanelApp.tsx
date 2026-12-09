@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Home, Search } from 'lucide-react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 
@@ -15,6 +16,7 @@ import TopBar from '@/components/layout/TopBar';
 import { panelLinksFor } from '@/components/layout/panelLinks';
 import type { NavItem } from '@/components/layout/types';
 import { useLogout } from '@/features/auth/hooks/useLogout';
+import { assistantShown, withAssistant } from '@/features/assistant/assistantRoutes';
 import GlobalSearch, { type SearchTarget } from '@/features/control-panel/GlobalSearch';
 import ChangesStrip from '@/features/control-panel/changes/ChangesStrip';
 import { freshBySection } from '@/features/control-panel/changes/changesCodes';
@@ -27,6 +29,8 @@ import MyProfileModal from '@/features/profile/MyProfileModal';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import { noteServerBuild } from '@/lib/appUpdate';
+import { assistantApi } from '@/api/assistant.api';
+import { assistantKeys } from '@/api/queryKeys';
 import { toLocalISO } from '@/lib/date';
 import { CardBoundary } from '@/TabletApp/components/CardBoundary';
 import { bundleLabel, rankOf } from '@/lib/roles';
@@ -143,7 +147,19 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
 
     const viewerStep = rankOf(rank, role);
     const rights = { permissions, allowed, rank: viewerStep };
-    const open = openSections(rights);
+    // «ПМ-1a»: «Асистент» is drawn for its right, and without a key only for
+    // whoever can set it up (`assistantShown`).
+    const mayAsk = permissions.includes('use_assistant');
+    const assistantStatus = useQuery({
+        queryKey: assistantKeys.status(),
+        queryFn: assistantApi.status,
+        enabled: mayAsk,
+        staleTime: 60_000,
+    });
+    const open = withAssistant(
+        openSections(rights),
+        assistantShown(assistantStatus.data, assistantStatus.isError),
+    );
     // The items of the eight-section panel this session opens: the bundle's
     // list, the search and the «нове» marks still speak in their ids.
     const openIds = new Set(

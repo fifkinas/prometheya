@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.routers import (
     accesses,
     admin,
+    assistant,
     audio,
     auth,
     battery_colors,
@@ -1300,6 +1301,25 @@ CONSTRAINT_MESSAGES = {
     "fk_workplace_bindings_workplace": (
         "Стіл, за який закріплюють людину, не знайдено — оновіть сторінку стола і повторіть"
     ),
+    # «ПМ-1a»: the panel's assistant.
+    "fk_assistant_threads_worker_id": "Картку людини не знайдено — розмову не створено",
+    "ck_assistant_threads_title": "Розмова без назви — напишіть питання",
+    "fk_assistant_messages_thread_id": "Розмову не знайдено — оновіть сторінку",
+    "ck_assistant_messages_role": "Повідомлення може бути лише питанням або відповіддю",
+    "ck_assistant_messages_status": "Невідомий стан відповіді",
+    "ck_assistant_messages_question": "Питання порожнє або довше за 2000 символів",
+    "ck_assistant_messages_answer": "Відповідь записано не повністю — спробуйте ще раз",
+    "ck_assistant_messages_error": "Невідома причина помилки відповіді",
+    "ck_assistant_messages_tokens": "Кількість токенів не може бути від'ємною",
+    "ck_assistant_usage_days_counts": "Лічильник асистента не може бути від'ємним",
+    "ck_assistant_settings_singleton": "Налаштування асистента зберігаються одним рядком",
+    "ck_assistant_settings_model": (
+        "Назва моделі має починатися з «claude-» і містити лише малі літери, цифри, крапки й дефіси"
+    ),
+    "ck_assistant_settings_questions": "Питань на людину за день — від 1 до 1000",
+    "ck_assistant_settings_budget": "Бюджет токенів на місяць — від 1 000 до 10 000 000 000",
+    "ck_assistant_settings_keep_days": "Зберігати розмови — від 1 до 3650 днів",
+    "ck_assistant_settings_price": "Ціна за мільйон токенів має бути більшою за нуль",
 }
 
 
@@ -1479,6 +1499,8 @@ app.include_router(battery_colors.router)
 app.include_router(people.router)
 # «СК-45»: the door from home and its read-only cabinet, under /api/v1/home.
 app.include_router(home.router)
+# «ПМ-1a»: the panel's assistant under /api/v1/assistant -- off without a key.
+app.include_router(assistant.router)
 
 
 @app.get("/")

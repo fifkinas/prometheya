@@ -53,7 +53,7 @@ const DIRECTOR = [
 const FOREMAN = ['submit_reports', 'print_labels', 'register_workers', 'view_all_logs'];
 
 describe('the registry («Р-27d», P-105b)', () => {
-    it('is the ten sections of the table, in its order', () => {
+    it('is the ten sections of the table, in its order, and the assistant last («ПМ-1a»)', () => {
         expect(PANEL_SECTIONS.map((s) => s.label)).toEqual([
             'Огляд',
             'Зміна',
@@ -65,6 +65,7 @@ describe('the registry («Р-27d», P-105b)', () => {
             'Склад',
             'Система',
             'Безпека',
+            'Асистент',
         ]);
     });
 
@@ -82,6 +83,7 @@ describe('the registry («Р-27d», P-105b)', () => {
             'Склад: Залишки · Рухи · Склади · Авто-списання',
             'Система: Стан · Робочий день · Пристрої · Принтери · Звук · Нововведення',
             'Безпека: Доступи й ключі · Журнал',
+            'Асистент: Розмови',
         ]);
         for (const section of PANEL_SECTIONS) {
             for (const tab of section.tabs) expect(tab.label).not.toBe(section.label);
@@ -104,7 +106,9 @@ describe('the registry («Р-27d», P-105b)', () => {
         for (const { id } of NAV) expect(SOURCES[id]?.behindDoor).toBe(true);
         expect(SOURCES.shift.behindDoor).toBe(false);
         expect(SOURCES.staff.behindDoor).toBe(false);
-        expect(Object.keys(SOURCE_HOME)).toHaveLength(NAV.length + 3);
+        // «ПМ-1a»: the assistant, on its own right and never behind the door.
+        expect(SOURCES.assistant.behindDoor).toBe(false);
+        expect(Object.keys(SOURCE_HOME)).toHaveLength(NAV.length + 4);
     });
 
     it('sends every source home to a tab that exists', () => {

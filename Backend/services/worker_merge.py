@@ -196,6 +196,8 @@ def _r(label: str) -> Rule:
 
 
 MERGE_RULES: dict[str, Rule] = {
+    # «ПМ-1a»: one person's conversations, so they follow the card that stays.
+    "assistant_threads.worker_id": _r("розмови з асистентом"),
     "attendance_audit.director_id": _r("правки явки (хто правив)"),
     "attendance_history.worker_id": _r("історія явки"),
     "attendance_resets.worker_id": Rule(
@@ -387,6 +389,8 @@ EMPTY_GOES: frozenset[str] = frozenset(
         "trainee_promotions.worker_id",
         "worker_requests.worker_id",
         "workplace_bindings.worker_id",
+        # «ПМ-1a»: a help-desk conversation, purged by age anyway.
+        "assistant_threads.worker_id",
     }
 )
 # Marks: absence marks and untouched prefills go (voided first); a present

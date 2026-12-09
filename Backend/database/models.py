@@ -7751,3 +7751,203 @@ class WorkerDistinctPair(Base):
         UniqueConstraint("worker_a_id", "worker_b_id", name="uq_worker_distinct_pairs"),
         Index("ix_worker_distinct_pairs_b", "worker_b_id"),
     )
+
+
+# -- «ПМ-1a» (P-104a, 10.12.2026): the panel's assistant ----------------------
+# The model ids the setting accepts: «claude-» and lower-case letters, digits,
+# dots and hyphens. A typo still reaches the API and fails there with the
+# service-down sentence; what the CHECK keeps out is a value that is not a
+# model id at all.
+ASSISTANT_MODEL_PATTERN = "^claude-[a-z0-9.-]{1,60}$"
+
+
+class AssistantThread(Base):
+    """One conversation with the panel's assistant, its owner's only («ПМ-1a» D8).
+
+    Nobody else reads a thread — not the director, not the programmer: the
+    routes filter by the cookie's person and answer 404 for anybody else's id.
+    «Видалити розмову» sets `hidden_at`; the row and its messages stay until
+    the purge job, which removes every thread whose last activity is older
+    than «Зберігати розмови» — the owner's words of 11.11.2026, a named
+    exception to batch «Ш» (nothing business is deleted): a conversation with
+    a help desk is not a business record.
+    """
+
+    __tablename__ = "assistant_threads"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    worker_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_assistant_threads_worker_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    # The first question, cut to fit; the list on the left reads it.
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # The last question or answer; the list sorts by it and the purge reads it.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("length(btrim(title)) > 0", name="ck_assistant_threads_title"),
+        # The list on the left: one person's visible threads, newest first.
+        Index(
+            "ix_assistant_threads_worker_updated",
+            "worker_id",
+            "updated_at",
+            postgresql_where=sa_text("hidden_at IS NULL"),
+        ),
+        # The purge reads every thread by age, hidden or not.
+        Index("ix_assistant_threads_updated", "updated_at"),
+    )
+
+
+class AssistantMessage(Base):
+    """A question or an answer in a thread («ПМ-1a» D8, D9).
+
+    The POST writes the question (`role='user'`, `status='done'`) and an empty
+    answer (`role='assistant'`, `status='pending'`) in one transaction and
+    returns; a background task fills the answer, its token counts and the
+    model, or marks it `failed` with a code the screen turns into a sentence.
+    `reading` is the tool the task is running right now — the screen says
+    «Читаю залишки складу…» from it while it polls.
+
+    The text of a question is what the person typed, phone-shaped strings
+    already refused (`services/assistant.py`); an answer is the model's text,
+    rendered on the screen as safe text, never HTML.
+    """
+
+    __tablename__ = "assistant_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    thread_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(
+            "assistant_threads.id", name="fk_assistant_messages_thread_id", ondelete="CASCADE"
+        ),
+        nullable=False,
+    )
+    role: Mapped[str] = mapped_column(String(10), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reading: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("role IN ('user', 'assistant')", name="ck_assistant_messages_role"),
+        CheckConstraint(
+            "status IN ('pending', 'done', 'failed')", name="ck_assistant_messages_status"
+        ),
+        # A question is written whole, with its words; only an answer waits.
+        CheckConstraint(
+            "role = 'assistant' OR (status = 'done' AND text IS NOT NULL "
+            "AND length(btrim(text)) > 0 AND length(text) <= 2000)",
+            name="ck_assistant_messages_question",
+        ),
+        # A finished answer has words; a failed one names why; a pending one
+        # has neither yet.
+        CheckConstraint(
+            "role = 'user' "
+            "OR (status = 'done' AND text IS NOT NULL AND error_code IS NULL "
+            "    AND answered_at IS NOT NULL) "
+            "OR (status = 'failed' AND error_code IS NOT NULL AND answered_at IS NOT NULL) "
+            "OR (status = 'pending' AND error_code IS NULL AND answered_at IS NULL)",
+            name="ck_assistant_messages_answer",
+        ),
+        CheckConstraint(
+            "error_code IS NULL OR error_code IN ('no_key', 'unavailable')",
+            name="ck_assistant_messages_error",
+        ),
+        CheckConstraint(
+            "input_tokens >= 0 AND output_tokens >= 0 "
+            "AND cache_read_tokens >= 0 AND cache_write_tokens >= 0",
+            name="ck_assistant_messages_tokens",
+        ),
+        Index("ix_assistant_messages_thread", "thread_id", "id"),
+        # The purge removes messages by age inside a thread that is still alive.
+        Index("ix_assistant_messages_created", "created_at"),
+    )
+
+
+class AssistantUsageDay(Base):
+    """The plant's assistant use for one Kyiv day («ПМ-1a» D7): the money guard.
+
+    Questions asked and the token counts the API reported, summed with
+    `INSERT … ON CONFLICT (day) DO UPDATE` (invariant 8). No person and no
+    text, so the purge of conversations leaves it alone: «Система» reads the
+    month from here and the budget is checked against it.
+    """
+
+    __tablename__ = "assistant_usage_days"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    questions: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    cache_write_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+
+    __table_args__ = (
+        CheckConstraint(
+            "questions >= 0 AND input_tokens >= 0 AND output_tokens >= 0 "
+            "AND cache_read_tokens >= 0 AND cache_write_tokens >= 0",
+            name="ck_assistant_usage_days_counts",
+        ),
+    )
+
+
+class AssistantSettings(Base):
+    """The assistant's five settings, one row («ПМ-1a» D6, D7, D8).
+
+    Not seeded: a database without the row reads the defaults
+    (`services/assistant_settings.py`), the same as `hik_settings`. The price
+    per million tokens is empty until somebody types it — prices are not
+    written into the code, so «Система» shows money only from a typed one.
+    """
+
+    __tablename__ = "assistant_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model: Mapped[str] = mapped_column(
+        String(80), nullable=False, server_default="claude-sonnet-5-5"
+    )
+    questions_per_day: Mapped[int] = mapped_column(Integer, nullable=False, server_default="40")
+    monthly_token_budget: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default="2000000"
+    )
+    keep_days: Mapped[int] = mapped_column(Integer, nullable=False, server_default="90")
+    price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(12, 4), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_assistant_settings_singleton"),
+        CheckConstraint(f"model ~ '{ASSISTANT_MODEL_PATTERN}'", name="ck_assistant_settings_model"),
+        CheckConstraint(
+            "questions_per_day BETWEEN 1 AND 1000", name="ck_assistant_settings_questions"
+        ),
+        CheckConstraint(
+            "monthly_token_budget BETWEEN 1000 AND 10000000000",
+            name="ck_assistant_settings_budget",
+        ),
+        CheckConstraint("keep_days BETWEEN 1 AND 3650", name="ck_assistant_settings_keep_days"),
+        CheckConstraint(
+            "price_per_million IS NULL OR price_per_million > 0",
+            name="ck_assistant_settings_price",
+        ),
+    )

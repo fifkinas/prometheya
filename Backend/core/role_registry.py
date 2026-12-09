@@ -320,6 +320,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «ЗК-1»: the workers' «Звернення» of the topic «Інше» — the
             # owner's «директор і HR» (`OWNERS_ONLY_PERMISSIONS`).
             Permission.ANSWER_STAFF_REQUESTS,
+            # «ПМ-1a»: the panel's assistant, from «Груп лідер» up.
+            Permission.USE_ASSISTANT,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -417,6 +419,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # bundle's alone (`PROGRAMMER_ONLY_PERMISSIONS`).
             Permission.ANSWER_STAFF_REQUESTS,
             Permission.ANSWER_BUG_REPORTS,
+            # «ПМ-1a»: every right, so the assistant too.
+            Permission.USE_ASSISTANT,
         ],
     ),
     # The person who settles the working day, one step under the two who own
@@ -519,6 +523,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # 06.12.2026, «ДЛ-2»: the merge of duplicate cards, by the rank-5
             # rule above and by the owner's own list.
             Permission.MERGE_WORKERS,
+            # «ПМ-1a»: the panel's assistant, by the rank-5 rule above.
+            Permission.USE_ASSISTANT,
         ],
     ),
     "sub_admin": RoleRecord(
