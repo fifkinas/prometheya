@@ -829,6 +829,14 @@ export const orderKeys = {
     all: ['orders'] as const,
     list: (status: string) => ['orders', 'list', status] as const,
     one: (id: number) => ['orders', 'one', id] as const,
+    /**
+     * «ЗВ-2»: the packs behind one article line of the board, one page of one
+     * stage. Under `orders`, so a write refreshes an open list; `unitsAll` is
+     * the prefix a scan on the `production` topic refetches.
+     */
+    unitsAll: () => ['orders', 'units'] as const,
+    units: (id: number, itemId: number, stage: string | null, page: number) =>
+        ['orders', 'units', id, itemId, stage, page] as const,
     articles: () => ['orders', 'articles'] as const,
     /** «Замовник»'s suggestions on the order form («У-9a»). */
     customers: () => ['orders', 'customers'] as const,

@@ -25,8 +25,7 @@ import {
     Skeleton,
     useConfirm,
 } from '@/components/ui';
-import type { WorkStage } from '@/api/productivity.api';
-import { BAR_STAGES, STAGE_LOOK, type BarStage } from '@/features/production/stageColors';
+import { STAGE_LOOK, type BarStage } from '@/features/production/stageColors';
 import { unitStageLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
@@ -38,7 +37,7 @@ import { OrderNo } from './OrderNo';
 import { draftWhen, readDraft, useDraftOwner, type StoredDraft } from './form/useOrderDraft';
 import { EtaBlock, OrderProgress } from './OrderProgress';
 import OrderStockLines from './OrderStockLines';
-import { passedByStage } from './stageBar';
+import { itemPacked, itemPassed, itemStages } from './stageBar';
 import {
     FILE_KIND_WORDS,
     FLOW_STAGES,
@@ -58,14 +57,6 @@ interface ItemColumn {
     cell: (item: OrderItem) => number;
 }
 
-/** A route stage as the work stage `item.passed` names it (`core/eta.ROUTE_STAGE`). */
-const WORK_STAGE: Partial<Record<BarStage, WorkStage>> = {
-    assembled: 'assembled',
-    welded: 'welded',
-    soldered: 'soldered',
-    ready: 'testing',
-};
-
 /**
  * The stage columns of the items table («ЗВ-2b»): what each article has
  * PASSED, as the bar's rows count it, under the bar's words.
@@ -81,21 +72,10 @@ const WORK_STAGE: Partial<Record<BarStage, WorkStage>> = {
 function passedColumns(order: OrderDetail): ItemColumn[] | null {
     if (!order.items.every((item) => item.bar || item.passed)) return null;
     const route = order.route_stages;
-    const withBar = order.items.find((item) => item.bar)?.bar;
-    const stages: BarStage[] = withBar
-        ? passedByStage(withBar, route).map((p) => p.stage)
-        : BAR_STAGES.filter(
-              (stage) => WORK_STAGE[stage] && (route === undefined || route.includes(stage)),
-          );
-    const packedOf = (item: OrderItem) => item.bar?.packed ?? item.packed ?? 0;
-    const passedOf = (item: OrderItem, stage: BarStage): number => {
-        if (item.bar) {
-            return passedByStage(item.bar, route).find((p) => p.stage === stage)?.passed ?? 0;
-        }
-        if (stage === 'packed') return item.packed ?? 0;
-        const work = WORK_STAGE[stage];
-        return work ? (item.passed?.[work] ?? 0) : 0;
-    };
+    // The same three helpers the board «В роботі» reads («ЗВ-2»): one number per word.
+    const stages = itemStages(order.items, route);
+    const packedOf = (item: OrderItem) => itemPacked(item);
+    const passedOf = (item: OrderItem, stage: BarStage): number => itemPassed(item, stage, route);
     const columns: ItemColumn[] = [
         {
             key: 'printed',

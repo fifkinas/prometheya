@@ -601,6 +601,100 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
     return view
 
 
+# «ЗВ-2»: the packs behind one article line of the board, a page at a time.
+UNITS_PAGE = 200
+
+
+async def order_units(
+    db: AsyncSession,
+    order_id: int,
+    item_id: int,
+    viewer: Worker,
+    stage: str | None = None,
+    page: int = 1,
+) -> dict[str, Any]:
+    """The packs of one article of one order («ЗВ-2», P-91 §2): «провалиться в батареї».
+
+    Bounded: 200 a page, the serials in mint order, so a page never shifts
+    under a reader while the floor scans. Three queries whatever the page --
+    the count, the page, and the last scan of each pack on it (`DISTINCT ON`
+    over `ix_stage_events_unit_scanned`); the units by `ix_battery_units_order_stage`.
+    A reprint is paper, not a scan, so it is never «the last scan».
+
+    The person on a pack names the plant's people: only a `VIEW_PRODUCTION`
+    holder gets the key at all (the «Хто робив» rule of «У-3»), and below the
+    stealth gate a hidden person reads «приховано».
+    """
+    order = await load_order(db, order_id)
+    item = next((i for i in order.items if i.id == item_id), None)
+    if item is None:
+        raise NotFoundError("Цього виробу в замовленні немає — оновіть сторінку")
+    where = [BatteryUnit.order_id == order.id, BatteryUnit.battery_id == item.battery_id]
+    if stage is not None:
+        where.append(BatteryUnit.current_stage == stage)
+    total = int(
+        (await db.execute(select(func.count()).select_from(BatteryUnit).where(*where))).scalar_one()
+    )
+    pages = max(1, -(-total // UNITS_PAGE))
+    page = min(max(1, page), pages)
+    rows = (
+        await db.execute(
+            select(BatteryUnit.id, BatteryUnit.serial, BatteryUnit.current_stage)
+            .where(*where)
+            .order_by(BatteryUnit.serial)
+            .offset((page - 1) * UNITS_PAGE)
+            .limit(UNITS_PAGE)
+        )
+    ).all()
+    ids = [row.id for row in rows]
+    last: dict[int, tuple[datetime, int | None]] = {}
+    if ids:
+        scans = await db.execute(
+            select(StageEvent.unit_id, StageEvent.scanned_at, StageEvent.worker_id)
+            .where(StageEvent.unit_id.in_(ids), StageEvent.stage != "reprint")
+            .order_by(StageEvent.unit_id, StageEvent.scanned_at.desc(), StageEvent.id.desc())
+            .distinct(StageEvent.unit_id)
+        )
+        last = {unit_id: (at, worker_id) for unit_id, at, worker_id in scans.all()}
+    shows_people = Permission.VIEW_PRODUCTION in permissions_for(viewer)
+    names: dict[int, str] = {}
+    mask = await stealth_mask(db, viewer) if shows_people else None
+    if shows_people:
+        worker_ids = {w for _, w in last.values() if w is not None}
+        if worker_ids:
+            found = await db.execute(
+                select(Worker.id, Worker.full_name).where(Worker.id.in_(worker_ids))
+            )
+            names = dict(found.tuples().all())
+    units = []
+    for row in rows:
+        at, worker_id = last.get(row.id, (None, None))
+        unit: dict[str, Any] = {
+            "serial": row.serial,
+            "stage": row.current_stage,
+            "last_scan_at": _iso(at),
+        }
+        if mask is not None:
+            if worker_id is None:
+                unit["person"] = None
+            elif mask.hides(worker_id):
+                unit["person"] = {"worker_id": None, "full_name": mask.word}
+            else:
+                unit["person"] = {"worker_id": worker_id, "full_name": names.get(worker_id, "—")}
+        units.append(unit)
+    return {
+        "item_id": item.id,
+        "article": article(item),
+        "stage": stage,
+        "page": page,
+        "pages": pages,
+        "page_size": UNITS_PAGE,
+        "total": total,
+        "shows_people": shows_people,
+        "units": units,
+    }
+
+
 async def station_orders(db: AsyncSession, workplace: Workplace | None = None) -> dict[str, Any]:
     """The assembly picker's orders («У-4», 02.10.2026), in the queue's order.
 

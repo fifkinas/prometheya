@@ -440,6 +440,51 @@ export const OrderArticleSchema = z.object({
 });
 export type OrderArticle = z.infer<typeof OrderArticleSchema>;
 
+/** A unit stage as `battery_units.current_stage` stores it — the packs' filter («ЗВ-2»). */
+export const UnitStageSchema = z.enum([
+    'printed',
+    'assembled',
+    'welded',
+    'soldered',
+    'ready',
+    'packed',
+    'defect',
+    'scrapped',
+    'discarded',
+]);
+export type UnitStage = z.infer<typeof UnitStageSchema>;
+
+/**
+ * One pack behind an article line of the board «В роботі» («ЗВ-2»): where it
+ * stands and when it was last scanned. `person` is sent to a `VIEW_PRODUCTION`
+ * holder only — the key is absent for the partner — and is null when nobody
+ * was bound to the table; a hidden person reads «приховано» with no id.
+ */
+export const OrderUnitSchema = z.object({
+    serial: z.string(),
+    stage: z.string(),
+    last_scan_at: z.string().nullable(),
+    person: z
+        .object({ worker_id: z.number().int().nullable(), full_name: z.string() })
+        .nullable()
+        .optional(),
+});
+export type OrderUnit = z.infer<typeof OrderUnitSchema>;
+
+/** A page of those packs, 200 at most, in serial order. */
+export const OrderUnitsSchema = z.object({
+    item_id: z.number().int(),
+    article: z.string(),
+    stage: z.string().nullable(),
+    page: z.number().int(),
+    pages: z.number().int(),
+    page_size: z.number().int(),
+    total: z.number().int(),
+    shows_people: z.boolean(),
+    units: z.array(OrderUnitSchema),
+});
+export type OrderUnits = z.infer<typeof OrderUnitsSchema>;
+
 export interface OrderDraft {
     customer: string;
     external_number: string | null;
@@ -483,6 +528,21 @@ export const ordersApi = {
     get: async (id: number): Promise<OrderDetail> => {
         const res = await api.get<Envelope>(`${BASE}/${id}`);
         return validate(OrderDetailSchema, res.data, 'orders/one');
+    },
+
+    /** The packs behind one article line of the board («ЗВ-2»), a page of 200, one stage or all. */
+    units: async (
+        id: number,
+        query: { itemId: number; stage: UnitStage | null; page: number },
+    ): Promise<OrderUnits> => {
+        const res = await api.get<Envelope>(`${BASE}/${id}/units`, {
+            params: {
+                item_id: query.itemId,
+                page: query.page,
+                ...(query.stage ? { stage: query.stage } : {}),
+            },
+        });
+        return validate(OrderUnitsSchema, res.data, 'orders/units');
     },
 
     articles: async (): Promise<OrderArticle[]> => {

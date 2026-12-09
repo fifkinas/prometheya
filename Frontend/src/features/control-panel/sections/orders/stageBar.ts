@@ -1,5 +1,11 @@
-import type { OrderBar } from '@/api/orders.api';
-import { STAGE_LOOK, isBarStage, type BarStage } from '@/features/production/stageColors';
+import type { OrderBar, OrderItem } from '@/api/orders.api';
+import type { WorkStage } from '@/api/productivity.api';
+import {
+    BAR_STAGES,
+    STAGE_LOOK,
+    isBarStage,
+    type BarStage,
+} from '@/features/production/stageColors';
 
 import { pieces } from './words';
 
@@ -140,6 +146,52 @@ export function passedByStage(bar: OrderBar, routeStages?: readonly string[]): S
     return (routeStages ?? Object.keys(bar.passed))
         .filter(isBarStage)
         .map((stage) => ({ stage, passed: bar.passed[stage] ?? 0 }));
+}
+
+/** A route stage as the work stage `item.passed` names it (`core/eta.ROUTE_STAGE`). */
+const WORK_STAGE: Partial<Record<BarStage, WorkStage>> = {
+    assembled: 'assembled',
+    welded: 'welded',
+    soldered: 'soldered',
+    ready: 'testing',
+};
+
+/**
+ * The stages an order's table has a column for: the ticked ones as the bar
+ * names them, else — an item from before «ЗВ-2a» — the four work stages the
+ * route names (all four when it names none).
+ */
+export function itemStages(
+    items: readonly Pick<OrderItem, 'bar'>[],
+    routeStages?: readonly string[],
+): BarStage[] {
+    const withBar = items.find((item) => item.bar)?.bar;
+    if (withBar) return passedByStage(withBar, routeStages).map((p) => p.stage);
+    return BAR_STAGES.filter(
+        (stage) => WORK_STAGE[stage] && (routeStages === undefined || routeStages.includes(stage)),
+    );
+}
+
+/** «Упаковано» of one article: held under done as the bar's own packing row is («ЗВ-3»). */
+export const itemPacked = (item: Pick<OrderItem, 'bar' | 'packed'>): number =>
+    item.bar?.packed ?? item.packed ?? 0;
+
+/**
+ * Packs of one article past one stage — the ONE number «Холдер», «Зварено» …
+ * mean on the order page's table («ЗВ-2b») and on the board «В роботі»
+ * («ЗВ-2»): the bar's capped count, an older item's `passed` without one.
+ */
+export function itemPassed(
+    item: Pick<OrderItem, 'bar' | 'passed' | 'packed'>,
+    stage: BarStage,
+    routeStages?: readonly string[],
+): number {
+    if (item.bar) {
+        return passedByStage(item.bar, routeStages).find((p) => p.stage === stage)?.passed ?? 0;
+    }
+    if (stage === 'packed') return item.packed ?? 0;
+    const work = WORK_STAGE[stage];
+    return work ? (item.passed?.[work] ?? 0) : 0;
 }
 
 /** A row per ticked stage, in the line's order, read straight off the server's numbers. */

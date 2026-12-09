@@ -227,6 +227,41 @@ async def get_order(
     }
 
 
+UnitStage = Literal[
+    "printed",
+    "assembled",
+    "welded",
+    "soldered",
+    "ready",
+    "packed",
+    "defect",
+    "scrapped",
+    "discarded",
+]
+
+
+@router.get("/{order_id}/units", dependencies=[_orders_read])
+async def list_order_units(
+    order_id: int,
+    item_id: int,
+    stage: UnitStage | None = None,
+    page: int = Query(default=1, ge=1, le=10_000),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """The packs behind one article line of the board «В роботі» («ЗВ-2»), 200 a page.
+
+    Serial, stage and the last scan's moment for every reader of the orders;
+    the person only for `VIEW_PRODUCTION` -- the partner reads no names.
+    """
+    return {
+        "status": "success",
+        "data": await order_reads.order_units(
+            db, order_id, item_id, current_user, stage=stage, page=page
+        ),
+    }
+
+
 @router.post("", dependencies=[_orders_write])
 async def place_order(
     data: NewOrder,
