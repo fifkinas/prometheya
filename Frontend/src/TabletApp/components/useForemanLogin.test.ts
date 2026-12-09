@@ -107,7 +107,13 @@ describe('useForemanLogin', () => {
 
     it.each([
         [404, 'Невірний номер або пароль'],
-        [429, 'Забагато невдалих спроб. Спробуйте ще раз через 15 хвилин.'],
+        // «СК-51»: a lock names the minute it ends, and the form says it as sent.
+        [
+            429,
+            'Вхід закрито до 15:47: три невдалі спроби. Зачекайте до цього часу — зараз не спрацює навіть правильний пароль.',
+        ],
+        [429, 'Забагато спроб входу. Спробуйте знову після 15:52 — до цього часу вхід не працює.'],
+        [410, 'Сторінка застаріла — введіть номер телефону ще раз.'],
     ])('a %i refusal shows its sentence and stays on the form', async (status, detail) => {
         vi.spyOn(foremanApi, 'requestAuth').mockRejectedValue(new ApiError(status, { detail }));
         const { result } = renderHook(() => useForemanLogin({ onLogin: vi.fn() }));

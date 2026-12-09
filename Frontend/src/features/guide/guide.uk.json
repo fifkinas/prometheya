@@ -629,7 +629,7 @@
                     "file": "Backend/services/station_pin.py"
                 },
                 {
-                    "text": "Забагато спроб. Спробуйте пізніше.",
+                    "text": "Забагато запитів із цього пристрою. Спробуйте знову через … с.",
                     "file": "Backend/core/ratelimit.py"
                 }
             ],

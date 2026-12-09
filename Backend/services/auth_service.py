@@ -323,6 +323,12 @@ async def issue_login_ticket(worker: Worker) -> str:
     return ticket
 
 
+# The password step behind a ticket that has expired or never existed
+# («СК-51»): the page is older than its ticket, and only the phone step mints a
+# new one. Said before any number is read, so it costs no budget.
+PAGE_OUTLIVED_ITS_TICKET = "Сторінка застаріла — введіть номер телефону ще раз."
+
+
 async def resolve_login_ticket(ticket: str) -> str | None:
     value = await redis_client.get(f"{LOGIN_TICKET_PREFIX}{ticket}")
     if value is None:
@@ -503,9 +509,9 @@ async def set_first_password(
     # having tried to sign in with a password they never had. A new password
     # behind a fifteen-minute wall is not a repair.
     try:
-        await door_budget.clear_door_counters(worker.id)
+        await door_budget.clear_door_counters(worker.id, worker.unique_code)
     except Exception as e:
-        logger.warning("[ПАРОЛІ] Не вдалося зняти блокування %s: %s", worker.unique_code, e)
+        logger.warning("[PASSWORDS] door counters of %s not lifted: %s", worker.unique_code, e)
 
     if background_tasks is not None:
         if previous_chat:

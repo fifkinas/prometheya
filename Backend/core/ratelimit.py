@@ -80,6 +80,11 @@ def client_ip(request: HTTPConnection) -> str:
     return request.headers.get("x-real-ip") or peer
 
 
+# The house 429 sentence names its wait («СК-51»): «Спробуйте пізніше» left a
+# person retrying every few seconds into a bucket that only her waiting could
+# empty. `{seconds}` is the same TTL the `Retry-After` header carries.
+ROUTE_LIMIT_DETAIL = "Забагато запитів із цього пристрою. Спробуйте знову через {seconds} с."
+
 # Whether the current Redis outage has been logged yet (see `RateLimit.__call__`).
 _redis_down_logged = False
 
@@ -97,11 +102,12 @@ class RateLimit:
     did nothing. Stack the address limit as a second, much looser dependency in
     that case; do not drop it.
 
-    `message` replaces the house 429 sentence for one bucket, with `{seconds}`
-    substituted from the same TTL the `Retry-After` header carries. Use it
-    where the person who trips a limit is a worker on a phone rather than a
-    probe: the sentence can then say what is safe and what happens next,
-    which the house text cannot. Every other bucket keeps the house text.
+    `message` replaces the house 429 sentence (`ROUTE_LIMIT_DETAIL`) for one
+    bucket, with `{seconds}` substituted from the same TTL the `Retry-After`
+    header carries. Use it where the person who trips a limit is a worker on a
+    phone rather than a probe: the sentence can then say what is safe and what
+    happens next, which the house text cannot. Every other bucket keeps the
+    house text, which names its wait too.
 
     It may be `async def`. Anything that has to read the request body must be —
     see the note in `__call__`.
@@ -176,10 +182,6 @@ class RateLimit:
             )
             raise HTTPException(
                 status_code=429,
-                detail=(
-                    self.message.format(seconds=max(ttl, 1))
-                    if self.message
-                    else "Забагато спроб. Спробуйте пізніше."
-                ),
+                detail=(self.message or ROUTE_LIMIT_DETAIL).format(seconds=max(ttl, 1)),
                 headers={"Retry-After": str(max(ttl, 1))},
             )

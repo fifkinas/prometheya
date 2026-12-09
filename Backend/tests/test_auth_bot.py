@@ -16,6 +16,7 @@ Two substitutions make it safe:
 import json
 import os
 import uuid
+from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -32,10 +33,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from stock_helpers import default_warehouse_id
 
 import auth_bot
+from core import door_budget
 from core.permissions import Permission
 from core.redis_client import redis_client
 from core.role_registry import refresh_roles
-from core.timeutils import now_kyiv
+from core.timeutils import KYIV_TZ, now_kyiv
 from database.models import Material, MaterialTransaction, Role, RolePermission
 
 pytestmark = pytest.mark.db
@@ -314,7 +316,8 @@ async def test_three_wrong_pins_cancel_the_link(db, fake_bot, make_worker):
 
     await db.refresh(worker)
     assert worker.tg_chat_id is None, "a failed link must leave the account untouched"
-    assert "Невірний пароль 3 рази" in fake_bot.texts_for(chat)
+    # «СК-51»: the miss that closes the chat's lock says so at once, with its minute.
+    assert "Вхід із цього чату закрито до" in fake_bot.texts_for(chat)
     assert chat not in auth_bot.user_states
 
 
@@ -334,7 +337,7 @@ async def test_the_bot_asks_for_the_password_and_never_for_a_pin(db, fake_bot, m
     assert "Тепер введіть ваш пароль:" in said
     assert "Невірний пароль!" in said
     assert "Залишилось спроб: 2" in said
-    assert "Невірний пароль 3 рази!" in said
+    assert "Вхід із цього чату закрито до" in said
     assert "PIN" not in said
     assert "4-значний" not in said
 
@@ -362,7 +365,7 @@ async def test_pressing_start_does_not_buy_a_fresh_budget(db, fake_bot, make_wor
 
     await db.refresh(worker)
     assert worker.tg_chat_id is None, "the budget is spent, and /start does not refill it"
-    assert "Забагато невдалих спроб" in fake_bot.texts_for(chat)
+    assert "Вхід із цього чату закрито до" in fake_bot.texts_for(chat)
 
 
 async def test_a_strangers_guesses_are_charged_to_the_account_and_the_chat(
@@ -450,6 +453,162 @@ async def test_the_owner_is_warned_when_somebody_guesses_at_their_account(fake_b
     warning = fake_bot.texts_for(owner_chat)
     assert "КРИТИЧНА УВАГА" in warning
     assert "заблоковано на 15 хвилин" in warning
+
+
+# --------------------------------------------------------------------------
+# «СК-51»: a lock is said before anything is asked, with the minute it ends
+# --------------------------------------------------------------------------
+
+# The clock is frozen at 15:32:00; a fresh 900-second lock ends at 15:47.
+_FROZEN = datetime(2026, 12, 9, 15, 32, 0, tzinfo=KYIV_TZ)
+_CHAT_LOCKED = (
+    "Вхід із цього чату закрито до 15:47 через невдалі спроби. "
+    "Зачекайте до цього часу — зараз я не перевіряю ні номер, ні пароль."
+)
+_ACCOUNT_LOCKED = (
+    "Вхід для вашого запису закрито до 15:47 через невдалі спроби. Зачекайте до цього часу."
+)
+
+
+@pytest.fixture
+def frozen_clock(monkeypatch):
+    monkeypatch.setattr(door_budget, "now_kyiv", lambda: _FROZEN)
+
+
+async def test_a_locked_chat_hears_its_lock_at_start_and_is_asked_nothing(fake_bot, frozen_clock):
+    """09.12.2026: a locked chat was asked its number and its password, and only
+    then heard «Забагато…» with «15 хвилин» — three messages per look, and no
+    minute ever named."""
+    chat = _chat_id()
+    await redis_client.setex(f"lockout:chat:{chat}", 900, "1")
+
+    await auth_bot.handle_start(_message(chat, "/start"))
+
+    assert fake_bot.texts_for(chat) == _CHAT_LOCKED
+    assert chat not in auth_bot.user_states
+
+
+async def test_a_locked_chat_is_told_at_the_number_step_before_any_lookup(
+    fake_bot, frozen_clock, make_worker, monkeypatch
+):
+    manager = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+    chat = _chat_id()
+    auth_bot.user_states[chat] = {"stage": "id", "attempts": 0}
+    await redis_client.setex(f"lockout:chat:{chat}", 900, "1")
+    looked_up: list[str] = []
+
+    async def record(db, code, *where):
+        looked_up.append(code)
+        return None
+
+    monkeypatch.setattr(auth_bot, "resolve_typed_number", record)
+
+    await auth_bot.process_id_step(_message(chat, manager.unique_code))
+
+    assert looked_up == [], "the number was looked up inside the lock"
+    assert fake_bot.texts_for(chat) == _CHAT_LOCKED
+    assert chat not in auth_bot.user_states
+
+
+async def test_a_right_password_inside_the_chat_lock_is_neither_checked_nor_counted(
+    db, fake_bot, frozen_clock, make_worker, monkeypatch
+):
+    manager = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+    chat = _chat_id()
+    await redis_client.setex(f"lockout:chat:{chat}", 900, "1")
+    checked: list[str] = []
+
+    async def record(db, worker, secret):
+        checked.append(secret)
+        return True
+
+    monkeypatch.setattr(auth_bot, "verify_and_upgrade_secret", record)
+    auth_bot.user_states[chat] = {"stage": "pin", "unique_code": manager.unique_code, "real": True}
+
+    await auth_bot.process_pin_step(_message(chat, "4321"))
+
+    assert checked == []
+    assert fake_bot.texts_for(chat) == _CHAT_LOCKED
+    assert await redis_client.get(f"fails:chat:{chat}") is None
+    assert await redis_client.get(f"fails:{manager.id}") is None
+    await db.refresh(manager)
+    assert manager.tg_chat_id is None
+
+
+async def test_the_third_miss_names_the_chats_lock_at_once(fake_bot, frozen_clock, make_worker):
+    manager = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+    chat = _chat_id()
+
+    for _ in range(3):
+        auth_bot.user_states[chat] = {"stage": "pin", "unique_code": manager.unique_code}
+        await auth_bot.process_pin_step(_message(chat, "0000"))
+
+    replies = [text for cid, text in fake_bot.sent if cid == str(chat)]
+    assert replies[-1] == _CHAT_LOCKED
+    assert "Залишилось спроб" in replies[0] and "Залишилось спроб" in replies[1]
+
+
+async def test_a_bound_chat_hears_its_accounts_lock_at_start(fake_bot, frozen_clock, make_worker):
+    chat = _chat_id()
+    manager = await make_worker("sub_admin", tg_chat_id=str(chat), password_hash=_hash("4321"))
+    await redis_client.setex(f"lockout:{manager.id}", 900, "1")
+
+    await auth_bot.handle_start(_message(chat, "/start"))
+
+    assert fake_bot.texts_for(chat) == _ACCOUNT_LOCKED
+    assert chat not in auth_bot.user_states
+    await redis_client.delete(f"lockout:{manager.id}")
+
+
+async def test_the_previous_chat_hears_the_accounts_lock_and_a_stranger_does_not(
+    fake_bot, frozen_clock, make_worker
+):
+    """The chat a new password cleared keeps its say for a week («СК-32»), so it
+    is the account's own and may hear the lock; any other chat would learn from
+    it that the number has a real account with a real password (M2-19-2)."""
+    from services import telegram_binding
+
+    cleared, stranger, control = _chat_id(), _chat_id(), _chat_id()
+    manager = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+    other = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+    await telegram_binding.remember_previous_chat(manager.id, str(cleared))
+    await redis_client.setex(f"lockout:{manager.id}", 900, "1")
+
+    for chat, code in ((cleared, manager.unique_code), (stranger, manager.unique_code)):
+        auth_bot.user_states[chat] = {"stage": "id", "attempts": 0}
+        await auth_bot.process_id_step(_message(chat, code))
+    auth_bot.user_states[control] = {"stage": "id", "attempts": 0}
+    await auth_bot.process_id_step(_message(control, other.unique_code))
+
+    assert fake_bot.texts_for(cleared) == _ACCOUNT_LOCKED
+    assert cleared not in auth_bot.user_states
+    # The stranger's chat reads exactly what a chat typing an unlocked number reads.
+    assert fake_bot.texts_for(stranger) == fake_bot.texts_for(control)
+    assert auth_bot.user_states[stranger]["stage"] == "pin"
+    await telegram_binding.forget_previous_chat(manager.id)
+    await redis_client.delete(f"lockout:{manager.id}")
+
+
+async def test_the_miss_that_locks_the_account_names_it_to_the_bound_chat_only(
+    fake_bot, frozen_clock, make_worker
+):
+    owner_chat, stranger = _chat_id(), _chat_id()
+    manager = await make_worker(
+        "sub_admin", tg_chat_id=str(owner_chat), password_hash=_hash("4321")
+    )
+    await redis_client.setex(f"fails:{manager.id}", 900, "2")
+
+    auth_bot.user_states[owner_chat] = {"stage": "pin", "unique_code": manager.unique_code}
+    await auth_bot.process_pin_step(_message(owner_chat, "0000"))
+
+    assert fake_bot.texts_for(owner_chat) == _ACCOUNT_LOCKED
+
+    # A stranger now takes no guess at the locked account and hears the ordinary answer.
+    auth_bot.user_states[stranger] = {"stage": "pin", "unique_code": manager.unique_code}
+    await auth_bot.process_pin_step(_message(stranger, "4321"))
+    assert "Невірний пароль!" in fake_bot.texts_for(stranger)
+    assert "закрито" not in fake_bot.texts_for(stranger)
+    await redis_client.delete(f"lockout:{manager.id}", f"fails:chat:{stranger}")
 
 
 # --------------------------------------------------------------------------

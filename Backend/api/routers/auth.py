@@ -1700,9 +1700,11 @@ async def set_promotion_password(
     # at the management door first; a new password behind that lockout is
     # not a repair.
     try:
-        await door_budget.clear_door_counters(current_user.id)
+        await door_budget.clear_door_counters(current_user.id, current_user.unique_code)
     except Exception as e:
-        logger.warning("[ПАРОЛІ] Не вдалося зняти блокування %s: %s", current_user.unique_code, e)
+        logger.warning(
+            "[PASSWORDS] door counters of %s not lifted: %s", current_user.unique_code, e
+        )
 
     await tell_the_keepers_of_a_password(
         db,
