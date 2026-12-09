@@ -700,16 +700,18 @@ class TestTheLockSaysWhenItEnds:
 
         roads = {}
         costs = {}
-        for name, code in (
-            ("known", boss.unique_code),
-            ("unknown", "NO-SUCH-NUMBER"),
-            ("archived", gone.unique_code),
+        # Each road from its own address, so the per-address route limiter
+        # (`auth_request`, 15 per ten minutes) never answers for the door.
+        for name, code, address in (
+            ("known", boss.unique_code, HOME),
+            ("unknown", "NO-SUCH-NUMBER", STRANGER),
+            ("archived", gone.unique_code, "192.0.2.77"),
         ):
             answers = []
             per_try = []
             for _ in range(6):
                 hashing.clear()
-                answer = await _try(client, code, "навмання")
+                answer = await _try(client, code, "навмання", address)
                 answers.append((answer.status_code, answer.content, _headers(answer)))
                 per_try.append(len(hashing))
             roads[name] = answers
