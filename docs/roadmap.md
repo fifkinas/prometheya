@@ -260,6 +260,12 @@ The owner 05.12.2026 00:00: a person writes to management from «Мій проф
 | ЗК-А0 | The pilot before step 2 (plan P-180): one cloud routine fired by hand on a planted bug in a scratch repository — whether a subagent can change model, what a run draws on, whether a push to a protected branch is refused. After «ЗК-1…3» have carried about twenty real reports. | planned | 06.12.2026 |
 | ЗК-А | Step 2 (plan P-180): a bug report goes to analysis by itself and the programmer gets a proposed fix in Telegram with «Виправити» / «Ні». Nothing changes without his yes; the fix lands on dev first and reaches the plant by an ordinary release; no claude.ai sign-in and no API key on the plant server. Off by default. | planned | 06.12.2026 |
 
+## Scanners — the system to its ideal (05.10.2026)
+
+| # | What | Status | Date |
+|---|---|---|---|
+| СК-51 | Sign-in locks say how long they last (plan P-187 wave 1a) — the 09.12.2026 HR lockout: the third miss read «Невірний номер або пароль», and every try after it, the right new password included, was checked, counted and answered «через 15 хвилин». The management door keys its lock by the number typed, before the lookup; a try inside a lock is not checked or counted and is answered with the minute it ends («Вхід закрито до 15:47…»), the closing miss at once; a known, an unknown and an archived number read alike through it (test). The bot names a chat lock at /start and every step before asking, an account lock only to a chat the account knows; every route-limiter 429 names its wait in seconds; an expired login ticket answers «Сторінка застаріла…». Locks standing at the deploy are dropped (keys moved, 15 min at most). | on dev | 09.12.2026 |
+
 ## Batch И — infrastructure
 
 | Item | What | Status | Date |
