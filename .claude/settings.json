@@ -42,8 +42,7 @@
     "ask": [
       "Bash(./deploy.sh*)",
       "Bash(docker compose down*)",
-      "Bash(docker-compose down*)",
-      "Bash(git push*)"
+      "Bash(docker-compose down*)"
     ],
     "deny": [
       "Read(/Frontend/node_modules/**)",
