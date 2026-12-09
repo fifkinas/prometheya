@@ -462,13 +462,16 @@ async def change_worker_password(
     if too_short := password_too_short(new_password):
         raise HTTPException(status_code=400, detail=too_short)
 
-    if await door_budget.is_locked(worker.id, source_address):
+    # The login door's own budget, under the account's number («СК-51»): a
+    # guess at a password costs the same whichever form it was typed into.
+    budget = door_budget.account_subject(worker.unique_code)
+    if await door_budget.is_locked(budget, source_address):
         raise HTTPException(status_code=429, detail=door_budget.BUDGET_SPENT_DETAIL)
 
     # The same verification path as login: bcrypt, and a legacy value accepted
     # once and immediately rehashed.
     if not await verify_and_upgrade_secret(db, worker, current_password):
-        await door_budget.charge_failure(worker.id, source_address)
+        await door_budget.charge_failure(budget, source_address)
         db.add(
             AdminActionLog(
                 admin_name=current_user.full_name,
@@ -533,7 +536,7 @@ async def change_worker_password(
         )
 
     try:
-        await door_budget.clear_door_counters(worker.id)
+        await door_budget.clear_door_counters(worker.id, worker.unique_code)
     except Exception as e:
         # Redis being down must not undo a change that has already committed.
         logger.warning("[PASSWORDS] door counters of %s not lifted: %s", worker.unique_code, e)
@@ -649,10 +652,10 @@ async def reset_worker_password(
     # account's, not the chat's — see the note on _register_pin_failure in
     # auth_bot.py.
     try:
-        await door_budget.clear_door_counters(worker.id)
+        await door_budget.clear_door_counters(worker.id, worker.unique_code)
     except Exception as e:
         # Redis being down must not undo a reset that has already committed.
-        logger.warning("[ПАРОЛІ] Не вдалося зняти блокування %s: %s", worker.unique_code, e)
+        logger.warning("[PASSWORDS] door counters of %s not lifted: %s", worker.unique_code, e)
 
     if background_tasks is not None and worker.tg_chat_id:
         how = (

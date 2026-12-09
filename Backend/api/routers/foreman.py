@@ -167,14 +167,20 @@ async def request_foreman_auth(
     # Returns poll_token -- for status polling only. The token that actually confirms
     # the login goes to Telegram and is never shown to the client.
     #
-    # A ticket that has expired or never existed resolves to nothing, and the
-    # empty code below then earns the same «Невірний номер або пароль» as an
-    # unknown payroll number. One answer for both, like everywhere else on this
-    # route: a distinguishable one would say whether the contact behind the
-    # ticket was ever a management account.
+    # A ticket that has expired or never existed says so and costs nothing
+    # («СК-51»). It used to resolve to an empty number and earn
+    # «Невірний номер або пароль», so a person who had stayed ten minutes on the
+    # password screen was told her right password was wrong and spent the
+    # address's budget retyping it. The new answer tells nobody anything about an
+    # account: an expired ticket and one that never existed are the same
+    # missing key, and the identify step that mints a ticket already said what
+    # kind of contact it was to whoever holds it.
     code = payload.foreman_code or ""
     if payload.ticket:
-        code = await auth_service.resolve_login_ticket(payload.ticket) or ""
+        resolved = await auth_service.resolve_login_ticket(payload.ticket)
+        if not resolved:
+            raise HTTPException(status_code=410, detail=auth_service.PAGE_OUTLIVED_ITS_TICKET)
+        code = resolved
 
     poll_token = await foreman_service.process_auth_request(
         code, payload.pin_code, db, source_address=client_ip(request)

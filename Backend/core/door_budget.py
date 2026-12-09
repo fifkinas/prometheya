@@ -12,10 +12,21 @@ because one home router hands out 2^64 addresses and three guesses per address
 would be three guesses per second; a v4 address whole. `budget_address` is the
 one place that says so, and `_key` the one place that asks.
 
-The subject of a budget is an account id or, for a number that opens nothing,
-`number_subject`: three guesses at a number nobody holds have to end in the same
-«Забагато…» as three guesses at a director's, or the lockout itself is the
-directory F8 closed.
+The subject of the management door's budget is what was typed, `number_subject`
+of the payroll number («СК-51»): a director's number and a number nobody holds
+are the same kind of key, so three guesses at either end in the same sentence
+at the same speed, and a try inside a live lock is refused before the number is
+looked up at all — no lookup, no bcrypt, nothing counted (`door_closed`). Until
+09.12.2026 a real account's budget was keyed by its id, which meant looking the
+number up before the lock could be read. The change-password route spends the
+same budget under the account's own number (`account_subject`), so a guess at a
+password costs the same whichever form it was typed into.
+
+A lock says when it ends («Вхід закрито до 15:47…»), Kyiv time, rounded UP to
+the minute, so a person who comes back at that minute finds the door open. The
+old sentence said «через 15 хвилин» to every try inside the lock, and the
+thirty-minute window of attempts used it too, so the time it named was wrong
+twice over and the person kept trying, the right password included (09.12.2026).
 
 The bot's `fails:{id}` / `lockout:{id}` and the per-chat pair are a different
 budget and are not read here: a chat is not an address, and letting a stranger's
@@ -31,9 +42,11 @@ owner signing in every morning must not wipe somebody's patient guessing.
 
 import hashlib
 import ipaddress
+from datetime import timedelta
 from typing import NamedTuple
 
 from core.redis_client import redis_client
+from core.timeutils import now_kyiv
 
 MAX_DOOR_FAILS = 3
 DOOR_LOCKOUT_SECONDS = 900
@@ -42,14 +55,56 @@ DOOR_ATTEMPTS_WINDOW_SECONDS = 1800
 DAY_WARN_PAST = 20
 DAY_WINDOW_SECONDS = 24 * 3600
 
-# One sentence for a spent budget, whichever counter spent it and whatever the
-# number was, so the words cannot say which of them it was.
+# The doors that have not moved to the sentences below yet (the change-password
+# route, the door from home): one sentence whichever counter spent the budget.
 BUDGET_SPENT_DETAIL = "Забагато невдалих спроб. Спробуйте ще раз через 15 хвилин."
+
+# The management door's two locks («СК-51», plan P-187 wave 1a). The same words
+# whatever the number was — known, unknown or archived — because the subject is
+# what was typed; only the minute differs, and it is the lock's own.
+LOCKED_UNTIL = (
+    "Вхід закрито до {t}: три невдалі спроби. "
+    "Зачекайте до цього часу — зараз не спрацює навіть правильний пароль."
+)
+ATTEMPTS_SPENT_UNTIL = (
+    "Забагато спроб входу. Спробуйте знову після {t} — до цього часу вхід не працює."
+)
 
 
 def number_subject(code: str) -> str:
-    """The budget of a number that opens nothing. Hashed: the text is the sender's."""
+    """The budget of what was typed. Hashed: the text is the sender's."""
     return "number:" + hashlib.sha256(code.encode("utf-8")).hexdigest()[:24]
+
+
+def account_subject(unique_code: str | None) -> str:
+    """The login door's subject for an account: its payroll number as it would be typed."""
+    return number_subject((unique_code or "").strip())
+
+
+def clock_after(milliseconds: int) -> str:
+    """The minute a wait of this length ends, Kyiv time, as «15:47».
+
+    Rounded up: «до 15:47» for a lock that ends at 15:47:20 would send the
+    person back twenty seconds early, into a refusal that reads like a lie.
+    """
+    ends = now_kyiv() + timedelta(milliseconds=max(milliseconds, 0))
+    if ends.second or ends.microsecond:
+        ends = (ends + timedelta(minutes=1)).replace(second=0, microsecond=0)
+    return ends.strftime("%H:%M")
+
+
+async def lock_clock(key: str, full_seconds: int) -> str | None:
+    """When the lock under `key` ends, as «15:47»; None when there is no lock.
+
+    A key that lost its expiry (`PTTL` -1) is read as a fresh lock of
+    `full_seconds` rather than as one that never ends.
+    """
+    left = await redis_client.pttl(key)
+    if left == -2 or left is None:
+        return None
+    if left < 0:
+        left = full_seconds * 1000
+    return clock_after(left)
 
 
 def budget_address(address: str) -> str:
@@ -87,6 +142,49 @@ async def attempts_spent(subject: int | str, address: str) -> bool:
     if attempts == 1:
         await redis_client.expire(key, DOOR_ATTEMPTS_WINDOW_SECONDS)
     return attempts > MAX_DOOR_ATTEMPTS
+
+
+async def _left_ms(key: str, full_seconds: int) -> int | None:
+    left = await redis_client.pttl(key)
+    if left is None or left == -2:
+        return None
+    return full_seconds * 1000 if left < 0 else left
+
+
+async def door_closed(subject: int | str, address: str) -> str | None:
+    """The sentence for a door already shut to `subject` from `address`; None while it is open.
+
+    Reads only: a try made inside a lock is refused here, before anything is
+    looked up or checked, and costs nothing — counting it would only stretch a
+    wait the person cannot shorten. When both locks stand, the sentence names
+    the one that ends later, since that is when the door opens.
+    """
+    locked_ms = await _left_ms(_key("lockout", subject, address), DOOR_LOCKOUT_SECONDS)
+    rate_key = _key("rate", subject, address)
+    spent_ms = None
+    if int(await redis_client.get(rate_key) or 0) >= MAX_DOOR_ATTEMPTS:
+        spent_ms = await _left_ms(rate_key, DOOR_ATTEMPTS_WINDOW_SECONDS)
+    if locked_ms is None and spent_ms is None:
+        return None
+    if spent_ms is None or (locked_ms is not None and locked_ms >= spent_ms):
+        return LOCKED_UNTIL.format(t=clock_after(locked_ms or 0))
+    return ATTEMPTS_SPENT_UNTIL.format(t=clock_after(spent_ms))
+
+
+async def count_attempt(subject: int | str, address: str) -> bool:
+    """Count one attempt that is about to be checked; False, counting nothing, once the window is spent.
+
+    `door_closed` refuses a spent window first; this is the atomic ceiling for
+    two attempts that passed it side by side.
+    """
+    key = _key("rate", subject, address)
+    attempts = await redis_client.incr(key)
+    if attempts == 1:
+        await redis_client.expire(key, DOOR_ATTEMPTS_WINDOW_SECONDS)
+    if attempts > MAX_DOOR_ATTEMPTS:
+        await redis_client.decr(key)
+        return False
+    return True
 
 
 async def charge_failure(subject: int | str, address: str) -> tuple[int, bool]:
@@ -140,14 +238,22 @@ async def reset_after_success(subject: int | str, address: str) -> None:
     await redis_client.delete(_key("fails", subject, address), _key("rate", subject, address))
 
 
-async def clear_door_counters(worker_id: int) -> None:
+async def clear_door_counters(worker_id: int, unique_code: str | None) -> None:
     """Lift everything standing between an account and its new password.
 
     From every address, because whoever lifts it is usually not where the
     person was locked: a keeper's reset comes from the keeper's computer. The
     keyspace is walked rather than indexed since this runs a few times a week.
+    Both subjects: the id (the bot's pair, the change-password route) and the
+    payroll number the login door keys by since «СК-51».
     """
+    subjects: list[int | str] = [worker_id]
+    if unique_code and unique_code.strip():
+        subjects.append(account_subject(unique_code))
     keys = [f"lockout:{worker_id}", f"fails:{worker_id}"]
-    for kind in ("lockout", "fails", "rate"):
-        keys += [k async for k in redis_client.scan_iter(match=f"{kind}:{worker_id}:*", count=500)]
+    for subject in subjects:
+        for kind in ("lockout", "fails", "rate"):
+            keys += [
+                k async for k in redis_client.scan_iter(match=f"{kind}:{subject}:*", count=500)
+            ]
     await redis_client.delete(*keys)

@@ -176,7 +176,11 @@ async def test_the_bucket_is_thirty_calls_and_a_refused_right_spends_none_of_it(
 
     last = await client.post(FETCH, json={"url": "ftp://shop.example/p"}, headers=headers)
     assert last.status_code == 429
-    assert last.json()["detail"] == "Забагато спроб. Спробуйте пізніше."
+    # «СК-51»: the house sentence names its wait, the same seconds as Retry-After.
+    wait = last.headers["Retry-After"]
+    assert last.json()["detail"] == (
+        f"Забагато запитів із цього пристрою. Спробуйте знову через {wait} с."
+    )
 
     # One bucket for both doors: a material with its photo is two calls.
     other = await client.post(

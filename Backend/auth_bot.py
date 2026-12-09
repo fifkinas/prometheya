@@ -17,6 +17,7 @@ from telebot.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 # Add the project root to the import path
 sys.path.append(str(Path(__file__).resolve().parent))
 
+from core import door_budget
 from core.logger import logger
 from core.passwords import burn_verification_time, verify_and_upgrade_secret
 from core.permissions import Permission
@@ -189,6 +190,12 @@ async def handle_start(message):
             )
             return
 
+        # «СК-51»: a locked chat hears its lock first and is asked nothing, and
+        # a chat bound to a locked account hears the account's — the one chat
+        # it may be said to without telling a stranger anything.
+        if await _say_the_chat_lock(chat_id) or await _say_the_bound_accounts_lock(chat_id):
+            return
+
         # The one-tap link: from the login screen for management, where the
         # person typed a phone number and the payroll number is already known to
         # the server, and from the cabinet for a worker («СК-32»).
@@ -200,6 +207,21 @@ async def handle_start(message):
     except Exception as e:
         logger.error(f"[BOT] Помилка ініціалізації /start: {e}")
         await bot.send_message(message.chat.id, "⚠️ Системна помилка. Спробуйте пізніше.")
+
+
+async def _say_the_bound_accounts_lock(chat_id) -> bool:
+    """At /start: the lock of the account this chat is bound to, if it has one.
+
+    `first()`, not `scalar_one_or_none()`: `_bind_chat` keeps a chat on one
+    account, but a /start must not die on a second row if one ever appears.
+    """
+    async with AsyncSessionLocal() as db:
+        bound = (
+            (await db.execute(select(Worker).where(Worker.tg_chat_id == str(chat_id))))
+            .scalars()
+            .first()
+        )
+    return await _say_the_account_lock(bound, chat_id)
 
 
 async def _ask_for_payroll_number(chat_id):
@@ -254,11 +276,14 @@ async def _open_login_link(chat_id, ticket):
             # goes to the password step either way now, and `real` carries the
             # verdict silently into process_pin_step — where an account that
             # has never had a password is still charged for nothing.
+            real = bool(worker.password_hash or worker.pin_code)
+            if real and await _say_the_account_lock(worker, chat_id):
+                return
             user_states[chat_id] = {
                 "stage": "pin",
                 "unique_code": worker.unique_code,
                 "attempts": 0,
-                "real": bool(worker.password_hash or worker.pin_code),
+                "real": real,
             }
             await bot.send_message(
                 chat_id,
@@ -924,26 +949,66 @@ async def process_appeal_step(message):
 _LOCKOUT_SECONDS = 900
 _MAX_PIN_FAILS = 3
 
-# Said to whoever is typing, so it speaks about them and not about an account.
-# The old wording — «Акаунт заблоковано на 15 хвилин» — was true only of a real
-# account with a real password, which is precisely the bit this dialog exists
-# not to answer.
-_TOO_MANY_TRIES = "🔒 <b>Забагато невдалих спроб.</b>\n\nСпробуйте ще раз через 15 хвилин."
+# «СК-51» (plan P-187 wave 1a). The chat's lock is said to that chat at /start
+# and at every step, before anything is asked or checked, with the minute it
+# ends: the chat is the one typing, so the sentence speaks about it and about
+# no account. Until 09.12.2026 it came only after the secret was typed, said
+# «через 15 хвилин» every time, and each look cost three messages.
+_CHAT_LOCKED = (
+    "Вхід із цього чату закрито до {t} через невдалі спроби. "
+    "Зачекайте до цього часу — зараз я не перевіряю ні номер, ні пароль."
+)
+# The account's lock, said only to a chat the account knows — bound to it, or
+# the chat a new password cleared and that keeps its say (`_known_chat`). Any
+# other chat would read out of it that the number has a real account with a
+# real password behind it, so it hears what it always heard.
+_ACCOUNT_LOCKED = (
+    "Вхід для вашого запису закрито до {t} через невдалі спроби. Зачекайте до цього часу."
+)
 
 
-async def _chat_is_locked(chat_id) -> bool:
-    return bool(await redis_client.get(f"lockout:chat:{chat_id}"))
+async def _chat_lock_clock(chat_id) -> str | None:
+    """When this chat's lock ends («15:47»), or None when the chat is not locked."""
+    return await door_budget.lock_clock(f"lockout:chat:{chat_id}", _LOCKOUT_SECONDS)
 
 
-async def _account_is_locked(worker) -> bool:
-    """Whether the account's own budget is spent.
+async def _account_lock_clock(worker) -> str | None:
+    """When the account's own lock in the bot ends, or None.
 
     The web login has its own budget since M2-21 (`core/door_budget.py`, per
-    address), so this one is about the bot alone. Only the account's own chat
-    hears it said: a stranger would read out of it that the number they typed
-    belongs to a real account with a real password.
+    address), so this one is about the bot alone. Only a chat the account knows
+    hears it said (`_known_chat`).
     """
-    return bool(await redis_client.get(f"lockout:{worker.id}"))
+    return await door_budget.lock_clock(f"lockout:{worker.id}", _LOCKOUT_SECONDS)
+
+
+async def _known_chat(worker, chat_id) -> bool:
+    """Whether this chat is the account's own: bound to it, or remembered as its previous chat."""
+    if worker.tg_chat_id and worker.tg_chat_id == str(chat_id):
+        return True
+    return await telegram_binding.previous_chat(worker.id) == str(chat_id)
+
+
+async def _say_the_chat_lock(chat_id) -> bool:
+    """Say this chat's lock and end its dialog; False when the chat is not locked."""
+    clock = await _chat_lock_clock(chat_id)
+    if clock is None:
+        return False
+    user_states.pop(chat_id, None)
+    await bot.send_message(chat_id, _CHAT_LOCKED.format(t=clock))
+    return True
+
+
+async def _say_the_account_lock(worker, chat_id) -> bool:
+    """Say the account's lock to a chat the account knows and end its dialog; False otherwise."""
+    if worker is None:
+        return False
+    clock = await _account_lock_clock(worker)
+    if clock is None or not await _known_chat(worker, chat_id):
+        return False
+    user_states.pop(chat_id, None)
+    await bot.send_message(chat_id, _ACCOUNT_LOCKED.format(t=clock))
+    return True
 
 
 async def _register_pin_failure(chat_id, worker) -> int:
@@ -1012,25 +1077,30 @@ async def _refuse_the_secret(chat_id, worker) -> None:
     bytes, and the surest way to keep them the same is to have one of them.
     """
     fails = await _register_pin_failure(chat_id, worker)
-    if fails >= _MAX_PIN_FAILS:
-        await bot.send_message(
-            chat_id,
-            "❌ <b>Невірний пароль 3 рази!</b>\n\nСпробуйте ще раз через 15 хвилин.",
-            parse_mode="HTML",
-        )
-        user_states.pop(chat_id, None)
-    else:
-        await bot.send_message(
-            chat_id,
-            f"❌ <b>Невірний пароль!</b>\nЗалишилось спроб: {_MAX_PIN_FAILS - fails}",
-            parse_mode="HTML",
-        )
+    # The miss that closes a lock is answered with that lock at once («СК-51»):
+    # the chat's own to any chat, the account's only to a chat the account
+    # knows. A locked account from a known chat never gets this far, so a lock
+    # found here was closed by this very miss.
+    if fails >= _MAX_PIN_FAILS and await _say_the_chat_lock(chat_id):
+        return
+    if await _say_the_account_lock(worker, chat_id):
+        return
+    await bot.send_message(
+        chat_id,
+        f"❌ <b>Невірний пароль!</b>\nЗалишилось спроб: {max(_MAX_PIN_FAILS - fails, 1)}",
+        parse_mode="HTML",
+    )
 
 
 async def process_id_step(message):
     try:
         chat_id = message.chat.id
         unique_code = message.text.strip()
+
+        # Before the number is looked up («СК-51»): a locked chat is told so
+        # and asked nothing more.
+        if await _say_the_chat_lock(chat_id):
+            return
 
         async with AsyncSessionLocal() as db:
             # A merged duplicate's number names the card that stayed («ДЛ-1b»);
@@ -1052,6 +1122,12 @@ async def process_id_step(message):
                 and worker.system_role in password_2fa_roles()
                 and bool(worker.password_hash or worker.pin_code)
             )
+
+        # A locked account is named here, before the password is asked for,
+        # but only to a chat the account knows; every other chat goes on to the
+        # prompt below exactly as it would for any number (M2-19-2).
+        if real and await _say_the_account_lock(worker, chat_id):
+            return
 
         # Every payroll number reaches the password step, and the three kinds
         # that cannot possibly get past it are told nothing here (04.09.2026
@@ -1249,10 +1325,8 @@ async def process_pin_step(message):
 
         # This chat's own budget, and it survives /start — a chat id does not
         # change when somebody presses it, which is what the in-process counter
-        # this replaced could never say.
-        if await _chat_is_locked(chat_id):
-            await bot.send_message(chat_id, _TOO_MANY_TRIES, parse_mode="HTML")
-            user_states.pop(chat_id, None)
+        # this replaced could never say. Nothing is counted inside the lock.
+        if await _say_the_chat_lock(chat_id):
             return
 
         async with AsyncSessionLocal() as db:
@@ -1270,14 +1344,12 @@ async def process_pin_step(message):
                     )
                     worker = res_w.scalar_one_or_none()
 
-                # The account's own budget, said aloud only in the account's own
-                # chat — see _account_is_locked for why never in anyone else's.
-                own_chat = worker is not None and worker.tg_chat_id == str(chat_id)
-                locked = worker is not None and await _account_is_locked(worker)
-                if own_chat and locked:
-                    await bot.send_message(chat_id, _TOO_MANY_TRIES, parse_mode="HTML")
-                    user_states.pop(chat_id, None)
+                # The account's own budget, said aloud only in a chat the
+                # account knows — see _known_chat for why never in anyone
+                # else's. Nothing is checked or counted there.
+                if await _say_the_account_lock(worker, chat_id):
                     return
+                locked = worker is not None and await _account_lock_clock(worker) is not None
 
                 # In anybody else's chat a locked account takes no guess at all,
                 # the right password included, and the answer is the ordinary

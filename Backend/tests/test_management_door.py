@@ -11,6 +11,7 @@ new password was a silent 400 — a password test with no lockout and no line.
 """
 
 import asyncio
+from datetime import datetime
 
 import pytest
 import pytest_asyncio
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core import door_budget
 from core.passwords import hash_secret, verify_secret
 from core.redis_client import redis_client
+from core.timeutils import KYIV_TZ
 from database.models import AdminActionLog
 from services import telegram_service
 from services.telegram_service import wait_for_detached_sends
@@ -31,11 +33,23 @@ HOME = "198.51.100.10"
 STRANGER = "203.0.113.66"
 WRONG_ANSWER = "Невірний номер або пароль"
 SPENT_ANSWER = "Забагато невдалих спроб. Спробуйте ще раз через 15 хвилин."
+# «СК-51»: the login door names the minute its lock ends; the clock is frozen
+# at 15:32:00 below, so a fresh fifteen-minute lock ends at 15:47.
+LOCKED_ANSWER = (
+    "Вхід закрито до 15:47: три невдалі спроби. "
+    "Зачекайте до цього часу — зараз не спрацює навіть правильний пароль."
+)
+FROZEN = datetime(2026, 12, 9, 15, 32, 0, tzinfo=KYIV_TZ)
 
 
 def _from(address: str) -> dict[str, str]:
     """The test client's peer is a trusted proxy, so this is the address read."""
     return {"X-Forwarded-For": address}
+
+
+def _budget(worker) -> str:
+    """The login door's subject for an account: its number as typed («СК-51»)."""
+    return door_budget.account_subject(worker.unique_code)
 
 
 def _headers(response) -> dict[str, str]:
@@ -58,6 +72,12 @@ async def clean_door():
             await redis_client.delete(key)
     yield
     await redis_client.connection_pool.disconnect()
+
+
+@pytest.fixture(autouse=True)
+def frozen_clock(monkeypatch):
+    """The minute a lock names depends on the clock; two answers compared byte for byte need one."""
+    monkeypatch.setattr(door_budget, "now_kyiv", lambda: FROZEN)
 
 
 async def _try(client, code: str, password: str, address: str = HOME):
@@ -99,11 +119,12 @@ class TestOneRefusal:
         real = [await _try(client, boss.unique_code, "навмання") for _ in range(5)]
         nobody = [await _try(client, "NO-SUCH-NUMBER", "навмання") for _ in range(5)]
 
-        assert [r.status_code for r in real] == [404, 404, 404, 429, 429]
+        # The third miss closes the door and says so at once («СК-51»).
+        assert [r.status_code for r in real] == [404, 404, 429, 429, 429]
         assert [(r.status_code, r.content) for r in real] == [
             (r.status_code, r.content) for r in nobody
         ]
-        assert real[-1].json() == {"detail": SPENT_ANSWER}
+        assert real[-1].json() == {"detail": LOCKED_ANSWER}
 
     async def test_the_count_stays_off_the_wire_and_in_redis(self, client, make_worker):
         boss = await _boss(make_worker)
@@ -112,7 +133,7 @@ class TestOneRefusal:
             answer = await _try(client, boss.unique_code, "навмання")
             assert not any(digit in answer.text for digit in "0123456789")
 
-        assert await redis_client.get(f"fails:{boss.id}:{HOME}") == "2"
+        assert await redis_client.get(f"fails:{_budget(boss)}:{HOME}") == "2"
 
 
 class TestABudgetBelongsToAnAddress:
@@ -128,7 +149,7 @@ class TestABudgetBelongsToAnAddress:
         at_home = await _try(client, boss.unique_code, "вірний-пароль", HOME)
 
         assert at_the_stranger.status_code == 429, at_the_stranger.text
-        assert at_the_stranger.json() == {"detail": SPENT_ANSWER}
+        assert at_the_stranger.json() == {"detail": LOCKED_ANSWER}
         assert at_home.status_code == 200, at_home.text
         assert at_home.json()["poll_token"]
 
@@ -136,7 +157,7 @@ class TestABudgetBelongsToAnAddress:
         """The other half of F11: `rate:{id}` answered 429 to a right password."""
         boss = await _boss(make_worker)
         for _ in range(door_budget.MAX_DOOR_ATTEMPTS + 1):
-            await door_budget.attempts_spent(boss.id, STRANGER)
+            await door_budget.attempts_spent(_budget(boss), STRANGER)
 
         at_the_stranger = await _try(client, boss.unique_code, "вірний-пароль", STRANGER)
         at_home = await _try(client, boss.unique_code, "вірний-пароль", HOME)
@@ -151,8 +172,8 @@ class TestABudgetBelongsToAnAddress:
         await _try(client, boss.unique_code, "навмання")
         assert (await _try(client, boss.unique_code, "вірний-пароль")).status_code == 200
 
-        assert await redis_client.get(f"fails:{boss.id}:{HOME}") is None
-        assert await redis_client.get(f"rate:{boss.id}:{HOME}") is None
+        assert await redis_client.get(f"fails:{_budget(boss)}:{HOME}") is None
+        assert await redis_client.get(f"rate:{_budget(boss)}:{HOME}") is None
 
         # Two more typos are two, not four: the door is still open.
         await _try(client, boss.unique_code, "навмання")
@@ -201,15 +222,17 @@ class TestABudgetBelongsToAnAddress:
         boss = await _boss(make_worker)
         for address in (HOME, STRANGER):
             for _ in range(3):
+                await door_budget.charge_failure(_budget(boss), address)
                 await door_budget.charge_failure(boss.id, address)
-            await door_budget.attempts_spent(boss.id, address)
+            await door_budget.attempts_spent(_budget(boss), address)
         await redis_client.setex(f"lockout:{boss.id}", 900, "1")
 
-        await door_budget.clear_door_counters(boss.id)
+        await door_budget.clear_door_counters(boss.id, boss.unique_code)
 
-        assert not await door_budget.is_locked(boss.id, HOME)
-        assert not await door_budget.is_locked(boss.id, STRANGER)
-        assert await redis_client.get(f"rate:{boss.id}:{HOME}") is None
+        for subject in (_budget(boss), boss.id):
+            assert not await door_budget.is_locked(subject, HOME)
+            assert not await door_budget.is_locked(subject, STRANGER)
+        assert await redis_client.get(f"rate:{_budget(boss)}:{HOME}") is None
         assert await redis_client.get(f"lockout:{boss.id}") is None
 
     async def test_a_reset_lifts_the_lock_from_the_address_the_person_was_at(
@@ -219,14 +242,14 @@ class TestABudgetBelongsToAnAddress:
         manager = await make_worker("hr", password_hash=hash_secret("забутий-пароль"))
         for _ in range(3):
             await _try(client, manager.unique_code, "навмання", HOME)
-        assert await door_budget.is_locked(manager.id, HOME)
+        assert await door_budget.is_locked(_budget(manager), HOME)
 
         res = await client.post(
             f"/api/v1/admin/worker/{manager.id}/reset-password", headers=auth_cookie(director)
         )
 
         assert res.status_code == 200, res.text
-        assert not await door_budget.is_locked(manager.id, HOME)
+        assert not await door_budget.is_locked(_budget(manager), HOME)
 
 
 class TestAnIpv6AddressIsItsPrefix:
@@ -316,7 +339,8 @@ class TestADayOfWrongPasswords:
         """Wrong passwords spread as an attacker spreads them: three per address."""
         for number in range(start, start + times):
             answer = await _try(client, code, "навмання", f"203.0.113.{number // 3 + 1}")
-            assert answer.status_code == 404, answer.text
+            # The third at an address closes it and says so («СК-51»); it was checked and counted.
+            assert answer.status_code in (404, 429), answer.text
         await wait_for_detached_sends()
 
     async def _account(self, make_worker):
@@ -501,7 +525,7 @@ class TestThePasswordChangeIsNoOracle:
 
         assert right.status_code == wrong.status_code == 400
         assert right.content == wrong.content
-        assert await redis_client.get(f"fails:{manager.id}:{HOME}") is None
+        assert await redis_client.get(f"fails:{_budget(manager)}:{HOME}") is None
 
     async def test_a_short_new_password_is_refused_before_the_guess_counts(
         self, client, make_worker, auth_cookie
@@ -512,7 +536,7 @@ class TestThePasswordChangeIsNoOracle:
         res = await self._change(client, auth_cookie(director), manager.id, "навмання", "1234567")
 
         assert res.status_code == 400, res.text
-        assert await redis_client.get(f"fails:{manager.id}:{HOME}") is None
+        assert await redis_client.get(f"fails:{_budget(manager)}:{HOME}") is None
 
     async def test_a_wrong_guess_leaves_a_line_and_a_message_to_the_target(
         self, client, db, make_worker, auth_cookie, sent
@@ -539,7 +563,7 @@ class TestThePasswordChangeIsNoOracle:
         assert chats == ["7770001"]
         assert "Директор Петро" in sent[0][1]
         assert "навмання" not in sent[0][1], "a guess reached Telegram"
-        assert await redis_client.get(f"fails:{manager.id}:{HOME}") == "1"
+        assert await redis_client.get(f"fails:{_budget(manager)}:{HOME}") == "1"
 
     async def test_three_wrong_guesses_refuse_even_the_right_one(
         self, client, db, make_worker, auth_cookie
@@ -588,4 +612,132 @@ class TestThePasswordChangeIsNoOracle:
         )
 
         assert res.status_code == 200, res.text
-        assert not await door_budget.is_locked(manager.id, STRANGER)
+        assert not await door_budget.is_locked(_budget(manager), STRANGER)
+
+
+class TestTheLockSaysWhenItEnds:
+    """«СК-51» (P-187 wave 1a). On 09.12.2026 HR's password was reset, she typed
+    wrong twice, the third miss still read «Невірний номер або пароль», and
+    every try after it — her right new password among them — was checked,
+    counted, and answered «через 15 хвилин» with no minute named, so the
+    fifteen minutes started again each time she looked."""
+
+    async def test_the_09_12_incident_from_the_reset_to_the_sign_in(
+        self, client, db, make_worker, auth_cookie, monkeypatch
+    ):
+        from services import foreman_service
+
+        director = await make_worker("super_admin")
+        manager = await make_worker("hr", password_hash=hash_secret("старий-пароль"))
+        res = await client.post(
+            f"/api/v1/admin/worker/{manager.id}/reset-password", headers=auth_cookie(director)
+        )
+        assert res.status_code == 200, res.text
+        # Her first password after the reset, as /auth/set-first-password leaves it.
+        manager.password_hash = hash_secret("новий-пароль")
+        manager.password_reset_required = False
+        await db.flush()
+
+        for _ in range(2):
+            miss = await _try(client, manager.unique_code, "старий-пароль")
+            assert miss.json() == {"detail": WRONG_ANSWER}
+        third = await _try(client, manager.unique_code, "старий-пароль")
+        assert third.status_code == 429
+        assert third.json() == {"detail": LOCKED_ANSWER}
+
+        checked: list[str] = []
+        real_verify = foreman_service.verify_and_upgrade_secret
+
+        async def record(db, worker, secret):
+            checked.append(secret)
+            return await real_verify(db, worker, secret)
+
+        monkeypatch.setattr(foreman_service, "verify_and_upgrade_secret", record)
+        spent = await redis_client.get(f"rate:{_budget(manager)}:{HOME}")
+
+        inside = await _try(client, manager.unique_code, "новий-пароль")
+
+        assert inside.status_code == 429
+        assert inside.json() == {"detail": LOCKED_ANSWER}
+        assert checked == [], "a try inside the lock was checked"
+        assert await redis_client.get(f"rate:{_budget(manager)}:{HOME}") == spent
+
+        # The minute passes.
+        await redis_client.pexpire(f"lockout:{_budget(manager)}:{HOME}", 1)
+        await asyncio.sleep(0.01)
+
+        after = await _try(client, manager.unique_code, "новий-пароль")
+        assert after.status_code == 200, after.text
+        assert after.json()["poll_token"]
+        assert checked == ["новий-пароль"]
+
+    async def test_a_known_an_unknown_and_an_archived_number_read_alike_through_the_lock(
+        self, client, make_worker, monkeypatch
+    ):
+        """M2-19-2: the lock is keyed by what was typed, so nobody learns from it
+        whether a number has an account behind it — not from the words, not
+        from the status, not from how much hashing a try costs."""
+        from services import foreman_service
+
+        boss = await _boss(make_worker)
+        gone = await _boss(make_worker)
+        gone.archived_at = FROZEN
+
+        hashing: list[str] = []
+        real_verify = foreman_service.verify_and_upgrade_secret
+        real_burn = foreman_service.burn_verification_time
+
+        async def verify(db, worker, secret):
+            hashing.append("verify")
+            return await real_verify(db, worker, secret)
+
+        def burn(secret):
+            hashing.append("burn")
+            return real_burn(secret)
+
+        monkeypatch.setattr(foreman_service, "verify_and_upgrade_secret", verify)
+        monkeypatch.setattr(foreman_service, "burn_verification_time", burn)
+
+        roads = {}
+        costs = {}
+        for name, code in (
+            ("known", boss.unique_code),
+            ("unknown", "NO-SUCH-NUMBER"),
+            ("archived", gone.unique_code),
+        ):
+            answers = []
+            per_try = []
+            for _ in range(6):
+                hashing.clear()
+                answer = await _try(client, code, "навмання")
+                answers.append((answer.status_code, answer.content, _headers(answer)))
+                per_try.append(len(hashing))
+            roads[name] = answers
+            costs[name] = per_try
+
+        assert roads["known"] == roads["unknown"] == roads["archived"]
+        assert [status for status, _, _ in roads["known"]] == [404, 404, 429, 429, 429, 429]
+        # One hash per checked try, none inside the lock — the same for all three.
+        assert costs["known"] == costs["unknown"] == costs["archived"] == [1, 1, 1, 0, 0, 0]
+
+    async def test_the_spent_window_names_when_it_opens(self, client, make_worker):
+        boss = await _boss(make_worker)
+        for _ in range(door_budget.MAX_DOOR_ATTEMPTS):
+            await door_budget.attempts_spent(_budget(boss), STRANGER)
+        await redis_client.expire(f"rate:{_budget(boss)}:{STRANGER}", 1200)
+
+        answer = await _try(client, boss.unique_code, "вірний-пароль", STRANGER)
+
+        assert answer.status_code == 429
+        assert answer.json() == {
+            "detail": "Забагато спроб входу. Спробуйте знову після 15:52 — до цього часу вхід не працює."
+        }
+
+    async def test_a_page_older_than_its_ticket_says_so_and_costs_nothing(self, client):
+        answer = await client.post(
+            LOGIN, json={"ticket": "expired-ticket", "pin_code": "навмання"}, headers=_from(HOME)
+        )
+
+        assert answer.status_code == 410
+        assert answer.json() == {"detail": "Сторінка застаріла — введіть номер телефону ще раз."}
+        assert [key async for key in redis_client.scan_iter("rate:number:*")] == []

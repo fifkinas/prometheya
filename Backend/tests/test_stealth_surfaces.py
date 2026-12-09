@@ -322,5 +322,6 @@ async def test_the_241st_read_in_the_window_is_refused(client, db, make_worker, 
 
     assert last_allowed.status_code == 200, last_allowed.text
     assert refused.status_code == 429, refused.text
-    assert refused.json()["detail"] == "Забагато запитів до столів — зачекайте хвилину"
+    wait = refused.headers["Retry-After"]
+    assert refused.json()["detail"] == f"Забагато запитів до столів — зачекайте {wait} с"
     assert int(refused.headers["Retry-After"]) > 0

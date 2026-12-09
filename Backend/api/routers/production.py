@@ -381,7 +381,7 @@ _workplace_view_rate = Depends(
         limit=240,
         window=600,
         key_by=workplace_view_subject,
-        message="Забагато запитів до столів — зачекайте хвилину",
+        message="Забагато запитів до столів — зачекайте {seconds} с",
     )
 )
 _view = RequirePermission(Permission.VIEW_PRODUCTION)

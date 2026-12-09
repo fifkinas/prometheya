@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import Literal
+from typing import Literal, NoReturn
 from zoneinfo import ZoneInfo
 
 from fastapi import BackgroundTasks, HTTPException
@@ -478,6 +478,28 @@ async def _count_a_login_miss(
     return fails, closed
 
 
+async def _spend_an_attempt(subject: str, source_address: str) -> None:
+    """Count the attempt about to be checked, or refuse it unchecked once the window is spent."""
+    if not await door_budget.count_attempt(subject, source_address):
+        closed = await door_budget.door_closed(subject, source_address)
+        raise HTTPException(
+            status_code=429,
+            detail=closed or door_budget.ATTEMPTS_SPENT_UNTIL.format(t=door_budget.clock_after(0)),
+        )
+
+
+async def _refuse_the_miss(subject: str, source_address: str) -> NoReturn:
+    """The answer to a miss: the lock's own sentence if this miss closed the door, else the one refusal.
+
+    Read back from Redis rather than from what the miss returned, so the 3rd
+    miss and the 5th attempt of the window are answered by the same reading,
+    and the later of two locks is the one named.
+    """
+    if closed := await door_budget.door_closed(subject, source_address):
+        raise HTTPException(status_code=429, detail=closed)
+    raise HTTPException(status_code=404, detail=REFUSED_AT_THE_DOOR)
+
+
 async def process_auth_request(
     foreman_code: str,
     pin_code: str,
@@ -497,9 +519,19 @@ async def process_auth_request(
     Every refusal that depends on the password reads the same for a real account
     and for a number that opens nothing, from the first guess to the spent budget
     (M2-21, F8, F11; `core/door_budget.py`).
+
+    «СК-51»: the budget is keyed by what was typed, so a lock is read before the
+    number is looked up. A try inside it is not checked and not counted, and is
+    answered with the minute the lock ends; the miss that closes the door is
+    answered the same way at once, never «Невірний номер або пароль».
     """
+    typed = (foreman_code or "").strip()
+    subject = door_budget.number_subject(typed)
+    if closed := await door_budget.door_closed(subject, source_address):
+        raise HTTPException(status_code=429, detail=closed)
+
     # A merged duplicate's number names the card that stayed («ДЛ-1b»).
-    foreman = await resolve_typed_number(db, foreman_code)
+    foreman = await resolve_typed_number(db, typed)
 
     # One answer for «no such number» and «not a management account», given
     # before any credential is checked. Three distinguishable replies turned
@@ -527,14 +559,17 @@ async def process_auth_request(
         # The same budget, the same stopwatch and the same words as a wrong
         # password below. A number that never ran out of guesses and answered
         # in two milliseconds would be the directory by another road.
-        nobody = door_budget.number_subject(foreman_code)
-        if await door_budget.is_locked(nobody, source_address):
-            raise HTTPException(status_code=429, detail=door_budget.BUDGET_SPENT_DETAIL)
-        if await door_budget.attempts_spent(nobody, source_address):
-            raise HTTPException(status_code=429, detail=door_budget.BUDGET_SPENT_DETAIL)
+        await _spend_an_attempt(subject, source_address)
         await asyncio.to_thread(burn_verification_time, pin_code)
-        await _count_a_login_miss(nobody, source_address, "a number that opens nothing")
-        raise HTTPException(status_code=404, detail=REFUSED_AT_THE_DOOR)
+        await _count_a_login_miss(subject, source_address, "a number that opens nothing")
+        await _refuse_the_miss(subject, source_address)
+
+    # The account's own number. The same key as `subject` unless a merged
+    # duplicate's number was typed («ДЛ-1b»): its misses land on the card that
+    # stayed, so one more read of the lock is owed before anything is checked.
+    account = door_budget.account_subject(foreman.unique_code)
+    if account != subject and (closed := await door_budget.door_closed(account, source_address)):
+        raise HTTPException(status_code=429, detail=closed)
 
     # BEFORE the Telegram check, and the order is the whole point. Somebody
     # just promoted into a password role has no credential of any kind, and
@@ -560,15 +595,12 @@ async def process_auth_request(
     if not foreman.tg_chat_id:
         raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
 
-    # 1. The lockout and the attempt budget, both of this account from this
-    # address: a stranger's failures close the door in front of the stranger.
-    # The address has to reach the attempt budget too. Keyed by the account
-    # alone, six junk requests would answer 429 to the owner's right password
-    # before it was ever checked, and a reset on success never gets its turn.
-    if await door_budget.is_locked(foreman.id, source_address):
-        raise HTTPException(status_code=429, detail=door_budget.BUDGET_SPENT_DETAIL)
-    if await door_budget.attempts_spent(foreman.id, source_address):
-        raise HTTPException(status_code=429, detail=door_budget.BUDGET_SPENT_DETAIL)
+    # 1. The attempt budget of this number from this address: a stranger's
+    # failures close the door in front of the stranger. The address has to
+    # reach the attempt budget too. Keyed by the account alone, six junk
+    # requests would answer 429 to the owner's right password before it was
+    # ever checked, and a reset on success never gets its turn.
+    await _spend_an_attempt(account, source_address)
 
     # 2. Password check.
     # Salted bcrypt; a legacy pin_code value (unsalted SHA-256 or outright
@@ -579,7 +611,7 @@ async def process_auth_request(
         # tell that account apart from a number that burned the time above.
         if not looks_like_bcrypt(foreman.password_hash):
             await asyncio.to_thread(burn_verification_time, pin_code)
-        _, closed = await _count_a_login_miss(foreman.id, source_address, f"№{foreman.unique_code}")
+        _, closed = await _count_a_login_miss(account, source_address, f"№{foreman.unique_code}")
         # One warning per account per lockout period, however many addresses
         # are spending their budgets on it.
         if closed and await redis_client.set(
@@ -589,9 +621,9 @@ async def process_auth_request(
         await telegram_service.watch_the_day_of_wrong_passwords(
             foreman.id, foreman.full_name, foreman.tg_chat_id, source_address
         )
-        raise HTTPException(status_code=404, detail=REFUSED_AT_THE_DOOR)
+        await _refuse_the_miss(account, source_address)
 
-    await door_budget.reset_after_success(foreman.id, source_address)
+    await door_budget.reset_after_success(account, source_address)
     return await start_telegram_confirmation(foreman)
 
 
