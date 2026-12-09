@@ -910,9 +910,9 @@ dashboard socket (`notify_dashboard("orders")`) and the station pickers on the
 ## The section
 
 `orders` «Замовлення», after «Батареї», gated on `manage_orders`
-(`PANEL_SECTIONS` and `nav.ts`). A list by status — «У роботі» (due date first,
-undated last), «Відвантажено», «Скасовано» (newest first) — each row the whole
-order in one read: number, customer, the items in one line, placed, due (in red
+(`PANEL_SECTIONS` and `nav.ts`). «У роботі» (due date first, undated last) is
+the board «В роботі» of «ЗВ-2» (below); «Відвантажено» and «Скасовано» (newest
+first) stay a list, each row the whole order in one read: number, customer, the items in one line, placed, due (in red
 when gone by on an order in work), the bar by stage with «Виконано N %» and
 «готово N з M» («ЗВ-2a»; the single bar and the stage line for an older
 server), the date in one sentence, and the last correction in words; «Завантажити
@@ -961,5 +961,66 @@ the picker needs and nothing else.
 **Live.** The plant's panels refetch on the dashboard socket. The partner signs
 in from outside the plant, where the socket handshake is refused to a holder
 without `view_all_logs`, so the section also polls every 30 s and on focus.
+Since «ЗВ-2» the board also listens on the `production` topic, where scans
+speak (`reason: units`): `useStationChannel(…, { minIntervalMs: 5000 })`
+refetches the placed list and every open packs page at most once in five
+seconds, the last scan of a burst never lost — a busy floor scans every second,
+and the list read dates the whole queue.
+
+### The board «В роботі» («ЗВ-2», 10.12.2026; pictures approved 12.11.2026, P-91 §2, P-131, P-183)
+
+The default view of the section: one table, a row per order in work, opened
+into a line per article. The row: the customer's number as the name with «№ id»
+small (an order without one is «№ id»), the customer, «термін» (red with
+«— минув» when gone by), the date in two words («≈ 14.11», «готово», «дата
+невідома» in amber) and the stock in one word («складу вистачає», «не
+вистачає» in red, «склад не перевірено» in amber). Opened, the row says the
+date in its sentence (`etaSentence`), the stock in full (`StockWord`, «довеземо
+до» beside it), «Відкрити замовлення» (the order page, where the acts live),
+then the article lines.
+
+The columns: «Замовлено» · one per stage of the route · «Відправлено» · «На
+полиці» · «Залишилось» · the spoiled end states. A stage cell is **the order
+page's own number**: `stageBar.itemPassed` — packs past that stage, capped at the
+ordered quantity, over the order's own ticked stages — the helper the table of
+«ЗВ-2b» reads too, so «Зварено» is one number on both screens. The counts are
+cumulative (P-131), so an order's row never rises left to right. «Упаковано» is a
+column when packing is ticked or any pack is packed (`bar.packed` when
+unticked, «ЗВ-3»); «На полиці» is `on_shelf`, «Залишилось» `remaining` (an older
+server: the ready packs and the quantity less the shipped). The stage columns
+are the union of the routes on screen (P-183) in the line's order, with an empty
+cell (read aloud «немає в маршруті») where a stage is not on that order's route;
+«Брак», «Списано», «Викинуто» are muted columns shown only when not zero — the
+order page's own columns. «Всього» in the foot is the sum of the rows on screen,
+nothing else; a column every row leaves empty stays empty.
+
+**«Усі замовлення» / «За артикулом».** Two chips. «За артикулом» is a row per
+article across every order in work (by article, Ukrainian collation, numbers
+as numbers), opened into its orders. Across orders with different routes a
+stage sum covers only the orders that tick that stage, so an article row or
+«Всього» may rise left to right where a short-route order adds packs to a
+later stage only; a single order's row never does.
+
+**The packs behind a line.** An article line opens into its packs:
+`GET /orders/{id}/units?item_id=&stage=&page=` (`order_reads.order_units`,
+`_orders_read` + `_may_order`), 200 a page in serial order, one stage or every
+stage — the serial, the stage in the board's word (`packStageWord`: a bar
+stage takes `STAGE_LOOK`'s word, the rest the unit words), the last scan (the
+newest `stage_events` row of the pack that is not a reprint, Kyiv date and
+time). The person comes only to a `VIEW_PRODUCTION` holder (`shows_people`; the
+key is absent for the partner), the «Хто робив» rule of «У-3»: below the stealth
+gate a hidden person reads «приховано» with no id, a scan with nobody bound is
+`null` («—»). Three queries a page whatever its size (count, page, last scans;
+`ix_battery_units_order_stage`, `ix_stage_events_unit_scanned`), plus the names.
+A page past the end answers the last page; an item of another order is 404.
+The frontend: `sections/orders/board/` — `boardRows.ts` (columns, cells, sums,
+grouping; pure), `OrdersBoard.tsx`, `OrderPacks.tsx`. Tests:
+`tests/test_order_board.py`, `boardRows.test.ts`, `OrderPacks.test.tsx`,
+`OrdersTab.test.tsx`.
+
+P-91 named the read `GET /orders?view=board`; the existing `?status=placed`
+read already carries every number the board draws (`bar`, `packed`, `shipped`,
+`on_shelf`, `remaining`, `counts`, `route_stages`, `eta`, `stock`), grouped,
+bounded by 200, so no second read was added.
 
 `GET /foreman/orders/active` reads the placed orders, due first.

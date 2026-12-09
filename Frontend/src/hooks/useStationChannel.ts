@@ -60,11 +60,23 @@ export interface ChannelListener {
     onClose?: () => void;
 }
 
+/**
+ * `minIntervalMs` («ЗВ-2»): at most one refetch in that window, the last
+ * update of a burst never lost (it lands when the window ends). A screen whose
+ * read is heavy — the board «В роботі» answers a whole queue with its dates —
+ * would otherwise restart that read on every scan of a busy floor, and a
+ * refetch cancelled by the next scan never lands at all.
+ */
+export interface ChannelOptions {
+    minIntervalMs?: number;
+}
+
 export function useStationChannel(
     topic: string,
     keys: readonly QueryKey[],
     enabled: boolean,
     listener?: ChannelListener,
+    options?: ChannelOptions,
 ): boolean {
     const queryClient = useQueryClient();
     const [isLive, setIsLive] = useState(false);
@@ -85,10 +97,38 @@ export function useStationChannel(
         keysRef.current = keys;
     }, [keys]);
 
+    const minIntervalMs = options?.minIntervalMs ?? 0;
+
     useEffect(() => {
         if (!enabled) return;
 
         let socket: WebSocket | null = null;
+        // The coalescing of `minIntervalMs`: when the last refetch was asked,
+        // and the one waiting for the window to end.
+        let lastRefetch = Number.NEGATIVE_INFINITY;
+        let pendingRefetch: ReturnType<typeof setTimeout> | null = null;
+        const refetch = () => {
+            lastRefetch = Date.now();
+            for (const queryKey of keysRef.current) {
+                void queryClient.invalidateQueries({ queryKey });
+            }
+        };
+        const refetchSoon = () => {
+            if (minIntervalMs <= 0) {
+                refetch();
+                return;
+            }
+            if (pendingRefetch !== null) return;
+            const wait = lastRefetch + minIntervalMs - Date.now();
+            if (wait <= 0) {
+                refetch();
+                return;
+            }
+            pendingRefetch = setTimeout(() => {
+                pendingRefetch = null;
+                if (!closedByUs) refetch();
+            }, wait);
+        };
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
         // Also what silences this effect's sockets once it is cleaned up: a
         // browser delivers `close` after the fact, and a late event from the
@@ -141,9 +181,7 @@ export function useStationChannel(
                         break;
                     case 'topic_update':
                         if (message.topic !== topic) break;
-                        for (const queryKey of keysRef.current) {
-                            void queryClient.invalidateQueries({ queryKey });
-                        }
+                        refetchSoon();
                         break;
                     default:
                         // Not the channel's: the passenger's, or nobody's.
@@ -167,10 +205,11 @@ export function useStationChannel(
         return () => {
             closedByUs = true;
             if (reconnectTimer) clearTimeout(reconnectTimer);
+            if (pendingRefetch) clearTimeout(pendingRefetch);
             socket?.close();
             setIsLive(false);
         };
-    }, [topic, enabled, queryClient]);
+    }, [topic, enabled, queryClient, minIntervalMs]);
 
     return isLive;
 }

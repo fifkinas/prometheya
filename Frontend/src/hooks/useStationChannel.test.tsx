@@ -142,6 +142,32 @@ describe('useStationChannel', () => {
         expect(invalidate).toHaveBeenCalledWith({ queryKey: KEYS[1] });
     });
 
+    it('with minIntervalMs a burst of updates is one refetch now and one when the window ends', () => {
+        vi.useFakeTimers();
+        const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+        renderHook(
+            () => useStationChannel('production', [['orders']], true, undefined, { minIntervalMs: 5000 }),
+            { wrapper: wrapper(queryClient) },
+        );
+        const socket = FakeSocket.instances[0]!;
+        socket.open();
+
+        for (let i = 0; i < 10; i += 1) {
+            socket.receive({ type: 'topic_update', topic: 'production', reason: 'units' });
+        }
+        expect(invalidate).toHaveBeenCalledTimes(1);
+
+        vi.advanceTimersByTime(4999);
+        expect(invalidate).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(1);
+        expect(invalidate).toHaveBeenCalledTimes(2);
+
+        // A quiet window: the next update is answered at once again.
+        vi.advanceTimersByTime(6000);
+        socket.receive({ type: 'topic_update', topic: 'production', reason: 'units' });
+        expect(invalidate).toHaveBeenCalledTimes(3);
+    });
+
     it('an update for another topic is ignored', () => {
         const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
         renderChannel();

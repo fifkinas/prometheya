@@ -2,30 +2,30 @@ import { useState } from 'react';
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { Download, Plus } from 'lucide-react';
 
-import {
-    ordersApi,
-    type Order,
-    type OrderDetail,
-    type OrderStatus,
-    type StockAnswer,
-} from '@/api/orders.api';
+import { ordersApi, type Order, type OrderDetail, type OrderStatus } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
 import { ordersListQuery } from '@/features/panel/queries/orders';
 import { Button, Card, CardHeader, LoadFailed, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
+import { useStationChannel } from '@/hooks/useStationChannel';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 
 import { kyivDayClock } from './production/kyivClock';
+import { OrdersBoard } from './orders/board/OrdersBoard';
 import OrderForm from './orders/form/OrderForm';
 import { OrderNo } from './orders/OrderNo';
 import OrderPage from './orders/OrderPage';
 import { etaSentence } from './orders/etaWords';
 import { OrderProgress } from './orders/OrderProgress';
+import { StockWord } from './orders/StockWord';
 import { STATUS_ORDER, STATUS_WORDS, isOverdue, itemsLine, pieces } from './orders/words';
 
 /** The server's cap on one list; past it the oldest are not shown. */
 const LIST_LIMIT = 200;
+
+/** The board's floor on refetches driven by scans. */
+const BOARD_REFETCH_MS = 5_000;
 
 const ZERO: Record<OrderStatus, string> = {
     placed: 'Замовлень у роботі немає. «Нове замовлення» відкриває форму.',
@@ -38,34 +38,6 @@ type View =
     | { kind: 'new'; repeat?: OrderDetail }
     | { kind: 'order'; id: number; notes?: string[] }
     | { kind: 'edit'; id: number };
-
-/**
- * The stock in one line of the row («У-6»): what is missing in danger until an
- * arrival covers it, the placer's «довеземо до» beside it.
- */
-function StockWord({ order, stock }: { order: Order; stock: StockAnswer }) {
-    if (stock.status === 'ok') {
-        return <span className="text-sm text-ink-muted">складу вистачає</span>;
-    }
-    if (stock.status === 'unknown') {
-        return (
-            <span className="text-sm text-warning">
-                склад не перевірено: у картки виробу не заповнено комплектуючі
-            </span>
-        );
-    }
-    return (
-        <span className="text-sm font-semibold text-danger">
-            не вистачає: {stock.short_words}
-            {order.shortage_eta && (
-                <span className="font-normal text-ink-muted">
-                    {' '}
-                    · довеземо до {formatFullDate(order.shortage_eta)}
-                </span>
-            )}
-        </span>
-    );
-}
 
 function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpen: () => void }) {
     const overdue = isOverdue(order, today);
@@ -177,6 +149,16 @@ export default function OrdersTab({ live }: { live: boolean }) {
         enabled: view.kind === 'list',
     });
     useDashboardChannel(orderKeys.all, live, 'orders');
+    // «ЗВ-2»: a scan moves the board's counts, and scans speak on `production`,
+    // not on the dashboard. At most one refetch in five seconds — the board's
+    // read dates the whole queue, and a busy floor scans every second.
+    useStationChannel(
+        'production',
+        [orderKeys.list('placed'), orderKeys.unitsAll()],
+        live && view.kind === 'list' && status === 'placed',
+        undefined,
+        { minIntervalMs: BOARD_REFETCH_MS },
+    );
     const toast = useToast();
     const exportList = useMutation({
         mutationFn: () => ordersApi.exportList(status),
@@ -283,6 +265,20 @@ export default function OrdersTab({ live }: { live: boolean }) {
                     )}
                     {rows.length === 0 ? (
                         <p className="m-0 text-sm text-ink-muted">{ZERO[status]}</p>
+                    ) : status === 'placed' && !stale ? (
+                        <div>
+                            <OrdersBoard
+                                orders={rows}
+                                today={today}
+                                onOpen={(id) => setView({ kind: 'order', id })}
+                            />
+                            {rows.length >= LIST_LIMIT && (
+                                <p className="mt-3 text-sm text-ink-muted">
+                                    Показано {LIST_LIMIT} замовлень — старіші в цьому списку не
+                                    вміщаються.
+                                </p>
+                            )}
+                        </div>
                     ) : (
                         <div>
                             <ul className="m-0 list-none divide-y divide-line p-0">
