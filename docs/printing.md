@@ -833,8 +833,8 @@ shared with the panel.
   label was in hand, so the card asks «Яка наклейка вийшла останньою цілою? Відскануйте її або
   виберіть у списку.» The list offers the last uncertain label (= true) and the one before it
   (= false); both buttons wait for a pick. **The limit:** the server's answer is all-or-nothing for
-  the uncertain label, so an older pick («the one three back») is not offered — that is «ДР-4»'s
-  range.
+  the uncertain label, so an older pick («the one three back») is not offered — that is «Вийшли
+  не всі» (below), once the run is decided.
 - **C.** «Надруковано k із n» (`ack`/`printer`) or «Надіслано на принтер k із n» (NULL); a closed run
   says how many numbers were erased and how many labels stay uncertain. Under every card whose mode
   is not `printer`: «Цей принтер не повідомляє про папір — перелічіть наклейки на столі.»
@@ -850,11 +850,67 @@ stop, continue or close shows `error.message` in a `role="alert"` line and the c
 **The panel: «Друк → Запуски друку»** (`LabelRunsTab`, `manage_production`). `GET /label-runs`
 (`label_run.runs_of_day`): today's runs plus any still printing or stopped, the stopped ones first,
 at most 200 — the table, the printer, the battery, the order, «k із n» and the state. A run opens
-in place by `GET /label-runs/{id}` with its cause, its counts and every label. Read-only: the actions
-(«Вийшли не всі», the range, the reprint run) are «ДР-4».
+in place by `GET /label-runs/{id}` with its cause, its counts and every label; its presses are
+«ДР-4»'s (below).
 
 Not in this wave: «ready before the next», agent 1.2 and the printer's own status commands («ДР-3»);
-the range and the panel's actions («ДР-4»); the swap («ДР-5»).
+the swap («ДР-5»).
+
+### «Вийшли не всі»: a label or a range of a run, again («ДР-4», 10.12.2026)
+
+P-166 D7. A run said «100 із 100» and the table counts 97: the person picks what is missing and it
+prints again — as a **run of its own**, tied to the run it reprints from (`label_runs.parent_run_id`,
+written since «ДР-1»; no migration). `label_run.reprint_chosen`, called by `production_service`
+(`reprint_label_run`, `panel_reprint_label_run`).
+
+**What may be picked** (`_label_fates`, the run's view once it is not printing: `pickable`, `scanned`,
+`scanned_at`, `reprinted` per label, `parent_run_id` on the run). A label whose unit is still at
+`printed` and whose item is `printed`; `sent` once the run is over (the server's own printers never
+say more); `unconfirmed` once the run is `done` or `closed` (a stopped run asks its own question).
+**Never** a scanned label (its unit left `printed` — the pack exists; shown «відскановано о HH:MM —
+наклейка є»), a label the run still owes (`queued`, `failed`: «Продовжити друк» prints those), a
+dropped one, or a binned or erased unit.
+
+**The range is a range of one run.** `first` and `last` are two labels of that run (the same label
+twice = one label); every pickable label between their positions prints, in the run's order. A
+number outside the run: 409 `reprint_not_in_run` «Наклейки № … немає в цьому запуску — виберіть
+номери з його списку.» Nothing pickable in it: 409 `reprint_nothing`. A run still printing: 409
+«Запуск ще друкується — …». A **stopped** run may be picked from: its printed labels reprint, its owed
+ones stay its own, and «Продовжити друк» on the parent then continues from the right serial.
+
+**One run at a time, still.** The reprint prints on the printer of the run's **own** table — from the
+panel too — under the same printer lock (D8). A table with a run `printing` refuses
+(`table_printing`); a table with another undecided run refuses with `run_undecided`; the parent
+itself may stay stopped beside its reprint. The answer is the new run (`printing`), printed in the
+background like «Продовжити»; the card follows it, and `GET /table-run` returns the newest open run,
+so once the reprint is done a stopped parent is the card again.
+
+**The `reprint` event only for a counted label.** A reprint run writes one `stage='reprint'` event per
+label at the moment it is counted: the item turns `printed` (the agent's ack included — the same rule
+the single «Передрукувати» has kept since «ДР-1», so the two never disagree), a person's «Так, ціла»,
+or the server's own printer's `sent` once the run settles. A label that failed, stayed uncertain or
+was never sent writes nothing. The event names the person credited at the table (the panel's: nobody).
+**Closing a reprint run erases nothing** (`_close_reprint`): its labels' units are the parent's; what
+it never sent becomes `dropped` in the reprint run only.
+
+**«Передрукувати» (ДР-6) is unchanged.** Its reads (`_paper_of`, the minted map, the search) take
+`parent_run_id IS NULL`: a label stays under the run that minted it, listed once.
+
+**Routes.** `POST /runs/{id}/reprint` (the wall: `workplace_code`, `first`, `last`), `POST
+/my-table/runs/{id}/reprint` (the phone), and on the panel (`manage_production`) `POST
+/label-runs/{id}/reprint`, `…/continue`, `…/close` — the panel's continue and close act on the run's
+own table through the same service the table uses.
+
+**The screens.** The picker (`ReprintPicker`, `useReprintPick`; picture R-D): «Торкніться наклейки —
+вибрано одну; торкніться другої — вибрано всі між ними», the range line «З № … по № … — N наклейок»,
+the rows with what became of each, «Ще N нижче», «Відсканувати останню цілу» (the next scan sets the
+range from the label after it to the run's last pickable one) and «Надрукувати вибрані ще раз». The
+station opens it from the C card's «Вийшли не всі» (R-C-ack) and from a run's head in «Передрукувати»;
+the open picker takes the work area and its head's «Вийшли не всі» closes it. The phone picks by
+touch only — its camera is not the card's scanner. The panel (R-P): «Продовжити друк: ще N» / «Не
+друкувати решту (N)» on a stopped run and «Вийшли не всі» on any run with a pickable label. The panel
+asks no question about an uncertain label: «Продовжити» prints it again with the owed ones (the count
+on the button says so) and «Не друкувати решту» keeps its number.
 
 ### Since «С»: the PC is the row, the job names its printer, and MOCK refuses
 

@@ -45,6 +45,11 @@ interface TableLabelsPaneProps {
      * nothing yet.
      */
     fallback: ReactNode;
+    /**
+     * «ДР-4»: «Вийшли не всі» at a run's head opens that run's picker on the
+     * card; left out (the table has a run in progress), no run offers it.
+     */
+    onPickRun?: (runId: number) => void;
 }
 
 /**
@@ -74,6 +79,7 @@ export default function TableLabelsPane({
     isHeld,
     fieldKeyDown,
     fallback,
+    onPickRun,
 }: TableLabelsPaneProps) {
     const queryClient = useQueryClient();
     const station = variant === 'station';
@@ -203,12 +209,20 @@ export default function TableLabelsPane({
                             aria-label={runHead(run)}
                             className="flex flex-col gap-[0.5vmin]"
                         >
-                            {/* The head keeps the right of its row free: «ДР-4»
-                                puts «Вийшли не всі» there. */}
+                            {/* «ДР-4»: the right of the head opens the run's picker. */}
                             <div className="flex flex-wrap items-baseline justify-between gap-x-[2vmin]">
                                 <h3 className={`${text.body} font-semibold text-ink`}>
                                     {runHead(run)}
                                 </h3>
+                                {onPickRun && (
+                                    <button
+                                        type="button"
+                                        className={`${text.body} text-ink-muted underline-offset-4 hover:underline`}
+                                        onClick={() => onPickRun(run.run_id)}
+                                    >
+                                        Вийшли не всі
+                                    </button>
+                                )}
                             </div>
                             <ul
                                 className={

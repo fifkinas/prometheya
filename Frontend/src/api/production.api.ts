@@ -798,6 +798,13 @@ export const LabelRunLabelSchema = z.object({
     serial: z.string(),
     state: z.string(),
     confirmed_by: z.string().nullable(),
+    // «ДР-4», only once the run is not printing: whether «Вийшли не всі» may
+    // pick it, whether its pack was scanned (and when), whether a reprint run
+    // of this run already counted it.
+    pickable: z.boolean().optional(),
+    scanned: z.boolean().optional(),
+    scanned_at: z.string().nullable().optional(),
+    reprinted: z.boolean().optional(),
 });
 export type LabelRunLabel = z.infer<typeof LabelRunLabelSchema>;
 
@@ -814,6 +821,8 @@ export type LabelRunLabel = z.infer<typeof LabelRunLabelSchema>;
 export const LabelRunViewSchema = z.object({
     run_id: z.number().int(),
     state: z.string(),
+    // «ДР-4»: the run this one reprints from; null for a run that minted.
+    parent_run_id: z.number().int().nullable().optional(),
     workplace_code: z.string().nullable(),
     workplace_label: z.string().nullable().optional(),
     printer_code: z.string().nullable(),
@@ -857,6 +866,7 @@ export const LabelRunRowSchema = z.object({
     owed: z.number().int(),
     dropped: z.number().int(),
     confirm_mode: z.string().nullable(),
+    parent_run_id: z.number().int().nullable().optional(),
 });
 export type LabelRunRow = z.infer<typeof LabelRunRowSchema>;
 
@@ -3011,6 +3021,25 @@ export const productionApi = {
         return validate(LabelRunViewSchema, res.data, 'production/runs/close');
     },
 
+    /**
+     * «Надрукувати вибрані ще раз» («ДР-4»): the pickable labels from `first`
+     * to `last` of this run (one label when they are the same) as a reprint
+     * run of its own; the answer is that new run, printing.
+     */
+    reprintLabelRun: async (
+        runId: number,
+        workplaceCode: string,
+        first: string,
+        last: string,
+    ): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/runs/${runId}/reprint`, {
+            workplace_code: workplaceCode,
+            first,
+            last,
+        });
+        return validate(LabelRunViewSchema, res.data, 'production/runs/reprint');
+    },
+
     /** «Запуски друку» on the panel: today's runs, a stopped one first. */
     getLabelRuns: async (): Promise<LabelRunRow[]> => {
         const res = await api.get<Envelope>(`${BASE}/label-runs`);
@@ -3021,6 +3050,41 @@ export const productionApi = {
     getPanelLabelRun: async (runId: number): Promise<LabelRunView> => {
         const res = await api.get<Envelope>(`${BASE}/label-runs/${runId}`);
         return validate(LabelRunViewSchema, res.data, 'production/label-runs/run');
+    },
+
+    /** «Вийшли не всі» from the panel: on the printer of the run's own table. */
+    reprintPanelLabelRun: async (
+        runId: number,
+        first: string,
+        last: string,
+    ): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/label-runs/${runId}/reprint`, {
+            first,
+            last,
+        });
+        return validate(LabelRunViewSchema, res.data, 'production/label-runs/reprint');
+    },
+
+    /** «Продовжити друк» from the panel, at the run's own table. */
+    continuePanelLabelRun: async (
+        runId: number,
+        uncertainPrinted: boolean | null,
+    ): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/label-runs/${runId}/continue`, {
+            uncertain_printed: uncertainPrinted,
+        });
+        return validate(LabelRunViewSchema, res.data, 'production/label-runs/continue');
+    },
+
+    /** «Не друкувати решту» from the panel, at the run's own table. */
+    closePanelLabelRun: async (
+        runId: number,
+        uncertainPrinted: boolean | null,
+    ): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/label-runs/${runId}/close`, {
+            uncertain_printed: uncertainPrinted,
+        });
+        return validate(LabelRunViewSchema, res.data, 'production/label-runs/close');
     },
 
     // ---------------------------------------------------------------------
@@ -3142,5 +3206,17 @@ export const productionApi = {
             uncertain_printed: uncertainPrinted,
         });
         return validate(LabelRunViewSchema, res.data, 'production/my-table/runs/close');
+    },
+
+    reprintMyTableRun: async (
+        runId: number,
+        first: string,
+        last: string,
+    ): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/my-table/runs/${runId}/reprint`, {
+            first,
+            last,
+        });
+        return validate(LabelRunViewSchema, res.data, 'production/my-table/runs/reprint');
     },
 };

@@ -9,7 +9,7 @@ import { makeLabelRun } from './labelRunFixtures';
 
 /**
  * «Запуски друку» («ДР-2»): the day's unit runs on the panel, a state each,
- * and the opened run label by label. Read-only: its actions are «ДР-4».
+ * and the opened run label by label; «ДР-4» gives it its presses.
  */
 
 function row(over: Partial<LabelRunRow>): LabelRunRow {
@@ -77,7 +77,7 @@ describe('LabelRunsTab', () => {
         expect(screen.queryByRole('button', { name: /Продовжити/ })).not.toBeInTheDocument();
     });
 
-    it('opens a run with its cause, its counts and every label, without actions', async () => {
+    it('opens a run with its cause, its counts, every label and the stopped run’s presses', async () => {
         vi.spyOn(productionApi, 'getLabelRuns').mockResolvedValue([
             row({ run_id: 501, state: 'stopped', printed: 1, requested: 3, uncertain: 1, owed: 1 }),
         ]);
@@ -102,6 +102,44 @@ describe('LabelRunsTab', () => {
         expect(screen.getByText('невідомо')).toBeInTheDocument();
         expect(screen.getByText('не надіслано')).toBeInTheDocument();
         expect(screen.getByText('надруковано')).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: /Продовжити|Не друкувати/ })).toBeNull();
+        // The panel asks no question: the label in question prints again.
+        const resume = vi
+            .spyOn(productionApi, 'continuePanelLabelRun')
+            .mockResolvedValue(makeLabelRun(['printed', 'sent', 'queued']));
+        expect(screen.getByRole('button', { name: 'Не друкувати решту (2)' })).toBeEnabled();
+        await user.click(screen.getByRole('button', { name: 'Продовжити друк: ще 2' }));
+        expect(resume).toHaveBeenCalledWith(501, false);
+    });
+
+    it('«Вийшли не всі» prints the chosen range again on the run’s own table and opens that run', async () => {
+        vi.spyOn(productionApi, 'getLabelRuns').mockResolvedValue([row({ run_id: 501 })]);
+        const done = makeLabelRun(['printed', 'printed', 'printed', 'printed'], {
+            state: 'done',
+        });
+        done.labels[0] = {
+            ...done.labels[0]!,
+            scanned: true,
+            scanned_at: '2026-11-27T08:51:00+02:00',
+        };
+        done.labels.forEach((label, i) => (label.pickable = i > 0));
+        const child = makeLabelRun(['sent', 'queued'], { run_id: 777, parent_run_id: 501 });
+        vi.spyOn(productionApi, 'getPanelLabelRun').mockImplementation(async (id) =>
+            id === 777 ? child : done,
+        );
+        const reprint = vi.spyOn(productionApi, 'reprintPanelLabelRun').mockResolvedValue(child);
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.click(await screen.findByRole('button', { name: /Відкрити запуск/ }));
+        await user.click(await screen.findByRole('button', { name: 'Вийшли не всі' }));
+
+        expect(screen.getByText('відскановано о 08:51 — наклейка є')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /№\s6231/ })).toBeNull();
+        await user.click(screen.getByRole('button', { name: /№\s6232/ }));
+        await user.click(screen.getByRole('button', { name: /№\s6234/ }));
+        expect(screen.getByText(/^З №\s6232 по №\s6234 — 3 наклейки$/)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Надрукувати вибрані ще раз' }));
+
+        expect(reprint).toHaveBeenCalledWith(501, '0000006232', '0000006234');
     });
 });
