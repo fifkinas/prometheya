@@ -279,10 +279,14 @@ async def test_the_payload_ships_the_rights_grouped_with_their_prerequisites(db,
 
 
 async def test_a_programmer_card_blocks_nothing(db, make_worker):
-    """The rank-5 keys and the programmer's pair are open on a programmer's card."""
+    """The rank-5 keys and the programmer's pair are open on a programmer's card.
+
+    The one row greyed there is the external-only right («ЗВ-4»): it belongs on
+    an outside partner's bundle and is never one person's deviation.
+    """
     programmer = await make_worker(role="programmer")
     other = await make_worker(role="programmer")
 
     payload = await worker_rights_payload(db, other.id, programmer)
 
-    assert payload["blocked"] == {}
+    assert set(payload["blocked"]) == {Permission.VIEW_FLOOR.value}
