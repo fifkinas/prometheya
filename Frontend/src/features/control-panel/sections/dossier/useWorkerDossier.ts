@@ -719,10 +719,10 @@ export function useWorkerDossier({
             // is, and the card below says which — so «Права» must be read again,
             // or it goes on drawing the password that is gone.
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(worker.id) });
-            toast.success(
-                `Пароль скинуто: ${shortenName(worker.full_name)}. Що далі — нижче на картці.`,
-                9000,
-            );
+            // A short name ends in an initial's full stop («Шпак Ж.»), which
+            // closes the sentence too — never «Ж..».
+            const who = shortenName(worker.full_name).replace(/\.$/, '');
+            toast.success(`Пароль скинуто: ${who}. Що далі — нижче на картці.`, 9000);
         },
         onError: (error: Error) => toast.error(error.message, 6000),
     });
