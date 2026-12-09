@@ -638,6 +638,99 @@ describe('DossierRights entry without a QR code', () => {
         ).toBeInTheDocument();
     });
 
+    /**
+     * «СК-48b» (owner, 09.12.2026): the HR manager in another building, her
+     * password reset, met «Потрібен код з екрана стола». The card names the
+     * road for a person outside the plant, says what the switch is for, and
+     * that the window is spent by the password.
+     */
+    it('says under the switch that it is needed only while there is no password', async () => {
+        renderRights({ entry_without_qr: state(false), has_password: true });
+
+        await screen.findByRole('switch', { name: /Вхід без QR-коду/ });
+        expect(screen.getByText(PASSWORD_SENTENCE)).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Потрібно лише тоді, коли пароля немає: після призначення або скидання. ' +
+                    'Щоденний вхід — за паролем і Telegram, звідки завгодно.',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('points a reader who may move the switch at it when a plant password is missing', async () => {
+        renderRights(
+            {
+                entry_without_qr: state(false),
+                has_password: false,
+                is_external: false,
+                has_telegram: false,
+            },
+            false,
+            true,
+            true,
+        );
+
+        expect(await screen.findByTestId('outside-plant-hint')).toHaveTextContent(
+            "Людина не на заводі? Увімкніть «Вхід без QR-коду» вище — під ним з'явиться " +
+                '«Відкрити вікно для пароля».',
+        );
+        // The hall's road stays where it was, above the new line.
+        expect(
+            screen.getByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
+        ).toBeInTheDocument();
+    });
+
+    it('names who to ask to a reader the switch refuses', async () => {
+        renderRights(
+            {
+                entry_without_qr: state(false, false),
+                has_password: false,
+                is_external: false,
+                has_telegram: true,
+            },
+            false,
+            false,
+            false,
+        );
+
+        expect(await screen.findByTestId('outside-plant-hint')).toHaveTextContent(
+            'Людина не на заводі? Попросіть керівника зміни або директора відкрити їй вікно для пароля.',
+        );
+        expect(screen.queryByText(/Увімкніть «Вхід без QR-коду» вище/)).not.toBeInTheDocument();
+    });
+
+    it('says nothing about the switch where a password exists or the switch is on', async () => {
+        const withPassword = renderRights({ entry_without_qr: state(false), has_password: true });
+        await screen.findByRole('switch', { name: /Вхід без QR-коду/ });
+        expect(screen.queryByTestId('outside-plant-hint')).not.toBeInTheDocument();
+        withPassword.unmount();
+
+        renderRights(
+            { entry_without_qr: state(true), has_password: false, is_external: false },
+            false,
+            true,
+            true,
+        );
+        await screen.findByRole('button', { name: 'Відкрити вікно для пароля' });
+        expect(screen.queryByTestId('outside-plant-hint')).not.toBeInTheDocument();
+    });
+
+    it('says the plant window is one hour and one code, gone after the password', async () => {
+        renderRights(
+            { entry_without_qr: state(true), has_password: false, is_external: false },
+            false,
+            true,
+            true,
+        );
+
+        await screen.findByRole('button', { name: 'Відкрити вікно для пароля' });
+        expect(
+            screen.getByText(
+                'Вікно одноразове: година й один код. Після нового пароля воно зникає.',
+            ),
+        ).toBeInTheDocument();
+    });
+
     it('leaves the switch where it was and says the server’s reason when the write is refused', async () => {
         vi.mocked(adminApi.setEntryWithoutQr).mockRejectedValue(
             new Error('Людина в архіві — перемикач не має сенсу'),

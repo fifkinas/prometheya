@@ -145,7 +145,7 @@ export default function ForemanConfirm() {
                             <br />
                             <br />
                             <span className="font-semibold text-ink">
-                                Якщо це були не ви — змініть PIN-код.
+                                Якщо це були не ви — змініть пароль.
                             </span>
                         </p>
                     </div>

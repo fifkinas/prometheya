@@ -715,8 +715,12 @@ export function useWorkerDossier({
     const resetPasswordMutation = useMutation({
         mutationFn: () => adminApi.resetWorkerPassword(worker.id),
         onSuccess: () => {
+            // «СК-48b»: the road to the new password depends on where the person
+            // is, and the card below says which — so «Права» must be read again,
+            // or it goes on drawing the password that is gone.
+            void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(worker.id) });
             toast.success(
-                `Пароль скинуто. ${shortenName(worker.full_name)} придумає новий під час наступного входу.`,
+                `Пароль скинуто: ${shortenName(worker.full_name)}. Що далі — нижче на картці.`,
                 9000,
             );
         },
@@ -790,13 +794,22 @@ export function useWorkerDossier({
     };
 
     const handleResetPassword = async () => {
+        // «СК-48b» (owner, 09.12.2026): on a plant account the next login does
+        // not simply ask for a new password — inside the hall it takes a
+        // table's code, and outside it the keeper's code over the phone. The
+        // partner's sentence stays the partner's.
+        const nextStep =
+            worker.is_external === true
+                ? 'Під час наступного входу за своїм номером людина побачить прохання придумати новий ' +
+                  'пароль, а після нього підключить Telegram знову. '
+                : 'Новий пароль людина придумає сама: у цеху — з коду на екрані стола; не на заводі — ' +
+                  'за кодом, який ви продиктуєте телефоном («Вхід без QR-коду»). ';
         const ok = await confirm({
             title: 'Скинути пароль?',
             message:
                 `${worker.full_name} втратить пароль негайно, разом з усіма активними сесіями. ` +
-                'Під час наступного входу за своїм номером людина побачить прохання придумати новий ' +
-                'пароль, а після нього підключить Telegram знову. Робіть це лише тоді, коли пароль ' +
-                'забуто або скомпрометовано.',
+                nextStep +
+                'Робіть це лише тоді, коли пароль забуто або скомпрометовано.',
             confirmLabel: 'Скинути й завершити сесії',
             danger: true,
         });

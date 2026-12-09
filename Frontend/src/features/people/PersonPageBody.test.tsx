@@ -1567,6 +1567,51 @@ describe('the person page passwords', () => {
         });
     });
 
+    /**
+     * «СК-48b» (owner, 09.12.2026): on a plant account the next login does not
+     * simply ask for a new password — the confirm names both roads, the hall's
+     * table code and the keeper's code over the phone, and the toast sends the
+     * reader to the card below. A partner keeps today's sentence.
+     */
+    it('names both roads to a new password on a plant account, and points at the card', async () => {
+        vi.mocked(adminApi.resetWorkerPassword).mockResolvedValue(
+            {} as Awaited<ReturnType<typeof adminApi.resetWorkerPassword>>,
+        );
+        renderDossier({ canManageSystem: true });
+        await showTab('Права');
+
+        await userEvent.click(await screen.findByRole('button', { name: /Скинути пароль/ }));
+
+        const dialog = await screen.findByRole('dialog', { name: 'Скинути пароль?' });
+        expect(dialog).toHaveTextContent(
+            'Тестовий Працівник втратить пароль негайно, разом з усіма активними сесіями. ' +
+                'Новий пароль людина придумає сама: у цеху — з коду на екрані стола; не на заводі — ' +
+                'за кодом, який ви продиктуєте телефоном («Вхід без QR-коду»). ' +
+                'Робіть це лише тоді, коли пароль забуто або скомпрометовано.',
+        );
+        expect(dialog).not.toHaveTextContent(/прохання придумати новий/);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Скинути й завершити сесії' }));
+
+        expect(
+            await screen.findByText('Пароль скинуто: Тестовий П. Що далі — нижче на картці.'),
+        ).toBeInTheDocument();
+    });
+
+    it('keeps the partner’s sentence on an external account', async () => {
+        renderDossier({ canManageSystem: true, worker: { ...worker, is_external: true } });
+        await showTab('Права');
+
+        await userEvent.click(await screen.findByRole('button', { name: /Скинути пароль/ }));
+
+        const dialog = await screen.findByRole('dialog', { name: 'Скинути пароль?' });
+        expect(dialog).toHaveTextContent(
+            'Під час наступного входу за своїм номером людина побачить прохання придумати новий ' +
+                'пароль, а після нього підключить Telegram знову.',
+        );
+        expect(dialog).not.toHaveTextContent(/з коду на екрані стола/);
+    });
+
     it('offers nothing to a worker who signs in by scanning a QR code', async () => {
         vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights({ long_session: false }));
         renderDossier({ canManageSystem: true });

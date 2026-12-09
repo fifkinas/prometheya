@@ -93,7 +93,7 @@ export default function ForemanLogin({
                             )}
 
                             <Input
-                                label="Пароль або PIN-код"
+                                label="Пароль"
                                 type="password"
                                 inputSize="lg"
                                 maxLength={72}

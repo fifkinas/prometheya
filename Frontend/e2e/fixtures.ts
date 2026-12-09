@@ -75,7 +75,7 @@ export async function loginAsDirector(page: Page, seed: SeedState): Promise<void
     await page.getByRole('button', { name: 'Далі' }).click();
 
     const delivered = confirmTokens().length;
-    await page.getByLabel('Пароль або PIN-код').fill(seed.admin_password);
+    await page.getByLabel('Пароль', { exact: true }).fill(seed.admin_password);
     await page.getByRole('button', { name: 'Увійти', exact: true }).click();
     await expect(page.getByText('Натисніть кнопку в Telegram, щоб завершити вхід.')).toBeVisible();
 
