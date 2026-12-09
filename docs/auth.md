@@ -697,6 +697,27 @@ the column never touches `home_door_open` or `/auth/identify`'s `home_login`.)
   mints no worker cookie, badge, table PIN or floor proof; the table code stays
   the only proof that a person stands in the hall.
 
+**After a reset («СК-48b», plan P-186, 09.12.2026).** The owner reset the
+password of the HR manager in another building; she met «Потрібен код з екрана
+стола», then the bot's «4-значний PIN-код» and a chat lockout, and he read the
+switch as a daily door. It is not: it matters only while the account has no
+password, and the daily login stays password + Telegram from anywhere. Wording
+only, no rule moved. The reset's confirm on a plant account says «Новий пароль
+людина придумає сама: у цеху — з коду на екрані стола; не на заводі — за кодом,
+який ви продиктуєте телефоном («Вхід без QR-коду»).» (a partner keeps the old
+sentence), the toast «Пароль скинуто: {ПІБ}. Що далі — нижче на картці.» and
+«Права» is read again. Under a missing plant password with the switch off the
+card adds «Людина не на заводі? Увімкніть «Вхід без QR-коду» вище…», or to a
+reader the switch refuses (`can_set` false) «…Попросіть керівника зміни або
+директора відкрити їй вікно для пароля.»; under the switch, after the server's
+sentence, «Потрібно лише тоді, коли пароля немає: після призначення або
+скидання. Щоденний вхід — за паролем і Telegram, звідки завгодно.»; under the
+plant window's button «Вікно одноразове: година й один код. Після нового пароля
+воно зникає.» The bot asks «Тепер введіть ваш пароль:» and refuses with
+«Невірний пароль!» — it always checked the password (`verify_and_upgrade_secret`);
+the login field and the denied-confirm page say «пароль» too. The table PIN and
+the kiosk password are other things and keep their names.
+
 **The switch route.** `PUT /admin/worker/{id}/entry-without-qr {enabled}`, beside
 `clear-telegram` and with exactly its gate: `MANAGE_SYSTEM` on the route, then
 `has_supervisor_authority` (rank ≥ 5) — «Вхід без QR-коду вмикає керівник зміни,

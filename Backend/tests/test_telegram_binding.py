@@ -1027,7 +1027,7 @@ async def test_a_broken_keeper_message_does_not_change_the_strangers_answer(
     await _three_strangers_guess(unbound, keepers_can_be_found)
     await _type_password(chat, unbound, "навмання")
 
-    assert "Невірний PIN-код" in fake_bot.texts_for(chat)
+    assert "Невірний пароль" in fake_bot.texts_for(chat)
     await redis_client.delete(f"lockout:{unbound.id}")
 
 

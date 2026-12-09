@@ -1015,14 +1015,14 @@ async def _refuse_the_secret(chat_id, worker) -> None:
     if fails >= _MAX_PIN_FAILS:
         await bot.send_message(
             chat_id,
-            "❌ <b>Невірний PIN-код 3 рази!</b>\n\nСпробуйте ще раз через 15 хвилин.",
+            "❌ <b>Невірний пароль 3 рази!</b>\n\nСпробуйте ще раз через 15 хвилин.",
             parse_mode="HTML",
         )
         user_states.pop(chat_id, None)
     else:
         await bot.send_message(
             chat_id,
-            f"❌ <b>Невірний PIN-код!</b>\nЗалишилось спроб: {_MAX_PIN_FAILS - fails}",
+            f"❌ <b>Невірний пароль!</b>\nЗалишилось спроб: {_MAX_PIN_FAILS - fails}",
             parse_mode="HTML",
         )
 
@@ -1077,9 +1077,9 @@ async def process_id_step(message):
             "attempts": 0,
             "real": real,
         }
-        await bot.send_message(
-            chat_id, "🔑 <b>Тепер введіть ваш 4-значний PIN-код:</b>", parse_mode="HTML"
-        )
+        # «СК-48b»: the step checks the account's password (`verify_and_upgrade_secret`);
+        # asking for a «4-значний PIN-код» sent a manager to guess digits into a lockout.
+        await bot.send_message(chat_id, "🔑 <b>Тепер введіть ваш пароль:</b>", parse_mode="HTML")
 
     except Exception as e:
         logger.error(f"[BOT] Помилка БД при перевірці ID: {e}")
@@ -1317,7 +1317,7 @@ async def process_pin_step(message):
 
             except Exception as db_e:
                 await db.rollback()
-                logger.error(f"[BOT] Помилка збереження PIN-коду в БД: {db_e}")
+                logger.error(f"[BOT] Password step failed (database or Telegram): {db_e}")
                 await bot.send_message(
                     chat_id, "⚠️ Системна помилка збереження даних. Спробуйте пізніше."
                 )
@@ -1325,7 +1325,7 @@ async def process_pin_step(message):
         user_states.pop(chat_id, None)
 
     except Exception as e:
-        logger.error(f"[BOT] Загальна помилка кроку PIN: {e}")
+        logger.error(f"[BOT] Password step failed outside its session: {e}")
         await bot.send_message(message.chat.id, "⚠️ Системна помилка.")
 
 

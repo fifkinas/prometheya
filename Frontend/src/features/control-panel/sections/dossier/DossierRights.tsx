@@ -230,6 +230,30 @@ function untilLabel(iso: string) {
 export const ENTRY_WITHOUT_QR_KEEPERS = 'Вмикає керівник зміни, директор або програміст';
 
 /**
+ * What the switch is for, under the server's sentence («СК-48b»). The owner
+ * read it as a daily door (09.12.2026); it is the road to a missing password
+ * and nothing else.
+ */
+export const ENTRY_WITHOUT_QR_WHEN =
+    'Потрібно лише тоді, коли пароля немає: після призначення або скидання. ' +
+    'Щоденний вхід — за паролем і Telegram, звідки завгодно.';
+
+/** The plant window's nature, under its button («СК-48b»). */
+export const FIRST_PASSWORD_WINDOW_ONE_TIME =
+    'Вікно одноразове: година й один код. Після нового пароля воно зникає.';
+
+/**
+ * The road for a person outside the plant, under a missing password while the
+ * switch is off («СК-48b»): to a reader who may move the switch, where it is;
+ * to one who may not, whom to ask.
+ */
+export const OUTSIDE_PLANT_TURN_ON =
+    "Людина не на заводі? Увімкніть «Вхід без QR-коду» вище — під ним з'явиться " +
+    '«Відкрити вікно для пароля».';
+export const OUTSIDE_PLANT_ASK =
+    'Людина не на заводі? Попросіть керівника зміни або директора відкрити їй вікно для пароля.';
+
+/**
  * «Відкрити вікно для пароля»: the hour and the six digits shown once.
  *
  * The partner's button since «СК-32», and since «СК-48» also the button of a
@@ -244,12 +268,15 @@ function FirstPasswordHour({
     code,
     windowRunning,
     openUntil,
+    oneTime = false,
 }: {
     isLoading: boolean;
     onOpen: () => void;
     code: string | null;
     windowRunning: boolean;
     openUntil: string | null;
+    /** The plant account's window («СК-48b»): says it is spent by the password. */
+    oneTime?: boolean;
 }) {
     return (
         <div>
@@ -282,6 +309,9 @@ function FirstPasswordHour({
                       'годину й показує одноразовий код: прочитайте його людині, ' +
                       'і вона введе його на сайті разом зі своїм номером телефону.'}
             </p>
+            {oneTime && (
+                <p className="mt-1 text-xs text-ink-muted">{FIRST_PASSWORD_WINDOW_ONE_TIME}</p>
+            )}
         </div>
     );
 }
@@ -314,7 +344,12 @@ function EntryWithoutQrBlock({
                 onChange={onChange}
                 disabled={!state.can_set || isSaving}
                 label="Вхід без QR-коду"
-                description={state.sentence}
+                description={
+                    <>
+                        {state.sentence}
+                        <span className="mt-1 block">{ENTRY_WITHOUT_QR_WHEN}</span>
+                    </>
+                }
             />
             {!state.can_set && (
                 <p className="mt-2 text-xs text-ink-muted">
@@ -823,6 +858,7 @@ export default function DossierRights({
                                         code={windowRunning ? firstPasswordCode : null}
                                         windowRunning={windowRunning}
                                         openUntil={openUntil}
+                                        oneTime
                                     />
                                 ) : (
                                     <p className="text-xs text-ink-muted">
@@ -866,6 +902,24 @@ export default function DossierRights({
                                         або директор.
                                     </p>
                                 ))}
+                            {/* «СК-48b» (owner, 09.12.2026): the lines above are
+                                the hall's roads; somebody in another building
+                                needs the switch, and the card names it — or, to
+                                a reader the switch refuses, who moves it. Only
+                                where the server sent the switch at all. */}
+                            {rights.has_password === false &&
+                                rights.is_external !== true &&
+                                rights.entry_without_qr != null &&
+                                !rights.entry_without_qr.enabled && (
+                                    <p
+                                        className="text-xs text-ink-muted"
+                                        data-testid="outside-plant-hint"
+                                    >
+                                        {rights.entry_without_qr.can_set
+                                            ? OUTSIDE_PLANT_TURN_ON
+                                            : OUTSIDE_PLANT_ASK}
+                                    </p>
+                                )}
                             {canReopenFirstPassword &&
                                 rights.has_password === false &&
                                 rights.is_external === true && (

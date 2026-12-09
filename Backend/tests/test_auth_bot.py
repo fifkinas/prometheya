@@ -314,8 +314,29 @@ async def test_three_wrong_pins_cancel_the_link(db, fake_bot, make_worker):
 
     await db.refresh(worker)
     assert worker.tg_chat_id is None, "a failed link must leave the account untouched"
-    assert "Невірний PIN-код 3 рази" in fake_bot.texts_for(chat)
+    assert "Невірний пароль 3 рази" in fake_bot.texts_for(chat)
     assert chat not in auth_bot.user_states
+
+
+async def test_the_bot_asks_for_the_password_and_never_for_a_pin(db, fake_bot, make_worker):
+    """«СК-48b» (owner, 09.12.2026): the step checks the account's password, and
+    a prompt for a «4-значний PIN-код» sent a manager guessing digits into a
+    fifteen-minute lockout. All three sentences name the password."""
+    worker = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("довгий-пароль"))
+    chat = _chat_id()
+    auth_bot.user_states[chat] = {"stage": "id", "attempts": 0}
+
+    await auth_bot.process_id_step(_message(chat, worker.unique_code))
+    for _ in range(3):
+        await auth_bot.process_pin_step(_message(chat, "0000"))
+
+    said = fake_bot.texts_for(chat)
+    assert "Тепер введіть ваш пароль:" in said
+    assert "Невірний пароль!" in said
+    assert "Залишилось спроб: 2" in said
+    assert "Невірний пароль 3 рази!" in said
+    assert "PIN" not in said
+    assert "4-значний" not in said
 
 
 async def test_pressing_start_does_not_buy_a_fresh_budget(db, fake_bot, make_worker):

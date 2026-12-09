@@ -264,7 +264,7 @@ The owner 05.12.2026 00:00: a person writes to management from «Мій проф
 
 | Item | What | Status | Date |
 |---|---|---|---|
-| СК-48b | After a reset the card names the road for a person outside the plant — owner 09.12.2026: the HR manager in another building, her password reset by hand, met «Потрібен код з екрана стола», then the bot's «4-значний PIN-код» and a chat lockout. Wording only (plan P-186): the reset's confirm and its toast, a line on the card under a missing password (switch off → turn on «Вхід без QR-коду» above), the switch's own sentence (needed only while there is no password; the daily login is password + Telegram from anywhere), the window is one hour and one code; the bot says «пароль», never «PIN-код». | planned | 09.12.2026 |
+| СК-48b | After a reset the card names the road for a person outside the plant — owner 09.12.2026: the HR manager in another building, her password reset by hand, met «Потрібен код з екрана стола», then the bot's «4-значний PIN-код» and a chat lockout. Wording only (plan P-186): the reset's confirm and its toast, a line on the card under a missing password (switch off → turn on «Вхід без QR-коду» above), the switch's own sentence (needed only while there is no password; the daily login is password + Telegram from anywhere), the window is one hour and one code; the bot says «пароль», never «PIN-код». | on dev | 09.12.2026 |
 
 ## Batch И — infrastructure
 

@@ -483,7 +483,7 @@ describe('MobileAuth login screen', () => {
 
         await askAbout(user);
 
-        expect(await screen.findByLabelText('Пароль або PIN-код')).toBeInTheDocument();
+        expect(await screen.findByLabelText('Пароль')).toBeInTheDocument();
         // The payroll number never reaches the browser — a ticket stands in for
         // it, which is the whole reason the contact is a phone number.
         expect(screen.queryByLabelText('Табельний номер')).not.toBeInTheDocument();
