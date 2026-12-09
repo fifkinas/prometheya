@@ -910,7 +910,7 @@ export default function DossierRights({
                             {rights.has_password === false &&
                                 rights.is_external !== true &&
                                 rights.entry_without_qr != null &&
-                                rights.entry_without_qr.enabled !== true && (
+                                !rights.entry_without_qr.enabled && (
                                     <p
                                         className="text-xs text-ink-muted"
                                         data-testid="outside-plant-hint"
