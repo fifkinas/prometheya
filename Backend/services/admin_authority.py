@@ -16,6 +16,7 @@ from core.permissions import Permission
 from core.post_groups import OFFICE_GROUP
 from core.role_registry import (
     DEFAULT_ROLE_CODE,
+    EXTERNAL_ONLY_PERMISSIONS,
     FULL_AUTHORITY_RANK,
     SUPERVISOR_RANK,
     is_external_role,
@@ -118,6 +119,22 @@ EXTERNAL_POST_REFUSAL = "Посаду зовнішнього партнера п
 
 def holds_external_key(actor: Worker) -> bool:
     return Permission.ASSIGN_EXTERNAL_POSTS in permissions_for(actor)
+
+
+def grantable_rights(actor: Worker) -> set[Permission]:
+    """What the actor may tick onto a bundle or a person: the rights he holds.
+
+    «ЗВ-4» adds the one written exception: an external-only right is held by
+    no plant bundle, so «grant only what you hold» would leave nobody able to
+    give it -- the holder of the key to the partner's post
+    (`assign_external_posts`) gives it, onto the partner's bundle alone
+    (`role_service.assert_external_only`). The rights editors read this set as
+    `viewer_permissions`, so the row is live for him and grey for everybody else.
+    """
+    held = set(permissions_for(actor))
+    if holds_external_key(actor):
+        held |= set(EXTERNAL_ONLY_PERMISSIONS)
+    return held
 
 
 def external_refusal(actor: Worker, *codes: str | None) -> str | None:

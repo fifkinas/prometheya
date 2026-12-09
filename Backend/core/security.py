@@ -24,6 +24,8 @@ from core.ratelimit import client_ip
 from core.role_registry import (
     BUILTIN_ROLES,
     SUPERVISOR_RANK,
+    external_only_dropped,
+    is_external_role,
     password_2fa_roles,
     permissions_for_role,
     role_label,
@@ -317,7 +319,11 @@ def permissions_for(user: "Worker") -> list[Permission]:
     perms = set(permissions_for_role(user.system_role))
     perms |= _overlay(user, "granted_permissions")
     perms -= _overlay(user, "revoked_permissions")
-    return list(ordered_permissions(perms))
+    # «ЗВ-4»: an external-only right counts on an outside partner's bundle
+    # only, so a `granted_permissions` row written past the service on a staff
+    # card opens nothing (`role_registry.EXTERNAL_ONLY_PERMISSIONS`).
+    held = external_only_dropped(perms, is_external_role(user.system_role))
+    return list(ordered_permissions(held))
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:

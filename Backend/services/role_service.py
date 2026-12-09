@@ -44,6 +44,8 @@ from core.post_groups import OFFICE_GROUP
 from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
+    EXTERNAL_ONLY_PERMISSIONS,
+    EXTERNAL_ONLY_REFUSAL,
     FULL_AUTHORITY_RANK,
     PANEL_SECTIONS,
     SUPERVISOR_RANK,
@@ -55,7 +57,6 @@ from core.role_registry import (
     roles_snapshot,
     roles_with,
 )
-from core.security import permissions_for
 from core.sessions import revoke_for_role
 from core.spec_registry import refresh_specs
 from database.config import AsyncSessionLocal
@@ -64,6 +65,7 @@ from services.admin_authority import (
     EXTERNAL_POST_REFUSAL,
     OFFICE_POST_REFUSAL,
     PROGRAMMER_ROLE_CODE,
+    grantable_rights,
     holds_external_key,
     holds_office_key,
     wears_programmer,
@@ -171,8 +173,14 @@ def _assert_rank_within_actor(actor: Worker, rank: int) -> None:
         )
 
 
+def assert_external_only(is_external: bool, permissions: Iterable[Permission]) -> None:
+    """«ЗВ-4»: an external-only right is saved on an outside partner's bundle only."""
+    if not is_external and any(p in EXTERNAL_ONLY_PERMISSIONS for p in permissions):
+        raise ValidationError(EXTERNAL_ONLY_REFUSAL)
+
+
 def _assert_grants_own_rights(actor: Worker, permissions: Iterable[Permission]) -> None:
-    held = set(permissions_for(actor))
+    held = grantable_rights(actor)
     missing = [p for p in permissions if p not in held]
     if missing:
         names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
@@ -365,6 +373,7 @@ async def list_roles(db: AsyncSession, *, include_post_bases: bool = False) -> l
         Role.long_session,
         Role.is_post_base,
         Role.control_panel_sections,
+        Role.is_external,
     )
     if not include_post_bases:
         query = query.where(Role.is_post_base.isnot(True))
@@ -416,6 +425,9 @@ async def list_roles(db: AsyncSession, *, include_post_bases: bool = False) -> l
             # asked for these rows can tell the two kinds apart, and one that
             # did not sees the field constantly false.
             "is_post_base": bool(is_post_base),
+            # «ЗВ-4»: an outside partner's bundle -- the one place an
+            # external-only right may be ticked (`assert_external_only`).
+            "is_external": bool(is_external),
             # The sections the bundle is narrowed to, or null for «every one
             # its rights allow» («Р-16»). Shipped so the editor starts from
             # what is stored, not from a guess.
@@ -444,6 +456,7 @@ async def list_roles(db: AsyncSession, *, include_post_bases: bool = False) -> l
             long_session,
             is_post_base,
             control_panel_sections,
+            is_external,
         ) in rows
     ]
     data.sort(key=lambda item: (item["display_order"], item["role"]))
@@ -494,6 +507,9 @@ async def create_role(db: AsyncSession, data: RoleDraft, current_user: Worker) -
     _assert_rank_within_actor(current_user, data.rank)
     _assert_grants_own_rights(current_user, permissions)
     _assert_top_tier_only(data.rank, permissions)
+    # A bundle made here is never an outside partner's (`is_external` is set
+    # by the migration that seeds his post alone).
+    assert_external_only(False, permissions)
 
     # Appended to the end of the list. The builtin bundles sit at 10..70, so a
     # new one lands below «Працівник» until somebody reorders it — which is the
@@ -651,6 +667,7 @@ async def update_role(
 
     if data.permissions is not None:
         wanted = _decode_permissions(data.permissions)
+        assert_external_only(bool(row.is_external), wanted)
         _assert_grants_own_rights(current_user, wanted)
         _assert_protected_floor_rights(code, wanted)
         current = set(await _stored_permission_codes(db, code))

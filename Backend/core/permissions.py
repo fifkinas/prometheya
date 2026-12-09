@@ -328,6 +328,14 @@ class Permission(str, Enum):
     # owner's «bugs by the programmer, each sees only their part», and the
     # plan's refusal of MANAGE_SYSTEM for them — the shift lead holds that one.
     ANSWER_BUG_REPORTS = "answer_bug_reports"
+    # «ЗВ-4» (P-127, 12.11.2026): the order partner reads the floor -- the hall
+    # with the seated people and each table's count today, the foremen's shift
+    # states, who is on shift, and the shelf with what each order lacks. One
+    # read, `GET /floor/live`, built by an allowlist (`services/floor_live.py`);
+    # the plant's own reads are never opened by it. External bundles only
+    # (`role_registry.EXTERNAL_ONLY_PERMISSIONS`): no plant bundle holds it, the
+    # programmer and the director included -- they read the plant's parts.
+    VIEW_FLOOR = "view_floor"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -395,6 +403,7 @@ PERMISSION_LABELS = {
     Permission.MERGE_WORKERS: "Об'єднує дублі карток і видаляє порожні картки",
     Permission.ANSWER_STAFF_REQUESTS: "Звернення працівників",
     Permission.ANSWER_BUG_REPORTS: "Повідомлення про помилки",
+    Permission.VIEW_FLOOR: "Бачить цех наживо",
 }
 
 
@@ -493,6 +502,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             # Not named by the owner: the plant's two acts on an order, drawn
             # in «Замовлення».
             Permission.APPROVE_ORDERS,
+            # «ЗВ-4»: the partner's read of the floor, beside his orders.
+            Permission.VIEW_FLOOR,
             Permission.EXPORT_SALARY,
             # «ЗК-1»: the workers' «Звернення» of the topic «Інше», read on the
             # same card as the pay questions («Оплати»).
@@ -574,6 +585,8 @@ PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
     Permission.MANAGE_WAREHOUSE: (Permission.VIEW_WAREHOUSE,),
     Permission.MANAGE_ORDERS: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.APPROVE_ORDERS: (Permission.MANAGE_ORDERS,),
+    # «ЗВ-4»: the three partner parts are drawn in the panel.
+    Permission.VIEW_FLOOR: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.EXPORT_SALARY: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.MANAGE_SYSTEM: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.MANAGE_PRINTERS: (Permission.ACCESS_CONTROL_PANEL,),
@@ -621,6 +634,11 @@ PERMISSION_CONDITIONS: dict[Permission, str] = {
         "Діє лише на картки, які людина може редагувати за посадою, — обидві. "
         "Власну картку об'єднує інший керівник."
     ),
+    # «ЗВ-4»: the refusal `role_registry.EXTERNAL_ONLY_REFUSAL` says, in advance.
+    Permission.VIEW_FLOOR: (
+        "Лише на посаді зовнішнього партнера: зал, явка бригадирів і полиця без годин, "
+        "причин, телефонів і ставок."
+    ),
 }
 
 # The rights the control panel's sections are behind (`nav.ts`, plus the
@@ -631,6 +649,7 @@ PANEL_SECTION_RIGHTS: tuple[Permission, ...] = (
     Permission.VIEW_PRODUCTION,
     Permission.VIEW_WAREHOUSE,
     Permission.MANAGE_ORDERS,
+    Permission.VIEW_FLOOR,
     Permission.EXPORT_SALARY,
     Permission.MANAGE_SYSTEM,
     Permission.MANAGE_PRINTERS,

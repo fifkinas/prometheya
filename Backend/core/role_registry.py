@@ -182,6 +182,33 @@ OWNERS_ONLY_PERMISSIONS: tuple[Permission, ...] = (
     Permission.ANSWER_STAFF_REQUESTS,
 )
 
+# The rights only a bundle flagged `roles.is_external` may hold («ЗВ-4», P-127):
+# the partner's read of the floor is shaped for a reader outside the plant, and
+# the plant reads its own parts. So no builtin holds it -- «Програміст» and
+# «Директор» included, the one written exception to «they hold every right»
+# (`test_permissions.py`) -- and it is enforced three ways: the services refuse
+# to save it on any other bundle or as a person's deviation
+# (`EXTERNAL_ONLY_REFUSAL`); the registry drops it from a non-external bundle's
+# rows when it loads them and `security.permissions_for` drops it from a
+# non-external person's `granted_permissions`, so a row written past the
+# service opens nothing; and `GET /floor/live` asks `is_external_role` beside
+# the right. A cross-table CHECK cannot say it (the flag is on `roles`, the
+# right on `role_permissions` / `workers.granted_permissions`).
+EXTERNAL_ONLY_PERMISSIONS: tuple[Permission, ...] = (Permission.VIEW_FLOOR,)
+
+EXTERNAL_ONLY_REFUSAL = (
+    "Право «Бачить цех наживо» ставиться лише на посаду зовнішнього партнера — "
+    "завод бачить цех у своїх розділах"
+)
+
+
+def external_only_dropped(permissions: Iterable[Permission], is_external: bool) -> list[Permission]:
+    """The rights as held: an external-only right counts on an external holder only."""
+    if is_external:
+        return list(permissions)
+    return [p for p in permissions if p not in EXTERNAL_ONLY_PERMISSIONS]
+
+
 # From here up a person runs at least a brigade; «Старший» (rank 1) and
 # «Працівник» (rank 0) sit below it. The owner, 12.09.2026: a senior solderer
 # or a senior welder must not be able to switch off an announcement from
@@ -811,7 +838,9 @@ async def _read_roles(db: AsyncSession) -> dict[str, RoleRecord]:
             is_post_base=bool(row.is_post_base),
             control_panel_sections=row.control_panel_sections,
             is_external=bool(row.is_external),
-            permissions=granted.get(row.code, []),
+            # «ЗВ-4»: a `role_permissions` row of an external-only right on a
+            # plant bundle (written past the service) loads as nothing.
+            permissions=external_only_dropped(granted.get(row.code, []), bool(row.is_external)),
         )
         for row in rows
     }

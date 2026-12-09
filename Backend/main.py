@@ -24,6 +24,7 @@ from api.routers import (
     devices,
     director,
     door_events,
+    floor,
     foreman,
     foreman_warehouse,
     hik,
@@ -1479,6 +1480,8 @@ app.include_router(battery_colors.router)
 app.include_router(people.router)
 # «СК-45»: the door from home and its read-only cabinet, under /api/v1/home.
 app.include_router(home.router)
+# «ЗВ-4»: the order partner's read of the floor, under /api/v1/floor.
+app.include_router(floor.router)
 
 
 @app.get("/")
