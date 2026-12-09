@@ -950,3 +950,12 @@ export const homeKeys = {
     /** «Мої звернення» read from home («ЗК-2», D3): no writing, a file count only. */
     requests: () => ['home', 'requests'] as const,
 };
+
+/* «ЗВ-4»: the order partner's read of the floor (`GET /api/v1/floor/live`). A
+   namespace of its own: the plant's hall, shifts and stock live under their
+   own keys and answers, and one entry for both would draw one audience's
+   answer on the other's screen. */
+export const floorKeys = {
+    all: ['floor'] as const,
+    live: () => ['floor', 'live'] as const,
+};

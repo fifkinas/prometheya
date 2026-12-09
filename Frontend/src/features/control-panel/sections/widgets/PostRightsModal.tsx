@@ -199,6 +199,7 @@ function PostRightsForm({
                             rank,
                             checked,
                             isProgrammer: false,
+                            isExternal: rights.is_external ?? false,
                         });
                         return {
                             code: permission.code,

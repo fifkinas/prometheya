@@ -410,6 +410,8 @@ export const SystemRoleSchema = z.object({
     holders: z.number(),
     posts: z.number(),
     permissions: z.array(PermissionInfoSchema),
+    /** An outside partner's bundle («ЗВ-4»): the only kind the external-only rights stand on. */
+    is_external: z.boolean().optional(),
 });
 export type SystemRole = z.infer<typeof SystemRoleSchema>;
 
@@ -470,6 +472,8 @@ export const PostRightsSchema = z.object({
     all_permissions: z.array(PermissionInfoSchema),
     permission_groups: z.array(PermissionGroupSchema).optional(),
     viewer_permissions: z.array(z.string()),
+    /** The post's bundle is an outside partner's («ЗВ-4»). */
+    is_external: z.boolean().optional(),
     /**
      * Whether this viewer may SAVE the matrix below («Л-2d», fix 1).
      *

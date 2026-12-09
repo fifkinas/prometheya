@@ -329,6 +329,7 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
                                 rank,
                                 checked,
                                 isProgrammer: bundle?.role === 'programmer',
+                                isExternal: bundle?.is_external ?? false,
                             });
                             return {
                                 code: permission.code,

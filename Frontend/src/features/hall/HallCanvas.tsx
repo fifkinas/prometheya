@@ -41,6 +41,13 @@ export interface HallTable {
     station_kind: string | null;
     is_active: boolean;
     binding?: { full_name: string } | null;
+    /** Today's count with its stage word, «спаяно 46» (the partner's plan, «ЗВ-4»). */
+    made?: string | null;
+    /**
+     * Which of the two lines a zoomed-out plan keeps when both no longer fit
+     * («Імена · Штуки», «ЗВ-4»); absent, both are drawn.
+     */
+    line?: 'names' | 'counts';
 }
 
 /**
@@ -1321,6 +1328,8 @@ export interface TableFaceProps {
     short?: string | undefined;
     /** The surname at the table now, from the open binding (today only). */
     live?: string | null | undefined;
+    /** Today's count with its stage word, «спаяно 46» («ЗВ-4»). */
+    made?: string | null | undefined;
     title?: string | undefined;
 }
 
@@ -1389,6 +1398,7 @@ export function TableFace({
     seated = [],
     short,
     live,
+    made,
     title,
 }: TableFaceProps) {
     const off = state === 'off';
@@ -1444,6 +1454,13 @@ export function TableFace({
             <span className="flex min-w-0 items-center gap-0.5 font-semibold" data-live="">
                 {liveSeated && <PhotoDot chip={liveSeated} />}
                 <span className="truncate">{`зараз: ${surnameOf(live)}`}</span>
+            </span>,
+        );
+    }
+    if (made) {
+        lines.push(
+            <span className="truncate font-semibold tabular-nums" data-made="">
+                {made}
             </span>,
         );
     }
@@ -1523,6 +1540,12 @@ function hallTableFace(
     }
     const person = table.binding;
     const kind = table.station_kind ? stationKindLabel(table.station_kind) : 'без етапу';
+    const made = table.made ?? null;
+    const base = !table.is_active
+        ? `${table.label_uk} (${table.code}) — вимкнений`
+        : person
+          ? `${table.label_uk} (${table.code}), ${kind} — ${person.full_name}`
+          : `${table.label_uk} (${table.code}), ${kind} — вільний`;
     return {
         code: table.code,
         label: table.label_uk,
@@ -1530,12 +1553,9 @@ function hallTableFace(
         monitor: Boolean(table.station_kind),
         tint,
         reserved: Boolean(person),
-        live: person?.full_name ?? null,
-        title: !table.is_active
-            ? `${table.label_uk} (${table.code}) — вимкнений`
-            : person
-              ? `${table.label_uk} (${table.code}), ${kind} — ${person.full_name}`
-              : `${table.label_uk} (${table.code}), ${kind} — вільний`,
+        live: table.line === 'counts' ? null : (person?.full_name ?? null),
+        made: table.line === 'names' ? null : made,
+        title: made ? `${base}, сьогодні ${made}` : base,
     };
 }
 

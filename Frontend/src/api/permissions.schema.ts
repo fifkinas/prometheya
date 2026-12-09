@@ -29,6 +29,8 @@ export const PermissionInfoSchema = z.object({
     min_rank: z.number().nullable().optional(),
     /** Held by «Програміст» alone. */
     programmer_only: z.boolean().optional(),
+    /** Stands on an outside partner's bundle only («ЗВ-4»: «Бачить цех наживо»). */
+    external_only: z.boolean().optional(),
 });
 export type PermissionInfo = z.infer<typeof PermissionInfoSchema>;
 

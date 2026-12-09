@@ -43,6 +43,9 @@ import HRDashboardBody, { type HrTab } from '@/TabletApp/components/HRDashboardD
 import TablesTab from '@/TabletApp/components/tabs/TablesTab';
 import ForemanWarehouseTab from '@/TabletApp/components/tabs/ForemanWarehouseTab';
 import { usePersonOpener } from '@/features/people/usePersonOpener';
+import FloorHall from '@/features/panel-floor/FloorHall';
+import FloorStock from '@/features/panel-floor/FloorStock';
+import FloorToday from '@/features/panel-floor/FloorToday';
 import { todayLocalISO } from '@/lib/date';
 
 import { loadPersonnelBoard } from './panelPrefetch';
@@ -433,6 +436,8 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
 
     switch (section) {
         case 'overview':
+            // «ЗВ-4»: the order partner's read, wherever the plant's own is shut.
+            if (has('floor')) return tab === 'hall' ? <FloorHall /> : <FloorToday />;
             return overview(OVERVIEW_VIEW[tab] ?? 'today');
 
         case 'shift':
@@ -565,6 +570,8 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
             );
 
         case 'warehouse': {
+            // «ЗВ-4»: the partner's shelf, never the plant's warehouse screens.
+            if (tab === 'stock' && has('floor')) return <FloorStock />;
             const plant = has('panel') || tab !== 'moves';
             return (
                 <Stack>

@@ -129,6 +129,10 @@ export function catalogFields(permission: {
 /** The programmer's pair on any bundle but his — the server's own sentence. */
 export const PROGRAMMER_ONLY_REASON = 'Це право тримає лише «Програміст»; іншим його не видають.';
 
+/** «ЗВ-4»: the server's own sentence (`role_registry.EXTERNAL_ONLY_REFUSAL`). */
+export const EXTERNAL_ONLY_REASON =
+    'Право «Бачить цех наживо» ставиться лише на посаду зовнішнього партнера — завод бачить цех у своїх розділах';
+
 /**
  * Why a bundle editor may not tick this right on the bundle it is editing,
  * or undefined («Ч-2»).
@@ -138,11 +142,21 @@ export const PROGRAMMER_ONLY_REASON = 'Це право тримає лише «�
  * on «Програміст». A ticked row is never blocked: taking a key off stays open.
  */
 export function bundleBlock(
-    permission: { min_rank?: number | null | undefined; programmer_only?: boolean | undefined },
-    { rank, checked, isProgrammer }: { rank: number; checked: boolean; isProgrammer: boolean },
+    permission: {
+        min_rank?: number | null | undefined;
+        programmer_only?: boolean | undefined;
+        external_only?: boolean | undefined;
+    },
+    {
+        rank,
+        checked,
+        isProgrammer,
+        isExternal = false,
+    }: { rank: number; checked: boolean; isProgrammer: boolean; isExternal?: boolean },
 ): string | undefined {
     if (checked) return undefined;
     if (permission.programmer_only && !isProgrammer) return PROGRAMMER_ONLY_REASON;
+    if (permission.external_only && !isExternal) return EXTERNAL_ONLY_REASON;
     const floor = permission.min_rank;
     if (floor != null && rank < floor) {
         return (

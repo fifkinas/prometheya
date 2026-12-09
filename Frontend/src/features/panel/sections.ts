@@ -68,7 +68,7 @@ import { NAV, type TabId } from '@/features/control-panel/nav';
  */
 
 /** An item of the eight-section panel, by the id a bundle's list names it. */
-export type SourceId = TabId | 'shift' | 'staff' | 'security';
+export type SourceId = TabId | 'shift' | 'staff' | 'security' | 'floor';
 
 /** The rule one source opened by — exactly the rule of its item before the move. */
 export interface PanelSource {
@@ -169,6 +169,12 @@ export const SOURCES: Readonly<Record<SourceId, PanelSource>> = Object.fromEntri
             listedAs: 'system',
         },
     ],
+    // «ЗВ-4» (P-127): the order partner's read of the floor, behind the door
+    // on `view_floor`, which only an outside partner's bundle may hold. Its
+    // parts stand beside the plant's own and shut wherever those open
+    // (`unless`); the bundle's narrowed list does not apply — the partner's
+    // names «Замовлення» alone, and the right is the only key.
+    ['floor', { id: 'floor', permission: 'view_floor', behindDoor: true, listedAs: null }],
 ]) as Record<SourceId, PanelSource>;
 
 /** What decides whether a tab opens: the session's own answer. */
@@ -232,14 +238,20 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
                 skeleton: 'cards',
                 label: 'Сьогодні',
                 icon: Sun,
-                parts: one('main', 'overview.today'),
+                parts: [
+                    ...one('main', 'overview.today'),
+                    { id: 'floor', source: 'floor', unless: 'main', screens: ['floor.today'] },
+                ],
             },
             {
                 key: 'hall',
                 skeleton: 'cards',
                 label: 'Зал',
                 icon: MapIcon,
-                parts: one('main', 'overview.hall'),
+                parts: [
+                    ...one('main', 'overview.hall'),
+                    { id: 'floor', source: 'floor', unless: 'main', screens: ['floor.hall'] },
+                ],
             },
         ],
     },
@@ -615,7 +627,15 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
                 skeleton: 'table',
                 label: 'Залишки',
                 icon: Package,
-                parts: one('warehouse', 'warehouse.stock'),
+                parts: [
+                    ...one('warehouse', 'warehouse.stock'),
+                    {
+                        id: 'floor',
+                        source: 'floor',
+                        unless: 'warehouse',
+                        screens: ['floor.stock'],
+                    },
+                ],
             },
             {
                 key: 'moves',
@@ -771,6 +791,7 @@ export const SOURCE_HOME: Readonly<Record<SourceId, readonly [string, string]>> 
     devices: ['system', 'devices'],
     door: ['people', 'attendance'],
     security: ['security', 'access'],
+    floor: ['overview', 'today'],
 };
 
 /** The address an item of the eight-section panel leads to now. */

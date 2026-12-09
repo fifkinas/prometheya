@@ -23,7 +23,7 @@ type Screen = string;
 type Use = readonly [Screen, ...string[]];
 
 /** The screens inside each item before the move, with the rights each asked for. */
-const BEFORE: Record<TabId | 'shift' | 'staff' | 'security', readonly Use[]> = {
+const BEFORE: Record<TabId | 'shift' | 'staff' | 'security' | 'floor', readonly Use[]> = {
     // The old director page, six tabs (`MainTab`).
     main: [
         ['overview.today'],
@@ -113,6 +113,9 @@ const BEFORE: Record<TabId | 'shift' | 'staff' | 'security', readonly Use[]> = {
     devices: [['system.devices']],
     door: [['people.door']],
     security: [['security.access']],
+    // Born after the move («ЗВ-4», P-127): the order partner's read of the
+    // floor — three read-only screens of its own, never the plant's.
+    floor: [['floor.today'], ['floor.hall'], ['floor.stock']],
 };
 
 /** Did this item open before the move — the rule as `sections.ts` held it on b61c0a2c. */
@@ -130,6 +133,9 @@ function openedBefore(id: keyof typeof BEFORE, r: PanelRights): boolean {
                 (has('manage_accesses') || has('manage_system')) &&
                 listed('system')
             );
+        case 'floor':
+            // The right alone behind the door; a bundle's narrowed list never shut it.
+            return has('access_control_panel') && has('view_floor');
         default: {
             const item = NAV.find((entry) => entry.id === id);
             if (!item) throw new Error(id);
@@ -284,6 +290,12 @@ const SHAPES: Record<string, PanelRights> = {
         allowed: ['orders'],
         rank: 2,
     },
+    // «ЗВ-4»: the same bundle once the programmer has ticked «Бачить цех наживо».
+    'order manager with the floor': {
+        permissions: ['access_control_panel', 'manage_orders', 'view_own_logs', 'view_floor'],
+        allowed: ['orders'],
+        rank: 2,
+    },
     // Two more shapes the rules have to survive: a foreman holding the door
     // and a storekeeper's narrowed bundle.
     'foreman with the door': {
@@ -354,6 +366,38 @@ describe('R8: every shape opens after the move exactly what it opened before', (
     it('opens nothing for a worker, and «Замовлення» alone for the order manager', () => {
         expect(openSections(SHAPES.worker!)).toEqual([]);
         expect(drawn(SHAPES['order manager']!)).toEqual(['Виробництво: Замовлення']);
+    });
+});
+
+describe('«ЗВ-4»: the partner reads the floor in three read-only parts, no eleventh section', () => {
+    it('mounts «Сьогодні», «Зал» and «Залишки» for the partner with view_floor', () => {
+        expect(drawn(SHAPES['order manager with the floor']!)).toEqual([
+            'Огляд: Сьогодні, Зал',
+            'Виробництво: Замовлення',
+            'Склад: Залишки',
+        ]);
+        expect(screensAfter(SHAPES['order manager with the floor']!)).toEqual([
+            'floor.hall',
+            'floor.stock',
+            'floor.today',
+            'production.orders',
+        ]);
+        expect(PANEL_SECTIONS).toHaveLength(10);
+    });
+
+    it('shuts each part wherever the plant’s own part opens (`unless`)', () => {
+        for (const name of ['director', 'shift lead', 'programmer', 'storekeeper']) {
+            const rights = SHAPES[name]!;
+            const withRight = { ...rights, permissions: [...rights.permissions, 'view_floor'] };
+            expect(screensAfter(withRight).filter((s) => s.startsWith('floor.'))).toEqual(
+                name === 'storekeeper' ? ['floor.hall', 'floor.today'] : [],
+            );
+        }
+    });
+
+    it('opens nothing of the floor without the door', () => {
+        const rights = { permissions: ['view_floor'], allowed: null, rank: 2 };
+        expect(screensAfter(rights)).toEqual([]);
     });
 });
 

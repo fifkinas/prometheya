@@ -100,11 +100,18 @@ describe('the registry («Р-27d», P-105b)', () => {
         }
     });
 
-    it('keeps a source for each of the seventeen control-panel ids and the three brought in', () => {
+    it('keeps a source for each of the seventeen control-panel ids, the three brought in and the partner’s floor', () => {
         for (const { id } of NAV) expect(SOURCES[id]?.behindDoor).toBe(true);
         expect(SOURCES.shift.behindDoor).toBe(false);
         expect(SOURCES.staff.behindDoor).toBe(false);
-        expect(Object.keys(SOURCE_HOME)).toHaveLength(NAV.length + 3);
+        // «ЗВ-4»: behind the door, and no bundle list shuts it.
+        expect(SOURCES.floor).toEqual({
+            id: 'floor',
+            permission: 'view_floor',
+            behindDoor: true,
+            listedAs: null,
+        });
+        expect(Object.keys(SOURCE_HOME)).toHaveLength(NAV.length + 4);
     });
 
     it('sends every source home to a tab that exists', () => {
