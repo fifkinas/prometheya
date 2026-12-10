@@ -241,7 +241,7 @@ The owner, 24.11.2026: a run of 100 that fails at the 50th must show how many ca
 |---|---|---|---|
 | ДР-0 | The bench decides — on the G500 by the laptop, a probe mode of `scripts/godex_bench.py`: does the printer answer a status query over USB and while printing, what a paced label costs in time, what it says with the cover open, on pause and at a wrong gap; and three numbers by the owner's hands on what a faulted printer does with its buffer. | planned | 25.11.2026 |
 | ДР-3 | «Ready before the next»: the printer says it is ready before the next label is sent — the server's USB and network printers at once, a station PC through agent 1.2 (`status`, `confirm`, `printer_state`); the agent reaches a PC only by the owner's `bootstrap.sh`, so 1.1 keeps working and the card says which mode a printer is in. | planned | 25.11.2026 |
-| ДР-4 | «Вийшли не всі»: the run's list, one label or a range «з № по №», «Відсканувати останню цілу», a reprint run tied to its parent; a `reprint` event only when the label is counted. | planned | 25.11.2026 |
+| ДР-4 | «Вийшли не всі»: the run's list, one label or a range «з № по №», «Відсканувати останню цілу», a reprint run tied to its parent; a `reprint` event only when the label is counted. | on dev | 10.12.2026 |
 | ДР-5 | Two printers on one PC and the one-press swap of a broken one: «Під'єднано інший принтер. Друкувати на ньому замість «…»?» — the card keeps its code, journal and roll settings. | planned | 25.11.2026 |
 
 ## Batch ПГ — the table's printer is ready, or somebody is told (26.11.2026)

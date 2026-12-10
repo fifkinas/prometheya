@@ -52,6 +52,7 @@ import TableLabelsPane from './TableLabelsPane';
 import { lastAtTable, offerWhen, rememberArticle } from './tableArticle';
 import { useFloorDefect } from './useFloorDefect';
 import { stationRunTransport, useLabelRun } from './useLabelRun';
+import { useReprintPick } from './useReprintPick';
 import { diagnosticFeedback, queuedFeedback, useOutbox, useOutboxAnswers } from './useOutbox';
 import { useTableLabels } from './useTableLabels';
 import { useWedgeScanner } from './useWedgeScanner';
@@ -357,6 +358,25 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     );
     const run: LabelRunView | null = runCtl.run;
     const runOpen = isOpenRun(run);
+    // «ДР-4»: «Вийшли не всі» on the followed run. The reprint is a run of
+    // its own, followed from its first answer like any other.
+    const pick = useReprintPick(
+        run,
+        (id, first, last) => productionApi.reprintLabelRun(id, code, first, last),
+        (view) => {
+            queryClient.setQueryData(
+                productionKeys.labelRun(stationRunTransport(code).where, view.run_id),
+                view,
+            );
+            setFollowedId(view.run_id);
+            setPane('scan');
+            invalidateStation();
+            invalidateLabels();
+            void queryClient.invalidateQueries({ queryKey: productionKeys.tableRun(code) });
+        },
+    );
+    // The open picker takes the work area as an undecided run does (R-D).
+    const runBig = runOpen || pick.open;
     /**
      * «Р-27s» (P-176 D8): the finished run whose card a scan has since
      * folded. Once the packs of a printed run are being scanned, the batch
@@ -470,6 +490,8 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                 defect.takeScan(serial);
                 return;
             }
+            // «ДР-4»: «Відсканувати останню цілу» waits for this scan.
+            if (pick.takeScan(serial)) return;
             // «ДР-2»: scanning the label the stopped run asks about answers
             // «Так, ціла» — the card takes it, as «Брак» takes its pack.
             if (runCtl.takeScan(serial)) return;
@@ -690,7 +712,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     play the last answer again. */}
                 <div
                     className={
-                        pane === 'scan' || runOpen
+                        pane === 'scan' || runBig
                             ? 'flex h-full min-h-0 flex-1 flex-col gap-[2vmin]'
                             : 'hidden'
                     }
@@ -699,11 +721,15 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                         run prints or waits for a decision, above the last
                         scan once it is over. */}
                     {run && runCardShown && (
-                        <div className={runOpen ? 'flex min-h-0 flex-1 flex-col' : 'shrink-0'}>
-                            <LabelRunCard control={{ ...runCtl, run }} variant="station" />
+                        <div className={runBig ? 'flex min-h-0 flex-1 flex-col' : 'shrink-0'}>
+                            <LabelRunCard
+                                control={{ ...runCtl, run }}
+                                variant="station"
+                                reprint={{ pick, canScan: true }}
+                            />
                         </div>
                     )}
-                    <div className={runOpen ? 'hidden' : 'h-full min-h-0 flex-1'}>
+                    <div className={runBig ? 'hidden' : 'h-full min-h-0 flex-1'}>
                         <LastScanFeedback
                             feedback={feedback}
                             lastScan={lastScan}
@@ -941,6 +967,16 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                             search={(digits) => productionApi.searchTableLabels(code, digits)}
                             reprint={(serial) => productionApi.reprint(serial, code)}
                             onReprinted={invalidateStation}
+                            onPickRun={
+                                runOpen
+                                    ? undefined
+                                    : (runId) => {
+                                          pick.show(runId);
+                                          setFoldedRun(null);
+                                          setFollowedId(runId);
+                                          setPane('scan');
+                                      }
+                            }
                             isHeld={(serial) => outbox.rows.some((held) => held.serial === serial)}
                             fieldKeyDown={fieldKeyDown}
                             fallback={

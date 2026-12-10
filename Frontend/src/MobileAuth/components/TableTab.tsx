@@ -16,6 +16,7 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 import TableLabelsPane from '@/features/stations/TableLabelsPane';
 import { useTableLabels } from '@/features/stations/useTableLabels';
 import { MY_TABLE_RUN_TRANSPORT, useLabelRun } from '@/features/stations/useLabelRun';
+import { useReprintPick } from '@/features/stations/useReprintPick';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
 import { todayKyivISO } from '@/lib/date';
 import { serialForPeople } from '@/lib/serial';
@@ -171,6 +172,23 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
     );
     const run = runCtl.run;
     const runOpen = isOpenRun(run);
+    // «ДР-4»: «Вийшли не всі» by touch — the phone's camera is not the
+    // card's scanner, so «Відсканувати останню цілу» stays on the wall.
+    const pick = useReprintPick(
+        run,
+        (id, first, last) => productionApi.reprintMyTableRun(id, first, last),
+        (view) => {
+            queryClient.setQueryData(
+                productionKeys.labelRun(MY_TABLE_RUN_TRANSPORT.where, view.run_id),
+                view,
+            );
+            setFollowedId(view.run_id);
+            void queryClient.invalidateQueries({ queryKey: productionKeys.myTableRun() });
+            void queryClient.invalidateQueries({
+                queryKey: productionKeys.tableLabelsAll(labelsWhere),
+            });
+        },
+    );
 
     const afterPrint = () => {
         void queryClient.invalidateQueries({
@@ -307,7 +325,13 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
 
             {isAssembly ? (
                 <>
-                    {run && <LabelRunCard control={{ ...runCtl, run }} variant="phone" />}
+                    {run && (
+                        <LabelRunCard
+                            control={{ ...runCtl, run }}
+                            variant="phone"
+                            reprint={{ pick, canScan: false }}
+                        />
+                    )}
                     {runOpen ? null : ordersOnly ? (
                         <Card padding="md" className="flex flex-col gap-2">
                             <span className="overline">Друк етикеток</span>
