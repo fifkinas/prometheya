@@ -292,21 +292,18 @@ s6() {
     fi
 }
 
+# Android 14's policy engine keeps the owner's restrictions in UserManager, so
+# `dumpsys device_policy` alone says `userRestrictions: null`; smoke_stub.py
+# reads both dumps (restriction_reading).
 s7() {
-    local dumped missing=() total=0
-    dumped=$(adb_sh dumpsys device_policy)
-    echo "$dumped" > "$SMOKE_OUT/dumpsys-device_policy-s7.txt"
-    while read -r restriction; do
-        [[ -z "$restriction" ]] && continue
-        total=$((total + 1))
-        grep -qw -- "$restriction" <<< "$dumped" || missing+=("$restriction")
-    done < "$SMOKE_RESTRICTIONS"
-    if ((total == 0)); then
-        record S7 FAIL "the restriction list is empty"
-    elif ((${#missing[@]} == 0)); then
-        record S7 PASS "all $total of Restrictions.always($SMOKE_API, release = false) in dumpsys device_policy"
+    local detail
+    adb_sh dumpsys device_policy > "$SMOKE_OUT/dumpsys-device_policy-s7.txt"
+    adb_sh dumpsys user > "$SMOKE_OUT/dumpsys-user-s7.txt"
+    if detail=$(python3 "$STUB" restrictions "$SMOKE_RESTRICTIONS" \
+        "$SMOKE_OUT/dumpsys-device_policy-s7.txt" "$SMOKE_OUT/dumpsys-user-s7.txt"); then
+        record S7 PASS "Restrictions.always($SMOKE_API, release = false): $detail"
     else
-        record S7 FAIL "missing from dumpsys device_policy: ${missing[*]}"
+        record S7 FAIL "Restrictions.always($SMOKE_API, release = false): $detail"
     fi
 }
 

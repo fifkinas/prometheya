@@ -680,6 +680,57 @@ def crashes(package: str, lines: list[str]) -> list[str]:
     return found
 
 
+def _blocks(text: str, headers: tuple[str, ...]) -> set[str]:
+    """The restriction names under any of [headers]: every line indented deeper than its header."""
+    names: set[str] = set()
+    depth: int | None = None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if depth is not None and indent > depth:
+            names.update(re.findall(r"\b(?:no|disallow)_[a-z_]+\b", line))
+            continue
+        depth = indent if line.strip() in headers else None
+    return names
+
+
+def restriction_reading(
+    wanted: list[str], device_policy: str, users: str
+) -> tuple[bool, str]:
+    """S7: every restriction of `Restrictions.always(sdk, release = false)` is in force.
+
+    Read where the platform keeps it. Up to Android 13 the owner's restrictions
+    sit under its admin's `userRestrictions:` in `dumpsys device_policy`; since
+    Android 14's policy engine that line says `null` and UserManager holds them,
+    under «Device policy global/local restrictions:» in `dumpsys user`. Only when
+    both are silent does «Effective restrictions:» (which also carries the
+    system's own) decide, and the detail says so.
+    """
+    wanted = [w for w in wanted if w]
+    if not wanted:
+        return False, "the restriction list is empty"
+    admin = _blocks(device_policy, ("userRestrictions:",))
+    owner = _blocks(
+        users,
+        ("Device policy global restrictions:", "Device policy local restrictions:"),
+    )
+    effective = _blocks(users, ("Effective restrictions:",))
+    missing = [w for w in wanted if w not in admin | owner]
+    if not missing:
+        return True, (
+            f"all {len(wanted)} set by the device owner "
+            f"(dumpsys device_policy: {len(admin & set(wanted))}, "
+            f"dumpsys user, device-policy restrictions: {len(owner & set(wanted))})"
+        )
+    if not admin and not owner and all(w in effective for w in wanted):
+        return True, (
+            f"all {len(wanted)} in dumpsys user's effective restrictions "
+            "(neither dump names the owner's own)"
+        )
+    return False, "not set by the device owner: " + " ".join(missing)
+
+
 def _read(argv: list[str]) -> int:
     name, path, *rest = argv
     state = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -716,9 +767,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     crash.add_argument("package")
     crash.add_argument("files", nargs="+", type=Path)
+    rule = sub.add_parser(
+        "restrictions", help="the restriction list against the two dumps"
+    )
+    rule.add_argument("wanted", type=Path, help="one restriction per line")
+    rule.add_argument("device_policy", type=Path, help="dumpsys device_policy")
+    rule.add_argument("users", type=Path, help="dumpsys user")
     args = parser.parse_args(argv)
     if args.command == "read":
         return _read(args.reading)
+    if args.command == "restrictions":
+        holds, detail = restriction_reading(
+            args.wanted.read_text(encoding="utf-8").split(),
+            args.device_policy.read_text(encoding="utf-8", errors="replace"),
+            args.users.read_text(encoding="utf-8", errors="replace"),
+        )
+        print(detail, flush=True)
+        return 0 if holds else 1
     if args.command == "crashes":
         lines: list[str] = []
         for path in args.files:

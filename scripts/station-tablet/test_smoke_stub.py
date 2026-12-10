@@ -477,6 +477,57 @@ class Readings(unittest.TestCase):
         self.assertIn("ANR in ua.net.svarog.kiosk (", found[1])
         self.assertEqual(smoke_stub.crashes("ua.net.svarog.kiosk", lines[:2]), [])
 
+    def test_restrictions_are_read_where_the_platform_keeps_them(self):
+        wanted = ["no_safe_boot", "no_add_user", "disallow_config_private_dns"]
+        # Android 14's `dumpsys device_policy`, as the first CI run printed it.
+        engine = (
+            "  Enabled Device Admins (User 0, provisioningState: 3):\n"
+            "    ua.net.svarog.kiosk/.AdminReceiver:\n"
+            "      userRestrictions:\n"
+            "        null\n"
+            "      defaultEnabledRestrictionsAlreadySet={}\n"
+        )
+        users = (
+            "  UserInfo{0:Owner:4c13} running\n"
+            "    Restrictions:\n"
+            "      no_sms\n"
+            "    Device policy global restrictions:\n"
+            "      no_safe_boot\n"
+            "    Device policy local restrictions:\n"
+            "      no_add_user\n"
+            "      disallow_config_private_dns\n"
+            "    Effective restrictions:\n"
+            "      no_sms\n"
+            "      no_safe_boot\n"
+        )
+        holds, detail = smoke_stub.restriction_reading(wanted, engine, users)
+        self.assertTrue(holds, detail)
+        self.assertIn("all 3 set by the device owner", detail)
+        # Android 13 and older: the admin's own line carries them.
+        older = engine.replace(
+            "        null\n", "        no_safe_boot\n        no_add_user\n"
+        )
+        holds, _ = smoke_stub.restriction_reading(wanted[:2], older, "")
+        self.assertTrue(holds)
+        # A restriction the system set, not the owner, does not count.
+        holds, detail = smoke_stub.restriction_reading(["no_sms"], engine, users)
+        self.assertFalse(holds)
+        # One the owner never set is named.
+        holds, detail = smoke_stub.restriction_reading(
+            wanted + ["no_factory_reset"], engine, users
+        )
+        self.assertFalse(holds)
+        self.assertEqual(detail, "not set by the device owner: no_factory_reset")
+        # Neither dump names the owner's: the effective list decides, and says so.
+        holds, detail = smoke_stub.restriction_reading(
+            ["no_safe_boot"],
+            engine,
+            "    Effective restrictions:\n      no_safe_boot\n",
+        )
+        self.assertTrue(holds)
+        self.assertIn("effective", detail)
+        self.assertFalse(smoke_stub.restriction_reading([], engine, users)[0])
+
     def test_the_command_line_answers_by_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "state.json"
