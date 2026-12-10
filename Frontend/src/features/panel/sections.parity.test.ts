@@ -23,7 +23,10 @@ type Screen = string;
 type Use = readonly [Screen, ...string[]];
 
 /** The screens inside each item before the move, with the rights each asked for. */
-const BEFORE: Record<TabId | 'shift' | 'staff' | 'security' | 'floor' | 'assistant', readonly Use[]> = {
+const BEFORE: Record<
+    TabId | 'shift' | 'staff' | 'security' | 'floor' | 'assistant',
+    readonly Use[]
+> = {
     // The old director page, six tabs (`MainTab`).
     main: [
         ['overview.today'],
@@ -386,7 +389,9 @@ describe('«ЗВ-4»: the partner reads the floor in three read-only parts, no e
             'floor.today',
             'production.orders',
         ]);
-        expect(PANEL_SECTIONS).toHaveLength(10);
+        // The floor adds no section of its own; the eleventh is «Асистент» («ПМ-1a»).
+        expect(PANEL_SECTIONS).toHaveLength(11);
+        expect(PANEL_SECTIONS.map((section) => section.id)).not.toContain('sec-floor');
     });
 
     it('shuts each part wherever the plant’s own part opens (`unless`)', () => {
