@@ -690,12 +690,14 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         mutable=True,
         sent_by=(
             "table_printer_alert.after_seat, table_printer_alert.after_refusal, "
-            "table_printer_alert.check_shift_start"
+            "table_printer_alert.check_pending, table_printer_alert.check_shift_start"
         ),
         audience_note=(
             "MANAGE_SYSTEM and MANAGE_PRODUCTION holders, one chat once; a seat or a refused "
-            "print at a table with its own printer card, once per table and cause in 2 h; "
-            "start of shift + 10 min, Mon–Sat, one list a day"
+            "print at a table with its own printer card, queued 5 min and read again by "
+            "check_pending (a seat before the shift check is left to the list), once per table "
+            "and cause in 2 h; start of shift + 10 min, Mon–Sat, one list a day that marks "
+            "each listed table for 2 h"
         ),
     ),
     # «ПГ-6b» (P-175 D13): the table PCs' agents update themselves; a version

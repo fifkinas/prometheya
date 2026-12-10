@@ -252,6 +252,7 @@ On 26.11.2026 two tables could not print all afternoon: one table PC had been sw
 | Item | What | Status | Date |
 |---|---|---|---|
 | ПГ-3b | The automatic wakes — a wake before the shift and at the seat, with the «ПГ-1» alert held two minutes (plan P-168 amendment 1, D6.6–D6.7 T1, T2). Built and gated on its branch, merged only after the bench proof (A)–(C) of «ПГ-3a» passes. The proof as a script: plan P-168 amendment 2 (27.11.2026), step Ш-44. The floor went first, 02.12.2026: station-3 off since 29.11, card `armed`, three «Увімкнути ПК» presses, no boot — a hand pressed the button; the three BIOS lines of the commissioning list come before any proof (owner step Ш-50). | designed | 26.11.2026 |
+| ПГ-7 | The «ПГ-1» alert waits five minutes after a seat or a refused print and reads the printer again, a seat on a working morning before the shift check is left to the collected message, and that message marks every table it lists for two hours — every morning Telegram had got one message per table, because people sit down before they switch the table's PC on (plan P-189). | on dev | 10.12.2026 |
 
 ## Batch ЗК — a message to management from «Мій профіль» (designed 05.12.2026)
 

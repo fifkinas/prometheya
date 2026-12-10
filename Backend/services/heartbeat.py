@@ -301,12 +301,19 @@ async def pulse() -> None:
             logger.exception("[ПРИСТРОЇ] Перевірка ПК столів не вдалася")
         # «ПГ-1», P-168 D3: ten minutes past the start of shift, the planned
         # and seated tables whose printer is still dark. The same rule.
-        from services.table_printer_alert import check_shift_start
+        from services.table_printer_alert import check_pending, check_shift_start
 
         try:
             await check_shift_start()
         except Exception:
             logger.exception("[PRINTER ALERT] The shift-start check failed")
+        # «ПГ-7», P-189: the seats and refused prints that have waited their
+        # five minutes. After the shift check, so a table its list has just
+        # told is not told again by a seat due the same minute. The same rule.
+        try:
+            await check_pending()
+        except Exception:
+            logger.exception("[PRINTER ALERT] The pending check failed")
         # «M2-20f»: who gained power since the last minute. The same rule —
         # after the heartbeat, and a failure is a log line, never a stopped pulse.
         from services.power_watch import watch_power

@@ -23,7 +23,14 @@ import pytest_asyncio
 from core import http
 from core.redis_client import redis_client
 from database.models import BatteryCell, CatalogMediaJob
-from services import health_service, heartbeat, model_jobs, power_watch, station_watch
+from services import (
+    health_service,
+    heartbeat,
+    model_jobs,
+    power_watch,
+    station_watch,
+    table_printer_alert,
+)
 
 pytestmark = pytest.mark.db
 
@@ -287,12 +294,14 @@ async def queue(db, monkeypatch):
 
 @pytest.fixture
 def quiet_watches(monkeypatch):
-    """The station and power watches ride the same pulse and are not under test here."""
+    """The station, table-printer and power watches ride the same pulse, not under test here."""
 
     async def nothing() -> None:
         return None
 
     monkeypatch.setattr(station_watch, "watch_stations", nothing)
+    monkeypatch.setattr(table_printer_alert, "check_shift_start", nothing)
+    monkeypatch.setattr(table_printer_alert, "check_pending", nothing)
     monkeypatch.setattr(power_watch, "watch_power", nothing)
 
 
@@ -395,6 +404,38 @@ async def test_a_failing_worker_check_does_not_stop_the_pulse(
 
     await heartbeat.pulse()
 
+    assert watchdog.urls == [WATCHDOG_URL]
+    assert sent == []
+
+
+# --- the table printer's queue («ПГ-7») ---------------------------------------
+
+
+async def test_the_pending_printer_pass_runs_after_the_shift_check_and_never_stops_the_pulse(
+    monkeypatch, watchdog, plant_up, sent
+):
+    """A seat due the same minute as the morning list finds the list's keys already written."""
+    monkeypatch.setenv("HEARTBEAT_URL", WATCHDOG_URL)
+    order: list[str] = []
+
+    async def shift_check() -> int:
+        order.append("shift")
+        return 0
+
+    async def broken_pending() -> int:
+        order.append("pending")
+        raise ConnectionError("redis is down")
+
+    async def power() -> None:
+        order.append("power")
+
+    monkeypatch.setattr(table_printer_alert, "check_shift_start", shift_check)
+    monkeypatch.setattr(table_printer_alert, "check_pending", broken_pending)
+    monkeypatch.setattr(power_watch, "watch_power", power)
+
+    await heartbeat.pulse()
+
+    assert order == ["shift", "pending", "power"]
     assert watchdog.urls == [WATCHDOG_URL]
     assert sent == []
 
