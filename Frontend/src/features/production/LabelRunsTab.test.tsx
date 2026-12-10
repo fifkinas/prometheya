@@ -123,8 +123,8 @@ describe('LabelRunsTab', () => {
         };
         done.labels.forEach((label, i) => (label.pickable = i > 0));
         const child = makeLabelRun(['sent', 'queued'], { run_id: 777, parent_run_id: 501 });
-        vi.spyOn(productionApi, 'getPanelLabelRun').mockImplementation(async (id) =>
-            id === 777 ? child : done,
+        vi.spyOn(productionApi, 'getPanelLabelRun').mockImplementation((id) =>
+            Promise.resolve(id === 777 ? child : done),
         );
         const reprint = vi.spyOn(productionApi, 'reprintPanelLabelRun').mockResolvedValue(child);
         const user = userEvent.setup();

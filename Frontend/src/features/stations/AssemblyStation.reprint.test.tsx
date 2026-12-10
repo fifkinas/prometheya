@@ -117,8 +117,8 @@ describe('«Вийшли не всі» at the assembly table («ДР-4»)', () =
             detail: null,
             run,
         });
-        vi.spyOn(productionApi, 'getLabelRun').mockImplementation(async (id) =>
-            child !== null && id === child.run_id ? child : run,
+        vi.spyOn(productionApi, 'getLabelRun').mockImplementation((id) =>
+            Promise.resolve(child !== null && id === child.run_id ? child : run),
         );
         renderStation();
         await user.click(
