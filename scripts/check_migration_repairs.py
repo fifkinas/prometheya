@@ -7225,17 +7225,18 @@ def main() -> int:
                 )
 
             check(
-                rights("super_admin") == 37
-                and rights("programmer") == 40
+                rights("super_admin") == 38
+                and rights("programmer") == 41
                 and rights("shift_lead") == 35,
-                "head: «Директор» 37, «Програміст» 40, «Керівник зміни» 35 — each +1 "
+                "head: «Директор» 38, «Програміст» 41, «Керівник зміни» 35 — each +1 "
                 "assign_office_posts from b8d4f2a6c913 («БХ-1», 13.11.2026) over the counts "
                 "[32/87] reads at BEFORE_TWO_NORMS, +1 merge_workers from c8e3f1a7d529 "
                 "(«ДЛ-1b», 25.11.2026: «Програміст») or d6b3f9a2c847 («ДЛ-2», 06.12.2026: "
                 "the other two), then e4a7c9d2f816 («ЗК-1», 07.12.2026): "
                 "answer_staff_requests on «Директор» and «Програміст», answer_bug_reports "
                 "on «Програміст» alone, nothing on the shift lead; then c5e9a3d71f24 "
-                "(«ПМ-1a», 10.12.2026): use_assistant on all three",
+                "(«ПМ-1a», 10.12.2026): use_assistant on all three; then d7a2c4f9b631 "
+                "(«ПМ-1a» S3, 10.12.2026): manage_assistant on «Директор» and «Програміст»",
             )
             check(
                 post_rights("director") == 31 and post_rights("shift_supervisor") == 19,
