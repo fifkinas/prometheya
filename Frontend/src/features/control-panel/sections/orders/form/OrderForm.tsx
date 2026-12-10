@@ -122,9 +122,14 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
 
     // D8: a repeated order brings its customer and lines; the term, their
     // number and the note start empty — they belong to the order repeated.
-    const [customer, setCustomer] = useState(
-        order?.customer ?? draft?.customer ?? repeat?.customer ?? lastCustomer,
+    // A new order's customer is the last one placed until the person types:
+    // null holds the field on that default, which the orders list may bring
+    // after the form opened. A default the app filled in is not the person's
+    // typing, so it neither counts as a draft nor is overwritten once typed.
+    const [typedCustomer, setTypedCustomer] = useState<string | null>(
+        order?.customer ?? draft?.customer ?? repeat?.customer ?? null,
     );
+    const customer = typedCustomer ?? lastCustomer;
     const [externalNumber, setExternalNumber] = useState(
         order?.external_number ?? draft?.external_number ?? '',
     );
@@ -489,7 +494,7 @@ function OrderFormBody({ start, lastCustomer, owner, onFresh, onCancel, onSaved 
             customer={customer}
             onCustomer={(value) => {
                 touched();
-                setCustomer(value);
+                setTypedCustomer(value);
             }}
             customers={customers.data ?? []}
             externalNumber={externalNumber}

@@ -106,7 +106,10 @@ function renderForm(props: Partial<Parameters<typeof OrderForm>[0]> = {}) {
     const view = render(<OrderForm onSaved={onSaved} onCancel={onCancel} {...props} />, {
         wrapper,
     });
-    return { onSaved, onCancel, unmount: view.unmount };
+    /** The same form drawn again with new props, as a parent's late query would. */
+    const rerender = (next: Partial<Parameters<typeof OrderForm>[0]>) =>
+        view.rerender(<OrderForm onSaved={onSaved} onCancel={onCancel} {...next} />);
+    return { onSaved, onCancel, unmount: view.unmount, rerender };
 }
 
 type User = ReturnType<typeof userEvent.setup>;
@@ -659,6 +662,33 @@ describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
         expect(vi.mocked(ordersApi.place).mock.calls[0]?.[0].client_token).not.toBe(
             '11111111-2222-4333-8444-555555555555',
         );
+    });
+
+    it('a last customer that arrives after the form opened fills the field and saves no draft', async () => {
+        // The orders list is still on its way when «Нове замовлення» opens:
+        // the parent hands an empty last customer, then the real one.
+        const user = userEvent.setup();
+        const { rerender } = renderForm({ lastCustomer: '' });
+        await search();
+        rerender({ lastCustomer: 'Замовник А' });
+
+        // Let every effect of the late default run before reading the store.
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+        expect(screen.getByLabelText('Замовник')).toHaveValue('Замовник А');
+
+        // What the person types is theirs, and a later default leaves it be.
+        await user.clear(screen.getByLabelText('Замовник'));
+        await user.type(screen.getByLabelText('Замовник'), 'Замовник Б');
+        await waitFor(() =>
+            expect(JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? 'null')).toMatchObject({
+                customer: 'Замовник Б',
+            }),
+        );
+        rerender({ lastCustomer: 'Замовник В' });
+        expect(screen.getByLabelText('Замовник')).toHaveValue('Замовник Б');
     });
 
     it('says the files must be chosen again when the lost draft had some', async () => {

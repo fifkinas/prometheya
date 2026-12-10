@@ -74,7 +74,13 @@ test('the «ВТК» bench takes a slow scan with a warning and records «Гот
 
     await unlockStation(page, table.code, seed.kiosk_password);
     await expect(page.locator('header')).toContainText(table.label);
-    await expect(page.getByText('Скан записує «Готово».', { exact: false })).toBeVisible();
+    // «Р-27n» (P-165 D6, docs/stations.md «The free screen»): with nobody at
+    // the bench the work area is its login code, and «Брак» with the line
+    // «Скан записує «Готово». …» stands only while somebody is seated. The
+    // scan below still records «Готово» on a free bench, unattributed.
+    await expect(page.getByText(`Стіл «${table.label}» вільний`)).toBeVisible();
+    await expect(page.getByText('Скан записує «Готово».', { exact: false })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Брак', exact: true })).toHaveCount(0);
 
     const serial = await solderedUnit(page, seed);
 

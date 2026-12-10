@@ -228,14 +228,22 @@ test('an assembler prints from their own phone, and finishes a run the printer d
         // away, and the flow has just enrolled its agent.
         await expect(worker.getByText(printer.printer_label).first()).toBeVisible();
 
-        // A run of two, both confirmed by the PC beside the table.
+        // A run of two, both confirmed by the PC beside the table. Since «ДР-2»
+        // the phone follows it on the run card (docs/printing.md «The run
+        // card»): an agent printer acks, so card C reads «Надруковано k із n».
+        const card = worker.getByRole('region', { name: 'Друк наклейок' });
         await worker.getByLabel('Кількість етикеток').fill('2');
         await worker.getByRole('button', { name: 'Друкувати 2 етикеток' }).click();
-        await expect(worker.getByText(`Надіслано на друк: ${printer.printer_label}`)).toBeVisible();
+        await expect(card.getByRole('heading', { name: 'Надруковано 2 із 2' })).toBeVisible({
+            timeout: 30_000,
+        });
         await expect(worker.getByRole('button', { name: 'Надрукувати решту' })).toHaveCount(0);
+        // «ДР-4»: a finished run offers «Вийшли не всі» for what did not come out.
+        await expect(card.getByRole('button', { name: 'Вийшли не всі' })).toBeVisible();
 
-        // The phone lists a run by its label numbers, «№ 17» («З-12»); the
-        // agent is handed the ten digits.
+        // The phone lists the table's labels by their numbers, «№ 17» («З-12»),
+        // under «Передрукувати» (the server's list since «ДР-6»); the agent is
+        // handed the ten digits.
         const reprints = worker.getByRole('button', { name: /^Передрукувати №\s\d+$/ });
         const numbersOf = async (): Promise<string[]> =>
             reprints.evaluateAll((buttons) =>
@@ -245,39 +253,65 @@ test('an assembler prints from their own phone, and finishes a run the printer d
             );
         await expect(reprints).toHaveCount(2);
         // The two halves meet here: the numbers on the phone are the numbers the
-        // agent was handed, in the same order, and nothing else was printed.
-        expect(await numbersOf()).toEqual(agent.handled.map(serialForPeople));
+        // agent was handed, and nothing else was printed.
+        expect((await numbersOf()).sort()).toEqual(agent.handled.map(serialForPeople).sort());
         const printedFirstRun = agent.handled.length;
 
         // The roll runs out on the second label of the next run. What came out
-        // is kept, what did not is owed, and the sentence names the label the
-        // printer stopped on rather than leaving the person to count paper.
+        // is kept, what did not is owed, and the card names the label the
+        // printer stopped after rather than leaving the person to count paper:
+        // B «Зупинився» (P-166 D6) — the server's cause, the counter, and the
+        // two decisions on the SAME run.
         agent.answer('printed', 'failed');
         await worker.getByRole('button', { name: 'Друкувати 2 етикеток' }).click();
-        const owed = worker.getByRole('button', { name: 'Надрукувати решту' });
-        await expect(owed).toBeVisible();
-        await expect(reprints).toHaveCount(2);
-        // The run's two serials, in the order the agent was handed them, are
-        // the two the phone lists.
+        await expect
+            .poll(() => agent.handled.length, { timeout: 30_000 })
+            .toBe(printedFirstRun + 2);
         const second = agent.handled.slice(printedFirstRun, printedFirstRun + 2);
-        expect(await numbersOf()).toEqual(second.map(serialForPeople));
-        // The label named is the last one that DID come out, which is where the
-        // person finds the place in the stack the run stopped at. The server's
-        // sentence names it as the label prints it, «№ N» («З-12»).
-        const lastOut = second[0] ?? '';
+        const [lastOut = '', notOut = ''] = second;
+        // The title names the label the run stopped on, the cause names the last
+        // one that DID come out — where the person finds their place in the stack.
         await expect(
-            worker.getByText(
-                `Надруковано 1 із 2. Принтер перестав відповідати після етикетки ${serialForPeople(lastOut)}.`,
+            card.getByRole('heading', { name: `Друк зупинився на ${serialForPeople(notOut)}` }),
+        ).toBeVisible({ timeout: 30_000 });
+        await expect(
+            card.getByText(
+                `Принтер перестав відповідати після етикетки ${serialForPeople(lastOut)}.`,
             ),
         ).toBeVisible();
+        await expect(card.getByText('1 із 2 · залишилось 1')).toBeVisible();
+        await expect(card.getByRole('button', { name: 'Не друкувати решту (1)' })).toBeVisible();
+        // While the run waits for a decision nothing else prints from this table.
+        await expect(worker.getByRole('button', { name: 'Друкувати 2 етикеток' })).toHaveCount(0);
 
-        // One press, one route: the label that never came out is printed, and
-        // it is the only one. A reprint per serial would have printed both and
-        // written two `reprint` rows into this person's own scan list.
-        await owed.click();
-        await expect(owed).toBeHidden();
-        await expect(worker.getByText('Решту надруковано.')).toBeVisible();
-        expect(agent.handled.slice(printedFirstRun)).toEqual([...second, second[1]]);
+        // Nobody knows whether the stopped label left the printer, so the card
+        // asks before it continues; continuing unanswered is refused at the card.
+        const continueRun = card.getByRole('button', { name: 'Продовжити друк: ще 1' });
+        await continueRun.click();
+        await expect(card.getByRole('alert')).toHaveText(
+            `Спершу скажіть, чи вийшла цілою наклейка ${serialForPeople(notOut)}.`,
+        );
+        expect(agent.handled).toHaveLength(printedFirstRun + 2);
+        await expect(
+            card.getByText(`Наклейка ${serialForPeople(notOut)} вийшла цілою?`),
+        ).toBeVisible();
+
+        // «Ні», then one press on the same run: the label that never came out
+        // is printed, and it is the only one. A reprint per serial would have
+        // printed both and written two `reprint` rows into this person's own
+        // scan list.
+        await card.getByRole('button', { name: 'Ні', exact: true }).click();
+        await continueRun.click();
+        await expect(card.getByRole('heading', { name: 'Надруковано 2 із 2' })).toBeVisible({
+            timeout: 30_000,
+        });
+        expect(agent.handled.slice(printedFirstRun)).toEqual([...second, notOut]);
+
+        // Both runs are the table's labels now, each number once.
+        await expect(reprints).toHaveCount(4);
+        expect((await numbersOf()).sort()).toEqual(
+            [...new Set(agent.handled)].map(serialForPeople).sort(),
+        );
 
         await worker.context().close();
     } finally {

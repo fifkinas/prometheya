@@ -630,6 +630,29 @@ describe('the phone’s run card («ДР-2»)', () => {
         expect(await screen.findByRole('heading', { name: 'Друкується' })).toBeInTheDocument();
     });
 
+    it('reads the table’s labels again the moment the followed run finishes', async () => {
+        // The «Передрукувати» list was read while the run printed; the poll
+        // that sees it done is when its every label is on the server.
+        const printing = makeLabelRun(['printed', 'sent']);
+        vi.mocked(productionApi.getMyTableRun).mockResolvedValue(printing);
+        vi.mocked(productionApi.getMyTableLabelRun)
+            .mockResolvedValueOnce(printing)
+            .mockResolvedValue(makeLabelRun(['printed', 'printed'], { state: 'done' }));
+        vi.mocked(productionApi.getMyTableLabels).mockRejectedValue(new ApiError(404, null));
+        renderTab();
+
+        expect(await screen.findByRole('heading', { name: 'Друкується' })).toBeInTheDocument();
+        const readsWhilePrinting = vi.mocked(productionApi.getMyTableLabels).mock.calls.length;
+        expect(
+            await screen.findByRole('heading', { name: 'Надруковано 2 із 2' }, { timeout: 4000 }),
+        ).toBeInTheDocument();
+        await waitFor(() =>
+            expect(vi.mocked(productionApi.getMyTableLabels).mock.calls.length).toBeGreaterThan(
+                readsWhilePrinting,
+            ),
+        );
+    });
+
     it('a refused close is not shown as closed', async () => {
         const stopped = makeLabelRun(['printed', 'unconfirmed', 'queued'], { state: 'stopped' });
         vi.mocked(productionApi.getMyTableRun).mockResolvedValue(stopped);

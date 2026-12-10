@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { productionApi, type LabelRunView } from '@/api/production.api';
@@ -75,7 +75,9 @@ export interface LabelRunControl {
  *
  * `seed` is a view already in hand (the table's open run, the print's own
  * answer), so the card draws at once instead of waiting a second for its
- * first read. `onDecided` runs after every accepted press.
+ * first read. `onDecided` runs after every accepted press, and when a read
+ * finds the run no longer printing — it finished or stopped on its own — since
+ * that changes the table's labels as much as a press does.
  */
 export function useLabelRun(
     transport: LabelRunTransport,
@@ -94,6 +96,28 @@ export function useLabelRun(
         refetchInterval: (q) => (q.state.data?.state === RUN_PRINTING ? RUN_POLL_MS : false),
     });
     const run = runId === null ? null : (query.data ?? null);
+
+    // The poll that sees a run leave «printing» is the moment its labels are
+    // all on the server: the screen's «Передрукувати» list was read while it
+    // printed and would otherwise show part of the run for half a minute.
+    const decided = useRef(onDecided);
+    useEffect(() => {
+        decided.current = onDecided;
+    });
+    const state = run?.state ?? null;
+    const seen = useRef({ runId, state });
+    useEffect(() => {
+        const before = seen.current;
+        seen.current = { runId, state };
+        if (
+            before.runId === runId &&
+            before.state === RUN_PRINTING &&
+            state !== null &&
+            state !== RUN_PRINTING
+        ) {
+            decided.current?.();
+        }
+    }, [runId, state]);
 
     // The answer belongs to one uncertain label: a later stop on another
     // label asks afresh, and a stale «так» never travels with it.

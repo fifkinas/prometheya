@@ -48,9 +48,20 @@ test('assembly prints one label per unit on the MOCK printer, and a reprint keep
     expect(new Set(serials).size).toBe(QUANTITY);
     for (const serial of serials) expect(serial).toMatch(/^\d{10}$/);
 
-    // Every serial minted is listed on the screen by its label number,
-    // «№ 17» («З-12»), each with its own reprint.
-    await expect(page.getByText(`Надіслано на друк: ${batch.printer_label}`)).toBeVisible();
+    // «ДР-2»: the run card follows the run on its printer. MOCK is one of the
+    // server's own printers, which never say what came out (`confirm_mode`
+    // NULL), so card C reads «Надіслано на принтер k із n», not
+    // «Надруковано» (docs/printing.md «The run card»).
+    const card = page.getByRole('region', { name: 'Друк наклейок' });
+    await expect(
+        card.getByRole('heading', { name: `Надіслано на принтер ${QUANTITY} із ${QUANTITY}` }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(card).toContainText(batch.printer_label);
+
+    // Every serial minted is listed by its label number, «№ 17» («З-12»),
+    // each with its own reprint, behind «Передрукувати» — since «ДР-6» the
+    // table's labels as the server keeps them.
+    await page.getByRole('button', { name: 'Передрукувати', exact: true }).click();
     const reprintButtons = page.getByRole('button', { name: /^Передрукувати №\s\d+$/ });
     await expect(reprintButtons).toHaveCount(QUANTITY);
     for (const serial of serials) {
