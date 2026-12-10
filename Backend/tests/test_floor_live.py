@@ -25,6 +25,7 @@ from core.permissions import Permission
 from core.role_registry import EXTERNAL_ONLY_REFUSAL, refresh_roles
 from core.security import permissions_for
 from core.serials import mint_serial
+from core.stealth import sees_hidden
 from core.timeutils import now_kyiv
 from database.models import (
     Attendance,
@@ -300,6 +301,8 @@ async def test_a_partner_bundle_raised_to_rank_six_still_reads_hidden(
     await tick(db, bundle)
     partner = await a_partner(make_worker, bundle, name="Партнер Із Рангом")
     assert Permission.VIEW_FLOOR in permissions_for(partner)
+    # The case is real: through the caller this reader would see hidden names.
+    assert sees_hidden(partner)
 
     table = await a_table(db)
     hidden = await make_worker("worker", full_name="Сховано Степан", is_hidden=True)
