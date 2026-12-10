@@ -78,6 +78,7 @@ from services.admin_authority import (
     OFFICE_PICKER_NOTE,
     assert_can_manage,
     can_manage,
+    grantable_rights,
     holds_office_key,
     is_office_post,
 )
@@ -478,6 +479,7 @@ async def list_system_roles(
             detail="Набори посад бачить той, хто має право «Керує системою».",
         )
     data = await role_service.list_roles(db, include_post_bases=include_posts)
+    grantable = grantable_rights(current_user)
     return {
         "status": "success",
         "data": data,
@@ -485,7 +487,9 @@ async def list_system_roles(
         # groups — one builder for the card and both bundle editors.
         **admin_rights.permission_catalog(),
         "viewer_rank": role_rank(current_user.system_role),
-        "viewer_permissions": [p.value for p in viewer_permissions],
+        # «ЗВ-4»: what he may tick, not only what he holds -- the key holder
+        # gives the partner's floor read without holding it (`grantable_rights`).
+        "viewer_permissions": [p.value for p in Permission if p in grantable],
         "full_authority_rank": FULL_AUTHORITY_RANK,
     }
 

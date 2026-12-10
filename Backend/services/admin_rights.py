@@ -51,6 +51,8 @@ from core.permissions import (
 from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
+    EXTERNAL_ONLY_PERMISSIONS,
+    EXTERNAL_ONLY_REFUSAL,
     PROGRAMMER_ONLY_PERMISSIONS,
     SUPERVISOR_RANK,
     get_role,
@@ -70,6 +72,7 @@ from services.admin_authority import (
     assert_can_manage,
     assert_may_change_post,
     can_manage,
+    grantable_rights,
     role_grant_refusal,
     self_role_change_refusal,
     wears_programmer,
@@ -203,6 +206,9 @@ def permission_catalog() -> dict:
                         SUPERVISOR_RANK if permission in TOP_TIER_ONLY_PERMISSIONS else None
                     ),
                     "programmer_only": permission in PROGRAMMER_ONLY_PERMISSIONS,
+                    # «ЗВ-4»: saved on an outside partner's bundle only; the
+                    # editors grey it everywhere else with `external_only_refusal`.
+                    "external_only": permission in EXTERNAL_ONLY_PERMISSIONS,
                 }
             )
     groups = [
@@ -218,7 +224,11 @@ def permission_catalog() -> dict:
         }
         for group in PERMISSION_GROUPS
     ]
-    return {"all_permissions": rows, "permission_groups": groups}
+    return {
+        "all_permissions": rows,
+        "permission_groups": groups,
+        "external_only_refusal": EXTERNAL_ONLY_REFUSAL,
+    }
 
 
 def _person_blocks(worker: Worker) -> dict[str, str]:
@@ -241,6 +251,11 @@ def _person_blocks(worker: Worker) -> dict[str, str]:
         for permission in PROGRAMMER_ONLY_PERMISSIONS:
             if permission not in held:
                 blocked[permission.value] = PROGRAMMER_ONLY_REASON
+    # «ЗВ-4»: never a person's deviation -- on a staff card it would open
+    # nothing, on the partner's card it comes with his bundle.
+    for permission in EXTERNAL_ONLY_PERMISSIONS:
+        if permission not in held:
+            blocked[permission.value] = EXTERNAL_ONLY_REFUSAL
     return blocked
 
 
@@ -536,7 +551,7 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         # the click rather than refused after it.
         "rank": role_rank(worker.system_role),
         "blocked": _person_blocks(worker),
-        "viewer_permissions": [p.value for p in permissions_for(viewer)],
+        "viewer_permissions": [p.value for p in ordered_permissions(grantable_rights(viewer))],
         # «СК-48»: the switch «Вхід без QR-коду», whether this reader may move
         # it, and its sentence; None on a floor post, where it does not exist.
         "entry_without_qr": entry_without_qr.view(worker, viewer),
@@ -576,6 +591,11 @@ async def set_worker_permission(
     assert_can_manage(current_user, worker)
 
     label = PERMISSION_LABELS.get(permission, permission.value)
+    # «ЗВ-4»: an external-only right is never a person's deviation -- on a
+    # staff card it would open nothing (`permissions_for` drops it), and on the
+    # partner's card it belongs on his bundle, where the programmer ticks it.
+    if enabled and permission in EXTERNAL_ONLY_PERMISSIONS:
+        raise ValidationError(EXTERNAL_ONLY_REFUSAL)
     if enabled and permission not in permissions_for(current_user):
         raise ForbiddenError(f"Не можна видати право, якого немає у вас: {label}")
     if (
@@ -1032,6 +1052,9 @@ async def seed_post_bundle(
     """
     source = get_role(source_code) or BUILTIN_ROLES[DEFAULT_ROLE_CODE]
     granted = tuple(source.permissions) if permissions is None else tuple(permissions)
+    # «ЗВ-4»: the clone is never an outside partner's bundle (`is_external`
+    # stays false), so «Права як у» the partner does not carry his floor read.
+    granted = tuple(p for p in granted if p not in EXTERNAL_ONLY_PERMISSIONS)
     code = post_role_code(spec.id)
     db.add(
         Role(
@@ -1107,7 +1130,7 @@ async def post_rights_payload(db: AsyncSession, spec_id: int, viewer: Worker) ->
         await db.execute(select(func.count(Worker.id)).where(Worker.system_role == row.code))
     ).scalar_one()
 
-    viewer_permissions = permissions_for(viewer)
+    viewer_permissions = ordered_permissions(grantable_rights(viewer))
     editable = Permission.MANAGE_SYSTEM in viewer_permissions
 
     return {
@@ -1117,6 +1140,8 @@ async def post_rights_payload(db: AsyncSession, spec_id: int, viewer: Worker) ->
         "rank": row.rank,
         "is_management": bool(row.is_management),
         "long_session": bool(row.long_session),
+        # «ЗВ-4»: the partner's post -- where an external-only right may be ticked.
+        "is_external": bool(row.is_external),
         "holders": int(holders or 0),
         "control_panel_sections": (
             None if row.control_panel_sections is None else list(row.control_panel_sections)

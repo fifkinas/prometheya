@@ -17,6 +17,7 @@ import pytest
 
 from core.role_registry import (
     BUILTIN_ROLES,
+    EXTERNAL_ONLY_PERMISSIONS,
     OWNERS_ONLY_PERMISSIONS,
     PROGRAMMER_ONLY_PERMISSIONS,
     SUPERVISOR_RANK,
@@ -240,8 +241,12 @@ def test_every_bundle_of_rank_five_and_up_holds_every_right_but_the_programmers_
     One written exception since 23.10.2026 («И-5b», decision 8): the shift
     lead holds everything but `OWNERS_ONLY_PERMISSIONS` as well — the
     registry «Доступи» is the director's and the programmer's.
+
+    «ЗВ-4» (P-127): the external-only rights are nobody's on the plant -- an
+    outside partner's bundle alone may hold them -- so «every right» reads
+    «every plant right».
     """
-    everything = set(Permission)
+    everything = set(Permission) - set(EXTERNAL_ONLY_PERMISSIONS)
     expected = everything - set(PROGRAMMER_ONLY_PERMISSIONS)
     supervisors = {
         code: record for code, record in BUILTIN_ROLES.items() if record.rank >= SUPERVISOR_RANK
@@ -292,9 +297,17 @@ def test_the_two_owners_hold_everything_but_the_named_exceptions():
     written down with its reason. The same pair is
     `PROGRAMMER_ONLY_PERMISSIONS`; the literal stays so that growing that
     tuple is a visible edit here too.
+
+    «ЗВ-4»: «every right» is every plant right -- `view_floor` is an outside
+    partner's alone, and the programmer gives it without holding it
+    (`admin_authority.grantable_rights`).
     """
-    everything = set(Permission)
+    assert set(EXTERNAL_ONLY_PERMISSIONS) == {Permission.VIEW_FLOOR}
+    everything = set(Permission) - set(EXTERNAL_ONLY_PERMISSIONS)
     assert set(ROLE_PERMISSIONS["programmer"]) == everything
+    assert not set(EXTERNAL_ONLY_PERMISSIONS) & {
+        p for record in BUILTIN_ROLES.values() for p in record.permissions
+    }
     # «ЗК-1»: the bug reports are the programmer's alone (P-180 D4).
     assert everything - set(ROLE_PERMISSIONS["super_admin"]) == {
         Permission.DELETE_ACTION_LOGS,

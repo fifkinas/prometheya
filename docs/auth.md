@@ -2235,6 +2235,76 @@ polls every 30 s and on focus; the plant's panels refetch on the socket's
 `orders` push. Telegram is his live channel — the four order kinds below reach
 him wherever he is. Rows, rules and files: `docs/orders.md`.
 
+### The partner reads the floor: `view_floor` («ЗВ-4», 10.12.2026)
+
+**The right.** `view_floor` «Бачить цех наживо» (`Permission.VIEW_FLOOR`,
+behind the panel's door) is the first **external-only** right:
+`role_registry.EXTERNAL_ONLY_PERMISSIONS`. It stands on an outside partner's
+bundle (`roles.is_external`) and nowhere else, so «every right» for the
+director, the shift lead and the programmer now reads «every plant right» —
+none of them holds it, and `tests/test_permissions.py` pins the exception. No
+bundle ships with it and no migration seeds it: the programmer ticks it onto
+the partner's bundle in «Посади» and takes it back the same way.
+
+A cross-table CHECK cannot say «this row's bundle is external», so the rule
+is held in four places, each refusing in the one sentence
+`EXTERNAL_ONLY_REFUSAL`:
+
+- `role_registry._read_roles` drops it from a non-external bundle as it loads
+  the live map, so a `role_permissions` row written past the service opens
+  nothing;
+- `security.permissions_for` drops it from any staff card, a stray
+  `granted_permissions` deviation included;
+- `role_service.create_role` refuses it (a created bundle is never external)
+  and `update_role` refuses it on a non-external bundle;
+- `admin_rights.set_worker_permission` refuses it as a person's deviation —
+  it is a bundle's right, never one person's — and `seed_post_bundle` does not
+  copy it.
+
+The ordinary rule «you hand out only what you hold» has one written
+exception: a holder of `assign_external_posts` (the programmer) may tick it
+without holding it — `admin_authority.grantable_rights`, which also feeds
+`viewer_permissions` to «Системні ролі» and «Права посади» so the row is not
+greyed as «Цього права немає у вас». The catalogue flags the row
+`external_only`; the bundle editors grey it on a plant bundle with the
+server's sentence, and a person's card always greys it with the same sentence
+(`blocked`).
+
+**The read.** `GET /api/v1/floor/live` (`api/routers/floor.py`,
+`services/floor_live.py`) asks two questions at the door: the right, and that
+the session's bundle is external — a staff session never reaches the service
+whatever its rows say. The response models are the allowlist: every key is
+declared and built by name, and `tests/test_floor_live.py` lists them
+literally. The plant's own reads are not opened to `view_floor` and never
+learn to strip fields for a second audience. He reads:
+
+- the hall plan (items with a fixed payload allowlist — a zone's default posts
+  stay out; no editor's name) and per table its code, name, kind, whether it
+  is on, the sitter's name, the article of its last counted scan today, and
+  the count of its main stage today with the stage's word («спаяно 46»);
+- each foreman's state in three words — «здав» (closed or exported), «не
+  здав» (a draft), «немає зміни» — and «на зміні N» with the names, from the
+  statements handed in only: a foreman's draft is his until «Зберегти зміну»;
+- every material with its quantity, and per order in work what it lacks
+  (`order_stock.answers`, the answer the order page already gives him).
+
+No hours, reasons, comments, phones, rates, journal or cards, and no person's
+id. A hidden or archived sitter, a hidden foreman and a hidden name on a
+statement read «приховано» with no condition: the service takes no reader and
+masks as for one below the stealth gate (`viewer=None`), because `sees_hidden`
+is rank alone and a partner's bundle raised to rank 5 must not lift it (S1).
+People are ordered «посада → прізвище → id» (`spec_order.sort_workers`).
+
+Free text on hall items (`text`, `label`) reaches the partner as written — a decision owed (S2).
+
+**The panel.** No eleventh section (P-127): the source `floor` mounts three
+read-only parts at the plant's own places — «Огляд › Сьогодні», «Огляд › Зал»,
+«Склад › Залишки» — each shut wherever the plant's part opens (`unless`), and
+outside the bundle's narrowed list. They share one cache entry polled every
+30 s (`useFloorLive`); there is no socket for him. The hall's tiles carry the
+name and under it the count; the plan draws the same two lines, and zoomed out
+below `TWO_LINES_MIN_SCALE` it keeps one, chosen by «Імена · Штуки».
+
 ### The office posts and their key («БХ-1», 13.11.2026)
 
 The sixth post group is `office`, «Інше»: the posts that run the office rather
