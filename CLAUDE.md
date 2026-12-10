@@ -82,6 +82,7 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 | Reading a catalogue spreadsheet onto the battery cards | `docs/battery-import.md` |
 | The radio, announcements, ducking, TTS, the «Звук» tab | `docs/audio-runbook.md` |
 | Frontend styling, state, API layer, dashboards, PWA | `docs/frontend.md` |
+| The panel's assistant, its key file, its limits, what it sends out | `docs/assistant.md` |
 | CI, tsconfigs, Node version, `deploy.yml`, Dockerfiles, secrets | `docs/ci.md` |
 | Health checks, the deploy swap and rollback, the outside watchdog, UPS | `docs/monitoring.md` |
 | Rotating a secret: what breaks and in which order | `docs/secrets-rotation.md` |

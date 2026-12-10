@@ -1,4 +1,5 @@
 import { CardBoundary } from '@/TabletApp/components/CardBoundary';
+import AssistantSettingsCard from '@/features/control-panel/sections/system/AssistantSettingsCard';
 import BackupPanel from '@/features/control-panel/sections/system/BackupPanel';
 import HomeLoginSwitchCard from '@/features/control-panel/sections/system/HomeLoginSwitchCard';
 import HostLoadPanel from '@/features/control-panel/sections/system/HostLoadPanel';
@@ -52,6 +53,10 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
  * the plant's switch for the door from home, `manage_system`, the right its
  * route checks.
  *
+ * «Асистент» («ПМ-1a», 10.12.2026) closes «Стан»: the month's questions and
+ * tokens and the assistant's five settings, `manage_system`, the right its
+ * routes check.
+ *
  * Every card sits in its own `CardBoundary`: one card that throws says so and
  * the rest of the tab keeps working.
  */
@@ -97,6 +102,11 @@ export default function SystemTab({ viewerRole, viewerRank, part }: SystemTabPro
                         {RETENTION_DOOR_LINE}
                     </p>
                 ))}
+            {shows('state') && (
+                <CardBoundary name="Асистент">
+                    <AssistantSettingsCard />
+                </CardBoundary>
+            )}
             {shows('workday') && (
                 <>
                     <CardBoundary name="Правила злиття явки">

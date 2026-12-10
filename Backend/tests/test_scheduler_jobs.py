@@ -109,6 +109,15 @@ def test_the_retention_windows_run_at_ten_past_three(registered):
     assert NIGHT_AT == "03:10"
 
 
+def test_the_assistant_conversations_are_purged_at_a_quarter_past_three(registered):
+    """«ПМ-1a» D8: the one named exception to «Ш» -- the questions people typed
+    to an outside service are kept for «Зберігати розмови» days, then removed."""
+    jobs = registered.get("Очищення розмов з асистентом", [])
+    assert len(jobs) == 1
+    assert jobs[0].func.__name__ == "purge_old_conversations"
+    assert _at(jobs[0]) == ("3", "15")
+
+
 def test_every_job_is_registered_under_a_label(registered):
     """The mapping above is only as good as the guard: nothing slips past it."""
     assert "?" not in registered

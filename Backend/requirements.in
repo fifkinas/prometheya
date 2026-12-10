@@ -84,3 +84,10 @@ openpyxl>=3.1.0
 # ~400 MB to the backend image — and it buys the one thing the owner asked for
 # that nothing else in the stack can do (25.08.2026).
 rembg[cpu]>=2.0.86
+
+# --- The panel's assistant («ПМ-1a», 10.12.2026) ------------------------------
+# services/assistant.py calls the Claude API through the official SDK: the
+# async client, tool use, prompt caching and the usage counts all come from it.
+# The key is a mounted file (`secrets/anthropic_api_key`); without it the
+# package sits unused and the section reports itself unconfigured.
+anthropic>=2.19,<3

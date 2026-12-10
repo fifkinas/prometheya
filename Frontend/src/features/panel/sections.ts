@@ -23,6 +23,7 @@ import {
     ListOrdered,
     LockKeyhole,
     Map as MapIcon,
+    MessageSquare,
     Package,
     Palette,
     Printer,
@@ -68,7 +69,7 @@ import { NAV, type TabId } from '@/features/control-panel/nav';
  */
 
 /** An item of the eight-section panel, by the id a bundle's list names it. */
-export type SourceId = TabId | 'shift' | 'staff' | 'security' | 'floor';
+export type SourceId = TabId | 'shift' | 'staff' | 'security' | 'floor' | 'assistant';
 
 /** The rule one source opened by — exactly the rule of its item before the move. */
 export interface PanelSource {
@@ -175,6 +176,12 @@ export const SOURCES: Readonly<Record<SourceId, PanelSource>> = Object.fromEntri
     // (`unless`); the bundle's narrowed list does not apply — the partner's
     // names «Замовлення» alone, and the right is the only key.
     ['floor', { id: 'floor', permission: 'view_floor', behindDoor: true, listedAs: null }],
+    // «ПМ-1a»: the assistant, on its own right, never behind the door; the
+    // panel also hides it while no key is mounted (`assistantShown`).
+    [
+        'assistant',
+        { id: 'assistant', permission: 'use_assistant', behindDoor: false, listedAs: null },
+    ],
 ]) as Record<SourceId, PanelSource>;
 
 /** What decides whether a tab opens: the session's own answer. */
@@ -744,6 +751,22 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
             },
         ],
     },
+    {
+        // «ПМ-1a»: one tab, the chat; last, after everything it explains.
+        id: 'sec-assistant',
+        path: 'assistant',
+        label: 'Асистент',
+        icon: MessageSquare,
+        tabs: [
+            {
+                key: 'chat',
+                skeleton: 'cards',
+                label: 'Розмови',
+                icon: MessageSquare,
+                parts: one('assistant', 'assistant.chat'),
+            },
+        ],
+    },
 ];
 
 /** The sections this session opens, each with only its open tabs and their open parts. */
@@ -792,6 +815,7 @@ export const SOURCE_HOME: Readonly<Record<SourceId, readonly [string, string]>> 
     door: ['people', 'attendance'],
     security: ['security', 'access'],
     floor: ['overview', 'today'],
+    assistant: ['assistant', 'chat'],
 };
 
 /** The address an item of the eight-section panel leads to now. */

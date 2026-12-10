@@ -23,7 +23,7 @@ type Screen = string;
 type Use = readonly [Screen, ...string[]];
 
 /** The screens inside each item before the move, with the rights each asked for. */
-const BEFORE: Record<TabId | 'shift' | 'staff' | 'security' | 'floor', readonly Use[]> = {
+const BEFORE: Record<TabId | 'shift' | 'staff' | 'security' | 'floor' | 'assistant', readonly Use[]> = {
     // The old director page, six tabs (`MainTab`).
     main: [
         ['overview.today'],
@@ -116,6 +116,8 @@ const BEFORE: Record<TabId | 'shift' | 'staff' | 'security' | 'floor', readonly 
     // Born after the move («ЗВ-4», P-127): the order partner's read of the
     // floor — three read-only screens of its own, never the plant's.
     floor: [['floor.today'], ['floor.hall'], ['floor.stock']],
+    // Born after the move («ПМ-1a», 10.12.2026): the assistant, on its own right.
+    assistant: [['assistant.chat']],
 };
 
 /** Did this item open before the move — the rule as `sections.ts` held it on b61c0a2c. */
@@ -125,6 +127,8 @@ function openedBefore(id: keyof typeof BEFORE, r: PanelRights): boolean {
     switch (id) {
         case 'shift':
             return has('submit_reports');
+        case 'assistant':
+            return has('use_assistant');
         case 'staff':
             return has('view_all_logs') && listed('people');
         case 'security':
