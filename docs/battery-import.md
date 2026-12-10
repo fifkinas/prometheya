@@ -181,6 +181,16 @@ handler in `main.py`:
 workbook and reads every battery card, which is not work a screen should be able to ask for in a
 loop.
 
+**A file that writes a norm asks for the pay rules too** («БХ-2c», P-194, 11.12.2026). The premium
+is output over the norm, so a norm is a pay rule. Both `preview` and `apply` take the actor, plan
+the file, and when the plan holds a norm write (`RowPlan.writes_norm`: any create, which is born
+with its soldering norm, 1 when the file has none, or an update whose «Норма паяння» or «Норма
+зварювання» moves) and the actor lacks `manage_pay_rates`, the whole file is refused before
+anything is written: 403 with `battery_norms.NORM_RIGHT_REFUSAL` and `code="workbook_refused"`, so
+the panel shows the sentence where it shows any refused file, draws no table and offers no
+«Застосувати». A 403 rather than the 422 of the table above, because it is a decision about who
+asks, not something wrong in the file. A file that moves no norm imports as before.
+
 An apply writes exactly **one** `AdminActionLog` line, `action_type="Імпорт"`, naming the file,
 the four counts and the norm rows written («записів норм: N», «КЯ-18»; since «КЯ-18c» a created card's first rows run from the floor, so the count no longer says «з сьогодні»). «Імпорт» is not in `core/journal_policy.py`'s `COSMETIC_ACTIONS`, so the line is
 kept forever — right for a catalogue change, and it needed no migration.

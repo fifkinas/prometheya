@@ -16,6 +16,12 @@ interface BatteriesTabProps {
     /** manage_system: what every write behind both sections asks for. */
     canManage: boolean;
     /**
+     * manage_pay_rates («БХ-2c»): a battery norm is a pay rule, so the card's
+     * norms ask for it beside `canManage`. The import needs no flag: the
+     * server refuses a file that writes a norm, and the panel shows why.
+     */
+    canManageRates: boolean;
+    /**
      * view_warehouse / manage_warehouse — the card's «Комплектуючі» fold.
      *
      * A separate pair from `canManage` because a bill of material points at the
@@ -54,6 +60,7 @@ interface BatteriesTabProps {
  */
 export default function BatteriesTab({
     canManage,
+    canManageRates,
     canViewWarehouse,
     canManageWarehouse,
     section: asked,
@@ -154,6 +161,7 @@ export default function BatteriesTab({
                     isLoading={isLoading}
                     cells={cells}
                     canManage={canManage}
+                    canManageRates={canManageRates}
                     canViewWarehouse={canViewWarehouse}
                     canManageWarehouse={canManageWarehouse}
                 />

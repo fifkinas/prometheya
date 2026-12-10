@@ -25,7 +25,11 @@ import uuid
 import pytest
 from sqlalchemy.future import select
 
-from database.models import Role, Specialization, Worker
+from core.permissions import Permission
+from core.security import permissions_for
+from database.models import AdminActionLog, Role, Specialization, Worker
+from services.admin_posts import POST_RATE_REFUSAL
+from services.pay_rates import payroll_settings
 from services.spec_order import _MANAGEMENT_HEAD
 
 pytestmark = pytest.mark.db
@@ -719,7 +723,6 @@ async def test_the_programmer_post_can_be_assigned_like_any_other(
 
 async def test_the_days_field_is_a_trainee_posts_alone(client, db, make_worker, auth_cookie):
     """«Э-1»: «Днів стажування» shows and saves on a trainee post only."""
-    from database.models import AdminActionLog
 
     director = await make_worker("super_admin")
     code = f"trial_{uuid.uuid4().hex[:8]}"
@@ -782,3 +785,125 @@ async def test_the_schema_holds_the_days_to_one_through_sixty(db):
     with pytest.raises(IntegrityError, match="ck_specializations_trainee_days"):
         await db.flush()
     await db.rollback()
+
+
+# --- «БХ-2c»: a post's rate link is a pay rule ---------------------------------
+#
+# Moving a post to another rate reprices every unpaid day of everybody on it,
+# so `manage_posts` alone no longer opens it: the rules' right must stand
+# beside it. The keeper below is a shift lead whose rules were taken away
+# personally: rank 5, so retirement is his, and `manage_posts` from the bundle.
+
+POSTS = "/api/v1/admin/specializations"
+
+
+async def _keeper_without_the_rules(make_worker) -> Worker:
+    keeper = await make_worker("shift_lead", revoked_permissions=["manage_pay_rates"])
+    held = permissions_for(keeper)
+    assert Permission.MANAGE_POSTS in held
+    assert Permission.MANAGE_PAY_RATES not in held
+    return keeper
+
+
+async def _post(client, headers, value: str) -> dict:
+    manage = await client.get(f"{POSTS}/manage", headers=headers)
+    assert manage.status_code == 200, manage.text
+    return next(r for r in manage.json()["data"] if r["value"] == value)
+
+
+async def test_a_rate_move_without_the_rules_is_refused_and_saves_nothing(
+    client, make_worker, auth_cookie, pay_rate
+):
+    keeper = await _keeper_without_the_rules(make_worker)
+    headers = auth_cookie(keeper)
+    packer = await _post(client, headers, "packer")
+    high = await pay_rate(high=True)
+    assert packer["pay_rate_id"] != high
+    assert packer["is_retired"] is False
+
+    refused = await client.put(
+        f"{POSTS}/{packer['id']}",
+        json={"pay_rate_id": high, "is_retired": True},
+        headers=headers,
+    )
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == POST_RATE_REFUSAL
+    after = await _post(client, headers, "packer")
+    assert after["pay_rate_id"] == packer["pay_rate_id"]
+    assert after["is_retired"] is False, "відмовлений запит зберіг виведення з ужитку"
+
+
+async def test_a_retirement_alone_or_beside_the_same_rate_still_saves(
+    client, make_worker, auth_cookie
+):
+    keeper = await _keeper_without_the_rules(make_worker)
+    headers = auth_cookie(keeper)
+    packer = await _post(client, headers, "packer")
+
+    retired = await client.put(
+        f"{POSTS}/{packer['id']}", json={"is_retired": True}, headers=headers
+    )
+    assert retired.status_code == 200, retired.text
+    # The panel's row sends the rate it already shows: unchanged, so no right.
+    restored = await client.put(
+        f"{POSTS}/{packer['id']}",
+        json={"is_retired": False, "pay_rate_id": packer["pay_rate_id"]},
+        headers=headers,
+    )
+    assert restored.status_code == 200, restored.text
+    after = await _post(client, headers, "packer")
+    assert after["is_retired"] is False
+    assert after["pay_rate_id"] == packer["pay_rate_id"]
+
+
+async def test_a_new_post_without_the_rules_lands_on_the_default_rate_only(
+    client, db, make_worker, auth_cookie, pay_rate
+):
+    keeper = await _keeper_without_the_rules(make_worker)
+    headers = auth_cookie(keeper)
+    default = (await payroll_settings(db)).default_pay_rate_id
+    other = await pay_rate(high=True)
+    if other == default:
+        other = await pay_rate()
+    assert other != default
+    suffix = uuid.uuid4().hex[:6]
+
+    plain = await client.post(POSTS, json={"name": f"Оператор А{suffix}"}, headers=headers)
+    assert plain.status_code == 201, plain.text
+    assert (await _post(client, headers, plain.json()["data"]["value"]))["pay_rate_id"] == default
+    # The default named outright is no price written: it passes too.
+    named = await client.post(
+        POSTS, json={"name": f"Оператор Б{suffix}", "pay_rate_id": default}, headers=headers
+    )
+    assert named.status_code == 201, named.text
+
+    label = f"Оператор В{suffix}"
+    refused = await client.post(
+        POSTS, json={"name": label, "pay_rate_id": other}, headers=headers
+    )
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == POST_RATE_REFUSAL
+    left = (
+        await db.execute(select(Specialization).where(Specialization.label_uk == label))
+    ).scalar_one_or_none()
+    assert left is None, "відмовлений запит лишив посаду"
+
+
+async def test_a_holder_of_both_rights_moves_the_rate_and_it_is_journalled(
+    client, db, make_worker, auth_cookie, pay_rate
+):
+    director = await make_worker("super_admin")
+    held = permissions_for(director)
+    assert {Permission.MANAGE_POSTS, Permission.MANAGE_PAY_RATES} <= set(held)
+    headers = auth_cookie(director)
+    packer = await _post(client, headers, "packer")
+    high = await pay_rate(high=True)
+
+    moved = await client.put(f"{POSTS}/{packer['id']}", json={"pay_rate_id": high}, headers=headers)
+
+    assert moved.status_code == 200, moved.text
+    assert (await _post(client, headers, "packer"))["pay_rate_id"] == high
+    line = f"Ставка: посада «{packer['label']}»: {packer['pay_rate_label']} → Висока"
+    journal = await db.execute(select(AdminActionLog).where(AdminActionLog.description == line))
+    assert journal.scalar_one_or_none() is not None

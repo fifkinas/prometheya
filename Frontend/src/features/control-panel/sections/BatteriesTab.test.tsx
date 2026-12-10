@@ -10,6 +10,7 @@ import BatteriesTab from './BatteriesTab';
 import { directorApi, type BatteryCell, type BatteryConfig } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
 import { enterDay } from '@/test/dateField';
+import { NORMS_LOCKED_REASON } from '@/features/control-panel/sections/batteries/cardDraft';
 
 vi.mock('@/api/director.api', () => ({
     directorApi: {
@@ -177,7 +178,7 @@ beforeEach(() => {
     vi.mocked(directorApi.getBatteryTitleFit).mockResolvedValue(AUTO_SPLIT_FIT);
 });
 
-function renderTab() {
+function renderTab({ canManageRates = true }: { canManageRates?: boolean } = {}) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -190,9 +191,15 @@ function renderTab() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<BatteriesTab canManage canViewWarehouse canManageWarehouse />, {
-        wrapper,
-    });
+    return render(
+        <BatteriesTab
+            canManage
+            canManageRates={canManageRates}
+            canViewWarehouse
+            canManageWarehouse
+        />,
+        { wrapper },
+    );
 }
 
 /** The same screen as seen by a holder of `view_all_logs` and nothing else. */
@@ -210,7 +217,12 @@ function renderTabReadOnly() {
         </QueryClientProvider>
     );
     return render(
-        <BatteriesTab canManage={false} canViewWarehouse={false} canManageWarehouse={false} />,
+        <BatteriesTab
+            canManage={false}
+            canManageRates={false}
+            canViewWarehouse={false}
+            canManageWarehouse={false}
+        />,
         { wrapper },
     );
 }
@@ -553,6 +565,52 @@ describe('what the catalogue offers without the right to write it', () => {
         expect(screen.queryByRole('button', { name: /В архів/ })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /^Видалити$/ })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Перейменувати/ })).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «БХ-2c»: a norm is a pay rule. A keeper of the cards without
+ * `manage_pay_rates` edits everything but the norms, which are drawn
+ * disabled with the reason, and a new card (born with its norm) is not saved.
+ */
+describe('the norms without the rules’ right', () => {
+    it('draws both norms disabled with the reason and still saves the card', async () => {
+        renderTab({ canManageRates: false });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: /PRO-6S3P/ }));
+
+        expect(await screen.findByLabelText('Норма паяння (шт/зміну)')).toBeDisabled();
+        expect(screen.getByLabelText('Норма зварювання (шт/зміну)')).toBeDisabled();
+        expect(screen.getByText(NORMS_LOCKED_REASON)).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+        await waitFor(() =>
+            expect(directorApi.updateBattery).toHaveBeenCalledWith(
+                7,
+                expect.objectContaining({ norm: 10, norm_weld: null, norm_valid_from: null }),
+            ),
+        );
+    });
+
+    it('does not save a new card, and says why beside the norms and the button', async () => {
+        renderTab({ canManageRates: false });
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Нова батарея/ }));
+
+        expect(screen.getByLabelText('Норма паяння (шт/зміну)')).toBeDisabled();
+        expect(screen.getAllByText(NORMS_LOCKED_REASON)).toHaveLength(2);
+        expect(screen.getByRole('button', { name: /Зберегти/ })).toBeDisabled();
+    });
+
+    it('keeps the norms live for a holder of both rights', async () => {
+        renderTab({ canManageRates: true });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: /PRO-6S3P/ }));
+
+        expect(await screen.findByLabelText('Норма паяння (шт/зміну)')).toBeEnabled();
+        expect(screen.getByLabelText('Норма зварювання (шт/зміну)')).toBeEnabled();
+        expect(screen.queryByText(NORMS_LOCKED_REASON)).not.toBeInTheDocument();
     });
 });
 

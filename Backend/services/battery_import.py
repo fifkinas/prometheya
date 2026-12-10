@@ -592,6 +592,20 @@ class RowPlan:
     # The values to write, keyed by column name. Empty for skip and error.
     values: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def writes_norm(self) -> bool:
+        """Whether `apply` would reach `set_norm` for this row («БХ-2c»).
+
+        A create writes every norm it carries (a missing soldering norm is
+        planned as 1, so every create does); an update writes only a norm
+        whose number moved. Skips and errors write nothing.
+        """
+        if self.action == "create":
+            return any(self.values.get(name) is not None for name in NORM_TASK)
+        if self.action == "update":
+            return any(change.field in NORM_TASK for change in self.changes)
+        return False
+
 
 def _card_values(card: BatteryConfig | None) -> dict[str, Any]:
     # «КЯ-18»: today -- the file is compared with the norms in force now, which
@@ -953,9 +967,21 @@ async def _plan(
     return plans, unresolved, cards
 
 
-async def preview(db: AsyncSession, sheet: Sheet, validate: CardValidator) -> dict:
+def _assert_may_write_norms(plans: Sequence[RowPlan], actor: Worker) -> None:
+    """«БХ-2c»: a file that writes a norm asks for the pay rules, as a refused file.
+
+    The same refusal for the preview and for `apply`, raised before anything
+    is written and marked `REFUSED`, so the panel draws no table and offers no
+    «Застосувати». A file that moves no norm imports as before.
+    """
+    if any(plan.writes_norm for plan in plans):
+        battery_norms.assert_may_set(actor, code=REFUSED)
+
+
+async def preview(db: AsyncSession, sheet: Sheet, actor: Worker, validate: CardValidator) -> dict:
     """What this file would do, without doing any of it."""
     plans, unresolved, _cards = await _plan(db, sheet, validate)
+    _assert_may_write_norms(plans, actor)
     return _report(sheet, plans, unresolved)
 
 
@@ -974,6 +1000,7 @@ async def apply(
     violation that takes the whole file down.
     """
     plans, unresolved, cards = await _plan(db, sheet, validate)
+    _assert_may_write_norms(plans, director)
 
     # «КЯ-18»: a norm the file sets is a dated row under the importer's name,
     # written through `battery_norms.set_norm` with the column beside it, from

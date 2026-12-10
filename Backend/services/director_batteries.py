@@ -508,6 +508,11 @@ async def _write_norms(
         if starts is not None:
             battery_norms.check_valid_from(starts)
         planned.append((task, old, new, starts))
+    # «БХ-2c»: a norm is a pay rule. Asked once, before the first row, and only
+    # when a norm really moves; `update_battery_config` calls this before any
+    # field of the card is assigned, so a refusal saves none of the payload.
+    if planned:
+        battery_norms.assert_may_set(director)
     lines: list[str] = []
     for task, old, new, starts in planned:
         written = await battery_norms.set_norm(db, bat, task, new, starts, director)
@@ -517,6 +522,10 @@ async def _write_norms(
 
 
 async def create_battery_config(db: AsyncSession, data, director: Worker) -> dict:
+    # «БХ-2c»: a card is born with its norms, and a norm is a pay rule, so a
+    # new card carrying one asks for the pay rules before anything is written.
+    if data.norm is not None or data.norm_weld is not None:
+        battery_norms.assert_may_set(director)
     # No length-on-the-label refusal any more («Ж-1e»): a name longer than one
     # line of the roll prints on two (`label_render.title_lines`), and the card
     # editor says how before anybody saves (`title_fit_report`).

@@ -41,6 +41,13 @@ interface MainTabProps {
      * («Р-16», 25.09.2026). Optional so an older caller keeps the tab.
      */
     canManagePosts?: boolean;
+    /**
+     * manage_pay_rates: a post's «Ставка» under «Посади» («БХ-2c»). Without
+     * it the Select is drawn disabled with the reason. Off by default: the
+     * server refuses the write anyway, so the safe reading of a caller that
+     * says nothing is «no».
+     */
+    canManageRates?: boolean;
     /** `assign_roles`: the only right `GET /admin/roles` answers, so the only
      *  reader the rights matrix under «Посади» is asked for. */
     canAssignRoles?: boolean;
@@ -152,6 +159,7 @@ export default function MainTab({
     canExportSalary = false,
     canViewActionLogs,
     canManagePosts = true,
+    canManageRates = false,
     canAssignRoles = true,
     canOverrideAttendance,
     canViewProduction,
@@ -394,6 +402,7 @@ export default function MainTab({
                     <SpecializationsPanel
                         canManageSystem={canManageSystem}
                         canEditBundles={canAssignRoles}
+                        canManageRates={canManageRates}
                     />
                 </TabPanel>
             )}

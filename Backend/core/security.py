@@ -25,6 +25,7 @@ from core.role_registry import (
     BUILTIN_ROLES,
     SUPERVISOR_RANK,
     external_only_dropped,
+    hard_requires_dropped,
     is_external_role,
     password_2fa_roles,
     permissions_for_role,
@@ -305,8 +306,10 @@ def permissions_for(user: "Worker") -> list[Permission]:
     The bundle's grants, plus the person's own granted_permissions, minus
     their revoked_permissions — in that order, so a revocation beats a bundle
     row and a grant never resurrects what was revoked (the CHECK constraint
-    keeps the two arrays disjoint anyway). Every consumer — route guards, the
-    WebSocket subscribe check, session responses — must call this rather than
+    keeps the two arrays disjoint anyway). Then the external-only drop, and
+    since «БХ-2c» the one hard pair (`permissions.HARD_REQUIRES`). Every
+    consumer — route guards, the WebSocket subscribe check, session
+    responses — must call this rather than
     reading a role map, or the per-person overlay silently stops applying
     there. The old is_elite override lives on as an ordinary
     ACCESS_CONTROL_PANEL row in granted_permissions.
@@ -323,6 +326,10 @@ def permissions_for(user: "Worker") -> list[Permission]:
     # only, so a `granted_permissions` row written past the service on a staff
     # card opens nothing (`role_registry.EXTERNAL_ONLY_PERMISSIONS`).
     held = external_only_dropped(perms, is_external_role(user.system_role))
+    # «БХ-2c»: the one enforced dependency (`permissions.HARD_REQUIRES`).
+    # `manage_pay_rates` does not act while `export_salary` is absent, so a
+    # personal revoke of the payroll takes the pay rules with it everywhere.
+    held = hard_requires_dropped(held)
     return list(ordered_permissions(held))
 
 

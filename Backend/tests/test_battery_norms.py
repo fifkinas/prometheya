@@ -35,6 +35,8 @@ from sqlalchemy.exc import IntegrityError
 
 from api.routers.director import BatteryConfigPayload, _validate_merged_card
 from core.errors import ValidationError
+from core.permissions import Permission
+from core.security import permissions_for
 from core.serials import mint_serial
 from core.timeutils import now_kyiv, start_of_day_kyiv, today_kyiv
 from database.models import (
@@ -692,6 +694,104 @@ async def test_the_card_reads_its_norms_behind_the_card_s_own_gate(
         "/api/v1/director/batteries/999999999/norms", headers=auth_cookie(director)
     )
     assert missing.status_code == 404
+
+
+# --- «БХ-2c»: a norm is a pay rule ------------------------------------------
+#
+# The premium is output over the norm, so a norm write asks for the rules'
+# right beside the card's own `manage_system`. The keeper below holds the card
+# and had the rules taken away personally; nobody on the plant is in that state.
+
+CARDS = "/api/v1/director/batteries"
+
+
+async def a_card_keeper_without_the_rules(make_worker):
+    keeper = await make_worker("super_admin", revoked_permissions=["manage_pay_rates"])
+    held = permissions_for(keeper)
+    assert Permission.MANAGE_SYSTEM in held
+    assert Permission.MANAGE_PAY_RATES not in held
+    return keeper
+
+
+async def test_a_card_save_that_moves_a_norm_is_refused_whole(
+    db, client, auth_cookie, make_worker
+):
+    keeper = await a_card_keeper_without_the_rules(make_worker)
+    card = await a_card(db, norm=5, display_name="Стара назва")
+
+    refused = await client.put(
+        f"{CARDS}/{card.id}",
+        json={"name": card.name, "norm": 6, "display_name": "Нова назва"},
+        headers=auth_cookie(keeper),
+    )
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == battery_norms.NORM_RIGHT_REFUSAL
+    await db.refresh(card)
+    assert card.norm == 5
+    assert card.display_name == "Стара назва", "відмовлене збереження змінило картку"
+    assert await rows_of(db, card) == []
+
+
+async def test_a_card_save_with_the_norms_untouched_needs_no_rules(
+    db, client, auth_cookie, make_worker
+):
+    keeper = await a_card_keeper_without_the_rules(make_worker)
+    card = await a_card(db, norm=5, display_name="Стара назва")
+
+    saved = await client.put(
+        f"{CARDS}/{card.id}",
+        json={"name": card.name, "norm": 5, "display_name": "Нова назва"},
+        headers=auth_cookie(keeper),
+    )
+
+    assert saved.status_code == 200, saved.text
+    await db.refresh(card)
+    assert card.display_name == "Нова назва"
+    assert await rows_of(db, card) == []
+
+
+async def test_a_new_card_without_the_rules_is_refused_before_its_row(
+    db, client, auth_cookie, make_worker
+):
+    keeper = await a_card_keeper_without_the_rules(make_worker)
+    name = f"Без-права-{uuid.uuid4().hex[:6]}"
+
+    refused = await client.post(CARDS, json={"name": name, "norm": 20}, headers=auth_cookie(keeper))
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == battery_norms.NORM_RIGHT_REFUSAL
+    left = (
+        await db.execute(select(func.count(BatteryConfig.id)).where(BatteryConfig.name == name))
+    ).scalar_one()
+    assert left == 0
+
+
+async def test_a_holder_of_both_rights_writes_the_norm_and_its_dated_row(
+    db, client, auth_cookie, make_worker
+):
+    lead = await make_worker("shift_lead")
+    assert {Permission.MANAGE_SYSTEM, Permission.MANAGE_PAY_RATES} <= set(permissions_for(lead))
+    card = await a_card(db, norm=5)
+
+    saved = await client.put(
+        f"{CARDS}/{card.id}", json={"name": card.name, "norm": 6}, headers=auth_cookie(lead)
+    )
+
+    assert saved.status_code == 200, saved.text
+    await db.refresh(card)
+    assert card.norm == 6
+    assert await rows_of(db, card) == [("soldering", 6)]
+    assert await from_dates(db, card) == {battery_norms.HISTORY_FLOOR}
+
+
+def test_set_norm_itself_checks_no_rights():
+    """The migration, the seeds and scripts call it: the check is the callers'."""
+    import inspect
+
+    source = inspect.getsource(battery_norms.set_norm)
+    assert "assert_may_set" not in source.split('"""')[-1]
+    assert "permissions_for" not in source
 
 
 async def test_a_row_at_the_floor_is_sent_without_a_date(db):

@@ -364,6 +364,48 @@ A holder of `correct_production` without the new right — «Бригадир» 
 (`PersonNormBalance.tsx`). `tests/test_manage_pay_rates.py`,
 `tests/test_norm_balance.py`.
 
+**Two more doors («БХ-2c», P-194, 11.12.2026).** The test is the one above: a
+write that changes what people are paid BY RULE asks for `manage_pay_rates`
+beside the area's own right, checked in the service before anything of that
+request is written, so a refused payload saves nothing.
+
+- **A post's rate link.** `PUT /admin/specializations/{id}` and `POST
+  /admin/specializations` stay on `manage_posts`. A `pay_rate_id` that differs
+  from the stored one (on create: from the plant's default rate) is refused 403
+  with `admin_posts.POST_RATE_REFUSAL` unless the actor holds the rules, and
+  the same payload's retirement or group is not saved either. A null or an
+  equal id is «unchanged»; a post created with no rate lands on the default.
+  Moving a post's rate reprices every unpaid day of everybody on it. «Посади»
+  draws the row's and the new-post form's «Ставка» disabled with
+  `RATES_LOCKED_REASON` beside it, and the form then sends no rate.
+- **A battery norm.** The premium is output over the norm, so writing one
+  (anything that reaches `battery_norms.set_norm`) asks for the rules beside
+  `manage_system`: `PUT /director/batteries/{id}` when a norm moves (the whole
+  save is refused), `POST /director/batteries` (a card is born with its
+  soldering norm), and `POST /director/batteries/import` when the file writes a
+  norm (`docs/battery-import.md`). The refusal is
+  `battery_norms.NORM_RIGHT_REFUSAL`, raised by the one helper
+  `battery_norms.assert_may_set`; `set_norm` itself checks no rights, because
+  the migration, the seeds and scripts call it. The card editor draws both
+  norms disabled with the reason; on a new card «Зберегти» is disabled with it.
+- **Outside on purpose: appointing a person to a post on another rate.** It is
+  an act about one person inside the reach the assign rights already bound, it
+  is journalled, and the price it lands on was written by a holder of the rules.
+
+**The one hard pair.** `manage_pay_rates` does not act without
+`export_salary` (`core/permissions.HARD_REQUIRES`): `security.permissions_for`
+drops it when the payroll is missing, whichever way it went (a personal revoke,
+a bundle save, «Права посади», a move to another post). Nothing stored is
+rewritten, so giving the payroll back brings the rules back. Every route guard,
+the session answer and the «Права» tab read `permissions_for`, so the API and
+the hint («Увімкнено, але не діє») agree. It is one pair and not the whole of
+`PERMISSION_REQUIRES`: the census of 11.12.2026 found the other edges describe
+where a control is drawn, and two live bundles (the builtin `hr`, the post
+bundle «Груп лідер») hold rights without the door by design. The SQL audiences
+(`role_service.permission_predicate`, `workers_with_permission`) read bundles
+and the arrays without this drop; none of them is asked for `manage_pay_rates`,
+and they decide who receives a Telegram line, not who may write.
+
 ## Премія за перевиконання норми («ПР-1», P-85, 07.11.2026)
 
 The money for working above the norm. It replaced the piece bonus («ПР-4»: `_task_block` priced every unit past the threshold at its card's `battery_role_bonuses` amount, showed it on the phone as «премія ≈ X — показ, не нарахування», and paid nothing). `services/premium.py` is the one place it is computed: the people list, the person's page and the payout all read `_period`, and a test pays what the preview showed.

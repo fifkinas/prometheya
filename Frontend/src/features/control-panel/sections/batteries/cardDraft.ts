@@ -28,6 +28,14 @@ import type { ArticleParts } from '@/features/control-panel/sections/batteries/a
 /** What the plant weighs batteries in, and what an empty card starts on. */
 export const DEFAULT_UNIT = 'кг';
 
+/**
+ * «БХ-2c»: why the norms are locked for a keeper of the cards without the
+ * rules' right. The premium is output over the norm, so a norm is a pay rule
+ * and the server refuses a moved one (`battery_norms.NORM_RIGHT_REFUSAL`).
+ */
+export const NORMS_LOCKED_REASON =
+    'Норми задає той, хто має право «Ставки та правила оплати»: вони входять у розрахунок премії.';
+
 /** The card's own fields, minus the article — the identity has its own draft. */
 export interface CardDraft {
     norm: string;

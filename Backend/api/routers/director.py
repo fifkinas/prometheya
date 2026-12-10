@@ -2315,8 +2315,10 @@ async def import_batteries(
     # not exceptions at all, they are rows of the report below.
     sheet = await asyncio.to_thread(battery_import.read_sheet, raw)
 
+    # «БХ-2c»: a file that writes a norm asks for the pay rules too; the
+    # preview and the apply refuse it as a refused file (403, `REFUSED`).
     if dry_run:
-        report = await battery_import.preview(db, sheet, _validate_merged_card)
+        report = await battery_import.preview(db, sheet, current_user, _validate_merged_card)
     else:
         report = await battery_import.apply(
             db,
