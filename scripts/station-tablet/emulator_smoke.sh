@@ -30,6 +30,9 @@ ADB="$ANDROID_HOME/platform-tools/adb"
 TOOLS="$ANDROID_HOME/cmdline-tools/latest/bin"
 AVD_NAME=smoke
 
+# Under pipefail a `grep -q` that stops at its first match leaves the command
+# before it writing into a closed pipe (SIGPIPE, status 141) and the match reads
+# as a miss; every pipeline below ends in a plain `grep ... > /dev/null`.
 log() { printf '[smoke %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 
 adb_sh() { "$ADB" shell "$@" 2>&1 | tr -d '\r'; }
@@ -90,7 +93,7 @@ wait_boot() {
         ((SECONDS >= deadline)) && return 1
         sleep 3
     done
-    until adb_sh pm path android | grep -q '^package:'; do
+    until adb_sh pm path android | grep '^package:' > /dev/null; do
         ((SECONDS >= deadline)) && return 1
         sleep 2
     done
@@ -131,11 +134,11 @@ lock_state() {
     echo "${state:-unknown}"
 }
 locked() { [[ "$(lock_state)" == "LOCKED" ]]; }
-in_front() { adb_sh dumpsys activity activities | grep -E 'ResumedActivity' | grep -q " $PKG/"; }
+in_front() { adb_sh dumpsys activity activities | grep -E 'ResumedActivity' | grep " $PKG/" > /dev/null; }
 locked_in_front() { locked && in_front; }
 home_is_ours() {
     adb_sh cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME \
-        | tail -n 1 | grep -q "^$PKG/"
+        | tail -n 1 | grep "^$PKG/" > /dev/null
 }
 wakefulness() { adb_sh dumpsys power | sed -n 's/^ *mWakefulness=\([A-Za-z]*\).*/\1/p' | head -n 1; }
 awake() { [[ "$(wakefulness)" == "Awake" ]]; }
@@ -196,7 +199,7 @@ s1() {
     fi
     out=$(adb_sh dpm set-device-owner "$PKG/$ADMIN")
     log "dpm: $out"
-    if grep -q 'Success' <<< "$out" && adb_sh dumpsys device_policy | grep -q "$PKG"; then
+    if grep -q 'Success' <<< "$out" && adb_sh dumpsys device_policy | grep "package=$PKG" > /dev/null; then
         record S1 PASS "installed; dpm set-device-owner accepted $PKG/$ADMIN"
     else
         record S1 FAIL "dpm set-device-owner refused $PKG/$ADMIN: $out"
