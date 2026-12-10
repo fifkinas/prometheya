@@ -353,7 +353,10 @@ async function openForm(
     );
     await page.goto('/panel/production/orders', { waitUntil: 'networkidle' });
     if (opts.edit || opts.order) {
+        // «ЗВ-2»: an order in work is a row of the board «В роботі»; the row
+        // opens in place, and «Відкрити замовлення» under it leads to the page.
         await page.getByRole('button', { name: /№\s12/ }).first().click();
+        await page.getByRole('button', { name: 'Відкрити замовлення', exact: true }).click();
         if (opts.edit) await page.getByRole('button', { name: 'Виправити' }).click();
     } else {
         await page.getByRole('button', { name: 'Нове замовлення' }).first().click();
