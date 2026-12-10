@@ -65,6 +65,7 @@ from core.spec_registry import refresh_specs
 from database.config import AsyncSessionLocal, get_db
 from services import catalog_tuning_service, telegram_service
 from services import changes as changes_service
+from services.assistant import sweep_stale_answers
 from services.health_service import floor_quiet as floor_quiet_read
 from services.health_service import health_snapshot
 from services.label_run import recover_after_restart as recover_label_runs
@@ -184,6 +185,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.info("[СИСТЕМА] Запусків друку, зупинених перезапуском: %s", recovered)
     except Exception as exc:
         logger.warning("[СИСТЕМА] Запуски друку після перезапуску не перевірено: %s", exc)
+
+    # «ПМ-1a»: an assistant answer still `pending` from a process that died
+    # under it is failed, so its thread takes questions again. A failure is a
+    # line: the five-minute job tries again, a dead backend would not.
+    try:
+        await sweep_stale_answers()
+    except Exception as exc:
+        logger.warning("[SYSTEM] Stale assistant answers not swept at start-up: %s", exc)
 
     printer_task = asyncio.create_task(print_worker())
     condition_task: asyncio.Task[None] | None = None
