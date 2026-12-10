@@ -451,6 +451,48 @@ async def test_the_panels_continue_with_only_the_uncertain_label_left_finishes_t
     assert states == ["printed", "unconfirmed"]
 
 
+async def test_a_reprint_at_the_table_takes_the_uncertain_mark_away(
+    client, db, printer, make_worker, auth_cookie
+):
+    """«ДР-4»: the label the panel left uncertain loses «Невідомо, чи вийшла»
+    the moment the person at the table reprints it and the new label is
+    counted -- not before: a reprint that printed nothing leaves the mark."""
+    table = await a_table(db)
+    card = await a_card(db)
+    printer.script[0] = ["ok", "maybe"]
+    answer = await production.create_units(db, table.code, card.id, 2)
+    serials = [unit["serial"] for unit in answer["units"]]
+    lead = await make_worker("shift_lead")
+    resp = await client.post(
+        f"{API}/label-runs/{answer['run_id']}/continue", json={}, headers=auth_cookie(lead)
+    )
+    assert resp.status_code == 200, resp.text
+    before = (await run_row(db, answer["run_id"])).printed
+
+    printer.script[1] = ["no"]
+    await production.reprint_unit(db, serials[1], table.code)
+    items = await items_of(db, answer["run_id"])
+    assert [i.state for i in items] == ["printed", "unconfirmed"]
+
+    printer.script[2] = ["ok"]
+    await production.reprint_unit(db, serials[1], table.code)
+
+    items = await items_of(db, answer["run_id"])
+    assert [(i.state, i.confirmed_by) for i in items] == [
+        ("printed", "ack"),
+        ("printed", "person"),
+    ]
+    row = await run_row(db, answer["run_id"])
+    assert (row.state, row.printed, row.unprinted) == ("done", before + 1, None)
+    labels = await client.get(
+        f"{API}/table-labels", params={"workplace_code": table.code}, headers=station()
+    )
+    assert labels.status_code == 200, labels.text
+    (head,) = [r for r in labels.json()["data"]["open"]["runs"] if r["run_id"] == row.id]
+    assert head["uncertain"] == []
+    assert serials[1] in head["serials"]
+
+
 # --------------------------------------------------------------------------
 # One run per printer (D8)
 # --------------------------------------------------------------------------

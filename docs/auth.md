@@ -2291,8 +2291,9 @@ learn to strip fields for a second audience. He reads:
 No hours, reasons, comments, phones, rates, journal or cards, and no person's
 id. A hidden or archived person — a sitter, a foreman, a name on a statement —
 reads «приховано» with no condition, through one mask for every part
-(`floor_live._name`, `is_masked_for`; until S2 «На зміні» masked the hidden
-only, so an archived name on today's statement read as written): the service
+(`floor_live._name`, `is_masked_for`). An archived person reaches it only as a
+sitter still bound to a table: the two director boards «На зміні» reads leave
+him out («Р-8»), so he is neither named nor counted there: the service
 takes no reader and masks as for one below the stealth gate (`viewer=None`),
 because `sees_hidden` is rank alone and a partner's bundle raised to rank 5
 must not lift it (S1). People are ordered «посада → прізвище → id»

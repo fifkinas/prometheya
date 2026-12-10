@@ -736,6 +736,45 @@ async def answer_uncertain(db: AsyncSession, run_id: int, came_out: bool | None)
     return None
 
 
+async def settle_uncertain_by_reprint(db: AsyncSession, serial: str) -> None:
+    """A label nobody had said came out was just reprinted at a table («ДР-4»).
+
+    The person there pressed «Передрукувати» and the new label was counted:
+    the number is on paper now, so the question «did it come out?» is moot.
+    Every `unconfirmed` row of that serial becomes `printed` by the person,
+    its run's stored count follows, and the serial leaves the run's owed list.
+    The reprint's own `reprint` event is the caller's (`reprint_unit`); no
+    second one is written here. Does not commit.
+    """
+    run_ids = list(
+        (
+            await db.execute(
+                update(LabelRunItem)
+                .where(LabelRunItem.serial == serial, LabelRunItem.state == UNCONFIRMED)
+                .values(state=PRINTED, confirmed_by="person", done_at=now_kyiv(), error=None)
+                .returning(LabelRunItem.run_id)
+                .execution_options(synchronize_session=False)
+            )
+        ).scalars()
+    )
+    for run_id in run_ids:
+        row = (
+            await db.execute(
+                select(LabelRun.printed, LabelRun.unprinted).where(LabelRun.id == run_id)
+            )
+        ).one()
+        still = [s for s in (row.unprinted or []) if s != serial]
+        await db.execute(
+            update(LabelRun)
+            .where(LabelRun.id == run_id)
+            .values(
+                printed=None if row.printed is None else row.printed + 1,
+                unprinted=still or None,
+            )
+            .execution_options(synchronize_session=False)
+        )
+
+
 async def prepare_continue(
     db: AsyncSession,
     run: LabelRun,

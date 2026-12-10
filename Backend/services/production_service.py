@@ -2487,6 +2487,10 @@ async def reprint_unit(
                 source="station",
             )
         )
+        # «ДР-4»: a label the panel's «Продовжити» left uncertain loses its
+        # «Невідомо, чи вийшла» with this press -- the person at the table has
+        # just put the number on paper.
+        await label_run.settle_uncertain_by_reprint(db, unit.serial)
     run_row = await _record_label_run(
         db,
         workplace=workplace,

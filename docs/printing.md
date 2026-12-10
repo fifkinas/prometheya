@@ -914,7 +914,10 @@ cannot see the paper, so «Продовжити» prints only the labels that ne
 on the button says so) and leaves the uncertain one `unconfirmed` — `prepare_continue(...,
 leave_uncertain=True)`; with nothing else owed the run is whole, and `_settle` no longer stops a run
 for a label left so. That label stays in the table's «Передрукувати» marked «Невідомо, чи вийшла»
-(the run head's `uncertain`), and the person at the table reprints it with the row's one press. An
+(the run head's `uncertain`), and the person at the table reprints it with the row's one press. The
+mark goes with that press the moment the new label is counted (`settle_uncertain_by_reprint`, called
+by `reprint_unit`): the row turns `printed` by `person`, the run's `printed` follows and the serial
+leaves its `unprinted`; a reprint that printed nothing leaves the mark. An
 older page's `uncertain_printed` is ignored. «Не друкувати решту» keeps its number.
 
 ### Since «С»: the PC is the row, the job names its printer, and MOCK refuses

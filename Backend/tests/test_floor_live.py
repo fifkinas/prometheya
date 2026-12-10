@@ -294,9 +294,12 @@ async def test_a_hidden_sitter_and_a_hidden_name_on_a_statement_read_hidden(
 async def test_an_archived_person_is_masked_on_the_hall_and_on_shift_alike(
     db, make_worker, make_shift, partner
 ):
-    """One mask for both parts («ЗВ-4» S2): the hall masked an archived sitter
-    and «На зміні» did not, so a person the plant had parted with read by name
-    on a statement handed in today."""
+    """«ЗВ-4» S2: one mask for both parts, and no archived name anywhere.
+
+    The hall masks an archived sitter. «На зміні» never reaches the mask for
+    him: both director boards it reads leave an archived person out («Р-8»,
+    owner 20.09.2026 -- the archive is a fact about employment), so he is
+    neither named nor counted there."""
     table = await a_table(db)
     gone = await make_worker("worker", full_name="Звільнений Тарас", archived_at=now_kyiv())
     db.add(WorkplaceBinding(workplace_id=table.id, worker_id=gone.id))
@@ -307,7 +310,8 @@ async def test_an_archived_person_is_masked_on_the_hall_and_on_shift_alike(
     answer = await floor_live.floor_live(db)
     row = next(t for t in answer["hall"]["tables"] if t["code"] == table.code)
     assert row["person"] == "приховано"
-    assert "приховано" in answer["today"]["people"]
+    assert answer["today"]["people"] == []
+    assert answer["today"]["on_shift"] == 0
     assert "Звільнений Тарас" not in str(answer)
 
 

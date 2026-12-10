@@ -23,9 +23,10 @@ rates, journal or card -- and no person's id: a name is all he reads.
 
 **The stealth gate** (M2-21a): a hidden or archived person -- a foreman on
 the status board, a sitter, a name on a statement -- reads «приховано» with no
-condition (P-127). One mask for every part (`_name`, `is_masked_for`): until
-10.12.2026 the hall masked an archived sitter and «На зміні» did not, so a
-person the plant had parted with read by name on a statement handed in today.
+condition (P-127). One mask for every part (`_name`, `is_masked_for`). An
+archived person reaches the mask only as a sitter still bound to a table:
+both director boards «На зміні» reads leave him out («Р-8», owner
+20.09.2026), so he is neither named nor counted there.
 The answer is masked as for a reader who sees no hidden people
 (`viewer=None`), never through the caller: `sees_hidden` is rank alone, and a
 partner's bundle raised to rank 5 must not start reading hidden names. So

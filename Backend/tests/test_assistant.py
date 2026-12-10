@@ -302,6 +302,12 @@ async def test_one_pending_answer_per_person_across_threads(
     for response in (fresh, second):
         assert response.status_code == 409
         assert response.json()["detail"] == assistant.STILL_ANSWERING
+    # The refusal is read in a conversation other than the one still being
+    # answered, so it may not say «in this conversation».
+    assert assistant.STILL_ANSWERING == (
+        "Асистент ще відповідає на ваше попереднє запитання. Зачекайте, будь ласка."
+    )
+    assert "розмов" not in assistant.STILL_ANSWERING
     threads = (
         await db.execute(select(AssistantThread.id).where(AssistantThread.worker_id == admin.id))
     ).scalars()
@@ -386,6 +392,8 @@ async def test_a_stale_pending_answer_is_swept_and_its_thread_takes_a_question(
     # «ПМ-1a» S2: a pending answer anywhere holds the person, so the fresh one
     # is let finish before the swept thread takes its question.
     fresh.status = "done"
+    fresh.text = "Нічого нового."
+    fresh.answered_at = now_kyiv()
     await db.flush()
 
     fake(text_reply("Ось що змінилося."))

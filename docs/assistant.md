@@ -94,8 +94,9 @@ its tokens are still counted.
 
 One answer in the making per PERSON («ПМ-1a» S2): while any of his
 conversations has a `pending` answer, a question in another one — a new
-conversation included — gets the same 409 «Зачекайте на відповідь на
-попереднє питання в цій розмові.» The test and the insert run under
+conversation included — gets the same 409 «Асистент ще відповідає на ваше
+попереднє запитання. Зачекайте, будь ласка.» — a sentence true in every
+conversation, since the answer it waits for may be in another one. The test and the insert run under
 `pg_advisory_xact_lock(hashtext('assistant_ask'), worker id)`, so two
 parallel asks cannot both pass it.
 
