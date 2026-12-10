@@ -472,6 +472,9 @@ async function addLine(page: Page, text: string, qty: string) {
     await expect(quantity).toBeFocused();
     await quantity.fill(qty);
     await quantity.press('Enter');
+    // Enter hands focus back to «Пошук виробу» on a zero-delay timer; whatever
+    // the spec types next would otherwise land in the search box.
+    await expect(search).toBeFocused();
 }
 
 /** «Термін» is typed as «дд.мм.рррр» (a `DateField`) and read on leaving it. */
