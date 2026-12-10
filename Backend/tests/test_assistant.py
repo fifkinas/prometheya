@@ -139,7 +139,9 @@ async def test_a_person_without_the_right_is_refused(client, make_worker, auth_c
 
 async def test_without_a_key_the_status_says_so(client, make_worker, auth_cookie):
     admin = await make_worker("super_admin")
-    lead = await make_worker("shift_lead")
+    # «Керівник зміни» holds MANAGE_SYSTEM since «Х-1»; a foreman handed the
+    # assistant alone is the asker who cannot set it up.
+    lead = await make_worker("sub_admin", granted_permissions=["use_assistant"])
     mine = (await client.get("/api/v1/assistant/status", headers=auth_cookie(admin))).json()
     theirs = (await client.get("/api/v1/assistant/status", headers=auth_cookie(lead))).json()
     assert mine["configured"] is False and mine["can_manage"] is True
@@ -458,7 +460,7 @@ async def test_the_settings_card_saves_journals_and_prices(client, db, make_work
 
 
 async def test_the_settings_card_is_for_system_managers_only(client, make_worker, auth_cookie):
-    lead = await make_worker("shift_lead")
+    lead = await make_worker("sub_admin", granted_permissions=["use_assistant"])
     response = await client.get("/api/v1/assistant/settings", headers=auth_cookie(lead))
     assert response.status_code == 403
 
