@@ -102,9 +102,7 @@ FREE_TEXT_POSTS = (
     "GROUP BY w.specialization"
 )
 
-RESTORE_SPEC = (
-    "UPDATE specializations SET label_uk = :old WHERE code = :code AND label_uk = :new"
-)
+RESTORE_SPEC = "UPDATE specializations SET label_uk = :old WHERE code = :code AND label_uk = :new"
 RESTORE_BUNDLE = (
     "UPDATE roles r SET label_uk = :old FROM specializations s "
     "WHERE r.is_post_base AND r.code = 'post_' || s.id "
@@ -163,11 +161,11 @@ def upgrade() -> None:
                 "уже має інша посада — вирішіть у картці посади"
             )
             continue
-        counts[arm] += bind.execute(
-            sa.text(SET_SPEC).bindparams(label=new, id=spec_id)
-        ).rowcount
+        counts[arm] += bind.execute(sa.text(SET_SPEC).bindparams(label=new, id=spec_id)).rowcount
     print(f"[МІГРАЦІЯ] Посіяних посад перейменовано за кодом: {counts['seeded']}")
-    print(f"[МІГРАЦІЯ] Посад із назвою, введеною вручну, «паяльник» → «паяльщик»: {counts['typed']}")
+    print(
+        f"[МІГРАЦІЯ] Посад із назвою, введеною вручну, «паяльник» → «паяльщик»: {counts['typed']}"
+    )
 
     # --- the bundles -------------------------------------------------------
     bundle_counts = {"seeded": 0, "typed": 0}
@@ -197,7 +195,9 @@ def upgrade() -> None:
         for row in bind.execute(sa.text(FREE_TEXT_POSTS)).all()
         if PERSON.search(row.specialization)
     )
-    print(f"[МІГРАЦІЯ] Людей із посадою вільним текстом зі словом «паяльник» (не чіпаємо): {free_text}")
+    print(
+        f"[МІГРАЦІЯ] Людей із посадою вільним текстом зі словом «паяльник» (не чіпаємо): {free_text}"
+    )
 
 
 def downgrade() -> None:
