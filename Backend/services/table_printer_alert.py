@@ -186,10 +186,9 @@ def pending_member(workplace_id: int, why: str) -> str:
     return f"{workplace_id}:{why}"
 
 
-def _parse_member(member: object) -> tuple[int, str] | None:
+def _parse_member(member: str) -> tuple[int, str] | None:
     """«12:seat» → (12, "seat"); anything else is None and is dropped."""
-    text = member.decode() if isinstance(member, bytes) else str(member)
-    head, _sep, why = text.partition(":")
+    head, _sep, why = member.partition(":")
     if not head.isdigit() or why not in (WHY_SEAT, WHY_REFUSAL):
         return None
     return int(head), why
@@ -320,7 +319,8 @@ async def check_pending(now: datetime | None = None) -> int:
     try:
         due = await redis_client.zrangebyscore(PENDING_KEY, "-inf", int(moment.timestamp()))
         claimed: list[tuple[int, str]] = []
-        for member in due:
+        for raw in due:
+            member = raw.decode() if isinstance(raw, bytes) else str(raw)
             if not await redis_client.zrem(PENDING_KEY, member):
                 continue
             entry = _parse_member(member)
