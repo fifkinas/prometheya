@@ -621,9 +621,15 @@ writes `version.json` beside the committed APK and the backend's offer
 (PKCS#12, alias `androiddebugkey`, the stock password `android`) signs only the bench's debug
 builds and is not a secret.
 
-**Provisioning** (P-144 D10). At the bench, on a reset tablet with no account:
-`adb install prometheya-kiosk-debug.apk`, then
-`adb shell dpm set-device-owner ua.net.svarog.kiosk/.AdminReceiver`. The lot: Android's own
+**Provisioning** (P-144 D10). At the bench, on a tablet with one user and no account (no
+reset needed; a reset only when an account cannot be removed or another Device Owner cannot be
+cleared): `scripts/station-tablet/bench_by_cable.sh install <apk>` reads the tablet first
+(model, Android, WebView, Play services, users, accounts, owners, the Wi-Fi band, the vendor's
+power packages) and refuses on a blocker, then runs `adb install` and
+`dpm set-device-owner ua.net.svarog.kiosk/.AdminReceiver` and waits for lock task;
+`check` is the reading alone and `report` is the bench sheet's step 11 (crashes and ANRs, lock,
+band, battery, standby bucket, the Doze list), every dump into `BENCH_OUT`, never the repository.
+Its tests drive it against a stand-in adb (`test_bench_by_cable.py`). The lot: Android's own
 setup QR, once the bench has passed.
 
 **What only the bench proves** («Т-14b», `scripts/station-tablet/install.md` §7 plus P-144 and

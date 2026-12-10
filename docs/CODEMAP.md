@@ -394,6 +394,7 @@ Copied to a table's PC alone; standard library only; never imported by the serve
 - `scripts/station-tablet/release.md` — the owner's five steps of a shell release (P-154 D4)
 - `scripts/station-tablet/emulator_smoke.sh` — «Т-14e»: the shell's emulator smoke in CI — `boot` makes the AVD and starts the pinned emulator, `run` drives S1–S8 (install and device owner, lock task and HOME, the page and the load gate, the screen plan, a reboot, a silent update, the restrictions, no crash or ANR) and prints PASS or FAIL per check
 - `scripts/station-tablet/smoke_stub.py` — «Т-14e»: the smoke's stub site — the station page that speaks the bridge as `tabletShell.ts` does, the two beat routes, the shell's orders and ack routes and the APK offer in the plant's own shapes, the harness's `/smoke/*` routes, and the readings the script prints — `serve`, `State`, `table_reading`, `gate_reading`, `served_reading`, `version_reading`, `crashes`
+- `scripts/station-tablet/bench_by_cable.sh` - the first real tablet by cable (the «Т-14e» bench): `check` reads the tablet and refuses on an account, a second user or another owner, `install <apk>` installs and makes the shell Device Owner without a reset, `report` is the sheet's step 11; tested against a stand-in adb in `test_bench_by_cable.py`
 
 ## The CI gates (`scripts/ci/`)
 
