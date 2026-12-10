@@ -43,9 +43,10 @@ and nothing else (invariant 28).
 **«На зміні»** is the attendance board's own default: the statements handed in
 (`closed` / `exported`), never a foreman's draft -- the owner's rule that a
 draft is the foreman's until he presses «Зберегти зміну» holds for a reader
-from outside more than for anybody. Until a statement is in, the figure is 0
-and the foremen's line says who has not handed in yet; the hall shows who sits
-where live in the meantime.
+from outside more than for anybody. Until a statement is in, `on_shift` is 0
+and `submitted` says why: the screen draws a sentence there, never «0»
+(«ЗВ-4» S2), and the foremen's line says who has not handed in yet; the hall
+shows who sits where live in the meantime.
 """
 
 from __future__ import annotations

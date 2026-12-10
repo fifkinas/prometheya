@@ -735,7 +735,14 @@ describe('the phone’s «Передрукувати» from the server («ДР-6
             ...answer,
             open: {
                 ...answer.open,
-                runs: [{ ...run, open: 2, serials: ['0000000421', '0000000439'], uncertain: ['0000000439'] }],
+                runs: [
+                    {
+                        ...run,
+                        open: 2,
+                        serials: ['0000000421', '0000000439'],
+                        uncertain: ['0000000439'],
+                    },
+                ],
                 shown: 2,
                 total: 2,
             },

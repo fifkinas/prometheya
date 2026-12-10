@@ -143,9 +143,7 @@ describe('the partner’s floor («ЗВ-4»)', () => {
         });
         render(<FloorToday />);
         const people = screen.getByRole('region', { name: 'На зміні' });
-        expect(
-            within(people).getByText(/Поки жоден бригадир не здав зміну/),
-        ).toBeInTheDocument();
+        expect(within(people).getByText(/Поки жоден бригадир не здав зміну/)).toBeInTheDocument();
         expect(within(people).queryByText(/0/)).not.toBeInTheDocument();
         expect(within(people).queryByText(/за поданими відомостями/)).not.toBeInTheDocument();
     });

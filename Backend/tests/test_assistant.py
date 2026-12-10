@@ -383,6 +383,10 @@ async def test_a_stale_pending_answer_is_swept_and_its_thread_takes_a_question(
     assert stuck.updated_at > stale_at
     # A fresh answer may still be in the making: left alone.
     assert (fresh.status, fresh.error_code) == ("pending", None)
+    # «ПМ-1a» S2: a pending answer anywhere holds the person, so the fresh one
+    # is let finish before the swept thread takes its question.
+    fresh.status = "done"
+    await db.flush()
 
     fake(text_reply("Ось що змінилося."))
     headers = auth_cookie(admin)
