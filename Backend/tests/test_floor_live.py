@@ -181,7 +181,7 @@ async def test_the_service_builds_no_key_beyond_the_model(db, partner):
     db.add(Material(name=f"Нікель-{uuid.uuid4().hex[:4]}", unit="м", current_stock=Decimal("12")))
     await db.flush()
 
-    answer = await floor_live.floor_live(db, partner)
+    answer = await floor_live.floor_live(db)
     assert set(answer) == {"as_of", "hall", "today", "shelf"}
     for row in answer["hall"]["tables"]:
         assert set(row) == {
@@ -264,7 +264,7 @@ async def test_a_table_reads_its_sitter_article_and_count_today(db, make_worker,
     await a_scan(db, card, table, "reprint")
     await a_scan(db, card, table, "welded")
 
-    answer = await floor_live.floor_live(db, partner)
+    answer = await floor_live.floor_live(db)
     row = next(t for t in answer["hall"]["tables"] if t["code"] == table.code)
     assert row["person"] == "Коваль Петро"
     assert row["made"] == 2
@@ -283,11 +283,38 @@ async def test_a_hidden_sitter_and_a_hidden_name_on_a_statement_read_hidden(
     db.add(Attendance(shift_id=shift.id, worker_id=hidden.id, is_present=True, hours=9))
     await db.flush()
 
-    answer = await floor_live.floor_live(db, partner)
+    answer = await floor_live.floor_live(db)
     row = next(t for t in answer["hall"]["tables"] if t["code"] == table.code)
     assert row["person"] == "приховано"
     assert "приховано" in answer["today"]["people"]
     assert "Сховано Іван" not in str(answer)
+
+
+async def test_a_partner_bundle_raised_to_rank_six_still_reads_hidden(
+    db, client, auth_cookie, make_worker, make_shift, bundle
+):
+    """S1: the mask never follows the reader's rank. `sees_hidden` is rank 5
+    and up, so a partner's bundle a programmer raised to rank 6 would read
+    hidden names if the answer were masked through the caller."""
+    await db.execute(text("UPDATE roles SET rank = 6 WHERE code = :c"), {"c": bundle})
+    await tick(db, bundle)
+    partner = await a_partner(make_worker, bundle, name="Партнер Із Рангом")
+    assert Permission.VIEW_FLOOR in permissions_for(partner)
+
+    table = await a_table(db)
+    hidden = await make_worker("worker", full_name="Сховано Степан", is_hidden=True)
+    db.add(WorkplaceBinding(workplace_id=table.id, worker_id=hidden.id))
+    shift = await make_shift(await make_worker("sub_admin"), status="closed")
+    db.add(Attendance(shift_id=shift.id, worker_id=hidden.id, is_present=True, hours=9))
+    await db.flush()
+
+    res = await client.get(LIVE, headers=auth_cookie(partner))
+    assert res.status_code == 200, res.text
+    body = res.json()
+    row = next(t for t in body["hall"]["tables"] if t["code"] == table.code)
+    assert row["person"] == "приховано"
+    assert "приховано" in body["today"]["people"]
+    assert "Сховано Степан" not in res.text
 
 
 async def test_on_shift_is_the_handed_in_statements_in_house_order(
@@ -307,7 +334,7 @@ async def test_on_shift_is_the_handed_in_statements_in_house_order(
     db.add(Attendance(shift_id=draft.id, worker_id=in_draft.id, is_present=True, hours=9))
     await db.flush()
 
-    today = (await floor_live.floor_live(db, partner))["today"]
+    today = (await floor_live.floor_live(db))["today"]
     assert today["people"] == ["Іваненко Іван", "Яременко Євген"]
     assert today["on_shift"] == 2
     words = {f["name"]: f["word"] for f in today["foremen"]}
@@ -328,7 +355,7 @@ async def test_the_shelf_names_what_each_order_lacks(db, partner):
     db.add(ProductionOrderItem(order_id=order.id, battery_id=card.id, quantity=10))
     await db.flush()
 
-    shelf = (await floor_live.floor_live(db, partner))["shelf"]
+    shelf = (await floor_live.floor_live(db))["shelf"]
     material = next(m for m in shelf["materials"] if m["name"] == nickel.name)
     assert material["quantity"] == 5
     assert material["short"] == [{"order_number": order.order_number, "quantity": 15}]

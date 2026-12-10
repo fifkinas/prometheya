@@ -21,9 +21,12 @@ second audience: a field added to the director's «Огляд» tomorrow cannot 
 the partner unless somebody adds it here. No hours, reasons, comments, phones,
 rates, journal or card -- and no person's id: a name is all he reads.
 
-**The stealth gate** (M2-21a): the partner is below it (`sees_hidden` is the
-shift lead and up), so a hidden person -- a hidden foreman on the status board,
-a hidden or archived sitter, a hidden name on a statement -- reads «приховано».
+**The stealth gate** (M2-21a): a hidden person -- a hidden foreman on the
+status board, a hidden or archived sitter, a hidden name on a statement --
+reads «приховано» with no condition (P-127). The answer is masked as for a
+reader who sees no hidden people (`viewer=None`), never through the caller:
+`sees_hidden` is rank alone, and a partner's bundle raised to rank 5 must not
+start reading hidden names. So nothing here takes the caller at all.
 
 **People** are ordered by «посада → прізвище → id» (`spec_order.sort_workers`)
 and nothing else (invariant 28).
@@ -123,8 +126,8 @@ def _hall_items(document: dict[str, Any]) -> list[dict[str, Any]]:
     return items
 
 
-async def _sitters(db: AsyncSession, viewer: Worker) -> dict[int, str]:
-    """workplace id → the sitter's name as the partner may read it."""
+async def _sitters(db: AsyncSession) -> dict[int, str]:
+    """workplace id → the sitter's name, masked as for a reader below the gate."""
     rows = (
         await db.execute(
             select(WorkplaceBinding.workplace_id, Worker)
@@ -133,7 +136,7 @@ async def _sitters(db: AsyncSession, viewer: Worker) -> dict[int, str]:
         )
     ).all()
     return {
-        workplace_id: ("приховано" if is_masked_for(viewer, worker) else worker.full_name)
+        workplace_id: ("приховано" if is_masked_for(None, worker) else worker.full_name)
         for workplace_id, worker in rows
     }
 
@@ -183,12 +186,12 @@ async def _articles_today(db: AsyncSession) -> dict[int, str]:
     return {workplace_id: name for workplace_id, name in rows.all() if workplace_id is not None}
 
 
-async def _hall(db: AsyncSession, viewer: Worker) -> dict[str, Any]:
+async def _hall(db: AsyncSession) -> dict[str, Any]:
     document = await canvas_service.load_document(db, canvas_service.HALL)
     workplaces = await table_order.ordered(
         db, (await db.execute(select(Workplace))).scalars().all()
     )
-    sitters = await _sitters(db, viewer)
+    sitters = await _sitters(db)
     made = await _made_today(db)
     articles = await _articles_today(db)
     tables = []
@@ -213,8 +216,8 @@ async def _hall(db: AsyncSession, viewer: Worker) -> dict[str, Any]:
 # --------------------------------------------------------------- the day
 
 
-async def _today(db: AsyncSession, viewer: Worker) -> dict[str, Any]:
-    mask = await stealth_mask(db, viewer)
+async def _today(db: AsyncSession) -> dict[str, Any]:
+    mask = await stealth_mask(db, None)
     today = today_kyiv()
 
     statuses = await director_live.get_live_shifts_status(db, today)
@@ -310,11 +313,15 @@ async def _shelf(db: AsyncSession) -> dict[str, Any]:
     }
 
 
-async def floor_live(db: AsyncSession, viewer: Worker) -> dict[str, Any]:
-    """The partner's three parts in one answer -- see the module docstring."""
+async def floor_live(db: AsyncSession) -> dict[str, Any]:
+    """The partner's three parts in one answer -- see the module docstring.
+
+    It takes no reader on purpose: the answer is the same for every partner,
+    masked as for one below the stealth gate whatever his bundle's rank.
+    """
     return {
         "as_of": now_kyiv().isoformat(),
-        "hall": await _hall(db, viewer),
-        "today": await _today(db, viewer),
+        "hall": await _hall(db),
+        "today": await _today(db),
         "shelf": await _shelf(db),
     }

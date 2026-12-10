@@ -1,9 +1,11 @@
 """The order partner's read of the floor («ЗВ-4»): `GET /api/v1/floor/live`.
 
-The response model IS the allowlist: FastAPI serialises through it, so a key
-the service grows tomorrow does not reach the partner until it is declared
-here, and `tests/test_floor_live.py` lists every declared key literally. The
-quantities are floats, never a Decimal (invariant 5).
+The response model IS the allowlist: FastAPI serialises through it, and a key
+the models do not declare is DROPPED from the answer, silently -- not refused,
+no error is raised. So a key the service grows tomorrow does not reach the
+partner until it is declared here, and `tests/test_floor_live.py` lists every
+declared key literally. The quantities are floats, never a Decimal
+(invariant 5).
 
 Two questions at the door, not one (P-127): the right `view_floor`, and that
 the bundle is an outside partner's. `security.permissions_for` already drops
@@ -140,8 +142,12 @@ class FloorLiveOut(BaseModel):
 
 @router.get("/live", response_model=FloorLiveOut, dependencies=[_LIMIT])
 async def get_floor_live(
-    current_user: Worker = Depends(floor_reader),
+    _: Worker = Depends(floor_reader),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """The hall, the foremen's states with who is on shift, and the shelf -- read-only."""
-    return await floor_live.floor_live(db, current_user)
+    """The hall, the foremen's states with who is on shift, and the shelf -- read-only.
+
+    The reader only opens the door: the answer never depends on who he is, so
+    his bundle's rank cannot lift the stealth mask (S1).
+    """
+    return await floor_live.floor_live(db)

@@ -2285,9 +2285,13 @@ learn to strip fields for a second audience. He reads:
   (`order_stock.answers`, the answer the order page already gives him).
 
 No hours, reasons, comments, phones, rates, journal or cards, and no person's
-id. The partner is below the stealth gate, so a hidden or archived sitter, a
-hidden foreman and a hidden name on a statement read «приховано». People are
-ordered «посада → прізвище → id» (`spec_order.sort_workers`).
+id. A hidden or archived sitter, a hidden foreman and a hidden name on a
+statement read «приховано» with no condition: the service takes no reader and
+masks as for one below the stealth gate (`viewer=None`), because `sees_hidden`
+is rank alone and a partner's bundle raised to rank 5 must not lift it (S1).
+People are ordered «посада → прізвище → id» (`spec_order.sort_workers`).
+
+Free text on hall items (`text`, `label`) reaches the partner as written — a decision owed (S2).
 
 **The panel.** No eleventh section (P-127): the source `floor` mounts three
 read-only parts at the plant's own places — «Огляд › Сьогодні», «Огляд › Зал»,
