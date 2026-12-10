@@ -3,16 +3,30 @@
 `station_watch` tells of a PC once per silence, at the moment it goes quiet --
 and on 24.11.2026 that was one message at an evening switch-off, then nothing
 for two days while two tables could not print. This module ties the message to
-the need instead. One function decides and sends, and three moments call it:
+the need instead. Three moments lead to a message:
 
+- **the shift has started**: ten minutes past the plant's own start of shift
+  (`seat_notice`), Monday to Saturday, once a day, from the minute pulse --
+  one message listing every planned or seated table whose printer is dark.
+  Each listed table's two-hour key is written with it, so the same errand at
+  the same table is not told again by the next seat or refusal;
 - **a person takes a table** (`production_service.bind_worker`, which the
   foreman's seat and the table-code login both go through), after its commit;
 - **a print is refused** because the table's station printer is not ready
   (`printer_service.refuse_unless_ready`, `unit_labels._refuse_unless_ready`),
-  so the phone's path and a table nobody «took» are covered;
-- **the shift has started**: ten minutes past the plant's own start of shift
-  (`seat_notice`), Monday to Saturday, once a day, from the minute pulse --
-  one message listing every planned or seated table whose printer is dark.
+  so the phone's path and a table nobody «took» are covered.
+
+The order of events since «ПГ-7» (P-189, 10.12.2026). Until then a seat and a
+refusal told at once, and every morning Telegram got one message per table: a
+person sits down first and switches the table's PC on after, and the shift
+check's list wrote no key per table, so the next seat told the same table
+again. Now a seat or a refusal sends nothing itself: it puts the table on a
+queue (`PENDING_KEY`) due `SEAT_GRACE_SECONDS` later. A seat on a working
+morning before the shift check is not queued at all -- the collected message
+will list the table if it is still dark. The minute pulse's `check_pending`
+takes what is due, one claim per entry, drops a seat whose table has been
+released since, and reads the printer again: a PC switched on within the five
+minutes is no message.
 
 Only a table with its own printer card is ever told about: a table that prints
 on the plant's machine has no box at arm's length to switch on. No person is
@@ -21,17 +35,18 @@ named -- the errand is the table, and a hidden person stays hidden.
 The audience is the holders of MANAGE_SYSTEM (who get `station_offline`) and of
 MANAGE_PRODUCTION (the errand is a button on the floor); one chat is told once.
 One message per table and cause in two hours, remembered in Redis only -- no
-column, no migration. Redis down sends nothing, as `idle_watch` does: without
-the key every seat would repeat it.
+column, no migration. Redis down queues nothing and sends nothing, as
+`idle_watch` does: without the key every seat would repeat it.
 
-The two request callers can never be failed by this: it reads in a session of
-its own after their commit, every error is logged and swallowed, and the send
-is a detached task (`device_inventory.deliver`).
+The two request callers can never be failed by this: they read in a session
+of their own after the caller's commit, every error is logged and swallowed,
+and they only write to the queue; the send is the pulse's, a detached task
+(`device_inventory.deliver`).
 """
 
 import html
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,7 +55,7 @@ from core.logger import logger
 from core.permissions import Permission
 from core.printer_registry import PrinterRecord
 from core.redis_client import redis_client
-from core.timeutils import KYIV_TZ
+from core.timeutils import KYIV_TZ, now_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Printer, Workplace, WorkplaceBinding
 from services.device_inventory import Notice, deliver
@@ -60,6 +75,17 @@ SHIFT_KEY_SECONDS = 2 * 86_400
 SHIFT_CHECK_WEEKDAYS = range(0, 6)
 # Past `station_watch.STATION_WATCH_HOURS` nobody is told about the morning.
 SHIFT_CHECK_UNTIL = time(19, 0)
+# «ПГ-7»: a seat or a refusal waits five minutes before it is told. A person
+# sits down and then switches the table's PC on; the PC is heard within a
+# minute of its boot, so five minutes tell a PC being switched on from a table
+# nobody will switch on.
+SEAT_GRACE_SECONDS = 300
+# A sorted set: member «<workplace_id>:seat» or «<workplace_id>:refusal»,
+# score the epoch second it is due. One entry per table and moment -- a second
+# seat inside the grace does not move the first one's due time.
+PENDING_KEY = f"{KEY_PREFIX}:pending"
+WHY_SEAT = "seat"
+WHY_REFUSAL = "refusal"
 
 # A network printer's errand; the station printer's causes are
 # `print_agent_service.not_ready_cause`'s words.
@@ -156,6 +182,57 @@ def shift_key(day: date) -> str:
     return f"{KEY_PREFIX}:shift:{day.isoformat()}"
 
 
+def pending_member(workplace_id: int, why: str) -> str:
+    return f"{workplace_id}:{why}"
+
+
+def _parse_member(member: str) -> tuple[int, str] | None:
+    """«12:seat» → (12, "seat"); anything else is None and is dropped."""
+    head, _sep, why = member.partition(":")
+    if not head.isdigit() or why not in (WHY_SEAT, WHY_REFUSAL):
+        return None
+    return int(head), why
+
+
+async def _queue(workplace_id: int, why: str, moment: datetime) -> None:
+    """Put the table on the queue, due a grace from now; an entry already there keeps its time."""
+    due = int(moment.timestamp()) + SEAT_GRACE_SECONDS
+    await redis_client.zadd(PENDING_KEY, {pending_member(workplace_id, why): due}, nx=True)
+
+
+async def _shift_check_time(db: AsyncSession, day: date) -> time:
+    """The plant's own start of shift plus the ten minutes the check waits."""
+    from services.production_service import ensure_settings
+
+    settings = await ensure_settings(db)
+    return (
+        datetime.combine(day, settings.shift_start) + timedelta(minutes=SHIFT_CHECK_DELAY_MINUTES)
+    ).time()
+
+
+async def _before_the_shift_check(db: AsyncSession, local: datetime) -> bool:
+    """A working morning whose collected message has not been made yet: it will list the table."""
+    if local.weekday() not in SHIFT_CHECK_WEEKDAYS:
+        return False
+    if local.time() >= await _shift_check_time(db, local.date()):
+        return False
+    return not await redis_client.exists(shift_key(local.date()))
+
+
+async def _held(db: AsyncSession, workplace_id: int) -> bool:
+    """Somebody still holds this table: an open binding."""
+    return (
+        await db.execute(
+            select(WorkplaceBinding.id)
+            .where(
+                WorkplaceBinding.workplace_id == workplace_id,
+                WorkplaceBinding.released_at.is_(None),
+            )
+            .limit(1)
+        )
+    ).first() is not None
+
+
 async def _tell_tables(db: AsyncSession, tables: list[Workplace]) -> int:
     """One message per table that is not ready and was not told in two hours."""
     notices: list[Notice] = []
@@ -175,28 +252,36 @@ async def _tell_tables(db: AsyncSession, tables: list[Workplace]) -> int:
 
 
 async def after_seat(workplace_id: int) -> int:
-    """A person has taken this table; tell if its printer is not ready. Never raises.
+    """A person has taken this table; queue it if its printer is not ready. Never raises.
 
     Called after the seat's commit, in a session of its own: whatever goes
-    wrong here -- the database, Redis, Telegram -- the seat has already landed
-    and its answer is not touched.
+    wrong here -- the database, Redis -- the seat has already landed and its
+    answer is not touched. Sends nothing itself (returns 0): `check_pending`
+    tells the table five minutes later if it is still dark and still held.
+    A seat on a working morning before the shift check queues nothing -- the
+    collected message lists every seated table that is still dark.
     """
     try:
         async with AsyncSessionLocal() as db:
             table = await db.get(Workplace, workplace_id)
-            if table is None:
+            if table is None or await table_printer_not_ready(db, table) is None:
                 return 0
-            return await _tell_tables(db, [table])
+            local = now_kyiv().astimezone(KYIV_TZ)
+            if await _before_the_shift_check(db, local):
+                return 0
+            await _queue(table.id, WHY_SEAT, local)
     except Exception:
         logger.exception("[PRINTER ALERT] The seat check failed for table %s", workplace_id)
-        return 0
+    return 0
 
 
 async def after_refusal(printer: PrinterRecord) -> int:
     """A print was refused because this station printer is not ready. Never raises.
 
     The tables are those that own the card -- a pair of tables may share one --
-    and each is told under its own two-hour key.
+    and each not-ready one is queued under its own entry and later told under
+    its own two-hour key. No morning rule: a table nobody took and nobody
+    planned is in no collected list. Sends nothing itself (returns 0).
     """
     try:
         async with AsyncSessionLocal() as db:
@@ -210,10 +295,54 @@ async def after_refusal(printer: PrinterRecord) -> int:
                     )
                 ).scalars()
             )
-            return await _tell_tables(db, tables)
+            local = now_kyiv()
+            for table in tables:
+                if await table_printer_not_ready(db, table) is not None:
+                    await _queue(table.id, WHY_REFUSAL, local)
     except Exception:
         logger.exception("[PRINTER ALERT] The refusal check failed for printer %s", printer.code)
-        return 0
+    return 0
+
+
+async def check_pending(now: datetime | None = None) -> int:
+    """The minute pulse's pass over the queue: what has waited its grace. Returns messages sent.
+
+    Each due entry is claimed by removing it -- only the pass whose ZREM
+    removed it goes on, so two passes never send one entry twice. A seat
+    whose table nobody holds any more is dropped unsent; a refusal is told
+    whoever holds the table. `_tell_tables` reads the printer again and keeps
+    the two-hour key, so a PC switched on inside the grace, or a table the
+    shift check has just listed, sends nothing. Re-raises after logging
+    (invariant 22); `heartbeat.pulse` catches it so the heartbeat still goes out.
+    """
+    moment = now or now_kyiv()
+    try:
+        due = await redis_client.zrangebyscore(PENDING_KEY, "-inf", int(moment.timestamp()))
+        claimed: list[tuple[int, str]] = []
+        for raw in due:
+            member = raw.decode() if isinstance(raw, bytes) else str(raw)
+            if not await redis_client.zrem(PENDING_KEY, member):
+                continue
+            entry = _parse_member(member)
+            if entry is not None:
+                claimed.append(entry)
+        if not claimed:
+            return 0
+        async with AsyncSessionLocal() as db:
+            tables: dict[int, Workplace] = {}
+            for workplace_id, why in claimed:
+                if workplace_id in tables:
+                    continue
+                table = await db.get(Workplace, workplace_id)
+                if table is None:
+                    continue
+                if why == WHY_SEAT and not await _held(db, workplace_id):
+                    continue
+                tables[workplace_id] = table
+            return await _tell_tables(db, list(tables.values()))
+    except Exception as exc:
+        logger.error("[PRINTER ALERT] The pending check failed: %s", exc, exc_info=True)
+        raise
 
 
 async def _planned_or_seated(db: AsyncSession, day: date) -> list[Workplace]:
@@ -254,35 +383,36 @@ async def check_shift_start(now: datetime | None = None) -> int:
     Re-raises after logging (invariant 22); `heartbeat.pulse` catches it so the
     heartbeat still goes out. The day's key is written when the check is made,
     whatever it finds, so a table planned at noon is the seat check's errand,
-    not a second morning message.
+    not a second morning message. Each table the message lists gets its
+    two-hour key («ПГ-7»): the seat two minutes later at the same dark table
+    is the same errand, already told.
     """
-    from services.production_service import ensure_settings
-
-    local = (now or datetime.now(UTC)).astimezone(KYIV_TZ)
+    local = (now or now_kyiv()).astimezone(KYIV_TZ)
     if local.weekday() not in SHIFT_CHECK_WEEKDAYS or local.time() >= SHIFT_CHECK_UNTIL:
         return 0
     try:
         async with AsyncSessionLocal() as db:
-            settings = await ensure_settings(db)
-            due = (
-                datetime.combine(local.date(), settings.shift_start)
-                + timedelta(minutes=SHIFT_CHECK_DELAY_MINUTES)
-            ).time()
-            if local.time() < due:
+            if local.time() < await _shift_check_time(db, local.date()):
                 return 0
             if await redis_client.exists(shift_key(local.date())):
                 return 0
-            lines: list[tuple[str, str]] = []
+            listed: list[tuple[Workplace, NotReady]] = []
             for table in await _planned_or_seated(db, local.date()):
                 reason = await table_printer_not_ready(db, table, local)
                 if reason is not None:
-                    lines.append((table.label_uk, reason.short))
+                    listed.append((table, reason))
             if not await redis_client.set(
-                shift_key(local.date()), str(len(lines)), nx=True, ex=SHIFT_KEY_SECONDS
+                shift_key(local.date()), str(len(listed)), nx=True, ex=SHIFT_KEY_SECONDS
             ):
                 return 0
-            if not lines:
+            if not listed:
                 return 0
+            # Plain SET, not NX: the list is the telling, whatever a key said before.
+            for table, reason in listed:
+                await redis_client.set(
+                    repeat_key(table.id, reason.cause), "1", ex=REPEAT_AFTER_SECONDS
+                )
+            lines = [(table.label_uk, reason.short) for table, reason in listed]
             await deliver(db, [Notice(KIND, AUDIENCE, shift_message(lines))])
             return 1
     except Exception as exc:
