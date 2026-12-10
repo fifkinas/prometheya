@@ -15,7 +15,13 @@ const TONE: Record<ForemanState['state'], BadgeTone> = {
  * «Огляд › Сьогодні» for the order partner («ЗВ-4»): the foremen's states in
  * three words and who is on shift by the statements handed in. Read-only; the
  * names come in the house order «посада → прізвище» from the server, and a
- * hidden person reads «приховано».
+ * hidden or archived person reads «приховано».
+ *
+ * «На зміні» names its source (S2, 10.12.2026): the count stands beside the
+ * words «за поданими відомостями», because a foreman's draft is not counted
+ * and a bare «На зміні 0» at nine in the morning read as an empty floor.
+ * Before any statement is handed in the card says so in a sentence and shows
+ * no number at all.
  */
 export default function FloorToday() {
     return (
@@ -53,12 +59,24 @@ export default function FloorToday() {
                             </ul>
                         )}
                     </OverviewCard>
-                    <OverviewCard id="floor-people" title={`На зміні ${count(today.on_shift)}`}>
-                        {today.people.length === 0 ? (
+                    <OverviewCard
+                        id="floor-people"
+                        title="На зміні"
+                        aside={
+                            today.submitted > 0 ? (
+                                <span className="text-[13px] font-semibold text-ink-muted tabular-nums">
+                                    {count(today.on_shift)} за поданими відомостями
+                                </span>
+                            ) : null
+                        }
+                    >
+                        {today.submitted === 0 ? (
                             <CardNote>
                                 Поки жоден бригадир не здав зміну — тут з’являться люди з поданих
                                 відомостей.
                             </CardNote>
+                        ) : today.people.length === 0 ? (
+                            <CardNote>У поданих відомостях сьогодні немає присутніх.</CardNote>
                         ) : (
                             <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-x-4 px-4 pb-3 pt-0">
                                 {today.people.map((name, index) => (

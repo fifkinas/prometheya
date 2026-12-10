@@ -177,9 +177,14 @@ PROGRAMMER_ONLY_PERMISSIONS: tuple[Permission, ...] = (
 # «ЗК-1» (P-180 D4) adds the workers' «Звернення» of the topic «Інше»: the
 # owner's answer of 05.12.2026 named «директор і HR» as their readers, so the
 # shift lead's equal-rights rule stops here too; «HR-Менеджер» holds it below.
+#
+# «ПМ-1a» S3 (10.12.2026) adds the assistant's money settings: the shift lead
+# could raise his own daily limit, the plant's budget and the model through
+# MANAGE_SYSTEM; the director and the programmer hold MANAGE_ASSISTANT alone.
 OWNERS_ONLY_PERMISSIONS: tuple[Permission, ...] = (
     Permission.MANAGE_ACCESSES,
     Permission.ANSWER_STAFF_REQUESTS,
+    Permission.MANAGE_ASSISTANT,
 )
 
 # The rights only a bundle flagged `roles.is_external` may hold («ЗВ-4», P-127):
@@ -349,6 +354,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.ANSWER_STAFF_REQUESTS,
             # «ПМ-1a»: the panel's assistant, from «Груп лідер» up.
             Permission.USE_ASSISTANT,
+            # «ПМ-1a» S3: its money settings -- the two owners'
+            # (`OWNERS_ONLY_PERMISSIONS`).
+            Permission.MANAGE_ASSISTANT,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -448,6 +456,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.ANSWER_BUG_REPORTS,
             # «ПМ-1a»: every right, so the assistant too.
             Permission.USE_ASSISTANT,
+            Permission.MANAGE_ASSISTANT,
         ],
     ),
     # The person who settles the working day, one step under the two who own

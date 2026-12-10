@@ -388,6 +388,69 @@ async def test_a_no_for_the_uncertain_label_prints_it_again(client, db, printer)
     assert (await run_row(db, answer["run_id"])).state == "done"
 
 
+async def test_the_panels_continue_never_guesses_about_the_uncertain_label(
+    client, db, printer, make_worker, auth_cookie
+):
+    """«ДР-4»: the office cannot see the paper. «Продовжити» from the panel
+    prints only the labels after the uncertain one -- whatever an older page
+    sends -- and leaves that one `unconfirmed`; the run is whole, and the label
+    waits in the table's «Передрукувати» for the person who can look."""
+    table = await a_table(db)
+    card = await a_card(db)
+    printer.script[0] = ["ok", "maybe", "aborted", "aborted"]
+    answer = await production.create_units(db, table.code, card.id, 4)
+    serials = [unit["serial"] for unit in answer["units"]]
+    lead = await make_worker("shift_lead")
+
+    resp = await client.post(
+        f"{API}/label-runs/{answer['run_id']}/continue",
+        json={"uncertain_printed": False},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    await label_run.wait(answer["run_id"])
+    assert printer.calls[1] == serials[2:]
+    items = await items_of(db, answer["run_id"])
+    assert [(i.state, i.confirmed_by) for i in items] == [
+        ("printed", "ack"),
+        ("unconfirmed", None),
+        ("printed", "ack"),
+        ("printed", "ack"),
+    ]
+    row = await run_row(db, answer["run_id"])
+    assert (row.state, row.unprinted) == ("done", None)
+
+    labels = await client.get(
+        f"{API}/table-labels", params={"workplace_code": table.code}, headers=station()
+    )
+    assert labels.status_code == 200, labels.text
+    (head,) = [r for r in labels.json()["data"]["open"]["runs"] if r["run_id"] == row.id]
+    assert head["uncertain"] == [serials[1]]
+    assert serials[1] in head["serials"]
+
+
+async def test_the_panels_continue_with_only_the_uncertain_label_left_finishes_the_run(
+    client, db, printer, make_worker, auth_cookie
+):
+    table = await a_table(db)
+    card = await a_card(db)
+    printer.script[0] = ["ok", "maybe"]
+    answer = await production.create_units(db, table.code, card.id, 2)
+    lead = await make_worker("shift_lead")
+
+    resp = await client.post(
+        f"{API}/label-runs/{answer['run_id']}/continue", json={}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert len(printer.calls) == 1
+    row = await run_row(db, answer["run_id"])
+    assert row.state == "done"
+    states = [i.state for i in await items_of(db, answer["run_id"])]
+    assert states == ["printed", "unconfirmed"]
+
+
 # --------------------------------------------------------------------------
 # One run per printer (D8)
 # --------------------------------------------------------------------------

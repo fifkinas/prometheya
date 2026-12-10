@@ -1558,7 +1558,7 @@ A senior appointed before Д1 may still wear `sub_admin` («К-N8», 11.09.2026)
 `approve_orders`, `assign_roles`, `delete_workers`, `erase_labels`, `export_salary`,
 `manage_devices`, `manage_orders`, `manage_system`, `manage_warehouse`, `view_as_other` — and the
 rule is one test over the whole enum: every bundle at rank ≥ `SUPERVISOR_RANK` holds every
-`Permission` except `PROGRAMMER_ONLY_PERMISSIONS` (`delete_action_logs`, `assign_external_posts`, and since «ЗК-1» `answer_bug_reports`; `merge_workers` stood there from «ДЛ-1b» until «ДЛ-2», 06.12.2026 — see «Who merges duplicate cards» below) and `OWNERS_ONLY_PERMISSIONS` (`manage_accesses`, and since «ЗК-1» `answer_staff_requests` — see «Who reads «Звернення»» below).
+`Permission` except `PROGRAMMER_ONLY_PERMISSIONS` (`delete_action_logs`, `assign_external_posts`, and since «ЗК-1» `answer_bug_reports`; `merge_workers` stood there from «ДЛ-1b» until «ДЛ-2», 06.12.2026 — see «Who merges duplicate cards» below) and `OWNERS_ONLY_PERMISSIONS` (`manage_accesses`, since «ЗК-1» `answer_staff_requests` — see «Who reads «Звернення»» below — and since «ПМ-1a» S3 `manage_assistant` «Налаштовує асистента: модель, ліміти, бюджет», the assistant's card on «Система»: seeded by `d7a2c4f9b631` to «Директор» and «Програміст» only, because through `manage_system` the shift lead could raise his own daily limit and the plant's budget; `docs/assistant.md`).
 The doors that stood at `FULL_AUTHORITY_RANK` open at rank 5 over a strictly lower target («Х-2»,
 `admin_authority.has_supervisor_authority`): the password reset, view-as, the two stealth switches,
 archiving and restoring management, management trainee promotions and the maintenance-key floors —
@@ -2289,13 +2289,20 @@ learn to strip fields for a second audience. He reads:
   (`order_stock.answers`, the answer the order page already gives him).
 
 No hours, reasons, comments, phones, rates, journal or cards, and no person's
-id. A hidden or archived sitter, a hidden foreman and a hidden name on a
-statement read «приховано» with no condition: the service takes no reader and
-masks as for one below the stealth gate (`viewer=None`), because `sees_hidden`
-is rank alone and a partner's bundle raised to rank 5 must not lift it (S1).
-People are ordered «посада → прізвище → id» (`spec_order.sort_workers`).
+id. A hidden or archived person — a sitter, a foreman, a name on a statement —
+reads «приховано» with no condition, through one mask for every part
+(`floor_live._name`, `is_masked_for`; until S2 «На зміні» masked the hidden
+only, so an archived name on today's statement read as written): the service
+takes no reader and masks as for one below the stealth gate (`viewer=None`),
+because `sees_hidden` is rank alone and a partner's bundle raised to rank 5
+must not lift it (S1). People are ordered «посада → прізвище → id»
+(`spec_order.sort_workers`).
 
-Free text on hall items (`text`, `label`) reaches the partner as written — a decision owed (S2).
+No free hall text (S2, 10.12.2026): a caption item (`text`) is left out whole
+and no item carries a `text` key; a table is named by its `workplaces` row; the
+label typed on a wall, a door, a window, a room, a rack or a fixture stays out.
+A zone's name is the one typed word the partner reads — whoever names a zone
+names it for him too.
 
 **The panel.** No eleventh section (P-127): the source `floor` mounts three
 read-only parts at the plant's own places — «Огляд › Сьогодні», «Огляд › Зал»,

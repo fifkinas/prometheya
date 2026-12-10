@@ -199,9 +199,11 @@ type PanelPress = 'resume' | 'close';
  * newest first.
  *
  * The panel asks nobody whether the label in question came out (R-P draws no
- * question): «Продовжити друк» prints it again with the owed ones — the count
- * on the button says so — and «Не друкувати решту» keeps its number, since
- * the system never erases a label that may exist.
+ * question) and never guesses («ДР-4», 10.12.2026): the office cannot see the
+ * paper, so «Продовжити друк» prints only the labels after it — the count on
+ * the button says so — and leaves it for the table's «Передрукувати», marked
+ * «Невідомо, чи вийшла». «Не друкувати решту» keeps its number, since the
+ * system never erases a label that may exist.
  */
 function OpenedRun({ runId, onOpen }: { runId: number; onOpen: (runId: number) => void }) {
     const queryClient = useQueryClient();
@@ -217,7 +219,7 @@ function OpenedRun({ runId, onOpen }: { runId: number; onOpen: (runId: number) =
     const press = useMutation({
         mutationFn: (action: PanelPress) =>
             action === 'resume'
-                ? productionApi.continuePanelLabelRun(runId, false)
+                ? productionApi.continuePanelLabelRun(runId)
                 : productionApi.closePanelLabelRun(runId, null),
         onSuccess: settle,
     });
@@ -251,6 +253,9 @@ function OpenedRun({ runId, onOpen }: { runId: number; onOpen: (runId: number) =
         ['Принтер', confirmModeWord(run.confirm_mode)],
     ];
     const labels = [...run.labels].sort((a, b) => b.position - a.position);
+    // «Продовжити» sends the never-sent labels only; «Не друкувати решту»
+    // names the uncertain one too, whose number it keeps.
+    const resumeCount = run.owed;
     const remaining = remainingCount(run, false);
     const stopped = run.state === RUN_STOPPED;
     const busy = press.isPending || pick.pending;
@@ -278,8 +283,8 @@ function OpenedRun({ runId, onOpen }: { runId: number; onOpen: (runId: number) =
                                 isLoading={press.isPending && press.variables === 'resume'}
                                 onClick={() => press.mutate('resume')}
                             >
-                                {remaining > 0
-                                    ? `Продовжити друк: ще ${remaining}`
+                                {resumeCount > 0
+                                    ? `Продовжити друк: ще ${resumeCount}`
                                     : 'Завершити запуск'}
                             </Button>
                         )}

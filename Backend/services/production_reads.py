@@ -1984,6 +1984,10 @@ LABEL_STEPS_LIMIT = 20
 # nobody the third, and «Передрукувати» on any of them would print a label
 # that never came out once.
 PAPER_ITEM_STATES: tuple[str, ...] = ("printed", "sent", "unconfirmed")
+# «ДР-4»: a label nobody has said came out -- the panel's «Продовжити» leaves
+# it for the table. Its row in the pane says so (`uncertain`), and its
+# «Передрукувати» is the one press that settles it.
+UNCONFIRMED_ITEM = "unconfirmed"
 
 # Not a pack and not paper on a table: a label somebody threw in the bin.
 _BINNED = "discarded"
@@ -2012,7 +2016,7 @@ def _paper_of(workplace_id: int) -> Any:
     serves.
     """
     return (
-        select(LabelRunItem.run_id, LabelRunItem.position, LabelRunItem.serial)
+        select(LabelRunItem.run_id, LabelRunItem.position, LabelRunItem.serial, LabelRunItem.state)
         .join(LabelRun, LabelRun.id == LabelRunItem.run_id)
         .where(
             LabelRun.workplace_id == workplace_id,
@@ -2165,6 +2169,8 @@ async def table_labels(
     - `open` -- the labels this table printed that nobody has scanned
       (`printed`), grouped by run, the newest run first and each run in
       print order; the newest `TABLE_OPEN_LIMIT` of them, with `total`.
+      Each run names its labels nobody has said came out (`uncertain`,
+      «ДР-4»), so the pane marks them.
       A binned or erased label is in neither list.
     - `scanned` -- how many of this table's labels moved past paper, wherever
       they were scanned.
@@ -2176,7 +2182,7 @@ async def table_labels(
 
     open_rows = (
         await db.execute(
-            select(paper.c.run_id, paper.c.serial)
+            select(paper.c.run_id, paper.c.serial, paper.c.state)
             .join(BatteryUnit, on_unit)
             .join(LabelRun, LabelRun.id == paper.c.run_id)
             .where(BatteryUnit.current_stage == "printed")
@@ -2205,12 +2211,19 @@ async def table_labels(
 
     order: list[int] = []
     serials_of: dict[int, list[str]] = defaultdict(list)
-    for run_id, serial in open_rows:
+    uncertain_of: dict[int, list[str]] = defaultdict(list)
+    for run_id, serial, state in open_rows:
         if int(run_id) not in serials_of:
             order.append(int(run_id))
         serials_of[int(run_id)].append(serial)
+        if state == UNCONFIRMED_ITEM:
+            uncertain_of[int(run_id)].append(serial)
     heads = await _run_heads(db, order)
-    runs = [{**heads[run_id], "serials": serials_of[run_id]} for run_id in order if run_id in heads]
+    runs = [
+        {**heads[run_id], "serials": serials_of[run_id], "uncertain": uncertain_of[run_id]}
+        for run_id in order
+        if run_id in heads
+    ]
 
     answer: dict[str, Any] = {
         "open": {

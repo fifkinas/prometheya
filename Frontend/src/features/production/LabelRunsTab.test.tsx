@@ -102,13 +102,14 @@ describe('LabelRunsTab', () => {
         expect(screen.getByText('невідомо')).toBeInTheDocument();
         expect(screen.getByText('не надіслано')).toBeInTheDocument();
         expect(screen.getByText('надруковано')).toBeInTheDocument();
-        // The panel asks no question: the label in question prints again.
+        // «ДР-4»: the panel asks no question and never guesses — it prints the
+        // label after the uncertain one and sends no answer about it.
         const resume = vi
             .spyOn(productionApi, 'continuePanelLabelRun')
-            .mockResolvedValue(makeLabelRun(['printed', 'sent', 'queued']));
+            .mockResolvedValue(makeLabelRun(['printed', 'unconfirmed', 'sent']));
         expect(screen.getByRole('button', { name: 'Не друкувати решту (2)' })).toBeEnabled();
-        await user.click(screen.getByRole('button', { name: 'Продовжити друк: ще 2' }));
-        expect(resume).toHaveBeenCalledWith(501, false);
+        await user.click(screen.getByRole('button', { name: 'Продовжити друк: ще 1' }));
+        expect(resume).toHaveBeenCalledWith(501);
     });
 
     it('«Вийшли не всі» prints the chosen range again on the run’s own table and opens that run', async () => {

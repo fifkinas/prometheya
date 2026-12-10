@@ -677,6 +677,8 @@ class TestViewAsOther:
             Permission.VIEW_FLOOR,
             # «ПМ-1a», 10.12.2026.
             Permission.USE_ASSISTANT,
+            # «ПМ-1a» S3, 10.12.2026.
+            Permission.MANAGE_ASSISTANT,
         ]
 
     async def test_only_the_bundles_of_rank_five_and_up_hold_it(self, db):

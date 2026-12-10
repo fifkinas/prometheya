@@ -8,7 +8,8 @@ import { Button, Card, CardHeader, Input, Skeleton, useToast } from '@/component
 /**
  * «Асистент» on «Система › Стан» («ПМ-1a» D7): the month's questions and
  * tokens, the money only when a price per million is typed, and the five
- * settings. `manage_system`, the right its routes check.
+ * settings. `manage_assistant`, the right its routes check (`SystemTab`
+ * draws it only for a holder).
  *
  * The budget counts input, cache writes and output; cache reads are shown
  * beside it and not counted (`services/assistant_settings.py` says why). The

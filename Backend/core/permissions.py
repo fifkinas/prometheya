@@ -344,6 +344,13 @@ class Permission(str, Enum):
     # the accountant, «Бригадир» or the seniors. No door: the section is drawn
     # without «Відкриває панель керування», since the group leader has none.
     USE_ASSISTANT = "use_assistant"
+    # «ПМ-1a» S3 (10.12.2026): the assistant's money settings -- the model, the
+    # questions per person per day, the plant's monthly token budget, the days
+    # kept and the price -- on the «Система» card. They sat on MANAGE_SYSTEM,
+    # which «Керівник зміни» holds, so he could raise his own daily limit and
+    # the budget. Seeded to the builtin «Директор» and «Програміст» only; no
+    # post bundle holds it, and it sits in `OWNERS_ONLY_PERMISSIONS`.
+    MANAGE_ASSISTANT = "manage_assistant"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -413,6 +420,7 @@ PERMISSION_LABELS = {
     Permission.ANSWER_BUG_REPORTS: "Повідомлення про помилки",
     Permission.VIEW_FLOOR: "Бачить цех наживо",
     Permission.USE_ASSISTANT: "Питає асистента панелі",
+    Permission.MANAGE_ASSISTANT: "Налаштовує асистента: модель, ліміти, бюджет",
 }
 
 
@@ -526,6 +534,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             Permission.MANAGE_SYSTEM,
             # «И-5b»: a card on «Система», so it follows the tab it is drawn on.
             Permission.MANAGE_ACCESSES,
+            # «ПМ-1a» S3: the assistant's card on «Система», by the same rule.
+            Permission.MANAGE_ASSISTANT,
             Permission.MANAGE_PRINTERS,
             Permission.MANAGE_DEVICES,
             Permission.VIEW_ACTION_LOGS,
@@ -606,6 +616,8 @@ PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
     Permission.VIEW_ACTION_LOGS: (Permission.ACCESS_CONTROL_PANEL, Permission.VIEW_ALL_LOGS),
     # The card «Доступи та офбординг» is drawn on «Система».
     Permission.MANAGE_ACCESSES: (Permission.ACCESS_CONTROL_PANEL, Permission.MANAGE_SYSTEM),
+    # «ПМ-1a» S3: the card «Асистент» is drawn on «Система» too.
+    Permission.MANAGE_ASSISTANT: (Permission.ACCESS_CONTROL_PANEL, Permission.MANAGE_SYSTEM),
     # «ЗК-1»: both cards of «Звернення» are drawn in the panel.
     Permission.ANSWER_STAFF_REQUESTS: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.ANSWER_BUG_REPORTS: (Permission.ACCESS_CONTROL_PANEL,),

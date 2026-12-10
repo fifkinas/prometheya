@@ -52,7 +52,8 @@ class HallPayloadOut(BaseModel):
     planned_code: str | None = None
     label_uk: str | None = None
     station_kind: str | None = None
-    text: str | None = None
+    # No `text`: a caption is free hall text and never reaches the partner
+    # («ЗВ-4» S2); `label` is a zone's name and null on every other kind.
     color: str | None = None
     material: str | None = None
     thickness: str | None = None

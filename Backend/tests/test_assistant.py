@@ -270,6 +270,73 @@ async def test_a_second_question_waits_for_the_first(client, db, make_worker, au
     assert response.json()["detail"] == assistant.STILL_ANSWERING
 
 
+async def _pending_thread(db, worker, *, at=None) -> AssistantThread:
+    """A conversation of `worker` with an answer still being made."""
+    at = at or now_kyiv()
+    thread = AssistantThread(worker_id=worker.id, title="Розмова", updated_at=at)
+    db.add(thread)
+    await db.flush()
+    db.add(
+        AssistantMessage(thread_id=thread.id, role="user", status="done", text="Що?", created_at=at)
+    )
+    db.add(AssistantMessage(thread_id=thread.id, role="assistant", status="pending", created_at=at))
+    await db.flush()
+    return thread
+
+
+async def test_one_pending_answer_per_person_across_threads(
+    client, db, make_worker, auth_cookie, key
+):
+    """«ПМ-1a» S2: the wait was per thread, so a new conversation was a second
+    concurrent answer. A person's pending answer anywhere refuses the next."""
+    admin = await make_worker("super_admin")
+    await _pending_thread(db, admin)
+    other = AssistantThread(worker_id=admin.id, title="Інша", updated_at=now_kyiv())
+    db.add(other)
+    await db.flush()
+    headers = auth_cookie(admin)
+
+    fresh = await _ask(client, headers, "Нова розмова")
+    second = await _ask(client, headers, "Ще одна", other.id)
+
+    for response in (fresh, second):
+        assert response.status_code == 409
+        assert response.json()["detail"] == assistant.STILL_ANSWERING
+    threads = (
+        await db.execute(select(AssistantThread.id).where(AssistantThread.worker_id == admin.id))
+    ).scalars()
+    assert len(list(threads)) == 2
+
+
+async def test_two_people_wait_each_for_their_own_answer(
+    client, db, make_worker, auth_cookie, fake
+):
+    first = await make_worker("super_admin")
+    second = await make_worker("programmer")
+    await _pending_thread(db, first)
+    fake(text_reply("Готово."))
+
+    response = await _ask(client, auth_cookie(second), "Що нового?")
+
+    assert response.status_code == 201, response.text
+    await _answered(client, auth_cookie(second), response)
+
+
+async def test_a_swept_stale_answer_frees_the_person(client, db, make_worker, auth_cookie, fake):
+    admin = await make_worker("super_admin")
+    stale_at = now_kyiv() - assistant.STALE_AFTER - timedelta(seconds=1)
+    await _pending_thread(db, admin, at=stale_at)
+    headers = auth_cookie(admin)
+    assert (await _ask(client, headers, "Нова розмова")).status_code == 409
+
+    assert await assistant.sweep_stale(db) == 1
+    fake(text_reply("Ось."))
+    response = await _ask(client, headers, "Нова розмова")
+
+    assert response.status_code == 201, response.text
+    await _answered(client, headers, response)
+
+
 async def test_a_stale_pending_answer_is_swept_and_its_thread_takes_a_question(
     client, db, make_worker, auth_cookie, fake
 ):
@@ -330,6 +397,50 @@ async def test_a_stale_pending_answer_is_swept_and_its_thread_takes_a_question(
         "failed",
         "done",
     ]
+
+
+# --- «ПМ-1a» note a, b: what the prompt carries, and the person's own limit --------
+
+
+async def test_the_changes_reach_the_prompt_only_past_the_changes_tool_test(db, make_worker):
+    """One predicate in both places: the prompt never hands out what the
+    `recent_changes` tool would refuse."""
+    reader = await make_worker("super_admin")
+    asker = await make_worker("worker", granted_permissions=["use_assistant"])
+    assert Permission.USE_ASSISTANT in permissions_for(asker)
+
+    heading = "# Останні нововведення"
+    assert assistant_tools.may_read_changes(reader) is True
+    assert heading in assistant.system_blocks(reader)[1]["text"]
+    assert assistant_tools.may_read_changes(asker) is False
+    assert heading not in assistant.system_blocks(asker)[1]["text"]
+    _text, is_error = await assistant_tools.run(db, asker, "recent_changes", {})
+    assert is_error is True
+    _text, is_error = await assistant_tools.run(db, reader, "recent_changes", {})
+    assert is_error is False
+
+
+async def test_a_person_asks_twelve_times_in_ten_minutes(
+    client, db, make_worker, auth_cookie, fake
+):
+    """The per-address ceiling alone was the whole plant's (one address behind
+    NAT); each person now has 12 per 10 minutes of his own."""
+    admin = await make_worker("super_admin")
+    other = await make_worker("programmer")
+    headers = auth_cookie(admin)
+    fake(*[text_reply("Так.") for _ in range(13)])
+
+    for n in range(12):
+        response = await _ask(client, headers, f"Питання {n}")
+        assert response.status_code == 201, response.text
+        await assistant.wait(response.json()["answer"]["id"])
+
+    refused = await _ask(client, headers, "Тринадцяте")
+    assert refused.status_code == 429
+    # The same address, another person: his own count.
+    response = await _ask(client, auth_cookie(other), "Моє перше")
+    assert response.status_code == 201, response.text
+    await assistant.wait(response.json()["answer"]["id"])
 
 
 # --- D5: phones ---------------------------------------------------------------------
@@ -554,6 +665,44 @@ async def test_the_settings_card_is_for_system_managers_only(client, make_worker
     lead = await make_worker("sub_admin", granted_permissions=["use_assistant"])
     response = await client.get("/api/v1/assistant/settings", headers=auth_cookie(lead))
     assert response.status_code == 403
+
+
+SETTINGS = {
+    "model": "claude-sonnet-5-5",
+    "questions_per_day": 400,
+    "monthly_token_budget": 90_000_000,
+    "keep_days": 90,
+}
+
+
+async def test_the_shift_lead_cannot_raise_his_own_limit(client, make_worker, auth_cookie):
+    """«ПМ-1a» S3: MANAGE_SYSTEM let «Керівник зміни» raise his own daily
+    limit and the plant's budget; the card is `manage_assistant` now."""
+    lead = await make_worker("shift_lead")
+    assert Permission.MANAGE_SYSTEM in permissions_for(lead)
+    assert Permission.MANAGE_ASSISTANT not in permissions_for(lead)
+    headers = auth_cookie(lead)
+
+    saved = await client.put("/api/v1/assistant/settings", json=SETTINGS, headers=headers)
+    read = await client.get("/api/v1/assistant/settings", headers=headers)
+    status = await client.get("/api/v1/assistant/status", headers=headers)
+
+    assert saved.status_code == 403
+    assert read.status_code == 403
+    assert status.json()["can_manage"] is False
+
+
+async def test_the_director_saves_the_card(client, make_worker, auth_cookie):
+    director = await make_worker("super_admin")
+    assert Permission.MANAGE_ASSISTANT in permissions_for(director)
+    headers = auth_cookie(director)
+
+    saved = await client.put("/api/v1/assistant/settings", json=SETTINGS, headers=headers)
+    status = await client.get("/api/v1/assistant/status", headers=headers)
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"]["settings"]["questions_per_day"] == 400
+    assert status.json()["can_manage"] is True
 
 
 async def test_a_model_outside_the_pattern_is_refused(client, make_worker, auth_cookie):

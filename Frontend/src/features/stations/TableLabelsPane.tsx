@@ -7,10 +7,12 @@ import { Button, LoadFailed } from '@/components/ui';
 import {
     capLine,
     hasServerPane,
+    isUncertainLabel,
     kyivDay,
     labelSteps,
     printedWhere,
     runHead,
+    UNCERTAIN_LABEL_WORD,
 } from '@/features/production/tableLabels';
 import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import { serialForPeople } from '@/lib/serial';
@@ -248,6 +250,13 @@ export default function TableLabelsPane({
                                                     className={`${text.body} ${UNIT_ROW_TONE[HELD_ROW.tone]}`}
                                                 >
                                                     {HELD_ROW.text}
+                                                </span>
+                                            )}
+                                            {isUncertainLabel(run, serial) && (
+                                                <span
+                                                    className={`${text.body} font-semibold text-warning`}
+                                                >
+                                                    {UNCERTAIN_LABEL_WORD}
                                                 </span>
                                             )}
                                             {reprintButton(serial)}

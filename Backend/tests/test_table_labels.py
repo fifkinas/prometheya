@@ -205,6 +205,21 @@ async def test_a_label_that_never_reached_paper_is_not_offered(client, db, mint)
     assert data["open"]["runs"][0]["paper"] == 2
 
 
+async def test_a_label_nobody_said_came_out_is_offered_and_marked(client, db, mint):
+    """«ДР-4»: the panel's «Продовжити» leaves the uncertain label for the
+    table; the pane lists it beside the paper and names it, so the person
+    there reprints it with the row's one press."""
+    table, card = await a_table(db), await a_card(db)
+    s = [mint.next() for _ in range(3)]
+    await a_run(db, table, card, s, item_states={s[1]: "unconfirmed"})
+
+    data = await read(client, table)
+
+    assert open_serials(data) == s
+    (head,) = data["open"]["runs"]
+    assert head["uncertain"] == [s[1]]
+
+
 async def test_a_label_scanned_elsewhere_moves_and_stays_this_tables(client, db, mint):
     here, there, card = await a_table(db), await a_table(db, "Збирання 2"), await a_card(db)
     s = [mint.next() for _ in range(2)]

@@ -2,29 +2,36 @@
 
 * `GET /status` -- whether a key is mounted and whether this person may set
   the assistant up; the panel hides the section from everybody but the
-  holders of MANAGE_SYSTEM while there is no key.
+  holders of MANAGE_ASSISTANT while there is no key.
 * `GET /threads`, `GET /threads/{id}` -- the person's own conversations; any
   other id is the same 404 as a missing one.
 * `POST /questions` -- store a question (in a new thread, or `thread_id`'s)
   and answer at once; the answer is made in the background and the page
   polls the thread.
 * `DELETE /threads/{id}` -- «Видалити розмову».
-* `GET /settings`, `PUT /settings` -- the «Система» card, MANAGE_SYSTEM.
+* `GET /settings`, `PUT /settings` -- the «Система» card, MANAGE_ASSISTANT.
 
-Every route needs USE_ASSISTANT except the card's, which needs MANAGE_SYSTEM
-on its own: whoever configures it need not use it.
+Every route needs USE_ASSISTANT except the card's, which needs MANAGE_ASSISTANT
+on its own: whoever configures it need not use it. The card's own right since
+10.12.2026 («ПМ-1a» S3): it sat on MANAGE_SYSTEM, which «Керівник зміни» holds,
+so he could raise his own daily limit, the plant's budget and the model. The
+assistant's screen reads nothing of the card: its GET is the same right.
+
+Asking is limited twice: 12 questions per 10 minutes per PERSON (the cookie's
+payroll number), and the old per-address ceiling as the outer bound -- the
+plant is one address behind NAT, so that one alone was everybody's at once.
 """
 
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import Permission
-from core.ratelimit import RateLimit
-from core.security import RequirePermission, permissions_for
+from core.ratelimit import RateLimit, client_ip
+from core.security import RequirePermission, permissions_for, verify_token_safe
 from database.config import get_db
 from database.models import ASSISTANT_MODEL_PATTERN, Worker
 from services import assistant, assistant_settings
@@ -32,8 +39,24 @@ from services import assistant, assistant_settings
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 
 _user = RequirePermission(Permission.USE_ASSISTANT)
-_admin = RequirePermission(Permission.MANAGE_SYSTEM)
-# The plant is one address behind NAT: loose, the day's limit is the real one.
+_admin = RequirePermission(Permission.MANAGE_ASSISTANT)
+
+
+def _asker_subject(request: Request) -> str:
+    """The person asking, by the cookie's payroll number; no cookie -- the address.
+
+    `verify_token_safe`: the limiter runs before `get_current_user`, which
+    answers a bad cookie better (the shape of `auth.cookie_worker_subject`).
+    """
+    claims = verify_token_safe(request.cookies.get("worker_code"))
+    return f"worker:{claims.code}" if claims else client_ip(request)
+
+
+# «ПМ-1a» note b: each person's own 12 per 10 minutes, and the address ceiling
+# outside it -- the plant is one address behind NAT, so that one stays loose.
+_ask_rate_person = Depends(
+    RateLimit("assistant_ask_person", limit=12, window=600, key_by=_asker_subject)
+)
 _ask_rate = Depends(RateLimit("assistant_ask", limit=120, window=600))
 
 
@@ -55,7 +78,7 @@ async def status(user: Worker = Depends(_user)) -> dict[str, Any]:
     return {
         "status": "success",
         "configured": assistant.is_configured(),
-        "can_manage": Permission.MANAGE_SYSTEM in permissions_for(user),
+        "can_manage": Permission.MANAGE_ASSISTANT in permissions_for(user),
     }
 
 
@@ -73,7 +96,7 @@ async def thread(
     return {"status": "success", "data": await assistant.get_thread(db, user.id, thread_id)}
 
 
-@router.post("/questions", status_code=201, dependencies=[_ask_rate])
+@router.post("/questions", status_code=201, dependencies=[_ask_rate, _ask_rate_person])
 async def ask(
     payload: Question, user: Worker = Depends(_user), db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:

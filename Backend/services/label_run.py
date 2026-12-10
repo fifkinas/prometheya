@@ -535,6 +535,12 @@ async def _settle(
 
     counts = await _counts(db, run_id)
     still = await _serials_in(db, run_id, _OWED)
+    # «ДР-4»: a label the panel's «Продовжити» left uncertain (not sent in
+    # this pass) waits in «Передрукувати» for the person at the table; it
+    # does not stop the run a second time. One that became uncertain in this
+    # pass was sent in it, and stops the run as before.
+    left = set(await _serials_in(db, run_id, (UNCONFIRMED,))) - set(sent)
+    still = [serial for serial in still if serial not in left]
     values: dict[str, Any] = {
         "printed": None if printed is None else counts[PRINTED],
         "unprinted": still or None,
@@ -731,7 +737,12 @@ async def answer_uncertain(db: AsyncSession, run_id: int, came_out: bool | None)
 
 
 async def prepare_continue(
-    db: AsyncSession, run: LabelRun, *, came_out: bool | None, uncertain_is_owed: bool
+    db: AsyncSession,
+    run: LabelRun,
+    *,
+    came_out: bool | None,
+    uncertain_is_owed: bool,
+    leave_uncertain: bool = False,
 ) -> list[Group]:
     """Turn a stopped run back to `printing` and hand back what to send again.
 
@@ -740,12 +751,19 @@ async def prepare_continue(
     card asks first (`ANSWER_FIRST`). A label whose unit was erased or binned
     since is dropped rather than printed; a label scanned at a later step
     provably exists and is counted printed by that scan.
+
+    `leave_uncertain` is the panel's «Продовжити» («ДР-4»): the office cannot
+    see the paper, so it never answers for it. It prints the labels that
+    never reached the printer and leaves the uncertain one `unconfirmed` --
+    it stays in the table's «Передрукувати», marked, for the person who can
+    look to reprint with one press. Nothing owed but that label: the run is
+    whole.
     """
     if run.state == RUN_PRINTING:
         raise ConflictError(RUN_STILL_PRINTING)
     if run.state == RUN_CLOSED:
         raise ConflictError(RUN_IS_CLOSED)
-    pending = await answer_uncertain(db, run.id, came_out)
+    pending = None if leave_uncertain else await answer_uncertain(db, run.id, came_out)
     if pending is not None and not uncertain_is_owed:
         raise ConflictError(
             ANSWER_FIRST.format(number=serial_for_people(pending)), code=ANSWER_FIRST_CODE
