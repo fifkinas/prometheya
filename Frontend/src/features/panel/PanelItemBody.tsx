@@ -504,6 +504,7 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
                         <PaymentsTab
                             canPay={can('export_salary')}
                             canOverride={can('override_attendance')}
+                            canManageRates={can('manage_pay_rates')}
                         />
                     );
                 default:

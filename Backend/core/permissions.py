@@ -351,6 +351,14 @@ class Permission(str, Enum):
     # the budget. Seeded to the builtin «Директор» and «Програміст» only; no
     # post bundle holds it, and it sits in `OWNERS_ONLY_PERMISSIONS`.
     MANAGE_ASSISTANT = "manage_assistant"
+    # «БХ-2a» (10.12.2026): who changes HOW the plant pays, split off
+    # EXPORT_SALARY, which keeps who pays. The rates list and its default, a
+    # person's own rate, the premium settings and «Виплати ведуться з» moved
+    # here; paying a day, voiding it, the premium receipt and its void, the
+    # sheets and the workers' pay questions stayed. Seeded to every bundle
+    # holding EXPORT_SALARY on the day except the builtin «Бухгалтер»: she pays
+    # by the rules, she does not write them.
+    MANAGE_PAY_RATES = "manage_pay_rates"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -421,6 +429,7 @@ PERMISSION_LABELS = {
     Permission.VIEW_FLOOR: "Бачить цех наживо",
     Permission.USE_ASSISTANT: "Питає асистента панелі",
     Permission.MANAGE_ASSISTANT: "Налаштовує асистента: модель, ліміти, бюджет",
+    Permission.MANAGE_PAY_RATES: "Ставки та правила оплати",
 }
 
 
@@ -525,6 +534,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             # «ЗВ-4»: the partner's read of the floor, beside his orders.
             Permission.VIEW_FLOOR,
             Permission.EXPORT_SALARY,
+            # «БХ-2a»: the rules of «Оплати», beside the right that pays by them.
+            Permission.MANAGE_PAY_RATES,
             # «ЗК-1»: the workers' «Звернення» of the topic «Інше», read on the
             # same card as the pay questions («Оплати»).
             Permission.ANSWER_STAFF_REQUESTS,
@@ -610,6 +621,8 @@ PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
     # «ЗВ-4»: the three partner parts are drawn in the panel.
     Permission.VIEW_FLOOR: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.EXPORT_SALARY: (Permission.ACCESS_CONTROL_PANEL,),
+    # «БХ-2a»: the rules are edited on «Оплати», which EXPORT_SALARY opens.
+    Permission.MANAGE_PAY_RATES: (Permission.ACCESS_CONTROL_PANEL, Permission.EXPORT_SALARY),
     Permission.MANAGE_SYSTEM: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.MANAGE_PRINTERS: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.MANAGE_DEVICES: (Permission.ACCESS_CONTROL_PANEL,),

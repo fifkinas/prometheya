@@ -4,12 +4,17 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { directorApi } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { Button, Card, DateField, useToast } from '@/components/ui';
+import { RATES_LOCKED_REASON } from '@/features/control-panel/sections/payments/payments.utils';
 import { formatFullDate } from '@/lib/date';
 
 interface PayoutsFromFormProps {
     /** The stored «Виплати ведуться з», ISO; null — none, and no debt is counted. */
     payoutsFrom: string | null;
-    /** export_salary: the right the PUT asks for. Without it the sentence stays, the field does not. */
+    /**
+     * manage_pay_rates («БХ-2a»): the right the PUT asks for. Without it the
+     * field and the button are drawn disabled with the reason beside them —
+     * the accountant sees the date she pays from and cannot move it.
+     */
     canSave: boolean;
 }
 
@@ -55,37 +60,37 @@ export default function PayoutsFromForm({ payoutsFrom, canSave }: PayoutsFromFor
         <Card>
             <div className="flex flex-col gap-3">
                 {payoutsFrom === null && <p className="m-0 text-sm">{NO_DEBT_SENTENCE}</p>}
-                {canSave && (
-                    <form
-                        className="flex flex-wrap items-end gap-3"
-                        onSubmit={(e) => {
-                            e.preventDefault();
-                            if (changed) save.mutate();
-                        }}
+                <form
+                    className="flex flex-wrap items-end gap-3"
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        if (canSave && changed) save.mutate();
+                    }}
+                >
+                    <div className="w-56">
+                        <DateField
+                            label="Виплати ведуться з"
+                            value={from}
+                            onChange={(iso) => setFrom(iso ?? '')}
+                            disabled={!canSave}
+                            hint={
+                                from
+                                    ? 'Дні до цієї дати боргом не вважаються'
+                                    : 'Порожньо — борг не рахується'
+                            }
+                        />
+                    </div>
+                    <Button
+                        type="submit"
+                        variant="secondary"
+                        size="sm"
+                        disabled={!canSave || !changed}
+                        isLoading={save.isPending}
                     >
-                        <div className="w-56">
-                            <DateField
-                                label="Виплати ведуться з"
-                                value={from}
-                                onChange={(iso) => setFrom(iso ?? '')}
-                                hint={
-                                    from
-                                        ? 'Дні до цієї дати боргом не вважаються'
-                                        : 'Порожньо — борг не рахується'
-                                }
-                            />
-                        </div>
-                        <Button
-                            type="submit"
-                            variant="secondary"
-                            size="sm"
-                            disabled={!changed}
-                            isLoading={save.isPending}
-                        >
-                            Зберегти дату
-                        </Button>
-                    </form>
-                )}
+                        Зберегти дату
+                    </Button>
+                </form>
+                {!canSave && <p className="m-0 text-xs text-ink-muted">{RATES_LOCKED_REASON}</p>}
                 {refusal && (
                     <p role="alert" className="m-0 text-sm text-danger">
                         {refusal}

@@ -40,6 +40,11 @@ interface WorkerPaymentsPanelProps {
     /** `override_attendance` — whether a day opens for correction from here. */
     canOverride: boolean;
     /**
+     * `manage_pay_rates` («БХ-2a») — whether the «Ставка» block writes. Without
+     * it the block is read and its buttons are drawn disabled with the reason.
+     */
+    canManageRates: boolean;
+    /**
      * «Р-27m»: the panel's day on a person's card — the calendar opens on its
      * month with the day marked. Without it, this month and no mark.
      */
@@ -160,6 +165,7 @@ export default function WorkerPaymentsPanel({
     workerId,
     canPay: viewerMayPay,
     canOverride: viewerMayOverride,
+    canManageRates,
     day: shownDay,
 }: WorkerPaymentsPanelProps) {
     const [month, setMonth] = useState<string>(monthStart(shownDay ?? todayLocalISO()));
@@ -400,8 +406,9 @@ export default function WorkerPaymentsPanel({
 
     return (
         <div className="flex flex-col gap-4">
-            {/* THE RATE («Щ»): behind export_salary, the right its route asks for. */}
-            {canPay && <PersonPayRate workerId={workerId} />}
+            {/* THE RATE («Щ»): read behind export_salary; its writes behind
+                manage_pay_rates since «БХ-2a», drawn disabled without it. */}
+            {canPay && <PersonPayRate workerId={workerId} canEdit={canManageRates} />}
             {ownHoursLocked && (
                 <p className="m-0 text-sm text-ink-muted">
                     Власні години та оплату править керівник.

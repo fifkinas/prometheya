@@ -46,7 +46,7 @@ const MONTH = {
     people: [],
 };
 
-function renderTab(canPay = true) {
+function renderTab(canPay = true, canManageRates = true) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -60,7 +60,9 @@ function renderTab(canPay = true) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<PaymentsTab canPay={canPay} canOverride />, { wrapper });
+    return render(<PaymentsTab canPay={canPay} canOverride canManageRates={canManageRates} />, {
+        wrapper,
+    });
 }
 
 beforeEach(() => {
@@ -721,6 +723,38 @@ describe('the date payouts are recorded from', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('Недостатньо прав для цієї дії');
         expect(field).toHaveValue('01.12.2026');
         expect(screen.queryByText(/Борг рахується з/)).toBeNull();
+    });
+
+    it('draws the date disabled for the accountant, the reason beside it (БХ-2a)', async () => {
+        // export_salary without manage_pay_rates: she pays from the date and
+        // cannot move it. Never hidden, never a silent press.
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            payouts_from: '2026-12-01',
+        });
+        renderTab(true, false);
+
+        const field = await screen.findByLabelText('Виплати ведуться з');
+        expect(field).toBeDisabled();
+        expect(field).toHaveValue('01.12.2026');
+        expect(screen.getByRole('button', { name: 'Зберегти дату' })).toBeDisabled();
+        expect(
+            screen.getByText('Змінювати ставки може директор або керівник зміни'),
+        ).toBeInTheDocument();
+        expect(directorApi.savePayoutsFrom).not.toHaveBeenCalled();
+    });
+
+    it('draws the date live, with no reason, for whoever holds the right', async () => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
+            ...MONTH,
+            payouts_from: '2026-12-01',
+        });
+        renderTab();
+
+        expect(await screen.findByLabelText('Виплати ведуться з')).toBeEnabled();
+        expect(
+            screen.queryByText('Змінювати ставки може директор або керівник зміни'),
+        ).toBeNull();
     });
 
     it('draws an older server’s answer as before — the tile, no field', async () => {

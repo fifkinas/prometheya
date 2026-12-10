@@ -38,8 +38,11 @@ function owedCell(row: PremiumPersonRow) {
  * owed, the days held for a missing attendance mark, the last receipt. A row
  * opens the person's page, which is where a premium is paid. Archived people
  * stay in the list: a person who left is still owed what they made.
+ *
+ * `canEditSettings` is `manage_pay_rates` («БХ-2a»): without it the settings
+ * are drawn disabled with the reason; the list and paying are unchanged.
  */
-export default function PremiumPanel() {
+export default function PremiumPanel({ canEditSettings }: { canEditSettings: boolean }) {
     const yesterday = daysBeforeISO(todayKyivISO(), 1);
     const [open, setOpen] = useState<{ id: number; name: string } | null>(null);
     const query = useQuery({
@@ -77,6 +80,7 @@ export default function PremiumPanel() {
             <PremiumSettingsForm
                 key={`${settings.coefficient}|${settings.threshold}|${settings.premium_from ?? ''}`}
                 settings={settings}
+                canEdit={canEditSettings}
             />
 
             {!settings.enabled ? (

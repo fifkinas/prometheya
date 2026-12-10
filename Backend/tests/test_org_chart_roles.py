@@ -169,6 +169,9 @@ DIRECTOR_ONE_RUNG_LOWER = (
     # 10.12.2026, c5e9a3d71f24 («ПМ-1a»): the panel's assistant, from
     # «Груп лідер» up.
     Permission.USE_ASSISTANT,
+    # 10.12.2026, e4b8c2f6a917 («БХ-2a»): the rates and the rules of «Оплати»,
+    # split off EXPORT_SALARY — this bundle held that, so it holds both.
+    Permission.MANAGE_PAY_RATES,
 )
 
 # What stays out of this bundle since «Х-1»: the programmer's two keys and
@@ -403,13 +406,16 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
     Thirty-eight since 10.12.2026 («ПМ-1a» S3): `manage_assistant`, the
     assistant's money settings — the director's and the programmer's, not
     this bundle's (`OWNERS_ONLY_PERMISSIONS`).
+
+    Thirty-nine since 10.12.2026 («БХ-2a»): `manage_pay_rates`, the rates and
+    the rules of «Оплати», split off `export_salary`.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 38
+    assert len(director.permissions) == 39
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 

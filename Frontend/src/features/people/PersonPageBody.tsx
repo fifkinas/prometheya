@@ -64,6 +64,12 @@ interface PersonPageBodyProps {
     /** export_salary — whether «Оплати» is one of this card's tabs. */
     canSeePay: boolean;
     /**
+     * manage_pay_rates («БХ-2a») — whether the «Ставка» block on «Оплати»
+     * writes. Absent — false: the buttons are drawn disabled with the reason,
+     * never hidden, so a caller that forgot it shows the lock, not a gap.
+     */
+    canManageRates?: boolean;
+    /**
      * view_production — whether «Сканування» is one of this card's tabs («З-8»).
      * Required like `canSeePay`: PeopleTab is the only caller, and a caller
      * that forgot it would hide the tab without a type error.
@@ -169,6 +175,7 @@ export default function PersonPageBody({
     canOverrideAttendance,
     canEditContacts,
     canSeePay,
+    canManageRates = false,
     canViewProduction,
     canCorrectProduction = false,
     canArchive,
@@ -726,6 +733,7 @@ export default function PersonPageBody({
                             day={attDate}
                             canPay={canSeePay}
                             canOverride={canOverrideAttendance && !d.ownHoursLocked}
+                            canManageRates={canManageRates}
                         />
                     </Card>
                 </TabPanel>

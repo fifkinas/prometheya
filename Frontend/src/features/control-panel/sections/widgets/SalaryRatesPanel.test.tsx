@@ -60,7 +60,10 @@ const LIST: PayRatesList = {
     ],
 };
 
-function renderPanel(onOpenPerson?: (person: { id: number; name: string }) => void) {
+function renderPanel(
+    onOpenPerson?: (person: { id: number; name: string }) => void,
+    canEdit?: boolean,
+) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -69,7 +72,13 @@ function renderPanel(onOpenPerson?: (person: { id: number; name: string }) => vo
             <ToastProvider>{children}</ToastProvider>
         </QueryClientProvider>
     );
-    return render(<SalaryRatesPanel {...(onOpenPerson ? { onOpenPerson } : {})} />, { wrapper });
+    return render(
+        <SalaryRatesPanel
+            {...(onOpenPerson ? { onOpenPerson } : {})}
+            {...(canEdit === undefined ? {} : { canEdit })}
+        />,
+        { wrapper },
+    );
 }
 
 /** One rate's line: its figures and its actions. */
@@ -196,5 +205,50 @@ describe('SalaryRatesPanel — the list «Щ»', () => {
         renderPanel();
 
         expect(await screen.findByText(/Ні в кого немає особистої ставки/)).toBeInTheDocument();
+    });
+});
+
+/**
+ * «БХ-2a»: `manage_pay_rates` writes the list; the accountant holds
+ * `export_salary` without it. She reads every rate she pays by, each control
+ * is drawn and disabled, and the reason stands on the card — never hidden,
+ * never a press that does nothing.
+ */
+describe('SalaryRatesPanel — without the right to change the rates', () => {
+    const REASON = 'Змінювати ставки може директор або керівник зміни';
+
+    it('draws every write disabled with the reason, and sends nothing', async () => {
+        renderPanel(undefined, false);
+
+        const high = await rateBody('Висока');
+        expect(screen.getByText(REASON)).toBeInTheDocument();
+        for (const name of ['Змінити суму', 'Перейменувати', 'Зробити типовою', 'Списати']) {
+            expect(high.getByRole('button', { name })).toBeDisabled();
+        }
+        expect(
+            high.getByRole('button', { name: /^Скасувати суму 190\s₴\/год з 01\.11\.2026$/ }),
+        ).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Додати ставку' })).toBeDisabled();
+        await userEvent.click(screen.getByText('Списані ставки (1)'));
+        expect(screen.getByRole('button', { name: 'Повернути' })).toBeDisabled();
+
+        await userEvent.click(high.getByRole('button', { name: 'Списати' }));
+        expect(directorApi.retirePayRate).not.toHaveBeenCalled();
+    });
+
+    it('still lists the rates and the personal ones', async () => {
+        renderPanel(undefined, false);
+
+        expect(await screen.findByText('Звичайна')).toBeInTheDocument();
+        expect(screen.getByText('210 ₴/год з 01.10.2026')).toBeInTheDocument();
+    });
+
+    it('draws the controls live, with no reason, for whoever holds it', async () => {
+        renderPanel(undefined, true);
+
+        const high = await rateBody('Висока');
+        expect(high.getByRole('button', { name: 'Змінити суму' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Додати ставку' })).toBeEnabled();
+        expect(screen.queryByText(REASON)).toBeNull();
     });
 });

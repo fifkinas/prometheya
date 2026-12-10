@@ -82,7 +82,7 @@ const payload = (over: Partial<WorkerPayments> = {}): WorkerPayments => ({
     ...over,
 });
 
-function renderPanel(canPay = true, canOverride = false) {
+function renderPanel(canPay = true, canOverride = false, canManageRates = true) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -93,9 +93,15 @@ function renderPanel(canPay = true, canOverride = false) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<WorkerPaymentsPanel workerId={7} canPay={canPay} canOverride={canOverride} />, {
-        wrapper,
-    });
+    return render(
+        <WorkerPaymentsPanel
+            workerId={7}
+            canPay={canPay}
+            canOverride={canOverride}
+            canManageRates={canManageRates}
+        />,
+        { wrapper },
+    );
 }
 
 /** Two owed days, so a partial selection has something to leave out. */
@@ -398,6 +404,51 @@ describe("the person's rate", () => {
         expect(
             await screen.findByText('Скасовано запис з 01.11.2099, що ще не діяв'),
         ).toBeInTheDocument();
+    });
+
+    it('draws the rate disabled for the accountant, the reason under it (БХ-2a)', async () => {
+        // export_salary without manage_pay_rates: she reads the rate she pays
+        // by, who set it and its history; she changes none of it.
+        const started = {
+            amount: 200,
+            valid_from: '2026-10-01',
+            note: null,
+            set_by_name: 'Директор',
+            set_at: '2026-10-01T10:00:00+03:00',
+        };
+        vi.mocked(staffApi.getWorkerPayRate).mockResolvedValue(
+            payRate({
+                now: { amount: 200, label: 'особиста', source: 'personal' },
+                personal: started,
+                next: { amount: 200, valid_from: '2099-11-01' },
+                history: [
+                    { ...started, valid_from: '2099-11-01', id: 2 },
+                    { ...started, id: 1 },
+                ],
+            }),
+        );
+        renderPanel(true, false, false);
+
+        expect(await screen.findByText('Особиста: 200 ₴/год з 01.10.2026')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Задати особисту ставку' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Повернути ставку посади' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Скасувати запис' })).toBeDisabled();
+        expect(
+            screen.getByText('Змінювати ставки може директор або керівник зміни'),
+        ).toBeInTheDocument();
+        expect(staffApi.setWorkerPayRate).not.toHaveBeenCalled();
+        expect(staffApi.withdrawWorkerPayRate).not.toHaveBeenCalled();
+    });
+
+    it('draws the rate live, with no reason, for whoever holds the right', async () => {
+        renderPanel();
+
+        expect(
+            await screen.findByRole('button', { name: 'Задати особисту ставку' }),
+        ).toBeEnabled();
+        expect(
+            screen.queryByText('Змінювати ставки може директор або керівник зміни'),
+        ).toBeNull();
     });
 
     it("shows the server's refusal as it came", async () => {

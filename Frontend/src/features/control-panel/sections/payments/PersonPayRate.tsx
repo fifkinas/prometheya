@@ -4,11 +4,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { staffApi, type WorkerPayRate } from '@/api/staff.api';
 import { directorKeys } from '@/api/queryKeys';
 import { Button, DateField, Input, useToast } from '@/components/ui';
+import { RATES_LOCKED_REASON } from '@/features/control-panel/sections/payments/payments.utils';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { PER_HOUR, perHour } from '@/lib/money';
 
 interface PersonPayRateProps {
     workerId: number;
+    /**
+     * manage_pay_rates («БХ-2a»): setting, returning and withdrawing an entry.
+     * Without it the buttons are drawn disabled with the reason under them;
+     * the rate, its history and who set it stay readable.
+     */
+    canEdit: boolean;
 }
 
 /** Which inline form is open: none, a personal amount, or back to the post. */
@@ -29,7 +36,7 @@ type Editing = null | 'personal' | 'post';
  * change. A refusal is the server's sentence, shown as it came:
  * «На цю дату особиста ставка вже задана».
  */
-export default function PersonPayRate({ workerId }: PersonPayRateProps) {
+export default function PersonPayRate({ workerId, canEdit }: PersonPayRateProps) {
     const toast = useToast();
     const queryClient = useQueryClient();
     const [editing, setEditing] = useState<Editing>(null);
@@ -136,16 +143,27 @@ export default function PersonPayRate({ workerId }: PersonPayRateProps) {
 
             {editing === null && (
                 <div className="flex flex-wrap gap-2">
-                    <Button variant="secondary" size="sm" onClick={() => open('personal')}>
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={!canEdit}
+                        onClick={() => open('personal')}
+                    >
                         Задати особисту ставку
                     </Button>
                     {rate.personal && (
-                        <Button variant="outline" size="sm" onClick={() => open('post')}>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={!canEdit}
+                            onClick={() => open('post')}
+                        >
                             Повернути ставку посади
                         </Button>
                     )}
                 </div>
             )}
+            {!canEdit && <p className="m-0 text-xs text-ink-muted">{RATES_LOCKED_REASON}</p>}
 
             {editing === 'personal' && (
                 <form
@@ -267,7 +285,7 @@ export default function PersonPayRate({ workerId }: PersonPayRateProps) {
                                     <button
                                         type="button"
                                         className="text-accent-text underline disabled:opacity-50"
-                                        disabled={withdraw.isPending}
+                                        disabled={!canEdit || withdraw.isPending}
                                         onClick={() => withdraw.mutate(entry.valid_from)}
                                     >
                                         Скасувати запис

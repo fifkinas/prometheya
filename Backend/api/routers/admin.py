@@ -1552,7 +1552,9 @@ async def set_worker_pay_rate(
     worker_id: int,
     payload: PersonalPayRate,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    # «БХ-2a»: re-pricing a person is a rule of how he is paid -- MANAGE_PAY_RATES;
+    # EXPORT_SALARY reads the block above, and «Бухгалтер» holds only that.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PAY_RATES)),
 ):
     data = await pay_rates.set_personal(
         db, worker_id, payload.amount, payload.valid_from, payload.note, current_user
@@ -1569,7 +1571,8 @@ async def withdraw_worker_pay_rate(
     worker_id: int,
     valid_from: date,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    # «БХ-2a»: the same right as setting the entry.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PAY_RATES)),
 ):
     """«Скасувати запис» — a personal entry that has not started yet; a started one is 409."""
     data = await pay_rates.withdraw_personal(db, worker_id, valid_from, current_user)
