@@ -50,6 +50,10 @@ frontend/dist/
 credentials.json
 token.json
 service-account.json
+# Everything else that lands in secrets/ is a key too and is mounted, never
+# committed: workspace.json and the assistant's anthropic_api_key («ПМ-1a»)
+# were not covered by the three names above.
+secrets/
 
 # ==========================================
 # Database
