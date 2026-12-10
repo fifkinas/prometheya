@@ -71,6 +71,32 @@ const today = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' }).format(new Date());
 const at = (hhmm: string) => `${today()}T${hhmm}:00+02:00`;
 
+/**
+ * The month the self card's figures are for: the mock's current month, so the
+ * line the phone draws follows the calendar rather than the day this was written.
+ */
+const selfMonth = () => today().slice(0, 7);
+
+/** A month's name in the nominative, capitalised to start a line. */
+const MONTH_NAMES = [
+    'Січень',
+    'Лютий',
+    'Березень',
+    'Квітень',
+    'Травень',
+    'Червень',
+    'Липень',
+    'Серпень',
+    'Вересень',
+    'Жовтень',
+    'Листопад',
+    'Грудень',
+] as const;
+
+/** «Листопад, 6 змін» for 2026-11 and six shifts — the line the profile starts the month with. */
+const monthLine = (yyyyMm: string, shifts: string) =>
+    `${MONTH_NAMES[Number(yyyyMm.slice(5, 7)) - 1] ?? yyyyMm}, ${shifts}`;
+
 /** The welder's card as the server fills it for a viewer with every right. */
 function fullCard(): Record<string, unknown> {
     return {
@@ -145,7 +171,7 @@ function selfCard(): Record<string, unknown> {
             forecast: { at_tempo: '15:55', with_evening: '16:25' },
         },
         rates: [{ post: 'Паяльник', grade: 'Стандарт', hourly: 140 }],
-        month: { month: today().slice(0, 7), shifts: 6, total: 7560 },
+        month: { month: selfMonth(), shifts: 6, total: 7560 },
         journal: [
             { at: at('07:48'), text: 'Взяла стіл «Пайка 2_1»' },
             { at: '2026-11-07T17:40:00+02:00', text: 'Зміна закрита: 9 год' },
@@ -390,7 +416,7 @@ for (const size of [
 
         await expect(page.getByRole('heading', { name: 'Мій профіль', level: 1 })).toBeVisible();
         await expect(page.getByRole('heading', { name: 'Савчук Ярина' })).toBeVisible();
-        await expect(page.getByText('Листопад, 6 змін')).toBeVisible();
+        await expect(page.getByText(monthLine(selfMonth(), '6 змін'))).toBeVisible();
         await expect(page.getByRole('button', { name: /Вийти/ })).toBeVisible();
         await expect(page.getByRole('region', { name: 'Мої ставки' })).toBeVisible();
         const badge = page.getByRole('button', { name: 'Мій бейдж' });
