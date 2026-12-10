@@ -1680,16 +1680,6 @@ async def put_pick_mode(
     return _ok(await production.set_pick_mode(db, body.mode, user))
 
 
-@router.put("/route", dependencies=[Depends(_manage)])
-async def put_route() -> dict:
-    """Gone since «ЗВ-5» (P-183 S5): the ticks are set in each order's form.
-
-    410 with the sentence, whatever the body -- a tab opened before the deploy
-    still draws the plant's card and is told to reload; nothing is written.
-    """
-    raise HTTPException(status_code=410, detail=production.ROUTE_MOVED)
-
-
 @router.get("/settings", dependencies=[Depends(_view)])
 async def get_settings(db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.settings_view(db))

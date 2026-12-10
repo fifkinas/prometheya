@@ -1272,17 +1272,6 @@ export const PostOptionSchema = z.object({
 });
 export type PostOption = z.infer<typeof PostOptionSchema>;
 
-/** «ЗВ-0a»: one flag per kind of table — is a pack scanned there. */
-export const ScanRouteSchema = z.object({
-    assembly: z.boolean(),
-    welding: z.boolean(),
-    soldering: z.boolean(),
-    testing: z.boolean(),
-    /** «ЗВ-3»: the fifth tick, after «ВТК». Absent from an older server: unticked. */
-    packing: z.boolean().default(false),
-});
-export type ScanRoute = z.infer<typeof ScanRouteSchema>;
-
 export const ProductionSettingsSchema = z.object({
     current_battery: CurrentBatterySchema.nullable(),
     /** «Р-18»: how long a bound person may go without a scan before the foremen
@@ -1291,14 +1280,9 @@ export const ProductionSettingsSchema = z.object({
     /** «У-4»: «both» offers «За виробом» beside the orders, «order» only the
         orders. Optional for the same reason as the field above. */
     assembly_pick_mode: z.enum(['both', 'order']).optional(),
-    /** «ЗВ-0a»: the stages packs are scanned at. Since «ЗВ-5» the ticks are each
-        order's own and the server fills this with the whole line for one release,
-        for a tab still running the bundle before it; «ЗВ-5c» drops it. */
-    route: ScanRouteSchema.optional(),
-    /** The unit stage a pack must reach to count as done for its order. */
-    ready_stage: z.string().optional(),
-    /** Orders still in work, whose readiness a route change recounts at once. */
-    orders_in_work: z.number().int().optional(),
+    /* «ЗВ-0a»'s plant-wide `route`, `ready_stage` and `orders_in_work` left with
+       «ЗВ-5c»: the scan stages are each order's own since «ЗВ-5». An older server
+       still sending them parses: unknown keys are stripped. */
 });
 export type ProductionSettings = z.infer<typeof ProductionSettingsSchema>;
 export type PickMode = 'both' | 'order';

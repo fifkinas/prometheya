@@ -6,7 +6,7 @@ are each order's own, so every case here ticks the ORDER a pack belongs to --
 the meanings are the ones «ЗВ-0a» pinned. Through the service and the routes:
 what a table takes under a short route, the new sentence for a pack that
 skipped an unticked stage, the write-off on a pack's first scan wherever it
-happens, the plant's old setting (410, and the settings keys kept full), two
+happens, the plant's old setting gone with its columns («ЗВ-5c»), two
 orders with two routes at one table, a pack without an order on the whole
 line, and an order that ships by assembly alone and still reads whole.
 """
@@ -63,17 +63,6 @@ async def an_order(db, **ticks: bool) -> ProductionOrder:
     db.add(order)
     await db.flush()
     return order
-
-
-async def set_plant_route(db, **ticks: bool) -> None:
-    """The plant's old row, ticked directly -- since «ЗВ-5» it decides nothing."""
-    settings = await production.ensure_settings(db)
-    route = Route(**{**FULL_ROUTE.flags(), **ticks})
-    settings.scan_assembly = route.assembly
-    settings.scan_welding = route.welding
-    settings.scan_soldering = route.soldering
-    settings.scan_testing = route.testing
-    await db.flush()
 
 
 async def a_table(db, kind: str) -> Workplace:
@@ -250,8 +239,6 @@ async def test_a_first_scan_at_vtk_writes_off_too(db, make_worker):
 
 
 async def test_two_orders_with_two_routes_are_judged_each_by_its_own_at_one_table(db):
-    # The plant's old row says «Збірка» alone; it decides nothing any more.
-    await set_plant_route(db, welding=False, soldering=False, testing=False)
     card = await a_card(db)
     quick = await an_order(db, welding=False, soldering=False)
     whole = await an_order(db)
@@ -269,7 +256,6 @@ async def test_two_orders_with_two_routes_are_judged_each_by_its_own_at_one_tabl
 
 
 async def test_a_pack_without_an_order_follows_the_whole_line(db):
-    await set_plant_route(db, welding=False, soldering=False, testing=False)
     card = await a_card(db)
     vtk = await a_table(db, "testing")
     packing = await a_table(db, "packing")
@@ -289,52 +275,37 @@ async def test_a_pack_without_an_order_follows_the_whole_line(db):
 
 
 # --------------------------------------------------------------------------
-# The plant's old setting
+# The plant's old setting, gone since «ЗВ-5c»
 # --------------------------------------------------------------------------
 
 
-async def test_the_settings_keep_the_whole_line_and_the_orders_in_work(
-    db, client, auth_cookie, make_worker
-):
+async def test_the_settings_no_longer_carry_the_plants_route(db, client, auth_cookie, make_worker):
+    """«ЗВ-5c» (P-183 S5): the three keys kept for one release are gone."""
     lead = await make_worker("super_admin")
-    # The plant's row ticked short: the answer is the whole line all the same.
-    await set_plant_route(db, welding=False, soldering=False, testing=False)
-    before = await db.scalar(
-        select(func.count()).select_from(ProductionOrder).where(ProductionOrder.status == "placed")
-    )
-    db.add(ProductionOrder(customer="ТОВ «Тест»", status="placed", placed_by_name="Т"))
-    await db.flush()
 
     data = (await client.get(f"{API}/settings", headers=auth_cookie(lead))).json()["data"]
 
-    assert data["route"] == {
-        "assembly": True,
-        "welding": True,
-        "soldering": True,
-        "testing": True,
-        "packing": False,
-    }
-    assert data["ready_stage"] == "ready"
-    assert data["orders_in_work"] == before + 1
+    assert "assembly_pick_mode" in data
+    assert not {"route", "ready_stage", "orders_in_work"} & set(data)
 
 
-async def test_the_plants_route_answers_410_and_writes_nothing(
-    db, client, auth_cookie, make_worker
-):
-    worker = await make_worker("worker")
+async def test_the_plants_route_is_gone_with_its_columns(db, client, auth_cookie, make_worker):
+    """«ЗВ-5c»: no 410 any more, no plant column, and nothing is journalled."""
     lead = await make_worker("super_admin", full_name="Керівник Маршруту")
     body = {"assembly": True, "welding": False, "soldering": False, "testing": True}
 
-    refused = await client.put(f"{API}/route", json=body, headers=auth_cookie(worker))
-    assert refused.status_code == 403
-
     gone = await client.put(f"{API}/route", json=body, headers=auth_cookie(lead))
-    assert gone.status_code == 410, gone.text
-    assert gone.json()["detail"] == "Етапи тепер задають у кожному замовленні — оновіть сторінку"
-    assert gone.json()["detail"] == production.ROUTE_MOVED
-    settings = await production.ensure_settings(db)
-    await db.refresh(settings)
-    assert settings.scan_welding is True and settings.scan_soldering is True
+    assert gone.status_code in (404, 405), gone.text
+    assert not hasattr(production, "ROUTE_MOVED")
+    columns = (
+        await db.execute(
+            sa_text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'production_settings' AND column_name LIKE 'scan\\_%'"
+            )
+        )
+    ).all()
+    assert columns == []
     lines = await db.scalar(
         select(func.count())
         .select_from(AdminActionLog)
@@ -409,8 +380,6 @@ async def test_an_order_of_assembled_packs_ships_by_assembly_and_stays_whole(
     ).scalar_one()
     assert line.endswith(": 3 шт, готовність за етапом «Збірка»")
 
-    # The plant's old row moving changes nothing: the order reads by its own ticks.
-    await set_plant_route(db, assembly=True, welding=True, soldering=True, testing=True)
     page = (await client.get(f"{ORDERS}/{order.id}", headers=auth_cookie(director))).json()["data"]
     assert page["status"] == "shipped"
     assert page["ready"] == 3

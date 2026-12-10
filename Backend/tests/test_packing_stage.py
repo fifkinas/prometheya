@@ -296,9 +296,9 @@ async def test_the_schema_takes_packing_alone_and_refuses_no_tick_with_the_sente
         select(ProductionOrder.scan_packing).where(ProductionOrder.id == order.id)
     )
     assert stored is True
-    # The plant's own row keeps its CHECK until «ЗВ-5c» drops the columns.
-    assert "ck_production_settings_route_not_empty" in CONSTRAINT_MESSAGES
-    assert ProductionSettings.__table__.c.scan_packing is not None
+    # «ЗВ-5c» dropped the plant's own row of ticks and its CHECK.
+    assert "ck_production_settings_route_not_empty" not in CONSTRAINT_MESSAGES
+    assert "scan_packing" not in ProductionSettings.__table__.c
 
 
 # --------------------------------------------------------------------------

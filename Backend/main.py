@@ -1012,8 +1012,8 @@ CONSTRAINT_MESSAGES = {
     "ck_production_settings_label_run_default_quantity": (
         "Кількість етикеток спочатку — від 1 до 200."
     ),
-    # «ЗВ-0a»: «Етапи зі сканером» and the stage an order shipped by.
-    "ck_production_settings_route_not_empty": "Потрібен хоча б один етап зі сканером.",
+    # «ЗВ-0a»: the stage an order shipped by; «ЗВ-5»: each order's own ticks
+    # (the plant-wide CHECK left with its columns in «ЗВ-5c»).
     "ck_production_orders_shipped_stage": "Невідомий етап відвантаження.",
     "ck_production_orders_route_not_empty": "Позначте хоча б один етап зі сканером",
     # «У-9b»: one press, one order. The service reads the token first; this is the floor.

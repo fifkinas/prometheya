@@ -1591,17 +1591,6 @@ async def current_battery(db: AsyncSession) -> BatteryConfig | None:
     return await db.get(BatteryConfig, settings.current_battery_id)
 
 
-async def _orders_in_work(db: AsyncSession) -> int:
-    return int(
-        await db.scalar(
-            select(func.count())
-            .select_from(ProductionOrder)
-            .where(ProductionOrder.status == "placed")
-        )
-        or 0
-    )
-
-
 async def settings_view(db: AsyncSession) -> dict[str, Any]:
     settings = await ensure_settings(db)
     battery = await current_battery(db)
@@ -1609,18 +1598,10 @@ async def settings_view(db: AsyncSession) -> dict[str, Any]:
         "current_battery": battery_dict(battery) if battery else None,
         "idle_after_minutes": settings.idle_after_minutes,
         "assembly_pick_mode": settings.assembly_pick_mode,
-        # «ЗВ-5» (P-183 S5): the route lives on each order now. The three keys
-        # stay for one release, filled with the whole line, so a tab still
-        # running yesterday's bundle parses; row «ЗВ-5c» drops them.
-        "route": FULL_ROUTE.view(),
-        "ready_stage": FULL_ROUTE.last,
-        "orders_in_work": await _orders_in_work(db),
+        # The route lives on each order since «ЗВ-5»; the keys `route`,
+        # `ready_stage` and `orders_in_work` it kept for one release left with
+        # «ЗВ-5c» (P-183 S5).
     }
-
-
-# «ЗВ-5» (P-183 S5): what `PUT /production/route` answers since the ticks moved
-# onto each order -- a tab opened before the deploy is told to reload.
-ROUTE_MOVED = "Етапи тепер задають у кожному замовленні — оновіть сторінку"
 
 
 async def set_pick_mode(db: AsyncSession, mode: str, actor: Worker) -> dict[str, Any]:
