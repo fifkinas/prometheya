@@ -702,10 +702,12 @@ def restriction_reading(
 
     Read where the platform keeps it. Up to Android 13 the owner's restrictions
     sit under its admin's `userRestrictions:` in `dumpsys device_policy`; since
-    Android 14's policy engine that line says `null` and UserManager holds them,
-    under «Device policy global/local restrictions:» in `dumpsys user`. Only when
-    both are silent does «Effective restrictions:» (which also carries the
-    system's own) decide, and the detail says so.
+    Android 14's policy engine that line says `null` and UserManager holds them
+    in `dumpsys user` -- the user's «Device policy restrictions:» and «Device
+    policy global restrictions:» under «Device properties:» (the older «...local
+    restrictions:» is read too). The system's own («Restrictions:», «Guest
+    restrictions:») never count. Only when both dumps are silent does «Effective
+    restrictions:» decide, and the detail says so.
     """
     wanted = [w for w in wanted if w]
     if not wanted:
@@ -713,7 +715,11 @@ def restriction_reading(
     admin = _blocks(device_policy, ("userRestrictions:",))
     owner = _blocks(
         users,
-        ("Device policy global restrictions:", "Device policy local restrictions:"),
+        (
+            "Device policy restrictions:",
+            "Device policy global restrictions:",
+            "Device policy local restrictions:",
+        ),
     )
     effective = _blocks(users, ("Effective restrictions:",))
     missing = [w for w in wanted if w not in admin | owner]

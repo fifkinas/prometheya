@@ -487,22 +487,39 @@ class Readings(unittest.TestCase):
             "        null\n"
             "      defaultEnabledRestrictionsAlreadySet={}\n"
         )
+        # Android 14's `dumpsys user`, cut from the second CI run: the user's
+        # own block, then the device-wide one under «Device properties:».
         users = (
-            "  UserInfo{0:Owner:4c13} running\n"
+            "Users:\n"
+            "  UserInfo{0:null:4c13} serialNo=0 isPrimary=true\n"
             "    Restrictions:\n"
             "      no_sms\n"
-            "    Device policy global restrictions:\n"
-            "      no_safe_boot\n"
-            "    Device policy local restrictions:\n"
+            "    Device policy restrictions:\n"
             "      no_add_user\n"
-            "      disallow_config_private_dns\n"
             "    Effective restrictions:\n"
             "      no_sms\n"
+            "      no_add_user\n"
             "      no_safe_boot\n"
+            "      disallow_config_private_dns\n"
+            "    UserProperties:\n"
+            "        mPropertiesPresent=0\n"
+            "\n"
+            "Device properties:\n"
+            "  Device policy global restrictions:\n"
+            "    no_safe_boot\n"
+            "    disallow_config_private_dns\n"
+            "  Guest restrictions:\n"
+            "    no_sms\n"
+            "    no_factory_reset\n"
         )
         holds, detail = smoke_stub.restriction_reading(wanted, engine, users)
         self.assertTrue(holds, detail)
         self.assertIn("all 3 set by the device owner", detail)
+        # The older header for the user's own block.
+        local = users.replace(
+            "Device policy restrictions:", "Device policy local restrictions:"
+        )
+        self.assertTrue(smoke_stub.restriction_reading(wanted, engine, local)[0])
         # Android 13 and older: the admin's own line carries them.
         older = engine.replace(
             "        null\n", "        no_safe_boot\n        no_add_user\n"

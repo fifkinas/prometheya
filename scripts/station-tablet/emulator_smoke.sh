@@ -276,19 +276,25 @@ s6() {
     # The beat's shell_mark moves; the page carries it; the shell asks its own route.
     if wait_for 150 reading_quiet served; then served="$(reading served)"; else served=""; fi
     control '{"screen": "off"}'
-    wait_for 60 asleep
     local dark
-    dark="$(wakefulness)"
+    if wait_for 60 asleep; then dark="went dark"; else dark="still $(wakefulness) under «off»"; fi
     # It installs only in the dark; the package manager says when.
     if wait_for 240 has_code "$V2_CODE"; then installed="versionCode $V2_CODE installed"; else installed=""; fi
+    # The new version's start lights the screen (setTurnScreenOn); with the plan
+    # still «off» the shell must put it out again itself -- a night update may
+    # not leave the tablet lit.
+    local after=""
+    if [[ -n "$installed" ]] && wait_for 60 locked_in_front && wait_for 60 asleep; then
+        after="dark again after the update: $(wakefulness)"
+    fi
     control '{"screen": "on"}'
     if wait_for 120 awake_locked_in_front; then back="back: Awake, locked, in front"; else back=""; fi
     if wait_for 60 reading_quiet version "$V2_CODE"; then version="$(reading version "$V2_CODE")"; else version=""; fi
     dump activity s6
-    if [[ -n "$served" && -n "$installed" && -n "$back" && -n "$version" ]]; then
-        record S6 PASS "$served; dark: $dark; $installed; $back; $version"
+    if [[ -n "$served" && -n "$installed" && -n "$after" && -n "$back" && -n "$version" ]]; then
+        record S6 PASS "$served; $dark; $installed; $after; $back; $version"
     else
-        record S6 FAIL "served: ${served:-$(reading served)}; dark: $dark; installed: ${installed:-no, versionCode $(installed_code)}; ${back:-back: $(wakefulness), lock $(lock_state)}; ${version:-$(reading version "$V2_CODE")}"
+        record S6 FAIL "served: ${served:-$(reading served)}; $dark; installed: ${installed:-no, versionCode $(installed_code)}; ${after:-after the update: $(wakefulness), lock $(lock_state)}; ${back:-back: $(wakefulness), lock $(lock_state)}; ${version:-$(reading version "$V2_CODE")}"
     fi
 }
 
