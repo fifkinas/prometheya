@@ -650,7 +650,7 @@ class TestViewAsOther:
         nothing was inserted in front of it»: every right added since is behind
         it, each where the day it was added put it.
         """
-        assert list(Permission)[-17:] == [
+        assert list(Permission)[-18:] == [
             Permission.VIEW_AS_OTHER,
             Permission.ERASE_LABELS,
             Permission.ASSIGN_TRADE_POSTS,
