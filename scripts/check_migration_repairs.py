@@ -823,7 +823,13 @@ FORGET_MERGE_RIGHTS = "DELETE FROM workers WHERE id IN (9481, 9482);"
 # rest. [70/86], [73/86] and [80/86] read the plant's ticks on this revision
 # rather than at head, which no longer has them.
 BEFORE_PLANT_ROUTE_DROP = "c5e9a3d71f24"
-PLANT_ROUTE_COLUMNS = ("scan_assembly", "scan_welding", "scan_soldering", "scan_testing", "scan_packing")
+PLANT_ROUTE_COLUMNS = (
+    "scan_assembly",
+    "scan_welding",
+    "scan_soldering",
+    "scan_testing",
+    "scan_packing",
+)
 PLANT_ROUTE_COUNT = (
     "SELECT count(*) FROM information_schema.columns "
     "WHERE table_name = 'production_settings' AND column_name IN "
