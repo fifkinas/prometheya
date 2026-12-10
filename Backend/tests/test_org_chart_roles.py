@@ -549,6 +549,17 @@ def assistant_migration():
     return module
 
 
+@pytest.fixture(scope="module")
+def pay_rates_migration():
+    """`e4b8c2f6a917` («БХ-2a»), loaded the same way and for the same reason."""
+    path = MIGRATION.parent / "e4b8c2f6a917_manage_pay_rates_right.py"
+    spec = importlib.util.spec_from_file_location("e4b8c2f6a917_pay_rates", path)
+    assert spec and spec.loader, path
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_the_migrations_freeze_the_same_rights(
     migration,
     print_for_others_migration,
@@ -560,6 +571,7 @@ def test_the_migrations_freeze_the_same_rights(
     office_posts_migration,
     merge_rights_migration,
     assistant_migration,
+    pay_rates_migration,
 ):
     """The copies of shape A, compared as text.
 
@@ -590,6 +602,9 @@ def test_the_migrations_freeze_the_same_rights(
     `assign_office_posts` the same way («БХ-1»). Nine deep since 07.12.2026:
     d6b3f9a2c847 seeds `merge_workers` the same way («ДЛ-2»). Ten deep since
     10.12.2026: c5e9a3d71f24 seeds `use_assistant` the same way («ПМ-1a»).
+    Eleven deep the same day: e4b8c2f6a917 seeds `manage_pay_rates` on every
+    bundle holding `export_salary` but the builtin accountant («БХ-2a»), by
+    condition rather than by a list of holders.
     """
     shipped = [permission.value for permission in BUILTIN_ROLES[SHIFT_LEAD].permissions]
 
@@ -609,6 +624,8 @@ def test_the_migrations_freeze_the_same_rights(
     assert SHIFT_LEAD in office_posts_migration.BUILTIN_HOLDERS
     assert SHIFT_LEAD in merge_rights_migration.BUILTIN_HOLDERS
     assert SHIFT_LEAD in assistant_migration.BUILTIN_HOLDERS
+    assert SHIFT_LEAD != pay_rates_migration.ACCOUNTANT
+    assert pay_rates_migration.EXPORT_SALARY in shipped
     assert shipped == declared(
         [
             *migration.SHIFT_LEAD_PERMISSIONS,
@@ -625,6 +642,7 @@ def test_the_migrations_freeze_the_same_rights(
             office_posts_migration.ASSIGN_OFFICE_POSTS,
             merge_rights_migration.MERGE_WORKERS,
             assistant_migration.USE_ASSISTANT,
+            pay_rates_migration.MANAGE_PAY_RATES,
         ]
     )
 

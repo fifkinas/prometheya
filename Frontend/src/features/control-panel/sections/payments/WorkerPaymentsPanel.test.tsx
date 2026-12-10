@@ -406,7 +406,7 @@ describe("the person's rate", () => {
         ).toBeInTheDocument();
     });
 
-    it('draws the rate disabled for the accountant, the reason under it (БХ-2a)', async () => {
+    it('draws the rate disabled for the accountant, the reason under it', async () => {
         // export_salary without manage_pay_rates: she reads the rate she pays
         // by, who set it and its history; she changes none of it.
         const started = {
@@ -443,12 +443,8 @@ describe("the person's rate", () => {
     it('draws the rate live, with no reason, for whoever holds the right', async () => {
         renderPanel();
 
-        expect(
-            await screen.findByRole('button', { name: 'Задати особисту ставку' }),
-        ).toBeEnabled();
-        expect(
-            screen.queryByText('Змінювати ставки може директор або керівник зміни'),
-        ).toBeNull();
+        expect(await screen.findByRole('button', { name: 'Задати особисту ставку' })).toBeEnabled();
+        expect(screen.queryByText('Змінювати ставки може директор або керівник зміни')).toBeNull();
     });
 
     it("shows the server's refusal as it came", async () => {

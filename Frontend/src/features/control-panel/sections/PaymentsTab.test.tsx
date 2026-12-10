@@ -725,7 +725,7 @@ describe('the date payouts are recorded from', () => {
         expect(screen.queryByText(/Борг рахується з/)).toBeNull();
     });
 
-    it('draws the date disabled for the accountant, the reason beside it (БХ-2a)', async () => {
+    it('draws the date disabled for the accountant, the reason beside it', async () => {
         // export_salary without manage_pay_rates: she pays from the date and
         // cannot move it. Never hidden, never a silent press.
         vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
@@ -752,9 +752,7 @@ describe('the date payouts are recorded from', () => {
         renderTab();
 
         expect(await screen.findByLabelText('Виплати ведуться з')).toBeEnabled();
-        expect(
-            screen.queryByText('Змінювати ставки може директор або керівник зміни'),
-        ).toBeNull();
+        expect(screen.queryByText('Змінювати ставки може директор або керівник зміни')).toBeNull();
     });
 
     it('draws an older server’s answer as before — the tile, no field', async () => {

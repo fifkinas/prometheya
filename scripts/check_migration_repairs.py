@@ -7290,11 +7290,12 @@ def main() -> int:
                 "then e4b8c2f6a917 («БХ-2a», 10.12.2026): manage_pay_rates on all three",
             )
             check(
-                post_rights("director") == 31 and post_rights("shift_supervisor") == 19,
-                "head: the director's post bundle 31 and the shift's 19 — the key reaches "
+                post_rights("director") == 32 and post_rights("shift_supervisor") == 19,
+                "head: the director's post bundle 32 and the shift's 19 — the key reaches "
                 "every post bundle at rank 5 and up that is not external, «ДЛ-2» seeds "
                 "merge_workers on both, «ЗК-1» answer_staff_requests on the director's "
-                "post alone, and «ПМ-1a» use_assistant on both",
+                "post alone, «ПМ-1a» use_assistant on both, and «БХ-2a» manage_pay_rates "
+                "on the director's post alone, the one of the two holding export_salary",
             )
             check(
                 one_of(conn, "SELECT count(*) FROM roles WHERE is_builtin") == 8

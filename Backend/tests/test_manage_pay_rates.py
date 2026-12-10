@@ -113,8 +113,8 @@ async def test_the_right_sits_beside_the_payroll_and_needs_it():
         Permission.EXPORT_SALARY,
     )
     assert RIGHT not in OWNERS_ONLY_PERMISSIONS
-    assert MIGRATION.MANAGE_PAY_RATES == RIGHT.value
-    assert MIGRATION.EXPORT_SALARY == Permission.EXPORT_SALARY.value
+    assert RIGHT.value == MIGRATION.MANAGE_PAY_RATES
+    assert Permission.EXPORT_SALARY.value == MIGRATION.EXPORT_SALARY
 
 
 async def test_every_builtin_payroll_holder_but_the_accountant_writes_the_rules():
