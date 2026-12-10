@@ -7172,23 +7172,24 @@ def main() -> int:
                 )
 
             check(
-                rights("super_admin") == 36
-                and rights("programmer") == 39
-                and rights("shift_lead") == 34,
-                "head: «Директор» 36, «Програміст» 39, «Керівник зміни» 34 — each +1 "
+                rights("super_admin") == 37
+                and rights("programmer") == 40
+                and rights("shift_lead") == 35,
+                "head: «Директор» 37, «Програміст» 40, «Керівник зміни» 35 — each +1 "
                 "assign_office_posts from b8d4f2a6c913 («БХ-1», 13.11.2026) over the counts "
                 "[32/85] reads at BEFORE_TWO_NORMS, +1 merge_workers from c8e3f1a7d529 "
                 "(«ДЛ-1b», 25.11.2026: «Програміст») or d6b3f9a2c847 («ДЛ-2», 06.12.2026: "
                 "the other two), then e4a7c9d2f816 («ЗК-1», 07.12.2026): "
                 "answer_staff_requests on «Директор» and «Програміст», answer_bug_reports "
-                "on «Програміст» alone, nothing on the shift lead",
+                "on «Програміст» alone, nothing on the shift lead; then c5e9a3d71f24 "
+                "(«ПМ-1a», 10.12.2026): use_assistant on all three",
             )
             check(
-                post_rights("director") == 30 and post_rights("shift_supervisor") == 18,
-                "head: the director's post bundle 30 and the shift's 18 — the key reaches "
+                post_rights("director") == 31 and post_rights("shift_supervisor") == 19,
+                "head: the director's post bundle 31 and the shift's 19 — the key reaches "
                 "every post bundle at rank 5 and up that is not external, «ДЛ-2» seeds "
-                "merge_workers on both, and «ЗК-1» answer_staff_requests on the director's "
-                "post alone",
+                "merge_workers on both, «ЗК-1» answer_staff_requests on the director's "
+                "post alone, and «ПМ-1a» use_assistant on both",
             )
             check(
                 one_of(conn, "SELECT count(*) FROM roles WHERE is_builtin") == 8
