@@ -95,26 +95,44 @@ if (typeof window !== 'undefined') {
     // screen), the theme toggle, and zustand's persist middleware. Each is
     // wrapped in try/catch, so their tests would have passed while silently
     // exercising the failure path instead of the real one.
+    // (Node 25 and later shadow jsdom's with a global of their own that is
+    // undefined without `--localstorage-file`; CI's Node 24 has jsdom's.)
     if (typeof globalThis.localStorage === 'undefined') {
-        const makeStorage = (): Storage => {
-            const map = new Map<string, string>();
-            return {
-                get length() {
-                    return map.size;
-                },
-                key: (i: number) => [...map.keys()][i] ?? null,
-                getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
-                setItem: (k: string, v: string) => void map.set(k, v),
-                removeItem: (k: string) => void map.delete(k),
-                clear: () => map.clear(),
-            };
-        };
+        // A class, not a plain object, and put up as `Storage` as well: a test
+        // that makes the store refuse spies on `Storage.prototype`, and must
+        // reach the store the app actually holds rather than jsdom's unused one.
+        class MemoryStorage {
+            readonly #map = new Map<string, string>();
+            get length() {
+                return this.#map.size;
+            }
+            key(i: number) {
+                return [...this.#map.keys()][i] ?? null;
+            }
+            getItem(k: string) {
+                return this.#map.get(k) ?? null;
+            }
+            setItem(k: string, v: string) {
+                this.#map.set(k, v);
+            }
+            removeItem(k: string) {
+                this.#map.delete(k);
+            }
+            clear() {
+                this.#map.clear();
+            }
+        }
 
+        Object.defineProperty(globalThis, 'Storage', {
+            configurable: true,
+            writable: true,
+            value: MemoryStorage,
+        });
         for (const name of ['localStorage', 'sessionStorage'] as const) {
             Object.defineProperty(window, name, {
                 configurable: true,
                 writable: true,
-                value: makeStorage(),
+                value: new MemoryStorage(),
             });
         }
     }
