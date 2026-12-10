@@ -59,8 +59,9 @@ boot() {
     if echo no | "$TOOLS/avdmanager" create avd --force -n "$AVD_NAME" -k "$image" > "$SMOKE_OUT/avdmanager.txt" 2>&1; then
         log "AVD made by avdmanager from $image"
     else
-        # The image was unpacked from its pinned zip, not by sdkmanager; should
-        # avdmanager not read its source.properties, the AVD is two files.
+        # The usual road on CI: avdmanager refuses with «"emulator" package must
+        # be installed!», as the emulator is the pinned zip outside the SDK, not
+        # an sdkmanager package. The AVD is just these two files.
         log "avdmanager refused (see avdmanager.txt); writing the AVD by hand"
         mkdir -p "$ANDROID_AVD_HOME/$AVD_NAME.avd"
         printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' \
