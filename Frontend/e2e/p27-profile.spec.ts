@@ -123,7 +123,7 @@ function fullCard(): Record<string, unknown> {
         },
         rates: [
             { post: 'Зварник', grade: 'Стандарт', hourly: 150 },
-            { post: 'Паяльник', grade: 'Учень', hourly: 110 },
+            { post: 'Паяльщик', grade: 'Учень', hourly: 110 },
         ],
         month: null,
         journal: [
@@ -154,7 +154,7 @@ function selfCard(): Record<string, unknown> {
             id: 21,
             full_name: 'Савчук Ярина',
             tab_no: '0121',
-            posts: ['Паяльник'],
+            posts: ['Паяльщик'],
             table: { label: 'Пайка 2_1', since: at('07:48') },
             foreman: null,
             is_self: true,
@@ -170,7 +170,7 @@ function selfCard(): Record<string, unknown> {
             tempo_min: 5.9,
             forecast: { at_tempo: '15:55', with_evening: '16:25' },
         },
-        rates: [{ post: 'Паяльник', grade: 'Стандарт', hourly: 140 }],
+        rates: [{ post: 'Паяльщик', grade: 'Стандарт', hourly: 140 }],
         month: { month: selfMonth(), shifts: 6, total: 7560 },
         journal: [
             { at: at('07:48'), text: 'Взяла стіл «Пайка 2_1»' },
@@ -244,7 +244,7 @@ async function answer(page: Page, mock: Mock): Promise<string[]> {
                     status: 'success',
                     data: [
                         { value: 'welder', label: 'Зварник' },
-                        { value: 'solderer', label: 'Паяльник' },
+                        { value: 'solderer', label: 'Паяльщик' },
                         { value: 'assembler', label: 'Комплектувальник' },
                     ],
                 });

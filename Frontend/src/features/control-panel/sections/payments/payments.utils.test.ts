@@ -91,14 +91,14 @@ describe('postsInGrid', () => {
         expect(
             postsInGrid([
                 { full_name: 'A', specialization: 'welder', post_label: 'Зварник' },
-                { full_name: 'B', specialization: 'solderer', post_label: 'Паяльник' },
+                { full_name: 'B', specialization: 'solderer', post_label: 'Паяльщик' },
                 { full_name: 'C', specialization: 'welder', post_label: 'Зварник' },
                 { full_name: 'D', specialization: null },
                 { full_name: 'E', specialization: 'free_text' },
             ]),
         ).toEqual([
             { code: 'welder', label: 'Зварник' },
-            { code: 'solderer', label: 'Паяльник' },
+            { code: 'solderer', label: 'Паяльщик' },
             { code: 'free_text', label: 'free_text' },
         ]);
     });

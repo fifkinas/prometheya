@@ -416,7 +416,7 @@ describe('RosterPanel names a post the director invented', () => {
 
         await waitFor(() => expect(foremanApi.checkSession).toHaveBeenCalled());
         expect(staffApi.getSpecializations).not.toHaveBeenCalled();
-        expect(cardOf(0)).toHaveTextContent('Паяльник');
+        expect(cardOf(0)).toHaveTextContent('Паяльщик');
         expect(cardOf(0)).not.toHaveTextContent('Мотальник');
     });
 });

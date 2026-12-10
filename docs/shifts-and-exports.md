@@ -237,7 +237,7 @@ these is recorded (audit H-2):
 
 Neither is a bug to remove — the list is meant to be editable — they are facts
 that have to be written down. Every run records them: a `salary_report_runs`
-row (period, `pricing_note` — «Ставки: Висока 180 ₴/год (Паяльник, Зварник),
+row (period, `pricing_note` — «Ставки: Висока 180 ₴/год (Паяльщик, Зварник),
 Звичайна (типова) 150 ₴/год (…); особисті ставки: 2 особи.» — who pressed the
 button and when, plus the totals; runs before «Щ» keep their pair and the
 high-rate codes), and the same sentence stamped under the sheet's own title.

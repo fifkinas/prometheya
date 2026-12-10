@@ -84,7 +84,7 @@ describe('ArchivedWorkersPanel', () => {
                 // can say whether somebody came back onto a trial or into the
                 // staff. This one puts leavers back and reads none of them.
                 restored_to: 'staff',
-                post_label: 'Паяльник',
+                post_label: 'Паяльщик',
                 is_trial_post: false,
             },
         });
@@ -227,7 +227,7 @@ describe('opening an archived person', () => {
     /**
      * Everybody the D1 migration re-pointed wears `post_N` now, five of them
      * archived. The card printed the bundle code under the post, so the one
-     * screen where a leaver's details are read said «Паяльник» and then
+     * screen where a leaver's details are read said «Паяльщик» and then
      * «post_1» directly beneath it.
      */
     it('prints no bundle line for somebody wearing their post', async () => {
@@ -240,7 +240,7 @@ describe('opening an archived person', () => {
         await userEvent.click(await screen.findByRole('button', { name: /Пішов Петро/ }));
         const card = await screen.findByRole('dialog');
 
-        expect(within(card).getByText('№ 101 · Паяльник')).toBeInTheDocument();
+        expect(within(card).getByText('№ 101 · Паяльщик')).toBeInTheDocument();
         expect(within(card).queryByText('post_1')).not.toBeInTheDocument();
     });
 
@@ -279,7 +279,7 @@ describe('opening an archived person', () => {
         const card = await screen.findByRole('dialog');
 
         await waitFor(() => expect(staffApi.getSpecializations).toHaveBeenCalled());
-        expect(within(card).getByText('№ 101 · Паяльник')).toBeInTheDocument();
+        expect(within(card).getByText('№ 101 · Паяльщик')).toBeInTheDocument();
     });
 
     it('still prints the bundle when it is one a person was given by name', async () => {

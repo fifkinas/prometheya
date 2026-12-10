@@ -31,7 +31,7 @@ vi.mock('@/api/production.api', async (importOriginal) => {
  */
 
 const POSTS = [
-    { code: 'solderer', label_uk: 'Паяльник' },
+    { code: 'solderer', label_uk: 'Паяльщик' },
     { code: 'welder', label_uk: 'Зварник' },
 ];
 
@@ -173,7 +173,7 @@ describe('PersonnelInspector in «Схема»', () => {
         expect(screen.getByText('Посади за замовчуванням')).toBeInTheDocument();
         expect(screen.getByRole('checkbox', { name: 'Зварник' })).toBeChecked();
 
-        fireEvent.click(screen.getByRole('checkbox', { name: 'Паяльник' }));
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Паяльщик' }));
 
         expect(props.onPatch).toHaveBeenCalledWith({
             ...zone,
@@ -261,7 +261,7 @@ describe('PersonnelInspector in «Люди»', () => {
             binding: {
                 worker_id: 3,
                 full_name: 'Сидоренко Ольга',
-                post_label: 'Паяльник',
+                post_label: 'Паяльщик',
                 photo_version: null,
                 bound_at: '2026-10-17T06:05:00+03:00',
             },

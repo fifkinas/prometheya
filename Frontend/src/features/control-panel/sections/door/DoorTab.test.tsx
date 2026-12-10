@@ -16,7 +16,7 @@ const person = (over: Partial<DoorRow>): DoorRow => ({
     worker_id: 1,
     full_name: 'Бойко Олена',
     specialization: 'solder',
-    post: 'Паяльник',
+    post: 'Паяльщик',
     spec_order: 3,
     presence: null,
     mark: null,

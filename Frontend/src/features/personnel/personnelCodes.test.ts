@@ -54,7 +54,7 @@ const person = (id: number, name: string, over: Partial<StaffMember> = {}): Staf
     ...over,
 });
 
-const LABELS: Record<string, string> = { solderer: 'Паяльник', welder: 'Зварник' };
+const LABELS: Record<string, string> = { solderer: 'Паяльщик', welder: 'Зварник' };
 const label = (code: string) => LABELS[code] ?? code;
 
 const onBoard = (workerId: number, z = 1): PersonnelItem => ({
@@ -119,7 +119,7 @@ describe('who «Додати людину» offers', () => {
     it('groups by post in the roster order and keeps the placed, muted', () => {
         const groups = pickerGroups(roster, [onBoard(2)], label);
 
-        expect(groups.map((g) => g.label)).toEqual(['Паяльник', 'Зварник']);
+        expect(groups.map((g) => g.label)).toEqual(['Паяльщик', 'Зварник']);
         expect(groups[0]?.people.map((p) => [p.worker.full_name, p.placed])).toEqual([
             ['Андрієнко Павло', false],
             ['Бондар Ірина', true],
@@ -303,7 +303,7 @@ const personAt = (workerId: number, x: number, y: number): PersonnelItem => ({
 
 describe('ruleChip', () => {
     const names = (id: number) => ({ 1: 'Бондар І. П.', 2: 'Шевчук О.' })[id];
-    const posts = (code: string) => ({ welder: 'Зварник', solderer: 'Паяльник' })[code] ?? code;
+    const posts = (code: string) => ({ welder: 'Зварник', solderer: 'Паяльщик' })[code] ?? code;
 
     it('says «Будь-хто» for a table with no rule', () => {
         expect(ruleChip(desk('d'), names, posts)).toBe('Будь-хто');
@@ -311,7 +311,7 @@ describe('ruleChip', () => {
 
     it('names the posts', () => {
         expect(ruleChip(desk('d', { posts: ['solderer', 'welder'] }), names, posts)).toBe(
-            'Лише: Паяльник, Зварник',
+            'Лише: Паяльщик, Зварник',
         );
     });
 

@@ -120,6 +120,8 @@ async def table_response(
 # «Керівник» line below now names nobody, and stays because this map is frozen
 # by definition: a caller that hands in a row still labelled the old way must
 # land on the old place, not at the bottom of the sheet with the free text.
+# The same holds for «Паяльник» and «Старший паяльник», written «Паяльщик» and
+# «Старший паяльщик» since P-192 (10.12.2026): both spellings keep the place.
 _ROLE_PRIORITY_FALLBACK = {
     "Директор": 1,
     "Керівник": 2,
@@ -128,8 +130,10 @@ _ROLE_PRIORITY_FALLBACK = {
     "Груп лідер": 5,
     "Продукт інженер": 6,
     "Індастріал інженер": 7,
+    "Старший паяльщик": 8,
     "Старший паяльник": 8,
     "Старший зварник": 9,
+    "Паяльщик": 10,
     "Паяльник": 10,
     "Зварник": 11,
     "Оператор позиції комплектування": 12,

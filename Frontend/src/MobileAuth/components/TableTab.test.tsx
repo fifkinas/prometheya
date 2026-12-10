@@ -551,13 +551,13 @@ describe('TableTab', () => {
             table({
                 binding: {
                     ...seated.binding!,
-                    allowed_posts_labels: ['Зварник', 'Паяльник'],
+                    allowed_posts_labels: ['Зварник', 'Паяльщик'],
                 },
             }),
         );
 
         expect(
-            await screen.findByText('Стіл відкрито для: Зварник, Паяльник.'),
+            await screen.findByText('Стіл відкрито для: Зварник, Паяльщик.'),
         ).toBeInTheDocument();
     });
 

@@ -241,7 +241,7 @@ describe('putting a failed trainee back on the trial', () => {
                 full_name: 'Стажер Степан',
                 unique_code: '301',
                 restored_to: 'staff',
-                post_label: 'Паяльник',
+                post_label: 'Паяльщик',
                 is_trial_post: false,
             },
         });

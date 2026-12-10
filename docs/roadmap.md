@@ -65,6 +65,7 @@ in its own 06:30 window now that Л-2d is on the plant → Л-3 beside З; Л-2a
 | Item | What | Status | Date |
 |---|---|---|---|
 | Л-2b | The control panel right inside «Бригадир» — not built: the panel stays per person, К-N6 keeps a hand tick across a post change (owner, 12.09.2026) | deferred | 12.09.2026 |
+| Л-4 | The post is written «Паяльщик», the official form of ДК 003:2010 «Класифікатор професій» (code 7212) — owner 10.12.2026, plan P-192: every form on the site («Паяльщик конекторів», «Старший паяльщик», the group «Паяльщики», the trainee «Стажер паяльщик»); the tool stays «паяльник». Migration `c9f4e2a7b318` renames the seeded posts and their bundles by code and rewrites hand-typed post and bundle labels naming the person with their case kept, skipping a rename that would read like another post; an old «Паяльник» renders «Паяльщик» on the client. The journal and past exports stay as written | on dev | 10.12.2026 |
 
 ## Batch О — the floor: network, hall, universal station, robustness (18.09.2026)
 

@@ -17,7 +17,7 @@ from database.models import TaskType
 # these two lines are what a fresh process reads before its first refresh.
 # Removing them would print raw English in a roster or a sheet in that window.
 ROLE_TRANSLATIONS = {
-    "solderer": "Паяльник",
+    "solderer": "Паяльщик",
     "welder": "Зварник",
     "handyman": "Різноробочий",
     "packer": "Пакувальник",
@@ -25,10 +25,10 @@ ROLE_TRANSLATIONS = {
     "feeder": "Фідер",
     "assembler": "Оператор позиції комплектування",
     "trainee": "Стажер",
-    "connector_solderer": "Паяльник конекторів",
+    "connector_solderer": "Паяльщик конекторів",
     "storekeeper": "Комірник",
     "student": "Студент",
-    "senior_solderer": "Старший паяльник",
+    "senior_solderer": "Старший паяльщик",
     "senior_welder": "Старший зварник",
     "group_leader": "Груп лідер",
     "industrial_engineer": "Індастріал інженер",

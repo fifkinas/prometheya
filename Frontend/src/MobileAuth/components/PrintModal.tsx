@@ -92,7 +92,7 @@ export function PrintModal({
                             setPrintStep('AMOUNT');
                         }}
                     >
-                        Паяльник
+                        Паяльщик
                     </Button>
                     <Button
                         size="xl"

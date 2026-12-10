@@ -11,7 +11,7 @@ function question(id: number): TraineePromotion {
         worker_id: id,
         worker_name: `Стажер ${id}`,
         spec_code: 'trial_solderer',
-        spec_label: 'Стажер паяльник',
+        spec_label: 'Стажер паяльщик',
         qualifying_days: 5,
         ended_on: '2026-09-20',
         choices: [],

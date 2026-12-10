@@ -640,7 +640,7 @@ async def test_a_senior_resets_own_people_only_and_never_himself(
         "senior", specialization="senior_welder", granted_permissions=["manage_pay_rates"]
     )
     welder = await make_worker(specialization="welder")
-    solderer = await make_worker(specialization="solderer", full_name="Паяльник Іван")
+    solderer = await make_worker(specialization="solderer", full_name="Паяльщик Іван")
 
     own = await reset(client, auth_cookie(senior), welder.id, ago(0))
     other = await reset(client, auth_cookie(senior), solderer.id, ago(0))
@@ -650,7 +650,7 @@ async def test_a_senior_resets_own_people_only_and_never_himself(
     assert own.status_code == 200, own.text
     assert other.status_code == 403
     assert other.json()["detail"] == (
-        "Паяльник Іван — не ваша дільниця; баланс скидає бригадир або керівник зміни."
+        "Паяльщик Іван — не ваша дільниця; баланс скидає бригадир або керівник зміни."
     )
     assert himself.status_code == 403
     assert himself.json()["detail"] == norm_balance.RESET_SELF

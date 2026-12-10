@@ -163,7 +163,7 @@ async def test_a_narrowed_table_is_refused_with_the_bind_s_own_sentence(
     client, db, make_worker, device_cookie
 ):
     await post(db, "tt_welder", "Зварник ТТ", group="welder")
-    await post(db, "tt_solderer", "Паяльник ТТ", group="solderer")
+    await post(db, "tt_solderer", "Паяльщик ТТ", group="solderer")
     welder = await make_worker("worker", specialization="tt_welder")
     table = await make_table(db, kind="soldering", allowed=["tt_solderer"])
 
@@ -181,7 +181,7 @@ async def test_a_narrowed_table_is_refused_with_the_bind_s_own_sentence(
 
 
 async def test_the_allowed_post_may_take_the_narrowed_table(client, db, make_worker, device_cookie):
-    await post(db, "tt_solderer", "Паяльник ТТ", group="solderer")
+    await post(db, "tt_solderer", "Паяльщик ТТ", group="solderer")
     solderer = await make_worker("worker", specialization="tt_solderer")
     table = await make_table(db, kind="soldering", allowed=["tt_solderer"])
 
@@ -192,7 +192,7 @@ async def test_the_allowed_post_may_take_the_narrowed_table(client, db, make_wor
 
 
 async def test_a_trainee_heading_for_the_trade_may_take_it(client, db, make_worker, device_cookie):
-    await post(db, "tt_solderer", "Паяльник ТТ", group="solderer")
+    await post(db, "tt_solderer", "Паяльщик ТТ", group="solderer")
     await post(db, "tt_trainee", "Стажер ТТ", is_trainee=True, trainee_next_posts=["tt_solderer"])
     trainee = await make_worker("worker", specialization="tt_trainee")
     table = await make_table(db, kind="soldering", allowed=["tt_solderer"])
@@ -217,7 +217,7 @@ async def test_a_switched_off_table_is_sent_refused(client, db, make_worker, dev
 async def test_the_post_facts_are_read_once_for_the_whole_list(
     client, db, make_worker, device_cookie
 ):
-    await post(db, "tt_solderer", "Паяльник ТТ", group="solderer")
+    await post(db, "tt_solderer", "Паяльщик ТТ", group="solderer")
     await post(db, "tt_welder", "Зварник ТТ", group="welder")
     welder = await make_worker("worker", specialization="tt_welder")
     for _ in range(5):
@@ -300,7 +300,7 @@ async def test_a_trainee_s_zone_is_the_trade_he_is_heading_for(
 ):
     await post(db, "tt_welder", "Зварник ТТ", group="welder")
     await post(db, "tt_welder2", "Старший зварник ТТ", group="welder")
-    await post(db, "tt_solderer", "Паяльник ТТ", group="solderer")
+    await post(db, "tt_solderer", "Паяльщик ТТ", group="solderer")
     await post(
         db, "tt_one", "Стажер ТТ", is_trainee=True, trainee_next_posts=["tt_welder", "tt_welder2"]
     )

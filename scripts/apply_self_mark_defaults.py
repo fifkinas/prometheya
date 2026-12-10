@@ -5,7 +5,7 @@
     docker compose exec -T -w /app backend python apply_self_mark_defaults.py --apply
 
 «Ч-1» (16.10.2026) makes the switch follow the post: a card created on, or
-moved onto, «Старший паяльник», «Старший зварник» or «Груп лідер» starts with
+moved onto, «Старший паяльщик», «Старший зварник» or «Груп лідер» starts with
 it on. Cards that reached those posts before the deploy kept false. This
 script finds exactly them — live rows on the three posts with the switch off —
 and nothing else: another post's true (the live shift lead and HR, Х-M's

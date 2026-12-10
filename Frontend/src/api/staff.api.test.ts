@@ -102,7 +102,7 @@ describe('postOptions', () => {
  */
 describe('postOptions, grouped, with the office key', () => {
     const headings = [
-        { key: 'solderer', label: 'Паяльники' },
+        { key: 'solderer', label: 'Паяльщики' },
         { key: 'welder', label: 'Зварники' },
         { key: 'handyman', label: 'Різноробочі' },
         { key: 'feeder', label: 'Фідери' },
@@ -124,7 +124,7 @@ describe('postOptions, grouped, with the office key', () => {
         { value: 'packer', label: 'Пакувальник', default_role_rank: 0, heading: 'none' },
         { value: 'welder', label: 'Зварник', default_role_rank: 0, heading: 'welder' },
         { value: 'trainee', label: 'Стажер', default_role_rank: 0, heading: 'trainee' },
-        { value: 'solderer', label: 'Паяльник', default_role_rank: 0, heading: 'solderer' },
+        { value: 'solderer', label: 'Паяльщик', default_role_rank: 0, heading: 'solderer' },
         {
             value: 'order_clerk',
             label: 'Менеджер замовлень заводу',
@@ -150,7 +150,7 @@ describe('postOptions, grouped, with the office key', () => {
         );
 
         expect(options.map((o) => o.group)).toEqual([
-            'Паяльники',
+            'Паяльщики',
             'Зварники',
             'Стажери',
             'Керівництво',

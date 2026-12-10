@@ -44,7 +44,7 @@ vi.mock('@/api/people.api', () => ({
                     full_name: 'Іван Коментований',
                     photo_version: 2,
                     tab_no: 'W-5',
-                    posts: ['Паяльник'],
+                    posts: ['Паяльщик'],
                     table: null,
                     foreman: null,
                     is_self: false,
@@ -602,14 +602,14 @@ describe('AttendanceTab post-group chips', () => {
         expect(screen.queryByRole('button', { name: 'Керівництво' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Зварники' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Інші' })).not.toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Паяльники' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Паяльщики' })).toBeInTheDocument();
     });
 
     it('offers the group leader neither management nor the two led trades', () => {
         renderChips(['handyman', 'feeder', 'preparator', 'trainee'], new Set());
 
         expect(screen.queryByRole('button', { name: 'Керівництво' })).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Паяльники' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Паяльщики' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Зварники' })).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Інші' })).toBeInTheDocument();
     });
@@ -964,7 +964,7 @@ describe('AttendanceTab row targets', () => {
     it('opens the card from the post badge too', async () => {
         renderTab({ workers: [worker] });
 
-        await userEvent.click(screen.getByText('Паяльник'));
+        await userEvent.click(screen.getByText('Паяльщик'));
 
         expect(
             await screen.findByRole('dialog', { name: 'Картка людини: Іван Коментований' }),
@@ -1099,7 +1099,7 @@ describe('AttendanceTab moves its filters to the thumb', () => {
         const sheet = await openSheet();
         expect(within(sheet).getByRole('switch', { name: /^Присутні \d+$/ })).toBeInTheDocument();
         expect(within(sheet).getByRole('switch', { name: /^Відсутні \d+$/ })).toBeInTheDocument();
-        expect(within(sheet).getByRole('button', { name: 'Паяльники' })).toBeInTheDocument();
+        expect(within(sheet).getByRole('button', { name: 'Паяльщики' })).toBeInTheDocument();
         // The chip row no longer carries them, so the sheet hides them nowhere.
         expect(within(sheet).getByText('Статус').parentElement!.className).not.toContain(
             'md:hidden',
@@ -1418,7 +1418,7 @@ describe('AttendanceTab after «Р-27» pass 2', () => {
         renderTab({ workers: [welder, worker], rosterInTab: 2 });
 
         expect(screen.getByText('Зварник · 1')).toBeInTheDocument();
-        expect(screen.getByText('Паяльник · 1')).toBeInTheDocument();
+        expect(screen.getByText('Паяльщик · 1')).toBeInTheDocument();
     });
 
     it('sums the day above the list', () => {

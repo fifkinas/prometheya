@@ -79,7 +79,7 @@ PEOPLE = {
     "seeker": ("e2e_916", "e2e_Зварник Шукач", "worker", "welder", None),
     # «СК-6»: seated by a badge on the station's scanner, never by a phone. A
     # table of their own, so the seat ends nobody else's.
-    "badged": ("e2e_917", "e2e_Паяльник Бейджовий", "worker", "solderer", None),
+    "badged": ("e2e_917", "e2e_Паяльщик Бейджовий", "worker", "solderer", None),
     # «Р-27» pass 2: a welder halfway through the day -- seated, six welds
     # minutes apart -- so the phone's hero, «До норми» and the table card, and
     # the foreman's output and forecast lines, have something to draw. A

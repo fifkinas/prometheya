@@ -40,7 +40,7 @@ vi.mock('@/api/home.api', () => ({
 const CHECK: HomeCheck = {
     status: 'success',
     full_name: 'Тест Людина',
-    specialization_label: 'Паяльник',
+    specialization_label: 'Паяльщик',
     home: true,
     expires_at: '2027-02-14T09:12:00+02:00',
     days: 90,
@@ -54,7 +54,7 @@ const PAY: MyPay = {
             date: '2026-11-03',
             hours: 8,
             spec_code: 'solderer',
-            spec_label: 'Паяльник',
+            spec_label: 'Паяльщик',
             amount: 1440,
             paid: false,
             payout_id: null,
@@ -94,7 +94,7 @@ describe('HomeCabinet', () => {
             full_name: 'Тест Людина',
             unique_code: '027',
             specialization: 'solderer',
-            specialization_label: 'Паяльник',
+            specialization_label: 'Паяльщик',
             phone: '+380501112233',
             email: null,
         });

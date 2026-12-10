@@ -46,7 +46,7 @@ vi.mock('@/features/staff/api/staffQueries', () => ({
 
 // The group names the server ships beside the dictionary («Р-20»).
 const GROUPS = [
-    { code: 'solderer', label: 'Паяльники' },
+    { code: 'solderer', label: 'Паяльщики' },
     { code: 'welder', label: 'Зварники' },
     { code: 'handyman', label: 'Різноробочі' },
     { code: 'feeder', label: 'Фідери' },
@@ -116,7 +116,7 @@ function postRequest(over: Partial<PostDeletionRequest> = {}): PostDeletionReque
         spec_code: 'solderer',
         spec_label: 'Паяльщик',
         requested_by_name: 'Шпак Жанна Іванівна',
-        reason: 'Дубль посади «Паяльник»',
+        reason: 'Дубль посади «Паяльщик»',
         status: 'open',
         created_at: '2026-09-25T10:15:00+03:00',
         decided_by_name: null,
@@ -791,7 +791,7 @@ describe('SpecializationsPanel — groups and «Права як у» («Р-20»)
     it('files each post under its group on the row', async () => {
         renderPanel();
 
-        expect(await screen.findByText('Паяльники · типова посада групи')).toBeInTheDocument();
+        expect(await screen.findByText('Паяльщики · типова посада групи')).toBeInTheDocument();
         expect(screen.getByText('Група не задана')).toBeInTheDocument();
     });
 
@@ -936,7 +936,7 @@ describe('SpecializationsPanel — post requests («Р-16»)', () => {
         });
         renderPanel();
 
-        expect(await screen.findByText(/Дубль посади «Паяльник»/)).toBeInTheDocument();
+        expect(await screen.findByText(/Дубль посади «Паяльщик»/)).toBeInTheDocument();
         expect(screen.getByText(/Шпак Жанна Іванівна/)).toBeInTheDocument();
         expect(
             screen.getByText('Чекає на рішення керівника зміни або директора.'),
@@ -1054,8 +1054,8 @@ describe('SpecializationsPanel trainee days', () => {
                 },
                 {
                     id: 3,
-                    value: 'стажер-паяльник',
-                    label: 'Стажер-паяльник',
+                    value: 'стажер-паяльщик',
+                    label: 'Стажер-паяльщик',
                     is_retired: false,
                     pay_rate_id: 2,
                     pay_rate_label: 'Звичайна',
@@ -1074,7 +1074,7 @@ describe('SpecializationsPanel trainee days', () => {
     it('draws the field on a trainee post only', async () => {
         renderPanel();
 
-        expect(await screen.findByLabelText('Днів стажування: Стажер-паяльник')).toHaveValue(7);
+        expect(await screen.findByLabelText('Днів стажування: Стажер-паяльщик')).toHaveValue(7);
         expect(screen.queryByLabelText('Днів стажування: Паяльщик')).not.toBeInTheDocument();
     });
 
@@ -1082,7 +1082,7 @@ describe('SpecializationsPanel trainee days', () => {
         vi.mocked(staffApi.setSpecializationTraineeDays).mockResolvedValue({ status: 'success' });
         renderPanel();
 
-        const field = await screen.findByLabelText('Днів стажування: Стажер-паяльник');
+        const field = await screen.findByLabelText('Днів стажування: Стажер-паяльщик');
         await userEvent.clear(field);
         await userEvent.type(field, '10');
         await userEvent.tab();
@@ -1095,7 +1095,7 @@ describe('SpecializationsPanel trainee days', () => {
     it('names a number out of range and never sends it', async () => {
         renderPanel();
 
-        const field = await screen.findByLabelText('Днів стажування: Стажер-паяльник');
+        const field = await screen.findByLabelText('Днів стажування: Стажер-паяльщик');
         await userEvent.clear(field);
         await userEvent.type(field, '61');
         await userEvent.tab();
@@ -1108,7 +1108,7 @@ describe('SpecializationsPanel trainee days', () => {
         renderPanel();
 
         await userEvent.click(
-            await screen.findByRole('button', { name: 'Про посаду: Стажер-паяльник' }),
+            await screen.findByRole('button', { name: 'Про посаду: Стажер-паяльщик' }),
         );
 
         const dialog = within(screen.getByRole('dialog'));

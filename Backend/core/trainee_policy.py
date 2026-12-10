@@ -95,7 +95,7 @@ def promotion_refusal(
 
     `default_role_code` is the post's entry in «Довідник посад», and since
     «Ж-1b» (05.09.2026) it is what decides this on its own. A post is not
-    management because of its name: «Груп лідер» and «Старший паяльник» are
+    management because of its name: «Груп лідер» and «Старший паяльщик» are
     ordinary dictionary rows whose default bundle hands out rank, and
     registering somebody onto one is how the plant makes a foreman. A trial
     period ending on a tablet may not do that, whatever the dictionary says

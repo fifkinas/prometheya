@@ -38,7 +38,7 @@ const MONTH = {
     month: '2026-08',
     days: AUGUST,
     groups: [
-        { code: 'solderer', label: 'Паяльники' },
+        { code: 'solderer', label: 'Паяльщики' },
         { code: 'welder', label: 'Зварники' },
         { code: 'handyman', label: 'Різноробочі' },
     ],
@@ -414,7 +414,7 @@ describe('narrowing the grid', () => {
             worker_id: 2,
             full_name: 'Ковальова Наталія',
             specialization: 'solderer',
-            post_label: 'Паяльник',
+            post_label: 'Паяльщик',
             group_code: 'solderer',
             employment_kind: 'unofficial',
             period_amount: 5000,

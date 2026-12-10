@@ -59,7 +59,7 @@ describe('SalaryRunsList', () => {
     });
 
     it('names a run made since «Щ» by its rates sentence, not by a pair', async () => {
-        const note = 'Ставки: Висока 180 ₴/год (Паяльник), Звичайна 150 ₴/год (типова).';
+        const note = 'Ставки: Висока 180 ₴/год (Паяльщик), Звичайна 150 ₴/год (типова).';
         vi.mocked(directorApi.getSalaryRuns).mockResolvedValue([
             run({ rate_high: null, rate_low: null, high_rate_codes: [], pricing_note: note }),
         ]);

@@ -58,6 +58,16 @@ the dictionary — a screen that needs a job title reads it from there rather th
 writing its own copy, which is what left four different spellings of the same
 post on four different screens.
 
+**A job title is the official one** (owner, 10.12.2026: «должно быть все
+официально»). The person who solders is «Паяльщик» since P-192 («Л-4»): that
+is how the national classifier of professions — ДК 003:2010 «Класифікатор
+професій», code 7212 — writes the profession, read twice on 10.12.2026. Every
+form follows it: «Паяльщик конекторів», «Старший паяльщик», the group
+«Паяльщики», паяльщика, паяльщику, паяльщиком, паяльщиків. The tool keeps its
+own word — «паяльник» is the soldering iron, as in the instruction «Перевірка
+паяльника». Migration `c9f4e2a7b318` rewrote the stored labels; the action
+journal, past exports and the requests' copies of a post stay as written.
+
 ## Where the line runs
 
 **English** — everything only developers ever read:

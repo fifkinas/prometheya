@@ -26,12 +26,12 @@ export type PrintFor = 'plant' | 'trade' | 'nobody';
 
 /** The two label series the printer accepts, under their post labels. */
 export const ROLES: { value: PrintRole; label: string }[] = [
-    { value: 'solderer', label: 'Паяльник' },
+    { value: 'solderer', label: 'Паяльщик' },
     { value: 'welder', label: 'Зварник' },
 ];
 
 const ROLE_LABELS: Record<PrintRole, string> = {
-    solderer: 'Паяльник',
+    solderer: 'Паяльщик',
     welder: 'Зварник',
 };
 

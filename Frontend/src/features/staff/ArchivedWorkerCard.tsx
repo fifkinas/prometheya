@@ -114,7 +114,7 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
                             </p>
                             {/* The named bundle, when there is one to name.
                                 A post-bundle wearer gets nothing here: the
-                                line above already says «Паяльник», and this
+                                line above already says «Паяльщик», and this
                                 one would have repeated it — or, before the
                                 label repair, printed `post_1`. */}
                             {systemRoleLabel(data.system_role) && (

@@ -43,8 +43,8 @@ async def test_a_self_mark_survives_a_look_at_the_foreman_panel(db, make_worker)
     programmer_id, code = programmer.id, programmer.unique_code
     # Two line workers: the programmer's roster is the whole plant, so a panel
     # open that prefills rows would write two «present, 9 h» claims he never made.
-    await make_worker("worker", full_name="Паяльник Один")
-    await make_worker("worker", full_name="Паяльник Два")
+    await make_worker("worker", full_name="Паяльщик Один")
+    await make_worker("worker", full_name="Паяльщик Два")
 
     await self_attendance.mark_own_attendance(
         db, programmer, AttendanceUpdate(is_present=True, hours=9, minutes=0)

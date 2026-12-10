@@ -30,8 +30,8 @@ const question = (over: Partial<TraineePromotion> = {}): TraineePromotion => ({
     qualifying_days: 5,
     ended_on: '2026-08-20',
     choices: [
-        { code: 'solderer', label: 'Паяльник' },
-        { code: 'connector_solderer', label: 'Паяльник конекторів' },
+        { code: 'solderer', label: 'Паяльщик' },
+        { code: 'connector_solderer', label: 'Паяльщик конекторів' },
     ],
     ...over,
 });
@@ -59,7 +59,7 @@ beforeEach(() => {
         status: 'success',
         worker_name: 'Коваль Петро',
         chosen_spec: 'solderer',
-        chosen_label: 'Паяльник',
+        chosen_label: 'Паяльщик',
     });
     failTraineePromotion.mockReset();
     failTraineePromotion.mockResolvedValue({
@@ -90,8 +90,8 @@ describe('TraineePromotionModal', () => {
     it('offers only the posts the server said it would accept', async () => {
         show([question()]);
 
-        expect(await screen.findByRole('button', { name: 'Паяльник' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Паяльник конекторів' })).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: 'Паяльщик' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Паяльщик конекторів' })).toBeInTheDocument();
         // Not «Зварник», not «Бригадир», not anything the screen composed
         // itself: the list is the server's, filtered against the live
         // dictionary and against the posts that hand out authority.
@@ -103,7 +103,7 @@ describe('TraineePromotionModal', () => {
 
         expect(await screen.findByRole('button', { name: 'Підтвердити посаду' })).toBeDisabled();
 
-        await userEvent.click(screen.getByRole('button', { name: 'Паяльник конекторів' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Паяльщик конекторів' }));
 
         expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeEnabled();
     });
@@ -164,7 +164,7 @@ describe('TraineePromotionModal', () => {
     it('sends the code of the post that was pressed', async () => {
         show([question()]);
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Паяльник конекторів' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Паяльщик конекторів' }));
         await userEvent.click(screen.getByRole('button', { name: 'Підтвердити посаду' }));
 
         await waitFor(() => {
@@ -192,7 +192,7 @@ describe('TraineePromotionModal', () => {
         const second = question({ id: 2, worker_name: 'Друга Людина' });
         const { rerender } = show([first, second]);
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Паяльник' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Паяльщик' }));
         await userEvent.click(screen.getByRole('button', { name: 'Підтвердити посаду' }));
         await waitFor(() => expect(resolveTraineePromotion).toHaveBeenCalled());
 
@@ -220,11 +220,11 @@ describe('TraineePromotionModal', () => {
 
     it('says what went wrong when somebody else answered first', async () => {
         resolveTraineePromotion.mockRejectedValue(
-            new Error('Це вже вирішив(ла) Бригадир Перший: «Паяльник»'),
+            new Error('Це вже вирішив(ла) Бригадир Перший: «Паяльщик»'),
         );
         show([question()]);
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Паяльник' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Паяльщик' }));
         await userEvent.click(screen.getByRole('button', { name: 'Підтвердити посаду' }));
 
         expect(await screen.findByText(/Бригадир Перший/)).toBeInTheDocument();
@@ -334,10 +334,10 @@ describe('TraineePromotionModal — group first, post second («Р-20»)', () =>
             choices: [
                 { code: 'welder', label: 'Зварник', group_code: 'welder', is_group_default: true },
                 { code: 'spot_welder', label: 'Точковий зварник', group_code: 'welder' },
-                { code: 'solderer', label: 'Паяльник', group_code: 'solderer' },
+                { code: 'solderer', label: 'Паяльщик', group_code: 'solderer' },
             ],
             groups: [
-                { code: 'solderer', label: 'Паяльники', default_code: null },
+                { code: 'solderer', label: 'Паяльщики', default_code: null },
                 { code: 'welder', label: 'Зварники', default_code: 'welder' },
             ],
         });
@@ -382,12 +382,12 @@ describe('TraineePromotionModal — group first, post second («Р-20»)', () =>
     it('waits for a post in a group that has no default', async () => {
         show([grouped()]);
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Паяльники' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Паяльщики' }));
 
         expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeDisabled();
         expect(screen.getByText(/типової посади в цій групі немає/)).toBeInTheDocument();
 
-        await userEvent.click(screen.getByRole('button', { name: 'Паяльник' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Паяльщик' }));
         expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeEnabled();
     });
 
@@ -396,7 +396,7 @@ describe('TraineePromotionModal — group first, post second («Р-20»)', () =>
 
         await userEvent.click(await screen.findByRole('button', { name: 'Зварники' }));
         await userEvent.click(screen.getByRole('button', { name: 'Точковий зварник' }));
-        await userEvent.click(screen.getByRole('button', { name: 'Паяльники' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Паяльщики' }));
 
         // A welder's post riding along into the solderers' group would be one
         // tap from a promotion nobody picked.

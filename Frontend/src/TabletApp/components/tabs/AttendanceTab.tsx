@@ -371,7 +371,7 @@ export default function AttendanceTab({
     // What the «Всі фільтри» badge counts below `md`: groups switched fully
     // off, plus each list switched off. Groups and not posts - a chip writes
     // every post of its group at once, so counting posts would read «11» for
-    // one tap on «Паяльники».
+    // one tap on «Паяльщики».
     const hiddenFilters =
         MACRO_CATS.filter(
             (cat) => (categorySpecs[cat.key]?.length ?? 0) > 0 && !isCategoryActive(cat.key),

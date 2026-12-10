@@ -94,7 +94,7 @@ async def test_a_post_outside_the_list_is_refused_with_the_list_and_the_repair(d
 
     detail = str(refused.value.detail)
     assert "Зварник" in detail and "Старший зварник" in detail
-    assert "Паяльник" in detail  # the person's own post, so he knows why
+    assert "Паяльщик" in detail  # the person's own post, so he knows why
     assert "Бригадир може відкрити стіл" in detail
     assert refused.value.status_code == 409
     rows = (await db.execute(select(Binding).where(Binding.workplace_id == table.id))).all()
@@ -143,7 +143,7 @@ async def test_a_trainee_fed_into_the_allowed_trade_is_admitted(db, make_worker)
 
 
 async def test_a_trainee_fed_into_another_trade_is_refused(db, make_worker):
-    await trainee_post(db, "trainee_s", ["solderer"], "Стажер паяльника")
+    await trainee_post(db, "trainee_s", ["solderer"], "Стажер паяльщика")
     worker = await make_worker("worker", specialization="trainee_s")
     table = await make_workplace(db, allowed=["welder"])
 
@@ -299,7 +299,7 @@ async def test_the_panel_is_offered_the_posts_it_may_narrow_to(db):
 
 
 async def test_the_options_carry_the_trade_the_two_presets_tick(db):
-    """«Зварники» and «Паяльники» tick codes, and the server decides which.
+    """«Зварники» and «Паяльщики» tick codes, and the server decides which.
 
     `print_roles.print_role_for` is the dictionary's own answer and the one the
     label picker already uses; a second map in the panel is how the server's
@@ -308,9 +308,9 @@ async def test_the_options_carry_the_trade_the_two_presets_tick(db):
     """
     for code, label, group, trainee, feeds in (
         ("welder", "Зварник", "welder", False, None),
-        ("connector_solderer", "Паяльник конекторів", "solderer", False, None),
+        ("connector_solderer", "Паяльщик конекторів", "solderer", False, None),
         ("packer", "Пакувальник", None, False, None),
-        ("trainee_s2", "Стажер паяльника", None, True, ["solderer"]),
+        ("trainee_s2", "Стажер паяльщика", None, True, ["solderer"]),
     ):
         await db.execute(delete(Specialization).where(Specialization.code == code))
         db.add(

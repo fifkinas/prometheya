@@ -308,7 +308,7 @@ describe('TraineePromotionsPanel — group first, post second («Р-20»)', () =
             { code: 'solderer', label: 'Паяльщик', group_code: 'solderer' },
         ],
         groups: [
-            { code: 'solderer', label: 'Паяльники', default_code: null },
+            { code: 'solderer', label: 'Паяльщики', default_code: null },
             { code: 'welder', label: 'Зварники', default_code: 'welder' },
         ],
     };
@@ -354,7 +354,7 @@ describe('TraineePromotionsPanel — group first, post second («Р-20»)', () =
         vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([GROUPED]);
         renderPanel();
 
-        await user.selectOptions(await screen.findByLabelText('Група посади'), 'Паяльники');
+        await user.selectOptions(await screen.findByLabelText('Група посади'), 'Паяльщики');
         expect(screen.getByRole('button', { name: 'Змінити посаду' })).toBeDisabled();
 
         await user.selectOptions(screen.getByLabelText('Нова посада'), 'Паяльщик');

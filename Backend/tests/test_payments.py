@@ -929,7 +929,7 @@ class TestAPeriodNotAMonth:
         """The viewer holds `export_salary`, which does not open the post
         dictionary — so the grid itself names the post and its group."""
         await make_post(
-            "pay_p3", is_high_rate=False, label_uk="Паяльник плат", group_code="solderer"
+            "pay_p3", is_high_rate=False, label_uk="Паяльщик плат", group_code="solderer"
         )
         foreman = await make_worker("sub_admin")
         person = await make_worker("worker", specialization="pay_p3", employment_kind="official")
@@ -940,13 +940,13 @@ class TestAPeriodNotAMonth:
         grid = await payments.month_grid(db, days_ago(2))
 
         [row] = [r for r in grid["people"] if r["worker_id"] == person.id]
-        assert row["post_label"] == "Паяльник плат"
+        assert row["post_label"] == "Паяльщик плат"
         assert row["group_code"] == "solderer"
         assert row["employment_kind"] == "official"
         [free] = [r for r in grid["people"] if r["worker_id"] == loose.id]
         assert free["post_label"] == "pay_free_text_post"
         assert free["group_code"] is None
-        assert {"code": "solderer", "label": "Паяльники"} in grid["groups"]
+        assert {"code": "solderer", "label": "Паяльщики"} in grid["groups"]
 
     async def test_a_quarter_is_the_longest_period(self, db):
         first = date(2026, 6, 1)

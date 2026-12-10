@@ -197,7 +197,7 @@ describe('BadgeSheetDialog («Т-8»)', () => {
     it('filters by post and by surname', async () => {
         vi.mocked(adminApi.getBadgeSheetPeople).mockResolvedValue([
             person(1),
-            person(2, { post: 'solderer', post_label: 'Паяльник' }),
+            person(2, { post: 'solderer', post_label: 'Паяльщик' }),
         ]);
         const user = userEvent.setup();
         renderDialog();

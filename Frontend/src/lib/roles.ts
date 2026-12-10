@@ -98,9 +98,9 @@ export const SPECIALIZATIONS = [
     { value: 'order_clerk', label: 'Менеджер замовлень заводу' },
     { value: 'product_engineer', label: 'Продукт інженер' },
     { value: 'industrial_engineer', label: 'Індастріал інженер' },
-    { value: 'senior_solderer', label: 'Старший паяльник' },
+    { value: 'senior_solderer', label: 'Старший паяльщик' },
     { value: 'senior_welder', label: 'Старший зварник' },
-    { value: 'solderer', label: 'Паяльник' },
+    { value: 'solderer', label: 'Паяльщик' },
     { value: 'welder', label: 'Зварник' },
     { value: 'assembler', label: 'Оператор позиції комплектування' },
     { value: 'preparator', label: 'Препаратор' },
@@ -122,7 +122,7 @@ export const SPECIALIZATIONS = [
  * product decision; until it is made, both dictionaries stay.
  */
 export const ROLE_TRANSLATIONS: Record<string, string> = {
-    solderer: 'Паяльник',
+    solderer: 'Паяльщик',
     welder: 'Зварник',
     handyman: 'Різноробочий',
     packer: 'Пакувальник',
@@ -135,7 +135,7 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
     'Стажер паяльщик': 'Стажер паяльщик',
     'Стажер зварник': 'Стажер зварник',
     student: 'Студент',
-    senior_solderer: 'Ст. паяльник',
+    senior_solderer: 'Ст. паяльщик',
     senior_welder: 'Ст. зварник',
     group_leader: 'Груп лідер',
     hr_manager: 'HR-менеджер',
@@ -147,14 +147,19 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
 };
 
 /**
- * Spellings that were the label before the posts were corrected to Ukrainian
- * («Паяльщик» → «Паяльник»). Nothing renders them any more, but the label
- * fallback below is exactly what a legacy free-text `specialization` relies
- * on — drop these and such a worker's post silently becomes unknown.
+ * Spellings no label above carries that still name a post. Until 10.12.2026
+ * the post was written «Паяльник»; since P-192 it is «Паяльщик», the form the
+ * national classifier of professions «ДК 003:2010» uses (code 7212), so the old
+ * word is retired here and an old «Паяльник» renders «Паяльщик». Nothing
+ * writes the old spellings any more, but the label fallback below is exactly
+ * what a legacy free-text `specialization` relies on — drop these and such a
+ * worker's post silently becomes unknown. «Ст. паяльщик» is the compact
+ * label of `ROLE_TRANSLATIONS`, which this lookup does not read otherwise.
  */
 const RETIRED_LABELS: Record<string, string> = {
-    паяльщик: 'solderer',
-    'старший паяльщик': 'senior_solderer',
+    паяльник: 'solderer',
+    'старший паяльник': 'senior_solderer',
+    'ст. паяльник': 'senior_solderer',
     'ст. паяльщик': 'senior_solderer',
 };
 
@@ -196,7 +201,7 @@ export const normalizeRoleKey = (dbVal: string | null | undefined) => {
  */
 export interface TradeGroup {
     key: 'SOLDERERS' | 'WELDERS' | 'ASSEMBLERS';
-    /** «Паяльники» — the people, for a list grouped by who is in it. */
+    /** «Паяльщики» — the people, for a list grouped by who is in it. */
     peopleLabel: string;
     /**
      * «Паяння» — the work, for a filter standing next to the task buttons.
@@ -214,7 +219,7 @@ export interface TradeGroup {
 export const TRADE_GROUPS: readonly TradeGroup[] = [
     {
         key: 'SOLDERERS',
-        peopleLabel: 'Паяльники',
+        peopleLabel: 'Паяльщики',
         processLabel: 'Паяння',
         // `connector_solderer` was missing here until «Л-1» (12.09.2026),
         // while the server has counted it as soldering all along (its card

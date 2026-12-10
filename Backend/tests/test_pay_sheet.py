@@ -557,7 +557,7 @@ async def test_the_day_book_is_the_one_day_exports_concatenated(
     first_foreman = await make_worker("sub_admin")
     second_foreman = await make_worker("sub_admin")
     welder = await make_worker("worker", specialization="welder", full_name="Зварник Книга")
-    solderer = await make_worker("worker", specialization="solderer", full_name="Паяльник Книга")
+    solderer = await make_worker("worker", specialization="solderer", full_name="Паяльщик Книга")
     saturday, monday = date(2019, 4, 13), date(2019, 4, 15)
 
     for foreman, hours in ((first_foreman, 9), (second_foreman, 8)):

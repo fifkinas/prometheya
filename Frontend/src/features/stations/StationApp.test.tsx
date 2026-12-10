@@ -990,7 +990,7 @@ describe('StationApp: the free table shows who is planned, large («Р-27n»)', 
     const SECOND = {
         worker_id: 42,
         full_name: 'Пробний Олег',
-        post_label: 'Паяльник',
+        post_label: 'Паяльщик',
         photo_version: null,
     };
     const plan = (people: (typeof PLANNED | typeof SECOND)[], extra = {}) => ({
@@ -1065,7 +1065,7 @@ describe('StationApp: the free table shows who is planned, large («Р-27n»)', 
         expect(within(tile).queryByTestId('planned-photo')).toBeNull();
         expect(within(tile).getByTestId('planned-initials')).toHaveTextContent('ПО');
         expect(within(tile).getByText('Пробний Олег')).toBeInTheDocument();
-        expect(within(tile).getByText('Паяльник')).toBeInTheDocument();
+        expect(within(tile).getByText('Паяльщик')).toBeInTheDocument();
     });
 
     it('with two planned people: two equal rows, and the code keeps its size', async () => {

@@ -204,7 +204,7 @@ class TestWhoTookIt:
         assert await total(db, material.id) == Decimal("10")
 
     async def test_a_return_adds_and_names_who_brought_it(self, db, keeper, make_worker):
-        solderer = await make_worker("worker", full_name="Паяльник Повернення")
+        solderer = await make_worker("worker", full_name="Паяльщик Повернення")
         material = await a_material(db, "10")
 
         await warehouse_service.process_transaction(
@@ -218,7 +218,7 @@ class TestWhoTookIt:
         assert await shelf(db, material.id) == Decimal("13")
         [row] = await rows_of(db, material.id)
         assert (row.tx_type, row.amount) == ("RETURN", Decimal("3"))
-        assert (row.counterparty_id, row.counterparty_name) == (solderer.id, "Паяльник Повернення")
+        assert (row.counterparty_id, row.counterparty_name) == (solderer.id, "Паяльщик Повернення")
 
     async def test_an_issue_reads_the_old_field_as_who_took_it(self, db, keeper, make_worker):
         """The modal on the plant sends `target_foreman_id` until the new one ships."""

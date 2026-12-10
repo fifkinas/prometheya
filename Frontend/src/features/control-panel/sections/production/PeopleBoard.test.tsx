@@ -13,7 +13,7 @@ describe('PeopleBoard', () => {
                     person({
                         worker_id: 2,
                         full_name: 'Шевченко Іван',
-                        post_label: 'Паяльник',
+                        post_label: 'Паяльщик',
                         workplace_code: 'sold_1',
                         counts: {
                             printed: 0,
@@ -40,7 +40,7 @@ describe('PeopleBoard', () => {
         expect(maria.getByText('80%')).toBeInTheDocument();
 
         const ivan = within(rows[1]!);
-        expect(ivan.getByText('Паяльник, sold_1')).toBeInTheDocument();
+        expect(ivan.getByText('Паяльщик, sold_1')).toBeInTheDocument();
         expect(ivan.getByText('31')).toBeInTheDocument();
         expect(ivan.getByText('2')).toBeInTheDocument();
         // A card nobody timed is said in words, never as a zero bar.

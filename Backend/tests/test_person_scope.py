@@ -59,7 +59,7 @@ async def floor(db, make_worker):
     )
     welder = await make_worker(specialization="welder", full_name="Зварник Андрій")
     trainee = await make_worker(specialization=trainee_post.code, full_name="Стажер Богдан")
-    solderer = await make_worker(specialization="solderer", full_name="Паяльник Василь")
+    solderer = await make_worker(specialization="solderer", full_name="Паяльщик Василь")
     lead = await make_worker("shift_lead", tg_chat_id="7160101")
     card = BatteryConfig(name=f"PRO-SC-{uuid.uuid4().hex[:8]}", norm=2, norm_weld=2)
     table = Workplace(code=f"sc_{uuid.uuid4().hex[:10]}", station_kind="welding", label_uk="Стіл С")
@@ -141,7 +141,7 @@ async def floor(db, make_worker):
             from_worker_name=solderer.full_name,
             to_worker_id=welder.id,
             to_worker_name=welder.full_name,
-            reason="Зварював він, а не паяльник",
+            reason="Зварював він, а не паяльщик",
             corrected_by_id=lead.id,
             corrected_by_name=lead.full_name,
         )
@@ -215,7 +215,7 @@ async def test_the_period_table_and_its_workbook_are_his_people(client, auth_coo
         for line in openpyxl.load_workbook(io.BytesIO(sheet.content)).active.iter_rows(min_row=2)
         for c in line[:1]
     }
-    assert "Паяльник Василь" not in names and "Зварник Андрій" in names
+    assert "Паяльщик Василь" not in names and "Зварник Андрій" in names
     assert floor["solderer"].id in {r["worker_id"] for r in lead_rows}
 
 
@@ -258,7 +258,7 @@ async def test_the_refusals_are_his_people_and_the_totals_the_plant(client, auth
     people = {r["worker_id"] for r in mine["rows"]}
     assert people == {floor["welder"].id, floor["trainee"].id, None}
     assert floor["solderer"].id not in {p["worker_id"] for p in mine["by_person"]}
-    assert "Паяльник" not in str(mine["rows"]) and "Паяльник" not in str(mine["by_person"])
+    assert "Паяльщик" not in str(mine["rows"]) and "Паяльщик" not in str(mine["by_person"])
     assert (mine["total"], mine["rows_total"]) == (5, 3)
     assert mine["by_table"] == all_["by_table"]
     assert (all_["total"], all_["rows_total"], len(all_["rows"])) == (5, 5, 5)
@@ -280,7 +280,7 @@ async def test_the_refusals_workbook_holds_his_rows_only(client, auth_cookie, fl
     book = openpyxl.load_workbook(io.BytesIO(sheet.content))["Відмови сканування"]
     people = sorted(str(book.cell(row=r, column=3).value) for r in range(2, book.max_row + 1))
     assert len(people) == 3
-    assert "Паяльник Василь" not in people
+    assert "Паяльщик Василь" not in people
     assert {"Зварник Андрій", "Стажер Богдан"} <= set(people)
 
 
@@ -333,7 +333,7 @@ async def test_the_timeline_keeps_every_step_and_names_another_trade_other_secti
     assert correction["from_worker_name"] == production_reads.OTHER_SECTION
     assert correction["to_worker_name"] == "Зварник Андрій"
     names = {e["worker_name"] for e in all_["data"]["events"]}
-    assert names == {"Зварник Андрій", "Паяльник Василь"}
+    assert names == {"Зварник Андрій", "Паяльщик Василь"}
 
 
 async def test_the_stealth_mask_stays_above_the_scope(client, db, auth_cookie, floor):
@@ -381,7 +381,7 @@ async def test_a_reason_naming_another_trade_reads_other_section(client, db, aut
     [correction] = mine["data"]["events"][0]["corrections"]
     assert correction["reason"] == f"з {production_reads.OTHER_SECTION} на Зварник Андрій"
     [shown] = lead["data"]["events"][0]["corrections"]
-    assert shown["reason"] == "з Паяльник Василь на Зварник Андрій"
+    assert shown["reason"] == "з Паяльщик Василь на Зварник Андрій"
 
 
 async def test_a_station_sentence_naming_another_trade_reads_other_section(
@@ -409,9 +409,9 @@ async def test_a_station_sentence_naming_another_trade_reads_other_section(
         ].iter_rows()
         for c in line
     ]
-    assert not any("Паяльник" in cell for cell in cells)
+    assert not any("Паяльщик" in cell for cell in cells)
     assert sentence.format(name=production_reads.OTHER_SECTION) in cells
-    assert sentence.format(name="Паяльник Василь") in {r["detail"] for r in lead["data"]["rows"]}
+    assert sentence.format(name="Паяльщик Василь") in {r["detail"] for r in lead["data"]["rows"]}
 
 
 async def test_a_hidden_person_in_a_reason_reads_hidden_not_other_section(
@@ -457,7 +457,7 @@ async def test_the_defect_shelf_names_another_trades_maker_other_section(
     assert row["made_by_name"] == production_reads.OTHER_SECTION
     assert row["found_by_name"] == "Зварник Андрій"
     [shown] = [r for r in lead["data"]["defect_shelf"] if r["serial"] == unit.serial]
-    assert shown["made_by_name"] == "Паяльник Василь"
+    assert shown["made_by_name"] == "Паяльщик Василь"
 
 
 # --------------------------------------------------------------------------

@@ -103,10 +103,10 @@ beforeEach(() => {
     vi.mocked(productionApi.getWorkplaces).mockResolvedValue([WELDING, SOLDERING, SWITCHED_OFF]);
     vi.mocked(productionApi.getPostOptions).mockResolvedValue([
         { code: 'welder', label_uk: 'Зварник', is_trainee: false, trade: 'welder' },
-        { code: 'solderer', label_uk: 'Паяльник', is_trainee: false, trade: 'solderer' },
+        { code: 'solderer', label_uk: 'Паяльщик', is_trainee: false, trade: 'solderer' },
         {
             code: 'connector_solderer',
-            label_uk: 'Паяльник конекторів',
+            label_uk: 'Паяльщик конекторів',
             is_trainee: false,
             trade: 'solderer',
         },
@@ -143,8 +143,8 @@ describe('TablesTab', () => {
         renderTab();
 
         const row = (await screen.findByText('Паяння 1')).closest('li') as HTMLElement;
-        expect(within(row).getByText('Паяльник')).toBeInTheDocument();
-        expect(within(row).getByText('Паяльник конекторів')).toBeInTheDocument();
+        expect(within(row).getByText('Паяльщик')).toBeInTheDocument();
+        expect(within(row).getByText('Паяльщик конекторів')).toBeInTheDocument();
         expect(within(row).queryByText('Будь-хто')).not.toBeInTheDocument();
     });
 
@@ -162,7 +162,7 @@ describe('TablesTab', () => {
         renderTab();
 
         const dialog = await openAccess('Паяння 1');
-        await userEvent.click(within(dialog).getByRole('button', { name: 'Паяльники' }));
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Паяльщики' }));
         await userEvent.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() =>
@@ -172,7 +172,7 @@ describe('TablesTab', () => {
         );
         expect(
             await screen.findByText(
-                'За столом «Паяння 1» працюють: Паяльник, Паяльник конекторів.',
+                'За столом «Паяння 1» працюють: Паяльщик, Паяльщик конекторів.',
             ),
         ).toBeInTheDocument();
     });
@@ -181,7 +181,7 @@ describe('TablesTab', () => {
         renderTab();
 
         const dialog = await openAccess('Зварювання 1');
-        await userEvent.click(within(dialog).getByRole('button', { name: 'Паяльники' }));
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Паяльщики' }));
         await userEvent.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
 
         const question = await screen.findByRole('dialog', { name: /Звузити доступ до столу/ });
@@ -247,7 +247,7 @@ describe('TablesTab, seating from the aisle («Р-18»)', () => {
                 worker_id: 8,
                 full_name: 'Гнатюк Олена',
                 unique_code: '044',
-                post_label: 'Паяльник',
+                post_label: 'Паяльщик',
                 workplace_code: null,
             },
         ]);

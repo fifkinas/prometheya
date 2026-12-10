@@ -138,7 +138,7 @@ describe('IncompleteWorkersPanel', () => {
         ]);
         renderPanel();
 
-        expect(await screen.findByText('Паяльник')).toBeInTheDocument();
+        expect(await screen.findByText('Паяльщик')).toBeInTheDocument();
         expect(staffApi.getSpecializations).not.toHaveBeenCalled();
     });
 });

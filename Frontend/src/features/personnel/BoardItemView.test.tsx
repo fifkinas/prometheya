@@ -33,7 +33,7 @@ describe('BoardItemView: the door line on a person card («ХК-6»)', () => {
                 item={card(80)}
                 member={member}
                 rosterLoaded
-                postLabel={() => 'Паяльник'}
+                postLabel={() => 'Паяльщик'}
                 door={DOOR}
             />,
         );
@@ -46,7 +46,7 @@ describe('BoardItemView: the door line on a person card («ХК-6»)', () => {
                 item={card(40)}
                 member={member}
                 rosterLoaded
-                postLabel={() => 'Паяльник'}
+                postLabel={() => 'Паяльщик'}
                 door={DOOR}
             />,
         );
@@ -60,7 +60,7 @@ describe('BoardItemView: the door line on a person card («ХК-6»)', () => {
                 item={card(80)}
                 member={member}
                 rosterLoaded
-                postLabel={() => 'Паяльник'}
+                postLabel={() => 'Паяльщик'}
             />,
         );
         expect(screen.queryByText(/Прохідна/)).not.toBeInTheDocument();

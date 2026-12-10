@@ -342,7 +342,7 @@ async def test_an_open_table_keeps_the_self_displace(db, make_worker):
     first = await make_worker("worker")
     second = await make_worker("worker")
     table = await make_table(db)
-    await write_plan(db, "personnel", [card(table, note="Новий паяльник")])
+    await write_plan(db, "personnel", [card(table, note="Новий паяльщик")])
     await production.bind_worker(db, first, table.code)
 
     asked = await production.bind_worker(db, second, table.code)
@@ -852,7 +852,7 @@ async def test_a_zone_s_posts_refuse_another_post_in_the_zone_s_name(db, make_wo
 
     assert refused.value.code == "table_zone_posts"
     assert refused.value.detail == (
-        "Зона «Пайка» сьогодні лише для: Паяльник — зверніться до керівника зміни"
+        "Зона «Пайка» сьогодні лише для: Паяльщик — зверніться до керівника зміни"
     )
     assert (await production.bind_worker(db, solderer, table.code))["result"] == "bound"
 
@@ -948,7 +948,7 @@ async def test_the_station_reads_the_zone_s_posts_in_the_plan_block(db, make_wor
     block = await day_plan.plan_block(db, table.id, today_kyiv())
 
     assert block is not None
-    assert block["posts"] == ["Паяльник"]
+    assert block["posts"] == ["Паяльщик"]
     assert block["frame_label"] == "Пайка"
     assert block["people"] == []
 
@@ -987,7 +987,7 @@ async def test_a_trainee_in_a_zone_is_read_through_his_trade(db, make_worker):
     db.add(
         Specialization(
             code="trainee_zone_s",
-            label_uk="Учень паяльника",
+            label_uk="Учень паяльщика",
             is_trainee=True,
             trainee_next_posts=["solderer"],
         )

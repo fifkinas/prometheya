@@ -259,12 +259,12 @@ describe('HallCanvas drawing the floor plan («Я-3»)', () => {
                     { label: 'Пайка', letter: 's', posts: ['solderer'], color: 'amber' },
                 ),
             ],
-            { postLabel: (code: string) => (code === 'solderer' ? 'Паяльник' : code) },
+            { postLabel: (code: string) => (code === 'solderer' ? 'Паяльщик' : code) },
         );
 
         expect(container.querySelector('[data-kind="zone"]')).toHaveAttribute('data-tint', 'amber');
         expect(screen.getByText('Пайка · s')).toBeInTheDocument();
-        expect(screen.getByText('лише: Паяльник')).toBeInTheDocument();
+        expect(screen.getByText('лише: Паяльщик')).toBeInTheDocument();
     });
 
     it('draws a table two cells by one with its state, an occupied one in its zone’s tint', () => {
@@ -390,14 +390,14 @@ describe('a table at its own size (the review and the browser look, 17.10.2026)'
     const linesOf = (card: HTMLElement) => [...card.children].filter((c) => c.tagName === 'SPAN');
 
     it('keeps the hatch and «вимкнено» on an off table planned by posts, its tint on the border', () => {
-        const card = face({ state: 'off', reserved: true, tint: 'amber', short: 'лише: Паяльник' });
+        const card = face({ state: 'off', reserved: true, tint: 'amber', short: 'лише: Паяльщик' });
 
         expect(card).toHaveAttribute('data-table-state', 'off');
         expect(card).toHaveAttribute('data-reserved');
         expect(card.getAttribute('style')).toContain('repeating-linear-gradient');
         expect(card.getAttribute('style')).toContain('border-color: var(--p-zone-amber)');
         expect(card.getAttribute('style')).not.toContain('background: var(--p-zone-amber)');
-        expect(card).toHaveTextContent('лише: Паяльник');
+        expect(card).toHaveTextContent('лише: Паяльщик');
         expect(card).toHaveTextContent('вимкнено');
     });
 

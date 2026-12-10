@@ -61,7 +61,7 @@ vi.mock('@/features/auth/hooks/useManagementSession', () => ({ useManagementSess
 vi.mock('@/features/staff/api/staffQueries', () => ({ useStaffQuery: vi.fn() }));
 vi.mock('@/features/staff/useSpecLabels', () => ({
     useSpecLabels: () => (code: string | null | undefined) =>
-        ({ solderer: 'Паяльник', welder: 'Зварник' })[code ?? ''] ?? 'Без посади',
+        ({ solderer: 'Паяльщик', welder: 'Зварник' })[code ?? ''] ?? 'Без посади',
 }));
 
 const person = (id: number, name: string, over: Partial<StaffMember> = {}): StaffMember => ({
@@ -317,7 +317,7 @@ describe('PersonnelBoard «Додати людину»', () => {
         fireEvent.click(await screen.findByRole('button', { name: /Додати людину/ }));
         const picker = screen.getByRole('region', { name: 'Додати людину' });
 
-        expect(within(picker).getByText('Паяльник')).toBeInTheDocument();
+        expect(within(picker).getByText('Паяльщик')).toBeInTheDocument();
         expect(within(picker).getByText('Зварник')).toBeInTheDocument();
         expect(within(picker).queryByText(/Партнер/)).not.toBeInTheDocument();
         expect(within(picker).queryByText(/Прихована/)).not.toBeInTheDocument();
@@ -836,7 +836,7 @@ describe('PersonnelBoard and its days', () => {
         signIn(5);
         vi.mocked(personnelApi.getTables).mockResolvedValue({
             tables: [TABLE],
-            posts: [{ code: 'solderer', label_uk: 'Паяльник' }],
+            posts: [{ code: 'solderer', label_uk: 'Паяльщик' }],
         });
         const table = desk({ people: [1] });
         const seated = card(1, { ...slotFor(table, 0), z: 1 });
@@ -859,16 +859,16 @@ describe('PersonnelBoard and its days', () => {
         expect(screen.getAllByText('Будь-хто')).toHaveLength(2);
         // Beside the table card, still on the board.
         expect(personX()).toBe(String(table.x + table.w + 20));
-        fireEvent.click(screen.getByRole('checkbox', { name: 'Паяльник' }));
-        expect(screen.getByText('Лише: Паяльник')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Паяльщик' }));
+        expect(screen.getByText('Лише: Паяльщик')).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole('radio', { name: 'Люди…' }));
         expect(screen.getByText('Закріплено: Бондар І. П.')).toBeInTheDocument();
         expect(personX()).toBe(String(seated.x));
 
         fireEvent.click(screen.getByRole('radio', { name: 'Посади…' }));
-        expect(screen.getByText('Лише: Паяльник')).toBeInTheDocument();
-        expect(screen.getByRole('checkbox', { name: 'Паяльник' })).toBeChecked();
+        expect(screen.getByText('Лише: Паяльщик')).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: 'Паяльщик' })).toBeChecked();
     });
 });
 

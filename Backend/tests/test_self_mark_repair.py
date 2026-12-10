@@ -24,8 +24,8 @@ pytestmark = pytest.mark.asyncio
 async def _phantom_draft(db, make_worker, make_shift):
     """The «ДФ-1» shape: the holder's own mark, the look's defaults, two rows that are not defaults."""
     holder = await make_worker("programmer", can_mark_self=True, full_name="Програміст Тест")
-    default_a = await make_worker("worker", full_name="Паяльник Один")
-    default_b = await make_worker("worker", full_name="Паяльник Два")
+    default_a = await make_worker("worker", full_name="Паяльщик Один")
+    default_b = await make_worker("worker", full_name="Паяльщик Два")
     by_hand = await make_worker("worker", full_name="Зварник Вручну")
     locked = await make_worker("worker", full_name="Зварник Закріплений")
     shift = await make_shift(holder, date=today_kyiv() - timedelta(days=3))

@@ -149,7 +149,7 @@ async def test_the_director_sees_everyone_with_rates_and_journal(
         worker_id=solderer.id,
         actor_name=director.full_name,
         action_type="post",
-        details="Посаду змінено: Зварник → Паяльник",
+        details="Посаду змінено: Зварник → Паяльщик",
     )
     await db.flush()
 
@@ -160,7 +160,7 @@ async def test_the_director_sees_everyone_with_rates_and_journal(
     data = (await client.get(card(solderer), headers=auth_cookie(director))).json()
     assert data["rates"] is not None
     assert data["page"] is True
-    assert [line["text"] for line in data["journal"]] == ["Посаду змінено: Зварник → Паяльник"]
+    assert [line["text"] for line in data["journal"]] == ["Посаду змінено: Зварник → Паяльщик"]
 
 
 async def test_money_is_a_number_not_a_decimal_string(client, make_worker, auth_cookie):

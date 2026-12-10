@@ -154,11 +154,11 @@ describe('a pending promotion', () => {
     });
 
     it('is told by the session check too, which answers inside a 200', () => {
-        announcePromotionPending({ step: 'telegram', post: 'Старший паяльник', reset: false });
+        announcePromotionPending({ step: 'telegram', post: 'Старший паяльщик', reset: false });
 
         expect(onPending).toHaveBeenCalledWith({
             step: 'telegram',
-            post: 'Старший паяльник',
+            post: 'Старший паяльщик',
             reset: false,
         });
     });
