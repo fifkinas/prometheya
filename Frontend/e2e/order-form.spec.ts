@@ -222,10 +222,12 @@ async function startClean(): Promise<void> {
 /** The order's page, opened from its row in the list. */
 async function openOrder(id: number): Promise<void> {
     await openList();
-    await page
-        .getByRole('button', { name: numbered(id) })
-        .first()
-        .click();
+    // «ЗВ-2»: orders in work are rows of the board «В роботі»; a row opens in
+    // place, and «Відкрити замовлення» under it leads to the order page.
+    const row = page.getByRole('button', { name: numbered(id) }).first();
+    await row.click();
+    await expect(row).toHaveAttribute('aria-expanded', 'true');
+    await page.getByRole('button', { name: 'Відкрити замовлення', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Повторити замовлення' })).toBeVisible();
 }
 

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui';
 import { formatFullDate } from '@/lib/date';
 
 import { etaSentence } from '../etaWords';
+import { OrderNo } from '../OrderNo';
 import { StockWord } from '../StockWord';
 import { isOverdue, pieces } from '../words';
 import { OrderPacks } from './OrderPacks';
@@ -13,7 +14,6 @@ import {
     articleRows,
     boardColumns,
     etaShort,
-    orderName,
     orderRows,
     stockShort,
     sumCells,
@@ -135,6 +135,15 @@ const articleLabel = (line: ArticleLine) => (
     </>
 );
 
+/**
+ * The order's name (`orderName`): the customer's number, else «№ id» drawn as
+ * a sign (`OrderNo`, P-167) — the board took the list's place and keeps its sign.
+ */
+function OrderName({ order }: { order: Pick<Order, 'id' | 'external_number'> }) {
+    const external = order.external_number?.trim();
+    return external ? <>{external}</> : <OrderNo id={order.id} />;
+}
+
 /** What an order row says beside its numbers: name, customer, due date, the date it will be ready, stock. */
 function OrderLabel({ order, today }: { order: Order; today: string }) {
     const overdue = isOverdue(order, today);
@@ -143,9 +152,13 @@ function OrderLabel({ order, today }: { order: Order; today: string }) {
     return (
         <>
             <span className="flex flex-wrap items-baseline gap-x-2">
-                <span className="font-semibold text-ink">{orderName(order)}</span>
+                <span className="font-semibold text-ink">
+                    <OrderName order={order} />
+                </span>
                 {order.external_number?.trim() && (
-                    <span className="text-xs text-ink-muted">№ {order.id}</span>
+                    <span className="text-xs text-ink-muted">
+                        <OrderNo id={order.id} />
+                    </span>
                 )}
             </span>
             <span className="text-sm text-ink">{order.customer}</span>
@@ -352,7 +365,7 @@ export function OrdersBoard({
                                                   label={
                                                       <>
                                                           <span className="text-ink">
-                                                              {orderName(line.order)}
+                                                              <OrderName order={line.order} />
                                                           </span>
                                                           <span className="text-xs text-ink-muted">
                                                               {line.order.customer}
