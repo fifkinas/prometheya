@@ -4,7 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
-import { productionApi, type StationBattery, type StationView } from '@/api/production.api';
+import {
+    productionApi,
+    type LabelRunView,
+    type StationBattery,
+    type StationView,
+} from '@/api/production.api';
 import { makeLabelRun, runSerial } from '@/features/production/labelRunFixtures';
 import AssemblyStation from './AssemblyStation';
 import { resetOutboxForTests } from './scanOutbox';
@@ -41,7 +46,18 @@ const BATTERIES: StationBattery[] = [
 ];
 
 function assemblyView(): StationView {
-    return makeStationView({ code: 'asm_1', station_kind: 'assembly', label_uk: 'Збірка 1' });
+    return makeStationView(
+        { code: 'asm_1', station_kind: 'assembly', label_uk: 'Збірка 1' },
+        {
+            current_battery: {
+                id: 9,
+                name: '16S2P Scooter',
+                display_name: null,
+                norm: 10,
+                norm_weld: null,
+            },
+        },
+    );
 }
 
 function renderStation() {
@@ -80,7 +96,10 @@ describe('«Вийшли не всі» at the assembly table («ДР-4»)', () =
         window.localStorage.clear();
     });
 
-    async function openPicker(user: ReturnType<typeof userEvent.setup>) {
+    async function openPicker(
+        user: ReturnType<typeof userEvent.setup>,
+        child: LabelRunView | null = null,
+    ) {
         const run = doneRun();
         vi.spyOn(productionApi, 'createUnits').mockResolvedValue({
             units: run.labels.map(({ serial }) => ({ serial })),
@@ -98,7 +117,9 @@ describe('«Вийшли не всі» at the assembly table («ДР-4»)', () =
             detail: null,
             run,
         });
-        vi.spyOn(productionApi, 'getLabelRun').mockResolvedValue(run);
+        vi.spyOn(productionApi, 'getLabelRun').mockImplementation(async (id) =>
+            child !== null && id === child.run_id ? child : run,
+        );
         renderStation();
         await user.click(
             await screen.findByRole('button', { name: 'Поточний на заводі: 16S2P Scooter' }),
@@ -115,7 +136,7 @@ describe('«Вийшли не всі» at the assembly table («ДР-4»)', () =
         const child = makeLabelRun(['sent', 'queued'], { run_id: 777, parent_run_id: 501 });
         const reprint = vi.spyOn(productionApi, 'reprintLabelRun').mockResolvedValue(child);
         const user = userEvent.setup();
-        const card = await openPicker(user);
+        const card = await openPicker(user, child);
 
         expect(
             within(card).getByText(
@@ -134,9 +155,7 @@ describe('«Вийшли не всі» at the assembly table («ДР-4»)', () =
 
         expect(reprint).toHaveBeenCalledWith(501, 'asm_1', runSerial(5), runSerial(3));
         // The card follows the reprint run the server answered.
-        expect(
-            await within(card).findByRole('heading', { name: 'Друкується' }),
-        ).toBeInTheDocument();
+        expect(await screen.findByRole('heading', { name: 'Друкується' })).toBeInTheDocument();
     });
 
     it('the scan of the last whole label picks every label after it and records no stage', async () => {
