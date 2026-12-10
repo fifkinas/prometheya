@@ -2339,7 +2339,9 @@ own day (`SELF_MARK_EXCLUDED_ROLES` / `_POSTS`). Her landing stays HR's until
 and writing them are two rights now. `Permission.MANAGE_PAY_RATES`, «Ставки та
 правила оплати», sits in the pay group right after `export_salary` and requires
 it and `access_control_panel`. It gates the rates list's writes, a person's own
-rate, the premium settings and «Виплати ведуться з» (the routes:
+rate, the premium settings, «Виплати ведуться з», paying days at a typed
+amount (`rate_override`) and — beside `correct_production` — the «КЯ-12»
+norm-balance reset, which raises the premium (the routes:
 `docs/shifts-and-exports.md`, «Who changes how the plant pays»); reads, paying
 and voiding a day and a premium, the workbooks and the worker requests stay on
 `export_salary`. The builtins holding it are «Директор», «Програміст», «Керівник

@@ -21,6 +21,8 @@ interface PersonProductivityProps {
     end: string;
     /** correct_production: «Скинути баланс з дати…» on the balance («КЯ-12»). */
     canCorrect?: boolean;
+    /** manage_pay_rates: the reset moves the premium, so it asks for this too («БХ-2a»). */
+    canManageRates?: boolean;
     onClose: () => void;
 }
 
@@ -37,6 +39,7 @@ export default function PersonProductivity({
     start,
     end,
     canCorrect = false,
+    canManageRates = false,
     onClose,
 }: PersonProductivityProps) {
     const toast = useToast();
@@ -88,6 +91,7 @@ export default function PersonProductivity({
                         start={start}
                         end={end}
                         canReset={canCorrect}
+                        canChangePay={canManageRates}
                     />
                 </div>
             ) : (
@@ -149,6 +153,7 @@ export default function PersonProductivity({
                         start={start}
                         end={end}
                         canReset={canCorrect}
+                        canChangePay={canManageRates}
                     />
                 </div>
             )}

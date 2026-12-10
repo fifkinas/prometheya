@@ -11,6 +11,8 @@ interface ProductionSectionProps {
     /** «Я-20»: a table's card offers «Поставити пристрій…» with manage_devices. */
     canManageDevices?: boolean;
     canCorrect: boolean;
+    /** manage_pay_rates: the balance reset moves the premium («БХ-2a» review). */
+    canManageRates: boolean;
     canErase: boolean;
     /** «Р-27d» 3d-3: the section's tab this is; the date is drawn only where a day is read. */
     tab?: ProductionTab | undefined;
@@ -33,6 +35,7 @@ export default function ProductionSection({
     canManage,
     canManageDevices = false,
     canCorrect,
+    canManageRates,
     canErase,
     tab,
     onOpenScheme,
@@ -65,6 +68,7 @@ export default function ProductionSection({
                 canManage={canManage}
                 canManageDevices={canManageDevices}
                 canCorrect={canCorrect}
+                canManageRates={canManageRates}
                 canErase={canErase}
                 tab={tab}
                 onOpenScheme={onOpenScheme}

@@ -810,7 +810,11 @@ The owner, 29.10.2026: «нужно будет добавить возможно
   `reset_at`, `reset_by`, `reset_reason` and the server's sentence
   `reset_note`, «скинуто 30.10.2026, Іваненко О.: причина».
 - **Who.** `POST /production/people/{id}/norm-balance/reset` on
-  CORRECT_PRODUCTION, the right of «КЯ-4»'s corrections, with its reach: a
+  CORRECT_PRODUCTION, the right of «КЯ-4»'s corrections, and since the
+  «БХ-2a» review (10.12.2026) MANAGE_PAY_RATES beside it — a reset raises the
+  premium (its period starts no earlier than `reset_from`), so it changes pay
+  by rule; «Бригадир» and «Старший» see the button disabled with the reason
+  unless granted the right personally. The reach stays: a
   senior resets his own people only, nobody resets himself («Скинути власний
   баланс не можна — попросіть іншого, хто виправляє облік.»), a person outside
   the reach is refused by name. The person must be on the floor today

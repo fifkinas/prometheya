@@ -221,6 +221,25 @@ describe('WorkerPaymentsPanel', () => {
         );
     });
 
+    it('draws the one-off amount disabled for the accountant and pays at the list rates («БХ-2a»)', async () => {
+        vi.mocked(directorApi.payWorkerDays).mockResolvedValue(PAID);
+        renderPanel(true, false, false);
+
+        await pick('04.08.2026');
+        await openTally();
+        const field = screen.getByLabelText(/Інша сума для цих днів/);
+        expect(field).toBeDisabled();
+        expect(field).toHaveAccessibleDescription(
+            'Змінювати ставки може директор або керівник зміни',
+        );
+        await userEvent.click(payBar(1));
+        await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
+
+        await waitFor(() =>
+            expect(directorApi.payWorkerDays).toHaveBeenCalledWith(7, ['2026-08-04'], {}),
+        );
+    });
+
     it('leaves the field empty: each day at its own rate, the button open', async () => {
         renderPanel();
 

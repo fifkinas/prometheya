@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 
 from core.permissions import Permission
 from core.role_registry import refresh_roles
+from core.security import permissions_for
 from core.serials import mint_serial
 from core.timeutils import start_of_day_kyiv, today_kyiv
 from database.models import (
@@ -633,7 +634,11 @@ async def test_a_debit_only_day_before_a_reset_is_out(db, make_worker):
 async def test_a_senior_resets_own_people_only_and_never_himself(
     db, client, auth_cookie, make_worker
 ):
-    senior = await make_worker("senior", specialization="senior_welder")
+    # The rules' right granted to him personally (the «БХ-2a» review): the
+    # reach rule is what this test reads, not the door.
+    senior = await make_worker(
+        "senior", specialization="senior_welder", granted_permissions=["manage_pay_rates"]
+    )
     welder = await make_worker(specialization="welder")
     solderer = await make_worker(specialization="solderer", full_name="Паяльник Іван")
 
@@ -650,6 +655,37 @@ async def test_a_senior_resets_own_people_only_and_never_himself(
     assert himself.status_code == 403
     assert himself.json()["detail"] == norm_balance.RESET_SELF
     assert worker.status_code == 403
+
+
+async def test_a_reset_asks_for_the_rules_right_beside_the_correction(
+    db, client, auth_cookie, make_worker
+):
+    """The «БХ-2a» review: a reset raises the premium (`premium._starts` counts
+    from `max(start, reset_from)`), so it changes pay by rule. «Бригадир» holds
+    `correct_production` and not `manage_pay_rates`: refused, naming the
+    missing right, nothing written. The same post with the rules' right granted
+    personally resets the same person."""
+    foreman = await make_worker("sub_admin")
+    holder = await make_worker("sub_admin", granted_permissions=["manage_pay_rates"])
+    welder = await make_worker(specialization="welder")
+    assert Permission.CORRECT_PRODUCTION in permissions_for(foreman)
+    assert Permission.MANAGE_PAY_RATES not in permissions_for(foreman)
+    assert {Permission.CORRECT_PRODUCTION, Permission.MANAGE_PAY_RATES} <= permissions_for(holder)
+    welder_id = welder.id
+
+    refused = await reset(client, auth_cookie(foreman), welder_id, ago(0))
+    rows = (
+        await db.execute(
+            text("SELECT count(*) FROM norm_balance_resets WHERE worker_id = :id"),
+            {"id": welder_id},
+        )
+    ).scalar_one()
+    allowed = await reset(client, auth_cookie(holder), welder_id, ago(0))
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == "Відмова в доступі. Потрібне право: manage_pay_rates"
+    assert rows == 0
+    assert allowed.status_code == 200, allowed.text
 
 
 async def test_a_hidden_person_is_answered_as_missing_and_nothing_is_written(

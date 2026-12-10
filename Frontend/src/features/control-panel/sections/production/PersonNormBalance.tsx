@@ -62,6 +62,14 @@ function doneText(day: Balance['days'][number]): string {
 }
 
 /**
+ * «БХ-2a» review: the reset raises the premium (the period starts no earlier
+ * than the reset), so it is drawn disabled, with this beside it, for a holder
+ * of `correct_production` without `manage_pay_rates`.
+ */
+const RESET_LOCKED_REASON =
+    'Скидання балансу змінює премію — його робить директор або керівник зміни';
+
+/**
  * «Баланс норми» in a person's card («КЯ-5», «КЯ-6»): the balance over the
  * card's range with the days it is made of, then the last thirty days as
  * bars. Every figure is `GET /production/people/{id}/norm-balance`; a paid
@@ -72,12 +80,19 @@ export default function PersonNormBalance({
     start,
     end,
     canReset = false,
+    canChangePay = false,
 }: {
     workerId: number;
     start: string;
     end: string;
     /** «Скинути баланс з дати…» («КЯ-12») — for holders of CORRECT_PRODUCTION. */
     canReset?: boolean;
+    /**
+     * manage_pay_rates («БХ-2a» review): a reset raises the premium, so the
+     * button asks for this too. A holder of `canReset` without it sees the
+     * button disabled with the reason — never a press the server refuses.
+     */
+    canChangePay?: boolean;
 }) {
     const [resetting, setResetting] = useState(false);
     const period = useQuery({
@@ -107,11 +122,19 @@ export default function PersonNormBalance({
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="m-0 text-sm font-semibold text-ink">Баланс норми</h3>
                 {canReset && (
-                    <Button size="sm" variant="ghost" onClick={() => setResetting(true)}>
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!canChangePay}
+                        onClick={() => setResetting(true)}
+                    >
                         Скинути баланс з дати…
                     </Button>
                 )}
             </div>
+            {canReset && !canChangePay && (
+                <p className="m-0 text-xs text-ink-muted">{RESET_LOCKED_REASON}</p>
+            )}
             <BalanceLine balance={data} />
             {data.days.length > 0 && (
                 <div className="overflow-x-auto">

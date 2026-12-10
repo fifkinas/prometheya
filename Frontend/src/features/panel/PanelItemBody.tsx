@@ -335,6 +335,7 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
             canManage={can('manage_production')}
             canManageDevices={can('manage_devices')}
             canCorrect={can('correct_production')}
+            canManageRates={can('manage_pay_rates')}
             canErase={can('erase_labels')}
             onOpenScheme={ctx.openScheme}
             isProgrammer={ctx.role === 'programmer'}

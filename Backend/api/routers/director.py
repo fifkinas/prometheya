@@ -2673,6 +2673,15 @@ async def payments_worker(
     return {"status": "success", "data": data}
 
 
+# «БХ-2a» review: a typed amount re-prices the days and freezes that price on
+# the receipt «вручну» -- a rate change, so it is the rules' right, not the
+# payer's. Paying at the list's rates stays on export_salary.
+RATE_OVERRIDE_REFUSAL = (
+    "Іншу суму для цих днів задає лише той, хто має право «Ставки та правила оплати». "
+    "Оплатіть дні за ставками списку або попросіть директора чи керівника зміни."
+)
+
+
 @router.post("/payments/worker/{worker_id}")
 async def pay_worker_days(
     worker_id: int,
@@ -2681,6 +2690,10 @@ async def pay_worker_days(
     current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
 ):
     """Records a payment against the days named."""
+    if payload.rate_override is not None and Permission.MANAGE_PAY_RATES not in (
+        permissions_for(current_user)
+    ):
+        raise HTTPException(status_code=403, detail=RATE_OVERRIDE_REFUSAL)
     data = await payments.pay_days(
         db,
         worker_id,

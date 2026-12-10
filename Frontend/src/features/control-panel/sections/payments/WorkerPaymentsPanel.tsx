@@ -21,6 +21,7 @@ import PayDayModal from '@/features/control-panel/sections/payments/PayDayModal'
 import PersonPayRate from '@/features/control-panel/sections/payments/PersonPayRate';
 import PremiumPerson from '@/features/control-panel/sections/payments/PremiumPerson';
 import {
+    RATES_LOCKED_REASON,
     WEEKDAY_LABELS,
     dayMonth,
     daysPhrase,
@@ -40,8 +41,10 @@ interface WorkerPaymentsPanelProps {
     /** `override_attendance` — whether a day opens for correction from here. */
     canOverride: boolean;
     /**
-     * `manage_pay_rates` («БХ-2a») — whether the «Ставка» block writes. Without
-     * it the block is read and its buttons are drawn disabled with the reason.
+     * `manage_pay_rates` («БХ-2a») — whether the «Ставка» block writes and
+     * whether «Інша сума для цих днів» may be typed (a typed amount re-prices
+     * the days, which is a rate change). Without it both are drawn disabled
+     * with the reason; paying at the list's rates stays.
      */
     canManageRates: boolean;
     /**
@@ -227,7 +230,9 @@ export default function WorkerPaymentsPanel({
     const pay = useMutation({
         mutationFn: (dates: string[]) =>
             directorApi.payWorkerDays(workerId, dates, {
-                ...(typedOverride !== null ? { rateOverride: typedOverride } : {}),
+                ...(typedOverride !== null && canManageRates
+                    ? { rateOverride: typedOverride }
+                    : {}),
             }),
         onSuccess: (result) => {
             // The days as they are («Щ-7» D4); `period` from an older server.
@@ -652,7 +657,14 @@ export default function WorkerPaymentsPanel({
                                 inputMode="decimal"
                                 value={override}
                                 onChange={(e) => setOverride(e.target.value)}
-                                hint="Порожньо — кожен день за своєю ставкою"
+                                // «БХ-2a»: a typed amount re-prices the days — the
+                                // rules' right; without it the reason stands under it.
+                                disabled={!canManageRates}
+                                hint={
+                                    canManageRates
+                                        ? 'Порожньо — кожен день за своєю ставкою'
+                                        : RATES_LOCKED_REASON
+                                }
                                 error={overrideInvalid ? OVERRIDE_INVALID : undefined}
                             />
                             {typedOverride !== null && selectedDays.length > 0 && (

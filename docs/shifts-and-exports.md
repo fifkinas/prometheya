@@ -338,20 +338,31 @@ writing them. «Бухгалтер» pays and never sets a price, so the rules m
 - a person's own rate — `POST /admin/worker/{id}/pay-rate` and `DELETE
   /admin/worker/{id}/pay-rate/{valid_from}`;
 - the premium settings — `PUT /director/premiums/settings`;
-- «Виплати ведуться з» — `PUT /director/payments/settings`.
+- «Виплати ведуться з» — `PUT /director/payments/settings`;
+- paying days at a typed amount — `POST /director/payments/worker/{id}` with a
+  non-null `rate_override` (the review, 10.12.2026): the receipt freezes that
+  price «вручну», so it is a rate change. The refusal is its own sentence,
+  `director.RATE_OVERRIDE_REFUSAL`, naming «Ставки та правила оплати»; the
+  same route with `rate_override` null stays on `export_salary`;
+- the «КЯ-12» norm-balance reset — `POST /production/people/{id}/norm-balance/reset`
+  asks for it beside `correct_production` (the review, 10.12.2026): the premium
+  counts a period from `max(start, reset_from)` (`premium._starts`), so a reset
+  raises the premium. The reach rule (own people, never oneself) is unchanged.
 
-Every read stays on `EXPORT_SALARY`, and so do paying a day, voiding it, the
-premium receipt and its void, the workbooks and the worker requests. The
+Every read stays on `EXPORT_SALARY`, and so do paying a day at the list's
+rates, voiding it, the premium receipt and its void, the workbooks and the
+worker requests. The
 refusal is the usual `RequirePermission` sentence naming `manage_pay_rates`;
 under view-as every write is refused before the gate, as before. The panel
 never hides the controls from a holder of `export_salary` without the new right:
-the rates list, the person's «Ставка», the premium settings and the date are
-drawn disabled with «Змінювати ставки може директор або керівник зміни» beside
-them (`payments.utils.RATES_LOCKED_REASON`).
-
-The «КЯ-12» norm-balance reset was not moved: it sits on `correct_production`,
-which the accountant never held, and moving it would take the button from
-«Бригадир» and «Старший». `tests/test_manage_pay_rates.py`.
+the rates list, the person's «Ставка», the premium settings, the date and the
+field «Інша сума для цих днів» are drawn disabled with «Змінювати ставки може
+директор або керівник зміни» beside them (`payments.utils.RATES_LOCKED_REASON`).
+A holder of `correct_production` without the new right — «Бригадир» and
+«Старший» by their bundles — sees «Скинути баланс з дати…» disabled with
+«Скидання балансу змінює премію — його робить директор або керівник зміни»
+(`PersonNormBalance.tsx`). `tests/test_manage_pay_rates.py`,
+`tests/test_norm_balance.py`.
 
 ## Премія за перевиконання норми («ПР-1», P-85, 07.11.2026)
 

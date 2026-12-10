@@ -16,12 +16,14 @@ revoke of `export_salary`.
 import importlib.util
 import uuid
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
 
+from api.routers.director import RATE_OVERRIDE_REFUSAL
 from core.permissions import (
     PERMISSION_GROUPS,
     PERMISSION_LABELS,
@@ -30,8 +32,10 @@ from core.permissions import (
 )
 from core.role_registry import BUILTIN_ROLES, OWNERS_ONLY_PERMISSIONS, refresh_roles
 from core.security import VIEW_AS_WRITE_REFUSAL, permissions_for
-from core.timeutils import today_kyiv
-from database.models import Role, RolePermission
+from core.timeutils import now_kyiv, today_kyiv
+from database.models import Attendance, Role, RolePermission, Shift, WorkerPayRate
+from services import premium
+from services.pay_rates import payroll_settings
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -41,6 +45,10 @@ RATES = "/api/v1/director/pay-rates"
 PAYOUTS_SETTINGS = "/api/v1/director/payments/settings"
 PREMIUM_SETTINGS = "/api/v1/director/premiums/settings"
 PERSON_RATE = "/api/v1/admin/worker/{id}/pay-rate"
+PAY = "/api/v1/director/payments/worker/{id}"
+VOID = "/api/v1/director/payments/payout/{id}"
+PREMIUM_PAY = "/api/v1/director/premiums/worker/{id}"
+PREMIUM_VOID = "/api/v1/director/premiums/payout/{id}/void"
 VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 
 
@@ -216,6 +224,125 @@ async def test_a_view_as_write_is_refused_exactly_as_before(
         res = await client.put(url, json=body, headers=worn)
         assert res.status_code == 403, (url, res.text)
         assert res.json()["detail"] == VIEW_AS_WRITE_REFUSAL
+
+
+# ---------------------------------------------------------------------------
+# The review's fixes: a typed rate, and the accountant still pays and voids
+# ---------------------------------------------------------------------------
+
+
+async def a_worked_day(db, make_worker):
+    """One closed eight-hour day two days back, owed to a solderer."""
+    foreman = await make_worker("sub_admin")
+    person = await make_worker("worker", specialization="solderer")
+    day = today_kyiv() - timedelta(days=2)
+    shift = Shift(foreman_id=foreman.id, date=day, status="closed", submitted_at=now_kyiv())
+    db.add(shift)
+    await db.flush()
+    db.add(
+        Attendance(
+            shift_id=shift.id,
+            worker_id=person.id,
+            is_present=True,
+            hours=8,
+            minutes=0,
+            spec_code="solderer",
+        )
+    )
+    await db.flush()
+    return person, day
+
+
+async def payouts_of(db, person_id: int) -> int:
+    return await one(db, "SELECT count(*) FROM payouts WHERE worker_id = :id", id=person_id)
+
+
+async def test_a_typed_rate_without_the_rules_right_is_refused_and_writes_nothing(
+    client, db, make_worker, auth_cookie
+):
+    """A typed amount re-prices the days and the receipt freezes it «вручну»:
+    a rate change, so the payer alone may not make it."""
+    accountant = await make_worker("accountant", specialization="accountant")
+    person, day = await a_worked_day(db, make_worker)
+    person_id = person.id
+
+    res = await client.post(
+        PAY.format(id=person_id),
+        json={"work_dates": [day.isoformat()], "rate_override": "200.00"},
+        headers=auth_cookie(accountant),
+    )
+
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == RATE_OVERRIDE_REFUSAL
+    assert "«Ставки та правила оплати»" in RATE_OVERRIDE_REFUSAL
+    assert await payouts_of(db, person_id) == 0
+
+
+async def test_the_accountant_pays_at_the_list_rates_and_voids_the_payment(
+    client, db, make_worker, auth_cookie
+):
+    accountant = await make_worker("accountant", specialization="accountant")
+    assert Permission.EXPORT_SALARY in permissions_for(accountant)
+    assert RIGHT not in permissions_for(accountant)
+    person, day = await a_worked_day(db, make_worker)
+    headers = auth_cookie(accountant)
+
+    paid = await client.post(
+        PAY.format(id=person.id),
+        json={"work_dates": [day.isoformat()], "rate_override": None},
+        headers=headers,
+    )
+    assert paid.status_code == 200, paid.text
+    assert "вручну" not in paid.json()["rates"]
+    voided = await client.delete(VOID.format(id=paid.json()["payout_id"]), headers=headers)
+    assert voided.status_code == 200, voided.text
+
+
+async def test_a_rules_holder_pays_at_a_typed_rate(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    assert {RIGHT, Permission.EXPORT_SALARY} <= permissions_for(lead)
+    person, day = await a_worked_day(db, make_worker)
+    person_id = person.id
+
+    paid = await client.post(
+        PAY.format(id=person_id),
+        json={"work_dates": [day.isoformat()], "rate_override": "200.00"},
+        headers=auth_cookie(lead),
+    )
+
+    assert paid.status_code == 200, paid.text
+    assert paid.json()["rates"].startswith("ставка вручну")
+    assert await payouts_of(db, person_id) == 1
+
+
+async def test_the_accountant_pays_a_premium_and_voids_it(client, db, make_worker, auth_cookie):
+    from test_premium import a_day, ago
+
+    accountant = await make_worker("accountant", specialization="accountant")
+    assert RIGHT not in permissions_for(accountant)
+    person = await make_worker("worker", specialization="welder")
+    foreman = await make_worker("sub_admin")
+    db.add(WorkerPayRate(worker_id=person.id, amount=Decimal("150"), valid_from=ago(90)))
+    row = await payroll_settings(db)
+    row.premium_from = ago(30)
+    row.premium_coefficient = Decimal("1.30")
+    row.piece_bonus_threshold = 105
+    await db.flush()
+    await a_day(db, foreman, person, ago(1), norm=10, packs=12)
+    expected = (await premium.person(db, person.id, ago(1)))["period"]["amount"]
+    headers = auth_cookie(accountant)
+
+    paid = await client.post(
+        PREMIUM_PAY.format(id=person.id),
+        json={"date_to": ago(1).isoformat(), "expected_amount": expected},
+        headers=headers,
+    )
+    assert paid.status_code == 200, paid.text
+    receipt = paid.json()["data"]["receipt"]["id"]
+    voided = await client.post(
+        PREMIUM_VOID.format(id=receipt), json={"reason": "не той день"}, headers=headers
+    )
+    assert voided.status_code == 200, voided.text
 
 
 # ---------------------------------------------------------------------------
