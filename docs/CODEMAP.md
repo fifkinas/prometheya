@@ -392,6 +392,8 @@ Copied to a table's PC alone; standard library only; never imported by the serve
 - `scripts/station-tablet/make_provisioning_qr.py` — «Т-14a-2»: Android's setup QR for the shell; the Wi-Fi asked on the keyboard and never printed, the picture refused inside a git work tree — `build_payload`, `inside_git_work_tree`, `main`
 - `scripts/station-tablet/check_release.py` — «Т-14a-2»: refuses a signed APK whose signer is not `kiosk-android/release-cert.sha256` and writes `version.json` — `check`, `expected_certificate`, `parse_badging`, `main`
 - `scripts/station-tablet/release.md` — the owner's five steps of a shell release (P-154 D4)
+- `scripts/station-tablet/emulator_smoke.sh` — «Т-14e»: the shell's emulator smoke in CI — `boot` makes the AVD and starts the pinned emulator, `run` drives S1–S8 (install and device owner, lock task and HOME, the page and the load gate, the screen plan, a reboot, a silent update, the restrictions, no crash or ANR) and prints PASS or FAIL per check
+- `scripts/station-tablet/smoke_stub.py` — «Т-14e»: the smoke's stub site — the station page that speaks the bridge as `tabletShell.ts` does, the two beat routes, the shell's orders and ack routes and the APK offer in the plant's own shapes, the harness's `/smoke/*` routes, and the readings the script prints — `serve`, `State`, `table_reading`, `gate_reading`, `served_reading`, `version_reading`, `crashes`
 
 ## The CI gates (`scripts/ci/`)
 
