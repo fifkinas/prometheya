@@ -636,6 +636,33 @@ re-plugs counted; whether the hub is a keyboard itself; the word `usb_pulse` say
 a PIN set in door 1, then a restart from the power menu inside the window — the locked boot's
 `resetPasswordWithToken` clears it before the first unlock.
 
+**The emulator smoke** («Т-14e», job `smoke` in `kiosk-android.yml`, `docs/ci.md`). Before the
+shell meets a tablet, every push runs the debug APK on Android's emulator, API 34 and 35, against a
+stub site on the runner (`scripts/station-tablet/smoke_stub.py`: the station page speaking the
+bridge as `tabletShell.ts` does, the beat, orders and ack routes in the plant's own shapes, which
+its tests read from `Backend/`). `scripts/station-tablet/emulator_smoke.sh` proves, with no touch:
+S1 the APK installs and `dpm set-device-owner` takes the admin named in its manifest; S2 lock task
+`LOCKED` and the shell the HOME activity; S3 the page loads, `info` answers and the beat carries
+version, device id, battery and the scanner flag, and a GET and a form POST to `/panel` are refused
+by the load gate (logcat) without reaching the site; S4 the plan's «off» puts the screen to sleep
+and «on» wakes it; S5 after `adb reboot` the shell is in front and locked; S6 a second debug APK with
+a higher versionCode is offered through the shell's own route, downloaded, installed in the dark,
+dark again by itself after the new version starts, then lit and locked at «on» — so on AOSP 14 and
+15 `DISALLOW_INSTALL_UNKNOWN_SOURCES` does not stop the Device Owner's own install (the bench still
+checks the vendor's build); S7 every restriction `Restrictions.always(<sdk>, release = false)` names
+is set by the owner — since Android 14 `dumpsys device_policy` prints `userRestrictions: null` and
+they sit under «Device policy restrictions:» and «Device policy global restrictions:» in `dumpsys
+user`; S8 no `FATAL EXCEPTION` and no ANR for the package. For the smoke alone a debug build
+takes `-PkioskOrigin=http://10.0.2.2:<port>`, the one cleartext origin (`Origin.parse`,
+`src/debug/res/xml/network_security_emulator.xml`); the release build ignores the property, and job
+`shell` fails if its origin, versionCode or network-security file moves. **Not provable there**, so
+still the bench's: QR provisioning on a reset tablet; a real scanner present; the glass actually
+dark and the power key; the A8's own wake sources, Wi-Fi, the charger and the hub. The first run
+found one defect: the shell's own wake came back as SCREEN_ON and opened the 30-minute local wake,
+so an «off» within half an hour of «on» was ignored (S6 waited lit, the update never installed) and
+a night update or boot lit the tablet for half an hour. A SCREEN_ON within ten seconds of the
+shell's own wake now re-runs the plan instead (`ScreenClock.isOwnWake`).
+
 ### The tablets' screens («Т-13»)
 
 The owner, 16.11.2026: every tablet lights at 7 and goes dark at 19, the hours are set from
