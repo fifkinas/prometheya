@@ -300,7 +300,7 @@ async def test_the_accountant_pays_at_the_list_rates_and_voids_the_payment(
 
 async def test_a_rules_holder_pays_at_a_typed_rate(client, db, make_worker, auth_cookie):
     lead = await make_worker("shift_lead")
-    assert {RIGHT, Permission.EXPORT_SALARY} <= permissions_for(lead)
+    assert {RIGHT, Permission.EXPORT_SALARY} <= set(permissions_for(lead))
     person, day = await a_worked_day(db, make_worker)
     person_id = person.id
 

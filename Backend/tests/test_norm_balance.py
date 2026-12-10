@@ -670,7 +670,9 @@ async def test_a_reset_asks_for_the_rules_right_beside_the_correction(
     welder = await make_worker(specialization="welder")
     assert Permission.CORRECT_PRODUCTION in permissions_for(foreman)
     assert Permission.MANAGE_PAY_RATES not in permissions_for(foreman)
-    assert {Permission.CORRECT_PRODUCTION, Permission.MANAGE_PAY_RATES} <= permissions_for(holder)
+    assert {Permission.CORRECT_PRODUCTION, Permission.MANAGE_PAY_RATES} <= set(
+        permissions_for(holder)
+    )
     welder_id = welder.id
 
     refused = await reset(client, auth_cookie(foreman), welder_id, ago(0))
