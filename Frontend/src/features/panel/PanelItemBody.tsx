@@ -640,7 +640,12 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
                 default: {
                     const part = SYSTEM_PART[tab] ?? 'state';
                     const state = (
-                        <SystemTab part={part} viewerRole={ctx.role || ''} viewerRank={ctx.rank} />
+                        <SystemTab
+                            part={part}
+                            viewerRole={ctx.role || ''}
+                            viewerRank={ctx.rank}
+                            canManageAssistant={can('manage_assistant')}
+                        />
                     );
                     // «ЗК-3» (P-180 D11): the bug reports are read on «Стан»
                     // by whoever holds their right — the same card as on

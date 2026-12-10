@@ -39,6 +39,9 @@ vi.mock('@/features/control-panel/sections/system/BackupPanel', () => ({
 vi.mock('@/features/control-panel/sections/system/HomeLoginSwitchCard', () => ({
     default: () => <p>картка входу з дому</p>,
 }));
+vi.mock('@/features/control-panel/sections/system/AssistantSettingsCard', () => ({
+    default: () => <p>картка асистента</p>,
+}));
 
 vi.mock('@/api/staff.api', () => ({
     staffApi: {
@@ -50,7 +53,11 @@ vi.mock('@/api/staff.api', () => ({
 
 const DOOR_LINE = 'Вікна зберігання даних змінюють керівник зміни, директор і програміст';
 
-function renderTab(viewerRole = 'super_admin', viewerRank: number | null = null) {
+function renderTab(
+    viewerRole = 'super_admin',
+    viewerRank: number | null = null,
+    canManageAssistant = false,
+) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -61,7 +68,14 @@ function renderTab(viewerRole = 'super_admin', viewerRank: number | null = null)
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<SystemTab viewerRole={viewerRole} viewerRank={viewerRank} />, { wrapper });
+    return render(
+        <SystemTab
+            viewerRole={viewerRole}
+            viewerRank={viewerRank}
+            canManageAssistant={canManageAssistant}
+        />,
+        { wrapper },
+    );
 }
 
 beforeEach(() => {
@@ -97,6 +111,22 @@ describe('SystemTab («Ш-5»: the retention card behind rank 5, every card in a
 
         expect(screen.getByText('картка зберігання')).toBeInTheDocument();
         expect(screen.queryByText(DOOR_LINE)).not.toBeInTheDocument();
+    });
+
+    // «ПМ-1a» S3: the card shows money and saves the shift lead's own limit,
+    // so it is drawn for `manage_assistant` alone — absent, not disabled.
+    it('the assistant card is absent for a shift lead without manage_assistant', () => {
+        renderTab('shift_lead', 5, false);
+
+        expect(screen.queryByText('картка асистента')).not.toBeInTheDocument();
+        expect(screen.queryByText('Асистент')).not.toBeInTheDocument();
+        expect(screen.getByText('картка навантаження')).toBeInTheDocument();
+    });
+
+    it('the director with manage_assistant sees the assistant card', () => {
+        renderTab('super_admin', 6, true);
+
+        expect(screen.getByText('картка асистента')).toBeInTheDocument();
     });
 
     it('a rank the server did not send falls back to the role', () => {

@@ -909,8 +909,16 @@ station opens it from the C card's «Вийшли не всі» (R-C-ack) and fr
 the open picker takes the work area and its head's «Вийшли не всі» closes it. The phone picks by
 touch only — its camera is not the card's scanner. The panel (R-P): «Продовжити друк: ще N» / «Не
 друкувати решту (N)» on a stopped run and «Вийшли не всі» on any run with a pickable label. The panel
-asks no question about an uncertain label: «Продовжити» prints it again with the owed ones (the count
-on the button says so) and «Не друкувати решту» keeps its number.
+asks no question about an uncertain label and never guesses its answer (since 10.12.2026): the office
+cannot see the paper, so «Продовжити» prints only the labels that never reached the printer (the count
+on the button says so) and leaves the uncertain one `unconfirmed` — `prepare_continue(...,
+leave_uncertain=True)`; with nothing else owed the run is whole, and `_settle` no longer stops a run
+for a label left so. That label stays in the table's «Передрукувати» marked «Невідомо, чи вийшла»
+(the run head's `uncertain`), and the person at the table reprints it with the row's one press. The
+mark goes with that press the moment the new label is counted (`settle_uncertain_by_reprint`, called
+by `reprint_unit`): the row turns `printed` by `person`, the run's `printed` follows and the serial
+leaves its `unprinted`; a reprint that printed nothing leaves the mark. An
+older page's `uncertain_printed` is ignored. «Не друкувати решту» keeps its number.
 
 ### Since «С»: the PC is the row, the job names its printer, and MOCK refuses
 

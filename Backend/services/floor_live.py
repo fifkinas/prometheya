@@ -21,12 +21,22 @@ second audience: a field added to the director's «Огляд» tomorrow cannot 
 the partner unless somebody adds it here. No hours, reasons, comments, phones,
 rates, journal or card -- and no person's id: a name is all he reads.
 
-**The stealth gate** (M2-21a): a hidden person -- a hidden foreman on the
-status board, a hidden or archived sitter, a hidden name on a statement --
-reads «приховано» with no condition (P-127). The answer is masked as for a
-reader who sees no hidden people (`viewer=None`), never through the caller:
-`sees_hidden` is rank alone, and a partner's bundle raised to rank 5 must not
-start reading hidden names. So nothing here takes the caller at all.
+**The stealth gate** (M2-21a): a hidden or archived person -- a foreman on
+the status board, a sitter, a name on a statement -- reads «приховано» with no
+condition (P-127). One mask for every part (`_name`, `is_masked_for`). An
+archived person reaches the mask only as a sitter still bound to a table:
+both director boards «На зміні» reads leave him out («Р-8», owner
+20.09.2026), so he is neither named nor counted there.
+The answer is masked as for a reader who sees no hidden people
+(`viewer=None`), never through the caller: `sees_hidden` is rank alone, and a
+partner's bundle raised to rank 5 must not start reading hidden names. So
+nothing here takes the caller at all.
+
+**No free hall text** («ЗВ-4» S2): the plan carries tables by their workplace
+names (the `tables` list), zones with their `label`, and the shapes of the
+rest -- never a caption item (`text`), never a `text` key, never the label a
+person typed on a wall, a door, a window, a room, a rack or a fixture. A zone's
+name is the one typed word the partner reads.
 
 **People** are ordered by «посада → прізвище → id» (`spec_order.sort_workers`)
 and nothing else (invariant 28).
@@ -34,9 +44,10 @@ and nothing else (invariant 28).
 **«На зміні»** is the attendance board's own default: the statements handed in
 (`closed` / `exported`), never a foreman's draft -- the owner's rule that a
 draft is the foreman's until he presses «Зберегти зміну» holds for a reader
-from outside more than for anybody. Until a statement is in, the figure is 0
-and the foremen's line says who has not handed in yet; the hall shows who sits
-where live in the meantime.
+from outside more than for anybody. Until a statement is in, `on_shift` is 0
+and `submitted` says why: the screen draws a sentence there, never «0»
+(«ЗВ-4» S2), and the foremen's line says who has not handed in yet; the hall
+shows who sits where live in the meantime.
 """
 
 from __future__ import annotations
@@ -49,7 +60,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core import table_order
-from core.stealth import is_masked_for, stealth_mask
+from core.stealth import is_masked_for
 from core.timeutils import now_kyiv, start_of_day_kyiv, today_kyiv
 from database.models import (
     BatteryConfig,
@@ -86,7 +97,8 @@ SHIFT_STATES: dict[str, tuple[str, str]] = {
 }
 
 # The hall payload keys the plan draws. A zone's «Посади за замовчуванням»
-# (`posts`) is the plant's seating rule and stays out.
+# (`posts`) is the plant's seating rule and stays out; a caption's `text` is
+# free text and stays out with its whole item («ЗВ-4» S2).
 HALL_PAYLOAD_KEYS: tuple[str, ...] = (
     "label",
     "letter",
@@ -94,7 +106,6 @@ HALL_PAYLOAD_KEYS: tuple[str, ...] = (
     "planned_code",
     "label_uk",
     "station_kind",
-    "text",
     "color",
     "material",
     "thickness",
@@ -102,6 +113,12 @@ HALL_PAYLOAD_KEYS: tuple[str, ...] = (
     "kind",
 )
 HALL_ITEM_KEYS: tuple[str, ...] = ("id", "kind", "x", "y", "w", "h", "z")
+# The one kind whose typed `label` the partner reads: a zone's name. A table is
+# named by its workplace row (`tables`), never by text on the plan.
+LABELLED_KINDS: frozenset[str] = frozenset({"zone"})
+# A free caption on the plan: left out whole.
+CAPTION_KIND = "text"
+MASKED = "приховано"
 
 
 def _number(value: Decimal | None) -> float:
@@ -113,14 +130,27 @@ def _number(value: Decimal | None) -> float:
 # ---------------------------------------------------------------- the hall
 
 
+def _name(worker: Worker) -> str:
+    """A person as the partner reads them: the name, or «приховано» -- one mask for every part."""
+    return MASKED if is_masked_for(None, worker) else (worker.full_name or "")
+
+
 def _hall_items(document: dict[str, Any]) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for item in document.get("items") or []:
+        kind = item.get("kind")
+        if kind == CAPTION_KIND:
+            continue
         payload = item.get("payload") or {}
+        keys = [
+            key
+            for key in HALL_PAYLOAD_KEYS
+            if key in payload and (key != "label" or kind in LABELLED_KINDS)
+        ]
         items.append(
             {
                 **{key: item.get(key) for key in HALL_ITEM_KEYS},
-                "payload": {key: payload.get(key) for key in HALL_PAYLOAD_KEYS if key in payload},
+                "payload": {key: payload.get(key) for key in keys},
             }
         )
     return items
@@ -135,10 +165,7 @@ async def _sitters(db: AsyncSession) -> dict[int, str]:
             .where(WorkplaceBinding.released_at.is_(None))
         )
     ).all()
-    return {
-        workplace_id: ("приховано" if is_masked_for(None, worker) else worker.full_name)
-        for workplace_id, worker in rows
-    }
+    return {workplace_id: _name(worker) for workplace_id, worker in rows}
 
 
 async def _made_today(db: AsyncSession) -> dict[int, tuple[str, int]]:
@@ -217,7 +244,6 @@ async def _hall(db: AsyncSession) -> dict[str, Any]:
 
 
 async def _today(db: AsyncSession) -> dict[str, Any]:
-    mask = await stealth_mask(db, None)
     today = today_kyiv()
 
     statuses = await director_live.get_live_shifts_status(db, today)
@@ -231,9 +257,7 @@ async def _today(db: AsyncSession) -> dict[str, Any]:
     foremen = []
     for worker in await sort_workers(db, foremen_rows):
         state, word = SHIFT_STATES.get(by_id[worker.id]["status"], SHIFT_STATES["not_started"])
-        foremen.append(
-            {"name": mask.name(worker.id, worker.full_name) or "", "state": state, "word": word}
-        )
+        foremen.append({"name": _name(worker), "state": state, "word": word})
 
     _, board = await director_live.get_live_attendance_board(db, today)
     present_ids = [
@@ -244,10 +268,7 @@ async def _today(db: AsyncSession) -> dict[str, Any]:
         if present_ids
         else []
     )
-    people = [
-        mask.name(worker.id, worker.full_name) or ""
-        for worker in await sort_workers(db, present_rows)
-    ]
+    people = [_name(worker) for worker in await sort_workers(db, present_rows)]
     return {
         "on_shift": len(people),
         "people": people,

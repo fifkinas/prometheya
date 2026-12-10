@@ -729,6 +729,43 @@ describe('the phone’s «Передрукувати» from the server («ДР-6
         expect(productionApi.getMyTableLabels).toHaveBeenCalledWith(0);
     });
 
+    it('marks a label nobody said came out, and its row reprints it with one press', async () => {
+        const run = answer.open.runs[0]!;
+        vi.mocked(productionApi.getMyTableLabels).mockResolvedValue({
+            ...answer,
+            open: {
+                ...answer.open,
+                runs: [
+                    {
+                        ...run,
+                        open: 2,
+                        serials: ['0000000421', '0000000439'],
+                        uncertain: ['0000000439'],
+                    },
+                ],
+                shown: 2,
+                total: 2,
+            },
+        });
+        vi.mocked(productionApi.reprintMyTableUnit).mockResolvedValue({
+            serial: '0000000439',
+            run_id: 81,
+            printer_label: 'Принтер столу «Складання 1»',
+            printed: ['0000000439'],
+            unprinted: [],
+            detail: null,
+        });
+        renderTab();
+
+        expect(await screen.findByText('Невідомо, чи вийшла')).toBeInTheDocument();
+        expect(screen.getAllByText('Невідомо, чи вийшла')).toHaveLength(1);
+        await userEvent.click(screen.getByRole('button', { name: `Передрукувати №${NBSP}439` }));
+
+        await waitFor(() =>
+            expect(productionApi.reprintMyTableUnit).toHaveBeenCalledWith('0000000439'),
+        );
+    });
+
     it('searches by three digits through the phone’s own route', async () => {
         vi.mocked(productionApi.getMyTableLabels).mockResolvedValue(answer);
         vi.mocked(productionApi.searchMyTableLabels).mockResolvedValue({ digits: '999', rows: [] });

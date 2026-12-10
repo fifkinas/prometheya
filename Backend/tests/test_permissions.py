@@ -272,10 +272,19 @@ def test_the_registry_of_accesses_is_the_two_owners_and_not_the_shift_lead():
     assert holders == {"super_admin", "programmer"}
     # «ЗК-1»: «Звернення» of the topic «Інше» joined the list — the owner's
     # «директор і HR»; «HR-Менеджер» (rank 4) holds it by its own bundle.
+    # «ПМ-1a» S3: the assistant's money settings joined it — the shift lead
+    # could raise his own daily limit and the plant's budget.
     assert set(OWNERS_ONLY_PERMISSIONS) == {
         Permission.MANAGE_ACCESSES,
         Permission.ANSWER_STAFF_REQUESTS,
+        Permission.MANAGE_ASSISTANT,
     }
+    assistant_keepers = {
+        code
+        for code, record in BUILTIN_ROLES.items()
+        if Permission.MANAGE_ASSISTANT in record.permissions
+    }
+    assert assistant_keepers == {"super_admin", "programmer"}
     staff_readers = {
         code
         for code, record in BUILTIN_ROLES.items()

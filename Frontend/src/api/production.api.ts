@@ -970,6 +970,11 @@ export const TableLabelRunSchema = z.object({
     open: z.number(),
     /** The open labels, in print order. */
     serials: z.array(z.string()),
+    /**
+     * «ДР-4»: those nobody has said came out — the panel's «Продовжити»
+     * leaves them for the table. Optional: an older server sends none.
+     */
+    uncertain: z.array(z.string()).optional(),
 });
 export type TableLabelRun = z.infer<typeof TableLabelRunSchema>;
 
@@ -3049,14 +3054,13 @@ export const productionApi = {
         return validate(LabelRunViewSchema, res.data, 'production/label-runs/reprint');
     },
 
-    /** «Продовжити друк» from the panel, at the run's own table. */
-    continuePanelLabelRun: async (
-        runId: number,
-        uncertainPrinted: boolean | null,
-    ): Promise<LabelRunView> => {
-        const res = await api.post<Envelope>(`${BASE}/label-runs/${runId}/continue`, {
-            uncertain_printed: uncertainPrinted,
-        });
+    /**
+     * «Продовжити друк» from the panel, at the run's own table («ДР-4»): no
+     * answer about the uncertain label is sent — the server prints the labels
+     * after it and leaves it for the table's «Передрукувати».
+     */
+    continuePanelLabelRun: async (runId: number): Promise<LabelRunView> => {
+        const res = await api.post<Envelope>(`${BASE}/label-runs/${runId}/continue`, {});
         return validate(LabelRunViewSchema, res.data, 'production/label-runs/continue');
     },
 

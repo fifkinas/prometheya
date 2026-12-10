@@ -310,6 +310,16 @@ TOOLS: tuple[Tool, ...] = (
 BY_NAME: dict[str, Tool] = {tool.name: tool for tool in TOOLS}
 
 
+def may_use(asker: Worker, tool: Tool) -> bool:
+    """The one test of a tool's right: what `run` asks, and what the prompt asks of the changes."""
+    return tool.permission in permissions_for(asker)
+
+
+def may_read_changes(asker: Worker) -> bool:
+    """Whether the «Нововведення» lines may reach this person -- by the tool or by the prompt."""
+    return may_use(asker, BY_NAME["recent_changes"])
+
+
 def declarations() -> list[dict[str, Any]]:
     """The tool list as the API takes it -- byte-stable, so the prefix caches."""
     return [
@@ -332,7 +342,7 @@ async def run(db: AsyncSession, asker: Worker, name: str, args: Any) -> tuple[st
     tool = BY_NAME.get(name)
     if tool is None:
         return envelope({"refused": f"Невідомий інструмент «{name}»."}), True
-    if tool.permission not in permissions_for(asker):
+    if not may_use(asker, tool):
         label = PERMISSION_LABELS.get(tool.permission, tool.permission.value)
         return envelope({"refused": REFUSAL.format(label=label)}), True
     try:

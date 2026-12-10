@@ -2279,18 +2279,22 @@ async def continue_label_run(
     *,
     workplace_code: str | None = None,
     actor: Worker | None = None,
+    leave_uncertain: bool = False,
 ) -> dict[str, Any]:
     """«Продовжити друк»: the same run goes on from its owed labels, in the background.
 
     The label that may have paper is answered first (`came_out`); the printer
-    is asked before anything is sent again, as before a new run.
+    is asked before anything is sent again, as before a new run. From the
+    panel (`leave_uncertain`) nobody answers for it: it is left for the table.
     """
     workplace = await _run_table(db, workplace_code, actor)
     await _run_at(db, run_id, workplace)
     printer = await unit_labels.refuse_unless_printable(db, await _printer_for_table(db, workplace))
     run = await label_run.locked_run(db, run_id)
     assert run is not None  # noqa: S101 -- read a line above, never deleted
-    groups = await label_run.prepare_continue(db, run, came_out=came_out, uncertain_is_owed=False)
+    groups = await label_run.prepare_continue(
+        db, run, came_out=came_out, uncertain_is_owed=False, leave_uncertain=leave_uncertain
+    )
     topics = [_station_topic(workplace.code), "production"]
     # The answer is read before the print starts: from here on the run is
     # the background task's, and the request touches the database no more.
@@ -2420,12 +2424,17 @@ async def panel_reprint_label_run(
     )
 
 
-async def panel_continue_label_run(
-    db: AsyncSession, run_id: int, came_out: bool | None
-) -> dict[str, Any]:
-    """«Продовжити друк» from the panel: the same route as the table's, at the run's table."""
+async def panel_continue_label_run(db: AsyncSession, run_id: int) -> dict[str, Any]:
+    """«Продовжити друк» from the panel, at the run's table («ДР-4»): never guesses.
+
+    The office cannot see whether the uncertain label came out, so it prints
+    only the labels after it; that one stays `unconfirmed` in the table's
+    «Передрукувати», marked, for the person there to reprint with one press.
+    """
     workplace = await _panel_run_table(db, run_id)
-    return await continue_label_run(db, run_id, came_out, workplace_code=workplace.code)
+    return await continue_label_run(
+        db, run_id, None, workplace_code=workplace.code, leave_uncertain=True
+    )
 
 
 async def panel_close_label_run(
@@ -2478,6 +2487,10 @@ async def reprint_unit(
                 source="station",
             )
         )
+        # «ДР-4»: a label the panel's «Продовжити» left uncertain loses its
+        # «Невідомо, чи вийшла» with this press -- the person at the table has
+        # just put the number on paper.
+        await label_run.settle_uncertain_by_reprint(db, unit.serial)
     run_row = await _record_label_run(
         db,
         workplace=workplace,

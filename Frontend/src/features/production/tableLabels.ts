@@ -55,6 +55,18 @@ export function runHead(run: TableLabelRun): string {
     ].join(' · ');
 }
 
+/**
+ * «ДР-4»: the mark on a label nobody has said came out — the panel's
+ * «Продовжити» never answers for paper it cannot see and leaves it here; the
+ * row's «Передрукувати» is the one press that settles it.
+ */
+export const UNCERTAIN_LABEL_WORD = 'Невідомо, чи вийшла';
+
+/** Whether a row of the run is a label nobody has said came out. */
+export function isUncertainLabel(run: TableLabelRun, serial: string): boolean {
+    return run.uncertain?.includes(serial) ?? false;
+}
+
 /** «Показано 200 з 340 — найновіші», or null while every open label is shown. */
 export function capLine(open: NonNullable<TableLabels['open']>): string | null {
     return open.total > open.shown ? `Показано ${open.shown} з ${open.total} — найновіші` : null;

@@ -131,16 +131,39 @@ def _key(kind: str, subject: int | str, address: str) -> str:
     return f"{kind}:{subject}:{budget_address(address)}"
 
 
+# One counter step, atomic in Redis («СК-51a»): the INCR, the window's expiry
+# set only while the key has none (`EXPIRE … NX` semantics, by `TTL < 0`, so a
+# key that lost its expiry gets one back), and -- with a ceiling -- the step
+# undone at once when it went past it. INCR then EXPIRE as two round trips left
+# a counter with no lifetime when the process died between them, i.e. a door
+# shut for good; the ceiling's DECR as a third trip let two parallel tries read
+# the same count. Returns the count as the INCR left it.
+_COUNT_IN_WINDOW = """
+local n = redis.call('INCR', KEYS[1])
+if redis.call('TTL', KEYS[1]) < 0 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+local ceiling = tonumber(ARGV[2])
+if ceiling > 0 and n > ceiling then
+  redis.call('DECR', KEYS[1])
+end
+return n
+"""
+
+
+async def _count_in_window(key: str, window_seconds: int, *, ceiling: int = 0) -> int:
+    """Count one step under `key` with its window; `ceiling` > 0 never lets the count pass it."""
+    raw = await redis_client.eval(_COUNT_IN_WINDOW, 1, key, str(window_seconds), str(ceiling))
+    return int(raw)
+
+
 async def is_locked(subject: int | str, address: str) -> bool:
     return bool(await redis_client.get(_key("lockout", subject, address)))
 
 
 async def attempts_spent(subject: int | str, address: str) -> bool:
     """Count this attempt, right or wrong; True once the window's budget is gone."""
-    key = _key("rate", subject, address)
-    attempts = await redis_client.incr(key)
-    if attempts == 1:
-        await redis_client.expire(key, DOOR_ATTEMPTS_WINDOW_SECONDS)
+    attempts = await _count_in_window(_key("rate", subject, address), DOOR_ATTEMPTS_WINDOW_SECONDS)
     return attempts > MAX_DOOR_ATTEMPTS
 
 
@@ -177,22 +200,16 @@ async def count_attempt(subject: int | str, address: str) -> bool:
     `door_closed` refuses a spent window first; this is the atomic ceiling for
     two attempts that passed it side by side.
     """
-    key = _key("rate", subject, address)
-    attempts = await redis_client.incr(key)
-    if attempts == 1:
-        await redis_client.expire(key, DOOR_ATTEMPTS_WINDOW_SECONDS)
-    if attempts > MAX_DOOR_ATTEMPTS:
-        await redis_client.decr(key)
-        return False
-    return True
+    attempts = await _count_in_window(
+        _key("rate", subject, address), DOOR_ATTEMPTS_WINDOW_SECONDS, ceiling=MAX_DOOR_ATTEMPTS
+    )
+    return attempts <= MAX_DOOR_ATTEMPTS
 
 
 async def charge_failure(subject: int | str, address: str) -> tuple[int, bool]:
     """Charge a wrong password; returns its number and whether it closed the door."""
     key = _key("fails", subject, address)
-    fails = await redis_client.incr(key)
-    if fails == 1:
-        await redis_client.expire(key, DOOR_LOCKOUT_SECONDS)
+    fails = await _count_in_window(key, DOOR_LOCKOUT_SECONDS)
     if fails < MAX_DOOR_FAILS:
         return fails, False
     await redis_client.setex(_key("lockout", subject, address), DOOR_LOCKOUT_SECONDS, "1")

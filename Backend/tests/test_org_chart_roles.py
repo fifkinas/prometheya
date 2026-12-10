@@ -399,13 +399,17 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
 
     Thirty-seven since 10.12.2026 («ПМ-1a»): `use_assistant`, the panel's
     assistant, from «Груп лідер» up.
+
+    Thirty-eight since 10.12.2026 («ПМ-1a» S3): `manage_assistant`, the
+    assistant's money settings — the director's and the programmer's, not
+    this bundle's (`OWNERS_ONLY_PERMISSIONS`).
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 37
+    assert len(director.permissions) == 38
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 

@@ -743,3 +743,52 @@ class TestTheLockSaysWhenItEnds:
         assert answer.status_code == 410
         assert answer.json() == {"detail": "Сторінка застаріла — введіть номер телефону ще раз."}
         assert [key async for key in redis_client.scan_iter("rate:number:*")] == []
+
+
+# ---------------------------------------------------------------------------
+# «СК-51a»: one counter step is one atomic Redis step
+# ---------------------------------------------------------------------------
+
+
+async def test_the_attempt_counter_always_has_a_lifetime_after_the_first_try():
+    """INCR and EXPIRE were two round trips: a process that died between them
+    left a counter with no TTL, i.e. a door shut for good."""
+    subject = door_budget.number_subject("ck51a-ttl")
+    key = f"rate:{subject}:{HOME}"
+
+    assert await door_budget.count_attempt(subject, HOME) is True
+    assert 0 < await redis_client.ttl(key) <= door_budget.DOOR_ATTEMPTS_WINDOW_SECONDS
+
+    # A key that lost its expiry gets one back on the next step.
+    await redis_client.persist(key)
+    assert await redis_client.ttl(key) == -1
+    assert await door_budget.count_attempt(subject, HOME) is True
+    assert 0 < await redis_client.ttl(key) <= door_budget.DOOR_ATTEMPTS_WINDOW_SECONDS
+
+    await door_budget.charge_failure(subject, HOME)
+    fails_ttl = await redis_client.ttl(f"fails:{subject}:{HOME}")
+    assert 0 < fails_ttl <= door_budget.DOOR_LOCKOUT_SECONDS
+
+    spent = door_budget.number_subject("ck51a-spent")
+    await door_budget.attempts_spent(spent, HOME)
+    assert await redis_client.ttl(f"rate:{spent}:{HOME}") > 0
+
+
+async def test_parallel_tries_count_each_and_never_slip_past_the_ceiling():
+    """N tries side by side count N while under the window's budget; past it,
+    exactly the budget passes and the counter stays at it."""
+    under = door_budget.number_subject("ck51a-under")
+    n = door_budget.MAX_DOOR_ATTEMPTS
+    passed = await asyncio.gather(*(door_budget.count_attempt(under, HOME) for _ in range(n)))
+    assert all(passed)
+    assert int(await redis_client.get(f"rate:{under}:{HOME}")) == n
+
+    over = door_budget.number_subject("ck51a-over")
+    tries = 4 * door_budget.MAX_DOOR_ATTEMPTS
+    passed = await asyncio.gather(*(door_budget.count_attempt(over, HOME) for _ in range(tries)))
+    assert sum(passed) == door_budget.MAX_DOOR_ATTEMPTS
+    assert int(await redis_client.get(f"rate:{over}:{HOME}")) == door_budget.MAX_DOOR_ATTEMPTS
+
+    counted = door_budget.number_subject("ck51a-counted")
+    await asyncio.gather(*(door_budget.attempts_spent(counted, HOME) for _ in range(tries)))
+    assert int(await redis_client.get(f"rate:{counted}:{HOME}")) == tries

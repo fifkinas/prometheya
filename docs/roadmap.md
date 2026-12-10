@@ -199,6 +199,8 @@ The owner 07.11.2026 ≈ 14:25, after the director, with the director's sketch o
 | item | what | status | date |
 |---|---|---|---|
 | ЗВ-0 | The design: shipments as a ledger per article, the board as the director's table with cumulative counts and a «Всього» line, packing as a scan (В-102), the partner's read-only «Цех» (В-103), the order's name = the customer's number; the norm only at welding and soldering (У-5b); the accountant and the posts in Batch БХ | designed | 07.11.2026 |
+| ЗВ-4b | Counts on the plant's own «Зал» tiles (P-127): the table's count for today under the sitter on the plant's plan, as the partner's tile carries it. | planned | 10.12.2026 |
+| ЗВ-4c | The partner's «Цех» tightened (the night batch of 10.12.2026, S2): no free hall text reaches the partner — captions and typed labels stay out, a zone's name is the one word he reads; one mask for the hall and «На зміні» (an archived person is masked on the hall and, by «Р-8», never reaches «На зміні»); «На зміні» names its source and says a sentence, never «0», before any statement. | on dev | 10.12.2026 |
 
 ## Batch БХ — the accountant: the post and its rights, the office group «Інше», who assigns it, «Потребує уваги» (designed 07.11.2026)
 
@@ -214,6 +216,7 @@ The owner 07.11.2026 ≈ 14:25: «Надо будет страничку для 
 |---|---|---|---|
 | ПМ-1 | «ІІ-пошук» — the owner 11.11.2026 (P-104): one text field that answers how the site works in plain Ukrainian, never code; step-by-step instructions current with «Нововведення», each step a button to the exact screen and field; the instruction exported as PDF / Word / Excel; chats with history, deletable, kept as long as a setting says; roles from the group leader up, maybe everyone, each answer within the asker's own rights. Deferred by his word «после редизайна, после основных вещей»; designed on Fable then (roles, sources, cost cap, privacy) | recorded — after the redesign | 11.11.2026 |
 | ПМ-1a | The first version of ПМ-1 (P-104a, 12 decisions): «Асистент» in the panel for `use_assistant` (seeded from «Груп лідер» up) — a chat that answers how to do things from a Ukrainian manual (`Backend/data/assistant/manual`, every label and route checked by a test) with «Відкрити: …» buttons only to the panel's own tabs, and reads five aggregates through read-only tools as the asker (output, open orders, stock, attendance counts, «Нововведення»); no name, phone or pay leaves the plant from the database, a phone typed into a question is refused; limits 40 questions a person a day and a monthly token budget on «Система», conversations purged after 90 days (a named exception to «Ш»). Ships OFF: inert until the key file `/app/secrets/anthropic_api_key` is mounted (`docs/assistant.md`). Not in v1: export, field focus, workers and tablets, names and pay, streaming | deployed | 10.12.2026 |
+| ПМ-1b | The assistant hardened (the night batch of 10.12.2026): one answer in the making per person across his conversations; 12 questions per person per 10 minutes under the 120-per-address ceiling; «Нововведення» in the prompt only for a reader the changes tool would answer; the «Система» card behind its own right `manage_assistant` (director and programmer, `d7a2c4f9b631`). | on dev | 10.12.2026 |
 
 ## Batch НЛ — stickers judged on a printer by the laptop (18.11.2026)
 
@@ -238,6 +241,8 @@ The owner, 24.11.2026: a run of 100 that fails at the 50th must show how many ca
 |---|---|---|---|
 | ДР-0 | The bench decides — on the G500 by the laptop, a probe mode of `scripts/godex_bench.py`: does the printer answer a status query over USB and while printing, what a paced label costs in time, what it says with the cover open, on pause and at a wrong gap; and three numbers by the owner's hands on what a faulted printer does with its buffer. | planned | 25.11.2026 |
 | ДР-3 | «Ready before the next»: the printer says it is ready before the next label is sent — the server's USB and network printers at once, a station PC through agent 1.2 (`status`, `confirm`, `printer_state`); the agent reaches a PC only by the owner's `bootstrap.sh`, so 1.1 keeps working and the card says which mode a printer is in. | planned | 25.11.2026 |
+| ДР-4b | The phone's «Відсканувати останню цілу» (P-166 D7): the phone picks a reprint range by its camera as the station picks it by the scanner. | planned | 10.12.2026 |
+| ДР-4c | The panel's «Продовжити» never guesses (10.12.2026): it prints the labels after the uncertain one and leaves that one in the table's «Передрукувати», marked «Невідомо, чи вийшла»; the mark goes the moment the person there reprints it and the new label is counted. | on dev | 10.12.2026 |
 | ДР-5 | Two printers on one PC and the one-press swap of a broken one: «Під'єднано інший принтер. Друкувати на ньому замість «…»?» — the card keeps its code, journal and roll settings. | planned | 25.11.2026 |
 
 ## Batch ПГ — the table's printer is ready, or somebody is told (26.11.2026)
@@ -256,6 +261,12 @@ The owner 05.12.2026 00:00: a person writes to management from «Мій проф
 |---|---|---|---|
 | ЗК-А0 | The pilot before step 2 (plan P-180): one cloud routine fired by hand on a planted bug in a scratch repository — whether a subagent can change model, what a run draws on, whether a push to a protected branch is refused. After «ЗК-1…3» have carried about twenty real reports. | planned | 06.12.2026 |
 | ЗК-А | Step 2 (plan P-180): a bug report goes to analysis by itself and the programmer gets a proposed fix in Telegram with «Виправити» / «Ні». Nothing changes without his yes; the fix lands on dev first and reaches the plant by an ordinary release; no claude.ai sign-in and no API key on the plant server. Off by default. | planned | 06.12.2026 |
+
+## Scanners — the system to its ideal (05.10.2026)
+
+| # | What | Status | Date |
+|---|---|---|---|
+| СК-51a | The door's attempt counters count atomically: one Lua script does INCR and sets the expiry when the key has none, in `count_attempt`, `attempts_spent` and `charge_failure`, so a crash between the two never leaves a counter that never expires and N parallel tries count N. | on dev | 10.12.2026 |
 
 ## Batch И — infrastructure
 

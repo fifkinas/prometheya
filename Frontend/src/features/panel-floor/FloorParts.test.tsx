@@ -125,9 +125,27 @@ describe('the partner’s floor («ЗВ-4»)', () => {
         expect(screen.getByText('здали 1 з 2')).toBeInTheDocument();
         expect(screen.getByText('здав')).toBeInTheDocument();
         expect(screen.getByText('не здав')).toBeInTheDocument();
-        const people = screen.getByRole('region', { name: 'На зміні 2' });
+        const people = screen.getByRole('region', { name: 'На зміні' });
         expect(within(people).getByText('Іваненко Іван')).toBeInTheDocument();
         expect(within(people).getByText('приховано')).toBeInTheDocument();
+    });
+
+    it('«На зміні» names its source beside the count', () => {
+        render(<FloorToday />);
+        const people = screen.getByRole('region', { name: 'На зміні' });
+        expect(within(people).getByText('2 за поданими відомостями')).toBeInTheDocument();
+    });
+
+    it('with no statement handed in, «На зміні» is a sentence and never «0»', () => {
+        live.current = answered({
+            ...DATA,
+            today: { ...DATA.today, on_shift: 0, people: [], submitted: 0 },
+        });
+        render(<FloorToday />);
+        const people = screen.getByRole('region', { name: 'На зміні' });
+        expect(within(people).getByText(/Поки жоден бригадир не здав зміну/)).toBeInTheDocument();
+        expect(within(people).queryByText(/0/)).not.toBeInTheDocument();
+        expect(within(people).queryByText(/за поданими відомостями/)).not.toBeInTheDocument();
     });
 
     it('«Зал»: a tile is the name and under it today’s count with the stage word', () => {

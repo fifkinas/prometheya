@@ -343,13 +343,18 @@ def restore_into_staging(dump_path: Path) -> None:
 
 def upgrade(build: bool, password_file: Path) -> float:
     step("Running `alembic upgrade head` against the copy")
-    args = ["docker", "compose", "-f", str(STAGING_COMPOSE), "run", "--rm"]
+    compose = ["docker", "compose", "-f", str(STAGING_COMPOSE)]
     if build:
-        args.append("--build")
-    args.append("migrate")
+        # Built before the clock starts: «took» is the migration's own time, not
+        # the image build's, which can be minutes on a cold cache.
+        built = subprocess.run([*compose, "build", "migrate"], env=compose_env(password_file))
+        if built.returncode != 0:
+            die("The migrate image did not build; nothing was run against the copy.")
 
     started = time.monotonic()
-    migrated = subprocess.run(args, env=compose_env(password_file, with_password=True))
+    migrated = subprocess.run(
+        [*compose, "run", "--rm", "migrate"], env=compose_env(password_file, with_password=True)
+    )
     elapsed = time.monotonic() - started
     if migrated.returncode != 0:
         die(

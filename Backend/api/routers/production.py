@@ -1488,10 +1488,13 @@ async def panel_reprint_run(
 
 
 @router.post("/label-runs/{run_id}/continue", dependencies=[Depends(_manage), _units_rate])
-async def panel_continue_run(
-    run_id: int, body: PanelRunBody, db: AsyncSession = Depends(get_db)
-) -> dict:
-    return _ok(await production.panel_continue_label_run(db, run_id, body.uncertain_printed))
+async def panel_continue_run(run_id: int, db: AsyncSession = Depends(get_db)) -> dict:
+    """«Продовжити» from the panel («ДР-4»): the labels after the uncertain one only.
+
+    No answer is read: the office never says whether a label it cannot see
+    came out. An older page's `uncertain_printed` is ignored.
+    """
+    return _ok(await production.panel_continue_label_run(db, run_id))
 
 
 @router.post("/label-runs/{run_id}/close", dependencies=[Depends(_manage), _units_rate])

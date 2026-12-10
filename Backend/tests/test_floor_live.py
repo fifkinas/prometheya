@@ -10,6 +10,7 @@ what each order lacks; and the three refusals that keep `view_floor` on an
 external bundle only.
 """
 
+import json
 import uuid
 from datetime import timedelta
 from decimal import Decimal
@@ -163,7 +164,6 @@ async def test_the_answer_carries_exactly_these_keys(db, client, auth_cookie, pa
             "planned_code",
             "label_uk",
             "station_kind",
-            "text",
             "color",
             "material",
             "thickness",
@@ -289,6 +289,99 @@ async def test_a_hidden_sitter_and_a_hidden_name_on_a_statement_read_hidden(
     assert row["person"] == "приховано"
     assert "приховано" in answer["today"]["people"]
     assert "Сховано Іван" not in str(answer)
+
+
+async def test_an_archived_person_is_masked_on_the_hall_and_on_shift_alike(
+    db, make_worker, make_shift, partner
+):
+    """«ЗВ-4» S2: one mask for both parts, and no archived name anywhere.
+
+    The hall masks an archived sitter. «На зміні» never reaches the mask for
+    him: both director boards it reads leave an archived person out («Р-8»,
+    owner 20.09.2026 -- the archive is a fact about employment), so he is
+    neither named nor counted there."""
+    table = await a_table(db)
+    gone = await make_worker("worker", full_name="Звільнений Тарас", archived_at=now_kyiv())
+    db.add(WorkplaceBinding(workplace_id=table.id, worker_id=gone.id))
+    shift = await make_shift(await make_worker("sub_admin"), status="closed")
+    db.add(Attendance(shift_id=shift.id, worker_id=gone.id, is_present=True, hours=9))
+    await db.flush()
+
+    answer = await floor_live.floor_live(db)
+    row = next(t for t in answer["hall"]["tables"] if t["code"] == table.code)
+    assert row["person"] == "приховано"
+    assert answer["today"]["people"] == []
+    assert answer["today"]["on_shift"] == 0
+    assert "Звільнений Тарас" not in str(answer)
+
+
+async def test_the_plan_carries_zone_names_but_no_free_hall_text(db, partner):
+    """«ЗВ-4» S2: a zone's name is the one typed word the partner reads. A
+    caption is left out whole, no item carries a `text` key, and the label
+    typed on a door or a rack stays home; a table is named by its row."""
+    table = await a_table(db)
+    items = [
+        {
+            "id": "zv4-zone",
+            "kind": "zone",
+            "x": 0,
+            "y": 0,
+            "w": 800,
+            "h": 400,
+            "z": 0,
+            "payload": {"label": "Пайка", "letter": "p", "posts": ["solderer"], "color": "blue"},
+        },
+        {
+            "id": "zv4-note",
+            "kind": "text",
+            "x": 10,
+            "y": 10,
+            "w": 200,
+            "h": 40,
+            "z": 1,
+            "payload": {"text": "Петренко сьогодні на лікарняному"},
+        },
+        {
+            "id": "zv4-door",
+            "kind": "door",
+            "x": 0,
+            "y": 390,
+            "w": 80,
+            "h": 10,
+            "z": 1,
+            "payload": {"label": "Склад Ковальчука", "swing": "left"},
+        },
+        {
+            "id": "zv4-table",
+            "kind": "workplace",
+            "x": 100,
+            "y": 100,
+            "w": 120,
+            "h": 60,
+            "z": 2,
+            "payload": {"workplace_id": table.id},
+        },
+    ]
+    await db.execute(
+        text(
+            "INSERT INTO canvas_documents (doc_key, items) VALUES ('hall', CAST(:items AS jsonb)) "
+            "ON CONFLICT (doc_key) DO UPDATE SET items = EXCLUDED.items"
+        ),
+        {"items": json.dumps(items, ensure_ascii=False)},
+    )
+    await db.flush()
+
+    hall = (await floor_live.floor_live(db))["hall"]
+    by_id = {item["id"]: item for item in hall["items"]}
+    assert set(by_id) == {"zv4-zone", "zv4-door", "zv4-table"}
+    assert by_id["zv4-zone"]["payload"]["label"] == "Пайка"
+    assert "posts" not in by_id["zv4-zone"]["payload"]
+    assert "label" not in by_id["zv4-door"]["payload"]
+    assert all("text" not in item["payload"] for item in hall["items"])
+    assert "Петренко" not in str(hall)
+    assert "Ковальчука" not in str(hall)
+    row = next(t for t in hall["tables"] if t["code"] == table.code)
+    assert row["label_uk"] == table.label_uk
 
 
 async def test_a_partner_bundle_raised_to_rank_six_still_reads_hidden(

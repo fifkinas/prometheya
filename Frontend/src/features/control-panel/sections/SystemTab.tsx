@@ -54,8 +54,9 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
  * route checks.
  *
  * «Асистент» («ПМ-1a», 10.12.2026) closes «Стан»: the month's questions and
- * tokens and the assistant's five settings, `manage_system`, the right its
- * routes check.
+ * tokens and the assistant's five settings. Drawn only for a holder of
+ * `manage_assistant`, the right its routes check since «ПМ-1a» S3 — for
+ * anybody else the card is absent, not disabled: it shows money.
  *
  * Every card sits in its own `CardBoundary`: one card that throws says so and
  * the rest of the tab keeps working.
@@ -70,13 +71,20 @@ interface SystemTabProps {
      * «Назви деталей» for «Каталог». Absent — all nine.
      */
     part?: SystemPart | undefined;
+    /** `manage_assistant`: the card «Асистент» is drawn only for its holder. */
+    canManageAssistant?: boolean | undefined;
 }
 
 export type SystemPart = 'state' | 'workday' | 'kiosk' | 'parts';
 
 const RETENTION_DOOR_LINE = 'Вікна зберігання даних змінюють керівник зміни, директор і програміст';
 
-export default function SystemTab({ viewerRole, viewerRank, part }: SystemTabProps) {
+export default function SystemTab({
+    viewerRole,
+    viewerRank,
+    part,
+    canManageAssistant = false,
+}: SystemTabProps) {
     const rank = rankOf(viewerRank, viewerRole);
     const mayKeep = rank >= SUPERVISOR_RANK;
     const shows = (which: SystemPart) => part === undefined || part === which;
@@ -102,7 +110,7 @@ export default function SystemTab({ viewerRole, viewerRank, part }: SystemTabPro
                         {RETENTION_DOOR_LINE}
                     </p>
                 ))}
-            {shows('state') && (
+            {shows('state') && canManageAssistant && (
                 <CardBoundary name="Асистент">
                     <AssistantSettingsCard />
                 </CardBoundary>

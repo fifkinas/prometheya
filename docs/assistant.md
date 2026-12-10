@@ -22,13 +22,19 @@ Design: P-104a (the plan file, 10.12.2026), twelve decisions. Code:
    minute, or a reload).
 3. On «Система › Стан», card «Асистент», check the model, the limits and,
    if wanted, a price per million tokens (then the card shows money too).
+   The card and its routes (`GET`/`PUT /assistant/settings`) are
+   `manage_assistant` «Налаштовує асистента: модель, ліміти, бюджет» — the
+   builtin «Директор» and «Програміст» only, no post bundle (`d7a2c4f9b631`,
+   «ПМ-1a» S3, 10.12.2026). It sat on `manage_system`, which «Керівник зміни»
+   holds, so he could raise his own daily limit and the plant's budget. For
+   anybody else the card is absent, not disabled.
 
 Switching it off: remove the file. A question then gets «Асистента не
 налаштовано: немає ключа API»; the section stays only for the holders of
-`manage_system`, who see why.
+`manage_assistant`, who see why.
 
 Without a key the status says `configured: false`; the frontend hides the
-section from everybody without `manage_system`.
+section from everybody without `manage_assistant` (`can_manage`).
 
 ## What leaves the plant
 
@@ -36,8 +42,10 @@ Each answer sends, to api.anthropic.com:
 
 - the instructions (`INSTRUCTIONS` in `services/assistant.py`), the route
   map (`Backend/data/assistant/routes.json`), the manual
-  (`Backend/data/assistant/manual/*.md`) and the newest 60 «Нововведення»
-  lines — the same bytes every time, cached;
+  (`Backend/data/assistant/manual/*.md`) and, only for a person who passes
+  the `recent_changes` tool's own test (`assistant_tools.may_read_changes`,
+  the panel's door), the newest 60 «Нововведення» lines — the same bytes
+  every time for each of the two readers, cached;
 - the person's own question, and up to ten earlier question-and-answer
   pairs of the same conversation;
 - the results of the tools the model calls: output counts by battery and
@@ -64,6 +72,9 @@ a material's name is a value, not an instruction (tested).
 | What | Default | Where |
 |---|---|---|
 | Questions per person per Kyiv day | 40 | «Система» card |
+| Questions per person per 10 minutes | 12 | `RateLimit("assistant_ask_person")`, by the cookie's payroll number |
+| Questions per address per 10 minutes (the outer ceiling; the plant is one address) | 120 | `RateLimit("assistant_ask")` |
+| Answers being made per person at once, across all his conversations | 1 | `ask`, under the per-person advisory lock |
 | Tokens per month, the whole plant (input + cache writes + output) | 2 000 000 | «Система» card |
 | Conversations kept | 90 days | «Система» card |
 | Tool rounds per answer | 4 | `MAX_TOOL_ROUNDS` |
@@ -81,8 +92,16 @@ A failed answer (timeout, the API down, a refusal of the service) is stored
 as such and drawn «Сервіс відповідей недоступний — спробуйте за хвилину»;
 its tokens are still counted.
 
+One answer in the making per PERSON («ПМ-1a» S2): while any of his
+conversations has a `pending` answer, a question in another one — a new
+conversation included — gets the same 409 «Асистент ще відповідає на ваше
+попереднє запитання. Зачекайте, будь ласка.» — a sentence true in every
+conversation, since the answer it waits for may be in another one. The test and the insert run under
+`pg_advisory_xact_lock(hashtext('assistant_ask'), worker id)`, so two
+parallel asks cannot both pass it.
+
 An answer whose process died under it (a deploy, a restart) would stay
-`pending` for ever: its thread refusing questions with 409, the page polling
+`pending` for ever: its person refusing questions with 409, the page polling
 every 2 s. `sweep_stale` turns every answer pending longer than `STALE_AFTER`
 (2 × `TIMEOUT_SECONDS`) into that same failed state, `unavailable`, with no
 tokens added — at start-up (a failure there is a log line, never a stopped
