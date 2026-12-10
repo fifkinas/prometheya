@@ -131,7 +131,7 @@ describe('OrdersTab', () => {
 
         const row = await screen.findByRole('button', { name: /DN-881/ });
         expect(row).toHaveAttribute('aria-expanded', 'false');
-        expect(screen.getByText('№ 12')).toBeInTheDocument();
+        expect(screen.getByText(sentence('№ 12'))).toBeInTheDocument();
         expect(screen.getByText(/термін 15\.01\.2020 — минув/)).toHaveClass('text-danger');
         expect(screen.getByText('≈ 08.10')).toBeInTheDocument();
         expect(screen.getByText('складу вистачає')).toBeInTheDocument();
@@ -139,6 +139,24 @@ describe('OrdersTab', () => {
         // and «Всього» repeats the one row.
         const table = screen.getByRole('table');
         expect(within(table).getAllByText('1 700')).toHaveLength(4);
+    });
+
+    it('«ЗВ-2»: the board draws «№» as a sign beside mono digits, as the list did (P-167)', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([
+            order({ id: 12, external_number: 'DN-881' }),
+            order({ id: 14, external_number: null }),
+        ]);
+        renderTab();
+        await screen.findByRole('button', { name: /DN-881/ });
+
+        for (const id of [12, 14]) {
+            const digits = screen.getByText(String(id), { selector: 'span' });
+            expect(digits).toHaveClass('font-mono');
+            const sign = digits.parentElement?.firstElementChild;
+            expect(sign).toHaveTextContent('№');
+            expect(sign).toHaveClass('font-sans');
+            expect(digits.parentElement?.textContent).toBe(`№\u00a0${String(id)}`);
+        }
     });
 
     it('«ЗВ-2»: an opened row names the date in a sentence and what the order is short of', async () => {
@@ -158,7 +176,7 @@ describe('OrdersTab', () => {
         ]);
         renderTab();
 
-        const row = await screen.findByRole('button', { name: /№ 12/ });
+        const row = await screen.findByRole('button', { name: /№\s12/ });
         expect(screen.getByText('не вистачає')).toHaveClass('text-danger');
         expect(screen.getByText('дата невідома')).toHaveClass('text-warning');
 
@@ -276,7 +294,7 @@ describe('OrdersTab', () => {
         try {
             vi.mocked(ordersApi.list).mockResolvedValue([order()]);
             renderTab(false);
-            await screen.findByRole('button', { name: /№ 12/ });
+            await screen.findByRole('button', { name: /№\s12/ });
             expect(ordersApi.list).toHaveBeenCalledTimes(1);
 
             await vi.advanceTimersByTimeAsync(30_000);
@@ -299,7 +317,7 @@ describe('OrdersTab', () => {
     it('the plant refetches the board on scans, throttled', async () => {
         vi.mocked(ordersApi.list).mockResolvedValue([order()]);
         renderTab(true);
-        await screen.findByRole('button', { name: /№ 12/ });
+        await screen.findByRole('button', { name: /№\s12/ });
         expect(useStationChannel).toHaveBeenLastCalledWith(
             'production',
             expect.any(Array),
