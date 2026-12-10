@@ -41,6 +41,7 @@ import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import ua.net.svarog.kiosk.core.Messages
 import ua.net.svarog.kiosk.core.OrdersClient
+import ua.net.svarog.kiosk.core.ScreenClock
 
 /**
  * The one activity: the station page full screen (P-144 D3), the bridge bound to
@@ -70,6 +71,12 @@ class KioskActivity : Activity() {
 
     private val screenOn = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            // The shell's own wake echoes here too; that is no person, and the
+            // plan decides again -- a start in the dark goes dark («Т-14e»).
+            if (ScreenClock.isOwnWake(Kiosk.ownWakeAtMs, SystemClock.elapsedRealtime())) {
+                ScreenController.evaluate(context)
+                return
+            }
             // Somebody woke the tablet (a key, the button): that is the person at the table.
             Kiosk.noteActivity()
         }
@@ -81,6 +88,8 @@ class KioskActivity : Activity() {
         Kiosk.activity = this
         bridge = Bridge(this)
         setShowWhenLocked(true)
+        // This lights the screen when the activity starts (a boot, an update): the shell's own wake.
+        Kiosk.ownWakeAtMs = SystemClock.elapsedRealtime()
         setTurnScreenOn(true)
         root = FrameLayout(this)
         card = OfflineCard(this, onRetry = { retryNow() })

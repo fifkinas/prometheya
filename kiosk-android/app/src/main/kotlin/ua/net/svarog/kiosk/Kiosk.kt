@@ -55,6 +55,9 @@ object Kiosk {
         private set
     private var lastActivitySavedMs = 0L
 
+    /** The boot-clock time the shell last lit the screen itself (`ScreenClock.isOwnWake`); 0: not this boot. */
+    var ownWakeAtMs: Long = 0
+
     /** The boot-clock time of the last `usbPulse` the page asked for (P-154 D2.5). */
     var lastUsbPulseMs: Long = 0
 

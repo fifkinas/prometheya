@@ -6,8 +6,10 @@ import java.time.LocalTime
 import java.time.ZonedDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The table of moments P-145 «Brief 3K» names; the server's `target()` keeps the same one. */
 class ScreenClockTest {
@@ -143,6 +145,18 @@ class ScreenClockTest {
         assertEquals(dark, ScreenClock.effective(dark, scan, kyiv(2026, 11, 16, 20, 30)))
         val lit = ScreenTarget(true, kyiv(2026, 11, 16, 19, 0))
         assertEquals(lit, ScreenClock.effective(lit, scan, kyiv(2026, 11, 16, 12, 0)))
+    }
+
+    @Test
+    fun `the screen the shell lit itself is not a person at the table`() {
+        // No wake of its own this boot: every SCREEN_ON is a person.
+        assertFalse(ScreenClock.isOwnWake(0, 5_000))
+        // The echo of the shell's own wake, inside the wake lock's ten seconds.
+        assertTrue(ScreenClock.isOwnWake(100_000, 100_000))
+        assertTrue(ScreenClock.isOwnWake(100_000, 109_999))
+        // After them, or from a clock that ran backwards: a person.
+        assertFalse(ScreenClock.isOwnWake(100_000, 110_000))
+        assertFalse(ScreenClock.isOwnWake(100_000, 99_999))
     }
 
     @Test

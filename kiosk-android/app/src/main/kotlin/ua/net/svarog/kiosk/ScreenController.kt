@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
+import android.os.SystemClock
 import java.time.Instant
 import ua.net.svarog.kiosk.core.ScreenClock
 import ua.net.svarog.kiosk.core.ScreenTarget
@@ -42,6 +43,7 @@ object ScreenController {
     @Suppress("DEPRECATION")
     private fun wake(context: Context) {
         val power = context.getSystemService(PowerManager::class.java)
+        Kiosk.ownWakeAtMs = SystemClock.elapsedRealtime()
         val lock = power.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
             "prometheya:wake",

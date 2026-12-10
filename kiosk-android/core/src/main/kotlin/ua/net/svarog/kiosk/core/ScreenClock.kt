@@ -93,6 +93,23 @@ object ScreenClock {
     val LOCAL_WAKE: Duration = Duration.ofMinutes(30)
 
     /**
+     * How long after the shell lit the screen itself -- the plan's «on», or an
+     * activity start with `setTurnScreenOn` after a boot or an update -- the
+     * system's SCREEN_ON is its echo and not a person («Т-14e»). The same ten
+     * seconds as the wake lock that lights it.
+     */
+    const val OWN_WAKE_MS: Long = 10_000
+
+    /**
+     * True when a SCREEN_ON at boot-clock [nowMs] follows the shell's own wake
+     * at [ownWakeAtMs] (0: none this boot). Counted as a person, that echo held
+     * a dark plan off for [LOCAL_WAKE]: «off» sent within half an hour of «on»
+     * was ignored, and a night update or reboot lit the tablet for 30 minutes.
+     */
+    fun isOwnWake(ownWakeAtMs: Long, nowMs: Long): Boolean =
+        ownWakeAtMs > 0 && nowMs >= ownWakeAtMs && nowMs - ownWakeAtMs < OWN_WAKE_MS
+
+    /**
      * The target at device time [deviceNow]. No plan yet (a shell the site has
      * never spoken to) means «on», as Fully's «keep screen on» did.
      */
