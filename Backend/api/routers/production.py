@@ -444,6 +444,26 @@ class RunPhoneBody(BaseModel):
     uncertain_printed: bool | None = None
 
 
+class RunReprintPhoneBody(BaseModel):
+    """«Вийшли не всі» («ДР-4»): two labels of the run; every pickable one between them.
+
+    The same label twice is that one label.
+    """
+
+    first: str
+    last: str
+
+
+class RunReprintWallBody(RunReprintPhoneBody):
+    workplace_code: str
+
+
+class PanelRunBody(BaseModel):
+    """«Продовжити друк» / «Не друкувати решту» from «Запуски друку» («ДР-4»)."""
+
+    uncertain_printed: bool | None = None
+
+
 class PickModeBody(BaseModel):
     mode: str
 
@@ -1164,6 +1184,18 @@ async def close_run(run_id: int, body: RunWallBody, db: AsyncSession = Depends(g
     )
 
 
+@router.post("/runs/{run_id}/reprint", dependencies=[_station, _units_rate])
+async def reprint_run(
+    run_id: int, body: RunReprintWallBody, db: AsyncSession = Depends(get_db)
+) -> dict:
+    """«Надрукувати вибрані ще раз» («ДР-4»): a reprint run of the chosen labels."""
+    return _ok(
+        await production.reprint_label_run(
+            db, run_id, body.first, body.last, workplace_code=body.workplace_code
+        )
+    )
+
+
 @router.post("/scan", dependencies=[_station, _refusals, _scan_rate, _scan_addr_rate])
 async def scan(
     body: ScanBody,
@@ -1415,6 +1447,16 @@ async def close_my_table_run(
     return _ok(await production.close_label_run(db, run_id, body.uncertain_printed, actor=user))
 
 
+@router.post("/my-table/runs/{run_id}/reprint", dependencies=[_my_table_rate])
+async def reprint_my_table_run(
+    run_id: int,
+    body: RunReprintPhoneBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(bind_gate),
+) -> dict:
+    return _ok(await production.reprint_label_run(db, run_id, body.first, body.last, actor=user))
+
+
 # =============================================================================
 # VIEW / MANAGE (the panel)
 # =============================================================================
@@ -1430,8 +1472,33 @@ async def get_label_runs(
 
 @router.get("/label-runs/{run_id}", dependencies=[Depends(_manage)])
 async def get_label_run(run_id: int, db: AsyncSession = Depends(get_db)) -> dict:
-    """One run of «Запуски друку», label by label -- read-only until «ДР-4»."""
+    """One run of «Запуски друку», label by label."""
     return _ok(await production.panel_label_run(db, run_id))
+
+
+@router.post("/label-runs/{run_id}/reprint", dependencies=[_units_rate])
+async def panel_reprint_run(
+    run_id: int,
+    body: RunReprintPhoneBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_manage),
+) -> dict:
+    """«Вийшли не всі» from the panel («ДР-4»): on the printer of the run's own table."""
+    return _ok(await production.panel_reprint_label_run(db, run_id, body.first, body.last, user))
+
+
+@router.post("/label-runs/{run_id}/continue", dependencies=[Depends(_manage), _units_rate])
+async def panel_continue_run(
+    run_id: int, body: PanelRunBody, db: AsyncSession = Depends(get_db)
+) -> dict:
+    return _ok(await production.panel_continue_label_run(db, run_id, body.uncertain_printed))
+
+
+@router.post("/label-runs/{run_id}/close", dependencies=[Depends(_manage), _units_rate])
+async def panel_close_run(
+    run_id: int, body: PanelRunBody, db: AsyncSession = Depends(get_db)
+) -> dict:
+    return _ok(await production.panel_close_label_run(db, run_id, body.uncertain_printed))
 
 
 @router.get("/workplaces", dependencies=[Depends(_view)])

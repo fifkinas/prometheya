@@ -1,16 +1,20 @@
 import { Fragment, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { productionApi, type LabelRunRow, type LabelRunView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Badge, Card, LoadFailed, type BadgeTone } from '@/components/ui';
+import { Badge, Button, Card, LoadFailed, type BadgeTone } from '@/components/ui';
+import ReprintPicker from '@/features/stations/ReprintPicker';
 import { stationErrorText } from '@/features/stations/stationErrors';
+import { useReprintPick } from '@/features/stations/useReprintPick';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
 import { serialForPeople } from '@/lib/serial';
 import {
+    canReprintFrom,
     confirmModeWord,
+    fateWord,
     LABEL_TONE,
-    labelWord,
+    remainingCount,
     RUN_CLOSED,
     RUN_DONE,
     RUN_PRINTING,
@@ -50,10 +54,11 @@ function stateBadge(row: LabelRunRow): { tone: BadgeTone; text: string } {
  * «Запуски друку» («ДР-2», P-166): the day's unit runs, a state each, and the
  * opened run label by label.
  *
- * Read-only in this wave — what a manager may do to a run from here
- * («Продовжити», «Не друкувати решту», «Вийшли не всі») is «ДР-4». A stopped
- * run stands first until somebody decides it, whatever day it began: the
- * server orders the list, and the night closes what nobody decided.
+ * «ДР-4» gives the opened run its presses (picture R-P): a stopped run is
+ * continued or closed on its own table, and «Вийшли не всі» prints the chosen
+ * labels again on that table's printer. A stopped run stands first until
+ * somebody decides it, whatever day it began: the server orders the list, and
+ * the night closes what nobody decided.
  */
 export default function LabelRunsTab() {
     const [openId, setOpenId] = useState<number | null>(null);
@@ -153,7 +158,10 @@ export default function LabelRunsTab() {
                                                 {open && (
                                                     <tr className="bg-surface-hover">
                                                         <td colSpan={7} className="px-3 pt-1 pb-4">
-                                                            <OpenedRun runId={row.run_id} />
+                                                            <OpenedRun
+                                                                runId={row.run_id}
+                                                                onOpen={setOpenId}
+                                                            />
                                                         </td>
                                                     </tr>
                                                 )}
@@ -184,13 +192,43 @@ function runTitle(run: LabelRunView): { text: string; tone: string } {
     return { text: `Закрито: надруковано ${run.printed} із ${run.requested}`, tone: 'text-ink' };
 }
 
-/** The opened run: its cause, its counts and every label, the newest first. */
-function OpenedRun({ runId }: { runId: number }) {
+type PanelPress = 'resume' | 'close';
+
+/**
+ * The opened run: its cause, its counts, its presses and every label, the
+ * newest first.
+ *
+ * The panel asks nobody whether the label in question came out (R-P draws no
+ * question): «Продовжити друк» prints it again with the owed ones — the count
+ * on the button says so — and «Не друкувати решту» keeps its number, since
+ * the system never erases a label that may exist.
+ */
+function OpenedRun({ runId, onOpen }: { runId: number; onOpen: (runId: number) => void }) {
+    const queryClient = useQueryClient();
     const query = useQuery({
         queryKey: productionKeys.panelLabelRun(runId),
         queryFn: () => productionApi.getPanelLabelRun(runId),
         refetchInterval: (q) => (q.state.data?.state === RUN_PRINTING ? OPEN_POLL_MS : false),
     });
+    const settle = (view: LabelRunView) => {
+        queryClient.setQueryData(productionKeys.panelLabelRun(view.run_id), view);
+        void queryClient.invalidateQueries({ queryKey: productionKeys.labelRuns() });
+    };
+    const press = useMutation({
+        mutationFn: (action: PanelPress) =>
+            action === 'resume'
+                ? productionApi.continuePanelLabelRun(runId, false)
+                : productionApi.closePanelLabelRun(runId, null),
+        onSuccess: settle,
+    });
+    const pick = useReprintPick(
+        query.data ?? null,
+        (id, first, last) => productionApi.reprintPanelLabelRun(id, first, last),
+        (view) => {
+            settle(view);
+            onOpen(view.run_id);
+        },
+    );
     if (query.isPending) return <p className="text-sm text-ink-muted">Завантаження запуску…</p>;
     if (!query.data) {
         return (
@@ -213,6 +251,9 @@ function OpenedRun({ runId }: { runId: number }) {
         ['Принтер', confirmModeWord(run.confirm_mode)],
     ];
     const labels = [...run.labels].sort((a, b) => b.position - a.position);
+    const remaining = remainingCount(run, false);
+    const stopped = run.state === RUN_STOPPED;
+    const busy = press.isPending || pick.pending;
 
     return (
         <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -227,26 +268,77 @@ function OpenedRun({ runId }: { runId: number }) {
                         </Fragment>
                     ))}
                 </dl>
-            </div>
-            <div className="flex min-w-0 flex-col gap-2">
-                <span className="overline">Наклейки запуску</span>
-                <ul className="flex max-h-72 flex-col divide-y divide-line overflow-y-auto">
-                    {labels.map((label) => {
-                        const word = labelWord(label, run.confirm_mode);
-                        return (
-                            <li
-                                key={label.serial}
-                                className="flex items-center justify-between gap-4 py-1.5"
+                {(stopped || canReprintFrom(run)) && (
+                    <div className="flex flex-wrap gap-2">
+                        {stopped && (
+                            <Button
+                                variant="primary"
+                                size="md"
+                                disabled={busy && press.variables !== 'resume'}
+                                isLoading={press.isPending && press.variables === 'resume'}
+                                onClick={() => press.mutate('resume')}
                             >
-                                <span className="font-semibold tnum text-ink">
-                                    {serialForPeople(label.serial)}
-                                </span>
-                                <span className={LABEL_TONE[word.tone]}>{word.text}</span>
-                            </li>
-                        );
-                    })}
-                </ul>
+                                {remaining > 0
+                                    ? `Продовжити друк: ще ${remaining}`
+                                    : 'Завершити запуск'}
+                            </Button>
+                        )}
+                        {stopped && remaining > 0 && (
+                            <Button
+                                variant="secondary"
+                                size="md"
+                                disabled={busy && press.variables !== 'close'}
+                                isLoading={press.isPending && press.variables === 'close'}
+                                onClick={() => press.mutate('close')}
+                            >
+                                {`Не друкувати решту (${remaining})`}
+                            </Button>
+                        )}
+                        {canReprintFrom(run) && (
+                            <Button
+                                variant="secondary"
+                                size="md"
+                                aria-expanded={pick.open}
+                                disabled={press.isPending}
+                                onClick={pick.toggle}
+                            >
+                                Вийшли не всі
+                            </Button>
+                        )}
+                    </div>
+                )}
+                {press.isError && (
+                    <p role="alert" className="text-sm font-semibold text-danger">
+                        {stationErrorText(press.error)}
+                    </p>
+                )}
             </div>
+            {pick.open ? (
+                <div className="flex min-w-0 flex-col gap-3">
+                    <span className="overline">Вийшли не всі</span>
+                    <ReprintPicker run={run} pick={pick} variant="phone" canScan={false} />
+                </div>
+            ) : (
+                <div className="flex min-w-0 flex-col gap-2">
+                    <span className="overline">Наклейки запуску</span>
+                    <ul className="flex max-h-72 flex-col divide-y divide-line overflow-y-auto">
+                        {labels.map((label) => {
+                            const word = fateWord(label, run.confirm_mode);
+                            return (
+                                <li
+                                    key={label.serial}
+                                    className="flex items-center justify-between gap-4 py-1.5"
+                                >
+                                    <span className="font-semibold tnum text-ink">
+                                        {serialForPeople(label.serial)}
+                                    </span>
+                                    <span className={LABEL_TONE[word.tone]}>{word.text}</span>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </div>
+            )}
         </div>
     );
 }

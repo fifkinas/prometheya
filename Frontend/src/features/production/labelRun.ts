@@ -1,4 +1,5 @@
 import type { LabelRunLabel, LabelRunView } from '@/api/production.api';
+import { plural } from '@/lib/plural';
 import { serialForPeople } from '@/lib/serial';
 
 /**
@@ -170,4 +171,127 @@ export function runSubjectLine(run: LabelRunView): string | null {
 export function stoppedTitle(run: LabelRunView): string {
     const at = stoppedAt(run);
     return at ? `Друк зупинився на ${serialForPeople(at)}` : 'Друк зупинився';
+}
+
+// ---------------------------------------------------------------------------
+// «Вийшли не всі» («ДР-4», P-166 D7): one label or a range of a run, again
+// ---------------------------------------------------------------------------
+
+const CLOCK = new Intl.DateTimeFormat('uk-UA', {
+    timeZone: 'Europe/Kyiv',
+    hour: '2-digit',
+    minute: '2-digit',
+});
+
+/** «10:51» in the plant's time, or null for a moment that does not parse. */
+function kyivClock(iso: string | null | undefined): string | null {
+    if (!iso) return null;
+    const at = new Date(iso);
+    return Number.isNaN(at.getTime()) ? null : CLOCK.format(at);
+}
+
+/**
+ * The labels the picker lists, in print order: every label that reached the
+ * printer. A never-sent or dropped label has no paper to miss and is left out.
+ */
+export function pickerLabels(run: LabelRunView): LabelRunLabel[] {
+    return run.labels
+        .filter((label) => label.state !== 'queued' && label.state !== 'dropped')
+        .sort((a, b) => a.position - b.position);
+}
+
+/** Whether «Вийшли не всі» has anything to offer: the server marks the pickable. */
+export function canReprintFrom(run: LabelRunView | null | undefined): run is LabelRunView {
+    return (
+        run != null &&
+        run.state !== RUN_PRINTING &&
+        run.labels.some((label) => label.pickable === true)
+    );
+}
+
+/** What became of a label, as the picker says it (R-D). */
+export function fateWord(
+    label: LabelRunLabel,
+    confirmMode: string | null,
+): { text: string; tone: LabelTone } {
+    if (label.scanned) {
+        const at = kyivClock(label.scanned_at);
+        return {
+            text: at ? `відскановано о ${at} — наклейка є` : 'відскановано — наклейка є',
+            tone: 'muted',
+        };
+    }
+    if (label.reprinted) return { text: 'передруковано', tone: 'success' };
+    return labelWord(label, confirmMode);
+}
+
+/** Two labels of one run; the same label twice is that one label. */
+export interface ReprintRange {
+    first: string;
+    last: string;
+}
+
+/** The pickable labels from `first` to `last`, whichever way round, in print order. */
+export function rangeLabels(run: LabelRunView, range: ReprintRange | null): LabelRunLabel[] {
+    if (range === null) return [];
+    const at = (serial: string) => run.labels.find((l) => l.serial === serial)?.position;
+    const a = at(range.first);
+    const b = at(range.last);
+    if (a === undefined || b === undefined) return [];
+    const [low, high] = a <= b ? [a, b] : [b, a];
+    return run.labels
+        .filter((l) => l.pickable === true && l.position >= low && l.position <= high)
+        .sort((x, y) => x.position - y.position);
+}
+
+/**
+ * A tap on a label: with nothing chosen, or a range already chosen, that
+ * label alone; with one label chosen, everything between the two.
+ */
+export function tapRange(range: ReprintRange | null, serial: string): ReprintRange {
+    if (range !== null && range.first === range.last && range.first !== serial) {
+        return { first: range.first, last: serial };
+    }
+    return { first: serial, last: serial };
+}
+
+/**
+ * «Відсканувати останню цілу»: the range starts after the scanned label and
+ * runs to the run's last pickable one. A number outside the run, or one with
+ * nothing pickable after it, says so instead.
+ */
+export function rangeAfter(
+    run: LabelRunView,
+    serial: string,
+): { range: ReprintRange; problem: null } | { range: null; problem: string } {
+    const whole = run.labels.find((l) => l.serial === serial);
+    if (!whole) {
+        return {
+            range: null,
+            problem: `Наклейки ${serialForPeople(serial)} немає в цьому запуску — відскануйте наклейку з його списку.`,
+        };
+    }
+    const after = run.labels
+        .filter((l) => l.pickable === true && l.position > whole.position)
+        .sort((a, b) => a.position - b.position);
+    const first = after[0];
+    const last = after[after.length - 1];
+    if (!first || !last) {
+        return {
+            range: null,
+            problem: `Після ${serialForPeople(serial)} немає наклейок, які можна надрукувати ще раз.`,
+        };
+    }
+    return { range: { first: first.serial, last: last.serial }, problem: null };
+}
+
+/** «З № … по № … — 12 наклейок», or the one label. */
+export function rangeLine(run: LabelRunView, range: ReprintRange | null): string | null {
+    const chosen = rangeLabels(run, range);
+    const first = chosen[0];
+    const last = chosen[chosen.length - 1];
+    if (!first || !last) return null;
+    if (first === last) return `${serialForPeople(first.serial)} — 1 наклейка`;
+    const word = plural(chosen.length, 'наклейка', 'наклейки', 'наклейок');
+    return `З ${serialForPeople(first.serial)} по ${serialForPeople(last.serial)} — ${chosen.length} ${word}`;
 }

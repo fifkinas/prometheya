@@ -336,6 +336,14 @@ class Permission(str, Enum):
     # (`role_registry.EXTERNAL_ONLY_PERMISSIONS`): no plant bundle holds it, the
     # programmer and the director included -- they read the plant's parts.
     VIEW_FLOOR = "view_floor"
+    # «ПМ-1a» (P-104a, 10.12.2026): the panel's section «Асистент» — a chat that
+    # answers "how do I do X here" from the manual and reads a few production
+    # numbers, each through the right that number already needs. Seeded to
+    # management from «Груп лідер» up: the director, the programmer, the shift
+    # lead and the posts «Директор», «Керівник зміни», «Груп лідер». Not HR,
+    # the accountant, «Бригадир» or the seniors. No door: the section is drawn
+    # without «Відкриває панель керування», since the group leader has none.
+    USE_ASSISTANT = "use_assistant"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -404,6 +412,7 @@ PERMISSION_LABELS = {
     Permission.ANSWER_STAFF_REQUESTS: "Звернення працівників",
     Permission.ANSWER_BUG_REPORTS: "Повідомлення про помилки",
     Permission.VIEW_FLOOR: "Бачить цех наживо",
+    Permission.USE_ASSISTANT: "Питає асистента панелі",
 }
 
 
@@ -477,6 +486,9 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             # Not named by the owner: printed from the same «Друк» form the
             # panel carries, beside PRINT_LABELS.
             Permission.PRINT_TRAINEE_LABELS,
+            # «ПМ-1a»: a section of the same panel that needs no door, which
+            # is what this group's rights have in common.
+            Permission.USE_ASSISTANT,
         ),
     ),
     PermissionGroup(

@@ -216,6 +216,7 @@ The owner 07.11.2026 ≈ 14:25: «Надо будет страничку для 
 | Item | What | Status | Date |
 |---|---|---|---|
 | ПМ-1 | «ІІ-пошук» — the owner 11.11.2026 (P-104): one text field that answers how the site works in plain Ukrainian, never code; step-by-step instructions current with «Нововведення», each step a button to the exact screen and field; the instruction exported as PDF / Word / Excel; chats with history, deletable, kept as long as a setting says; roles from the group leader up, maybe everyone, each answer within the asker's own rights. Deferred by his word «после редизайна, после основных вещей»; designed on Fable then (roles, sources, cost cap, privacy) | recorded — after the redesign | 11.11.2026 |
+| ПМ-1a | The first version of ПМ-1 (P-104a, 12 decisions): «Асистент» in the panel for `use_assistant` (seeded from «Груп лідер» up) — a chat that answers how to do things from a Ukrainian manual (`Backend/data/assistant/manual`, every label and route checked by a test) with «Відкрити: …» buttons only to the panel's own tabs, and reads five aggregates through read-only tools as the asker (output, open orders, stock, attendance counts, «Нововведення»); no name, phone or pay leaves the plant from the database, a phone typed into a question is refused; limits 40 questions a person a day and a monthly token budget on «Система», conversations purged after 90 days (a named exception to «Ш»). Ships OFF: inert until the key file `/app/secrets/anthropic_api_key` is mounted (`docs/assistant.md`). Not in v1: export, field focus, workers and tablets, names and pay, streaming | on dev | 10.12.2026 |
 
 ## Batch НЛ — stickers judged on a printer by the laptop (18.11.2026)
 
@@ -240,7 +241,7 @@ The owner, 24.11.2026: a run of 100 that fails at the 50th must show how many ca
 |---|---|---|---|
 | ДР-0 | The bench decides — on the G500 by the laptop, a probe mode of `scripts/godex_bench.py`: does the printer answer a status query over USB and while printing, what a paced label costs in time, what it says with the cover open, on pause and at a wrong gap; and three numbers by the owner's hands on what a faulted printer does with its buffer. | planned | 25.11.2026 |
 | ДР-3 | «Ready before the next»: the printer says it is ready before the next label is sent — the server's USB and network printers at once, a station PC through agent 1.2 (`status`, `confirm`, `printer_state`); the agent reaches a PC only by the owner's `bootstrap.sh`, so 1.1 keeps working and the card says which mode a printer is in. | planned | 25.11.2026 |
-| ДР-4 | «Вийшли не всі»: the run's list, one label or a range «з № по №», «Відсканувати останню цілу», a reprint run tied to its parent; a `reprint` event only when the label is counted. | planned | 25.11.2026 |
+| ДР-4 | «Вийшли не всі»: the run's list, one label or a range «з № по №», «Відсканувати останню цілу», a reprint run tied to its parent; a `reprint` event only when the label is counted. | on dev | 10.12.2026 |
 | ДР-5 | Two printers on one PC and the one-press swap of a broken one: «Під'єднано інший принтер. Друкувати на ньому замість «…»?» — the card keeps its code, journal and roll settings. | planned | 25.11.2026 |
 
 ## Batch ПГ — the table's printer is ready, or somebody is told (26.11.2026)

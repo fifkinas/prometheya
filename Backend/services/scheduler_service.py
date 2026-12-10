@@ -23,6 +23,7 @@ from core.logger import logger
 from core.observability import report
 from core.role_registry import ROLE_CACHE_TTL_SECONDS
 from services.announce_service import announce_due_slots
+from services.assistant import purge_old_conversations, sweep_stale_answers
 from services.backup_job import (
     BACKUP_SCHEDULE,
     auto_backup_database,
@@ -168,6 +169,22 @@ def start_scheduler():
     scheduler.add_job(
         job_guard("Очищення за вікнами зберігання")(apply_retention_windows),
         CronTrigger(hour=3, minute=10),
+    )
+    # «ПМ-1a»: conversations with the assistant older than «Зберігати розмови»
+    # (90 days by default) -- the owner's words of 11.11.2026, the one named
+    # exception to batch «Ш»: a help desk's chat is not a business record. Its
+    # own slot, five minutes after the windows, one job at a time.
+    scheduler.add_job(
+        job_guard("Очищення розмов з асистентом")(purge_old_conversations),
+        CronTrigger(hour=3, minute=15),
+    )
+    # «ПМ-1a»: an answer whose process died under it (a deploy, a restart)
+    # stays «pending» and blocks its thread. The start-up sweep cannot catch
+    # one younger than two answer timeouts -- a deploy swap is quicker than
+    # that -- so the sweep runs again every five minutes, not only at 03:15.
+    scheduler.add_job(
+        job_guard("Завершення завислих відповідей асистента")(sweep_stale_answers),
+        IntervalTrigger(minutes=5),
     )
     # 00:05, not 03:00 with the rest: this one has a deadline the others do
     # not. Somebody whose first day is today has to be out of the archive

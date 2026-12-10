@@ -2327,6 +2327,115 @@ async def close_label_run(
     return {**view, "erased": outcome["erased"]}
 
 
+NO_TABLE_FOR_RUN = "Стіл цього запуску видалено — надрукувати його наклейки ніде."
+
+
+async def _reprint_at(
+    db: AsyncSession,
+    run_id: int,
+    workplace: Workplace,
+    *,
+    first: str,
+    last: str,
+    actor_id: int | None,
+    source: str,
+) -> dict[str, Any]:
+    """«Надрукувати вибрані ще раз» («ДР-4», P-166 D7): a reprint run, followed like any.
+
+    The chosen labels come off the printer of the run's own table -- from the
+    panel too, never the asking screen's. The answer is the new run as the
+    card draws it (`printing`); it prints in the background, as «Продовжити»
+    does, and each label writes its `reprint` event only once it is counted.
+    """
+    await _run_at(db, run_id, workplace)
+    printer = await unit_labels.refuse_unless_printable(db, await _printer_for_table(db, workplace))
+    printer_code = label_run.printer_code_of(printer)
+    parent = await label_run.locked_run(db, run_id)
+    assert parent is not None  # noqa: S101 -- read a line above, never deleted
+    row, groups = await label_run.reprint_chosen(
+        db,
+        parent,
+        first=_clean_serial(first),
+        last=_clean_serial(last),
+        workplace_id=workplace.id,
+        printer_code=printer_code,
+        actor_id=actor_id,
+        source=source,
+    )
+    view = await label_run.run_view(db, row)
+    new_id = row.id
+    await db.commit()
+    topics = [_station_topic(workplace.code), "production"]
+    label_run.spawn(
+        new_id,
+        printer,
+        [(group.battery.id, group.made_on, group.serials) for group in groups],
+        on_refusal="close",
+        topics=topics,
+    )
+    await _notify(topics, "units")
+    return view
+
+
+async def reprint_label_run(
+    db: AsyncSession,
+    run_id: int,
+    first: str,
+    last: str,
+    *,
+    workplace_code: str | None = None,
+    actor: Worker | None = None,
+) -> dict[str, Any]:
+    """«Вийшли не всі» at the table: the wall names it, a phone is the people at it."""
+    workplace = await _run_table(db, workplace_code, actor)
+    if actor is not None:
+        actor_id: int | None = actor.id
+        source = "phone"
+    else:
+        worker = await _credited_worker(db, workplace.id)
+        actor_id = worker.id if worker is not None else None
+        source = "station"
+    return await _reprint_at(
+        db, run_id, workplace, first=first, last=last, actor_id=actor_id, source=source
+    )
+
+
+async def _panel_run_table(db: AsyncSession, run_id: int) -> Workplace:
+    """The table of a numbered run the panel acts on («ДР-4»): the run's own."""
+    run = await db.get(LabelRun, run_id, populate_existing=True)
+    if run is None or run.state is None:
+        raise NotFoundError(NO_SUCH_RUN)
+    if run.workplace_id is None:
+        raise ConflictError(NO_TABLE_FOR_RUN)
+    return await _active_workplace_by_id(db, run.workplace_id)
+
+
+async def panel_reprint_label_run(
+    db: AsyncSession, run_id: int, first: str, last: str, actor: Worker
+) -> dict[str, Any]:
+    """«Вийшли не всі» from «Запуски друку» (`MANAGE_PRODUCTION`), on the run's printer."""
+    workplace = await _panel_run_table(db, run_id)
+    return await _reprint_at(
+        db, run_id, workplace, first=first, last=last, actor_id=actor.id, source="panel"
+    )
+
+
+async def panel_continue_label_run(
+    db: AsyncSession, run_id: int, came_out: bool | None
+) -> dict[str, Any]:
+    """«Продовжити друк» from the panel: the same route as the table's, at the run's table."""
+    workplace = await _panel_run_table(db, run_id)
+    return await continue_label_run(db, run_id, came_out, workplace_code=workplace.code)
+
+
+async def panel_close_label_run(
+    db: AsyncSession, run_id: int, came_out: bool | None
+) -> dict[str, Any]:
+    """«Не друкувати решту» from the panel, at the run's table."""
+    workplace = await _panel_run_table(db, run_id)
+    return await close_label_run(db, run_id, came_out, workplace_code=workplace.code)
+
+
 async def reprint_unit(
     db: AsyncSession, serial: str, workplace_code: str, source: str = "station"
 ) -> dict[str, Any]:

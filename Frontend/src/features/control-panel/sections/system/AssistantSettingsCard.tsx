@@ -1,0 +1,188 @@
+import { useState, type SyntheticEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { assistantApi, type AssistantCard } from '@/api/assistant.api';
+import { assistantKeys } from '@/api/queryKeys';
+import { Button, Card, CardHeader, Input, Skeleton, useToast } from '@/components/ui';
+
+/**
+ * «Асистент» on «Система › Стан» («ПМ-1a» D7): the month's questions and
+ * tokens, the money only when a price per million is typed, and the five
+ * settings. `manage_system`, the right its routes check.
+ *
+ * The budget counts input, cache writes and output; cache reads are shown
+ * beside it and not counted (`services/assistant_settings.py` says why). The
+ * money is that count times the typed price — an approximation, since input
+ * and output are priced differently, and in whatever currency the price was
+ * typed in. Nothing is hard-coded about prices.
+ */
+
+const NBSP = ' ';
+
+function grouped(value: number): string {
+    return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
+}
+
+function decimal(value: number): string {
+    return value.toFixed(2).replace('.', ',');
+}
+
+type Field = 'model' | 'questions' | 'budget' | 'keep' | 'price';
+
+function initial(card: AssistantCard): Record<Field, string> {
+    const s = card.settings;
+    return {
+        model: s.model,
+        questions: String(s.questions_per_day),
+        budget: String(s.monthly_token_budget),
+        keep: String(s.keep_days),
+        price: s.price_per_million === null ? '' : String(s.price_per_million).replace('.', ','),
+    };
+}
+
+export default function AssistantSettingsCard() {
+    const queryClient = useQueryClient();
+    const toast = useToast();
+    const [typed, setTyped] = useState<Partial<Record<Field, string>>>({});
+    const [failure, setFailure] = useState<string | null>(null);
+
+    const { data, isLoading, isError } = useQuery({
+        queryKey: assistantKeys.settings(),
+        queryFn: assistantApi.settings,
+    });
+
+    const save = useMutation({
+        mutationFn: assistantApi.saveSettings,
+        onMutate: () => setFailure(null),
+        onSuccess: (answer) => {
+            queryClient.setQueryData(assistantKeys.settings(), answer);
+            setTyped({});
+            toast.success('Налаштування асистента збережено');
+        },
+        onError: (error: Error) =>
+            setFailure(error.message || 'Сервер не зберіг налаштування. Спробуйте ще раз.'),
+    });
+
+    const values = data ? { ...initial(data), ...typed } : null;
+
+    const submit = (event: SyntheticEvent) => {
+        event.preventDefault();
+        if (!values) return;
+        const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : null);
+        const questions = whole(values.questions);
+        const budget = whole(values.budget);
+        const keep = whole(values.keep);
+        if (questions === null || budget === null || keep === null) {
+            setFailure('Питання, токени й дні — цілі числа, наприклад 40.');
+            return;
+        }
+        const priceText = values.price.trim().replace(',', '.');
+        const price = priceText === '' ? null : Number(priceText);
+        if (price !== null && !(price > 0)) {
+            setFailure('Ціна — додатне число, наприклад 3,5; або залиште поле порожнім.');
+            return;
+        }
+        save.mutate({
+            model: values.model.trim(),
+            questions_per_day: questions,
+            monthly_token_budget: budget,
+            keep_days: keep,
+            price_per_million: price,
+        });
+    };
+
+    const field = (key: Field) => ({
+        value: values?.[key] ?? '',
+        onChange: (event: { target: { value: string } }) =>
+            setTyped((was) => ({ ...was, [key]: event.target.value })),
+    });
+
+    return (
+        <Card padding="lg">
+            <CardHeader title="Асистент" />
+
+            {isLoading && <Skeleton lines={3} />}
+
+            {!isLoading && !data && isError && (
+                <p className="rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">
+                    Не вдалося прочитати налаштування асистента: сервер не відповів. Оновіть
+                    сторінку.
+                </p>
+            )}
+
+            {data && values && (
+                <form onSubmit={submit} className="flex flex-col gap-4">
+                    {!data.configured && (
+                        <p className="m-0 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">
+                            Асистента не налаштовано: немає ключа API. Розділ «Асистент» бачите лише
+                            ви та інші, хто може змінювати систему.
+                        </p>
+                    )}
+                    <p className="m-0 text-sm text-ink">
+                        Цього місяця:{' '}
+                        <span className="font-semibold tabular-nums">
+                            {grouped(data.month.questions)}
+                        </span>{' '}
+                        питань,{' '}
+                        <span className="font-semibold tabular-nums">
+                            {grouped(data.month.billed_tokens)}
+                        </span>{' '}
+                        із {grouped(data.settings.monthly_token_budget)} токенів ліміту (ще{' '}
+                        <span className="tabular-nums">
+                            {grouped(data.month.cache_read_tokens)}
+                        </span>{' '}
+                        прочитано з кешу, вони в ліміт не входять).
+                        {data.money !== null && (
+                            <>
+                                {' '}
+                                Приблизно{' '}
+                                <span className="font-semibold tabular-nums">
+                                    {decimal(data.money)}
+                                </span>{' '}
+                                у валюті вказаної ціни.
+                            </>
+                        )}
+                    </p>
+                    <div className="grid gap-3 sm:max-w-2xl sm:grid-cols-2">
+                        <Input label="Модель" {...field('model')} />
+                        <Input
+                            label="Питань на людину за день"
+                            inputMode="numeric"
+                            {...field('questions')}
+                        />
+                        <Input
+                            label="Токенів на місяць на весь завод"
+                            inputMode="numeric"
+                            {...field('budget')}
+                        />
+                        <Input
+                            label="Зберігати розмови, днів"
+                            inputMode="numeric"
+                            {...field('keep')}
+                        />
+                        <Input
+                            label="Ціна за мільйон токенів"
+                            inputMode="decimal"
+                            hint="Порожньо — гроші не показуються."
+                            {...field('price')}
+                        />
+                    </div>
+                    {failure && (
+                        <p role="alert" className="m-0 text-sm text-danger">
+                            {failure}
+                        </p>
+                    )}
+                    <div>
+                        <Button
+                            type="submit"
+                            isLoading={save.isPending}
+                            disabled={Object.keys(typed).length === 0}
+                        >
+                            Зберегти налаштування
+                        </Button>
+                    </div>
+                </form>
+            )}
+        </Card>
+    );
+}

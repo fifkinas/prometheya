@@ -3138,11 +3138,11 @@ Item «КЯ-4» (designed 25.10.2026 on Fable; `down_revision` `c4a8e2f6d913`, �
 
 ## The plant-wide ticks dropped (`production_settings.scan_*`, `c3f8a1d6e924`)
 
-«ЗВ-5c» (10.12.2026; `down_revision` `e4a7c9d2f816`; plan P-183 S5). One release after «ЗВ-5» reached the plant (run 451) nothing reads the plant's row of ticks, so it goes.
+«ЗВ-5c» (10.12.2026; `down_revision` `c5e9a3d71f24`, «ПМ-1a»; plan P-183 S5). One release after «ЗВ-5» reached the plant (run 451) nothing reads the plant's row of ticks, so it goes.
 
 - **Dropped:** `ck_production_settings_route_not_empty` (its sentence leaves `CONSTRAINT_MESSAGES` with it) and `production_settings.scan_assembly`, `scan_welding`, `scan_soldering`, `scan_testing`, `scan_packing`. Every statement is `IF EXISTS`, so a database where somebody already dropped a column or the CHECK by hand migrates all the same. The `[MIGRATION]` line says whether the plant's row held a route other than the whole line — the one thing this revision forgets, and nothing has shown it since «ЗВ-5». The row is read as `to_jsonb(s)` so a column already gone is absent, not a failed SELECT.
 - **The downgrade** re-adds the five columns NOT NULL with their old defaults (the four work stages `true`, packing `false` — the whole line, which «ЗВ-5»'s image reports anyway) and the CHECK, so a rollback image starts and the revisions below narrow or drop the CHECK as they always did.
-- **The harness.** The stages that read or plant the plant's ticks above their own revision — `[70/85]` («ЗВ-0a»), `[73/85]` (packing) and `[80/85]` («ЗВ-5») — now stop at `e4a7c9d2f816` to read them, then go on to head. Stage `[84/85]` checks the columns and the CHECK gone at head, goes down (the whole line back, the CHECK refusing no tick), plants a route of «Збірка» alone and drops `scan_packing` and the CHECK by hand, and goes up over that: the forgotten route is named and nothing fails.
+- **The harness.** The stages that read or plant the plant's ticks above their own revision — `[70/86]` («ЗВ-0a»), `[73/86]` (packing) and `[80/86]` («ЗВ-5») — now stop at `c5e9a3d71f24` to read them, then go on to head. Stage `[85/86]` checks the columns and the CHECK gone at head, goes down (the whole line back, the CHECK refusing no tick), plants a route of «Збірка» alone and drops `scan_packing` and the CHECK by hand, and goes up over that: the forgotten route is named and nothing fails.
 
 ## The truck as a row, and its waybill (`production_order_trucks`, `f2b7d9c4a518`)
 

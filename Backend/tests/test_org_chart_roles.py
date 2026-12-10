@@ -166,6 +166,9 @@ DIRECTOR_ONE_RUNG_LOWER = (
     # 07.12.2026, d6b3f9a2c847 («ДЛ-2»): the merge of duplicate cards leaves
     # «Лише програміст» — this bundle merges cards below its own rank.
     Permission.MERGE_WORKERS,
+    # 10.12.2026, c5e9a3d71f24 («ПМ-1a»): the panel's assistant, from
+    # «Груп лідер» up.
+    Permission.USE_ASSISTANT,
 )
 
 # What stays out of this bundle since «Х-1»: the programmer's two keys and
@@ -211,7 +214,9 @@ def migration():
 
 
 def test_the_shift_lead_holds_exactly_the_directors_set_one_rung_lower():
-    """Thirty-four rights, in order, and not a thirty-fifth.
+    """Thirty-five rights, in order, and not a thirty-sixth.
+
+    Thirty-five since 10.12.2026 («ПМ-1a»): `use_assistant`.
 
     Thirty-four since 07.12.2026 («ДЛ-2»): `merge_workers`.
 
@@ -391,13 +396,16 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
 
     Thirty-six since 07.12.2026 («ЗК-1»): `answer_staff_requests`, the
     workers' «Звернення» of the topic «Інше» — the director's and HR's.
+
+    Thirty-seven since 10.12.2026 («ПМ-1a»): `use_assistant`, the panel's
+    assistant, from «Груп лідер» up.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 36
+    assert len(director.permissions) == 37
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 
@@ -520,6 +528,17 @@ def merge_rights_migration():
     return module
 
 
+@pytest.fixture(scope="module")
+def assistant_migration():
+    """`c5e9a3d71f24`, loaded the same way and for the same reason as above."""
+    path = MIGRATION.parent / "c5e9a3d71f24_assistant_threads_and_settings.py"
+    spec = importlib.util.spec_from_file_location("c5e9a3d71f24_assistant", path)
+    assert spec and spec.loader, path
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_the_migrations_freeze_the_same_rights(
     migration,
     print_for_others_migration,
@@ -530,6 +549,7 @@ def test_the_migrations_freeze_the_same_rights(
     exported_day_migration,
     office_posts_migration,
     merge_rights_migration,
+    assistant_migration,
 ):
     """The copies of shape A, compared as text.
 
@@ -558,7 +578,8 @@ def test_the_migrations_freeze_the_same_rights(
     since 29.10.2026: e7b3d9f2a614 seeds `correct_exported_day` the same way
     («Х-9»). Eight deep since 13.11.2026: b8d4f2a6c913 seeds
     `assign_office_posts` the same way («БХ-1»). Nine deep since 07.12.2026:
-    d6b3f9a2c847 seeds `merge_workers` the same way («ДЛ-2»).
+    d6b3f9a2c847 seeds `merge_workers` the same way («ДЛ-2»). Ten deep since
+    10.12.2026: c5e9a3d71f24 seeds `use_assistant` the same way («ПМ-1a»).
     """
     shipped = [permission.value for permission in BUILTIN_ROLES[SHIFT_LEAD].permissions]
 
@@ -577,6 +598,7 @@ def test_the_migrations_freeze_the_same_rights(
     assert SHIFT_LEAD in exported_day_migration.BUILTIN_HOLDERS
     assert SHIFT_LEAD in office_posts_migration.BUILTIN_HOLDERS
     assert SHIFT_LEAD in merge_rights_migration.BUILTIN_HOLDERS
+    assert SHIFT_LEAD in assistant_migration.BUILTIN_HOLDERS
     assert shipped == declared(
         [
             *migration.SHIFT_LEAD_PERMISSIONS,
@@ -592,6 +614,7 @@ def test_the_migrations_freeze_the_same_rights(
             exported_day_migration.CORRECT_EXPORTED_DAY,
             office_posts_migration.ASSIGN_OFFICE_POSTS,
             merge_rights_migration.MERGE_WORKERS,
+            assistant_migration.USE_ASSISTANT,
         ]
     )
 

@@ -370,6 +370,28 @@ def no_outbound_workspace(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_outbound_anthropic(monkeypatch):
+    """Nothing reaches api.anthropic.com during a test run («ПМ-1a»).
+
+    The shape of `no_outbound_drive`: the key path points at a folder that does
+    not exist, so the assistant reports itself unconfigured, and `make_client`
+    refuses -- a test that planted a key and forgot to fake the client gets an
+    answer that failed, never a request to the API. The tests that need answers
+    plant a key under `tmp_path` and patch `make_client` with a scripted fake
+    (tests/test_assistant.py).
+    """
+    from services import assistant
+
+    nowhere = Path(__file__).resolve().parent / "no-such-assistant-secrets"
+    monkeypatch.setattr(assistant, "KEY_FILE", nowhere / "anthropic_api_key")
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a test reached assistant.make_client -- fake the Claude client")
+
+    monkeypatch.setattr(assistant, "make_client", refuse)
+
+
+@pytest.fixture(autouse=True)
 def no_kiosk_password(monkeypatch):
     """
     Every test starts with no kiosk password and the development opt-in on.
@@ -534,7 +556,7 @@ async def client(db: AsyncSession) -> AsyncClient:
         finally:
             await session.close()
 
-    from services import label_run, scan_refusals
+    from services import assistant, label_run, scan_refusals
 
     app.dependency_overrides[get_db] = override_get_db
     kept_session = scan_refusals.open_session
@@ -543,6 +565,10 @@ async def client(db: AsyncSession) -> AsyncClient:
     # way; a test awaits `label_run.wait(run_id)` before it reads the result.
     kept_run_session = label_run.open_session
     label_run.open_session = refusal_session  # type: ignore[assignment]
+    # «ПМ-1a»: an answer made in the background, the same way; a test awaits
+    # `assistant.wait(answer_id)` before it reads the answer.
+    kept_answer_session = assistant.open_session
+    assistant.open_session = refusal_session  # type: ignore[assignment]
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app),
@@ -553,6 +579,7 @@ async def client(db: AsyncSession) -> AsyncClient:
     finally:
         scan_refusals.open_session = kept_session
         label_run.open_session = kept_run_session  # type: ignore[assignment]
+        assistant.open_session = kept_answer_session  # type: ignore[assignment]
         app.dependency_overrides.pop(get_db, None)
 
 

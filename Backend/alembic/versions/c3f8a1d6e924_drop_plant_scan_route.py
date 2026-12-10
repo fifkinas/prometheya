@@ -1,7 +1,7 @@
 """«ЗВ-5c»: the plant-wide scan ticks leave, `production_settings.scan_*` dropped
 
 Revision ID: c3f8a1d6e924
-Revises: e4a7c9d2f816
+Revises: c5e9a3d71f24
 Create Date: 2026-12-10
 
 Plan P-183, step S5. Since «ЗВ-5» (b8f4d2e6a917, on the plant since run 451)
@@ -33,7 +33,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c3f8a1d6e924"
-down_revision: str | Sequence[str] | None = "e4a7c9d2f816"
+down_revision: str | Sequence[str] | None = "c5e9a3d71f24"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

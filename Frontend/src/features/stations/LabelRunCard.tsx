@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
 import type { LabelRunView } from '@/api/production.api';
-import { Button } from '@/components/ui';
 import {
+    canReprintFrom,
     doneCount,
     LABEL_TONE,
     labelWord,
@@ -19,61 +19,21 @@ import {
     uncertainLabels,
 } from '@/features/production/labelRun';
 import { serialForPeople } from '@/lib/serial';
-import { StationButton } from './StationButton';
+import ReprintPicker from './ReprintPicker';
+import { Action } from './runCardParts';
+import { TYPE, type Variant } from './runCardType';
 import type { LabelRunControl } from './useLabelRun';
-
-type Variant = 'station' | 'phone';
-
-/** The type of each variant: the wall's vmin scale, the phone's fixed sizes. */
-const TYPE = {
-    station: {
-        body: 'text-st-body',
-        header: 'text-st-header',
-        title: 'text-st-title',
-        big: 'text-st-serial',
-        gap: 'gap-[1.5vmin]',
-        pad: 'px-[2.5vmin] py-[2vmin]',
-    },
-    phone: {
-        body: 'text-sm',
-        header: 'text-lg',
-        title: 'text-2xl',
-        big: 'text-base',
-        gap: 'gap-4',
-        pad: 'p-5',
-    },
-} as const;
-
-interface ActionProps {
-    variant: Variant;
-    tone: 'primary' | 'outline';
-    onClick: () => void;
-    disabled?: boolean;
-    isLoading?: boolean;
-    className?: string;
-    pressed?: boolean;
-    children: ReactNode;
-}
-
-/** One press on the card: the station's button on the wall, the app's on the phone. */
-function Action({ variant, tone, pressed, className = '', ...rest }: ActionProps) {
-    if (variant === 'station') {
-        return <StationButton tone={tone} aria-pressed={pressed} className={className} {...rest} />;
-    }
-    return (
-        <Button
-            variant={tone === 'primary' ? 'primary' : 'secondary'}
-            size="lg"
-            aria-pressed={pressed}
-            className={`w-full ${className}`}
-            {...rest}
-        />
-    );
-}
+import type { ReprintPick } from './useReprintPick';
 
 interface LabelRunCardProps {
     control: LabelRunControl & { run: LabelRunView };
     variant: Variant;
+    /**
+     * «Вийшли не всі» («ДР-4»): the picker of this run, and whether the
+     * screen has a scanner for «Відсканувати останню цілу». Left out, the
+     * card offers no reprint.
+     */
+    reprint?: { pick: ReprintPick; canScan: boolean };
 }
 
 /**
@@ -90,7 +50,7 @@ interface LabelRunCardProps {
  * already says what it will make of the run, and the sentence says it will
  * be counted rather than that it was — nothing is written until the press.
  */
-export default function LabelRunCard({ control, variant }: LabelRunCardProps) {
+export default function LabelRunCard({ control, variant, reprint }: LabelRunCardProps) {
     const { run, answer, pending } = control;
     const t = TYPE[variant];
     const station = variant === 'station';
@@ -100,14 +60,35 @@ export default function LabelRunCard({ control, variant }: LabelRunCardProps) {
     const subject = runSubjectLine(run);
     const counter = `${done} із ${run.requested}`;
     const busy = pending !== null;
+    const pick = reprint?.pick ?? null;
+    const picking = pick !== null && pick.open && run.state !== RUN_PRINTING;
 
+    // R-D: while the picker is open the head's right is its toggle, which
+    // closes it; otherwise the printer's name.
+    const toggle = pick && (
+        <button
+            type="button"
+            aria-expanded={picking}
+            className={`${t.body} text-ink-muted underline-offset-4 hover:underline`}
+            onClick={pick.toggle}
+        >
+            Вийшли не всі
+        </button>
+    );
     const head = station ? (
         <div className="flex flex-wrap items-baseline justify-between gap-x-[3vmin]">
             <span className="overline">Друк наклейок</span>
-            <span className={`${t.body} text-ink-muted`}>{run.printer_label}</span>
+            {picking ? (
+                toggle
+            ) : (
+                <span className={`${t.body} text-ink-muted`}>{run.printer_label}</span>
+            )}
         </div>
     ) : (
-        <span className="overline">{`Друк наклейок · ${run.printer_label}`}</span>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+            <span className="overline">{`Друк наклейок · ${run.printer_label}`}</span>
+            {picking && toggle}
+        </div>
     );
 
     const bar = (
@@ -153,7 +134,9 @@ export default function LabelRunCard({ control, variant }: LabelRunCardProps) {
     );
 
     let body: ReactNode;
-    if (run.state === RUN_PRINTING) {
+    if (picking && pick && reprint) {
+        body = <ReprintPicker run={run} pick={pick} variant={variant} canScan={reprint.canScan} />;
+    } else if (run.state === RUN_PRINTING) {
         const stopButton = (
             <div className={`flex flex-col ${station ? 'items-end gap-[0.5vmin]' : 'gap-1'}`}>
                 <Action
@@ -218,6 +201,13 @@ export default function LabelRunCard({ control, variant }: LabelRunCardProps) {
                         Цей принтер не повідомляє про папір — перелічіть наклейки на столі.
                     </p>
                 )}
+                {pick && canReprintFrom(run) && (
+                    <div className={station ? 'self-start' : ''}>
+                        <Action variant={variant} tone="outline" onClick={pick.toggle}>
+                            Вийшли не всі
+                        </Action>
+                    </div>
+                )}
             </>
         );
     }
@@ -242,7 +232,7 @@ export default function LabelRunCard({ control, variant }: LabelRunCardProps) {
             )}
             {body}
             {readFailed}
-            {refused}
+            {!picking && refused}
         </section>
     );
 }
