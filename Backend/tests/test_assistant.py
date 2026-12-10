@@ -159,6 +159,35 @@ async def test_without_a_key_a_question_is_refused_and_nothing_is_stored(
     assert stored.first() is None
 
 
+async def test_a_blank_key_file_is_no_key_and_spends_no_question(
+    client, db, make_worker, auth_cookie, tmp_path, monkeypatch
+):
+    """Whitespace alone is not a key: refused at the door, not failed after a stored question."""
+    path = tmp_path / "anthropic_api_key"
+    path.write_text("  \n\t\n", encoding="utf-8")
+    monkeypatch.setattr(assistant, "KEY_FILE", path)
+    admin = await make_worker("super_admin")
+    headers = auth_cookie(admin)
+    before = (await assistant_settings.month_usage(db))["questions"]
+
+    status = (await client.get("/api/v1/assistant/status", headers=headers)).json()
+    assert status["configured"] is False
+    response = await _ask(client, headers, "Як надрукувати наклейку?")
+    assert response.status_code == 503
+    assert response.json()["detail"] == assistant.NO_KEY
+    stored = await db.execute(select(AssistantThread).where(AssistantThread.worker_id == admin.id))
+    assert stored.first() is None
+    assert (await assistant_settings.month_usage(db))["questions"] == before
+
+
+def test_a_key_file_is_read_stripped(tmp_path, monkeypatch):
+    path = tmp_path / "anthropic_api_key"
+    path.write_text("  test-placeholder \n", encoding="utf-8")
+    monkeypatch.setattr(assistant, "KEY_FILE", path)
+    assert assistant.is_configured() is True
+    assert assistant._read_key() == "test-placeholder"
+
+
 # --- D9: one question end to end ---------------------------------------------------
 
 
@@ -239,6 +268,68 @@ async def test_a_second_question_waits_for_the_first(client, db, make_worker, au
     response = await _ask(client, auth_cookie(admin), "Ще питання", thread.id)
     assert response.status_code == 409
     assert response.json()["detail"] == assistant.STILL_ANSWERING
+
+
+async def test_a_stale_pending_answer_is_swept_and_its_thread_takes_a_question(
+    client, db, make_worker, auth_cookie, fake
+):
+    """An answer left `pending` by a process that died (a deploy) ends `unavailable`."""
+    admin = await make_worker("super_admin")
+    now = now_kyiv()
+    stale_at = now - assistant.STALE_AFTER - timedelta(seconds=1)
+    stuck = AssistantThread(worker_id=admin.id, title="Перервана", updated_at=stale_at)
+    live = AssistantThread(worker_id=admin.id, title="Жива", updated_at=now)
+    db.add_all([stuck, live])
+    await db.flush()
+    db.add_all(
+        [
+            AssistantMessage(
+                thread_id=stuck.id,
+                role="user",
+                status="done",
+                text="Що нового?",
+                created_at=stale_at,
+            ),
+            AssistantMessage(
+                thread_id=live.id, role="user", status="done", text="Що нового?", created_at=now
+            ),
+        ]
+    )
+    await db.flush()
+    old = AssistantMessage(
+        thread_id=stuck.id,
+        role="assistant",
+        status="pending",
+        reading="Читаю",
+        created_at=stale_at,
+    )
+    fresh = AssistantMessage(thread_id=live.id, role="assistant", status="pending", created_at=now)
+    db.add_all([old, fresh])
+    await db.flush()
+
+    assert await assistant.sweep_stale(db) == 1
+    await db.refresh(old)
+    await db.refresh(fresh)
+    await db.refresh(stuck)
+    assert (old.status, old.error_code, old.reading) == ("failed", "unavailable", None)
+    assert old.answered_at is not None
+    assert stuck.updated_at > stale_at
+    # A fresh answer may still be in the making: left alone.
+    assert (fresh.status, fresh.error_code) == ("pending", None)
+
+    fake(text_reply("Ось що змінилося."))
+    headers = auth_cookie(admin)
+    listed = await client.get("/api/v1/assistant/threads", headers=headers)
+    assert {item["id"]: item["pending"] for item in listed.json()["data"]}[stuck.id] is False
+    response = await _ask(client, headers, "Ще раз: що нового?", stuck.id)
+    assert response.status_code == 201, response.text
+    thread = await _answered(client, headers, response)
+    assert thread["messages"][-1]["status"] == "done"
+    # The swept question is left out of the history the next one carries.
+    assert [m["status"] for m in thread["messages"] if m["role"] == "assistant"] == [
+        "failed",
+        "done",
+    ]
 
 
 # --- D5: phones ---------------------------------------------------------------------

@@ -118,6 +118,14 @@ def test_the_assistant_conversations_are_purged_at_a_quarter_past_three(register
     assert _at(jobs[0]) == ("3", "15")
 
 
+def test_stale_assistant_answers_are_swept_every_five_minutes(registered):
+    """«ПМ-1a»: an answer orphaned by a deploy must not block its thread until 03:15."""
+    jobs = registered.get("Завершення завислих відповідей асистента", [])
+    assert len(jobs) == 1
+    assert jobs[0].func.__name__ == "sweep_stale_answers"
+    assert jobs[0].trigger.interval.total_seconds() == 300
+
+
 def test_every_job_is_registered_under_a_label(registered):
     """The mapping above is only as good as the guard: nothing slips past it."""
     assert "?" not in registered

@@ -13,6 +13,10 @@ The shape of one question (D9):
    says what is being read; the page polls the thread and shows it.
 3. The answer row ends `done` with its text and the token counts, or `failed`
    with `no_key` or `unavailable` -- the page turns each into its sentence.
+4. An answer whose process died under it (a deploy, a restart) would stay
+   `pending` for ever, its thread refusing questions and the page polling.
+   `sweep_stale` fails every answer pending longer than `STALE_AFTER`: at
+   start-up and every five minutes (`sweep_stale_answers`).
 
 What leaves the plant (D5, `docs/assistant.md`): the instructions, the manual,
 the latest «Нововведення» lines, the person's own words in this thread, and
@@ -67,6 +71,9 @@ open_session = AsyncSessionLocal
 MAX_TOOL_ROUNDS = 4
 MAX_TOKENS = 8000
 TIMEOUT_SECONDS = 60
+# Twice the answer's own limit: no live task can still be making an answer
+# this old, so one this old belonged to a process that is gone.
+STALE_AFTER = timedelta(seconds=2 * TIMEOUT_SECONDS)
 MAX_QUESTION = 2000
 # Earlier question-and-answer pairs replayed with a new question.
 HISTORY_PAIRS = 10
@@ -123,14 +130,17 @@ class NotConfiguredError(DomainError):
 
 
 def is_configured() -> bool:
-    """Whether a key file is present and not empty -- never what it holds."""
-    try:
-        return KEY_FILE.is_file() and KEY_FILE.stat().st_size > 0
-    except OSError:
-        return False
+    """Whether a key file holds anything but whitespace -- never what it holds.
+
+    The same read as the answer's: a file of blanks or a lone newline is no
+    key, refused before a question is stored or counted, not a question that
+    then fails as `no_key`.
+    """
+    return _read_key() is not None
 
 
 def _read_key() -> str | None:
+    """The key, stripped; None for a missing, unreadable or blank file."""
     try:
         key = KEY_FILE.read_text(encoding="utf-8").strip()
     except OSError:
@@ -552,10 +562,10 @@ async def answer(answer_id: int) -> None:
             )
             await _finish(db, answer_id, text=text, error=None, usage=usage)
         except (TimeoutError, anthropic.APIError) as exc:
-            logger.warning("[АСИСТЕНТ] Відповідь %s не отримано: %s", answer_id, type(exc).__name__)
+            logger.warning("[ASSISTANT] Answer %s not received: %s", answer_id, type(exc).__name__)
             await _fail_quietly(db, answer_id, usage)
         except Exception:
-            logger.exception("[АСИСТЕНТ] Відповідь %s перервалася", answer_id)
+            logger.exception("[ASSISTANT] Answer %s broke off", answer_id)
             await _fail_quietly(db, answer_id, usage)
 
 
@@ -564,7 +574,7 @@ async def _fail_quietly(db: AsyncSession, answer_id: int, usage: _Usage) -> None
         await db.rollback()
         await _finish(db, answer_id, text=None, error=ERROR_UNAVAILABLE, usage=usage)
     except Exception:
-        logger.exception("[АСИСТЕНТ] Відповідь %s не позначено як невдалу", answer_id)
+        logger.exception("[ASSISTANT] Answer %s could not be marked failed", answer_id)
 
 
 # --- reading threads -------------------------------------------------------------
@@ -679,11 +689,68 @@ async def purge_old_conversations() -> None:
             await db.commit()
             if messages or threads:
                 logger.info(
-                    "[АСИСТЕНТ] Видалено старі розмови: %s повідомлень, %s розмов",
+                    "[ASSISTANT] Purged old conversations: %s messages, %s threads",
                     messages,
                     threads,
                 )
         except Exception:
             await db.rollback()
-            logger.exception("[АСИСТЕНТ] Очищення старих розмов не вдалося")
+            logger.exception("[ASSISTANT] Purging old conversations failed")
+            raise
+
+
+# --- stale answers ----------------------------------------------------------------
+
+
+async def sweep_stale(db: AsyncSession) -> int:
+    """Fail every answer pending longer than `STALE_AFTER`; how many. No commit.
+
+    The state is the one a failed answer already has (`failed`, `unavailable`):
+    the page draws «Сервіс відповідей недоступний — спробуйте за хвилину», stops
+    polling, and the thread takes the next question. No tokens are added: the
+    process that spent them is gone and never reported them.
+    """
+    now = now_kyiv()
+    swept = list(
+        (
+            await db.execute(
+                update(AssistantMessage)
+                .where(
+                    AssistantMessage.status == "pending",
+                    AssistantMessage.created_at < now - STALE_AFTER,
+                )
+                .values(
+                    status="failed",
+                    error_code=ERROR_UNAVAILABLE,
+                    reading=None,
+                    answered_at=now,
+                )
+                .returning(AssistantMessage.thread_id)
+                .execution_options(synchronize_session=False)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if swept:
+        await db.execute(
+            update(AssistantThread)
+            .where(AssistantThread.id.in_(set(swept)))
+            .values(updated_at=now)
+            .execution_options(synchronize_session=False)
+        )
+    return len(swept)
+
+
+async def sweep_stale_answers() -> None:
+    """At start-up and every five minutes (under `job_guard`); re-raises, invariant 22."""
+    async with AsyncSessionLocal() as db:
+        try:
+            swept = await sweep_stale(db)
+            await db.commit()
+            if swept:
+                logger.info("[ASSISTANT] Stale pending answers marked failed: %s", swept)
+        except Exception:
+            await db.rollback()
+            logger.exception("[ASSISTANT] Sweeping stale pending answers failed")
             raise

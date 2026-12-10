@@ -81,6 +81,16 @@ A failed answer (timeout, the API down, a refusal of the service) is stored
 as such and drawn «Сервіс відповідей недоступний — спробуйте за хвилину»;
 its tokens are still counted.
 
+An answer whose process died under it (a deploy, a restart) would stay
+`pending` for ever: its thread refusing questions with 409, the page polling
+every 2 s. `sweep_stale` turns every answer pending longer than `STALE_AFTER`
+(2 × `TIMEOUT_SECONDS`) into that same failed state, `unavailable`, with no
+tokens added — at start-up (a failure there is a log line, never a stopped
+boot) and in the job «Завершення завислих відповідей асистента» every five
+minutes, because a deploy swap is quicker than two timeouts. The key file is
+read stripped: blanks or a lone newline are no key, refused with the same
+503 `no_key` before anything is stored or counted against the day.
+
 ## Conversations
 
 `assistant_threads` and `assistant_messages`. A thread is its owner's only:
