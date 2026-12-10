@@ -93,15 +93,17 @@ an all-false row the plant's ticks — each counted in its `[MIGRATION]` line.
   same ticks again are «Нічого не змінено». After trucks left, a longer route
   makes fewer packs ready than sent and the shelf reads 0, never negative; a
   truck is still `APPROVE_ORDERS`.
-- **The plant card is gone.** `ScanRouteCard` left «Виробництво → Столи»; one
-  muted line stands there for one release, «Етапи зі сканером тепер задають у
-  кожному замовленні — у формі замовлення.». `PUT /production/route` answers
-  410 «Етапи тепер задають у кожному замовленні — оновіть сторінку» (still
-  behind `MANAGE_PRODUCTION`). `GET /production/settings` keeps `route`,
-  `ready_stage` and `orders_in_work`, filled with the whole line, for a tab
-  still running the old bundle; `production_settings.scan_*` stay so the
-  deploy's rollback runs the old image on the new schema. Row «ЗВ-5c» drops the
-  columns, the three keys, the 410 and the line.
+- **The plant card is gone, and so is everything it left behind.** `ScanRouteCard`
+  left «Виробництво → Столи» with «ЗВ-5»; for one release a muted line stood
+  there, `PUT /production/route` answered 410, `GET /production/settings` kept
+  `route`, `ready_stage` and `orders_in_work` filled with the whole line, and
+  `production_settings.scan_*` stayed so the deploy's rollback could run the
+  old image on the new schema. «ЗВ-5c» (10.12.2026, `c3f8a1d6e924`) removed all
+  four: the columns and `ck_production_settings_route_not_empty` are dropped,
+  the three keys are gone from the settings answer, `PUT /production/route` no
+  longer exists (404), and «Столи» carries no line about it. Its downgrade
+  re-adds the five columns as the whole line (NOT NULL, the old defaults) and
+  the CHECK, so a rollback image still starts.
 
 `tests/test_order_route.py`, `tests/test_scan_route.py`, `ScanStages.test.tsx`,
 `OrderForm.test.tsx` («the scan stages of the order»).

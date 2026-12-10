@@ -14,11 +14,13 @@
 # the migration against the copy first. It lives on the same machine as the
 # plant's database, so nothing leaves the box.
 #
-#     python scripts/staging_migrate.py          # dump -> restore -> upgrade
-#     docker compose -f docker-compose.staging.yml down -v   # and put it away
+#     python scripts/staging_migrate.py          # dump -> restore -> upgrade -> down -v
 #
-# The `-v` is not optional housekeeping: the volume below holds a full copy of
-# every wage, every name and every attendance mark in the plant.
+# The script removes the stack and its volume at the end, success or failure,
+# unless `--keep` is given; the `-v` is not optional housekeeping: the volume
+# below holds a full copy of every wage, every name and every attendance mark
+# in the plant. Run by hand this file is missing its secret: the password is
+# minted per run by the script (STAGING_PASSWORD_FILE, STAGING_PASSWORD below).
 #
 # What is deliberately NOT here, and must never be added:
 #
@@ -54,15 +56,18 @@ services:
     # Postgres quietly competing for RAM with the one running the plant.
     environment:
       POSTGRES_USER: staging
-      POSTGRES_PASSWORD: staging
+      # «M2-21b» (F22): a password minted for each run by
+      # scripts/staging_migrate.py into a file of mode 0600, read here through
+      # the compose secret below -- never a constant in a committed file, never
+      # in `docker inspect`. The data behind it is as sensitive as
+      # production's, because it IS production's.
+      POSTGRES_PASSWORD_FILE: /run/secrets/staging_pg_password
       POSTGRES_DB: prometheya_staging
-    # Loopback only, and a different port from production's 5432. The
-    # credentials above are throwaway and sit in a committed file, which is
-    # fine only because nothing off this machine can reach the socket — the
-    # data behind it is as sensitive as production's, because it IS
-    # production's.
-    ports:
-      - "127.0.0.1:5433:5432"
+    secrets:
+      - staging_pg_password
+    # No `ports:`, on purpose (F22). Every step of the rehearsal runs through
+    # `docker exec` or this stack's own network, so nothing on the host, let
+    # alone the plant LAN, can reach this Postgres.
     volumes:
       - staging-pgdata:/var/lib/postgresql/data
     networks:
@@ -84,7 +89,10 @@ services:
     entrypoint: ["alembic"]
     command: ["upgrade", "head"]
     environment:
-      DATABASE_URL: postgresql+psycopg://staging:staging@staging-db:5432/prometheya_staging
+      # The run's password, set by the script in the environment of its own
+      # `docker compose run` only (token_urlsafe: nothing in it needs quoting
+      # in a URL). Empty for any other command, which never starts this service.
+      DATABASE_URL: postgresql+psycopg://staging:${STAGING_PASSWORD:-}@staging-db:5432/prometheya_staging
       # f2c7a91e4d63 seeds the kiosk password row from these two. Passed
       # through from the caller's shell — NOT from Backend/.env, which this
       # stack deliberately never reads — so a rehearsal can exercise the
@@ -100,6 +108,13 @@ services:
 networks:
   prometeya-staging:
     driver: bridge
+
+secrets:
+  # The host file is the run's own (STAGING_PASSWORD_FILE, mode 0600, in a fresh
+  # temporary directory); the default only keeps a bare `down -v` typed by hand
+  # parseable -- `up` without the script finds no such file and refuses.
+  staging_pg_password:
+    file: ${STAGING_PASSWORD_FILE:-./run-scripts-staging_migrate.py-it-mints-the-password}
 
 volumes:
   # Never `pgdata`. A shared name would put the rehearsal on top of the

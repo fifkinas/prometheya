@@ -21,7 +21,9 @@ is fixed, which is exactly the case where a regex is honest.
 """
 
 import importlib.util
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -78,13 +80,25 @@ def test_the_migration_runner_cannot_start_by_accident():
     assert 'entrypoint: ["alembic"]' in body
 
 
-def test_staging_publishes_nothing_onto_the_plant_lan():
-    """Same rule as production's db, and it bites harder: this copy IS payroll."""
-    quoted = re.findall(r'^\s*- "([^"]+)"\s*$', STAGING.read_text(encoding="utf-8"), re.M)
-    ports = [entry for entry in quoted if re.match(r"^[\d.]*:?\d+:\d+$", entry)]
-    assert ports, "the staging database publishes no port at all -- the script cannot reach it"
-    for entry in ports:
-        assert entry.startswith("127.0.0.1:"), f"{entry} is reachable from the plant LAN"
+def test_staging_publishes_no_port_at_all():
+    """«M2-21b» (F22): not even loopback -- this copy IS payroll.
+
+    Every step of the rehearsal runs through `docker exec` or the stack's own
+    network, so a published port only gives the copy one more door.
+    """
+    text = STAGING.read_text(encoding="utf-8")
+    assert re.search(r"^\s*ports:", text, re.M) is None
+    assert re.search(r'^\s*- "?[\d.]*:?\d+:\d+"?\s*$', text, re.M) is None
+
+
+def test_the_staging_password_is_no_constant_in_a_committed_file():
+    """F22: the superuser's password is minted per run and read from a secret."""
+    text = STAGING.read_text(encoding="utf-8")
+    assert "POSTGRES_PASSWORD:" not in text
+    assert "POSTGRES_PASSWORD_FILE: /run/secrets/staging_pg_password" in text
+    assert "staging:staging@" not in text
+    assert "${STAGING_PASSWORD_FILE" in text
+    assert "${STAGING_PASSWORD:-}" in text
 
 
 def test_staging_is_its_own_compose_project():
@@ -113,6 +127,18 @@ def test_staging_never_shares_production_names_or_storage():
     assert "./Backend/.env" not in staging
 
 
+def _script():
+    """scripts/staging_migrate.py as a module (scripts/ is not a package)."""
+    assert ROOT is not None
+    spec = importlib.util.spec_from_file_location(
+        "staging_migrate", ROOT / "scripts" / "staging_migrate.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_the_rehearsal_dumps_with_the_same_flags_as_the_backup():
     """
     --no-owner above all: production's dump says `OWNER TO admin`, and there is
@@ -121,15 +147,7 @@ def test_the_rehearsal_dumps_with_the_same_flags_as_the_backup():
     """
     from services.backup_job import PG_DUMP_FLAGS
 
-    assert ROOT is not None
-    spec = importlib.util.spec_from_file_location(
-        "staging_migrate", ROOT / "scripts" / "staging_migrate.py"
-    )
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    assert module.PG_DUMP_FLAGS == PG_DUMP_FLAGS
+    assert _script().PG_DUMP_FLAGS == PG_DUMP_FLAGS
 
 
 def test_the_rehearsal_waits_for_the_real_server_not_the_init_one():
@@ -139,14 +157,123 @@ def test_the_rehearsal_waits_for_the_real_server_not_the_init_one():
     «createdb: database "prometheya_staging" already exists» (31.10.2026);
     only a TCP probe waits for the server that stays.
     """
-    assert ROOT is not None
-    spec = importlib.util.spec_from_file_location(
-        "staging_migrate", ROOT / "scripts" / "staging_migrate.py"
-    )
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    probe = module.READY_PROBE
+    probe = _script().READY_PROBE
     assert "pg_isready" in probe
     assert probe[probe.index("-h") + 1] == "127.0.0.1"
+
+
+# --------------------------------------------------------------------------
+# «M2-21b» (F22): a password per run, no port, teardown by default
+# --------------------------------------------------------------------------
+
+
+def test_the_password_is_new_every_run_and_only_its_owner_reads_it(tmp_path):
+    module = _script()
+    first = module.mint_password(tmp_path / "one")
+    second = module.mint_password(tmp_path / "two")
+
+    assert first.name == second.name == "staging_pg_password"
+    one, two = first.read_text(encoding="ascii"), second.read_text(encoding="ascii")
+    assert one != two
+    # 32 random bytes in URL-safe base64: nothing to quote inside DATABASE_URL.
+    assert len(one) >= 43 and re.fullmatch(r"[A-Za-z0-9_-]+", one)
+    assert "staging" not in one
+
+    # A file left by an earlier run is overwritten, not reused.
+    again = module.mint_password(tmp_path / "one")
+    assert again.read_text(encoding="ascii") != one
+
+    if os.name != "nt":  # Windows has no POSIX mode bits to assert
+        assert first.stat().st_mode & 0o777 == 0o600
+        assert again.stat().st_mode & 0o777 == 0o600
+
+
+class _Docker:
+    """Stands in for every `docker` call of one rehearsal and records it."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[list[str], dict]] = []
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append((list(argv), kwargs))
+        text = kwargs.get("text") or kwargs.get("encoding")
+        return subprocess.CompletedProcess(argv, 0, "" if text else b"", "" if text else b"")
+
+    def argvs(self) -> list[list[str]]:
+        return [argv for argv, _ in self.calls]
+
+
+def _rehearse(monkeypatch, tmp_path, *flags: str):
+    module = _script()
+    docker = _Docker()
+    monkeypatch.setattr(module.subprocess, "run", docker)
+    dump = tmp_path / "prod.sql"
+    dump.write_text("SELECT 1;\n", encoding="utf-8")
+    secret_dir = tmp_path / "run"
+    code = module.main(
+        ["--from-dump", str(dump), "--no-build", "--secret-dir", str(secret_dir), *flags]
+    )
+    return module, docker, code, secret_dir / "staging_pg_password"
+
+
+def test_no_command_publishes_a_port_or_carries_the_password(monkeypatch, tmp_path):
+    _, docker, code, password_file = _rehearse(monkeypatch, tmp_path, "--keep")
+    assert code == 0
+    password = password_file.read_text(encoding="ascii")
+    seen: list[str] = []
+
+    for argv in docker.argvs():
+        seen.extend(argv)
+        assert "-p" not in argv and "--publish" not in argv and "-P" not in argv, argv
+        assert not any(password in part for part in argv), "the password is on a command line"
+        assert not any("PGPASSWORD=" in part and "$(cat" not in part for part in argv), argv
+    assert "up" in seen and "migrate" in seen
+
+    # Only the migrate run gets the password itself, for its DATABASE_URL;
+    # every compose call knows where the file lies.
+    compose = [(argv, kw) for argv, kw in docker.calls if argv[:2] == ["docker", "compose"]]
+    assert compose
+    for argv, kw in compose:
+        assert kw["env"]["STAGING_PASSWORD_FILE"].endswith("staging_pg_password")
+        assert ("STAGING_PASSWORD" in kw["env"]) == ("migrate" in argv)
+    migrate_env = next(kw["env"] for argv, kw in compose if "migrate" in argv)
+    assert migrate_env["STAGING_PASSWORD"] == password
+
+
+def test_the_stack_and_the_password_go_at_the_end_by_default(monkeypatch, tmp_path):
+    _, docker, code, password_file = _rehearse(monkeypatch, tmp_path)
+    assert code == 0
+    assert docker.argvs()[-1][-2:] == ["down", "-v"]
+    assert not password_file.exists()
+
+
+def test_down_is_still_accepted_and_keep_leaves_everything_standing(monkeypatch, tmp_path):
+    _, docker, code, password_file = _rehearse(monkeypatch, tmp_path, "--down")
+    assert code == 0 and docker.argvs()[-1][-2:] == ["down", "-v"]
+    assert not password_file.exists()
+
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    _, docker, code, password_file = _rehearse(monkeypatch, kept, "--keep")
+    assert code == 0
+    assert not any(argv[-2:] == ["down", "-v"] for argv in docker.argvs())
+    assert password_file.exists()
+
+
+def test_a_failed_rehearsal_still_takes_the_copy_down(monkeypatch, tmp_path):
+    module = _script()
+    docker = _Docker()
+
+    def failing(argv, **kwargs):
+        result = docker(argv, **kwargs)
+        if "migrate" in argv:
+            return subprocess.CompletedProcess(argv, 1, None, None)
+        return result
+
+    monkeypatch.setattr(module.subprocess, "run", failing)
+    dump = tmp_path / "prod.sql"
+    dump.write_text("SELECT 1;\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as stopped:
+        module.main(["--from-dump", str(dump), "--no-build"])
+    assert stopped.value.code == 1
+    assert docker.argvs()[-1][-2:] == ["down", "-v"]

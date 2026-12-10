@@ -2,8 +2,8 @@
 
 The owner, 06.12.2026: two customers want two routes -- one wants every pack
 through «ВТК», another takes them after «Збірка» -- so the ticks moved from the
-plant-wide `production_settings.scan_*` row onto each order. Every question
-«which stages does this pack need?» is answered here, from the order the pack
+plant-wide `production_settings.scan_*` row (dropped by «ЗВ-5c») onto each
+order. Every question «which stages does this pack need?» is answered here, from the order the pack
 belongs to:
 
 - `order_route(order)` -- the order's five ticks as a `core.route.Route`, for

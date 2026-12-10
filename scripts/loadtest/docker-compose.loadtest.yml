@@ -63,7 +63,9 @@ services:
       HIK_APP_KEY: ""
       HIK_SECRET_KEY: ""
       APP_ENV: production
-      DATABASE_URL: postgresql+psycopg://staging:staging@staging-db:5432/prometheya_staging
+      # The staging password is minted per run by scripts/staging_migrate.py
+      # («M2-21b», F22); setup.sh reads it from $LT_RUN_DIR/staging_pg_password.
+      DATABASE_URL: postgresql+psycopg://staging:${LT_STAGING_PASSWORD:?setup.sh reads the staging password the rehearsal minted}@staging-db:5432/prometheya_staging
       REDIS_URL: redis://lt-redis:6379/0
       JWT_SECRET_KEY: ${LT_JWT_SECRET:?setup.sh mints the JWT key for the run}
       # Plain http on a LAN port: a Secure cookie would never be stored.

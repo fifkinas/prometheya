@@ -4460,27 +4460,9 @@ class ProductionSettings(Base):
     seat_notice_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=sa_text("30")
     )
-    # «Етапи зі сканером» («ЗВ-0a», owner 12.11.2026): the stages where packs
-    # are scanned. A table requires the highest ticked stage below its own, and
-    # a pack is ready for its order past the last ticked one (`core.route`).
-    # All four ticked is the line as it always was; at least one, by CHECK.
-    scan_assembly: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=sa_text("true")
-    )
-    scan_welding: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=sa_text("true")
-    )
-    scan_soldering: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=sa_text("true")
-    )
-    scan_testing: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=sa_text("true")
-    )
-    # «ЗВ-3»: the fifth tick, after «ВТК». False by default, so the deploy
-    # changes nothing; ticked, packing is the last stage of the route.
-    scan_packing: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, server_default=sa_text("false")
-    )
+    # «Етапи зі сканером» are each order's own since «ЗВ-5»
+    # (`production_orders.scan_*`); the plant-wide ticks of «ЗВ-0a» were
+    # dropped by «ЗВ-5c» (c3f8a1d6e924).
     # «Оновлювати агентів самостійно, коли стіл вільний» («ПГ-6b», P-175 D10),
     # on from the start, and the PC that takes a new version first (D8). NULL
     # is «the lowest id among the PCs that update themselves»; a PC forgotten
@@ -4534,10 +4516,6 @@ class ProductionSettings(Base):
         CheckConstraint(
             "label_run_default_quantity BETWEEN 1 AND 200",
             name="ck_production_settings_label_run_default_quantity",
-        ),
-        CheckConstraint(
-            "scan_assembly OR scan_welding OR scan_soldering OR scan_testing OR scan_packing",
-            name="ck_production_settings_route_not_empty",
         ),
     )
 

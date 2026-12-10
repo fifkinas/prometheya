@@ -16,7 +16,10 @@
 #      printed; both die with `down`.
 #   2. dumps the live database with the command docs/staging.md gives for
 #      `--from-dump` (the credentials are the db container's own environment,
-#      read inside it), and restores it with scripts/staging_migrate.py. The
+#      read inside it), and restores it with scripts/staging_migrate.py
+#      --keep --secret-dir $LT_RUN_DIR: the staging password is minted by the
+#      rehearsal into $LT_RUN_DIR/staging_pg_password (mode 600) and the stack
+#      stays up for the test. The
 #      migrate image is the plant's backend image under the staging name, so
 #      nothing is built on the plant server. The dump file is deleted at once.
 #   3. starts docker-compose.loadtest.yml (redis, backend in QUARANTINE, the
@@ -89,7 +92,11 @@ cmd_up() {
     # The migrate service's image name under compose v2; tagging the plant's
     # image there makes --no-build use it instead of building on this box.
     docker tag "$BACKEND_IMAGE" prometheya-staging-migrate:latest
-    (cd "$REPO" && python3 scripts/staging_migrate.py --from-dump "$dump" --no-build)
+    (cd "$REPO" && python3 scripts/staging_migrate.py --from-dump "$dump" --no-build         --keep --secret-dir "$RUN_DIR")
+    # «M2-21b» (F22): the staging password is the rehearsal's own, minted per
+    # run; the quarantined backend's DATABASE_URL reads it by name, never printed.
+    LT_STAGING_PASSWORD="$(cat "$RUN_DIR/staging_pg_password")"
+    export LT_STAGING_PASSWORD
     rm -f "$dump"
     trap - EXIT
 
@@ -182,12 +189,12 @@ cmd_down() {
         && docker inspect -f '{{json .NetworkSettings.Networks}}' "$STAGING_PG" | grep -q "$INTERNAL_NET"; then
         docker network disconnect "$INTERNAL_NET" "$STAGING_PG"
     fi
-    LT_JWT_SECRET=unused "${LT_COMPOSE[@]}" down -v
+    LT_JWT_SECRET=unused LT_STAGING_PASSWORD=unused "${LT_COMPOSE[@]}" down -v
     say "Staging stack down (its volume holds the plant's payroll data)"
     "${STAGING_COMPOSE[@]}" down -v
     # A tag of the plant's image, not an image of its own: this only untags.
     docker image rm prometheya-staging-migrate:latest >/dev/null 2>&1 || true
-    rm -f "$RUN_DIR/jwt_secret" "$RUN_DIR/kiosk_password" "$RUN_DIR/kiosk_cookie" "$RUN_DIR/prod.sql"
+    rm -f "$RUN_DIR/jwt_secret" "$RUN_DIR/kiosk_password" "$RUN_DIR/kiosk_cookie" "$RUN_DIR/prod.sql"         "$RUN_DIR/staging_pg_password"
     echo "   the run's secrets removed from $RUN_DIR"
 }
 
