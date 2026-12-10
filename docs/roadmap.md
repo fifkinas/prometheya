@@ -65,7 +65,6 @@ in its own 06:30 window now that Л-2d is on the plant → Л-3 beside З; Л-2a
 | Item | What | Status | Date |
 |---|---|---|---|
 | Л-2b | The control panel right inside «Бригадир» — not built: the panel stays per person, К-N6 keeps a hand tick across a post change (owner, 12.09.2026) | deferred | 12.09.2026 |
-| Л-4 | The post is written «Паяльщик», the official form of ДК 003:2010 «Класифікатор професій» (code 7212) — owner 10.12.2026, plan P-192: every form on the site («Паяльщик конекторів», «Старший паяльщик», the group «Паяльщики», the trainee «Стажер паяльщик»); the tool stays «паяльник». Migration `c9f4e2a7b318` renames the seeded posts and their bundles by code and rewrites hand-typed post and bundle labels naming the person with their case kept, skipping a rename that would read like another post; an old «Паяльник» renders «Паяльщик» on the client. The journal and past exports stay as written | on dev | 10.12.2026 |
 
 ## Batch О — the floor: network, hall, universal station, robustness (18.09.2026)
 
@@ -209,7 +208,6 @@ The owner 07.11.2026 ≈ 14:25: «Надо будет страничку для 
 
 | item | what | status | date |
 |---|---|---|---|
-| БХ-2a | The right `manage_pay_rates` «Ставки та правила оплати» split off `export_salary` (`e4b8c2f6a917`): the rates list's writes, a person's own rate, «Премія від», the coefficient, «Премія діє з» and «Виплати ведуться з» ask for it; reads, paying and voiding a day and a premium, the workbooks and the worker requests stay on `export_salary`. Seeded into every bundle holding `export_salary` except the builtin «Бухгалтер» (hand-made and post bundles included), a personal grant of `export_salary` brings it, a personal revoke takes it along; the accountant sees those controls disabled with «Змінювати ставки може директор або керівник зміни». After the review: paying days at a typed amount (`rate_override`) asks for it too (null stays on `export_salary`), and the «КЯ-12» norm-balance reset asks for it beside `correct_production`, because a reset raises the premium — «Бригадир» and «Старший» see that button disabled with the reason. | on dev | 10.12.2026 |
 | БХ-2b | The strip «Потребує уваги» at the top of «Оплати» for every `export_salary` holder (worker requests pending, people paid at the default rate because none is set, worked days unpaid over 14 days, premiums due with the Σ, shifts not exported; each line a link into the block that settles it; «усе виплачено по DD.MM» when nothing waits); the accountant lands on «Оплати». Pictures first, build after his mark. ≈ 2 h (гипотеза) | planned | 10.12.2026 |
 
 ## Batch ПМ — the help assistant: a plain question, a plain instruction with links (recorded 11.11.2026, after the redesign)
@@ -252,7 +250,6 @@ On 26.11.2026 two tables could not print all afternoon: one table PC had been sw
 | Item | What | Status | Date |
 |---|---|---|---|
 | ПГ-3b | The automatic wakes — a wake before the shift and at the seat, with the «ПГ-1» alert held two minutes (plan P-168 amendment 1, D6.6–D6.7 T1, T2). Built and gated on its branch, merged only after the bench proof (A)–(C) of «ПГ-3a» passes. The proof as a script: plan P-168 amendment 2 (27.11.2026), step Ш-44. The floor went first, 02.12.2026: station-3 off since 29.11, card `armed`, three «Увімкнути ПК» presses, no boot — a hand pressed the button; the three BIOS lines of the commissioning list come before any proof (owner step Ш-50). | designed | 26.11.2026 |
-| ПГ-7 | The «ПГ-1» alert waits five minutes after a seat or a refused print and reads the printer again, a seat on a working morning before the shift check is left to the collected message, and that message marks every table it lists for two hours — every morning Telegram had got one message per table, because people sit down before they switch the table's PC on (plan P-189). | on dev | 10.12.2026 |
 
 ## Batch ЗК — a message to management from «Мій профіль» (designed 05.12.2026)
 
