@@ -121,7 +121,8 @@ CONTENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 # Deliberately NOT here: `postgresql://user:password@host`. It was written, run
 # against HEAD, and reported three files, all of them right to be there —
 # `admin:pass@db` in Backend/alembic.ini, `admin:secret@db` in a backup test,
-# `staging:staging@staging-db` in docker-compose.staging.yml. The production
+# `staging:staging@staging-db` in docker-compose.staging.yml (minted per run
+# since «M2-21b», F22). The production
 # DATABASE_URL is a GitHub Secret and lands in Backend/.env on the server, which
 # the name list above already refuses. A guard that reports three known-good
 # files on the day it ships is a guard somebody deletes in a week.
