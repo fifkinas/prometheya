@@ -5,7 +5,8 @@ name: 📱 Tablet shell
 # app, the unit tests of `scripts/station-tablet/`, a debug APK signed with the
 # committed debug key, and (P-154 D4) the release APK built unsigned and
 # aligned for the owner to sign on his own laptop. Both APKs are kept as the
-# run's artifacts.
+# run's artifacts. Since «Т-14e» the debug shell also runs on an emulator, API 34
+# and 35, against a stub site (job `smoke`).
 #
 # Where it runs (docs/ci.md, «The tablet shell's job»): a GitHub-hosted runner,
 # never the plant's. The plant runner's workspace is production and its gates
@@ -74,6 +75,31 @@ jobs:
         working-directory: kiosk-android
         run: gradle --no-daemon --stacktrace :core:test :app:testDebugUnitTest
 
+      # «Т-14e»: the release variant reads neither of the emulator smoke's
+      # properties. Built with both set, its origin must be the plant's
+      # (ReleaseOriginTest), its versionCode the build file's, its manifest must
+      # name the https-only network-security file, and its code must not carry
+      # the smoke's cleartext origin.
+      - name: 🚫 The release build ignores the smoke's origin and version
+        working-directory: kiosk-android
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace :app:testReleaseUnitTest :app:assembleRelease \
+            -PkioskOrigin=http://10.0.2.2:8765 -PkioskVersionCode=7
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          aapt2="$ANDROID_HOME/build-tools/34.0.0/aapt2"
+          code=$("$aapt2" dump badging "$apk" | sed -n "s/^package:.* versionCode='\([0-9]*\)'.*/\1/p")
+          want=$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+          ref=$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk" \
+            | sed -n 's/.*networkSecurityConfig([^)]*)=@\(0x[0-9a-f]*\).*/\1/p')
+          name=$("$aapt2" dump resources "$apk" | sed -n "s/^ *resource $ref \([^ ]*\).*/\1/p")
+          echo "release versionCode ${code} (build file ${want}), networkSecurityConfig ${ref} = ${name}"
+          test -n "$code" && test "$code" = "$want"
+          test "$name" = "xml/network_security"
+          if unzip -p "$apk" 'classes*.dex' | grep -aq 'http://10\.0\.2\.2'; then
+            echo "the release code carries the smoke's cleartext origin"; exit 1
+          fi
+
       - name: 🔢 Count the tests
         if: always()
         working-directory: kiosk-android
@@ -83,6 +109,7 @@ jobs:
           tests = failures = errors = skipped = 0
           paths = glob.glob("core/build/test-results/test/*.xml")
           paths += glob.glob("app/build/test-results/testDebugUnitTest/*.xml")
+          paths += glob.glob("app/build/test-results/testReleaseUnitTest/*.xml")
           for path in paths:
               root = ET.parse(path).getroot()
               tests += int(root.get("tests", 0))
@@ -149,6 +176,130 @@ jobs:
             kiosk-android/app/build/reports/tests/
           if-no-files-found: ignore
           retention-days: 7
+
+  # «Т-14e»: the shell on an Android emulator, API 34 and 35, against a stub
+  # site on the runner (scripts/station-tablet/emulator_smoke.sh, smoke_stub.py):
+  # S1 install and device owner, S2 lock task and HOME, S3 the page, the bridge
+  # and the load gate, S4 the screen plan, S5 a reboot, S6 a silent update, S7
+  # the restrictions, S8 no crash and no ANR. Every download is pinned to the
+  # sha1 Google publishes in its repository index, as Gradle's is to its sha256;
+  # no third-party action. What only the bench proves: docs/stations.md.
+  smoke:
+    name: 🤖 Emulator smoke, API ${{ matrix.api }}
+    needs: shell
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 34
+            image_zip: x86_64-34_r04.zip
+            image_sha1: 5f6a249f9bc3b1b4c459b13ce2eb646c9680bed1
+          - api: 35
+            image_zip: x86_64-35_r02.zip
+            image_sha1: 2d857d170c0d1b827149565da34b3383e5306f7f
+    env:
+      GRADLE_VERSION: "8.10.2"
+      GRADLE_SHA256: "31c55713e40233a8303827ceb42ca48a47267a0ad4bab9177123121e71524c26"
+      # The stable emulator 37.3.10 for Linux, from Google's repository2-3.xml.
+      EMULATOR_ZIP: emulator-linux_x64-16970787.zip
+      EMULATOR_SHA1: 5f7314368fc6c05c937f6991bb4106214dc389e7
+      SMOKE_API: ${{ matrix.api }}
+      SMOKE_PORT: "8765"
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ☕ JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 🐘 The pinned Gradle
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gradle.zip" \
+            "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
+          echo "${GRADLE_SHA256}  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-${GRADLE_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: 🤖 Android platform 34
+        run: |
+          set -eo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" --install "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          echo "sdk.dir=$ANDROID_HOME" > kiosk-android/local.properties
+
+      # GitHub's documented rule for hardware acceleration on its Linux runners.
+      - name: 🤖 KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: 🤖 The pinned emulator and system image
+        env:
+          IMAGE_ZIP: ${{ matrix.image_zip }}
+          IMAGE_SHA1: ${{ matrix.image_sha1 }}
+        run: |
+          set -euo pipefail
+          base=https://dl.google.com/android/repository
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/emulator.zip" "$base/${EMULATOR_ZIP}"
+          echo "${EMULATOR_SHA1}  $RUNNER_TEMP/emulator.zip" | sha1sum -c -
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/image.zip" "$base/sys-img/android/${IMAGE_ZIP}"
+          echo "${IMAGE_SHA1}  $RUNNER_TEMP/image.zip" | sha1sum -c -
+          mkdir -p "$RUNNER_TEMP/emu" "$ANDROID_HOME/system-images/android-${SMOKE_API}/default"
+          unzip -q "$RUNNER_TEMP/emulator.zip" -d "$RUNNER_TEMP/emu"
+          unzip -q "$RUNNER_TEMP/image.zip" -d "$ANDROID_HOME/system-images/android-${SMOKE_API}/default"
+          ls "$ANDROID_HOME/system-images/android-${SMOKE_API}/default/x86_64"
+          echo "SMOKE_EMULATOR=$RUNNER_TEMP/emu/emulator/emulator" >> "$GITHUB_ENV"
+          echo "SMOKE_OUT=$RUNNER_TEMP/smoke" >> "$GITHUB_ENV"
+
+      # The emulator boots while the APKs build.
+      - name: 🤖 Start the emulator
+        run: bash scripts/station-tablet/emulator_smoke.sh boot
+
+      # Both debug APKs point at the stub; the second only carries a higher
+      # versionCode, so the shell has an update to take. Signed by the committed
+      # debug key (app/debug.keystore), as every debug build is.
+      - name: 📦 The two debug APKs and the restriction list
+        working-directory: kiosk-android
+        run: |
+          set -euo pipefail
+          origin="-PkioskOrigin=http://10.0.2.2:${SMOKE_PORT}"
+          gradle --stacktrace :app:assembleDebug "$origin"
+          cp app/build/outputs/apk/debug/app-debug.apk "$SMOKE_OUT/shell-v1.apk"
+          gradle --stacktrace :app:assembleDebug "$origin" -PkioskVersionCode=2
+          cp app/build/outputs/apk/debug/app-debug.apk "$SMOKE_OUT/shell-v2.apk"
+          gradle -q :core:printRestrictions -Psdk="${SMOKE_API}" -Prelease=false > "$SMOKE_OUT/restrictions.txt"
+          gradle --stop
+          cat "$SMOKE_OUT/restrictions.txt"
+          echo "SMOKE_APK_V1=$SMOKE_OUT/shell-v1.apk" >> "$GITHUB_ENV"
+          echo "SMOKE_APK_V2=$SMOKE_OUT/shell-v2.apk" >> "$GITHUB_ENV"
+          echo "SMOKE_RESTRICTIONS=$SMOKE_OUT/restrictions.txt" >> "$GITHUB_ENV"
+
+      - name: 🧪 The smoke, S1 to S8
+        run: bash scripts/station-tablet/emulator_smoke.sh run
+
+      - name: 📤 Keep logcat and the stub's log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: emulator-smoke-api-${{ matrix.api }}
+          path: |
+            ${{ runner.temp }}/smoke/*.txt
+            ${{ runner.temp }}/smoke/*.json
+            ${{ runner.temp }}/smoke/*.md
+          if-no-files-found: warn
+          retention-days: 14
 
   # P-154 D4: the release APK, unsigned and aligned; the owner signs it with his
   # own key on his own laptop (scripts/station-tablet/release.md). No keystore,

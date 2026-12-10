@@ -9,11 +9,24 @@ plugins {
 // a release build, always, and by default in a debug one. A debug build may be
 // pointed at another https origin for a staging run:
 //     gradle :app:assembleDebug -PkioskOrigin=https://staging.example
-// Cleartext stays off in both.
+// or, for the emulator smoke in CI («Т-14e», scripts/station-tablet/emulator_smoke.sh),
+// at the runner as the emulator sees it, the one cleartext origin there is:
+//     gradle :app:assembleDebug -PkioskOrigin=http://10.0.2.2:8765
+// Only that debug build gets the network-security file that lets cleartext
+// reach 10.0.2.2 (src/debug/res/xml/network_security_emulator.xml); every
+// other build, every release among them, keeps https-only. The release build
+// reads neither property: the CI job builds it with both set and checks it.
 val productionOrigin = "https://svarog.net.ua"
 val debugOrigin: String = (findProperty("kioskOrigin") as String?)?.trim()?.trimEnd('/') ?: productionOrigin
-require(Regex("^https://[a-z0-9.-]+(:[0-9]{1,5})?$").matches(debugOrigin)) {
-    "kioskOrigin must be https://host[:port] with nothing after it, got: $debugOrigin"
+val emulatorOrigin = Regex("^http://10\\.0\\.2\\.2:[0-9]{1,5}$").matches(debugOrigin)
+require(emulatorOrigin || Regex("^https://[a-z0-9.-]+(:[0-9]{1,5})?$").matches(debugOrigin)) {
+    "kioskOrigin must be https://host[:port] or http://10.0.2.2:port with nothing after it, got: $debugOrigin"
+}
+
+// «Т-14e»: the smoke's second debug APK carries a higher versionCode, so the shell
+// has an update to take (-PkioskVersionCode=2). Debug only; a release keeps defaultConfig's.
+val debugVersionCode: Int? = (findProperty("kioskVersionCode") as String?)?.trim()?.let {
+    requireNotNull(it.toIntOrNull()?.takeIf { code -> code > 0 }) { "kioskVersionCode must be a positive integer, got: $it" }
 }
 
 android {
@@ -27,6 +40,7 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         buildConfigField("String", "ORIGIN", "\"$productionOrigin\"")
+        manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security"
     }
 
     signingConfigs {
@@ -47,11 +61,15 @@ android {
         getByName("debug") {
             signingConfig = signingConfigs.getByName("debug")
             buildConfigField("String", "ORIGIN", "\"$debugOrigin\"")
+            if (emulatorOrigin) {
+                manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security_emulator"
+            }
         }
         getByName("release") {
             isMinifyEnabled = false
             // Signed by the owner's key outside this build file; no signingConfig here.
             buildConfigField("String", "ORIGIN", "\"$productionOrigin\"")
+            manifestPlaceholders["networkSecurityConfig"] = "@xml/network_security"
         }
     }
 
@@ -67,6 +85,12 @@ android {
 
 kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        debugVersionCode?.let { code -> variant.outputs.forEach { it.versionCode.set(code) } }
+    }
 }
 
 dependencies {

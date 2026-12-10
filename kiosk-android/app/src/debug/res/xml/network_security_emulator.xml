@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The emulator smoke only («Т-14e»): a DEBUG build made with
+  -PkioskOrigin=http://10.0.2.2:<port> talks to the stub site on the CI runner,
+  which the emulator reaches as 10.0.2.2, without TLS. Cleartext is allowed for
+  that one address and nothing else; everything else stays as in
+  src/main/res/xml/network_security.xml. No release build can name this file:
+  it lives in src/debug, and the release variant's manifest placeholder is fixed.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>

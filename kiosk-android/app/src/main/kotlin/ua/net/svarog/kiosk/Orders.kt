@@ -42,7 +42,10 @@ object Orders {
     private var markAsk: Runnable? = null
     private var lastOutcome: String? = null
 
-    private val client: OrdersClient by lazy { OrdersClient(Kiosk.origin.resolve(PREFIX)) }
+    // Https always, but for the debug emulator origin of «Т-14e» (`Origin.cleartext`).
+    private val client: OrdersClient by lazy {
+        OrdersClient(Kiosk.origin.resolve(PREFIX), requireHttps = !Kiosk.origin.cleartext)
+    }
 
     fun ask(context: Context, reason: String) {
         if (asking) return

@@ -111,6 +111,8 @@ INFRA_FILES = [
     "kiosk-android/.gitignore",
     "kiosk-android/.gitattributes",
     "kiosk-android/gradle.properties",
+    # The shell's emulator smoke («Т-14e»).
+    "scripts/station-tablet/emulator_smoke.sh",
 ]
 # Which scanner each one needs: `#` comments for shell/YAML/Dockerfile/ini, and
 # the C-style ones for the tsconfigs, which are JSON-with-comments.

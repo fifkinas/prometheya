@@ -8,11 +8,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.URL
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.concurrent.Executors
-import javax.net.ssl.HttpsURLConnection
 import ua.net.svarog.kiosk.core.ShellOffer
 import ua.net.svarog.kiosk.core.UpdateBackoff
 import ua.net.svarog.kiosk.core.Updates
@@ -115,8 +115,9 @@ object Updater {
         val part = File(dir, "shell.part")
         val apk = File(dir, "shell-${offer.versionCode}.apk")
         val url = Kiosk.origin.resolve(offer.path)
+        // `owns` holds the scheme to the origin's: https, but for the debug emulator origin («Т-14e»).
         check(Kiosk.origin.owns(url)) { "not our origin" }
-        val conn = URL(url).openConnection() as HttpsURLConnection
+        val conn = URL(url).openConnection() as HttpURLConnection
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 15_000
         conn.readTimeout = 60_000

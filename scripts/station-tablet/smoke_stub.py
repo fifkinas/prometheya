@@ -1,0 +1,741 @@
+"""The stub site of the emulator smoke («Т-14e»): the four routes the tablet shell
+speaks to, shaped as the plant's server answers them, and nothing more.
+
+    python3 scripts/station-tablet/smoke_stub.py serve --port 8765 --log smoke-stub.log
+    python3 scripts/station-tablet/smoke_stub.py read table state.json
+    python3 scripts/station-tablet/smoke_stub.py crashes ua.net.svarog.kiosk logcat-*.txt
+
+The emulator reaches the CI runner as `10.0.2.2`, so the debug shell built with
+`-PkioskOrigin=http://10.0.2.2:8765` opens this server's `/station`. Plain
+Python standard library, no third-party package.
+
+What the shell really exchanges, copied, not invented:
+
+- `GET /station`, `GET /station/<code>` -- the station page. Here it is a small
+  page that does what `Frontend/src/features/stations/tabletShell.ts` does with
+  our shell: `hello` then `info` over `window.PrometheyaKiosk`, `alive`, the
+  beat `POST …/station/tablet-beat` (bare `/station`) or `…/station/<code>/tablet`
+  with the body `readingFromInfo` builds, and `setScreenPlan` with the answer's
+  `screen` and `shell_mark`; the bare page opens the table the answer's `bound`
+  names (`useTabletHome.ts`). The page also sets the kiosk cookie, as the plant's
+  lock card does, so the shell's own request must carry it.
+- the beat routes answer `{status: "success", data: {tablet_id, name, commands,
+  kiosk_id, screen, shell_mark?, bound?}}` -- `Backend/services/station_tablets.py`
+  `_record` / `record_home_beat`, the screen as `tablet_screen.wire` writes it;
+- `POST …/station/tablet-shell` -- the shell's own native request
+  (`Backend/api/routers/production.py`, `services/tablet_shell.py`): the kiosk
+  cookie or 401, a device that never beat 404, else `{commands, pin, shell}`;
+- `POST …/station/tablet-beat/commands/<id>/ack` -- 404, no command is ever sent;
+- `GET /kiosk/<name>.apk` -- the offered APK, or 404 as nginx's `try_files`.
+
+Beside them, the harness's own routes under `/smoke/`, which the shell never
+calls: the page reports what the bridge answered (`/smoke/info`, `/smoke/plan`,
+`/smoke/event`, `/smoke/error`) and is handed the load-gate probes in reply;
+the script reads `GET /smoke/state` and steers the screen and the offer by
+`POST /smoke/control`. A request to any other path is answered 404 and kept,
+so a document the load gate should have refused shows up in the state.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import secrets
+import sys
+import threading
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+PREFIX = "/api/v1/production/station"
+TABLE = "w1_0"
+KIOSK_COOKIE = "kiosk_token"
+APK_PATH = "/kiosk/prometheya-kiosk.apk"
+# The shell refuses any other offer path (`ShellOrders.kt`, `tablet_shell.SHELL_PATH_RE`).
+APK_PATH_RE = re.compile(r"^/kiosk/[A-Za-z0-9._-]{1,80}\.apk$")
+TABLE_RE = re.compile(r"^/station/([A-Za-z0-9_-]{1,64})$")
+BEAT_RE = re.compile(r"^" + re.escape(PREFIX) + r"/([A-Za-z0-9_-]{1,64})/tablet$")
+ACK_RE = re.compile(
+    r"^" + re.escape(PREFIX) + r"/tablet-beat/commands/([^/]{1,64})/ack$"
+)
+MAX_BODY = 64 * 1024
+
+# The sentences the plant's server says on those refusals (`services/tablet_shell.py`,
+# `api/routers/production.py`, `core/netpolicy.py`); nobody reads them here.
+NO_SUCH_TABLET = "Такого планшета сайт не знає"
+NO_SUCH_COMMAND = "Такої команди для цього планшета немає"
+NO_COOKIE = "Стіл заблоковано. Введіть пароль планшета."
+
+# The load-gate probes handed to the station page, in order (P-154 D2.4): a link
+# and a form post, both to a document of our origin outside `/station`.
+PROBES = [{"method": "GET", "path": "/panel"}, {"method": "POST", "path": "/panel"}]
+
+# `TabletBeat` in `Backend/api/routers/production.py`: (type, max length).
+BEAT_FIELDS = {
+    "model": (str, 200),
+    "app": (str, 100),
+    "battery": (int, None),
+    "plugged": (bool, None),
+    "screen_on": (bool, None),
+    "screen_lock": (str, 16),
+    "screen_lock_cleared_at": (int, None),
+    "dark_proven": (bool, None),
+}
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def screen_wire(want: str, until: str | None, by_schedule: bool, now: str) -> dict:
+    """The `screen` of both beat answers, as `tablet_screen.wire` writes it."""
+    return {
+        "want": want,
+        "until": until,
+        "by_schedule": by_schedule,
+        "on_at": "07:00",
+        "off_at": "19:00",
+        "weekdays": 63,
+        "server_now": now,
+        "manual": want,
+    }
+
+
+def shell_mark(offer: dict | None) -> str:
+    """`tablet_shell.shell_mark`: no command waits and no PIN is set, so only the offer moves it."""
+    seed = "|".join(
+        ("-", "-", str(offer["version_code"]) if offer is not None else "-")
+    )
+    return hashlib.sha256(seed.encode()).hexdigest()[:16]
+
+
+def beat_problems(body: object) -> list[str]:
+    """What `TabletBeat` would refuse with 422; an empty list means the body passes."""
+    if not isinstance(body, dict):
+        return ["body is not an object"]
+    problems = []
+    device_id = body.get("device_id")
+    if not isinstance(device_id, str) or not 8 <= len(device_id) <= 64:
+        problems.append("device_id")
+    for key, (kind, limit) in BEAT_FIELDS.items():
+        value = body.get(key)
+        if value is None:
+            continue
+        if kind is int and (isinstance(value, bool) or not isinstance(value, int)):
+            problems.append(key)
+        elif kind is not int and not isinstance(value, kind):
+            problems.append(key)
+        elif limit is not None and len(value) > limit:
+            problems.append(key)
+    if (
+        not isinstance(body.get("bursts", []), list)
+        or len(body.get("bursts", [])) > 600
+    ):
+        problems.append("bursts")
+    touches = body.get("touches", 0)
+    if isinstance(touches, bool) or not isinstance(touches, int):
+        problems.append("touches")
+    return problems
+
+
+class State:
+    """Everything the stub saw and the harness set; one lock, read whole by `snapshot`."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.screen = "on"
+        self.screen_until: str | None = None
+        self.by_schedule = True
+        self.offer: dict | None = None
+        self.apk: bytes | None = None
+        self.devices: set[str] = set()
+        self.requests: list[dict] = []
+        self.beats: list[dict] = []
+        self.infos: list[dict] = []
+        self.plans: list[dict] = []
+        self.events: list[dict] = []
+        self.errors: list[dict] = []
+        self.shell_asks: list[dict] = []
+        self.apk_served = 0
+        self.probes_given = 0
+
+    def control(self, change: dict) -> dict:
+        """`{screen?: on|off, until?: iso|null, by_schedule?: bool, offer_apk?: path|null, offer_version?: int}`."""
+        with self.lock:
+            if change.get("screen") in ("on", "off"):
+                self.screen = change["screen"]
+                self.screen_until = change.get("until")
+                self.by_schedule = bool(change.get("by_schedule", True))
+            if "offer_apk" in change:
+                path = change["offer_apk"]
+                if path is None:
+                    self.offer, self.apk = None, None
+                else:
+                    data = Path(path).read_bytes()
+                    code = int(change.get("offer_version", 0))
+                    if code < 1:
+                        raise ValueError("offer_version must be a positive integer")
+                    self.apk = data
+                    self.offer = {
+                        "version_code": code,
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "path": APK_PATH,
+                    }
+            return {
+                "screen": self.screen,
+                "until": self.screen_until,
+                "offer": self.offer,
+            }
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {
+                "screen": self.screen,
+                "offer": self.offer,
+                "devices": sorted(self.devices),
+                "requests": list(self.requests),
+                "beats": list(self.beats),
+                "infos": list(self.infos),
+                "plans": list(self.plans),
+                "events": list(self.events),
+                "errors": list(self.errors),
+                "shell_asks": list(self.shell_asks),
+                "apk_served": self.apk_served,
+                "probes_given": self.probes_given,
+            }
+
+
+PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>smoke stub: station</title></head>
+<body><p id="where">station page of the emulator smoke stub</p>
+<script>
+(function () {
+  "use strict";
+  var PREFIX = "%(prefix)s";
+  var m = /^\\/station\\/([A-Za-z0-9_-]+)$/.exec(location.pathname);
+  var table = m ? m[1] : null;
+  function post(path, body) {
+    return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                         body: JSON.stringify(body) })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .catch(function () { return {}; });
+  }
+  window.onerror = function (message) { post("/smoke/error", { message: String(message), path: location.pathname }); };
+  var port = window.PrometheyaKiosk;
+  if (!port || typeof port.postMessage !== "function") {
+    post("/smoke/error", { message: "no bridge on this page", path: location.pathname });
+    return;
+  }
+  var next = 0;
+  var waiting = {};
+  port.onmessage = function (event) {
+    var msg;
+    try { msg = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch (e) { return; }
+    if (!msg || typeof msg !== "object") return;
+    if (msg.event) { post("/smoke/event", msg); return; }
+    var resolve = waiting[String(msg.id)];
+    if (!resolve) return;
+    delete waiting[String(msg.id)];
+    resolve(msg);
+  };
+  function ask(call, args) {
+    next += 1;
+    var id = "p" + next;
+    return new Promise(function (resolve) {
+      var timer = setTimeout(function () { delete waiting[id]; resolve({ ok: false, error: "failed" }); }, 5000);
+      waiting[id] = function (answer) { clearTimeout(timer); resolve(answer); };
+      port.postMessage(JSON.stringify({ id: id, call: call, args: args || {} }));
+    });
+  }
+  function epochMs(raw) {
+    if (typeof raw === "number") return Math.round(raw);
+    if (typeof raw === "string" && raw) { var ms = Date.parse(raw); return isFinite(ms) ? ms : null; }
+    return null;
+  }
+  function probe(p) {
+    if (p.method === "POST") {
+      var form = document.createElement("form");
+      form.method = "post";
+      form.action = p.path;
+      document.body.appendChild(form);
+      form.submit();
+    } else {
+      location.assign(p.path);
+    }
+  }
+  var greeted = false;
+  function beat() {
+    var call = greeted ? "info" : "hello";
+    ask(call).then(function (answer) {
+      ask("alive");
+      if (!answer.ok || !answer.value || typeof answer.value !== "object") {
+        return post("/smoke/error", { message: call + " failed: " + answer.error, path: location.pathname });
+      }
+      greeted = true;
+      var info = answer.value;
+      var lock = info.screen_lock;
+      var body = {
+        device_id: info.device_id,
+        model: typeof info.model === "string" && info.model ? info.model : null,
+        app: typeof info.app === "string" && info.app ? info.app : "Прометея",
+        battery: typeof info.charge === "number" ? Math.round(info.charge) : null,
+        plugged: typeof info.cable === "boolean" ? info.cable : null,
+        screen_on: info.screen && typeof info.screen.on === "boolean" ? info.screen.on : null,
+        screen_lock: lock === "none" || lock === "cleared" || lock === "stuck" ? lock : null,
+        screen_lock_cleared_at: epochMs(info.screen_lock_cleared_at),
+        bursts: [],
+        touches: 0
+      };
+      var url = table ? PREFIX + "/" + encodeURIComponent(table) + "/tablet" : PREFIX + "/tablet-beat";
+      return post("/smoke/info", { call: call, path: location.pathname, info: info }).then(function (harness) {
+        return post(url, body).then(function (envelope) {
+          var data = envelope && envelope.data ? envelope.data : {};
+          var args = {};
+          if (data.screen) args.screen = data.screen;
+          if (data.shell_mark) args.shell_mark = data.shell_mark;
+          var after = Object.keys(args).length ? ask("setScreenPlan", args).then(function (reply) {
+            return post("/smoke/plan", { sent: args, reply: reply });
+          }) : Promise.resolve();
+          return after.then(function () {
+            if (!table && data.bound) { location.assign("/station/" + encodeURIComponent(data.bound)); return "left"; }
+            if (harness && harness.probe) { probe(harness.probe); }
+          });
+        });
+      });
+    }).then(function (left) {
+      if (left !== "left") setTimeout(beat, 3000);
+    }, function (e) {
+      post("/smoke/error", { message: String(e), path: location.pathname });
+      setTimeout(beat, 3000);
+    });
+  }
+  beat();
+})();
+</script></body></html>
+"""
+
+
+def make_handler(state: State, log):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "smoke-stub"
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt: str, *args) -> None:
+            log(f"{self.address_string()} {fmt % args}")
+
+        # -- plumbing --------------------------------------------------------
+
+        def _cookie(self) -> str | None:
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                name, _, value = part.strip().partition("=")
+                if name == KIOSK_COOKIE and value:
+                    return value
+            return None
+
+        def _body(self) -> object:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(min(length, MAX_BODY)) if length > 0 else b""
+            if not raw:
+                return None
+            try:
+                return json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return raw.decode("utf-8", "replace")
+
+        def _send(
+            self, code: int, body: bytes, kind: str, extra: dict | None = None
+        ) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for name, value in (extra or {}).items():
+                self.send_header(name, value)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def _json(self, code: int, value: object, extra: dict | None = None) -> None:
+            body = json.dumps(value, ensure_ascii=False).encode("utf-8")
+            self._send(code, body, "application/json", extra)
+
+        def _note(self) -> None:
+            with state.lock:
+                state.requests.append(
+                    {
+                        "at": now_iso(),
+                        "method": self.command,
+                        "path": self.path,
+                        "cookie": self._cookie() is not None,
+                    }
+                )
+
+        # -- verbs -----------------------------------------------------------
+
+        def do_GET(self) -> None:
+            self._note()
+            path = self.path.split("?", 1)[0]
+            if path == "/station" or TABLE_RE.match(path):
+                extra = {}
+                if self._cookie() is None:
+                    extra["Set-Cookie"] = (
+                        f"{KIOSK_COOKIE}=smoke-{secrets.token_hex(8)}; Path=/; HttpOnly; SameSite=Lax"
+                    )
+                page = (PAGE % {"prefix": PREFIX}).encode("utf-8")
+                self._send(200, page, "text/html; charset=utf-8", extra)
+                return
+            if path == "/smoke/state":
+                self._json(200, state.snapshot())
+                return
+            if APK_PATH_RE.match(path):
+                with state.lock:
+                    offer, apk = state.offer, state.apk
+                    if offer is not None and apk is not None and path == offer["path"]:
+                        state.apk_served += 1
+                    else:
+                        apk = None
+                if apk is None:
+                    self._send(404, b"", "text/plain")
+                else:
+                    self._send(200, apk, "application/vnd.android.package-archive")
+                return
+            self._send(404, b"not here", "text/plain")
+
+        def do_POST(self) -> None:
+            self._note()
+            path = self.path.split("?", 1)[0]
+            body = self._body()
+            if path.startswith("/smoke/"):
+                self._smoke(path, body)
+                return
+            if path == f"{PREFIX}/tablet-beat":
+                self._beat(body, table=None)
+                return
+            match = BEAT_RE.match(path)
+            if match:
+                self._beat(body, table=match.group(1))
+                return
+            if path == f"{PREFIX}/tablet-shell":
+                self._shell(body)
+                return
+            if ACK_RE.match(path):
+                if self._cookie() is None:
+                    self._json(401, {"detail": NO_COOKIE})
+                else:
+                    self._json(404, {"detail": NO_SUCH_COMMAND})
+                return
+            self._send(404, b"not here", "text/plain")
+
+        # -- the plant's routes ----------------------------------------------
+
+        def _beat(self, body: object, table: str | None) -> None:
+            if self._cookie() is None:
+                self._json(401, {"detail": NO_COOKIE})
+                return
+            problems = beat_problems(body)
+            if problems:
+                self._json(
+                    422,
+                    {
+                        "detail": [
+                            {"loc": ["body", p], "msg": "invalid"} for p in problems
+                        ]
+                    },
+                )
+                return
+            assert isinstance(body, dict)
+            now = now_iso()
+            with state.lock:
+                state.devices.add(body["device_id"])
+                state.beats.append({"at": now, "table": table, "body": body})
+                answer: dict = {
+                    "tablet_id": 1,
+                    "name": "Планшет 1",
+                    "commands": [],
+                    "kiosk_id": "smoke",
+                    "screen": screen_wire(
+                        state.screen, state.screen_until, state.by_schedule, now
+                    ),
+                }
+                # `station_tablets.record_beat`: the mark rides only a tablet whose app says «Прометея…».
+                if str(body.get("app") or "").startswith("Прометея"):
+                    answer["shell_mark"] = shell_mark(state.offer)
+            if table is None:
+                answer["bound"] = TABLE
+            self._json(200, {"status": "success", "data": answer})
+
+        def _shell(self, body: object) -> None:
+            cookie = self._cookie() is not None
+            device_id = body.get("device_id") if isinstance(body, dict) else None
+            with state.lock:
+                known = isinstance(device_id, str) and device_id in state.devices
+                offer = state.offer
+            if not cookie:
+                status, value = 401, {"detail": NO_COOKIE}
+            elif not isinstance(device_id, str) or not 8 <= len(device_id) <= 64:
+                status, value = (
+                    422,
+                    {"detail": [{"loc": ["body", "device_id"], "msg": "invalid"}]},
+                )
+            elif not known:
+                status, value = 404, {"detail": NO_SUCH_TABLET}
+            else:
+                status = 200
+                value = {
+                    "status": "success",
+                    "data": {"commands": [], "pin": None, "shell": offer},
+                }
+            with state.lock:
+                state.shell_asks.append(
+                    {
+                        "at": now_iso(),
+                        "device_id": device_id,
+                        "cookie": cookie,
+                        "status": status,
+                    }
+                )
+            self._json(status, value)
+
+        # -- the harness's routes --------------------------------------------
+
+        def _smoke(self, path: str, body: object) -> None:
+            if path == "/smoke/control":
+                try:
+                    self._json(
+                        200, state.control(body if isinstance(body, dict) else {})
+                    )
+                except (OSError, ValueError) as e:
+                    self._json(400, {"detail": str(e)})
+                return
+            entry = {"at": now_iso(), "body": body}
+            reply: dict = {}
+            with state.lock:
+                if path == "/smoke/info":
+                    state.infos.append(entry)
+                    on_table = isinstance(body, dict) and TABLE_RE.match(
+                        str(body.get("path", ""))
+                    )
+                    if on_table and state.probes_given < len(PROBES):
+                        reply = {"probe": PROBES[state.probes_given]}
+                        state.probes_given += 1
+                elif path == "/smoke/plan":
+                    state.plans.append(entry)
+                elif path == "/smoke/event":
+                    state.events.append(entry)
+                elif path == "/smoke/error":
+                    state.errors.append(entry)
+                else:
+                    reply = {"detail": "unknown"}
+            self._json(200, reply)
+
+    return Handler
+
+
+def serve(
+    port: int, log_path: Path | None, host: str = "0.0.0.0"
+) -> tuple[ThreadingHTTPServer, State]:
+    """Starts the stub on [port] in a daemon thread; port 0 picks a free one (the tests)."""
+    state = State()
+    lock = threading.Lock()
+    # Open for the stub's whole life; the process ends with the job.
+    handle = open(log_path, "a", encoding="utf-8") if log_path is not None else None
+
+    def log(line: str) -> None:
+        if handle is None:
+            return
+        with lock:
+            handle.write(f"{now_iso()} {line}\n")
+            handle.flush()
+
+    server = ThreadingHTTPServer((host, port), make_handler(state, log))
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, state
+
+
+# ==========================================
+# THE SMOKE'S READINGS
+# ==========================================
+# emulator_smoke.sh saves `GET /smoke/state` to a file and asks one of these;
+# each answers (holds, what it saw), so the script prints the detail beside
+# PASS or FAIL and the logic is tested here rather than in shell.
+
+
+def _bodies(entries: object) -> list[dict]:
+    if not isinstance(entries, list):
+        return []
+    return [
+        e["body"]
+        for e in entries
+        if isinstance(e, dict) and isinstance(e.get("body"), dict)
+    ]
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def table_reading(state: dict) -> tuple[bool, str]:
+    """S3: the bridge's `info` on the table page, and the beat built from it.
+
+    The version and the scanner flag are read from the raw `info` the page
+    reported; the device id and the battery from the beat body, which must agree
+    with that `info` -- the page copies them as `readingFromInfo` does.
+    """
+    infos = [
+        b
+        for b in _bodies(state.get("infos"))
+        if b.get("call") == "info" and TABLE_RE.match(str(b.get("path", "")))
+    ]
+    beats = [
+        b
+        for b in state.get("beats", [])
+        if isinstance(b, dict) and b.get("table") == TABLE
+    ]
+    if not infos:
+        return False, "no `info` answer from the table page"
+    if not beats:
+        return False, "no beat from the table page"
+    info = infos[-1].get("info") if isinstance(infos[-1].get("info"), dict) else {}
+    body = beats[-1].get("body") if isinstance(beats[-1].get("body"), dict) else {}
+    scanner = info.get("scanner") if isinstance(info.get("scanner"), dict) else {}
+    problems = []
+    if not isinstance(info.get("version"), str) or not info["version"]:
+        problems.append("version")
+    device = info.get("device_id")
+    if not isinstance(device, str) or not 8 <= len(device) <= 64:
+        problems.append("device_id")
+    elif body.get("device_id") != device:
+        problems.append("the beat's device_id")
+    if not _is_int(info.get("charge")):
+        problems.append("charge")
+    elif body.get("battery") != info["charge"]:
+        problems.append("the beat's battery")
+    if not isinstance(scanner.get("present"), bool):
+        problems.append("scanner.present")
+    if problems:
+        return False, "missing or wrong: " + ", ".join(problems)
+    return True, (
+        f"version {info['version']} (code {info.get('version_code')}), device {device[:8]}..., "
+        f"battery {info['charge']}, scanner.present={scanner['present']}, "
+        f"locked={info.get('locked')}, device_owner={info.get('device_owner')}"
+    )
+
+
+def gate_reading(state: dict) -> tuple[bool, str]:
+    """S3: both probes were handed to the page, and neither document reached the stub."""
+    given = state.get("probes_given", 0)
+    leaked = [
+        f"{r.get('method')} {r.get('path')}"
+        for r in state.get("requests", [])
+        if isinstance(r, dict)
+        and str(r.get("path", "")).split("?", 1)[0].startswith("/panel")
+    ]
+    if leaked:
+        return False, "reached the stub: " + ", ".join(leaked)
+    if given < len(PROBES):
+        return False, f"{given} of {len(PROBES)} probes handed to the page"
+    return True, "GET and POST /panel handed to the page; neither reached the stub"
+
+
+def version_reading(state: dict, code: int) -> tuple[bool, str]:
+    """S6: the shell's latest `info` names the version it was updated to."""
+    infos = [
+        b.get("info")
+        for b in _bodies(state.get("infos"))
+        if isinstance(b.get("info"), dict)
+    ]
+    if not infos:
+        return False, "no `info` at all"
+    seen = infos[-1].get("version_code")
+    return seen == code, f"the latest info says version_code {seen}"
+
+
+def served_reading(state: dict) -> tuple[bool, str]:
+    """S6: the shell asked its own route with the kiosk cookie and fetched the offered APK."""
+    asks = [a for a in state.get("shell_asks", []) if isinstance(a, dict)]
+    answered = [a for a in asks if a.get("status") == 200 and a.get("cookie")]
+    served = state.get("apk_served", 0)
+    detail = f"{len(asks)} orders asks ({len(answered)} answered with the cookie), APK served {served}x"
+    return bool(answered) and served >= 1, detail
+
+
+def crashes(package: str, lines: list[str]) -> list[str]:
+    """S8: `FATAL EXCEPTION` blocks whose process is [package], and `ANR in [package]` lines."""
+    found = []
+    anr = re.compile(r"ANR in " + re.escape(package) + r"(?:[\s(:]|$)")
+    process = re.compile(r"Process: " + re.escape(package) + r"(?:,|\s|$)")
+    for i, line in enumerate(lines):
+        if "FATAL EXCEPTION" in line:
+            # The block's own «Process:» line, the first within the next three.
+            named = next(
+                (nxt for nxt in lines[i + 1 : i + 4] if "Process: " in nxt), ""
+            )
+            if process.search(named):
+                found.append(line.strip())
+        elif anr.search(line):
+            found.append(line.strip())
+    return found
+
+
+def _read(argv: list[str]) -> int:
+    name, path, *rest = argv
+    state = json.loads(Path(path).read_text(encoding="utf-8"))
+    if name == "table":
+        holds, detail = table_reading(state)
+    elif name == "gate":
+        holds, detail = gate_reading(state)
+    elif name == "version":
+        holds, detail = version_reading(state, int(rest[0]))
+    elif name == "served":
+        holds, detail = served_reading(state)
+    else:
+        raise SystemExit(f"unknown reading: {name}")
+    print(detail, flush=True)
+    return 0 if holds else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="The emulator smoke's stub site («Т-14e»)."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("serve", help="serve the stub site until killed")
+    run.add_argument("--port", type=int, default=8765)
+    run.add_argument("--log", type=Path, default=None)
+    read = sub.add_parser("read", help="one reading of a saved /smoke/state")
+    read.add_argument(
+        "reading",
+        nargs="+",
+        help="table|gate|served <state.json>, or version <state.json> <code>",
+    )
+    crash = sub.add_parser(
+        "crashes", help="crashes and ANRs of a package in logcat files"
+    )
+    crash.add_argument("package")
+    crash.add_argument("files", nargs="+", type=Path)
+    args = parser.parse_args(argv)
+    if args.command == "read":
+        return _read(args.reading)
+    if args.command == "crashes":
+        lines: list[str] = []
+        for path in args.files:
+            lines += path.read_text(encoding="utf-8", errors="replace").splitlines()
+        found = crashes(args.package, lines)
+        for line in found:
+            print(line)
+        return 1 if found else 0
+    server, _ = serve(args.port, args.log)
+    print(f"smoke stub on :{server.server_address[1]}", flush=True)
+    try:
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        pass
+    server.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

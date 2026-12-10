@@ -72,7 +72,8 @@ object Kiosk {
     fun init(context: Context) {
         if (started) return
         app = context.applicationContext
-        origin = Origin.parse(BuildConfig.ORIGIN)
+        // Only a debug build may carry the emulator smoke's cleartext origin («Т-14e»).
+        origin = Origin.parse(BuildConfig.ORIGIN, emulatorCleartext = BuildConfig.DEBUG)
         store = Store(app)
         boot = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1)
         lastActivityMs = store.lastActivityMs

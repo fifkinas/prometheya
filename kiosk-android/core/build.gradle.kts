@@ -22,3 +22,11 @@ tasks.test {
     useJUnitPlatform()
     testLogging { events("failed") }
 }
+
+// «Т-14e»: the restriction list as the emulator smoke checks it on the device.
+tasks.register<JavaExec>("printRestrictions") {
+    description = "Prints Restrictions.always(sdk, release), one per line."
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("ua.net.svarog.kiosk.core.PrintRestrictionsKt")
+    args(findProperty("sdk")?.toString() ?: "34", findProperty("release")?.toString() ?: "false")
+}

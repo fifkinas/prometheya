@@ -92,7 +92,8 @@ data class ShellAnswer(
  * [MAX_BYTES]. A 404 means «no orders» -- the route of wave 2 (brief 3S) is not
  * on the server yet, and a tablet that meets the old server stays quiet.
  *
- * [requireHttps] is false only in the JVM tests, which run a plain local server.
+ * [requireHttps] is false only in the JVM tests, which run a plain local server,
+ * and in a debug build pointed at the emulator smoke's stub («Т-14e», `Origin.cleartext`).
  */
 class OrdersClient(
     base: String,

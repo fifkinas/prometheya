@@ -1,0 +1,494 @@
+"""Unit tests of the emulator smoke's stub site («Т-14e»); run in the kiosk CI job.
+
+    python -m unittest discover -s scripts/station-tablet -p "test_*.py" -v
+
+Two kinds: the shapes are read from the plant's own code (the beat body, the
+beat answers, the shell's orders, the screen wire, the shell's route prefix),
+so the stub cannot drift into a protocol the plant does not speak; and the
+routes are exercised against a stub on a free local port.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import re
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import smoke_stub
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _stop(server) -> None:
+    server.shutdown()
+    server.server_close()
+
+
+def _function(path: Path, name: str) -> ast.AST:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == name
+        ):
+            return node
+    raise AssertionError(f"{name} not found in {path}")
+
+
+def _dict_keys(node: ast.AST) -> set[str]:
+    assert isinstance(node, ast.Dict)
+    return {k.value for k in node.keys if isinstance(k, ast.Constant)}
+
+
+class ShapesFromThePlant(unittest.TestCase):
+    def test_screen_wire_has_the_servers_keys(self):
+        wire = _function(ROOT / "Backend" / "services" / "tablet_screen.py", "wire")
+        returned = next(n.value for n in ast.walk(wire) if isinstance(n, ast.Return))
+        stub = smoke_stub.screen_wire("off", None, True, smoke_stub.now_iso())
+        self.assertEqual(set(stub), _dict_keys(returned))
+
+    def test_beat_answer_has_the_servers_keys(self):
+        # Both beat routes answer what `_record` builds; the home beat adds `bound`.
+        beat = _function(
+            ROOT / "Backend" / "services" / "station_tablets.py", "_record"
+        )
+        answer = next(
+            n.value
+            for n in ast.walk(beat)
+            if isinstance(n, ast.Assign)
+            and any(getattr(t, "id", "") == "answer" for t in n.targets)
+        )
+        server_keys = _dict_keys(answer) | {"shell_mark"}
+        server, _ = smoke_stub.serve(0, None, host="127.0.0.1")
+        self.addCleanup(_stop, server)
+        client = Client(server)
+        client.get("/station")
+        status, body = client.post(f"{smoke_stub.PREFIX}/w1_0/tablet", beat_body())
+        self.assertEqual(status, 200)
+        self.assertEqual(body["status"], "success")
+        self.assertEqual(set(body["data"]), server_keys)
+        home = (ROOT / "Backend" / "services" / "station_tablets.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('"bound": table.code', home)
+        status, body = client.post(f"{smoke_stub.PREFIX}/tablet-beat", beat_body())
+        self.assertEqual(set(body["data"]), server_keys | {"bound"})
+
+    def test_shell_orders_have_the_servers_keys(self):
+        orders = _function(ROOT / "Backend" / "services" / "tablet_shell.py", "orders")
+        returned = next(n.value for n in ast.walk(orders) if isinstance(n, ast.Return))
+        server, _ = smoke_stub.serve(0, None, host="127.0.0.1")
+        self.addCleanup(_stop, server)
+        client = Client(server)
+        client.get("/station")
+        client.post(f"{smoke_stub.PREFIX}/tablet-beat", beat_body())
+        status, body = client.post(
+            f"{smoke_stub.PREFIX}/tablet-shell", {"device_id": DEVICE}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(set(body["data"]), _dict_keys(returned))
+
+    def test_beat_body_fields_are_the_servers(self):
+        tree = ast.parse(
+            (ROOT / "Backend" / "api" / "routers" / "production.py").read_text(
+                encoding="utf-8"
+            )
+        )
+        beat = next(
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, ast.ClassDef) and n.name == "TabletBeat"
+        )
+        fields = {n.target.id for n in beat.body if isinstance(n, ast.AnnAssign)}
+        self.assertEqual(
+            fields, set(smoke_stub.BEAT_FIELDS) | {"device_id", "bursts", "touches"}
+        )
+
+    def test_routes_are_the_shells_and_the_pages(self):
+        orders = (
+            ROOT
+            / "kiosk-android"
+            / "app"
+            / "src"
+            / "main"
+            / "kotlin"
+            / "ua"
+            / "net"
+            / "svarog"
+            / "kiosk"
+            / "Orders.kt"
+        )
+        self.assertIn(
+            f'const val PREFIX = "{smoke_stub.PREFIX}"',
+            orders.read_text(encoding="utf-8"),
+        )
+        client_kt = (
+            ROOT
+            / "kiosk-android"
+            / "core"
+            / "src"
+            / "main"
+            / "kotlin"
+            / "ua"
+            / "net"
+            / "svarog"
+            / "kiosk"
+            / "core"
+            / "ShellOrders.kt"
+        )
+        text = client_kt.read_text(encoding="utf-8")
+        self.assertIn('"$base/tablet-shell"', text)
+        self.assertIn('"$base/tablet-beat/commands/$commandId/ack"', text)
+        page = (ROOT / "Frontend" / "src" / "api" / "production.api.ts").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("/station/tablet-beat`", page)
+        shell_ts = (
+            ROOT / "Frontend" / "src" / "features" / "stations" / "tabletShell.ts"
+        ).read_text(encoding="utf-8")
+        for call in ("'hello'", "'info'", "'alive'", "'setScreenPlan'"):
+            self.assertIn(call, shell_ts)
+            self.assertIn(call.replace("'", '"'), smoke_stub.PAGE)
+        self.assertIn("args.shell_mark = shellMark", shell_ts)
+        self.assertIn("args.shell_mark = data.shell_mark", smoke_stub.PAGE)
+
+    def test_refusal_sentences_are_the_servers(self):
+        shell = (ROOT / "Backend" / "services" / "tablet_shell.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(f'NO_SUCH_TABLET = "{smoke_stub.NO_SUCH_TABLET}"', shell)
+        routes = (ROOT / "Backend" / "api" / "routers" / "production.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(f'detail="{smoke_stub.NO_SUCH_COMMAND}"', routes)
+        policy = (ROOT / "Backend" / "core" / "netpolicy.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(f'STATION_LOCKED_DETAIL = "{smoke_stub.NO_COOKIE}"', policy)
+
+    def test_offer_path_is_the_one_the_shell_takes(self):
+        plan_kt = (
+            ROOT
+            / "kiosk-android"
+            / "core"
+            / "src"
+            / "main"
+            / "kotlin"
+            / "ua"
+            / "net"
+            / "svarog"
+            / "kiosk"
+            / "core"
+            / "Plan.kt"
+        )
+        self.assertIn(
+            f'DEFAULT_PATH = "{smoke_stub.APK_PATH}"',
+            plan_kt.read_text(encoding="utf-8"),
+        )
+        self.assertTrue(smoke_stub.APK_PATH_RE.match(smoke_stub.APK_PATH))
+
+
+DEVICE = "0123456789abcdef0123456789abcdef"
+
+
+def beat_body(app: str = "Прометея 1.0.0") -> dict:
+    return {
+        "device_id": DEVICE,
+        "model": "sdk_gphone64_x86_64",
+        "app": app,
+        "battery": 100,
+        "plugged": True,
+        "screen_on": True,
+        "screen_lock": "none",
+        "screen_lock_cleared_at": None,
+        "bursts": [],
+        "touches": 0,
+    }
+
+
+class Client:
+    """A cookie jar of one: what the WebView keeps for the page and hands the shell."""
+
+    def __init__(self, server) -> None:
+        self.base = f"http://127.0.0.1:{server.server_address[1]}"
+        self.cookie: str | None = None
+
+    def _open(self, request):
+        if self.cookie:
+            request.add_header("Cookie", self.cookie)
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                setter = response.headers.get("Set-Cookie")
+                if setter:
+                    self.cookie = setter.split(";", 1)[0]
+                return response.status, response.read(), response.headers
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read(), e.headers
+
+    def get(self, path: str):
+        return self._open(urllib.request.Request(self.base + path))
+
+    def post(self, path: str, body: object):
+        data = json.dumps(body).encode("utf-8")
+        status, raw, _ = self._open(
+            urllib.request.Request(
+                self.base + path,
+                data=data,
+                headers={"Content-Type": "application/json"},
+            )
+        )
+        return status, json.loads(raw) if raw else None
+
+
+class Routes(unittest.TestCase):
+    def setUp(self) -> None:
+        self.server, self.state = smoke_stub.serve(0, None, host="127.0.0.1")
+        self.addCleanup(_stop, self.server)
+        self.client = Client(self.server)
+
+    def test_the_page_sets_the_kiosk_cookie_once(self):
+        status, page, headers = self.client.get("/station")
+        self.assertEqual(status, 200)
+        self.assertIn(b"PrometheyaKiosk", page)
+        self.assertIn("HttpOnly", headers.get("Set-Cookie"))
+        self.assertTrue(self.client.cookie.startswith(smoke_stub.KIOSK_COOKIE + "="))
+        _, _, again = self.client.get("/station/w1_0")
+        self.assertIsNone(again.get("Set-Cookie"))
+
+    def test_a_beat_needs_the_cookie_and_a_valid_body(self):
+        status, _ = self.client.post(f"{smoke_stub.PREFIX}/tablet-beat", beat_body())
+        self.assertEqual(status, 401)
+        self.client.get("/station")
+        status, body = self.client.post(
+            f"{smoke_stub.PREFIX}/tablet-beat", {**beat_body(), "battery": "full"}
+        )
+        self.assertEqual(status, 422)
+        self.assertEqual(body["detail"][0]["loc"], ["body", "battery"])
+        status, _ = self.client.post(
+            f"{smoke_stub.PREFIX}/tablet-beat", {**beat_body(), "device_id": "short"}
+        )
+        self.assertEqual(status, 422)
+
+    def test_the_mark_rides_only_our_shells_beat_and_moves_with_the_offer(self):
+        self.client.get("/station")
+        _, ours = self.client.post(f"{smoke_stub.PREFIX}/w1_0/tablet", beat_body())
+        _, fully = self.client.post(
+            f"{smoke_stub.PREFIX}/w1_0/tablet", beat_body(app="Fully 1.61")
+        )
+        self.assertIn("shell_mark", ours["data"])
+        self.assertNotIn("shell_mark", fully["data"])
+        self.assertNotIn("bound", ours["data"])
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "app.apk"
+            apk.write_bytes(b"PK\x03\x04 not really an apk")
+            self.client.post(
+                "/smoke/control", {"offer_apk": str(apk), "offer_version": 2}
+            )
+            _, after = self.client.post(f"{smoke_stub.PREFIX}/w1_0/tablet", beat_body())
+            self.assertNotEqual(ours["data"]["shell_mark"], after["data"]["shell_mark"])
+            status, orders = self.client.post(
+                f"{smoke_stub.PREFIX}/tablet-shell", {"device_id": DEVICE}
+            )
+            self.assertEqual(status, 200)
+            shell = orders["data"]["shell"]
+            self.assertEqual(shell["version_code"], 2)
+            self.assertEqual(
+                shell["sha256"], hashlib.sha256(apk.read_bytes()).hexdigest()
+            )
+            self.assertEqual(shell["path"], smoke_stub.APK_PATH)
+            status, served, headers = self.client.get(smoke_stub.APK_PATH)
+            self.assertEqual((status, served), (200, apk.read_bytes()))
+            self.assertEqual(
+                headers.get("Content-Type"), "application/vnd.android.package-archive"
+            )
+        self.client.post("/smoke/control", {"offer_apk": None})
+        status, _, _ = self.client.get(smoke_stub.APK_PATH)
+        self.assertEqual(status, 404)
+
+    def test_the_shells_own_request_is_answered_as_the_plant_does(self):
+        status, _ = self.client.post(
+            f"{smoke_stub.PREFIX}/tablet-shell", {"device_id": DEVICE}
+        )
+        self.assertEqual(status, 401)
+        self.client.get("/station")
+        status, body = self.client.post(
+            f"{smoke_stub.PREFIX}/tablet-shell", {"device_id": DEVICE}
+        )
+        self.assertEqual((status, body["detail"]), (404, smoke_stub.NO_SUCH_TABLET))
+        self.client.post(f"{smoke_stub.PREFIX}/tablet-beat", beat_body())
+        status, body = self.client.post(
+            f"{smoke_stub.PREFIX}/tablet-shell", {"device_id": DEVICE}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["data"], {"commands": [], "pin": None, "shell": None})
+        asks = self.state.snapshot()["shell_asks"]
+        self.assertEqual([a["status"] for a in asks], [401, 404, 200])
+        status, body = self.client.post(
+            f"{smoke_stub.PREFIX}/tablet-beat/commands/c1/ack",
+            {"device_id": DEVICE, "status": "done"},
+        )
+        self.assertEqual(status, 404)
+
+    def test_the_screen_follows_the_harness(self):
+        self.client.get("/station")
+        until = "2030-01-01T00:00:00+00:00"
+        self.client.post(
+            "/smoke/control", {"screen": "off", "until": until, "by_schedule": False}
+        )
+        _, body = self.client.post(f"{smoke_stub.PREFIX}/tablet-beat", beat_body())
+        screen = body["data"]["screen"]
+        self.assertEqual(
+            (screen["want"], screen["until"], screen["by_schedule"]),
+            ("off", until, False),
+        )
+        self.assertEqual(body["data"]["bound"], smoke_stub.TABLE)
+        self.client.post("/smoke/control", {"screen": "on"})
+        _, body = self.client.post(f"{smoke_stub.PREFIX}/tablet-beat", beat_body())
+        self.assertEqual(
+            (body["data"]["screen"]["want"], body["data"]["screen"]["until"]),
+            ("on", None),
+        )
+
+    def test_the_gate_probes_are_handed_on_a_table_page_twice(self):
+        _, reply = self.client.post(
+            "/smoke/info", {"call": "hello", "path": "/station", "info": {}}
+        )
+        self.assertEqual(reply, {})
+        replies = [
+            self.client.post(
+                "/smoke/info", {"call": "info", "path": "/station/w1_0", "info": {}}
+            )[1]
+            for _ in range(3)
+        ]
+        self.assertEqual(
+            replies,
+            [{"probe": smoke_stub.PROBES[0]}, {"probe": smoke_stub.PROBES[1]}, {}],
+        )
+        self.assertEqual(self.state.snapshot()["probes_given"], 2)
+
+    def test_a_document_outside_the_station_is_kept_as_seen(self):
+        status, _, _ = self.client.get("/panel")
+        self.assertEqual(status, 404)
+        paths = [r["path"] for r in self.state.snapshot()["requests"]]
+        self.assertIn("/panel", paths)
+
+    def test_the_page_script_is_well_formed(self):
+        page = smoke_stub.PAGE % {"prefix": smoke_stub.PREFIX}
+        self.assertNotIn("%(", page)
+        self.assertIn('var PREFIX = "/api/v1/production/station";', page)
+        self.assertTrue(re.search(r"/\^\\/station\\/\(\[A-Za-z0-9_-\]\+\)\$/", page))
+
+
+def _info(**over) -> dict:
+    info = {
+        "version": "1.0.0",
+        "version_code": 1,
+        "device_id": DEVICE,
+        "charge": 100,
+        "scanner": {"present": False},
+        "locked": True,
+        "device_owner": True,
+    }
+    info.update(over)
+    return info
+
+
+def _state(info: dict | None = None, battery: int | None = 100, **over) -> dict:
+    info = info if info is not None else _info()
+    state = {
+        "infos": [
+            {"at": "t", "body": {"call": "info", "path": "/station/w1_0", "info": info}}
+        ],
+        "beats": [
+            {"at": "t", "table": "w1_0", "body": {**beat_body(), "battery": battery}}
+        ],
+        "requests": [],
+        "probes_given": 2,
+        "shell_asks": [],
+        "apk_served": 0,
+    }
+    state.update(over)
+    return state
+
+
+class Readings(unittest.TestCase):
+    def test_table_reading_needs_every_field_and_agreement(self):
+        holds, detail = smoke_stub.table_reading(_state())
+        self.assertTrue(holds, detail)
+        self.assertIn("scanner.present=False", detail)
+        for broken, word in (
+            (_info(version=""), "version"),
+            (_info(device_id="short"), "device_id"),
+            (_info(charge=None), "charge"),
+            (_info(charge=True), "charge"),
+            (_info(scanner={}), "scanner.present"),
+        ):
+            holds, detail = smoke_stub.table_reading(_state(broken))
+            self.assertFalse(holds)
+            self.assertIn(word, detail)
+        holds, detail = smoke_stub.table_reading(_state(battery=50))
+        self.assertEqual(
+            (holds, detail), (False, "missing or wrong: the beat's battery")
+        )
+        home_only = _state()
+        home_only["infos"][0]["body"]["path"] = "/station"
+        self.assertFalse(smoke_stub.table_reading(home_only)[0])
+        self.assertFalse(smoke_stub.table_reading(_state(beats=[]))[0])
+
+    def test_gate_reading(self):
+        self.assertTrue(smoke_stub.gate_reading(_state())[0])
+        self.assertFalse(smoke_stub.gate_reading(_state(probes_given=1))[0])
+        leaked = _state(requests=[{"method": "POST", "path": "/panel", "cookie": True}])
+        holds, detail = smoke_stub.gate_reading(leaked)
+        self.assertFalse(holds)
+        self.assertIn("POST /panel", detail)
+
+    def test_version_and_served_readings(self):
+        self.assertTrue(smoke_stub.version_reading(_state(_info(version_code=2)), 2)[0])
+        self.assertFalse(smoke_stub.version_reading(_state(), 2)[0])
+        self.assertFalse(smoke_stub.served_reading(_state())[0])
+        asked = _state(shell_asks=[{"status": 200, "cookie": True}], apk_served=1)
+        self.assertTrue(smoke_stub.served_reading(asked)[0])
+        no_cookie = _state(shell_asks=[{"status": 401, "cookie": False}], apk_served=1)
+        self.assertFalse(smoke_stub.served_reading(no_cookie)[0])
+
+    def test_crashes_are_ours_only(self):
+        lines = [
+            "12-10 10:00:00.000  901  901 E AndroidRuntime: FATAL EXCEPTION: main",
+            "12-10 10:00:00.000  901  901 E AndroidRuntime: Process: com.android.other, PID: 901",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: FATAL EXCEPTION: main",
+            "12-10 10:00:01.000  902  902 E AndroidRuntime: Process: ua.net.svarog.kiosk, PID: 902",
+            "12-10 10:00:02.000  500  520 E ActivityManager: ANR in ua.net.svarog.kiosk (ua.net.svarog.kiosk/.KioskActivity)",
+            "12-10 10:00:03.000  500  520 E ActivityManager: ANR in ua.net.svarog.kioskother",
+        ]
+        found = smoke_stub.crashes("ua.net.svarog.kiosk", lines)
+        self.assertEqual(len(found), 2)
+        self.assertIn("FATAL EXCEPTION", found[0])
+        self.assertIn("ANR in ua.net.svarog.kiosk (", found[1])
+        self.assertEqual(smoke_stub.crashes("ua.net.svarog.kiosk", lines[:2]), [])
+
+    def test_the_command_line_answers_by_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            path.write_text(json.dumps(_state()), encoding="utf-8")
+            self.assertEqual(smoke_stub.main(["read", "table", str(path)]), 0)
+            self.assertEqual(smoke_stub.main(["read", "version", str(path), "2"]), 1)
+            log = Path(tmp) / "logcat-1.txt"
+            log.write_text("nothing here\n", encoding="utf-8")
+            self.assertEqual(
+                smoke_stub.main(["crashes", "ua.net.svarog.kiosk", str(log)]), 0
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -5,11 +5,18 @@ import java.net.URI
 /**
  * The one origin the shell serves (P-144 D3): `https://svarog.net.ua` in a
  * release build and by default in a debug one. Everything else -- a link, a
- * redirect, a frame's navigation -- is refused. Https only, in both builds.
+ * redirect, a frame's navigation -- is refused. Https only, with one exception:
+ * the emulator smoke («Т-14e») builds a DEBUG shell whose origin is the
+ * emulator's own address of the CI runner, `http://10.0.2.2:<port>`, and only
+ * [parse] with `emulatorCleartext = true` (the app passes `BuildConfig.DEBUG`)
+ * accepts it. A release build's origin is fixed in its build file and is https.
  */
 class Origin private constructor(val scheme: String, val host: String, val port: Int) {
     /** «https://host» or «https://host:port», the form `addWebMessageListener` takes. */
-    val text: String = if (port == 443) "$scheme://$host" else "$scheme://$host:$port"
+    val text: String = if (port == defaultPort(scheme)) "$scheme://$host" else "$scheme://$host:$port"
+
+    /** True only for the debug emulator origin: its native requests may then go without TLS. */
+    val cleartext: Boolean get() = scheme == "http"
 
     fun owns(url: String?): Boolean {
         if (url == null) return false
@@ -18,11 +25,11 @@ class Origin private constructor(val scheme: String, val host: String, val port:
         } catch (e: Exception) {
             return false
         }
-        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (!uri.scheme.equals(scheme, ignoreCase = true)) return false
         // A «user@» part has fooled more than one same-origin check; nothing of ours uses one.
         if (uri.rawUserInfo != null) return false
         val host = uri.host ?: return false
-        val port = if (uri.port == -1) 443 else uri.port
+        val port = if (uri.port == -1) defaultPort(scheme) else uri.port
         return host.equals(this.host, ignoreCase = true) && port == this.port
     }
 
@@ -55,7 +62,7 @@ class Origin private constructor(val scheme: String, val host: String, val port:
      */
     fun mayLoad(url: String?): Boolean = ownsPath(url, STATION_PATH)
 
-    /** An absolute https URL on this origin for a path the shell itself chose. */
+    /** An absolute URL on this origin for a path the shell itself chose. */
     fun resolve(path: String): String {
         require(path.startsWith("/") && !path.startsWith("//")) { "path must be origin-relative" }
         return text + path
@@ -67,16 +74,32 @@ class Origin private constructor(val scheme: String, val host: String, val port:
         /** The station page: the one document a kiosk shows (`/station`, `/station/<code>`). */
         const val STATION_PATH = "/station"
 
-        fun parse(text: String): Origin {
+        /** The CI runner as an Android emulator reaches it; no tablet on a LAN is ever given it. */
+        const val EMULATOR_HOST = "10.0.2.2"
+
+        private fun defaultPort(scheme: String): Int = if (scheme == "http") 80 else 443
+
+        /**
+         * Https only -- unless [emulatorCleartext] (a debug build) and the text is
+         * exactly `http://10.0.2.2:<port>`, the emulator smoke's stub site.
+         */
+        fun parse(text: String, emulatorCleartext: Boolean = false): Origin {
             val uri = URI(text)
-            require(uri.scheme == "https") { "the origin must be https: $text" }
+            val cleartext = uri.scheme == "http"
+            require(uri.scheme == "https" || cleartext) { "the origin must be https: $text" }
             val host = uri.host
             require(!host.isNullOrEmpty()) { "the origin needs a host: $text" }
             require(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null) {
                 "the origin is a scheme and a host only: $text"
             }
             require(uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") { "the origin has no path: $text" }
-            return Origin("https", host.lowercase(), if (uri.port == -1) 443 else uri.port)
+            if (cleartext) {
+                require(emulatorCleartext && host == EMULATOR_HOST && uri.port != -1) {
+                    "the origin must be https: $text"
+                }
+            }
+            val scheme = if (cleartext) "http" else "https"
+            return Origin(scheme, host.lowercase(), if (uri.port == -1) defaultPort(scheme) else uri.port)
         }
     }
 }

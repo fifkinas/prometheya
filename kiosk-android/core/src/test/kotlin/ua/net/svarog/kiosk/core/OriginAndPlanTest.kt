@@ -54,6 +54,29 @@ class OriginAndPlanTest {
         assertFailsWith<IllegalArgumentException> { Origin.parse("https://a@svarog.net.ua") }
         assertFailsWith<IllegalArgumentException> { origin.resolve("//evil.com/x") }
         assertEquals("https://svarog.net.ua/kiosk/a.apk", origin.resolve("/kiosk/a.apk"))
+        assertFalse(origin.cleartext)
+    }
+
+    @Test
+    fun `cleartext is the debug emulator origin alone`() {
+        // «Т-14e»: a release build parses with the flag off, so no http origin passes.
+        assertFailsWith<IllegalArgumentException> { Origin.parse("http://10.0.2.2:8765") }
+        assertFailsWith<IllegalArgumentException> { Origin.parse("http://svarog.net.ua", emulatorCleartext = true) }
+        assertFailsWith<IllegalArgumentException> { Origin.parse("http://192.168.0.109:80", emulatorCleartext = true) }
+        assertFailsWith<IllegalArgumentException> { Origin.parse("http://10.0.2.2", emulatorCleartext = true) }
+        assertFailsWith<IllegalArgumentException> { Origin.parse("http://10.0.2.2:8765/station", emulatorCleartext = true) }
+        assertFailsWith<IllegalArgumentException> { Origin.parse("ftp://10.0.2.2:8765", emulatorCleartext = true) }
+        val stub = Origin.parse("http://10.0.2.2:8765", emulatorCleartext = true)
+        assertTrue(stub.cleartext)
+        assertEquals("http://10.0.2.2:8765", stub.text)
+        assertTrue(stub.mayLoad("http://10.0.2.2:8765/station/w1_0"))
+        assertFalse(stub.mayLoad("http://10.0.2.2:8765/panel"))
+        assertFalse(stub.mayLoad("https://10.0.2.2:8765/station"))
+        assertFalse(stub.mayLoad("http://10.0.2.2:8766/station"))
+        assertFalse(stub.owns("http://10.0.2.2/station"))
+        assertFalse(origin.owns("http://10.0.2.2:8765/station"))
+        // An https origin is unchanged by the flag.
+        assertEquals(origin.text, Origin.parse("https://svarog.net.ua", emulatorCleartext = true).text)
     }
 
     @Test
