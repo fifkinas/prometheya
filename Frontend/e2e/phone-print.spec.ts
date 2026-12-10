@@ -269,9 +269,8 @@ test('an assembler prints from their own phone, and finishes a run the printer d
             .toBe(printedFirstRun + 2);
         const second = agent.handled.slice(printedFirstRun, printedFirstRun + 2);
         const [lastOut = '', notOut = ''] = second;
-        // A label the printer refused has no paper for certain, so there is no
-        // question to answer: the title names it, the cause names the last one
-        // that DID come out — where the person finds their place in the stack.
+        // The title names the label the run stopped on, the cause names the last
+        // one that DID come out — where the person finds their place in the stack.
         await expect(
             card.getByRole('heading', { name: `Друк зупинився на ${serialForPeople(notOut)}` }),
         ).toBeVisible({ timeout: 30_000 });
@@ -285,10 +284,24 @@ test('an assembler prints from their own phone, and finishes a run the printer d
         // While the run waits for a decision nothing else prints from this table.
         await expect(worker.getByRole('button', { name: 'Друкувати 2 етикеток' })).toHaveCount(0);
 
-        // One press, the same run: the label that never came out is printed,
-        // and it is the only one. A reprint per serial would have printed both
-        // and written two `reprint` rows into this person's own scan list.
-        await card.getByRole('button', { name: 'Продовжити друк: ще 1' }).click();
+        // Nobody knows whether the stopped label left the printer, so the card
+        // asks before it continues; continuing unanswered is refused at the card.
+        const continueRun = card.getByRole('button', { name: 'Продовжити друк: ще 1' });
+        await continueRun.click();
+        await expect(card.getByRole('alert')).toHaveText(
+            `Спершу скажіть, чи вийшла цілою наклейка ${serialForPeople(notOut)}.`,
+        );
+        expect(agent.handled).toHaveLength(printedFirstRun + 2);
+        await expect(
+            card.getByText(`Наклейка ${serialForPeople(notOut)} вийшла цілою?`),
+        ).toBeVisible();
+
+        // «Ні», then one press on the same run: the label that never came out
+        // is printed, and it is the only one. A reprint per serial would have
+        // printed both and written two `reprint` rows into this person's own
+        // scan list.
+        await card.getByRole('button', { name: 'Ні', exact: true }).click();
+        await continueRun.click();
         await expect(card.getByRole('heading', { name: 'Надруковано 2 із 2' })).toBeVisible({
             timeout: 30_000,
         });
