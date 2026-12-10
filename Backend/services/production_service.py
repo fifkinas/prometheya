@@ -4631,8 +4631,9 @@ async def bind_worker(
 
     await _notify([*(_station_topic(c) for c in touched), "production"], "binding")
     # «ПГ-1», P-168 D3: a person at a table whose printer cannot print is an
-    # errand somebody must hear of now. After the commit, in its own session,
-    # and it never raises -- the seat has landed whatever happens there.
+    # errand somebody must hear of -- five minutes later if it is still dark
+    # («ПГ-7»). After the commit, in its own session, and it never raises --
+    # the seat has landed whatever happens there.
     from services.table_printer_alert import after_seat
 
     await after_seat(workplace.id)

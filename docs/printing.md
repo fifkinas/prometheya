@@ -654,6 +654,31 @@ a new value would fail the parse on every tab that has not reloaded — and
   the old pair stays.
 - `unreachable_sentence` follows the same rule for a network printer's label.
 
+**When the Telegram alert is sent** («ПГ-7», plan P-189, 10.12.2026; `services/table_printer_alert.py`,
+the callers in `docs/stations.md`). Until then a seat and a refused print told at once, and every
+morning Telegram got one message per table: a person sits down first and switches the table's PC on
+after, and the shift check's list wrote no key per table, so the next seat told the same table again.
+Three rules now:
+
+- **The grace.** A seat or a refusal sends nothing itself. It puts the table on a Redis sorted set,
+  `tg:table_printer:pending` — member `<workplace_id>:seat` or `<workplace_id>:refusal`, score the
+  epoch second it is due, `SEAT_GRACE_SECONDS` (300) later, `ZADD NX`, so a second seat does not
+  move the first one's time. The minute pulse's `check_pending` takes what is due: `ZREM` first and
+  only the pass that removed the entry goes on; a seat whose table nobody holds any more is dropped
+  unsent, a refusal is told whoever holds the table; the printer is read again, so a PC switched on
+  inside the five minutes is no message, and the two-hour key per table and cause still holds.
+- **The morning.** A seat on a working day (Monday to Saturday) before «Початок зміни» plus ten
+  minutes, while the day's shift key does not exist yet, queues nothing — the collected message lists
+  every seated or planned table that is still dark. A refusal has no morning rule: a table nobody
+  took and nobody planned is in no collected list.
+- **The key after the list.** When the shift check wins the day's key and sends its list, it writes
+  the two-hour key (`repeat_key`, plain `SET … EX 7200`) for every table it lists, so the seat two
+  minutes later at the same dark table is the errand already told.
+
+Redis down queues nothing and sends nothing; the seat and the print answer are never touched.
+`check_pending` re-raises after logging and `heartbeat.pulse` catches it, after `check_shift_start`.
+The sentences of the messages did not change.
+
 ### A run that is awaited, and a run that stops half-way
 
 For an `agent` printer `queue_unit_labels` stops being fire-and-forget: one job per serial with a
