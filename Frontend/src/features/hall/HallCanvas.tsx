@@ -1324,7 +1324,7 @@ export interface TableFaceProps {
     reserved?: boolean | undefined;
     /** Who the plan seats there («Люди»). */
     seated?: readonly TableChip[] | undefined;
-    /** The rule in a word or two when it names posts: «лише: Паяльник». */
+    /** The rule in a word or two when it names posts: «лише: Паяльщик». */
     short?: string | undefined;
     /** The surname at the table now, from the open binding (today only). */
     live?: string | null | undefined;

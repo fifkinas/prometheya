@@ -10,7 +10,7 @@ export type Trade = 'all' | 'welding' | 'soldering';
 export const TRADES: { value: Trade; label: string }[] = [
     { value: 'all', label: 'Усі' },
     { value: 'welding', label: 'Зварники' },
-    { value: 'soldering', label: 'Паяльники' },
+    { value: 'soldering', label: 'Паяльщики' },
 ];
 
 /** The trade a scan of this stage is the work of, for the filter's first value. */

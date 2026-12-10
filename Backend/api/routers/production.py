@@ -394,6 +394,8 @@ _table_devices = RequireAnyPermission(
 # «КЯ-4»: the corrections of the book — the defect shelf's three acts and
 # «Зарахувати іншому». «Старший» holds this one and not `_manage`.
 _correct = RequirePermission(Permission.CORRECT_PRODUCTION)
+# «БХ-2a» review: the norm-balance reset moves the premium, so it needs the rules' right too.
+_pay_rules = RequirePermission(Permission.MANAGE_PAY_RATES)
 _erase = RequirePermission(Permission.ERASE_LABELS)
 # «КЯ-8» (25.10.2026): a test pack is deleted by the programmer alone -- the
 # «И-1» role door, not a right. The director meets this sentence by typing
@@ -1897,8 +1899,15 @@ async def reset_norm_balance(
     body: NormBalanceResetBody,
     db: AsyncSession = Depends(get_db),
     user: Worker = Depends(_correct),
+    _rules: Worker = Depends(_pay_rules),
 ) -> dict:
-    """«Скинути баланс з дати…» («КЯ-12», 30.10.2026): a correction of the production book."""
+    """«Скинути баланс з дати…» («КЯ-12», 30.10.2026): a correction of the production book.
+
+    Since the «БХ-2a» review it also asks for `manage_pay_rates`: the premium
+    counts a period from `max(start, reset_from)` (`premium._starts`), so a reset
+    raises the premium -- it changes pay by rule. The reach rule (own people
+    only) stays in `norm_balance.reset_balance`.
+    """
     return _ok(await norm_balance.reset_balance(db, worker_id, body.reset_from, body.reason, user))
 
 

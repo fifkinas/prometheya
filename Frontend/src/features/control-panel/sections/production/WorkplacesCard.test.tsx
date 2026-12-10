@@ -189,10 +189,10 @@ beforeEach(() => {
     });
     vi.mocked(productionApi.getPostOptions).mockResolvedValue([
         { code: 'welder', label_uk: 'Зварник', is_trainee: false, trade: 'welder' },
-        { code: 'solderer', label_uk: 'Паяльник', is_trainee: false, trade: 'solderer' },
+        { code: 'solderer', label_uk: 'Паяльщик', is_trainee: false, trade: 'solderer' },
         {
             code: 'connector_solderer',
-            label_uk: 'Паяльник конекторів',
+            label_uk: 'Паяльщик конекторів',
             is_trainee: false,
             trade: 'solderer',
         },
@@ -696,10 +696,10 @@ describe('WorkplacesCard, who works at a table', () => {
         // solderer posts and neither the welder nor the packer.
         const dialog = await openAccess();
 
-        await userEvent.click(within(dialog).getByRole('button', { name: 'Паяльники' }));
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Паяльщики' }));
 
-        expect(within(dialog).getByLabelText('Паяльник')).toBeChecked();
-        expect(within(dialog).getByLabelText('Паяльник конекторів')).toBeChecked();
+        expect(within(dialog).getByLabelText('Паяльщик')).toBeChecked();
+        expect(within(dialog).getByLabelText('Паяльщик конекторів')).toBeChecked();
         expect(within(dialog).getByLabelText('Зварник')).not.toBeChecked();
         expect(within(dialog).getByLabelText('Пакувальник')).not.toBeChecked();
     });
@@ -732,7 +732,7 @@ describe('WorkplacesCard, who works at a table', () => {
         // takes their next binding, and the panel cannot see them standing there.
         const dialog = await openAccess();
 
-        await userEvent.click(within(dialog).getByRole('button', { name: 'Паяльники' }));
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Паяльщики' }));
         await userEvent.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
 
         const question = await screen.findByRole('dialog', { name: /Звузити доступ до столу/ });
@@ -815,7 +815,7 @@ const SEATABLE: SeatablePerson[] = [
         worker_id: 8,
         full_name: 'Гнатюк Олена',
         unique_code: '044',
-        post_label: 'Паяльник',
+        post_label: 'Паяльщик',
         workplace_code: 'sold_1',
     },
 ];

@@ -831,7 +831,7 @@ async def test_a_post_change_off_a_password_post_clears_the_switch(
         person,
         new_spec="solderer",
         old_spec_label="Старший зварник",
-        new_spec_label="Паяльник",
+        new_spec_label="Паяльщик",
         actor=keeper,
     )
     await db.flush()

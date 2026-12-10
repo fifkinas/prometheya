@@ -195,12 +195,12 @@ async def test_a_senior_welder_is_refused_a_solderer_by_name(
     """A solderer is not on his roster. The refusal says who she is and who
     prints for her, so the senior knows it is not a fault to report."""
     senior = await make_worker("senior", specialization="senior_welder")
-    solderer = await make_worker("worker", specialization="solderer", full_name="Паяльниця Тест")
+    solderer = await make_worker("worker", specialization="solderer", full_name="Паяльщиця Тест")
 
     res = await print_for(client, device_cookie, senior, solderer.unique_code, role="solderer")
 
     assert res.status_code == 403, res.text
-    assert res.json()["detail"] == outside_the_roster("Паяльниця Тест")
+    assert res.json()["detail"] == outside_the_roster("Паяльщиця Тест")
     assert queued_jobs() == []
     assert await logs_for(db, solderer) == []
 
@@ -340,13 +340,13 @@ async def test_without_lead_everyone_the_reach_is_the_roster_whatever_the_bundle
     )
     caller = await make_worker(code, specialization="senior_welder")
     welder = await make_worker("worker", specialization="welder")
-    solderer = await make_worker("worker", specialization="solderer", full_name="Паяльник Тест")
+    solderer = await make_worker("worker", specialization="solderer", full_name="Паяльщик Тест")
 
     assert (await print_for(client, device_cookie, caller, welder.unique_code)).status_code == 200
     res = await print_for(client, device_cookie, caller, solderer.unique_code, role="solderer")
 
     assert res.status_code == 403, res.text
-    assert res.json()["detail"] == outside_the_roster("Паяльник Тест")
+    assert res.json()["detail"] == outside_the_roster("Паяльщик Тест")
     assert [job["unique_code"] for job in queued_jobs()] == [welder.unique_code]
 
 
@@ -469,13 +469,13 @@ async def test_a_senior_on_his_posts_own_bundle_prints_for_his_welder(
     """
     senior = await senior_on_his_posts_own_bundle(db, make_worker)
     welder = await make_worker("worker", specialization="welder")
-    solderer = await make_worker("worker", specialization="solderer", full_name="Паяльниця Клон")
+    solderer = await make_worker("worker", specialization="solderer", full_name="Паяльщиця Клон")
 
     assert (await print_for(client, device_cookie, senior, welder.unique_code)).status_code == 200
     refused = await print_for(client, device_cookie, senior, solderer.unique_code, role="solderer")
 
     assert refused.status_code == 403, refused.text
-    assert refused.json()["detail"] == outside_the_roster("Паяльниця Клон")
+    assert refused.json()["detail"] == outside_the_roster("Паяльщиця Клон")
     assert [job["unique_code"] for job in queued_jobs()] == [welder.unique_code]
 
 
@@ -534,7 +534,7 @@ async def test_the_roster_carries_the_sticker_each_post_suggests(
     than guessing.
     """
     await trainee_post(
-        db, "trainee_solderer", ["solderer", "connector_solderer"], "Стажер паяльник"
+        db, "trainee_solderer", ["solderer", "connector_solderer"], "Стажер паяльщик"
     )
     foreman = await make_worker("sub_admin", specialization="foreman")
     welder = await make_worker("worker", specialization="welder")

@@ -46,6 +46,12 @@ interface ProductionPanelProps {
      */
     canCorrect?: boolean;
     /**
+     * manage_pay_rates («БХ-2a» review): «Скинути баланс з дати…» on a
+     * person's balance raises the premium, so it asks for this beside
+     * `canCorrect`. Optional, false: the button is drawn disabled with the reason.
+     */
+    canManageRates?: boolean;
+    /**
      * «Схема залу» («Я»): opens «Розподіл» in its «Схема» mode in place, the
      * way the panel switches sections. Given only to whoever may open
      * «Розподіл» (rank 5 and up); without it the link is not drawn, rather
@@ -112,6 +118,7 @@ export default function ProductionPanel({
     canManage,
     canManageDevices = false,
     canCorrect = false,
+    canManageRates = false,
     canErase,
     onOpenScheme,
     isProgrammer = false,
@@ -278,7 +285,7 @@ export default function ProductionPanel({
                 </div>
                 {peopleSpan === 'period' ? (
                     <Card padding="lg" className="min-w-0">
-                        <ProductivityView canCorrect={canCorrect} />
+                        <ProductivityView canCorrect={canCorrect} canManageRates={canManageRates} />
                     </Card>
                 ) : (
                     dashboardBody((d) => (

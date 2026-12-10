@@ -21,6 +21,7 @@ import PayDayModal from '@/features/control-panel/sections/payments/PayDayModal'
 import PersonPayRate from '@/features/control-panel/sections/payments/PersonPayRate';
 import PremiumPerson from '@/features/control-panel/sections/payments/PremiumPerson';
 import {
+    RATES_LOCKED_REASON,
     WEEKDAY_LABELS,
     dayMonth,
     daysPhrase,
@@ -39,6 +40,13 @@ interface WorkerPaymentsPanelProps {
     canPay: boolean;
     /** `override_attendance` — whether a day opens for correction from here. */
     canOverride: boolean;
+    /**
+     * `manage_pay_rates` («БХ-2a») — whether the «Ставка» block writes and
+     * whether «Інша сума для цих днів» may be typed (a typed amount re-prices
+     * the days, which is a rate change). Without it both are drawn disabled
+     * with the reason; paying at the list's rates stays.
+     */
+    canManageRates: boolean;
     /**
      * «Р-27m»: the panel's day on a person's card — the calendar opens on its
      * month with the day marked. Without it, this month and no mark.
@@ -160,6 +168,7 @@ export default function WorkerPaymentsPanel({
     workerId,
     canPay: viewerMayPay,
     canOverride: viewerMayOverride,
+    canManageRates,
     day: shownDay,
 }: WorkerPaymentsPanelProps) {
     const [month, setMonth] = useState<string>(monthStart(shownDay ?? todayLocalISO()));
@@ -221,7 +230,9 @@ export default function WorkerPaymentsPanel({
     const pay = useMutation({
         mutationFn: (dates: string[]) =>
             directorApi.payWorkerDays(workerId, dates, {
-                ...(typedOverride !== null ? { rateOverride: typedOverride } : {}),
+                ...(typedOverride !== null && canManageRates
+                    ? { rateOverride: typedOverride }
+                    : {}),
             }),
         onSuccess: (result) => {
             // The days as they are («Щ-7» D4); `period` from an older server.
@@ -400,8 +411,9 @@ export default function WorkerPaymentsPanel({
 
     return (
         <div className="flex flex-col gap-4">
-            {/* THE RATE («Щ»): behind export_salary, the right its route asks for. */}
-            {canPay && <PersonPayRate workerId={workerId} />}
+            {/* THE RATE («Щ»): read behind export_salary; its writes behind
+                manage_pay_rates since «БХ-2a», drawn disabled without it. */}
+            {canPay && <PersonPayRate workerId={workerId} canEdit={canManageRates} />}
             {ownHoursLocked && (
                 <p className="m-0 text-sm text-ink-muted">
                     Власні години та оплату править керівник.
@@ -645,7 +657,14 @@ export default function WorkerPaymentsPanel({
                                 inputMode="decimal"
                                 value={override}
                                 onChange={(e) => setOverride(e.target.value)}
-                                hint="Порожньо — кожен день за своєю ставкою"
+                                // «БХ-2a»: a typed amount re-prices the days — the
+                                // rules' right; without it the reason stands under it.
+                                disabled={!canManageRates}
+                                hint={
+                                    canManageRates
+                                        ? 'Порожньо — кожен день за своєю ставкою'
+                                        : RATES_LOCKED_REASON
+                                }
                                 error={overrideInvalid ? OVERRIDE_INVALID : undefined}
                             />
                             {typedOverride !== null && selectedDays.length > 0 && (

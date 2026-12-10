@@ -39,7 +39,7 @@ MANAGEMENT_GROUP = "management"
 OFFICE_GROUP = "office"
 
 POST_GROUP_LABELS: dict[str, str] = {
-    "solderer": "Паяльники",
+    "solderer": "Паяльщики",
     "welder": "Зварники",
     "handyman": "Різноробочі",
     "feeder": "Фідери",
@@ -141,7 +141,7 @@ def trade_of(code: str, facts: "Mapping[str, SpecFacts]") -> frozenset[str]:
 
 
 def led_groups(facts: "Mapping[str, SpecFacts]") -> frozenset[str]:
-    """The trade groups some post leads — today «Паяльники» and «Зварники».
+    """The trade groups some post leads — today «Паяльщики» and «Зварники».
 
     A group is led when its posts stand on two rungs or more: then the upper
     post's `trade_of` is the lower ones. Computed from the dictionary, never

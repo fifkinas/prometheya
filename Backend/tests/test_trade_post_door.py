@@ -141,7 +141,7 @@ class TestTheNarrowDoorOpens:
     async def test_a_senior_solderer_moves_his_man_to_the_other_solderer_post(
         self, client, db, make_worker, auth_cookie
     ):
-        """«Паяльник конекторів» was split off «Паяльник» for the pay tier, not
+        """«Паяльщик конекторів» was split off «Паяльщик» for the pay tier, not
         because the trade changed — so both are his to assign, and this is the
         move a senior solderer actually makes."""
         senior = await ticked_senior(make_worker, "senior_solderer")
@@ -410,8 +410,8 @@ class TestWhatHeMayAssign:
         senior = await ticked_senior(make_worker, "senior_solderer")
 
         assert list((await trade_line_posts(db, senior)).items()) == [
-            ("solderer", "Паяльник"),
-            ("connector_solderer", "Паяльник конекторів"),
+            ("solderer", "Паяльщик"),
+            ("connector_solderer", "Паяльщик конекторів"),
         ]
 
     async def test_a_post_that_leads_no_trade_may_assign_nothing(self, db, make_worker):

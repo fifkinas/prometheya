@@ -56,7 +56,7 @@ const row = (over: Partial<PremiumPersonRow>): PremiumPersonRow => ({
     ...over,
 });
 
-function renderPanel() {
+function renderPanel(canEditSettings = true) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -67,7 +67,7 @@ function renderPanel() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<PremiumPanel />, { wrapper });
+    return render(<PremiumPanel canEditSettings={canEditSettings} />, { wrapper });
 }
 
 beforeEach(() => {
@@ -160,5 +160,43 @@ describe('«Оплати → Премії»', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent(
             'Коефіцієнт премії — від 1,00 до 3,00',
         );
+    });
+});
+
+/**
+ * «БХ-2a»: the three numbers are `manage_pay_rates`; the accountant holds
+ * `export_salary` without it. She sees the settings she pays by, disabled,
+ * with the reason; the list of people stays as it is.
+ */
+describe('«Оплати → Премії» without the right to change the rules', () => {
+    const REASON = 'Змінювати ставки може директор або керівник зміни';
+
+    it('draws the three fields and the button disabled, with the reason', async () => {
+        vi.mocked(premiumApi.getPeople).mockResolvedValue({
+            end: '2026-11-07',
+            settings: settings(),
+            people: [row({})],
+        });
+        renderPanel(false);
+
+        expect(await screen.findByLabelText('Коефіцієнт премії')).toBeDisabled();
+        expect(screen.getByLabelText('Премія від, % норми')).toBeDisabled();
+        expect(screen.getByLabelText('Премія діє з')).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Зберегти налаштування премії' })).toBeDisabled();
+        expect(screen.getByText(REASON)).toBeInTheDocument();
+        expect(screen.getByTestId('premium-row')).toBeInTheDocument();
+        expect(premiumApi.putSettings).not.toHaveBeenCalled();
+    });
+
+    it('draws them live, with no reason, for whoever holds it', async () => {
+        vi.mocked(premiumApi.getPeople).mockResolvedValue({
+            end: '2026-11-07',
+            settings: settings(),
+            people: [],
+        });
+        renderPanel();
+
+        expect(await screen.findByLabelText('Коефіцієнт премії')).toBeEnabled();
+        expect(screen.queryByText(REASON)).toBeNull();
     });
 });

@@ -11,10 +11,16 @@ import {
     readCoefficient,
     readThreshold,
 } from '@/features/control-panel/sections/payments/premiumWords';
+import { RATES_LOCKED_REASON } from '@/features/control-panel/sections/payments/payments.utils';
 import { formatFullDate } from '@/lib/date';
 
 interface PremiumSettingsFormProps {
     settings: PremiumSettings;
+    /**
+     * manage_pay_rates («БХ-2a»): the right the PUT asks for. Without it the
+     * three fields and the button are drawn disabled, the reason beside them.
+     */
+    canEdit: boolean;
 }
 
 /**
@@ -27,7 +33,7 @@ interface PremiumSettingsFormProps {
  * The form says the server's own sentences before it asks; the server checks
  * again and journals «було → стало».
  */
-export default function PremiumSettingsForm({ settings }: PremiumSettingsFormProps) {
+export default function PremiumSettingsForm({ settings, canEdit }: PremiumSettingsFormProps) {
     const [coefficient, setCoefficient] = useState(comma(settings.coefficient));
     const [threshold, setThreshold] = useState(String(settings.threshold));
     const [from, setFrom] = useState(settings.premium_from ?? '');
@@ -70,7 +76,7 @@ export default function PremiumSettingsForm({ settings }: PremiumSettingsFormPro
             aria-label="Налаштування премії"
             onSubmit={(e) => {
                 e.preventDefault();
-                if (readC !== null && readT !== null && changed) save.mutate();
+                if (canEdit && readC !== null && readT !== null && changed) save.mutate();
             }}
         >
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -79,6 +85,7 @@ export default function PremiumSettingsForm({ settings }: PremiumSettingsFormPro
                     inputMode="decimal"
                     value={coefficient}
                     onChange={(e) => setCoefficient(e.target.value)}
+                    disabled={!canEdit}
                     error={readC === null ? COEFFICIENT_INVALID : undefined}
                 />
                 <Input
@@ -86,12 +93,14 @@ export default function PremiumSettingsForm({ settings }: PremiumSettingsFormPro
                     inputMode="numeric"
                     value={threshold}
                     onChange={(e) => setThreshold(e.target.value)}
+                    disabled={!canEdit}
                     error={readT === null ? THRESHOLD_INVALID : undefined}
                 />
                 <DateField
                     label="Премія діє з"
                     value={from}
                     onChange={(iso) => setFrom(iso ?? '')}
+                    disabled={!canEdit}
                     hint={from ? 'Дні до цієї дати премії не дають' : 'Порожньо — премію вимкнено'}
                 />
             </div>
@@ -105,11 +114,12 @@ export default function PremiumSettingsForm({ settings }: PremiumSettingsFormPro
                 variant="secondary"
                 size="sm"
                 className="self-start"
-                disabled={!changed || readC === null || readT === null}
+                disabled={!canEdit || !changed || readC === null || readT === null}
                 isLoading={save.isPending}
             >
                 Зберегти налаштування премії
             </Button>
+            {!canEdit && <p className="m-0 text-xs text-ink-muted">{RATES_LOCKED_REASON}</p>}
         </form>
     );
 }

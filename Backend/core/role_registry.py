@@ -357,6 +357,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «ПМ-1a» S3: its money settings -- the two owners'
             # (`OWNERS_ONLY_PERMISSIONS`).
             Permission.MANAGE_ASSISTANT,
+            # «БХ-2a»: the rates and the rules of «Оплати», split off
+            # EXPORT_SALARY -- every holder of that kept both but «Бухгалтер».
+            Permission.MANAGE_PAY_RATES,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -457,6 +460,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «ПМ-1a»: every right, so the assistant too.
             Permission.USE_ASSISTANT,
             Permission.MANAGE_ASSISTANT,
+            # «БХ-2a»: every right, so the rules of «Оплати» too.
+            Permission.MANAGE_PAY_RATES,
         ],
     ),
     # The person who settles the working day, one step under the two who own
@@ -561,6 +566,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MERGE_WORKERS,
             # «ПМ-1a»: the panel's assistant, by the rank-5 rule above.
             Permission.USE_ASSISTANT,
+            # «БХ-2a»: the rates and the rules of «Оплати», by the rank-5 rule.
+            Permission.MANAGE_PAY_RATES,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -668,6 +675,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «ЗК-1»: the workers' «Звернення» of the topic «Інше» — the
             # owner's «директор і HR».
             Permission.ANSWER_STAFF_REQUESTS,
+            # «БХ-2a»: she held EXPORT_SALARY, so she keeps changing the rates
+            # and the rules of «Оплати» that she changed before the split.
+            Permission.MANAGE_PAY_RATES,
         ],
     ),
     # «БХ-1» (the owner, 07.11.2026: the accountant has the list of all our
@@ -682,9 +692,11 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # MANAGE_ACCESSES, so every edit control of the card is absent by the
     # right it checks, and every write route behind them refuses her.
     #
-    # EXPORT_SALARY is whole here until «БХ-2» splits `manage_pay_rates` off
-    # it; until then she also sets a person's rate, which is the known and
-    # accepted state of 12.11.2026.
+    # «БХ-2a» (10.12.2026) split `manage_pay_rates` off EXPORT_SALARY and
+    # left it out of this bundle alone: she pays a day, voids it, pays and
+    # voids a premium and downloads the sheets, but the rates list, a person's
+    # own rate, the premium settings and «Виплати ведуться з» are drawn to her
+    # disabled, with the reason beside them, and their routes refuse her.
     "accountant": RoleRecord(
         code="accountant",
         label_uk="Бухгалтер",

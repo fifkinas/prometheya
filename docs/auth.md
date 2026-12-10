@@ -2149,7 +2149,7 @@ in the order a person meets them, each with the repair in the same sentence:
    (the map that already decides which sticker series a post prints in), and
    rank 0 from the post's own base bundle. So a senior welder may assign
    «Зварник» and not «Старший зварник»; a senior solderer may assign both
-   «Паяльник» and «Паяльник конекторів», because that post was split off for
+   «Паяльщик» and «Паяльщик конекторів», because that post was split off for
    the pay tier and not because the trade changed. A post on his own section
    but above him gets its own sentence, because «не ваша ділянка» would be a
    lie and would send him looking through the list for a post that is on it.
@@ -2335,6 +2335,29 @@ registration, archive, rights, posts, accesses). Like HR she does not mark her
 own day (`SELF_MARK_EXCLUDED_ROLES` / `_POSTS`). Her landing stays HR's until
 «БХ-2» moves it onto «Оплати».
 
+**Who changes how the plant pays («БХ-2a», 10.12.2026).** Paying by the rules
+and writing them are two rights now. `Permission.MANAGE_PAY_RATES`, «Ставки та
+правила оплати», sits in the pay group right after `export_salary` and requires
+it and `access_control_panel`. It gates the rates list's writes, a person's own
+rate, the premium settings, «Виплати ведуться з», paying days at a typed
+amount (`rate_override`) and — beside `correct_production` — the «КЯ-12»
+norm-balance reset, which raises the premium (the routes:
+`docs/shifts-and-exports.md`, «Who changes how the plant pays»); reads, paying
+and voiding a day and a premium, the workbooks and the worker requests stay on
+`export_salary`. The builtins holding it are «Директор», «Програміст», «Керівник
+зміни» and «HR-Менеджер» — every builtin with `export_salary` except
+«Бухгалтер», whose screens draw those controls disabled with the reason
+«Змінювати ставки може директор або керівник зміни».
+
+`e4b8c2f6a917` seeds it on every bundle that holds `export_salary` except the
+builtin `accountant` — post bundles and hand-made ones included, `ON CONFLICT DO
+NOTHING`. A person with `export_salary` in `granted_permissions` (and neither
+right in the bundle) gets `manage_pay_rates` granted too; a person with
+`export_salary` revoked whose bundle just got the new right gets it revoked as
+well, so nobody wakes up writing rates they cannot read. Each arm prints its
+«[МІГРАЦІЯ]» count. The downgrade strips the bundles and both arrays, counted.
+`scripts/check_migration_repairs.py` [87/89] proves it on a planted database.
+
 **Who appoints.** `Permission.ASSIGN_OFFICE_POSTS` («Призначає офісні посади»)
 is held by «Директор», «Програміст», «Керівник зміни» and the post «Груп лідер»
 (seeded by code on the three builtins, on the group leader's post bundle, and on
@@ -2399,7 +2422,7 @@ grants above its holder and `POWER_RANK` already watches every rank-4 account.
 
 **What the browser is told.** `GET /admin/specializations` ships per post
 `group_code`, `heading` and `office`, plus `headings` (the picker's order:
-Паяльники · Зварники · Різноробочі · Фідери · Стажери · Керівництво · Інше ·
+Паяльщики · Зварники · Різноробочі · Фідери · Стажери · Керівництво · Інше ·
 Без групи), `assigns_office` and `office_note`. `staffApi.postOptions` files the
 options under those headings (`<optgroup>` through `Select`'s `group`), keeps
 the drag-order inside a heading, and greys an office post with the note for a

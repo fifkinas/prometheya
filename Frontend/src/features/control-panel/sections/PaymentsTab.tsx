@@ -55,6 +55,12 @@ interface PaymentsTabProps {
     canPay: boolean;
     /** override_attendance: whether a day opens for correction from the calendar. */
     canOverride: boolean;
+    /**
+     * manage_pay_rates («БХ-2a»): the rates list, a person's own rate, the
+     * premium settings and «Виплати ведуться з». Without it they are drawn
+     * disabled with the reason beside them; paying stays on `canPay`.
+     */
+    canManageRates: boolean;
 }
 
 type Mode = 'month' | 'period';
@@ -90,7 +96,7 @@ const CELL_WORDS: Record<PayState, string> = {
  * hides them; this one must not, because settling somebody who has left is the
  * case that gets forgotten.
  */
-export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
+export default function PaymentsTab({ canPay, canOverride, canManageRates }: PaymentsTabProps) {
     const today = todayLocalISO();
     const [mode, setMode] = useState<Mode>('month');
     const [month, setMonth] = useState<string>(monthStart(today));
@@ -266,7 +272,7 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                 <PayoutsFromForm
                     key={payoutsFrom ?? 'none'}
                     payoutsFrom={payoutsFrom}
-                    canSave={canPay}
+                    canSave={canManageRates}
                 />
             )}
 
@@ -291,7 +297,7 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                 the money in the grid below. Since «Щ» it is the list itself,
                 and the card «Ставки останнього розрахунку» is gone — a pair
                 no longer describes the plant. */}
-            <SalaryRatesPanel onOpenPerson={setOpenWorker} />
+            <SalaryRatesPanel onOpenPerson={setOpenWorker} canEdit={canManageRates} />
 
             {/* Directly under the rates, because the two are read together:
                 somebody asking for a raise is asking about the numbers in the
@@ -305,7 +311,7 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                 only for somebody who asks. */}
             {canPay && (
                 <Collapsible title="Премії" storageKey="payments_premiums">
-                    <PremiumPanel />
+                    <PremiumPanel canEditSettings={canManageRates} />
                 </Collapsible>
             )}
 
@@ -766,6 +772,7 @@ ${marked}`
                         workerId={openWorker.id}
                         canPay={canPay}
                         canOverride={canOverride}
+                        canManageRates={canManageRates}
                     />
                 </Modal>
             )}

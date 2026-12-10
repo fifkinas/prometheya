@@ -4,7 +4,7 @@
  * It used to ADMIT rather than block: a worker rendered only if his post was
  * explicitly `true` in a map that starts empty and is persisted to
  * localStorage. So a fresh tablet showed nobody, and a tablet where someone had
- * once tapped «Паяльники» showed only those forever — every post added later
+ * once tapped «Паяльщики» showed only those forever — every post added later
  * through «Довідник посад» stayed invisible while the header kept counting the
  * whole factory. These tests pin the rule that replaced it.
  */
@@ -30,7 +30,7 @@ describe('isPostVisible', () => {
         // The DB holds «Паяльщик» on older rows and `solderer` on newer ones.
         // Unnormalized they are two different filter keys for one trade.
         expect(isPostVisible({ solderer: false }, 'Паяльщик')).toBe(false);
-        expect(isPostVisible({ solderer: false }, 'Паяльник')).toBe(false);
+        expect(isPostVisible({ solderer: false }, 'Паяльщик')).toBe(false);
     });
 
     it('treats a worker with no post as visible', () => {

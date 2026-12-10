@@ -883,7 +883,7 @@ async def test_the_bonuses_are_replaced_wholesale_the_same_way(
     await make_cell("EVE50E")
     created = await director_batteries.create_battery_config(db, _card(CARD), director)
     welder = await make_post("Зварник")
-    solderer = await make_post("Паяльник")
+    solderer = await make_post("Паяльщик")
 
     both = await director_batteries.replace_bonuses(
         db,

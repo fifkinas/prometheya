@@ -325,7 +325,7 @@ describe('what the picker knows about a run and a sticker', () => {
     it('says where the value came from, and always who changes a post', () => {
         expect(roleHint(null, false)).toBe('Посаду змінює бригадир або відділ кадрів.');
         expect(roleHint('welder', true)).toContain('Роль підставлено з посади — «Зварник».');
-        expect(roleHint('solderer', true)).toContain('Роль підставлено з посади — «Паяльник».');
+        expect(roleHint('solderer', true)).toContain('Роль підставлено з посади — «Паяльщик».');
         expect(roleHint(null, true)).toContain('Посада не каже, яка це етикетка.');
         // The standing sentence is the last one in all three cases.
         for (const hint of [

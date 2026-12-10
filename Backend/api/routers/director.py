@@ -1146,6 +1146,8 @@ class PayRateAmountSet(BaseModel):
 
 
 # One budget for every write on the list, the class the pair's PUT had.
+# The writes sit on MANAGE_PAY_RATES since «БХ-2a» (10.12.2026): EXPORT_SALARY
+# reads the list and pays by it, «Бухгалтер» holds only that one.
 RATES_LIMIT = [Depends(RateLimit("payroll_rates", limit=30, window=600))]
 
 
@@ -1166,7 +1168,7 @@ async def list_pay_rates(
 async def create_pay_rate(
     payload: PayRateCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PAY_RATES)),
 ):
     data = await pay_rates.create_rate(
         db, payload.label, payload.amount, payload.valid_from, current_user
@@ -1180,7 +1182,7 @@ async def rename_pay_rate(
     rate_id: int,
     payload: PayRateRename,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PAY_RATES)),
 ):
     data = await pay_rates.rename_rate(db, rate_id, payload.label, current_user)
     await db.commit()
@@ -1192,7 +1194,7 @@ async def set_pay_rate_amount(
     rate_id: int,
     payload: PayRateAmountSet,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PAY_RATES)),
 ):
     """A new amount from a date. Unpaid days from that date reprice; paid ones do not."""
     data = await pay_rates.set_amount(db, rate_id, payload.amount, payload.valid_from, current_user)
@@ -1205,7 +1207,7 @@ async def withdraw_pay_rate_amount(
     rate_id: int,
     valid_from: date,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PAY_RATES)),
 ):
     """Withdraws an amount that has not started yet; a started one is history."""
     data = await pay_rates.withdraw_amount(db, rate_id, valid_from, current_user)
@@ -1217,7 +1219,7 @@ async def withdraw_pay_rate_amount(
 async def retire_pay_rate(
     rate_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PAY_RATES)),
 ):
     data = await pay_rates.retire_rate(db, rate_id, current_user)
     await db.commit()
@@ -1228,7 +1230,7 @@ async def retire_pay_rate(
 async def restore_pay_rate(
     rate_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PAY_RATES)),
 ):
     data = await pay_rates.restore_rate(db, rate_id, current_user)
     await db.commit()
@@ -1239,7 +1241,7 @@ async def restore_pay_rate(
 async def make_default_pay_rate(
     rate_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PAY_RATES)),
 ):
     data = await pay_rates.make_default(db, rate_id, current_user)
     await db.commit()
@@ -2644,7 +2646,9 @@ class PayoutSettingsRequest(BaseModel):
 async def payments_settings_save(
     payload: PayoutSettingsRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    # «БХ-2a»: the date the debt is counted from is a rule of how the plant pays,
+    # not a payment -- MANAGE_PAY_RATES, which «Бухгалтер» does not hold.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PAY_RATES)),
 ):
     """Journaled «було → стало»; a future date is allowed, null switches the debt off."""
     data = await payments.set_payouts_from(db, payload.payouts_from, current_user)
@@ -2669,6 +2673,15 @@ async def payments_worker(
     return {"status": "success", "data": data}
 
 
+# «БХ-2a» review: a typed amount re-prices the days and freezes that price on
+# the receipt «вручну» -- a rate change, so it is the rules' right, not the
+# payer's. Paying at the list's rates stays on export_salary.
+RATE_OVERRIDE_REFUSAL = (
+    "Іншу суму для цих днів задає лише той, хто має право «Ставки та правила оплати». "
+    "Оплатіть дні за ставками списку або попросіть директора чи керівника зміни."
+)
+
+
 @router.post("/payments/worker/{worker_id}")
 async def pay_worker_days(
     worker_id: int,
@@ -2677,6 +2690,10 @@ async def pay_worker_days(
     current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
 ):
     """Records a payment against the days named."""
+    if payload.rate_override is not None and Permission.MANAGE_PAY_RATES not in (
+        permissions_for(current_user)
+    ):
+        raise HTTPException(status_code=403, detail=RATE_OVERRIDE_REFUSAL)
     data = await payments.pay_days(
         db,
         worker_id,
@@ -2755,7 +2772,9 @@ async def premiums_settings(
 async def premiums_settings_save(
     payload: PremiumSettingsRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+    # «БХ-2a»: «Премія від», the coefficient and «Премія діє з» are the rules,
+    # MANAGE_PAY_RATES; paying a premium and voiding it stay on EXPORT_SALARY.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PAY_RATES)),
 ):
     """Journaled «було → стало»; setting «Премія діє з» is what switches the premium on."""
     data = await premium.set_settings(

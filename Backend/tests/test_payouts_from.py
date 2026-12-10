@@ -349,15 +349,25 @@ class TestTheSetting:
             f"«Виплати ведуться з» {later:%d.%m.%Y} → не вказано",
         ]
 
-    async def test_the_right_is_export_salary(self, client, db, make_worker, auth_cookie):
+    async def test_the_right_is_manage_pay_rates(self, client, db, make_worker, auth_cookie):
+        """«БХ-2a»: the date is a rule of «Оплати», not a payment -- the
+        accountant, who pays, is refused it by the right the detail names."""
         foreman = await make_worker("sub_admin")
+        accountant = await make_worker("accountant", specialization="accountant")
         await set_date(db, None)
+        foreman_headers = auth_cookie(foreman)
+        accountant_headers = auth_cookie(accountant)
 
         res = await client.put(
-            SETTINGS, json={"payouts_from": "2026-12-01"}, headers=auth_cookie(foreman)
+            SETTINGS, json={"payouts_from": "2026-12-01"}, headers=foreman_headers
+        )
+        assert res.status_code == 403
+        res = await client.put(
+            SETTINGS, json={"payouts_from": "2026-12-01"}, headers=accountant_headers
         )
 
         assert res.status_code == 403
+        assert res.json()["detail"] == "Відмова в доступі. Потрібне право: manage_pay_rates"
         assert (await payments.payroll_settings(db)).payouts_from is None
 
     async def test_refused_under_view_as(

@@ -3387,6 +3387,18 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 - **Nothing to repair (invariant 10).** The column is new, and the server default fills every row. A hand-made column of this name is not adopted: the deploy stops on it, as for `e7c2a9d4b381`.
 - **Down** prints how many switches were on and drops the column; the code before reads only `print_mode`.
 
+## The post is written «Паяльщик» (`c9f4e2a7b318`)
+
+«Л-4», 10.12.2026 (plan P-192). One migration after `e4b8c2f6a917`. The person who solders is «Паяльщик», the form of ДК 003:2010 «Класифікатор професій», code 7212; the tool stays «паяльник». The rule: `docs/language-policy.md` «A job title is the official one».
+
+- **The two label columns, and no others.** `specializations.label_uk` (the post) and `roles.label_uk` (the bundle; for a post's own bundle `post_{id}` with `is_post_base`, the post's name again). The groups' names («Паяльщики») are code in `core/post_groups.py`. Materials, instructions, the action journal, past exports, `post_deletion_requests.spec_label` and `worker_requests.worker_post` (a request's copy of the day) are not read at all; `workers.specialization` holds codes, and up only prints how many people still carry a free-text post naming the old word.
+- **Seeded rows by code.** `solderer`, `connector_solderer`, `senior_solderer` still carrying their seeded label (f3b8d2c6a917's snapshot) take «Паяльщик», «Паяльщик конекторів», «Старший паяльщик», and so do their own bundles, joined on `'post_' || id` as `e1a9d7c3b204` joined them.
+- **Hand-typed labels.** Any other label in those two columns naming the person has every «паяльник» / «паяльниця» rewritten with its case kept — only the sixth letter changes («паяльника» → «паяльщика», «ПАЯЛЬНИК» → «ПАЯЛЬЩИК»), so a label keeps its length and `roles.label_uk` (VARCHAR(60)) cannot overflow. The matching is Python's, not `~*`: Cyrillic case folding in SQL depends on the database's locale.
+- **What the rename could meet.** No constraint or index on either label column: `uq_specializations_code` and `uq_roles_code` are on the codes, and the one unique label index, `uq_pay_rates_label`, is on the rates. But `create_specialization` refuses a duplicate post by reading one row by its label (`scalar_one_or_none`), so a post whose new label would equal another post's, case ignored, keeps its label, and so does its own bundle; the deploy log names it («Посаду «…» не перейменовано …») for HR to settle on the post card.
+- **Nothing to repair (invariant 10).** Labels only; nothing is constrained.
+- **Down** puts the seeded labels back by code, with their bundles, wherever they still read the new word, and prints how many labels carrying «паяльщик» stay as typed — nothing records how a hand-typed one was written, and «Стажер паяльщик» was typed that way long before.
+- **Proof.** `scripts/check_migration_repairs.py` [88/89] plants hand-typed posts in four case forms (one with its bundle), a pair that would collide, and a material, an instruction and a journal line naming the tool, then goes up, down and up again.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

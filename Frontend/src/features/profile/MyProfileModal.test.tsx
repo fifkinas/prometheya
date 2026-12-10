@@ -159,7 +159,7 @@ describe('MyProfileModal', () => {
         // A rolled-back server. The screen is one line poorer, not broken.
         renderModal();
 
-        expect(await screen.findByText('Паяльник')).toBeInTheDocument();
+        expect(await screen.findByText('Паяльщик')).toBeInTheDocument();
     });
 
     it('sends only the field that changed', async () => {

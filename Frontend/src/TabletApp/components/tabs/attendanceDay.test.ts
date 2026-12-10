@@ -33,22 +33,22 @@ describe('the line under a name on «Явка»', () => {
 
     it('falls back to the post when the person sits at no table', () => {
         const day = row({ mark: { at: '2026-11-06T06:10:00Z', self: false } });
-        expect(subLine(day, true, 'Паяльник')).toEqual({
-            where: 'Паяльник',
+        expect(subLine(day, true, 'Паяльщик')).toEqual({
+            where: 'Паяльщик',
             rest: 'відмічено 08:10',
         });
     });
 
     it('says who is at a table with no mark yet', () => {
         const day = row({ table: { label: 'Пайка 1_6', since: '2026-11-06T09:47:00Z' } });
-        expect(subLine(day, false, 'Паяльник')).toEqual({
+        expect(subLine(day, false, 'Паяльщик')).toEqual({
             where: 'за столом Пайка 1_6 з 11:47',
             rest: 'явку не відмічено',
         });
     });
 
     it('says only the post when the day knows nothing', () => {
-        expect(subLine(undefined, false, 'Паяльник')).toEqual({ where: 'Паяльник', rest: null });
+        expect(subLine(undefined, false, 'Паяльщик')).toEqual({ where: 'Паяльщик', rest: null });
     });
 });
 

@@ -71,7 +71,7 @@ const balance = (over: Partial<Balance> = {}): Balance => ({
     ...over,
 });
 
-function renderBlock(canReset = false) {
+function renderBlock(canReset = false, canChangePay = true) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={client}>
@@ -79,7 +79,13 @@ function renderBlock(canReset = false) {
         </QueryClientProvider>
     );
     return render(
-        <PersonNormBalance workerId={4} start="2026-10-01" end="2026-10-25" canReset={canReset} />,
+        <PersonNormBalance
+            workerId={4}
+            start="2026-10-01"
+            end="2026-10-25"
+            canReset={canReset}
+            canChangePay={canChangePay}
+        />,
         { wrapper },
     );
 }
@@ -235,5 +241,22 @@ describe('PersonNormBalance («КЯ-5», «КЯ-6»)', () => {
 
         await user.click(save);
         await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('draws the reset disabled with the reason for a corrector without the rules right («БХ-2a»)', async () => {
+        const user = userEvent.setup();
+        read.mockResolvedValue(balance());
+        renderBlock(true, false);
+
+        const button = await screen.findByRole('button', { name: 'Скинути баланс з дати…' });
+        expect(button).toBeDisabled();
+        expect(
+            screen.getByText(
+                'Скидання балансу змінює премію — його робить директор або керівник зміни',
+            ),
+        ).toBeInTheDocument();
+        await user.click(button);
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(reset).not.toHaveBeenCalled();
     });
 });

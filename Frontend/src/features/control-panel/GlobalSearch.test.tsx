@@ -372,7 +372,7 @@ describe('GlobalSearch', () => {
         await type(user, 'іван');
 
         expect(screen.getByRole('button', { name: /Іваненко Іван/ })).toHaveTextContent(
-            'Паяльник · таб. 014',
+            'Паяльщик · таб. 014',
         );
         expect(staffApi.getSpecializations).not.toHaveBeenCalled();
     });

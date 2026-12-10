@@ -501,7 +501,7 @@ describe('the person page post change resets rights', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         expect(await screen.findByText('Змінити посаду?')).toBeInTheDocument();
-        expect(screen.getByText(/Тестовий Працівник: Паяльник → Зварник\./)).toBeInTheDocument();
+        expect(screen.getByText(/Тестовий Працівник: Паяльщик → Зварник\./)).toBeInTheDocument();
         expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
 
         await userEvent.click(screen.getByRole('button', { name: 'Скасувати' }));
@@ -693,7 +693,7 @@ describe('the person page gives the post’s rights back', () => {
             rights({
                 role_label: 'Бригадир',
                 has_custom_rights: true,
-                post_base: { label: 'Паяльник', moves_bundle: true, ends_sessions: true },
+                post_base: { label: 'Паяльщик', moves_bundle: true, ends_sessions: true },
             }),
         );
         renderDossier({ canManageSystem: true });
@@ -701,7 +701,7 @@ describe('the person page gives the post’s rights back', () => {
 
         expect(
             await screen.findByText(
-                'Переводить людину з набору «Бригадир» на базу посади «Паяльник».',
+                'Переводить людину з набору «Бригадир» на базу посади «Паяльщик».',
             ),
         ).toBeInTheDocument();
 
@@ -712,7 +712,7 @@ describe('the person page gives the post’s rights back', () => {
         expect(await screen.findByText('Повернути права посади?')).toBeInTheDocument();
         expect(
             screen.getByText(
-                /Людина перейде з набору «Бригадир» на базу посади «Паяльник»\. Активні сесії/,
+                /Людина перейде з набору «Бригадир» на базу посади «Паяльщик»\. Активні сесії/,
             ),
         ).toBeInTheDocument();
     });

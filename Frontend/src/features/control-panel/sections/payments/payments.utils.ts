@@ -24,6 +24,14 @@ const UK_MONTHS = [
     'грудень',
 ] as const;
 
+/**
+ * «БХ-2a»: what stands beside a control of the rates and the rules of «Оплати»
+ * when the viewer holds `export_salary` without `manage_pay_rates` — the
+ * accountant pays by the rules and does not write them. The control is drawn
+ * disabled with this beside it, never hidden: she sees the rule she pays by.
+ */
+export const RATES_LOCKED_REASON = 'Змінювати ставки може директор або керівник зміни';
+
 /** Mon-first, as the plant's week runs and as the calendar below draws it. */
 export const WEEKDAY_LABELS = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'нд'] as const;
 

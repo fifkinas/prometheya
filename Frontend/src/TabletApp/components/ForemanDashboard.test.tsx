@@ -396,10 +396,10 @@ describe('ForemanDashboard and the trial question', () => {
         worker_id: 42,
         worker_name: 'Коваль Петро',
         spec_code: 'trial_solderer',
-        spec_label: 'Стажер паяльник',
+        spec_label: 'Стажер паяльщик',
         qualifying_days: 5,
         ended_on: '2026-09-20',
-        choices: [{ code: 'solderer', label: 'Паяльник' }],
+        choices: [{ code: 'solderer', label: 'Паяльщик' }],
     };
 
     it('does not even ask for the questions on a tablet they are not put to', () => {

@@ -69,7 +69,7 @@ beforeEach(() => {
     vi.spyOn(staffApi, 'getSpecializations').mockResolvedValue({
         posts: [
             { value: 'welder', label: 'Зварник' },
-            { value: 'solderer', label: 'Паяльник' },
+            { value: 'solderer', label: 'Паяльщик' },
         ],
     });
     vi.spyOn(directorApi, 'getBatteries').mockResolvedValue([

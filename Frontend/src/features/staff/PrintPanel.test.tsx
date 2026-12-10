@@ -246,7 +246,7 @@ describe('the sticker series the post suggests', () => {
     it('says whose job the post is, on the dropdown that reads like it', () => {
         renderPanel();
 
-        // «Роль» offers «Паяльник» and «Зварник» — the post labels letter for
+        // «Роль» offers «Паяльщик» and «Зварник» — the post labels letter for
         // letter — so the sentence sits on it, and is read out with it.
         const hint = screen.getByText(/Посаду змінює бригадир або відділ кадрів\./);
         expect(roleBox()).toHaveAttribute('aria-describedby', hint.id);

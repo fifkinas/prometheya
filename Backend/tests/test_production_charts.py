@@ -83,7 +83,7 @@ async def a_week(db, make_worker):
     await db.flush()
     welder = await make_worker("worker", full_name="Графік Зварник")
     second = await make_worker("worker", full_name="Графік Другий")
-    solderer = await make_worker("worker", full_name="Графік Паяльник")
+    solderer = await make_worker("worker", full_name="Графік Паяльщик")
     tester = await make_worker("worker", full_name="Графік Тестер")
     hidden = await make_worker("worker", full_name="Графік Схований", is_hidden=True)
     units = [await a_unit(db, card) for _ in range(6)]

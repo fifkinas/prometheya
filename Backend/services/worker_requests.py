@@ -327,7 +327,7 @@ async def readers_of(db: AsyncSession) -> dict[str, list[str]]:
     editable, and a person deciding whether to write about their pay is owed
     the true audience. Posts, never names: the label of the bundle that
     carries the right («Директор», «HR-Менеджер», «Програміст») — a director
-    whose craft column still reads «Паяльник» reads the panel as the director.
+    whose craft column still reads «Паяльщик» reads the panel as the director.
     Hidden people count (they read the panel all the same); archived people
     do not.
     """

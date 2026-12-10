@@ -237,7 +237,7 @@ these is recorded (audit H-2):
 
 Neither is a bug to remove — the list is meant to be editable — they are facts
 that have to be written down. Every run records them: a `salary_report_runs`
-row (period, `pricing_note` — «Ставки: Висока 180 ₴/год (Паяльник, Зварник),
+row (period, `pricing_note` — «Ставки: Висока 180 ₴/год (Паяльщик, Зварник),
 Звичайна (типова) 150 ₴/год (…); особисті ставки: 2 особи.» — who pressed the
 button and when, plus the totals; runs before «Щ» keep their pair and the
 high-rate codes), and the same sentence stamped under the sheet's own title.
@@ -310,7 +310,7 @@ The consequences worth knowing:
   діяв»); `DELETE /admin/worker/{id}/pay-rate/{valid_from}` withdraws it — 200
   while `valid_from > today_kyiv()`, 409 «Запис з {дата} уже діє — задайте нову
   ставку з іншої дати» once it has started, 404 when there is none; the same
-  `EXPORT_SALARY` and rate class, and the line «Особиста ставка {ПІБ}: запис …
+  `MANAGE_PAY_RATES` (since «БХ-2a») and rate class, and the line «Особиста ставка {ПІБ}: запис …
   з {дата} скасовано — не почав діяти» lands in «Оплати» and in the person's
   own journal (`payout`). A started entry is history and keeps its 409.
 - **The grid's debt column prices like «Оплати».** `period_grid` loads every
@@ -324,6 +324,45 @@ The consequences worth knowing:
   the name, not among the posts.
 
 `tests/test_payments.py`, `tests/test_salary_report.py`, `tests/test_pay_rates.py`.
+
+## Who changes how the plant pays («БХ-2a», 10.12.2026)
+
+`EXPORT_SALARY` used to open both halves of «Оплати»: paying by the rules and
+writing them. «Бухгалтер» pays and never sets a price, so the rules moved behind
+`Permission.MANAGE_PAY_RATES`, «Ставки та правила оплати» (requires
+`access_control_panel` and `export_salary`; `e4b8c2f6a917`). It gates:
+
+- the rates list's writes — `POST /director/pay-rates`, `PATCH
+  /director/pay-rates/{id}`, `POST …/amounts`, `DELETE …/amounts/{valid_from}`,
+  `POST …/retire`, `POST …/restore`, `POST …/make-default`;
+- a person's own rate — `POST /admin/worker/{id}/pay-rate` and `DELETE
+  /admin/worker/{id}/pay-rate/{valid_from}`;
+- the premium settings — `PUT /director/premiums/settings`;
+- «Виплати ведуться з» — `PUT /director/payments/settings`;
+- paying days at a typed amount — `POST /director/payments/worker/{id}` with a
+  non-null `rate_override` (the review, 10.12.2026): the receipt freezes that
+  price «вручну», so it is a rate change. The refusal is its own sentence,
+  `director.RATE_OVERRIDE_REFUSAL`, naming «Ставки та правила оплати»; the
+  same route with `rate_override` null stays on `export_salary`;
+- the «КЯ-12» norm-balance reset — `POST /production/people/{id}/norm-balance/reset`
+  asks for it beside `correct_production` (the review, 10.12.2026): the premium
+  counts a period from `max(start, reset_from)` (`premium._starts`), so a reset
+  raises the premium. The reach rule (own people, never oneself) is unchanged.
+
+Every read stays on `EXPORT_SALARY`, and so do paying a day at the list's
+rates, voiding it, the premium receipt and its void, the workbooks and the
+worker requests. The
+refusal is the usual `RequirePermission` sentence naming `manage_pay_rates`;
+under view-as every write is refused before the gate, as before. The panel
+never hides the controls from a holder of `export_salary` without the new right:
+the rates list, the person's «Ставка», the premium settings, the date and the
+field «Інша сума для цих днів» are drawn disabled with «Змінювати ставки може
+директор або керівник зміни» beside them (`payments.utils.RATES_LOCKED_REASON`).
+A holder of `correct_production` without the new right — «Бригадир» and
+«Старший» by their bundles — sees «Скинути баланс з дати…» disabled with
+«Скидання балансу змінює премію — його робить директор або керівник зміни»
+(`PersonNormBalance.tsx`). `tests/test_manage_pay_rates.py`,
+`tests/test_norm_balance.py`.
 
 ## Премія за перевиконання норми («ПР-1», P-85, 07.11.2026)
 
@@ -341,7 +380,7 @@ The gate is decided on the exact `Fraction`, never on the rounded figure. The mo
 
 **The period** is the system's, not the accountant's: it starts on the latest of the day after the person's last live receipt, «Премія діє з» (`payroll_settings.premium_from`) and the norm balance's reset in force («КЯ-12», `latest_resets`). Only «по» is picked, and never later than yesterday.
 
-**Off until a date is set.** `premium_from` is NULL after the migration; while it is, the pages say «Премію не ввімкнено — задайте «Премія діє з»», the list is empty, and a payout is refused with that sentence. No job, no scan and no export writes a premium; only an `EXPORT_SALARY` holder pressing «Виплатити премію» does. The settings («Коефіцієнт премії» 1,00..3,00, «Премія від» 100..200 %, «Премія діє з») are edited by `EXPORT_SALARY` and journaled «було → стало».
+**Off until a date is set.** `premium_from` is NULL after the migration; while it is, the pages say «Премію не ввімкнено — задайте «Премія діє з»», the list is empty, and a payout is refused with that sentence. No job, no scan and no export writes a premium; only an `EXPORT_SALARY` holder pressing «Виплатити премію» does. The settings («Коефіцієнт премії» 1,00..3,00, «Премія від» 100..200 %, «Премія діє з») are edited by `MANAGE_PAY_RATES` since «БХ-2a» (paying and voiding stay `EXPORT_SALARY`) and journaled «було → стало».
 
 **The receipt** (`premium_payouts` + `premium_paid_days`) freezes the coefficient, each day's hours, rate and Δ. The payout recomputes everything on the server: the request carries «по» and, optionally, the amount the page showed — a figure that moved since is refused with the new one. Lines go in `ON CONFLICT DO NOTHING` against the partial index; a day another live premium holds is refused «Цей день уже оплачено премією: DD.MM.YYYY» and the whole payout is rolled back.
 

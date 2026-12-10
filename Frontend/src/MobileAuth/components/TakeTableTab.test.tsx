@@ -91,7 +91,7 @@ const CLOSED = table({
     station_kind: 'soldering',
     on_plan: true,
     may_take: false,
-    refusal: 'За столом «Пайка 1_2» працюють лише: Паяльник.',
+    refusal: 'За столом «Пайка 1_2» працюють лише: Паяльщик.',
 });
 const SWITCHED_OFF = table({
     id: 5,
@@ -282,7 +282,7 @@ describe('TakeTableTab', () => {
         expect(within(closed).getByText('Недоступний')).toBeInTheDocument();
         fireEvent.click(closed);
         expect(
-            screen.getByText('За столом «Пайка 1_2» працюють лише: Паяльник.'),
+            screen.getByText('За столом «Пайка 1_2» працюють лише: Паяльщик.'),
         ).toBeInTheDocument();
     });
 

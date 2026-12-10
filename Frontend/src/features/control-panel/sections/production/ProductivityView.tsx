@@ -25,9 +25,12 @@ function matches(person: ProductivityPerson, query: string): boolean {
  */
 export default function ProductivityView({
     canCorrect = false,
+    canManageRates = false,
 }: {
     /** correct_production: the card's «Скинути баланс з дати…» («КЯ-12»). */
     canCorrect?: boolean;
+    /** manage_pay_rates: the reset moves the premium, so it asks for this too («БХ-2a»). */
+    canManageRates?: boolean;
 }) {
     const today = todayKyivISO();
     const [start, setStart] = useState(`${today.slice(0, 8)}01`);
@@ -115,6 +118,7 @@ export default function ProductivityView({
                     start={start}
                     end={end}
                     canCorrect={canCorrect}
+                    canManageRates={canManageRates}
                     onClose={() => setOpen(null)}
                 />
             )}

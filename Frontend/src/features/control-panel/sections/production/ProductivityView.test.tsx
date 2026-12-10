@@ -37,7 +37,7 @@ function person(overrides: Partial<ProductivityPerson> = {}): ProductivityPerson
     return {
         worker_id: 7,
         full_name: 'Шевченко Олена',
-        post_label: 'Паяльниця',
+        post_label: 'Паяльщиця',
         stages: [
             {
                 stage: 'welded',

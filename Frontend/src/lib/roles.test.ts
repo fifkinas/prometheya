@@ -221,7 +221,7 @@ describe('system role display order', () => {
 describe('normalizeRoleKey', () => {
     it('accepts the key, the Ukrainian label, and mixed case', () => {
         expect(normalizeRoleKey('solderer')).toBe('solderer');
-        expect(normalizeRoleKey('Паяльник')).toBe('solderer');
+        expect(normalizeRoleKey('Паяльщик')).toBe('solderer');
         expect(normalizeRoleKey('  SOLDERER ')).toBe('solderer');
     });
 
@@ -235,8 +235,11 @@ describe('normalizeRoleKey', () => {
     });
 
     it('still resolves the spelling the post carried before it was corrected', () => {
-        expect(normalizeRoleKey('Паяльщик')).toBe('solderer');
-        expect(normalizeRoleKey('Старший паяльщик')).toBe('senior_solderer');
+        // P-192 (10.12.2026): «Паяльник» became the classifier's «Паяльщик».
+        expect(normalizeRoleKey('Паяльник')).toBe('solderer');
+        expect(normalizeRoleKey('Старший паяльник')).toBe('senior_solderer');
+        expect(normalizeRoleKey('Ст. паяльник')).toBe('senior_solderer');
+        expect(normalizeRoleKey('Ст. паяльщик')).toBe('senior_solderer');
     });
 
     it('passes unknown input through instead of losing it', () => {
@@ -248,9 +251,10 @@ describe('normalizeRoleKey', () => {
 describe('getRoleLabel', () => {
     it('returns the full label for a key or a stored label', () => {
         expect(getRoleLabel('assembler')).toBe('Оператор позиції комплектування');
-        expect(getRoleLabel('Паяльник')).toBe('Паяльник');
+        expect(getRoleLabel('Паяльщик')).toBe('Паяльщик');
         // A legacy row holding the old spelling renders under the new one.
-        expect(getRoleLabel('Паяльщик')).toBe('Паяльник');
+        expect(getRoleLabel('Паяльник')).toBe('Паяльщик');
+        expect(getRoleLabel('Старший паяльник')).toBe('Старший паяльщик');
     });
 
     it('shows raw input for unknown roles and a placeholder for none', () => {

@@ -29,7 +29,7 @@ const card = (over: Partial<DuplicateCard>): DuplicateCard => ({
     id: 1,
     full_name: 'Савчук Тарас Олегович',
     number: '0101',
-    post_label: 'Паяльник',
+    post_label: 'Паяльщик',
     archived: false,
     archive_reason: null,
     registered_by: 'Кадри',

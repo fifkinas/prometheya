@@ -99,7 +99,7 @@ def test_the_right_belongs_to_the_people_who_meet_trainees():
 
 
 async def test_a_senior_prints_for_a_trainee(client, db, make_worker, auth_cookie):
-    senior = await make_worker("senior", full_name="Старший паяльник")
+    senior = await make_worker("senior", full_name="Старший паяльщик")
 
     res = await client.post(
         "/api/v1/print/trainee",

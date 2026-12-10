@@ -84,7 +84,7 @@ async def lead_bundle(db, code: str, rights: list[Permission], *, rank: int = 4)
 
 async def test_a_senior_solderer_sees_the_whole_soldering_trade(db, make_worker):
     await trainee_post(
-        db, "trainee_solderer", ["solderer", "connector_solderer"], "Стажер паяльник"
+        db, "trainee_solderer", ["solderer", "connector_solderer"], "Стажер паяльщик"
     )
     senior = await make_worker("senior", specialization="senior_solderer")
     solderer = await make_worker("worker", specialization="solderer")
@@ -103,7 +103,7 @@ async def test_a_senior_solderer_sees_the_whole_soldering_trade(db, make_worker)
 async def test_a_senior_welder_sees_welders_and_the_trainees_who_will_be_welders(db, make_worker):
     await trainee_post(db, "trainee_welder", ["welder"], "Стажер зварник")
     await trainee_post(
-        db, "trainee_solderer", ["solderer", "connector_solderer"], "Стажер паяльник"
+        db, "trainee_solderer", ["solderer", "connector_solderer"], "Стажер паяльщик"
     )
     senior = await make_worker("senior", specialization="senior_welder")
     welder = await make_worker("worker", specialization="welder")

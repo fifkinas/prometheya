@@ -138,6 +138,7 @@ export default function PersonPage({ workerId }: PersonPageProps) {
                     canOverrideAttendance={can('override_attendance')}
                     canEditContacts={can('register_workers')}
                     canSeePay={can('export_salary')}
+                    canManageRates={can('manage_pay_rates')}
                     canViewProduction={can('view_production')}
                     canCorrectProduction={can('correct_production')}
                     canArchive={can('archive_workers')}

@@ -1102,7 +1102,7 @@ describe('the one list as the HR manager reads it', () => {
 
         // Two people are stored as `solderer`, which the stub above renames.
         expect(await screen.findAllByText('Мотальник')).toHaveLength(2);
-        expect(screen.queryByText('Паяльник')).not.toBeInTheDocument();
+        expect(screen.queryByText('Паяльщик')).not.toBeInTheDocument();
     });
 
     it('asks for no dictionary at all without register_workers', async () => {
@@ -1114,7 +1114,7 @@ describe('the one list as the HR manager reads it', () => {
         });
         renderTab({ workers: HR_STAFF, canRegister: false });
 
-        expect(await screen.findAllByText('Паяльник')).toHaveLength(2);
+        expect(await screen.findAllByText('Паяльщик')).toHaveLength(2);
         expect(staffApi.getSpecializations).not.toHaveBeenCalled();
     });
 

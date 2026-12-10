@@ -112,7 +112,7 @@ async def test_a_move_onto_a_password_post_opens_no_hour_for_a_plant_worker(db, 
     """
     # The suite runs on BUILTIN_ROLES on purpose (see `fresh_role_registry`),
     # and post bundles are not in it — so `_same_rights` would read two empty
-    # records, call «Паяльник» and «Старший зварник» the same rights, and take
+    # records, call «Паяльщик» and «Старший зварник» the same rights, and take
     # the silent-repoint branch that exists for solderer→welder. Production
     # fills the registry in `lifespan`; this is the test standing where
     # production stands.
@@ -124,7 +124,7 @@ async def test_a_move_onto_a_password_post_opens_no_hour_for_a_plant_worker(db, 
         db,
         person,
         new_spec="senior_welder",
-        old_spec_label="Паяльник",
+        old_spec_label="Паяльщик",
         new_spec_label="Старший зварник",
         actor=boss,
     )
@@ -144,7 +144,7 @@ async def test_a_move_onto_the_partners_post_opens_the_hour(db, make_worker):
         db,
         person,
         new_spec="order_manager",
-        old_spec_label="Паяльник",
+        old_spec_label="Паяльщик",
         new_spec_label="Менеджер замовлень",
         actor=programmer,
     )
@@ -166,7 +166,7 @@ async def test_a_move_between_two_shop_floor_posts_opens_nothing(db, make_worker
         db,
         person,
         new_spec="welder",
-        old_spec_label="Паяльник",
+        old_spec_label="Паяльщик",
         new_spec_label="Зварник",
         actor=boss,
     )
@@ -208,7 +208,7 @@ async def test_the_window_rides_the_callers_transaction_and_commits_nothing(
         db,
         person,
         new_spec="order_manager",
-        old_spec_label="Паяльник",
+        old_spec_label="Паяльщик",
         new_spec_label="Менеджер замовлень",
         actor=programmer,
     )
@@ -262,7 +262,7 @@ async def test_a_card_opened_onto_the_partners_post_opens_the_hour(db, make_work
 async def test_a_card_opened_onto_a_shop_floor_post_opens_nothing(db, make_worker):
     boss = await make_worker("super_admin")
 
-    person = await create_worker_manually(db, _NewWorker("Паяльник Петро", "solderer"), boss)
+    person = await create_worker_manually(db, _NewWorker("Паяльщик Петро", "solderer"), boss)
 
     assert person.first_password_open_until is None
 
@@ -401,7 +401,7 @@ async def test_a_seeded_post_gets_a_bundle_named_in_ukrainian(db, make_worker):
 
     for code, expected in (
         ("welder", "Зварник"),
-        ("solderer", "Паяльник"),
+        ("solderer", "Паяльщик"),
         ("packer", "Пакувальник"),
     ):
         spec = await _spec(db, code)

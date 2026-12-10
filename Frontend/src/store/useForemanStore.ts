@@ -57,7 +57,7 @@ interface ForemanUIState {
      * `false` hides; absent and `true` both show. It used to be the other way
      * round — a post rendered only if its key was explicitly `true` — and this
      * map is persisted to localStorage. So a tablet nobody had touched showed
-     * nobody at all, and a tablet where someone once tapped «Паяльники»
+     * nobody at all, and a tablet where someone once tapped «Паяльщики»
      * remembered only those forever: any post added later in the post
      * dictionary was invisible, with the header still counting the whole
      * factory.

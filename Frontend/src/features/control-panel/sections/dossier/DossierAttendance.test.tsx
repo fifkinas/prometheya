@@ -32,7 +32,7 @@ function row(
     return {
         worker_id: 7,
         worker_name: 'Спірна Працівниця',
-        specialization: 'Паяльник',
+        specialization: 'Паяльщик',
         marks,
         has_conflict: true,
         ...extra,

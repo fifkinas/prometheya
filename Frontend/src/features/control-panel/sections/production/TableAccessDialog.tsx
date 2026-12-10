@@ -99,7 +99,7 @@ export default function TableAccessDialog({
                         variant="secondary"
                         onClick={() => setPicked(new Set(solderers))}
                     >
-                        Паяльники
+                        Паяльщики
                     </Button>
                 )}
             </div>

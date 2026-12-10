@@ -38,7 +38,7 @@ describe('PeopleList and an outside partner', () => {
     it('lists him last, under «Зовнішні партнери»', () => {
         renderList([
             person(1, 'Андрієнко Партнер', { is_external: true, specialization: 'order_manager' }),
-            person(2, 'Яковенко Паяльник'),
+            person(2, 'Яковенко Паяльщик'),
         ]);
 
         const names = screen
@@ -46,12 +46,12 @@ describe('PeopleList and an outside partner', () => {
             .map((button) => within(button).queryByText(/Андрієнко|Яковенко/)?.textContent)
             .filter(Boolean);
         // Alphabetically he would be first; the staff comes first instead.
-        expect(names).toEqual(['Яковенко Паяльник', 'Андрієнко Партнер']);
+        expect(names).toEqual(['Яковенко Паяльщик', 'Андрієнко Партнер']);
         expect(screen.getByRole('heading', { name: 'Зовнішні партнери' })).toBeInTheDocument();
     });
 
     it('draws no heading when there is no partner', () => {
-        renderList([person(2, 'Яковенко Паяльник')]);
+        renderList([person(2, 'Яковенко Паяльщик')]);
 
         expect(
             screen.queryByRole('heading', { name: 'Зовнішні партнери' }),

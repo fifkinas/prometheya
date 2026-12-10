@@ -452,7 +452,7 @@ const PLANNED_ONE = {
 const PLANNED_TWO = {
     worker_id: 42,
     full_name: 'Пробний Олег',
-    post_label: 'Паяльник',
+    post_label: 'Паяльщик',
     photo_version: null,
 };
 /** The longest name a card may carry: it goes under the photo, never cut mid-word. */

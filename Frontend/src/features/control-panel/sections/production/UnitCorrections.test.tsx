@@ -91,7 +91,7 @@ const PEOPLE: CreditablePerson[] = [
     {
         worker_id: 6,
         full_name: 'Бойко Ганна',
-        post_label: 'Паяльник',
+        post_label: 'Паяльщик',
         production_role: 'soldering',
     },
     { worker_id: 7, full_name: 'Мельник Іван', post_label: 'Збирач', production_role: null },

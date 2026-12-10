@@ -449,7 +449,7 @@ class TestTheNightlyPass:
         lead = await make_worker(role="shift_lead", tg_chat_id="777002")
         await make_worker(role="super_admin", tg_chat_id="777003")
         one_ended = await make_worker(specialization="trial_welder", full_name="Зварник Один")
-        two_ended = await make_worker(specialization="trial_solderer", full_name="Паяльник Два")
+        two_ended = await make_worker(specialization="trial_solderer", full_name="Паяльщик Два")
         await worked(foreman, one_ended, 5)
         await worked(foreman, two_ended, 5)
 
@@ -461,7 +461,7 @@ class TestTheNightlyPass:
         assert "777001" not in chat_ids
         assert "777003" not in chat_ids
         assert "Зварник Один" in text
-        assert "Паяльник Два" in text
+        assert "Паяльщик Два" in text
         assert "планшеті" in text
         assert "автоматично" not in text
 
@@ -1397,7 +1397,7 @@ class TestTheGroupComesFirst:
         # Whatever the group's default is, it is not on this trial's offer,
         # so the group has none to fall back to and the screen asks for a post.
         assert question["groups"] == [
-            {"code": "solderer", "label": "Паяльники", "default_code": None},
+            {"code": "solderer", "label": "Паяльщики", "default_code": None},
             {"code": None, "label": "Інші посади", "default_code": None},
         ]
 
@@ -1409,7 +1409,7 @@ class TestTheGroupComesFirst:
         [question] = await trainee_promotions.list_open_promotions(db)
 
         assert question["groups"] == [
-            {"code": "solderer", "label": "Паяльники", "default_code": None},
+            {"code": "solderer", "label": "Паяльщики", "default_code": None},
             {"code": "welder", "label": "Зварники", "default_code": "g_weld_b"},
         ]
 
@@ -1456,7 +1456,7 @@ class TestTheGroupComesFirst:
         )
 
         assert res.status_code == 422, res.text
-        assert "У групі «Паяльники» немає типової посади" in res.json()["detail"]
+        assert "У групі «Паяльщики» немає типової посади" in res.json()["detail"]
         assert (await open_rows(db))[0].id == row.id
 
     async def test_a_post_from_another_group_is_refused(

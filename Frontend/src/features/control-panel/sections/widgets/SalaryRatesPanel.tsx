@@ -5,6 +5,7 @@ import { Wallet } from 'lucide-react';
 import { directorApi, type PayRateRow } from '@/api/director.api';
 import { directorKeys, staffKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, DateField, Input, Skeleton, useToast } from '@/components/ui';
+import { RATES_LOCKED_REASON } from '@/features/control-panel/sections/payments/payments.utils';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { PER_HOUR, perHour } from '@/lib/money';
 
@@ -14,6 +15,13 @@ interface SalaryRatesPanelProps {
      * whose top is the «Ставка» block. Absent — the names are plain text.
      */
     onOpenPerson?: (person: { id: number; name: string }) => void;
+    /**
+     * manage_pay_rates («БХ-2a»): every write of the list. Without it each
+     * button is drawn disabled and the reason stands above the list — the
+     * accountant reads the rates she pays by and changes none. Absent — true,
+     * for a caller that drew the card before the right existed.
+     */
+    canEdit?: boolean;
 }
 
 /** The one inline form open on the card: a row's amount or name, or a new rate. */
@@ -47,7 +55,10 @@ function typedPrice(text: string): number | null {
  *
  * Every form is inline under the row it changes; none of them is a dialog.
  */
-export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps = {}) {
+export default function SalaryRatesPanel({
+    onOpenPerson,
+    canEdit = true,
+}: SalaryRatesPanelProps = {}) {
     const toast = useToast();
     const queryClient = useQueryClient();
 
@@ -147,6 +158,8 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
         retire.isPending ||
         restore.isPending ||
         makeDefault.isPending;
+    /** A write in flight, or no right to write at all («БХ-2a»). */
+    const shut = busy || !canEdit;
 
     const live = (data?.rates ?? []).filter((row) => row.retired_at === null);
     const retired = (data?.rates ?? []).filter((row) => row.retired_at !== null);
@@ -252,6 +265,9 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                 </p>
             ) : (
                 <div className="flex flex-col gap-5">
+                    {!canEdit && (
+                        <p className="m-0 text-xs text-ink-muted">{RATES_LOCKED_REASON}</p>
+                    )}
                     {live.length === 0 ? (
                         <p className="text-sm text-ink-muted">
                             У списку немає жодної діючої ставки — додайте першу нижче.
@@ -302,7 +318,7 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                                                             type="button"
                                                             className="text-ink-muted underline"
                                                             aria-label={`Скасувати суму ${perHour(row.next.amount)} з ${formatFullDate(row.next.valid_from)}`}
-                                                            disabled={busy}
+                                                            disabled={shut}
                                                             onClick={() =>
                                                                 withdraw.mutate({
                                                                     row,
@@ -355,7 +371,7 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                                                     <Button
                                                         variant="secondary"
                                                         size="sm"
-                                                        disabled={busy}
+                                                        disabled={shut}
                                                         onClick={() =>
                                                             open({
                                                                 kind: 'amount',
@@ -368,7 +384,7 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                                                     <Button
                                                         variant="ghost"
                                                         size="sm"
-                                                        disabled={busy}
+                                                        disabled={shut}
                                                         onClick={() =>
                                                             open(
                                                                 {
@@ -385,7 +401,7 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                                                         <Button
                                                             variant="ghost"
                                                             size="sm"
-                                                            disabled={busy}
+                                                            disabled={shut}
                                                             onClick={() => makeDefault.mutate(row)}
                                                         >
                                                             Зробити типовою
@@ -394,7 +410,7 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                                                     <Button
                                                         variant="outline"
                                                         size="sm"
-                                                        disabled={busy}
+                                                        disabled={shut}
                                                         onClick={() => retire.mutate(row)}
                                                     >
                                                         Списати
@@ -475,7 +491,7 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                             <Button
                                 variant="secondary"
                                 size="sm"
-                                disabled={busy}
+                                disabled={shut}
                                 onClick={() => open({ kind: 'add' })}
                             >
                                 Додати ставку
@@ -500,7 +516,7 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                                         <Button
                                             variant="ghost"
                                             size="sm"
-                                            disabled={busy}
+                                            disabled={shut}
                                             onClick={() => restore.mutate(row)}
                                         >
                                             Повернути

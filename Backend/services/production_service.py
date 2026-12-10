@@ -5851,7 +5851,7 @@ async def list_post_options(db: AsyncSession) -> list[dict[str, Any]]:
 
     `trade` is the sticker series the post's group carries («Л-2a» — the
     group on the dictionary card, see `services.post_roles`), which is what the
-    two presets («Зварники», «Паяльники») tick. A post in neither group has no
+    two presets («Зварники», «Паяльщики») tick. A post in neither group has no
     preset and is reached by hand from the list; retired posts are absent,
     because a restriction is written today.
     """
