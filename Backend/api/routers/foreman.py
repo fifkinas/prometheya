@@ -57,6 +57,7 @@ from database.models import (
 )
 from services import (
     auth_service,
+    bind_code,
     changes,
     conflict_watch,
     defect_service,
@@ -223,7 +224,9 @@ async def check_auth_status(
     would reverse the 19.08.2026 autologin decision and close nothing —
     `/?session=<id>` is the same top-level link either way.
     """
-    status, worker, telegram_name = await foreman_service.check_auth_session_status(poll_token, db)
+    status, worker, telegram_name, expires_at = await foreman_service.check_auth_session_status(
+        poll_token, db
+    )
     if worker:
         # Long-lived by role (session_expire_minutes): this endpoint only ever
         # completes a password + Telegram login, so the daily re-login the
@@ -239,11 +242,35 @@ async def check_auth_status(
             worker, expires_delta=timedelta(minutes=minutes), session_id=device
         )
         response.set_cookie(value=secure_token, max_age=minutes * 60, **COOKIE_PARAMS)
+    answer = {"status": status}
     if telegram_name is not None:
-        # A chat bound on the way in («СК-53»): the screen names it, so a
-        # stranger's Telegram does not go unnoticed.
-        return {"status": status, "telegram": telegram_name}
-    return {"status": status}
+        # «СК-53»: the chat the code went to (`enter_code`), or the chat bound
+        # on the way in (`approved`). The screen names it, so a stranger's
+        # Telegram does not go unnoticed.
+        answer["telegram"] = telegram_name
+    if expires_at is not None:
+        # The minute the code lives to, for «Код діє до {t}».
+        answer["expires_at"] = expires_at
+    return answer
+
+
+class BindCodeRequest(BaseModel):
+    poll: str = Field(max_length=128)
+    code: str = Field(max_length=16)
+
+
+# The door's own bucket by name, so the code's tries and the password's share
+# one address budget: a person spends one request on the password and at most
+# five on the code.
+@router.post("/bind-code", dependencies=[Depends(RateLimit("auth_request", limit=15, window=600))])
+async def submit_bind_code(payload: BindCodeRequest, db: AsyncSession = Depends(get_db)):
+    """The four digits the bot sent, typed on the sign-in screen («СК-53», P-197.1, D1).
+
+    The bot's link binds nothing; this is where the chat is bound and the
+    waiting sign-in approved, or the old chat asked. Plain JSON, no
+    `response_model`: `bind_code.redeem_bind_code` says every answer.
+    """
+    return await bind_code.redeem_bind_code(db, payload.poll, payload.code)
 
 
 # The session check reads the database on every call and answers name, role

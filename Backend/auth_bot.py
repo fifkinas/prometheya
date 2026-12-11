@@ -25,10 +25,9 @@ from core.role_registry import ensure_roles_fresh, password_2fa_roles, role_labe
 from core.schemas import post_label
 from core.security import permissions_for
 from core.spec_registry import ensure_specs_fresh
-from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
-from database.models import AdminActionLog, MaterialTransaction, Shift, Worker
-from services import home_login, power_watch, telegram_binding, worker_devices, worker_journal
+from database.models import MaterialTransaction, Shift, Worker
+from services import bind_code, home_login, telegram_binding, worker_devices
 from services.announce_service import speak_text
 from services.auth_service import resolve_telegram_ticket
 from services.foreman_service import (
@@ -213,23 +212,15 @@ async def handle_start(message):
 
 
 # «СК-53» (P-187.3): the bot takes no password any more. These are its whole
-# vocabulary about binding, said as written in the plan.
+# vocabulary about binding, said as written in the plan. The sentences the
+# site's code route says too live in `telegram_binding` (P-197.1).
 BIND_DEAD = (
     "Посилання вже не діє: воно живе 10 хвилин і спрацьовує один раз. "
     "Увійдіть на сайті ще раз - він дасть нове."
 )
-BIND_FOREIGN_CHAT = (
-    "Цей Telegram уже підключено до іншого облікового запису. Перенести його сюди може "
-    "керівник зміни або директор: він відключить Telegram у тому записі."
-)
-BIND_OLD_CHAT_ASKED = (
-    "Старий Telegram цього запису має підтвердити заміну. Немає до нього доступу - "
-    "керівник зміни або директор відключить його."
-)
-BIND_DONE = "✅ Telegram підключено до Prometheya. Вхід підтверджено."
-# The sign-in the ticket was minted for is gone (ten minutes are the same for
-# both, so this is the rare race); the binding stands and the site asks again.
-BIND_DONE_SIGN_IN_GONE = "✅ Telegram підключено до Prometheya. Увійдіть на сайті ще раз."
+BIND_FOREIGN_CHAT = telegram_binding.BIND_FOREIGN_CHAT
+BIND_DONE = telegram_binding.BIND_DONE
+BIND_DONE_SIGN_IN_GONE = telegram_binding.BIND_DONE_SIGN_IN_GONE
 GREETING = (
     "Вітаємо в Prometheya. Щоб підключити Telegram, увійдіть на сайті {url}: "
     "введіть свій номер і пароль, сайт дасть кнопку."
@@ -271,15 +262,20 @@ def _telegram_name(user) -> str:
 
 
 async def _redeem_bind_ticket(message, ticket: str) -> None:
-    """`?start=bind_…`: bind this chat to the account whose password the site just checked («СК-53»).
+    """`?start=bind_…`: send this chat the code for the sign-in the site is holding («СК-53»).
 
-    The ticket is spent first (GETDEL), so it binds at most once, whatever the
+    The link binds NOTHING (P-197.1, D1). Until then the first chat to open it
+    was bound on the spot, so a photographed or forwarded link was worth the
+    chat's powers and, beside a watched password, the account.
+
+    The ticket is spent first (GETDEL), so it works at most once, whatever the
     answer. Then, in order: a ticket that is gone, or whose account no longer
     signs in by a password, is the dead-link sentence; a chat bound to another
-    account is refused (a keeper moves it); a chat that is not the one with the
-    say is asked about through the old chat's «Так», which approves the waiting
-    sign-in when pressed; otherwise the chat is bound and the sign-in the site
-    is polling is approved, as «Підтвердити вхід» would.
+    account is refused (a keeper moves it). Past those, the sign-in the ticket
+    names is read: gone, not pending, no binding one or another account's is
+    the dead link too. Otherwise the chat is sent four digits
+    (`bind_code.offer_bind_code`), which the person types on the site; the
+    backend then binds, or asks the chat with the say (`bind_code.redeem_bind_code`).
     """
     chat_id = message.chat.id
     redeemed = await telegram_binding.spend_bind_ticket(ticket)
@@ -314,16 +310,11 @@ async def _redeem_bind_ticket(message, ticket: str) -> None:
         if foreign is not None:
             await bot.send_message(chat_id, BIND_FOREIGN_CHAT)
             return
-        holder = await _chat_with_the_say(worker)
-        if holder and holder != str(chat_id):
-            await _ask_the_bound_chat(
-                worker, holder, chat_id, poll=redeemed.poll, new_chat_name=name
-            )
-            return
-        if not await _bind_chat(db, worker, chat_id, tg_name=name, congratulate=False):
-            return
-    approved = await approve_bound_sign_in(redeemed.poll, worker.id, name)
-    await bot.send_message(chat_id, BIND_DONE if approved else BIND_DONE_SIGN_IN_GONE)
+    offer = await bind_code.offer_bind_code(redeemed.poll, worker.id, chat_id, name)
+    if offer is None:
+        await bot.send_message(chat_id, BIND_DEAD)
+        return
+    await bot.send_message(chat_id, bind_code.code_message(offer), parse_mode="HTML")
 
 
 async def _open_login_link(chat_id, ticket):
@@ -341,8 +332,13 @@ async def _open_login_link(chat_id, ticket):
     different ticket now (`bind_…`, `_redeem_bind_ticket`, «СК-53»), and that
     one is minted only after the bcrypt check at the site's door, the same proof
     the bot's typed dialog used to ask for. What changed is where the password
-    is typed: in a TLS form, and no longer into a chat's history. A login-screen
-    `lnk_` ticket on a management row binds nothing and earns the greeting.
+    is typed: in a TLS form, and no longer into a chat's history. Even that
+    ticket binds nothing by itself (P-197.1, D1): the chat that opens it gets
+    four digits, and the chat is bound only when they are typed on the site.
+    The ticket proves the password; the code proves that the chat's holder sits
+    at that browser, so a photographed or forwarded link is worth nothing alone.
+    A login-screen `lnk_` ticket on a management row binds nothing and earns the
+    greeting.
 
     A ticket that has expired, been spent or never existed earns the greeting too.
     """
@@ -710,7 +706,9 @@ async def callback_allow_rebind(call):
                 return
 
         if request.poll is not None:
-            # «СК-53»: a bind ticket asked; its sign-in is approved by this «Так».
+            # «СК-53»: a bind ticket's code was typed on the site, and the backend
+            # asked (P-197.1); the sign-in waiting in `old_chat_asked` is approved
+            # by this «Так».
             approved = await approve_bound_sign_in(
                 request.poll, request.worker_id, request.new_chat_name or "без імені"
             )
@@ -1052,18 +1050,16 @@ async def _ask_the_bound_chat(
     old_chat: str,
     new_chat,
     device_id: int | None = None,
-    *,
-    poll: str | None = None,
-    new_chat_name: str | None = None,
 ) -> None:
     """The question to the chat that holds the binding, and the answer to the one asking.
 
-    A bind ticket («СК-53») passes the sign-in it was minted for and the new
-    chat's name: the old chat's «Так» approves that sign-in, and the new chat
-    reads the plan's own sentence while it waits.
+    The cabinet's link («СК-32», «СК-35»). A bind ticket's sign-in asks the
+    same question from the backend once its code is typed on the site
+    (`bind_code.redeem_bind_code`, P-197.1), and `callback_allow_rebind`
+    answers both.
     """
     token = await telegram_binding.open_rebind_request(
-        worker.id, str(new_chat), old_chat, device_id, poll=poll, new_chat_name=new_chat_name
+        worker.id, str(new_chat), old_chat, device_id
     )
     markup = InlineKeyboardMarkup()
     markup.add(
@@ -1072,9 +1068,7 @@ async def _ask_the_bound_chat(
     try:
         await bot.send_message(
             old_chat,
-            f"⚠️ <b>{telegram_binding.REBIND_QUESTION}</b>\n\n"
-            "Запит діє 10 хвилин. Якщо це не ви, нічого не натискайте, змініть пароль "
-            "і повідомте керівництво.",
+            telegram_binding.REBIND_QUESTION_TEXT,
             reply_markup=markup,
             parse_mode="HTML",
         )
@@ -1088,9 +1082,6 @@ async def _ask_the_bound_chat(
             f"{telegram_binding.ASK_A_KEEPER}",
             parse_mode="HTML",
         )
-        return
-    if poll is not None:
-        await bot.send_message(new_chat, BIND_OLD_CHAT_ASKED)
         return
     await bot.send_message(
         new_chat,
@@ -1113,60 +1104,24 @@ async def _bind_chat(
 ) -> bool:
     """Write the binding and confirm it to the chat; False when the phone is gone.
 
-    A password account's new binding is written down three times («СК-53»,
-    P-187.3): the «Паролі» line of `AdminActionLog`, the person's journal, and
-    `power_watch.announce` to the keepers:
-    «До запису {ПІБ} підключено Telegram {name}».
-    A worker's cabinet binding stays as it was. `congratulate=False`
-    leaves the message to the caller, which says whether the sign-in went through.
+    The write itself is `telegram_binding.write_binding`, the one both processes
+    import (P-197.1): it writes a password account's new binding down three
+    times («СК-53», P-187.3) and a worker's cabinet binding as it was.
+    `congratulate=False` leaves the message to the caller, which says whether
+    the sign-in went through.
 
     The chat remembers the phone whose link bound it («СК-35»). That phone is
-    locked first and the worker's row second, the order `_settle_chat` takes
-    them in, so a bind and a forget of the same phone cannot both win: either the
-    forget sees the bound phone and drops the chat, or this sees a revoked phone.
+    locked first, here, and the worker's row second, in the write, the order
+    `_settle_chat` takes them in, so a bind and a forget of the same phone
+    cannot both win: either the forget sees the bound phone and drops the chat,
+    or this sees a revoked phone.
     """
     if device_id is not None and not await worker_devices.hold_live_phone(db, worker.id, device_id):
         await db.rollback()
         await bot.send_message(chat_id, _PHONE_NO_LONGER_TRUSTED, parse_mode="HTML")
         return False
 
-    # One chat backs exactly one account: every handler that resolves the
-    # sender does it by tg_chat_id with scalar_one_or_none, so leaving the
-    # same chat on a second row would crash them all. A re-link moves the
-    # chat onto the account being linked.
-    await db.execute(
-        update(Worker)
-        .where(Worker.tg_chat_id == str(chat_id), Worker.id != worker.id)
-        .values(tg_chat_id=None, tg_bound_device_id=None)
-    )
-    newly_bound = worker.tg_chat_id != str(chat_id)
-    if newly_bound:
-        # A chat that becomes this account's ends every older home password
-        # and session, even when the same id comes back after a clear.
-        worker.tg_bound_at = now_kyiv()
-    worker.tg_chat_id = str(chat_id)
-    worker.tg_bound_device_id = device_id
-    bound_line = None
-    if newly_bound and worker.system_role in password_2fa_roles():
-        bound_line = f"До запису {worker.full_name} підключено Telegram {tg_name or 'без імені'}"
-        db.add(
-            AdminActionLog(
-                admin_name=worker.full_name,
-                action_type="Паролі",
-                description=f"{bound_line} (№{worker.unique_code})",
-            )
-        )
-        worker_journal.record(
-            db,
-            worker_id=worker.id,
-            actor_name=worker.full_name,
-            action_type="rights",
-            details=f"Підключено Telegram {tg_name or 'без імені'}",
-        )
-    await db.commit()
-    await telegram_binding.forget_previous_chat(worker.id)
-    if bound_line is not None:
-        await power_watch.announce(db, None, bound_line)
+    await telegram_binding.write_binding(db, worker, chat_id, device_id=device_id, tg_name=tg_name)
     if not congratulate:
         return True
 

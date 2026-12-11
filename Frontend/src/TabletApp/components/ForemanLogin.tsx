@@ -176,8 +176,79 @@ export default function ForemanLogin({
                             </div>
                         )}
                         <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                            У Telegram натисніть кнопку внизу («Start» або «Розпочати»). Вхід
-                            підтвердиться сам, до {until}.
+                            У Telegram натисніть кнопку внизу («Start» або «Розпочати»). Бот
+                            надішле код із чотирьох цифр: введіть його тут, до {until}.
+                        </p>
+                        <Button variant="ghost" onClick={actions.resetToInput}>
+                            <ArrowLeft size={16} aria-hidden="true" />
+                            Скасувати
+                        </Button>
+                    </Card>
+                )}
+
+                {state.step === 'CODE' && (
+                    <Card padding="lg">
+                        <h1 className="mb-4 text-center text-2xl font-semibold tracking-tight text-ink">
+                            Введіть код із Telegram
+                        </h1>
+                        <p className="mb-5 text-center text-base leading-relaxed text-ink-muted">
+                            Бот надіслав чотири цифри в Telegram {state.codeChat}. Код діє до{' '}
+                            {until}.
+                        </p>
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                void actions.submitBindCode();
+                            }}
+                            className="flex flex-col gap-4"
+                        >
+                            <Input
+                                label="Код із Telegram"
+                                type="text"
+                                inputMode="numeric"
+                                autoComplete="one-time-code"
+                                maxLength={4}
+                                inputSize="lg"
+                                className="text-center tracking-[0.5em]"
+                                value={state.bindCode}
+                                onChange={(e) => actions.handleBindCodeInput(e.target.value)}
+                                disabled={state.codeBusy || state.codeAccepted}
+                                error={state.codeError || undefined}
+                                autoFocus
+                            />
+                            <Button
+                                type="submit"
+                                size="xl"
+                                disabled={
+                                    state.bindCode.length !== 4 ||
+                                    state.codeBusy ||
+                                    state.codeAccepted
+                                }
+                                isLoading={state.codeBusy || state.codeAccepted}
+                            >
+                                Підключити Telegram
+                            </Button>
+                            <p className="text-center text-sm text-ink-subtle">
+                                Вводьте тільки код зі свого Telegram. Код не прийшов? Почніть вхід
+                                ще раз: сайт дасть нове посилання.
+                            </p>
+                            <Button type="button" variant="ghost" onClick={actions.resetToInput}>
+                                <ArrowLeft size={16} aria-hidden="true" />
+                                Скасувати
+                            </Button>
+                        </form>
+                    </Card>
+                )}
+
+                {state.step === 'OLD_CHAT' && (
+                    <Card padding="lg">
+                        <h1 className="mb-4 text-center text-2xl font-semibold tracking-tight text-ink">
+                            Підключіть Telegram
+                        </h1>
+                        <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
+                            Код прийнято. Старий Telegram цього запису має підтвердити заміну:
+                            натисніть у ньому «Так». Немає до нього доступу - керівник зміни або
+                            директор відключить його.
                         </p>
                         <Button variant="ghost" onClick={actions.resetToInput}>
                             <ArrowLeft size={16} aria-hidden="true" />

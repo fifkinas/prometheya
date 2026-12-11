@@ -173,8 +173,11 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         importance=IMPORTANT,
         offered_to=None,
         mutable=False,
-        sent_by="auth_bot._ask_the_bound_chat",
-        audience_note="the bound chat, asked to let the second factor move («СК-32»)",
+        sent_by="auth_bot._ask_the_bound_chat, bind_code._ask_the_chat_with_the_say",
+        audience_note=(
+            "the bound chat, asked to let the second factor move («СК-32»); the "
+            "site's bind code asks it the same way (P-197.1)"
+        ),
     ),
     # «M2-20f» (03.10.2026): new power anywhere in the plant — rank 4 and up, a
     # key only the top holds, a kiosk password, a view-as session, somebody
