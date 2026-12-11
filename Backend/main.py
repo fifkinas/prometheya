@@ -1332,6 +1332,13 @@ CONSTRAINT_MESSAGES = {
     "ck_assistant_settings_budget": "Бюджет токенів на місяць — від 1 000 до 10 000 000 000",
     "ck_assistant_settings_keep_days": "Зберігати розмови — від 1 до 3650 днів",
     "ck_assistant_settings_price": "Ціна за мільйон токенів має бути більшою за нуль",
+    # «ПМ-2b»: the internet search.
+    "ck_assistant_messages_source": "«Де шукати» може бути лише «У панелі» або «В інтернеті»",
+    "ck_assistant_messages_web_searches": "Кількість пошуків не може бути від'ємною",
+    "ck_assistant_messages_sources": "Під відповіддю може бути від 1 до 8 джерел",
+    "ck_assistant_usage_days_web_searches": "Лічильник пошуків не може бути від'ємним",
+    "ck_assistant_settings_web_searches": "Пошуків на день, увесь завод - від 1 до 500",
+    "ck_assistant_settings_search_price": "Ціна за 1000 пошуків має бути більшою за нуль",
 }
 
 

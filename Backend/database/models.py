@@ -7835,6 +7835,14 @@ class AssistantMessage(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # «ПМ-2b» (P-195.4): «Де шукати» of a question («panel» | «web»), the
+    # searches an answer made as the API's usage counted them, and the pages
+    # its citations name, `[{title, url}]`, drawn as links under the answer.
+    source: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    web_searches: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    sources: Mapped[list[dict[str, str]] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
 
     __table_args__ = (
         CheckConstraint("role IN ('user', 'assistant')", name="ck_assistant_messages_role"),
@@ -7858,8 +7866,21 @@ class AssistantMessage(Base):
             name="ck_assistant_messages_answer",
         ),
         CheckConstraint(
-            "error_code IS NULL OR error_code IN ('no_key', 'unavailable')",
+            "error_code IS NULL OR error_code IN ('no_key', 'unavailable', 'web_off')",
             name="ck_assistant_messages_error",
+        ),
+        # «ПМ-2b»: where a question asked the answer to look; a question's
+        # field, NULL on every answer and on the questions asked before it.
+        CheckConstraint(
+            "source IS NULL OR (role = 'user' AND source IN ('panel', 'web'))",
+            name="ck_assistant_messages_source",
+        ),
+        CheckConstraint("web_searches >= 0", name="ck_assistant_messages_web_searches"),
+        # The pages an answer cites: a list of one to eight `{title, url}`.
+        CheckConstraint(
+            "sources IS NULL OR CASE WHEN jsonb_typeof(sources) = 'array' "
+            "THEN jsonb_array_length(sources) BETWEEN 1 AND 8 ELSE false END",
+            name="ck_assistant_messages_sources",
         ),
         CheckConstraint(
             "input_tokens >= 0 AND output_tokens >= 0 "
@@ -7889,6 +7910,9 @@ class AssistantUsageDay(Base):
     output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     cache_read_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     cache_write_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    # «ПМ-2b»: the plant's internet searches that day; «Пошуків на день» is
+    # checked against it before a question «В інтернеті» is stored.
+    web_searches: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
 
     __table_args__ = (
         CheckConstraint(
@@ -7896,6 +7920,7 @@ class AssistantUsageDay(Base):
             "AND cache_read_tokens >= 0 AND cache_write_tokens >= 0",
             name="ck_assistant_usage_days_counts",
         ),
+        CheckConstraint("web_searches >= 0", name="ck_assistant_usage_days_web_searches"),
     )
 
 
@@ -7924,9 +7949,26 @@ class AssistantSettings(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     updated_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # «ПМ-2b» (P-195.5): the internet search ships off; when on, the whole
+    # plant's searches a Kyiv day are capped, and a typed price per thousand
+    # searches adds them to the money line.
+    web_search_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("false")
+    )
+    web_searches_per_day: Mapped[int] = mapped_column(Integer, nullable=False, server_default="30")
+    price_per_thousand_searches: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 4), nullable=True
+    )
 
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_assistant_settings_singleton"),
+        CheckConstraint(
+            "web_searches_per_day BETWEEN 1 AND 500", name="ck_assistant_settings_web_searches"
+        ),
+        CheckConstraint(
+            "price_per_thousand_searches IS NULL OR price_per_thousand_searches > 0",
+            name="ck_assistant_settings_search_price",
+        ),
         CheckConstraint(f"model ~ '{ASSISTANT_MODEL_PATTERN}'", name="ck_assistant_settings_model"),
         CheckConstraint(
             "questions_per_day BETWEEN 1 AND 1000", name="ck_assistant_settings_questions"

@@ -44,6 +44,7 @@ describe('assistantShown («ПМ-1a» D6)', () => {
         status: 'success',
         configured,
         can_manage: canManage,
+        web_search: false,
     });
 
     it('shows the section with a key to everybody holding the right', () => {

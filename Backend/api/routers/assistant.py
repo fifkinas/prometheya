@@ -1,13 +1,15 @@
 """The panel's assistant over HTTP («ПМ-1a»), under /api/v1/assistant.
 
-* `GET /status` -- whether a key is mounted and whether this person may set
-  the assistant up; the panel hides the section from everybody but the
-  holders of MANAGE_ASSISTANT while there is no key.
+* `GET /status` -- whether a key is mounted, whether this person may set
+  the assistant up, and whether the internet search is switched on
+  (`web_search`, «ПМ-2b»: the page shows «Де шукати» only then); the panel
+  hides the section from everybody but the holders of MANAGE_ASSISTANT while
+  there is no key.
 * `GET /threads`, `GET /threads/{id}` -- the person's own conversations; any
   other id is the same 404 as a missing one.
 * `POST /questions` -- store a question (in a new thread, or `thread_id`'s)
   and answer at once; the answer is made in the background and the page
-  polls the thread.
+  polls the thread. `source` is «Де шукати»: "panel" (the default) or "web".
 * `DELETE /threads/{id}` -- «Видалити розмову».
 * `GET /settings`, `PUT /settings` -- the «Система» card, MANAGE_ASSISTANT.
 
@@ -34,7 +36,7 @@ from core.ratelimit import RateLimit, client_ip
 from core.security import RequirePermission, permissions_for, verify_token_safe
 from database.config import get_db
 from database.models import ASSISTANT_MODEL_PATTERN, Worker
-from services import assistant, assistant_settings
+from services import assistant, assistant_settings, assistant_tools
 
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 
@@ -60,9 +62,13 @@ _ask_rate_person = Depends(
 _ask_rate = Depends(RateLimit("assistant_ask", limit=120, window=600))
 
 
+_SOURCE_PATTERN = "^(" + "|".join(assistant_tools.SOURCES) + ")$"
+
+
 class Question(BaseModel):
     text: str = Field(min_length=1, max_length=assistant.MAX_QUESTION)
     thread_id: int | None = None
+    source: str = Field(default=assistant_tools.SOURCE_PANEL, pattern=_SOURCE_PATTERN)
 
 
 class SettingsIn(BaseModel):
@@ -71,14 +77,27 @@ class SettingsIn(BaseModel):
     monthly_token_budget: int
     keep_days: int
     price_per_million: float | None = None
+    # «ПМ-2b»: absent from a save that does not send them, which leaves them
+    # as they are (`assistant_settings.KEEP`).
+    web_search_enabled: bool | None = None
+    web_searches_per_day: int | None = None
+    price_per_thousand_searches: float | None = None
+
+
+def _decimal(value: float | None) -> Decimal | None:
+    return Decimal(str(value)) if value is not None else None
 
 
 @router.get("/status")
-async def status(user: Worker = Depends(_user)) -> dict[str, Any]:
+async def status(
+    user: Worker = Depends(_user), db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    settings = await assistant_settings.load(db)
     return {
         "status": "success",
         "configured": assistant.is_configured(),
         "can_manage": Permission.MANAGE_ASSISTANT in permissions_for(user),
+        "web_search": settings.web_search_enabled,
     }
 
 
@@ -100,7 +119,9 @@ async def thread(
 async def ask(
     payload: Question, user: Worker = Depends(_user), db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
-    thread, asked, answer = await assistant.ask(db, user, payload.text, payload.thread_id)
+    thread, asked, answer = await assistant.ask(
+        db, user, payload.text, payload.thread_id, payload.source
+    )
     await db.commit()
     assistant.start(answer.id)
     return {
@@ -127,7 +148,13 @@ async def _card(db: AsyncSession) -> dict[str, Any]:
         "configured": assistant.is_configured(),
         "settings": assistant_settings.as_dict(settings),
         "month": month,
-        "money": assistant_settings.money(month["billed_tokens"], settings.price_per_million),
+        "today_searches": await assistant_settings.searches_today(db),
+        "money": assistant_settings.money(
+            month["billed_tokens"],
+            settings.price_per_million,
+            month["web_searches"],
+            settings.price_per_thousand_searches,
+        ),
     }
 
 
@@ -142,18 +169,27 @@ async def get_settings(
 async def put_settings(
     payload: SettingsIn, user: Worker = Depends(_admin), db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
+    sent = payload.model_fields_set
+    keep = assistant_settings.KEEP
     await assistant_settings.save(
         db,
         model=payload.model,
         questions_per_day=payload.questions_per_day,
         monthly_token_budget=payload.monthly_token_budget,
         keep_days=payload.keep_days,
-        price_per_million=(
-            Decimal(str(payload.price_per_million))
-            if payload.price_per_million is not None
-            else None
-        ),
+        price_per_million=_decimal(payload.price_per_million),
         actor=user,
+        web_search_enabled=(
+            payload.web_search_enabled if payload.web_search_enabled is not None else keep
+        ),
+        web_searches_per_day=(
+            payload.web_searches_per_day if payload.web_searches_per_day is not None else keep
+        ),
+        price_per_thousand_searches=(
+            _decimal(payload.price_per_thousand_searches)
+            if "price_per_thousand_searches" in sent
+            else keep
+        ),
     )
     await db.commit()
     return {"status": "success", "data": await _card(db)}
