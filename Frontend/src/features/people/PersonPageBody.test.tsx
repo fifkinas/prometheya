@@ -1593,7 +1593,9 @@ describe('the person page passwords', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Скинути й завершити сесії' }));
 
         expect(
-            await screen.findByText('Пароль скинуто: Тестовий П. Код для людини - на картці нижче.'),
+            await screen.findByText(
+                'Пароль скинуто: Тестовий П. Код для людини - на картці нижче.',
+            ),
         ).toBeInTheDocument();
     });
 

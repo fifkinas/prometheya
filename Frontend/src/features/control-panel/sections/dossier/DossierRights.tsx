@@ -776,7 +776,9 @@ export default function DossierRights({
                                         openUntil={openUntil}
                                     />
                                 ) : (
-                                    <p className="text-xs text-ink-muted">{KEEPER_OPENS_THE_HOUR}</p>
+                                    <p className="text-xs text-ink-muted">
+                                        {KEEPER_OPENS_THE_HOUR}
+                                    </p>
                                 ))}
                             <div>
                                 <Button
@@ -807,8 +809,8 @@ export default function DossierRights({
                                     </Button>
                                     <p className="mt-2 text-xs text-ink-muted">
                                         Якщо пароль забуто або скомпрометовано. Пароль зникає
-                                        негайно, усі сесії людини завершуються, а картка покаже
-                                        код: людина придумає новий пароль на сайті.
+                                        негайно, усі сесії людини завершуються, а картка покаже код:
+                                        людина придумає новий пароль на сайті.
                                     </p>
                                 </div>
                             )}

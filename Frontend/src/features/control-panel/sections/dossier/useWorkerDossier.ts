@@ -758,7 +758,10 @@ export function useWorkerDossier({
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(worker.id) });
             setRevealedCode({ workerId: worker.id, code: answer.data.code });
             const who = shortenName(worker.full_name).replace(/\.$/, '');
-            toast.success(`Вікно для пароля відкрито: ${who}. Код для людини - на картці нижче.`, 9000);
+            toast.success(
+                `Вікно для пароля відкрито: ${who}. Код для людини - на картці нижче.`,
+                9000,
+            );
         },
         onError: (error: Error) => toast.error(error.message, 6000),
     });

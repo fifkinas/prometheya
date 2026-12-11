@@ -282,12 +282,9 @@ describe('DossierRights and the one road to a password', () => {
     });
 
     it('does not read out a code once the hour has shut', async () => {
-        renderRights(
-            { has_password: false, first_password_open: false },
-            false,
-            true,
-            { firstPasswordCode: '482913' },
-        );
+        renderRights({ has_password: false, first_password_open: false }, false, true, {
+            firstPasswordCode: '482913',
+        });
 
         await screen.findByRole('button', { name: 'Відкрити вікно для пароля' });
         expect(screen.queryByText(/Код для людини/)).not.toBeInTheDocument();
