@@ -27,6 +27,7 @@ from database.models import (
 )
 from services import merge_settings
 from services.director_common import MANAGEMENT_SHIFT_LABEL, is_own_mark
+from services.own_shift import _touched as decided_row
 from services.production_service import ensure_settings
 from services.role_service import permission_predicate
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
@@ -125,13 +126,34 @@ async def get_live_attendance_board(
     Drafts used to be included unconditionally, so the board showed a foreman's
     marks as he typed them, badged «Попередньо». The owner reversed that: a
     draft belongs to the foreman until he presses «Зберегти зміну», and until
-    then management has no business reading it — the numbers moved under the
+    then management has no business reading it - the numbers moved under the
     director's eyes and the submit button decided nothing. Do not restore the
     old default; `include_drafts` is how someone asks for the draft on purpose,
     and the UI exposes it as «Показати чернетки».
 
+    **Even then, a draft's row nobody touched is not a mark** («ДФ-6», plan
+    P-200, D1). A draft is born full: every person of the roster «був», 9
+    hours, with no author. Read as a mark, that prefill stood as a «був»
+    beside every absence of the submitted statements: on 11.12.2026 the owner
+    turned «Показати чернетки» on and «Відсутні» read 0 while the submitted
+    statements held ten absences, because three accounts that lead no crew had
+    each opened a draft holding the whole plant as present, and each of those
+    people read «Бригадири не згодні» besides. So a draft's row counts only
+    when somebody decided it, by the repo's one test for that,
+    `own_shift._touched()` (imported here as `decided_row`): the prefill is the
+    row that is present, 9 hours, 0 minutes, with no reason, no note, no
+    author, no lock and no automatic self-mark, of a person who still exists.
+    The foreman's save stamps every row of his statement («Х-10»),
+    «Перезаписати явку» stamps and locks the row it writes, and any other
+    value is somebody's answer, stamped or not. The board is the one place
+    «На зміні», «Відсутні», the roster's filter, the disagreement,
+    «У звіт піде» and the person's card all read, so they agree with the
+    panel's own hand-in prune. A person whose only rows are prefills is not on the board
+    that day, and a day of drafts that hold nothing else reads empty, as it
+    does without the drafts. Without the drafts nothing changes.
+
     The same split already governs the day merge (admin_service._day_shifts)
-    and the salary report — both read `closed`/`exported` only.
+    and the salary report - both read `closed`/`exported` only.
 
     Note what falls out with the drafts: a director override on a draft row
     used to lose a race against the foreman's very next autosave PUT. By
@@ -147,9 +169,15 @@ async def get_live_attendance_board(
 
     shift_ids = [s.id for s in day_shifts]
     shift_map = {s.id: s for s in day_shifts}
+    draft_ids = [s.id for s in day_shifts if s.status == "draft"]
 
     res_foremen = await db.execute(select(Worker.id, Worker.full_name))
     foremen_dict = {f.id: f.full_name for f in res_foremen.all()}
+
+    # «ДФ-6»: a draft's row nobody decided is the panel's prefill and stays
+    # out (the docstring's second paragraph). Added only when the day holds a
+    # draft, so the board without the drafts runs the query it always ran.
+    decided_only = [or_(Attendance.shift_id.notin_(draft_ids), decided_row())] if draft_ids else []
 
     res_att = await db.execute(
         select(Attendance, Worker)
@@ -174,9 +202,14 @@ async def get_live_attendance_board(
             # rows in the day merge and in the workbook; from the next day they
             # are gone. This board is management's live view, not the record.
             Worker.archived_at.is_(None),
+            *decided_only,
         )
     )
     attendances = res_att.all()
+    # Drafts only, and not one row of them anybody decided: the drafts were
+    # only opened, so the day reads as it does without them.
+    if not attendances and len(draft_ids) == len(day_shifts):
+        return True, []
 
     worker_data = {}
     now = now_kyiv()

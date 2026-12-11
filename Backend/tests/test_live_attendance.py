@@ -27,7 +27,7 @@ from datetime import datetime, time, timedelta
 import pytest
 from sqlalchemy import select
 
-from core.timeutils import KYIV_TZ, today_kyiv
+from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import Attendance, Shift
 from services import director_live, director_service
 from services.employment_dates import had_left_before
@@ -214,7 +214,12 @@ async def test_the_status_board_refuses_a_date_it_cannot_read(client, make_worke
 
 
 async def _two_marks_one_draft_one_closed(db, make_worker, make_shift):
-    """One worker marked by two foremen: one still drafting, one submitted."""
+    """One worker marked by two foremen: one still drafting, one submitted.
+
+    The draft's row carries its foreman's stamp: he saved it («Х-10»). An
+    unstamped row would be the panel's prefill, which «ДФ-6» keeps off the
+    board even with the drafts shown (the tests at the end of this file).
+    """
     drafting = await make_worker("sub_admin")
     finished = await make_worker("sub_admin")
     worker = await make_worker("worker", full_name="Робітник Попередній")
@@ -229,6 +234,7 @@ async def _two_marks_one_draft_one_closed(db, make_worker, make_shift):
                 is_present=True,
                 hours=9,
                 minutes=0,
+                edited_by_id=drafting.id,
             ),
             Attendance(
                 shift_id=closed_shift.id,
@@ -288,7 +294,17 @@ async def test_a_day_of_only_drafts_reads_as_an_empty_board(
     foreman = await make_worker("sub_admin")
     worker = await make_worker("worker")
     shift = await make_shift(foreman, status="draft")
-    db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9, minutes=0))
+    # A saved draft: the foreman's stamp makes the row his answer («ДФ-6»).
+    db.add(
+        Attendance(
+            shift_id=shift.id,
+            worker_id=worker.id,
+            is_present=True,
+            hours=9,
+            minutes=0,
+            edited_by_id=foreman.id,
+        )
+    )
     await db.flush()
 
     response = await client.get(
@@ -384,3 +400,243 @@ async def test_todays_hours_count_from_the_shift_start_on_the_settings(
     settings.shift_start = time(7, 0)
     await db.flush()
     assert await live_hours() == (1, 0), "the board ignored «Початок зміни» from the settings"
+
+
+# «ДФ-6» (plan P-200, D1): with the drafts shown, a draft's row nobody touched
+# is not a mark. The owner, 11.12.2026: with «Показати чернетки» on, «Відсутні»
+# on «Огляд» read 0 while the submitted statements held ten absences. Three
+# accounts that lead no crew had each opened a draft holding the whole plant as
+# «був» with no author, and that default stood beside every absence as a
+# present mark - so nobody was «every mark: не був», and each of those people
+# read «Бригадири не згодні» besides.
+
+
+async def _absent_beside_a_draft(db, make_worker, make_shift, *, saved=False):
+    """A submitted «не був» and a draft's «був» about the same person.
+
+    `saved` stamps the draft row with its foreman, as his «Зберегти зміну»
+    does («Х-10»); without it the row is the panel's untouched prefill.
+    """
+    submitting = await make_worker("sub_admin")
+    drafting = await make_worker("sub_admin")
+    worker = await make_worker("worker")
+    closed_shift = await make_shift(submitting, status="closed")
+    draft_shift = await make_shift(drafting, status="draft")
+    db.add_all(
+        [
+            Attendance(
+                shift_id=closed_shift.id,
+                worker_id=worker.id,
+                is_present=False,
+                hours=0,
+                minutes=0,
+                absence_reason="sick",
+                edited_by_id=submitting.id,
+            ),
+            Attendance(
+                shift_id=draft_shift.id,
+                worker_id=worker.id,
+                is_present=True,
+                hours=9,
+                minutes=0,
+                edited_by_id=drafting.id if saved else None,
+            ),
+        ]
+    )
+    await db.flush()
+    return submitting, drafting, worker
+
+
+async def _row_of(db, worker_id, *, drafts=True):
+    _, rows = await director_live.get_live_attendance_board(db, today_kyiv(), include_drafts=drafts)
+    return next((r for r in rows if r["worker_id"] == worker_id), None)
+
+
+async def test_an_untouched_draft_row_does_not_hide_a_submitted_absence(
+    db, make_worker, make_shift
+):
+    submitting, _, worker = await _absent_beside_a_draft(db, make_worker, make_shift)
+
+    row = await _row_of(db, worker.id)
+
+    assert row is not None, "the submitted absence fell off the board"
+    assert [m["foreman"] for m in row["marks"]] == [submitting.full_name], (
+        "the draft's untouched prefill was read as a mark"
+    )
+    assert row["has_conflict"] is False, "a prefill raised «Бригадири не згодні»"
+    assert row["merged"]["is_present"] is False, "the person does not read as absent"
+    assert row["merged"]["absence_reason"] == "sick"
+
+
+async def test_a_saved_draft_row_is_a_real_disagreement(db, make_worker, make_shift):
+    """The foreman's save stamps every row of his statement («Х-10»): his «був»
+    is an answer, and it disagrees with the submitted absence."""
+    _, _, worker = await _absent_beside_a_draft(db, make_worker, make_shift, saved=True)
+
+    row = await _row_of(db, worker.id)
+
+    assert row is not None
+    assert len(row["marks"]) == 2, "a saved draft row was left off the board"
+    assert {m["is_preliminary"] for m in row["marks"]} == {True, False}
+    assert row["has_conflict"] is True, "two foremen who disagree read as agreeing"
+
+
+async def test_a_locked_draft_row_with_no_author_stays_a_mark(db, make_worker, make_shift):
+    """A lock is a manager's decision whoever the row names as its author."""
+    director = await make_worker("super_admin")
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker")
+    draft_shift = await make_shift(foreman, status="draft")
+    db.add(
+        Attendance(
+            shift_id=draft_shift.id,
+            worker_id=worker.id,
+            is_present=False,
+            hours=0,
+            minutes=0,
+            absence_reason="vacation",
+            locked_at=now_kyiv(),
+            locked_by_id=director.id,
+        )
+    )
+    await db.flush()
+
+    row = await _row_of(db, worker.id)
+
+    assert row is not None, "a locked draft row was read as a prefill"
+    assert len(row["marks"]) == 1
+    assert row["marks"][0]["is_preliminary"] is True
+    assert row["is_locked"] is True
+    assert row["merged"]["is_present"] is False
+
+
+async def test_a_person_only_in_an_untouched_draft_is_not_on_the_board(db, make_worker, make_shift):
+    submitting = await make_worker("sub_admin")
+    drafting = await make_worker("sub_admin")
+    handed_in = await make_worker("worker")
+    only_prefilled = await make_worker("worker")
+    closed_shift = await make_shift(submitting, status="closed")
+    draft_shift = await make_shift(drafting, status="draft")
+    db.add_all(
+        [
+            Attendance(
+                shift_id=closed_shift.id,
+                worker_id=handed_in.id,
+                is_present=True,
+                hours=9,
+                minutes=0,
+                edited_by_id=submitting.id,
+            ),
+            *(
+                Attendance(
+                    shift_id=draft_shift.id,
+                    worker_id=person.id,
+                    is_present=True,
+                    hours=9,
+                    minutes=0,
+                )
+                for person in (handed_in, only_prefilled)
+            ),
+        ]
+    )
+    await db.flush()
+
+    is_empty, rows = await director_live.get_live_attendance_board(
+        db, today_kyiv(), include_drafts=True
+    )
+    ids = {r["worker_id"] for r in rows}
+
+    assert is_empty is False
+    assert only_prefilled.id not in ids, "a person nobody marked is on the board as present"
+    assert handed_in.id in ids
+    assert len(next(r for r in rows if r["worker_id"] == handed_in.id)["marks"]) == 1
+
+
+async def test_a_day_of_only_untouched_drafts_reads_empty_with_the_drafts_shown(
+    db, client, make_worker, make_shift, auth_cookie
+):
+    """A draft that was only opened adds nothing: with «Показати чернетки» the
+    day reads as it does without it - `is_empty` true, no rows. The panel
+    reads `data` only (`getLiveAttendance`); the digest asks without drafts."""
+    director = await make_worker("super_admin")
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker")
+    shift = await make_shift(foreman, status="draft")
+    db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9, minutes=0))
+    await db.flush()
+
+    for drafts in ("false", "true"):
+        response = await client.get(
+            "/api/v1/director/shifts/live-attendance",
+            headers=auth_cookie(director),
+            params={"date": today_kyiv().isoformat(), "drafts": drafts},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["is_empty"] is True, f"drafts={drafts}: an opened draft filled the day"
+        assert body["data"] == [], f"drafts={drafts}: a prefill reached the board"
+
+
+# The prefill is judged by `own_shift._touched()`, the test the panel's own
+# hand-in prune uses: anything but «був», 9 hours, no note, no author, no lock
+# and not automatic is somebody's answer, stamped or not. A narrower test
+# (an author or a lock) dropped these rows from the board with the drafts shown.
+
+
+async def _draft_row_of(db, make_worker, make_shift, *, own=False, **values):
+    """One unstamped, unlocked row in a draft, and the person it is about."""
+    foreman = await make_worker("sub_admin")
+    person = foreman if own else await make_worker("worker")
+    draft_shift = await make_shift(foreman, status="draft")
+    db.add(Attendance(shift_id=draft_shift.id, worker_id=person.id, minutes=0, **values))
+    await db.flush()
+    return person
+
+
+async def test_an_automatic_self_mark_in_a_draft_stays_a_mark(db, make_worker, make_shift):
+    """The holder's own row his submit wrote (`is_auto_self`) carries no author;
+    a recall turns its shift back into a draft and the row stays there."""
+    person = await _draft_row_of(
+        db, make_worker, make_shift, own=True, is_present=True, hours=9, is_auto_self=True
+    )
+
+    row = await _row_of(db, person.id)
+
+    assert row is not None, "the holder's own automatic row was read as a prefill"
+    assert len(row["marks"]) == 1
+    assert row["marks"][0]["is_auto"] is True
+    assert row["marks"][0]["is_preliminary"] is True
+
+
+async def test_an_unstamped_absence_in_a_draft_stays_a_mark(db, make_worker, make_shift):
+    """«Не був» is never the prefill, whoever wrote it: a row marked before the
+    stamp existed (29.10.2026) has no author and is still an answer."""
+    person = await _draft_row_of(
+        db, make_worker, make_shift, is_present=False, hours=0, absence_reason="personal"
+    )
+
+    row = await _row_of(db, person.id)
+
+    assert row is not None, "an absence in a draft was read as a prefill"
+    assert len(row["marks"]) == 1
+    assert row["merged"]["is_present"] is False
+    assert row["merged"]["absence_reason"] == "personal"
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"is_present": True, "hours": 6},
+        {"is_present": True, "hours": 9, "comment": "пішов о 15:00"},
+    ],
+    ids=["other-hours", "a-note"],
+)
+async def test_a_draft_row_with_other_hours_or_a_note_stays_a_mark(
+    db, make_worker, make_shift, values
+):
+    person = await _draft_row_of(db, make_worker, make_shift, **values)
+
+    row = await _row_of(db, person.id)
+
+    assert row is not None, f"{values} in a draft was read as a prefill"
+    assert len(row["marks"]) == 1
