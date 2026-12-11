@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import type { StationView, TablePlan, TablePrinter } from '@/api/production.api';
 import { Avatar, Modal } from '@/components/ui';
+import { WHERE_THE_TABLE_PASSWORD_IS_SET } from '@/features/auth/signInWords';
 import { printerLine } from '@/features/production/printerLine';
 import { stationKindLabel } from '@/features/production/stageLabels';
 import { guideCard, type GuideCardRef } from '@/features/guide/guide';
@@ -469,6 +470,10 @@ export default function StationHeader({
                         Код входу з телефону ще не надійшов. Увійдіть паролем.
                     </p>
                 )}
+                {/* «СК-55», E10: right above «Увійти паролем» in the footer. */}
+                <p className="mt-4 text-st-body text-ink-muted">
+                    {WHERE_THE_TABLE_PASSWORD_IS_SET}
+                </p>
             </Modal>
 
             <StationLoginModal

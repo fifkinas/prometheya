@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionApi } from '@/api/production.api';
 import type { BoundWorker, Seat, Workplace } from '@/api/production.api';
+import { NUMBER_NOT_FOUND } from '@/features/auth/signInWords';
 import { forgetPositions } from '@/lib/position';
 
 import { SEATED_HANDOVER_MS, TableSeatScreen } from './TableSeatScreen';
@@ -129,7 +130,7 @@ describe('TableSeatScreen', () => {
     });
 
     it('names the card by the sentence, not by the kind of refusal', () => {
-        renderSeat(seat({ result: 'refused', detail: 'Користувача не знайдено', workplace: null }));
+        renderSeat(seat({ result: 'refused', detail: NUMBER_NOT_FOUND, workplace: null }));
         expect(screen.getByRole('link', { name: 'Що робити?' })).toHaveAttribute(
             'href',
             '/help/login-unknown',

@@ -686,6 +686,15 @@ async def station_number_subject(request: Request) -> str:
     return f"number:{number}"
 
 
+# «СК-55» E2: the per-number counter counts misses only. The hit is taken at
+# the door, as every bucket's is, and `station_login` hands it back once the
+# digits proved right, so a person who typed them right is never refused by
+# their own earlier entries and nine misses still leave the right one in.
+STATION_NUMBER_LIMIT = RateLimit(
+    "station_login_number", limit=10, window=3600, key_by=station_number_subject
+)
+
+
 class StationLoginRequest(BaseModel):
     # Loose on purpose, like the production bodies: a missing or empty field is
     # a wrong number or a wrong PIN, answered with the one refusal, not a
@@ -706,10 +715,9 @@ class StationLoginRequest(BaseModel):
         # plant or from a device that is not a station never reaches a guess.
         Depends(station_gate),
         Depends(RateLimit("station_login", limit=10, window=600)),
-        # Per person, whichever machine types the digits; see the key.
-        Depends(
-            RateLimit("station_login_number", limit=10, window=3600, key_by=station_number_subject)
-        ),
+        # Per person, whichever machine types the digits; see the key. Misses
+        # only: a right entry is handed back below.
+        Depends(STATION_NUMBER_LIMIT),
     ],
 )
 async def station_login(
@@ -724,7 +732,8 @@ async def station_login(
     password is set a phone on the plant Wi-Fi cannot type digits into this
     route; while none is set the gate is open to every LAN device, as it is for
     the rest of the station routes. Ten attempts per ten minutes per address,
-    ten per hour per payroll number, and every failure is the one sentence.
+    ten misses per hour per payroll number (a right entry is handed back,
+    «СК-55»), and every failure is the one sentence.
 
     Success is `production_service.bind_worker` with the phone's semantics
     exactly -- a free table is taken, an occupied one is answered `occupied`
@@ -739,6 +748,8 @@ async def station_login(
     `station_pin.may_hold_station_cookie`.
     """
     worker = await station_pin.authenticate(db, data.payroll_number, data.pin)
+    # The digits were right: this entry was no guess («СК-55», E2).
+    await STATION_NUMBER_LIMIT.refund(request)
     result = await production_service.bind_worker(
         db, worker, data.workplace_code, data.displace, data.expected_occupant_id
     )

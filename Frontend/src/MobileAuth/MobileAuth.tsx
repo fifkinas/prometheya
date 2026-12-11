@@ -88,6 +88,8 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
         login,
         seat,
         qrRefusal,
+        numberRefusal,
+        clearNumberRefusal,
         newPhone,
         finishNewPhone,
         leaveNewPhone,
@@ -448,6 +450,8 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                     onManagementLogin={() => void finishManagementLogin()}
                     isSubmitting={isSubmitting}
                     notice={qrRefusal}
+                    numberRefusal={numberRefusal}
+                    onNumberEdit={clearNumberRefusal}
                     leaveNotice={leaveNotice}
                     homeNotice={homeNotice}
                 />

@@ -17,15 +17,15 @@ Either way the backend looks up **the screen** that drew the code in `Connection
 
 ### The table's one code — signed in AND seated («СК-23», P-10, decided on Fable 30.10.2026)
 
-A station draws **one** rotating code, bound to its table: `{action:'get_table_qr'}` on its `/ws` (behind the LAN gate and the kiosk-cookie gate) answers `{type:'new_table_qr', session_id, workplace_code, ttl: 60, refresh_ms: 30000}`. The table is the server's word, never the page's: the kiosk cookie's `tbl` («СК-28»), else the one `station:<code>` topic the socket subscribed to through the STATION gate; a `workplace_code` in the frame is only compared against it (`table_qr_error` «Ця станція прив'язана до іншого стола — оновіть сторінку», or «Станція не знає свого стола…» when neither names a table). The URL is the kiosk's: `/?session=<sid>`.
+A station draws **one** rotating code, bound to its table: `{action:'get_table_qr'}` on its `/ws` (behind the LAN gate and the kiosk-cookie gate) answers `{type:'new_table_qr', session_id, workplace_code, ttl: 60, refresh_ms: 30000}`. The table is the server's word, never the page's: the kiosk cookie's `tbl` («СК-28»), else the one `station:<code>` topic the socket subscribed to through the STATION gate; a `workplace_code` in the frame is only compared against it (`table_qr_error` «Цей пристрій прив'язаний до іншого стола - оновіть сторінку», or «Пристрій не знає свого стола…» when neither names a table; `api/routers/websocket.py`). The URL is the kiosk's: `/?session=<sid>`.
 
 - **Its life.** `TABLE_QR_TTL` 60 s unscanned, redrawn every `TABLE_QR_REFRESH_MS` 30 s (invariant 25: the redraw stays below the TTL); the 60 s is checked against `issued_at` as well as the Redis TTL. Once a phone has it open, the claim window `QR_CLAIM_TTL` (600 s) takes over as for any code, up to the code's absolute life of 11 min («A code has an absolute life» below), and a claimed table code moves from its screen's index to the claimed one, so the 30-second redraw cannot evict it (cap 5 of its own).
 - **The first claim redraws the screen.** The first `/auth/check` that claims it sends `{type:'qr_claimed', session_id}` to the station, which draws the next code at once — the person behind in the queue is never shown a code a phone already has open.
-- **One device owns it.** `QrSessionStore.take(sid, owner)` — `SET NX` on `qr:o:{sid}`: the device (`worker_sessions.jti`) that takes it first owns it; any other device hears 409 «Код уже використано — відскануйте новий код з екрана». A screen not on its socket now, or a dead code, is 409 «Екран столу не відповідає або код застарів — відскануйте новий код з екрана».
+- **One device owns it.** `QrSessionStore.take(sid, owner)`: `SET NX` on `qr:o:{sid}`: the device (`worker_sessions.jti`) that takes it first owns it; any other device hears 409 «Код уже використано — відскануйте новий код з екрана». A screen not on its socket now, or a dead code, is 409 «Екран столу не показує код? Увійдіть паролем для столу чи бейджем або покличте бригадира.» (`auth_service.SCREEN_GONE`, «СК-55» E1): that screen is dark or deaf and draws no fresh code, so the sentence names the ways in that need none. Only `CODE_USED` keeps «відскануйте новий код з екрана», because there the screen has already drawn the next code; `tests/test_sign_in_words.py` holds both.
 - **With a live cookie** `GET /auth/check?session_id=` takes the code, proves the device (below) and seats the person through `bind_worker` in the same call when the table is free; the answer carries `seated` and `seat`. An occupied table answers `seat.result: "occupied"` with the occupant, and the code stays this device's: «Пересісти сюди» re-sends `POST /production/bind {workplace_code, session_id, displace: true, expected_occupant_id}` within the claim window. A code drawn at another table is 409 «Код з екрана належить іншому столу — відскануйте код цього столу».
 - **Without one** `POST /auth/login {session_id, contact_info}` sets the cookie AND seats in one transaction (`bind_worker` commits both); a seat it cannot make (occupied, «present today», a table's own rule) leaves the login whole and says why in `seat`.
 - **Only a seat that landed spends the code** — `send_auth_success(…, seated_at=<table>)`, whose frame says `seated: true, workplace_code`; the station shows «Вхід виконано — {ім'я} за столом». A plain code — bound to no table, drawn only by the wall kiosk's `get_qr` until «СК-9b» — is still spent while one lives (15 min at most), and its frame says `seated: false, workplace_code: null`.
-- **The second key, «present today»** (`services/presence.present_today`, D3) stands in front of every seat by phone: a door event in the last 16 h that is not an exit, or the station day's hand mark (`is_present`), or a feed that is down (Hik keys unset — the plant today — or no door event from anybody in two hours) → open, with `presence: "door" | "mark" | "feed_down"` on the answer. Otherwise `seat.result: "refused"`, «Вас сьогодні не відмічено на заводі — пройдіть через прохідну або попросіть бригадира відмітити явку». It is what stops a photo of the screen sent home within its minute; the station learns nothing of a refused phone. `docs/stations.md` has the station's side; `services/table_login.py` is the shared path.
+- **The second key, «present today»** (`services/presence.present_today`, D3) stands in front of every seat by phone: a door event in the last 16 h that is not an exit, or the station day's hand mark (`is_present`), or a feed that is down (Hik keys unset, as on the plant today, or no door event from anybody in two hours) → open, with `presence: "door" | "mark" | "feed_down"` on the answer. Otherwise `seat.result: "refused"`, «Вас сьогодні не відмічено на заводі — пройдіть через прохідну або попросіть бригадира відмітити явку». It is what stops a photo of the screen sent home within its minute; the station learns nothing of a refused phone. The table password (`/auth/station-login`) and both badges, printed and «Мій бейдж» (`/auth/station-badge`), do not ask it: they call `bind_worker` straight, because each is typed or shown at the station itself. `docs/stations.md` has the station's side; `services/table_login.py` is the shared path.
 
 Label printing does not ride the socket. It did until «СК-9b» — `{action:'print'}`, under a print grant the unlock issued — and every label is HTTP now.
 
@@ -105,6 +105,10 @@ A phone number and a live code used to be somebody: anybody standing at a screen
 | A trusted row | The login as before, row stamped: `{status:"success", ...}` |
 | The person has no trusted phone at all | Trusted on first use (`trusted_by='first'`), no extra step, «Перший телефон прив'язано: …» in the journal |
 | Anything else | No session, code unspent: `{status:"confirm_device", via, request_id, title, line}`, the `worker_device` cookie, and the question to the bound chat |
+
+A number nobody holds, an archived person's included, is 404 «Сайт не знайшов цей номер. Перевірте цифри. Якщо все правильно - зверніться до бригадира або у відділ кадрів.» (`auth_service.NUMBER_NOT_FOUND`, «СК-55» E4), the same bytes for both. The code stays alive, so the phone keeps the sentence under the number field until the number is changed (`useWorkerAuth.numberRefusal`); it used to be a six-second toast. The management door's uniform «Невірний номер або пароль» is a different route and is untouched.
+
+The waiting phone's `line` for the old-phone channel ends «Немає старого телефону? Підтвердити може бригадир зі свого екрана.» («СК-55» E5; the foreman's channel below is that road), and every state of `NewPhoneScreen` carries «Не входить - що робити?» to `/help`, in a new tab so the wait is not left (E9).
 
 A management login (password + Telegram) never reaches this: `resolve_login_worker` refuses it first, it writes no row, and neither `station_gate` nor the kiosk routes changed.
 
@@ -217,9 +221,11 @@ Three rules follow, and breaking any one of them rebuilds the loop:
   clears the store when the cookie is gone. It is also the single check that
   catches a demoted manager (`token_version`), which used to need a second
   query of its own.
-- **No session id, no form.** `MobileAuth` draws «Потрібен QR-код» instead —
-  a form that cannot succeed is worse than an instruction. «Вхід для
-  керівництва» stays on that screen: management needs no QR.
+- **No session id, the same form.** `MobileAuth` no longer draws «Потрібен
+  QR-код»: everybody who is not signed in gets one field (`UnifiedLogin`), and
+  `/auth/identify` decides. A worker without a code lands on «Потрібен код з
+  екрана стола», which says where the code is and, since «СК-55» (E9), carries
+  «Не входить - що робити?» to `/help`; management goes on to the password.
 - **A refused session id is struck out of the URL** (`history.replaceState`),
   because a reload is the obvious thing to try next and would otherwise send
   the same dead id for ever.
@@ -1095,7 +1101,14 @@ displace?, expected_occupant_id?}`:
   kiosk gate is open, would otherwise give one number sixteen times the
   guesses. Unknown numbers count as well, so a 429 says nothing about which
   exist. The price: ten wrong tries on somebody's number keep that number off
-  the station keyboards for up to an hour — the phone QR still seats them.
+  the station keyboards for up to an hour - the phone QR still seats them.
+  **It counts misses only** («СК-55» E2): the hit is taken at the door, as
+  every bucket's is, so requests racing in parallel still meet the limit
+  before a check; once `station_pin.authenticate` passes, the route hands it
+  back (`RateLimit.refund`, a decrement that never goes below zero or revives
+  an expired key). A right entry is never refused by misses under the limit,
+  right entries alone never lock, and nine misses still let the right digits
+  in. The address counter is unchanged and still counts every try.
 - The digits are checked with bcrypt through `core/passwords.py`, in a thread.
   An unknown number, a person with no PIN (or a stored value that is not
   bcrypt), an empty PIN and a wrong PIN all cost exactly one bcrypt
@@ -1193,7 +1206,8 @@ expected_occupant_id?}`:
   count per code, and a counter keyed on what the scanner typed would be a
   counter an attacker chooses.
 - An unknown code, a revoked badge and an archived person get one sentence:
-  «Бейдж не діє. Новий видає бригадир або відділ кадрів.» (`worker_badges`).
+  «Бейдж не діє. Зверніться до бригадира.» (`worker_badges`; since «СК-55» it promises no new badge,
+  which an archived owner would never get).
 - Then exactly what the PIN route does after its check: `bind_worker`,
   `occupied` as an answer with the person named, `displace` with the
   occupant's id, the «Стіл {code}» session of 12 hours with

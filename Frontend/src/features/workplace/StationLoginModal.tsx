@@ -5,6 +5,7 @@ import { authApi } from '@/api/authService';
 import type { BoundWorker, StationView } from '@/api/production.api';
 import { authKeys, productionKeys } from '@/api/queryKeys';
 import { Button, Input, Modal } from '@/components/ui';
+import { WHERE_THE_TABLE_PASSWORD_IS_SET } from '@/features/auth/signInWords';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import { StationOccupiedModal } from './StationOccupiedModal';
@@ -203,6 +204,9 @@ export function StationLoginModal({ isOpen, onClose, code, tableLabel }: Station
                     disabled={login.isPending}
                     onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
                 />
+                {/* «СК-55», E10: the person at the keyboard may have no
+                    password yet, and the form is where they find out. */}
+                <p className="m-0 text-sm text-ink-muted">{WHERE_THE_TABLE_PASSWORD_IS_SET}</p>
             </form>
             {refusal}
         </Modal>

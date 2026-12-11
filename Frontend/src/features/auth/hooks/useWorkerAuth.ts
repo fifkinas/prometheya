@@ -8,6 +8,7 @@ import { ApiError } from '@/api/client';
 import type { AuthResponse } from '@/api/authService';
 import type { Seat } from '@/api/production.api';
 import { describeSessionFailure } from '@/features/auth/sessionFailure';
+import { NUMBER_NOT_FOUND, SCREEN_SHOWS_NO_CODE } from '@/features/auth/signInWords';
 
 /** A login the server would not finish yet: this phone is new to this person («СК-30»). */
 export interface NewPhoneWait {
@@ -120,6 +121,14 @@ export function useWorkerAuth(sessionId: string | null) {
     const [qrRefusal, setQrRefusal] = useState<string | null>(null);
 
     /**
+     * The server could not find the number typed («СК-55», E4). The code is
+     * still alive, so this is a line under the field that stays until the
+     * person changes the number: a toast used to vanish in six seconds,
+     * before anybody had read which digit to check.
+     */
+    const [numberRefusal, setNumberRefusal] = useState<string | null>(null);
+
+    /**
      * The new phone's wait («СК-30»). Held in memory on purpose: a reload lands
      * on the form, and the next login either finds the phone vouched for and
      * goes straight in, or answers with the same question again.
@@ -130,6 +139,9 @@ export function useWorkerAuth(sessionId: string | null) {
     // device's or its screen stopped answering. Either way this code is dead
     // for this phone, and the sentence stays on screen.
     //
+    // 404 is a number nobody holds («СК-55», E4): the code is still good, so
+    // only the number is wrong, and the line stays until it is changed.
+    //
     // 429 and 503 («СК-30»: too many new-phone requests, the confirmation
     // cannot be asked right now) leave the code alive, and the person has to
     // read how long to wait, so the sentence stays on screen too.
@@ -137,7 +149,11 @@ export function useWorkerAuth(sessionId: string | null) {
         (error: Error) => {
             if (error instanceof ApiError && (error.status === 401 || error.status === 409)) {
                 forgetQrSession();
-                setQrRefusal(error.message || 'Код недійсний — відскануйте новий код з екрана');
+                setQrRefusal(error.message || SCREEN_SHOWS_NO_CODE);
+                return;
+            }
+            if (error instanceof ApiError && error.status === 404) {
+                setNumberRefusal(error.message || NUMBER_NOT_FOUND);
                 return;
             }
             if (error instanceof ApiError && (error.status === 429 || error.status === 503)) {
@@ -163,6 +179,7 @@ export function useWorkerAuth(sessionId: string | null) {
 
     const login = (contact_info: string) => {
         setQrRefusal(null);
+        setNumberRefusal(null);
         loginMutation.mutate(
             { session_id: sessionId || '', contact_info },
             {
@@ -238,6 +255,10 @@ export function useWorkerAuth(sessionId: string | null) {
             (sessionId ? (sessionData?.seat ?? null) : null),
         /** The server's refusal of the scanned code, to say over the form. */
         qrRefusal,
+        /** The number nobody holds («СК-55», E4), to say under the field. */
+        numberRefusal,
+        /** The person changed the number: the line about the old one goes. */
+        clearNumberRefusal: () => setNumberRefusal(null),
         /** This phone is waiting for somebody to vouch for it («СК-30»). */
         newPhone,
         /** The poll came back with the finished login. */

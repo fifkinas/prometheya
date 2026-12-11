@@ -79,6 +79,15 @@ beforeEach(() => {
 });
 
 describe('StationLoginModal', () => {
+    it('says where the table password is set, before anybody types («СК-55», E10)', () => {
+        renderModal();
+        expect(
+            screen.getByText(
+                'Пароль для столу задають у «Мій профіль» на телефоні або у відділі кадрів.',
+            ),
+        ).toBeInTheDocument();
+    });
+
     it('shows the server refusal word for word and empties the PIN', async () => {
         vi.mocked(authApi.stationLogin).mockRejectedValue(new ApiError(401, { detail: REFUSED }));
         const user = userEvent.setup();

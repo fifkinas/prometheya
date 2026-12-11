@@ -7,6 +7,7 @@ import type { IdentifyResult } from '@/api/authService';
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import { HomeLoginDoor } from '@/features/auth/HomeLoginDoor';
+import { HELP_LINK } from '@/features/auth/signInWords';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/features/profile/passwordRules';
 import { Button, Card, Input, useToast } from '@/components/ui';
 
@@ -58,6 +59,30 @@ interface UnifiedLoginProps {
      * first screen and again on the door's form.
      */
     homeNotice?: string | null;
+    /**
+     * The worker's door found nobody with this number («СК-55», E4). Said
+     * under the field and kept there until the number changes.
+     */
+    numberRefusal?: string | null;
+    /** The person edited the number: the line about the old one is cleared. */
+    onNumberEdit?: () => void;
+}
+
+/**
+ * «Не входить - що робити?» («СК-55», E9): `/help` needs no sign-in. A new
+ * tab, so the wait behind it (the new phone's poll) is not left.
+ */
+export function HelpLink() {
+    return (
+        <a
+            href="/help"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-4 block text-center text-base font-semibold text-accent-text underline underline-offset-4"
+        >
+            {HELP_LINK}
+        </a>
+    );
 }
 
 function formatPhoneNumber(value: string) {
@@ -79,6 +104,8 @@ export function UnifiedLogin({
     notice = null,
     leaveNotice = null,
     homeNotice = null,
+    numberRefusal = null,
+    onNumberEdit,
 }: UnifiedLoginProps) {
     const toast = useToast();
     const [step, setStep] = useState<Step>('CONTACT');
@@ -95,6 +122,12 @@ export function UnifiedLogin({
     const changeKind = (next: ContactKind) => {
         setKind(next);
         setContact(next === 'phone' ? '+380' : '');
+        onNumberEdit?.();
+    };
+
+    const editContact = (next: string) => {
+        if (next !== contact) onNumberEdit?.();
+        setContact(next);
     };
 
     const submitContact = async (e: SyntheticEvent) => {
@@ -229,7 +262,7 @@ export function UnifiedLogin({
                         <QrCode size={40} aria-hidden="true" />
                     </div>
                     <h1 className="mb-4 text-center text-2xl font-semibold tracking-tight text-ink">
-                        Потрібен код з екрана стола
+                        Потрібен код з екрана столу
                     </h1>
                     {notice && (
                         <p
@@ -240,8 +273,8 @@ export function UnifiedLogin({
                         </p>
                     )}
                     <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                        Підійдіть до свого стола й наведіть камеру телефона на QR-код на його екрані
-                        — ви увійдете в систему і сядете за цей стіл.
+                        Підійдіть до свого столу й наведіть камеру телефона на код з екрана столу -
+                        ви увійдете в систему і сядете за цей стіл.
                     </p>
                     {/* «СК-45», D6: only while the plant's switch is on. The
                         flag is about the plant, not the person, so a stranger
@@ -264,6 +297,7 @@ export function UnifiedLogin({
                         Якщо вас ще немає в системі — бригадир додасть вас і видасть табельний
                         номер.
                     </p>
+                    <HelpLink />
                 </Card>
             </Screen>
         );
@@ -322,7 +356,7 @@ export function UnifiedLogin({
                             required
                             disabled={busy}
                             value={contact}
-                            onChange={(e) => setContact(formatPhoneNumber(e.target.value))}
+                            onChange={(e) => editContact(formatPhoneNumber(e.target.value))}
                         />
                     ) : (
                         <Input
@@ -333,8 +367,17 @@ export function UnifiedLogin({
                             required
                             disabled={busy}
                             value={contact}
-                            onChange={(e) => setContact(e.target.value)}
+                            onChange={(e) => editContact(e.target.value)}
                         />
+                    )}
+
+                    {numberRefusal && (
+                        <p
+                            role="alert"
+                            className="-mt-2 rounded-md border border-danger/30 bg-danger/15 p-3 text-sm font-semibold text-danger"
+                        >
+                            {numberRefusal}
+                        </p>
                     )}
 
                     <Button type="submit" size="xl" isLoading={busy}>

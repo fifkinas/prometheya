@@ -454,7 +454,7 @@ describe('MobileAuth login screen', () => {
 
         expect(screen.getByLabelText('Номер телефону')).toBeInTheDocument();
         expect(screen.queryByText('Вхід для керівництва')).not.toBeInTheDocument();
-        expect(screen.queryByText('Потрібен код з екрана стола')).not.toBeInTheDocument();
+        expect(screen.queryByText('Потрібен код з екрана столу')).not.toBeInTheDocument();
     });
 
     it('says what the browser just did to itself, above the field and not as a refusal', async () => {
@@ -509,7 +509,7 @@ describe('MobileAuth login screen', () => {
 
         await askAbout(user);
 
-        expect(await screen.findByText('Потрібен код з екрана стола')).toBeInTheDocument();
+        expect(await screen.findByText('Потрібен код з екрана столу')).toBeInTheDocument();
         // Where a new hire is added — the plaque that used to sit under the
         // form, now on the one screen it is an answer to.
         expect(screen.getByText(/бригадир додасть вас/)).toBeInTheDocument();

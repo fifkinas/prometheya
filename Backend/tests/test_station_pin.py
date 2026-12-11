@@ -398,6 +398,73 @@ async def test_the_number_counter_trips_whichever_machine_types(client, db, make
     assert resp.json()["data"]["result"] == "bound"
 
 
+async def fresh_address() -> None:
+    """The next station PC: the address bucket starts whole, the number's carries on."""
+    async for key in redis_client.scan_iter("rl:station_login:*"):
+        await redis_client.delete(key)
+
+
+async def test_the_number_counter_lets_the_right_digits_in_after_nine_misses(
+    client, db, make_worker
+):
+    """«СК-55» E2: a right entry is no guess, so misses under the limit refuse nothing."""
+    worker = await give_pin(db, await make_worker("worker"))
+    table = await make_workplace(db)
+    limit = RateLimit("station_login_number", limit=10, window=3600).limit
+
+    for _ in range(limit - 1):
+        await fresh_address()
+        resp = await client.post(
+            LOGIN, json=login_body(worker, table, pin="000000"), headers=station()
+        )
+        assert resp.status_code == 401
+    await fresh_address()
+    resp = await client.post(LOGIN, json=login_body(worker, table), headers=station())
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["result"] == "bound"
+    # The right entry handed its hit back: nine misses stand, not ten.
+    assert await redis_client.get(f"rl:station_login_number:number:{worker.unique_code}") == str(
+        limit - 1
+    )
+
+
+async def test_right_digits_alone_never_lock_the_number(client, db, make_worker):
+    """«СК-55» E2: a person who signs in many times an hour is never refused for it."""
+    worker = await give_pin(db, await make_worker("worker"))
+    table = await make_workplace(db)
+    limit = RateLimit("station_login_number", limit=10, window=3600).limit
+
+    for _ in range(limit + 3):
+        await fresh_address()
+        resp = await client.post(LOGIN, json=login_body(worker, table), headers=station())
+        assert resp.status_code == 200, resp.text
+
+
+async def test_misses_still_lock_the_number_after_right_entries(client, db, make_worker):
+    """«СК-55» E2: right entries neither charge the counter nor lift the misses."""
+    worker = await give_pin(db, await make_worker("worker"))
+    table = await make_workplace(db)
+    limit = RateLimit("station_login_number", limit=10, window=3600).limit
+
+    for _ in range(3):
+        await fresh_address()
+        resp = await client.post(LOGIN, json=login_body(worker, table), headers=station())
+        assert resp.status_code == 200, resp.text
+    for _ in range(limit):
+        await fresh_address()
+        resp = await client.post(
+            LOGIN, json=login_body(worker, table, pin="000000"), headers=station()
+        )
+        assert resp.status_code == 401
+    await fresh_address()
+    resp = await client.post(LOGIN, json=login_body(worker, table), headers=station())
+
+    assert resp.status_code == 429
+    # The refusal sentence is the house one, unchanged.
+    assert resp.json()["detail"].startswith("Забагато запитів із цього пристрою.")
+
+
 # --------------------------------------------------------------------------
 # POST /auth/station-login: success, and the table's own semantics
 # --------------------------------------------------------------------------

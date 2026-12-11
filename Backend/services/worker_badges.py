@@ -48,7 +48,9 @@ from services.foreman_service import on_the_floor_today
 from services.label_render import LabelOverflowError
 from services.spec_order import sort_workers
 
-BADGE_REFUSED = "Бейдж не діє. Новий видає бригадир або відділ кадрів."
+# «СК-55» E3: names who helps and promises nothing. «Новий видає…» was said to
+# an archived owner too, who gets no new badge.
+BADGE_REFUSED = "Бейдж не діє. Зверніться до бригадира."
 ARCHIVED_NO_BADGE = "Людині в архіві бейдж не видається."
 NOT_FOUND = "Співробітника не знайдено"
 

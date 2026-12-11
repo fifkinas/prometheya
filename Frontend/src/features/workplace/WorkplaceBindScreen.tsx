@@ -211,6 +211,8 @@ export default function WorkplaceBindScreen() {
                 onManagementLogin={() => void finishManagementLogin()}
                 isSubmitting={auth.isSubmitting}
                 notice={auth.qrRefusal}
+                numberRefusal={auth.numberRefusal}
+                onNumberEdit={auth.clearNumberRefusal}
             />
         </div>
     );

@@ -723,7 +723,7 @@ describe('DossierRights entry without a QR code', () => {
 
     /**
      * «СК-48b» (owner, 09.12.2026): the HR manager in another building, her
-     * password reset, met «Потрібен код з екрана стола». The card names the
+     * password reset, met «Потрібен код з екрана столу». The card names the
      * road for a person outside the plant, says what the switch is for, and
      * that the window is spent by the password.
      */

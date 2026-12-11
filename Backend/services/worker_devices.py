@@ -123,11 +123,14 @@ ADD: Answer = "add"
 DENY: Answer = "deny"
 
 CONFIRM_TITLE = "Новий телефон — потрібне підтвердження"
+# «СК-55» E5: the old phone may be the lost one, so its line names the road
+# that needs no phone at all: the foreman's panel («Нові телефони»,
+# `foreman_requests`) answers for his own people.
 VIA_LINES = {
     VIA_TELEGRAM: "Підтвердіть у Telegram: бот надіслав вам запит. "
-    "Немає доступу — попросіть бригадира.",
+    "Немає доступу - попросіть бригадира.",
     VIA_DEVICE: "Підтвердіть на своєму старому телефоні: «Мій профіль» → «Пристрої». "
-    "Немає доступу — попросіть бригадира.",
+    "Немає старого телефону? Підтвердити може бригадир зі свого екрана.",
 }
 RESCAN = "Відскануйте код ще раз"
 DENIED_DETAIL = "Вхід з цього телефону відхилено. Якщо це помилка — зверніться до бригадира."

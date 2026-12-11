@@ -21,7 +21,7 @@ vi.mock('@/api/authService', () => ({
 const WAIT = {
     requestId: 'req-1',
     title: 'Новий телефон — потрібне підтвердження',
-    line: 'Підтвердіть у Telegram: бот надіслав вам запит. Немає доступу — попросіть бригадира.',
+    line: 'Підтвердіть у Telegram: бот надіслав вам запит. Немає доступу - попросіть бригадира.',
 };
 
 const PENDING = {
@@ -68,6 +68,16 @@ describe('NewPhoneScreen', () => {
         expect(screen.getByRole('heading', { name: WAIT.title })).toBeInTheDocument();
         expect(screen.getByText(WAIT.line)).toBeInTheDocument();
         expect(authApi.deviceStatus).toHaveBeenCalledWith('req-1');
+    });
+
+    it('offers the help that needs no sign-in, in a tab of its own («СК-55», E9)', async () => {
+        vi.mocked(authApi.deviceStatus).mockResolvedValue(PENDING);
+        renderScreen();
+        await settle();
+        const help = screen.getByRole('link', { name: 'Не входить - що робити?' });
+        expect(help).toHaveAttribute('href', '/help');
+        // The wait is held in memory: leaving this page would end it.
+        expect(help).toHaveAttribute('target', '_blank');
     });
 
     it('asks again at the interval, and completes the login from the answer', async () => {
