@@ -47,7 +47,8 @@ Each answer sends, to api.anthropic.com:
   the panel's door), the newest 60 «Нововведення» lines - the same bytes
   every time for each of the two readers, cached;
 - the person's own question, and up to ten earlier question-and-answer
-  pairs of the same conversation;
+  pairs of the same conversation (for a question «В інтернеті», only the
+  pairs asked «В інтернеті»: see below);
 - the results of the tools the model calls: output counts by battery and
   stage, open orders (number, dates, quantities, percentages - no client),
   stock levels of materials, attendance **counts** (present, absent by
@@ -69,11 +70,11 @@ a material's name is a value, not an instruction (tested).
 
 **The internet search («ПМ-2b», off as shipped).** A question asked with «Де
 шукати» = «В інтернеті» offers the model only `battery_cards` and the API's
-own web search tool (`web_search_20260318`, `max_uses` 3,
-`allowed_callers: ["direct"]`, so the cap holds across `pause_turn` on every
-model). The model's search queries then go from Anthropic to the search
-service the API uses; the plant's server still talks to api.anthropic.com
-only. The instructions forbid the plant's name, clients, people, order
+own web search tool (`web_search_20260318`, `max_uses` the answer's
+allowance, see «Limits», `allowed_callers: ["direct"]`, so every search is
+one the usage counter reports, on every model). The model's search queries
+then go from Anthropic to the search service the API uses; the plant's
+server still talks to api.anthropic.com only. The instructions forbid the plant's name, clients, people, order
 numbers and figures in a query, and the composer says «З пошуком в інтернеті
 запит бачить і пошуковий сервіс: не пишіть назв клієнтів, імен і цифр
 заводу.» Text in a search result is data and never instructs (in the
@@ -82,7 +83,25 @@ server keeps at most eight unique http(s) `{title, url}` in
 `assistant_messages.sources`, and the page draws them under «Джерела з
 інтернету» as outside links (`rel="noopener noreferrer"`). A web question
 never gets the five plant-figure tools: the figures are read with «У
-панелі». If the organisation has not enabled the search in the service's
+панелі».
+
+**A web answer never sees a panel turn (P-197 D2).** The search queries are
+the way out of the plant: whatever the model has read can end up in a query
+it writes. So the history a web answer is sent holds the conversation's web
+pairs only (a question asked «В інтернеті» with its done answer, a clarify
+round of that turn included when it was sent «В інтернеті»); a pair asked «У
+панелі», which may carry the plant's figures, never rides into a request
+that declares the search (`_history`, by the `source` on each question row,
+NULL for a row older than «Де шукати» = the panel). Nothing else from a panel
+turn enters a web request: the system blocks are the instructions and the
+reference (routes, manual, «Нововведення»), the same for every thread; the
+conversation's title is never sent and there is no summary; within one
+answer only that answer's own turns are carried. A panel answer keeps every
+pair of the conversation, web ones included: it has no search, a link it
+writes is never made one, and conversations are private. With «В інтернеті»
+picked in a conversation that already holds panel answers, the composer says
+«Пошук в інтернеті не бачить відповідей із панелі в цій розмові. Напишіть
+питання повністю.» If the organisation has not enabled the search in the service's
 console, the 400 the API answers is stored as `web_off`, drawn «Пошук в
 інтернеті не ввімкнено в обліковому записі сервісу. Скажіть тому, хто
 налаштовує асистента.» (enabled by default per the reference read
@@ -110,7 +129,7 @@ articles. Never a price, a bonus, a norm or a person (the walk covers it).
 | One answer, start to end | 60 s | `TIMEOUT_SECONDS` |
 | Question length | 2 000 characters | `MAX_QUESTION`, the table's CHECK |
 | Internet searches per Kyiv day, the whole plant (1 to 500) | 30 | «Система» card, `ck_assistant_settings_web_searches` |
-| Internet searches per answer | 3 | `WEB_SEARCH_TOOL["max_uses"]` |
+| Internet searches per answer | 3 at most: the allowance, `min(3, left)` | `WEB_SEARCHES_PER_ANSWER`, `_search_allowance` |
 | One answer with the search, start to end | 180 s | `WEB_TIMEOUT_SECONDS`; the sweep waits 2 × that for it |
 
 Over either limit a question is refused before anything is stored:
@@ -118,9 +137,8 @@ Over either limit a question is refused before anything is stored:
 refused, also before anything is stored, with 409 «Пошук в інтернеті
 вимкнено.» while the switch is off and «Ліміт пошуків в інтернеті на сьогодні
 вичерпано. Запитайте з пошуком «У панелі» або завтра.» once today's searches
-(read from `usage.server_tool_use.web_search_requests` of every round) reach
-the cap. One answer can pass the cap by up to two searches: the count is
-checked when it is asked. Cache reads are
+(read from `usage.server_tool_use.web_search_requests` of every round) leave
+no search for it. Cache reads are
 shown on the card but not counted against the budget. The money line is the
 billed tokens times the typed price - an approximation, in whatever currency
 the price was typed in. With «Ціна за 1000 пошуків» typed as well, the month's
@@ -129,6 +147,29 @@ plus the tokens of what the search brings back); a search price alone shows
 no money, since the tokens would be missing from it. The card says how many
 answers with a search the budget carries at about 40 000 tokens each (the
 design's estimate, a hypothesis until a month of real answers is read).
+
+**How the search cap is held (P-197 D3).** The day's count moves only when
+an answer ends, and each asker's advisory lock is his own, so two people
+asking at the same second used to read the same count and both pass. Now the
+accept of a web question takes, after the asker's lock, one plant-wide
+advisory transaction lock (`WEB_SEARCH_LOCK`) and reckons `left` = «Пошуків
+на день» less today's searches less 3 for every web answer still being made
+by anybody (each may yet spend its whole allowance). `left` under 1 is the
+limit's refusal; otherwise the answer's allowance is `min(3, left)`. The lock
+is held until the route commits the new pending answer, so the next asker
+counts it. The allowance rides with the answer's task (no column: an answer
+whose process died is swept, not resumed). The answer's searches are counted
+across every request it makes, from each response's usage counter: the first
+request declares `max_uses` = the allowance, a continuation (after
+`pause_turn` or a round of the panel's own tools) declares what is left, and
+with nothing left the request declares no search tool at all. A turn that
+still waits on a search the service has not run cannot be continued without
+the tool (the reference: a validation error), so with nothing left it ends
+the answer with what was written. A changed tool list edits the prefix the
+model's thinking blocks are bound to, so from that request on the answer's
+own turns are sent without their thinking blocks (their text, calls and
+results stay; the documented recovery) and the prompt cache restarts for that
+request. The day's counter is written from the real usage, as before.
 
 A failed answer (timeout, the API down, a refusal of the service) is stored
 as such and drawn «Сервіс відповідей недоступний. Спробуйте за хвилину»;

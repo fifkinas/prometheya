@@ -13,6 +13,7 @@ import AssistantScreen, {
     NO_KEY,
     UNAVAILABLE,
     WEB_OFF,
+    WEB_SEES_NO_PANEL,
 } from './AssistantScreen';
 import { WEB_HINT } from './ClarifyForm';
 
@@ -295,10 +296,59 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
         expect(screen.queryByText(WEB_HINT)).toBeNull();
         await user.click(web);
         expect(screen.getByText(WEB_HINT)).toBeInTheDocument();
+        // A new conversation holds no panel answer to warn about.
+        expect(screen.queryByText(WEB_SEES_NO_PANEL)).toBeNull();
         await user.type(screen.getByLabelText('Питання асистенту'), 'Струм 21700?{Enter}');
         await waitFor(() =>
             expect(assistantApi.ask).toHaveBeenCalledWith('Струм 21700?', null, 'web'),
         );
+    });
+
+    it('says a web search does not see the panel answers only in a mixed thread', async () => {
+        vi.mocked(assistantApi.status).mockResolvedValue(SEARCHING);
+        vi.mocked(assistantApi.threads).mockResolvedValue([
+            { id: 10, title: 'Змішана', updated_at: '2026-12-11T10:00:00+02:00', pending: false },
+            { id: 11, title: 'Інтернет', updated_at: '2026-12-11T10:00:00+02:00', pending: false },
+        ]);
+        vi.mocked(assistantApi.thread).mockImplementation((id: number) =>
+            Promise.resolve(
+                id === 10
+                    ? {
+                          id: 10,
+                          title: 'Змішана',
+                          updated_at: '2026-12-11T10:00:00+02:00',
+                          messages: [
+                              message({ id: 1, role: 'user', text: 'Скільки клею?' }),
+                              message({ id: 2, text: 'На складі 12 кг.' }),
+                          ],
+                      }
+                    : {
+                          id: 11,
+                          title: 'Інтернет',
+                          updated_at: '2026-12-11T10:00:00+02:00',
+                          messages: [
+                              message({ id: 3, role: 'user', text: 'Струм?', source: 'web' }),
+                              message({ id: 4, text: 'До 15 А.' }),
+                          ],
+                      },
+            ),
+        );
+        const user = userEvent.setup();
+        renderScreen();
+
+        await user.click(await screen.findByRole('button', { name: 'Змішана' }));
+        expect(await screen.findByText('На складі 12 кг.')).toBeInTheDocument();
+        expect(screen.queryByText(WEB_SEES_NO_PANEL)).toBeNull();
+        await user.click(screen.getByRole('button', { name: 'В інтернеті' }));
+        expect(screen.getByText(WEB_SEES_NO_PANEL)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'У панелі' }));
+        expect(screen.queryByText(WEB_SEES_NO_PANEL)).toBeNull();
+
+        await user.click(screen.getByRole('button', { name: 'В інтернеті' }));
+        await user.click(screen.getByRole('button', { name: 'Інтернет' }));
+        expect(await screen.findByText('До 15 А.')).toBeInTheDocument();
+        expect(screen.getByText(WEB_HINT)).toBeInTheDocument();
+        expect(screen.queryByText(WEB_SEES_NO_PANEL)).toBeNull();
     });
 
     it('hides «Де шукати» while the search is off', async () => {

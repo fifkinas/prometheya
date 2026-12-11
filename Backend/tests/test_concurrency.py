@@ -37,7 +37,7 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +49,7 @@ from core.timeutils import now_kyiv, today_kyiv
 from database.config import AsyncSessionLocal, engine
 from database.models import (
     AdminActionLog,
+    AssistantUsageDay,
     Attendance,
     AttendanceReset,
     Material,
@@ -65,6 +66,9 @@ from database.models import (
 from main import integrity_error_handler
 from services import (
     admin_people,
+    assistant,
+    assistant_settings,
+    assistant_tools,
     employment_history,
     foreman_warehouse,
     similar_people,
@@ -1424,3 +1428,96 @@ async def test_r1b_a_new_kept_mark_in_the_index_makes_the_act_withdraw_not_deadl
         assert sorted(tuple(m) for m in marks) == sorted(
             [(pair.kept.id, 6, pair.foreman.id), (pair.removed.id, 8, pair.foreman.id)]
         )
+
+
+USAGE_COLUMNS = (
+    "questions",
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "web_searches",
+)
+
+
+async def test_two_askers_at_the_last_search_of_the_day_get_one_answer(
+    scratch, tmp_path, monkeypatch
+):
+    """«ПМ-2c» (P-197 D3): the day's search cap holds under two askers at once.
+
+    Each asker's own lock is his alone, and the day's count moves only when an
+    answer ends, so both used to read «one search left» and both got an
+    answer that may search three times. Here the plant has spent all but one
+    search: the first asker is accepted and holds the plant-wide lock with
+    his answer stored and uncommitted, the second is started and asserted to
+    be blocked, and once the first commits the second counts that pending
+    answer as three searches and is refused with the limit's sentence.
+    """
+    key = tmp_path / "anthropic_api_key"
+    key.write_text("test-placeholder\n", encoding="utf-8")
+    monkeypatch.setattr(assistant, "KEY_FILE", key)
+
+    today = today_kyiv()
+    async with AsyncSessionLocal() as session:
+        kept = (
+            await session.execute(select(AssistantUsageDay).where(AssistantUsageDay.day == today))
+        ).scalar_one_or_none()
+        before = None if kept is None else {name: getattr(kept, name) for name in USAGE_COLUMNS}
+        await assistant_settings.add_usage(session, web_searches=4)
+        askers = [
+            Worker(
+                full_name=f"Питач {uuid_hex()}",
+                unique_code=f"A{uuid_hex()}",
+                system_role="super_admin",
+            )
+            for _ in range(2)
+        ]
+        session.add_all(askers)
+        await session.commit()
+        cap = await assistant_settings.searches_today(session) + 1
+        for asker in askers:
+            await session.refresh(asker)
+    scratch.track(*askers)
+
+    async def web_settings(_db: AsyncSession) -> assistant_settings.Settings:
+        return assistant_settings.Settings(web_search_enabled=True, web_searches_per_day=cap)
+
+    monkeypatch.setattr(assistant_settings, "load", web_settings)
+
+    first, second = scratch.session(), scratch.session()
+    racer = None
+    try:
+        *_, searches = await assistant.ask(
+            first, askers[0], "Струм 21700?", None, assistant_tools.SOURCE_WEB
+        )
+        assert searches == 1
+
+        racer = asyncio.create_task(
+            assistant.ask(second, askers[1], "Струм 18650?", None, assistant_tools.SOURCE_WEB)
+        )
+        await asyncio.sleep(BLOCKED)
+        assert not racer.done(), "the second asker never waited for the plant's search lock"
+
+        await first.commit()
+        with pytest.raises(ConflictError) as refused:
+            await racer
+        assert refused.value.code == "web_limit"
+        assert refused.value.detail == assistant.WEB_LIMIT
+        await second.rollback()
+    finally:
+        if racer is not None and not racer.done():
+            await first.rollback()
+            with contextlib.suppress(Exception):
+                await racer
+        # The askers' threads go with them (CASCADE); the day's usage row is
+        # put back as it was, or removed if this test made it.
+        async with AsyncSessionLocal() as cleaner:
+            if before is None:
+                await cleaner.execute(
+                    delete(AssistantUsageDay).where(AssistantUsageDay.day == today)
+                )
+            else:
+                await cleaner.execute(
+                    update(AssistantUsageDay).where(AssistantUsageDay.day == today).values(**before)
+                )
+            await cleaner.commit()

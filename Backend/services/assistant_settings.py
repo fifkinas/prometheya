@@ -20,8 +20,9 @@ approximation (input and output are priced differently), said so in
 
 The internet search («ПМ-2b», P-195.5) ships off. Its searches are counted per
 day beside the tokens, `web_searches`, from the API's own usage counter; the
-plant-wide cap «Пошуків на день» is checked against today's count before a
-question «В інтернеті» is stored. With «Ціна за 1000 пошуків» typed, the money
+plant-wide cap «Пошуків на день» is reckoned against today's count and the web
+answers still being made before a question «В інтернеті» is stored
+(`assistant._search_allowance`, P-197 D3). With «Ціна за 1000 пошуків» typed, the money
 line adds the month's searches at that price.
 """
 
