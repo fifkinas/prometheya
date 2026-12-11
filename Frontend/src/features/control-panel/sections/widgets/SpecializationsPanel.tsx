@@ -341,7 +341,7 @@ function SortableSpecRow({
                             disabled={ratePending || !mayEdit || !mayRate}
                             onChange={(e) => onRate(spec, Number(e.target.value))}
                             options={rateOptions(payRates, spec)}
-                            hint={mayRate ? undefined : RATES_LOCKED_REASON}
+                            {...(mayRate ? {} : { hint: RATES_LOCKED_REASON })}
                         />
                     </div>
                     <Badge tone={spec.is_retired ? 'warning' : 'success'} size="sm">
@@ -716,7 +716,7 @@ export default function SpecializationsPanel({
                         value={canManageRates ? newRate : ''}
                         onChange={(e) => setNewRate(e.target.value)}
                         disabled={!canManageRates}
-                        hint={canManageRates ? undefined : RATES_LOCKED_REASON}
+                        {...(canManageRates ? {} : { hint: RATES_LOCKED_REASON })}
                         options={[
                             {
                                 value: '',
