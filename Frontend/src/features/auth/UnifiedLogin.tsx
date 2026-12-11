@@ -273,7 +273,7 @@ export function UnifiedLogin({
                         </p>
                     )}
                     <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                        Підійдіть до свого стола й наведіть камеру телефона на код з екрана стола -
+                        Підійдіть до свого столу й наведіть камеру телефона на код з екрана столу -
                         ви увійдете в систему і сядете за цей стіл.
                     </p>
                     {/* «СК-45», D6: only while the plant's switch is on. The

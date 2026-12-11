@@ -83,7 +83,7 @@ describe('StationLoginModal', () => {
         renderModal();
         expect(
             screen.getByText(
-                'Пароль для стола задають у «Мій профіль» на телефоні або у відділі кадрів.',
+                'Пароль для столу задають у «Мій профіль» на телефоні або у відділі кадрів.',
             ),
         ).toBeInTheDocument();
     });

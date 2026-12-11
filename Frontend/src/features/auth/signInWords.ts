@@ -10,7 +10,7 @@
 
 /** E1: the table's screen is dark or deaf, so it shows no fresh code to scan. */
 export const SCREEN_SHOWS_NO_CODE =
-    'Екран стола не показує код? Увійдіть паролем для стола чи бейджем або покличте бригадира.';
+    'Екран столу не показує код? Увійдіть паролем для столу чи бейджем або покличте бригадира.';
 
 /** E4: the worker's door found nobody with this number. */
 export const NUMBER_NOT_FOUND =
@@ -21,4 +21,4 @@ export const HELP_LINK = 'Не входить - що робити?';
 
 /** E10: under «Увійти паролем», where a person may not have one yet. */
 export const WHERE_THE_TABLE_PASSWORD_IS_SET =
-    'Пароль для стола задають у «Мій профіль» на телефоні або у відділі кадрів.';
+    'Пароль для столу задають у «Мій профіль» на телефоні або у відділі кадрів.';

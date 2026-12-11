@@ -128,7 +128,7 @@ RESET_NEEDS_A_KEEPER = (
 # A code that is dead, or whose screen is not on its socket right now. One
 # sentence for every door a QR code goes through; `table_login` imports it.
 SCREEN_GONE = (
-    "Екран стола не показує код? Увійдіть паролем для стола чи бейджем або покличте бригадира."
+    "Екран столу не показує код? Увійдіть паролем для столу чи бейджем або покличте бригадира."
 )
 # «СК-55» E1 (P-187.6): the screen here is dark or deaf, so it draws no fresh
 # code to scan; the sentence names the two ways in that need no screen. A code
