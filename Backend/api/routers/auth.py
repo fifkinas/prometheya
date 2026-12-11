@@ -72,7 +72,7 @@ from core.sessions import (
     revoke_others,
     session_still_open,
 )
-from core.timeutils import now_kyiv, today_kyiv
+from core.timeutils import as_aware, now_kyiv, today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Worker, WorkerDevice, Workplace
 from services import (
@@ -98,12 +98,15 @@ from services import (
     worker_requests,
 )
 from services.auth_service import (
+    FIRST_WINDOW_CODE_REFUSAL,
     PERSON_SET_A_PASSWORD,
+    PROMOTION_WINDOW_SHUT,
     identify_contact,
     issue_login_ticket,
     issue_telegram_ticket,
     resolve_login_worker,
     set_first_password,
+    spend_first_password_code,
     spend_login_code,
     tell_the_keepers_of_a_password,
 )
@@ -421,10 +424,9 @@ async def device_status(
 class IdentifyRequest(BaseModel):
     # Phone or email; the service decides which by looking for an «@».
     contact: str = Field(min_length=3, max_length=120)
-    # The scanned QR code, when the browser has one. It is not a credential
-    # here — /auth/login still checks it properly — it is what tells this route
-    # the person is standing at a screen in the hall, the one place a promoted
-    # plant account may hear «вас підвищено». See below.
+    # The scanned QR code, when the browser has one. Since «СК-54» it changes
+    # no answer here (the hall road is gone); it stays the rate limit's key,
+    # so a browser with a code is counted by its code, not its address.
     session_id: str | None = None
 
 
@@ -456,35 +458,14 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
     photo of a screen is not somebody's second factor: a worker asks for the link
     in the cabinet, on a session proved today (`POST /auth/profile/telegram-link`).
 
-    A plant account on a password post with no password yet is told
-    «вас підвищено» only here, with a screen's code, and only when the door is
-    open for it («Х-4b», 09.10.2026): a bound chat or a keeper's fifteen minutes.
-    Without either it is a worker at the screen too, and the worker door refuses
-    it with the sentence that names the phone and the keeper.
+    A password account with no password hears «вас підвищено» only inside the
+    hour a keeper opened with the code («СК-54», P-187.4), a partner and a
+    plant account alike; a table's code no longer changes the answer.
     """
-    # A live code — minted only to a kiosk on the plant network («СК-24»). It is
-    # what lets a promoted plant account with no password hear «вас підвищено»
-    # («Х-4»): at a screen, and nowhere else — and since «Х-4b» only with a
-    # bound chat or a keeper's stamp.
-    at_screen = bool(data.session_id and await manager.get_valid_session(data.session_id))
-    outcome, worker = await identify_contact(data.contact, db, at_screen=at_screen)
+    outcome, worker = await identify_contact(data.contact, db)
     # «СК-45», D4: a fact about the plant, never about a person — the same
     # value on all three answers, so it tells nobody what the contact is.
     home_flag = home_login_enabled(await read_auth_settings(db))
-
-    if worker is not None and outcome == "promoted_at_screen":
-        # No ticket of either kind: the person goes through the worker door
-        # with the scanned code (/auth/login), and the pending cookie that door
-        # mints is what asks them for the password.
-        return {
-            "status": "success",
-            "outcome": "promoted",
-            "login_ticket": None,
-            "telegram_ticket": None,
-            "role_label": role_label(worker.system_role),
-            "password_reset": bool(worker.password_reset_required),
-            "home_login": home_flag,
-        }
 
     if worker is not None and outcome in ("management", "promoted"):
         # `promoted` gets a login ticket too, since 28.08.2026: it is what
@@ -1410,6 +1391,8 @@ class PromotionPasswordRequest(BaseModel):
     # The floor is `password_too_short`'s, for the reason FirstPasswordRequest
     # gives: a sentence the screen can show, not a 422 nobody reads.
     new_password: str = Field(min_length=1, max_length=72)
+    # The six digits a keeper read out when the hour opened («СК-54», D20).
+    code: str = Field(default="", max_length=12)
 
 
 def _promotion_state(worker: Worker) -> dict[str, object]:
@@ -1648,6 +1631,15 @@ async def set_promotion_password(
         raise HTTPException(status_code=409, detail="Пароль уже є — увійдіть з ним")
     if too_short := password_too_short(data.new_password):
         raise HTTPException(status_code=400, detail=too_short)
+    # «СК-54» (P-187.4, D20): the one road holds here too. The session the
+    # person kept was minted by the worker's credential, the floor, so it
+    # proves no more than a phone number does; the keeper's hour and the six
+    # digits read out with it are what stand behind the password.
+    until = current_user.first_password_open_until
+    if until is None or as_aware(until) <= now_kyiv():
+        raise HTTPException(status_code=403, detail=PROMOTION_WINDOW_SHUT)
+    if not await spend_first_password_code(current_user.id, data.code):
+        raise HTTPException(status_code=403, detail=FIRST_WINDOW_CODE_REFUSAL)
 
     # Before anything touches the row: a refused message unbinds the chat from a
     # session of its own (`telegram_service.handle_tg_error`), and that UPDATE
