@@ -730,3 +730,41 @@ async def test_a_model_outside_the_pattern_is_refused(client, make_worker, auth_
         headers=auth_cookie(admin),
     )
     assert response.status_code == 422
+
+
+# --- engineering questions («ПМ-2a», plan P-195) ------------------------------
+
+
+def test_the_instructions_answer_engineering_questions_after_one_round_of_asking():
+    # The owner, 11.12.2026: an engineering question got «У довідці цього немає»
+    # twice. It is answered now, after 5 to 10 clarifying questions written in
+    # the lines the question form will read («ПМ-2b»).
+    text = assistant.INSTRUCTIONS
+    assert "Engineering questions" in text
+    assert "from 5 to 10 questions" in text
+    assert "Never ask a second round" in text
+    for word in (
+        "«Питання: ...»",
+        "«Варіанти: ... | ... | ...»",
+        "«Джерело: загальні знання моделі»",
+    ):
+        assert word in text, word
+    assert "«Відповідайте без уточнень»" in text
+
+
+def test_the_instructions_keep_the_fixed_reply_about_people():
+    assert "«Це питання про людей або оплату. Відкрийте розділ «Люди».»" in assistant.INSTRUCTIONS
+
+
+def test_no_long_dash_in_what_the_model_is_told_or_what_the_person_reads():
+    # The model copied «—» from its own instructions into its answers.
+    for text in (
+        assistant.INSTRUCTIONS,
+        assistant.LIMIT,
+        assistant.PHONE_REFUSAL,
+        assistant.STILL_ANSWERING,
+        assistant.REFUSED_ANSWER,
+        assistant_tools.ENVELOPE_NOTE,
+    ):
+        for dash in ("\u2014", "\u2013", "--"):
+            assert dash not in text, (dash, text[:60])
