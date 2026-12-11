@@ -4,12 +4,15 @@
   the assistant up, and whether the internet search is switched on
   (`web_search`, «ПМ-2b»: the page shows «Де шукати» only then); the panel
   hides the section from everybody but the holders of MANAGE_ASSISTANT while
-  there is no key.
+  there is no key. `choices` («ПМ-2e») is what THIS person may pick for
+  «Модель» and «Рівень роздумів», and the pair the composer starts on.
 * `GET /threads`, `GET /threads/{id}` -- the person's own conversations; any
   other id is the same 404 as a missing one.
 * `POST /questions` -- store a question (in a new thread, or `thread_id`'s)
   and answer at once; the answer is made in the background and the page
-  polls the thread. `source` is «Де шукати»: "panel" (the default) or "web".
+  polls the thread. `source` is «Де шукати»: "panel" (the default) or "web";
+  `model` and `effort` the composer's pick, both optional and checked by the
+  service against the table and the asker's allowance («ПМ-2e»).
 * `DELETE /threads/{id}` -- «Видалити розмову».
 * `GET /settings`, `PUT /settings` -- the «Система» card, MANAGE_ASSISTANT.
 
@@ -31,11 +34,12 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core import assistant_models
 from core.permissions import Permission
 from core.ratelimit import RateLimit, client_ip
-from core.security import RequirePermission, permissions_for, verify_token_safe
+from core.security import RequirePermission, verify_token_safe
 from database.config import get_db
-from database.models import ASSISTANT_MODEL_PATTERN, Worker
+from database.models import Worker
 from services import assistant, assistant_settings, assistant_tools
 
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
@@ -69,10 +73,14 @@ class Question(BaseModel):
     text: str = Field(min_length=1, max_length=assistant.MAX_QUESTION)
     thread_id: int | None = None
     source: str = Field(default=assistant_tools.SOURCE_PANEL, pattern=_SOURCE_PATTERN)
+    # «ПМ-2e»: the composer's pick; absent, the card's model at «Середній».
+    model: str | None = Field(default=None, max_length=80)
+    effort: str | None = Field(default=None, max_length=20)
 
 
 class SettingsIn(BaseModel):
-    model: str = Field(pattern=ASSISTANT_MODEL_PATTERN)
+    # One of the code's table, checked in the route with its own sentence.
+    model: str = Field(max_length=80)
     questions_per_day: int
     monthly_token_budget: int
     keep_days: int
@@ -82,6 +90,9 @@ class SettingsIn(BaseModel):
     web_search_enabled: bool | None = None
     web_searches_per_day: int | None = None
     price_per_thousand_searches: float | None = None
+    # «ПМ-2e»: «Моделі для всіх» and «Найвищий рівень для всіх»; absent, kept.
+    public_models: list[str] | None = Field(default=None, max_length=10)
+    public_max_effort: str | None = Field(default=None, max_length=20)
 
 
 def _decimal(value: float | None) -> Decimal | None:
@@ -93,11 +104,13 @@ async def status(
     user: Worker = Depends(_user), db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
     settings = await assistant_settings.load(db)
+    manager = assistant.can_manage(user)
     return {
         "status": "success",
         "configured": assistant.is_configured(),
-        "can_manage": Permission.MANAGE_ASSISTANT in permissions_for(user),
+        "can_manage": manager,
         "web_search": settings.web_search_enabled,
+        "choices": assistant.choices(settings, manager),
     }
 
 
@@ -120,7 +133,7 @@ async def ask(
     payload: Question, user: Worker = Depends(_user), db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
     thread, asked, answer, searches = await assistant.ask(
-        db, user, payload.text, payload.thread_id, payload.source
+        db, user, payload.text, payload.thread_id, payload.source, payload.model, payload.effort
     )
     await db.commit()
     assistant.start(answer.id, searches)
@@ -144,17 +157,23 @@ async def hide(
 async def _card(db: AsyncSession) -> dict[str, Any]:
     settings = await assistant_settings.load(db)
     month = await assistant_settings.month_usage(db)
+    # «ПМ-2e»: the price is the card's model's; a month answered by several
+    # models has no money line, and the card says where to read the sum.
+    mixed = await assistant_settings.mixed_models(db, settings.model)
+    money = assistant_settings.money(
+        month["billed_tokens"],
+        settings.price_per_million,
+        month["web_searches"],
+        settings.price_per_thousand_searches,
+    )
     return {
         "configured": assistant.is_configured(),
         "settings": assistant_settings.as_dict(settings),
         "month": month,
         "today_searches": await assistant_settings.searches_today(db),
-        "money": assistant_settings.money(
-            month["billed_tokens"],
-            settings.price_per_million,
-            month["web_searches"],
-            settings.price_per_thousand_searches,
-        ),
+        "money": None if mixed else money,
+        "mixed_models": mixed,
+        "table": assistant.table_view(),
     }
 
 
@@ -171,6 +190,7 @@ async def put_settings(
 ) -> dict[str, Any]:
     sent = payload.model_fields_set
     keep = assistant_settings.KEEP
+    assistant_models.check_card(payload.model, payload.public_models, payload.public_max_effort)
     await assistant_settings.save(
         db,
         model=payload.model,
@@ -189,6 +209,10 @@ async def put_settings(
             _decimal(payload.price_per_thousand_searches)
             if "price_per_thousand_searches" in sent
             else keep
+        ),
+        public_models=payload.public_models if payload.public_models is not None else keep,
+        public_max_effort=(
+            payload.public_max_effort if payload.public_max_effort is not None else keep
         ),
     )
     await db.commit()

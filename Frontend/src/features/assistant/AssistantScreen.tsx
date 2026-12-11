@@ -9,13 +9,22 @@ import {
     type AssistantSource,
 } from '@/api/assistant.api';
 import { assistantKeys } from '@/api/queryKeys';
-import { Button, EmptyState, LoadFailed, Skeleton, useConfirm, useToast } from '@/components/ui';
+import {
+    Button,
+    EmptyState,
+    LoadFailed,
+    Select,
+    Skeleton,
+    useConfirm,
+    useToast,
+} from '@/components/ui';
 
 import AnswerText from './AnswerText';
 import { SourcePicker, WEB_HINT } from './ClarifyForm';
 import { useClarifyForm } from './useClarifyForm';
 import { asksOf, parseAnswer } from './answerBlocks';
 import { useHandedQuestion } from './useHandedQuestion';
+import { PICK_HINT, useAssistantPick } from './useAssistantPick';
 
 /**
  * «Асистент» («ПМ-1a» D10): the person's conversations on the left with
@@ -36,6 +45,11 @@ import { useHandedQuestion } from './useHandedQuestion';
  * sends it the thread's web turns only), so with «В інтернеті» picked in a
  * thread that holds panel answers the composer says to write the question in
  * full: a state under the field, not a toast.
+ *
+ * «ПМ-2e» (P-198 D2): when the person may pick more than one pair, the
+ * composer carries «Модель» and «Рівень роздумів» (`useAssistantPick`) and
+ * every question, the form's included, is sent with the pick; each answer
+ * says under its text the pair it was made with («Opus 5.5 · високий»).
  */
 
 export const NO_KEY = 'Асистента не налаштовано: немає ключа API';
@@ -156,6 +170,7 @@ function Message({ message, form }: { message: AssistantMessage; form?: FormProp
                 <AnswerText text={text} />
             )}
             {message.sources && message.sources.length > 0 && <Sources pages={message.sources} />}
+            {message.made_with && <p className="m-0 text-xs text-ink-muted">{message.made_with}</p>}
         </div>
     );
 }
@@ -194,10 +209,15 @@ export default function AssistantScreen() {
 
     const searchOn = status.data?.web_search ?? false;
     const source: AssistantSource = searchOn ? picked : 'panel';
+    const choice = useAssistantPick(status.data?.choices);
+    // Sent only when offered: with one choice the question is today's request.
+    const sentPick = choice.offered ? choice.pick : null;
 
     const ask = useMutation({
         mutationFn: (question: { text: string; fromForm: boolean }) =>
-            assistantApi.ask(question.text, threadId, source),
+            sentPick
+                ? assistantApi.ask(question.text, threadId, source, sentPick)
+                : assistantApi.ask(question.text, threadId, source),
         onMutate: () => {
             setRefusal(null);
             setFormRefusal(null);
@@ -371,9 +391,36 @@ export default function AssistantScreen() {
                             disabled={ask.isPending || waiting}
                         />
                     )}
+                    {choice.offered && choice.pick && (
+                        <div className="flex flex-wrap items-end gap-3">
+                            {choice.models.length > 1 && (
+                                <Select
+                                    label="Модель"
+                                    selectSize="sm"
+                                    options={choice.models}
+                                    value={choice.pick.model}
+                                    onChange={(event) => choice.setModel(event.target.value)}
+                                    disabled={ask.isPending || waiting}
+                                />
+                            )}
+                            {choice.levels.length > 1 && (
+                                <Select
+                                    label="Рівень роздумів"
+                                    selectSize="sm"
+                                    options={choice.levels}
+                                    value={choice.pick.effort}
+                                    onChange={(event) => choice.setEffort(event.target.value)}
+                                    disabled={ask.isPending || waiting}
+                                />
+                            )}
+                        </div>
+                    )}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div id="assistant-note" className="flex flex-col gap-1">
                             <p className="m-0 text-xs text-ink-muted">{COMPOSER_NOTE}</p>
+                            {choice.offered && (
+                                <p className="m-0 text-xs text-ink-muted">{PICK_HINT}</p>
+                            )}
                             {source === 'web' && (
                                 <p className="m-0 text-xs text-ink-muted">{WEB_HINT}</p>
                             )}

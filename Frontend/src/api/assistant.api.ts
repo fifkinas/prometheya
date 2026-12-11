@@ -14,7 +14,21 @@ import { validate } from '@/api/validate';
  * «ПМ-2b»: a question carries `source` («Де шукати»: the panel or the
  * internet); an answer made with the search carries the pages it cites,
  * `sources`, taken by the server from the API's citation objects.
+ *
+ * «ПМ-2e» (P-198 D2): the status says what THIS person may pick for «Модель»
+ * and «Рівень роздумів» (`choices`), a question may carry the pick, and an
+ * answer says the pair it was made with (`made_with`, «Opus 5.5 · високий»).
+ * The server checks every pick against its own table; the screen only offers.
  */
+
+const AssistantChoiceSchema = z.object({ id: z.string(), name: z.string() });
+
+export const AssistantChoicesSchema = z.object({
+    /** The models this person may pick, each with the levels they may pick for it. */
+    models: z.array(AssistantChoiceSchema.extend({ levels: z.array(AssistantChoiceSchema) })),
+    /** The pair an ask without a pick is made with: the card's model at «Середній». */
+    default: z.object({ model: z.string(), effort: z.string() }),
+});
 
 export const AssistantStatusSchema = z.object({
     status: z.string(),
@@ -22,6 +36,7 @@ export const AssistantStatusSchema = z.object({
     can_manage: z.boolean(),
     /** «Пошук в інтернеті» is on: the screen offers «Де шукати». */
     web_search: z.boolean(),
+    choices: AssistantChoicesSchema,
 });
 
 export const AssistantSourceSchema = z.enum(['panel', 'web']);
@@ -41,6 +56,8 @@ export const AssistantMessageSchema = z.object({
     /** The pages a web answer cites, one to eight; null otherwise. */
     sources: z.array(AssistantPageSchema).nullable(),
     web_searches: z.number(),
+    /** «Opus 5.5 · високий» under an answer; null on a question and on an older answer. */
+    made_with: z.string().nullable(),
     created_at: z.string().nullable(),
 });
 
@@ -76,6 +93,10 @@ export const AssistantSettingsSchema = z.object({
     web_search_enabled: z.boolean(),
     web_searches_per_day: z.number(),
     price_per_thousand_searches: z.number().nullable(),
+    /** «Моделі для всіх»: the models besides the card's own that everybody may pick. */
+    public_models: z.array(z.string()),
+    /** «Найвищий рівень для всіх». */
+    public_max_effort: z.string(),
 });
 
 export const AssistantCardSchema = z.object({
@@ -92,8 +113,18 @@ export const AssistantCardSchema = z.object({
     }),
     /** The plant's internet searches today, what «Пошуків на день» is checked against. */
     today_searches: z.number(),
-    /** Only when a price per million is typed (searches added when theirs is); its currency. */
+    /**
+     * Only when a price per million is typed (searches added when theirs is)
+     * and every answer of the month came from the card's model; its currency.
+     */
     money: z.number().nullable(),
+    /** Answers of the month came from several models: the money line gives way to a sentence. */
+    mixed_models: z.boolean(),
+    /** The server's whole table: the card's «Модель» and its two pick fields. */
+    table: z.object({
+        models: z.array(AssistantChoiceSchema),
+        levels: z.array(AssistantChoiceSchema),
+    }),
 });
 
 export type AssistantStatus = z.infer<typeof AssistantStatusSchema>;
@@ -103,6 +134,12 @@ export type AssistantThread = z.infer<typeof AssistantThreadSchema>;
 export type AssistantCard = z.infer<typeof AssistantCardSchema>;
 export type AssistantSource = z.infer<typeof AssistantSourceSchema>;
 export type AssistantPage = z.infer<typeof AssistantPageSchema>;
+export type AssistantChoices = z.infer<typeof AssistantChoicesSchema>;
+/** A pick at the composer: a model id and a level id, both from `choices`. */
+export interface AssistantPick {
+    model: string;
+    effort: string;
+}
 export type AssistantSettingsInput = Omit<
     z.infer<typeof AssistantSettingsSchema>,
     'updated_at' | 'updated_by'
@@ -130,11 +167,18 @@ export const assistantApi = {
         return validate(Envelope(AssistantThreadSchema), data, 'assistant/thread GET').data;
     },
 
-    ask: async (text: string, threadId: number | null, source: AssistantSource = 'panel') => {
+    /** `pick` only when the composer offered one: without it the server's default pair. */
+    ask: async (
+        text: string,
+        threadId: number | null,
+        source: AssistantSource = 'panel',
+        pick?: AssistantPick,
+    ) => {
         const data = await api.post<unknown>('/api/v1/assistant/questions', {
             text,
             thread_id: threadId,
             source,
+            ...(pick ? { model: pick.model, effort: pick.effort } : {}),
         });
         return validate(AskAnswerSchema, data, 'assistant/questions POST');
     },

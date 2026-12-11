@@ -41,6 +41,13 @@ A web answer never sees a panel turn (P-197 D2): its history is the thread's
 web pairs only, so an answer that read the plant's figures never rides into
 a request whose search queries leave the plant.
 
+The model and the level of thought («ПМ-2e», P-198 D2): a question may name
+a pair, checked by `assistant_models.resolve` against the code's one table and
+the asker's allowance, and written on the answer row when it is accepted.
+Absent, the pair is the card's model at «Середній», which is today's request.
+The answer's request, its time limit (the HTTP client's and the `wait_for`
+around it) and the sweep all read the row's own pair.
+
 What leaves the plant (D5, `docs/assistant.md`): the instructions, the manual,
 the latest «Нововведення» lines, the person's own words in this thread (a web
 answer: only its web turns), and the aggregates the tools return. Never a name from the database, a phone or a
@@ -69,12 +76,15 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 import anthropic
-from sqlalchemy import CursorResult, and_, delete, func, or_, select, update
+from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from core import assistant_models
 from core.errors import ConflictError, DomainError, NotFoundError, ValidationError
 from core.logger import logger
+from core.permissions import Permission
+from core.security import permissions_for
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AssistantMessage, AssistantThread, Worker
@@ -94,16 +104,32 @@ ROUTES_FILE = DATA_DIR / "routes.json"
 open_session = AsyncSessionLocal
 
 MAX_TOOL_ROUNDS = 4
-MAX_TOKENS = 8000
-TIMEOUT_SECONDS = 60
+# Today's pair, the card's default model at «Середній» («ПМ-2e»): its request's
+# output ceiling and the answer's limit. Every other pair reads its own from
+# `core/assistant_models.py`; these name today's for the docs and the tests.
+MAX_TOKENS = assistant_models.MAX_TOKENS[assistant_models.DEFAULT_LEVEL]
+TIMEOUT_SECONDS = assistant_models.limit_seconds(
+    assistant_models.DEFAULT_MODEL, assistant_models.DEFAULT_LEVEL, web=False
+)
 # Twice the answer's own limit: no live task can still be making an answer
 # this old, so one this old belonged to a process that is gone.
 STALE_AFTER = timedelta(seconds=2 * TIMEOUT_SECONDS)
 # An answer that searches the internet («ПМ-2b»): the searches run inside the
 # service's own request, and a long turn comes back as `pause_turn` to be
 # continued, all inside this one limit.
-WEB_TIMEOUT_SECONDS = 180
+WEB_TIMEOUT_SECONDS = assistant_models.limit_seconds(
+    assistant_models.DEFAULT_MODEL, assistant_models.DEFAULT_LEVEL, web=True
+)
 WEB_STALE_AFTER = timedelta(seconds=2 * WEB_TIMEOUT_SECONDS)
+# The youngest a pending answer can be and still be stale: twice the
+# shortest limit any pair, or a row with none, has.
+YOUNGEST_STALE = timedelta(
+    seconds=2
+    * min(
+        assistant_models.LEGACY_SECONDS,
+        *(min(model.limits.values()) for model in assistant_models.MODELS),
+    )
+)
 # `pause_turn` continuations of one answer; past it, what was written stands.
 MAX_PAUSES = 5
 # The plant-wide advisory lock under which a web question's searches are
@@ -118,7 +144,6 @@ MAX_QUESTION = 2000
 HISTORY_PAIRS = 10
 # The newest «Нововведення» lines in the prompt; older ones through the tool.
 CHANGES_IN_PROMPT = 60
-EFFORT = "medium"
 
 # Models that take the server-side refusal fallback (the `claude-api` skill).
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -193,14 +218,14 @@ def _read_key() -> str | None:
     return key or None
 
 
-def make_client(key: str) -> Any:
+def make_client(key: str, timeout: float = assistant_models.LONGEST_SECONDS) -> Any:
     """The API client. Replaced by a refusing stub in every test.
 
-    The HTTP timeout is the longest answer's: one request of a web answer can
-    run its searches inside it. Each answer's own limit is the `wait_for`
-    around it, `TIMEOUT_SECONDS` or `WEB_TIMEOUT_SECONDS`.
+    The HTTP timeout is the answer's own limit («ПМ-2e»): no request of an
+    answer may outlast the whole answer, and a web answer's searches run
+    inside its requests. The same limit is the `wait_for` around the answer.
     """
-    return anthropic.AsyncAnthropic(api_key=key, timeout=WEB_TIMEOUT_SECONDS, max_retries=1)
+    return anthropic.AsyncAnthropic(api_key=key, timeout=timeout, max_retries=1)
 
 
 # --- the prompt ------------------------------------------------------------
@@ -233,7 +258,8 @@ questions and nothing else: one opening sentence, then from 5 to 10 questions, e
 one changing what you would answer (the purpose, which battery or cell, the \
 conditions, the depth, what was already tried). Write every question as a line of \
 its own «Питання: ...» and directly under it a line «Варіанти: ... | ... | ...» \
-with two to four short ready answers.
+with two to four short ready answers. Order the questions from the most important \
+to the least: the person may stop answering after any of them.
   Then answer. When the answers come, or the person writes «Відповідайте без \
 уточнень», answer in full. Never ask a second round: where something is still \
 unknown, say which assumption you made.
@@ -395,12 +421,51 @@ async def _own_thread(db: AsyncSession, worker_id: int, thread_id: int) -> Assis
     return thread
 
 
+def can_manage(person: Worker) -> bool:
+    """Whether the person may pick any pair of the table: the card's own right."""
+    return Permission.MANAGE_ASSISTANT in permissions_for(person)
+
+
+def choices(settings: assistant_settings.Settings, manager: bool) -> dict[str, Any]:
+    """What the composer may offer this person, and the pair it starts on («ПМ-2e»)."""
+    picks = assistant_models.allowance(
+        settings.model, list(settings.public_models), settings.public_max_effort, manager
+    )
+    model, effort = assistant_models.default_pair(settings.model, picks)
+    return {
+        "models": [
+            {
+                "id": model_row.id,
+                "name": model_row.name,
+                "levels": [
+                    {"id": level, "name": assistant_models.LEVEL_NAMES[level]} for level in levels
+                ],
+            }
+            for model_row, levels in picks
+        ],
+        "default": {"model": model, "effort": effort},
+    }
+
+
+def table_view() -> dict[str, Any]:
+    """The whole table, for the «Система» card's «Модель» and its two pick fields."""
+    return {
+        "models": [{"id": model.id, "name": model.name} for model in assistant_models.MODELS],
+        "levels": [
+            {"id": level, "name": assistant_models.LEVEL_NAMES[level]}
+            for level in assistant_models.LEVELS
+        ],
+    }
+
+
 async def ask(
     db: AsyncSession,
     asker: Worker,
     text: str,
     thread_id: int | None,
     source: str = assistant_tools.SOURCE_PANEL,
+    model: str | None = None,
+    effort: str | None = None,
 ) -> tuple[AssistantThread, AssistantMessage, AssistantMessage, int]:
     """Check, then store the question and its empty answer. No commit -- the route commits.
 
@@ -408,6 +473,10 @@ async def ask(
     answer, 0 for a panel question. A question «В інтернеті» is refused,
     before anything is stored, while the switch is off or the plant has no
     search left for it today (P-195.4, P-197 D3).
+
+    `model` and `effort` are the composer's pick, either may be absent
+    («ПМ-2e»): checked against the table and the asker's allowance before
+    anything is stored, and the checked pair is written on the answer row.
     """
     question = text.strip()
     if not question:
@@ -422,6 +491,14 @@ async def ask(
     # One person's two tabs must not both slip under the day's limit.
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("assistant_ask"), asker.id)))
     settings = await assistant_settings.load(db)
+    made_with = assistant_models.resolve(
+        settings.model,
+        list(settings.public_models),
+        settings.public_max_effort,
+        can_manage(asker),
+        model,
+        effort,
+    )
     if await _questions_today(db, asker.id) >= settings.questions_per_day:
         raise LimitReachedError(LIMIT, code="limit")
     month = await assistant_settings.month_usage(db)
@@ -460,7 +537,12 @@ async def ask(
     db.add(asked)
     await db.flush()
     answer = AssistantMessage(
-        thread_id=thread.id, role="assistant", status="pending", created_at=now
+        thread_id=thread.id,
+        role="assistant",
+        status="pending",
+        created_at=now,
+        model=made_with[0],
+        effort=made_with[1],
     )
     db.add(answer)
     await db.flush()
@@ -597,7 +679,6 @@ class _Usage:
     def __init__(self) -> None:
         self.input = self.output = self.cache_read = self.cache_write = 0
         self.web_searches = 0
-        self.model: str | None = None
 
     def add(self, response: Any) -> None:
         usage = response.usage
@@ -610,7 +691,6 @@ class _Usage:
         # from the blocks, which a refused search also produces.
         server = getattr(usage, "server_tool_use", None)
         self.web_searches += int(_field(server, "web_search_requests") or 0) if server else 0
-        self.model = getattr(response, "model", None) or self.model
 
 
 async def _create(
@@ -619,14 +699,18 @@ async def _create(
     asker: Worker,
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]],
+    effort: str = assistant_models.DEFAULT_LEVEL,
 ) -> Any:
+    """One request. `thinking` is never named: on every model of the table an
+    omitted one runs adaptive, and `output_config.effort` is the one control
+    (the `claude-api` skill, «Thinking & Effort»)."""
     request: dict[str, Any] = {
         "model": model,
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": assistant_models.MAX_TOKENS[effort],
         "system": system_blocks(asker),
         "tools": tools,
         "messages": messages,
-        "output_config": {"effort": EFFORT},
+        "output_config": {"effort": effort},
     }
     if model in FALLBACK_MODELS:
         return await client.beta.messages.create(
@@ -728,6 +812,7 @@ async def _converse(
     usage: _Usage,
     source: str = assistant_tools.SOURCE_PANEL,
     searches: int = 0,
+    effort: str = assistant_models.DEFAULT_LEVEL,
 ) -> tuple[str | None, list[dict[str, str]] | None]:
     """The tool loop: the answer's text (None when the model gave none) and its pages.
 
@@ -769,7 +854,7 @@ async def _converse(
             ]
             carried = _without_thinking(carried)
         declared = tools
-        response = await _create(client, model, asker, messages, tools)
+        response = await _create(client, model, asker, messages, tools, effort)
         usage.add(response)
         if response.stop_reason == "refusal":
             return REFUSED_ANSWER, None
@@ -831,9 +916,10 @@ async def _finish(
         values.update(status="done", text=text, error_code=None, sources=sources)
     else:
         values.update(status="failed", error_code=error or ERROR_UNAVAILABLE)
+    # The pair stays as the accept wrote it («ПМ-2e»): the line under the
+    # answer and the card's money line read what was asked for.
     if usage is not None:
         values.update(
-            model=usage.model,
             input_tokens=usage.input,
             output_tokens=usage.output,
             cache_read_tokens=usage.cache_read,
@@ -899,19 +985,32 @@ async def answer(answer_id: int, searches: int = 0) -> None:
             ).one()
             source = asked_source or assistant_tools.SOURCE_PANEL
             web = source == assistant_tools.SOURCE_WEB
+            # The pair the accept checked and wrote; a row without one (a
+            # question accepted before «ПМ-2e» and still pending) is today's.
+            model, effort = _pair_of(row, settings)
+            limit = assistant_models.limit_seconds(row.model, row.effort, web)
             messages = await _history(db, thread.id, before=answer_id, source=source)
             messages.append(
                 {"role": "user", "content": f"Сьогодні {today_kyiv().isoformat()}.\n\n{question}"}
             )
-            client = make_client(key)
+            client = make_client(key, timeout=limit)
             del key
             if web:
                 await _set_reading(db, answer_id, WEB_READING)
             text, sources = await asyncio.wait_for(
                 _converse(
-                    db, client, settings.model, asker, messages, answer_id, usage, source, searches
+                    db,
+                    client,
+                    model,
+                    asker,
+                    messages,
+                    answer_id,
+                    usage,
+                    source,
+                    searches,
+                    effort,
                 ),
-                timeout=WEB_TIMEOUT_SECONDS if web else TIMEOUT_SECONDS,
+                timeout=limit,
             )
             await _finish(db, answer_id, text=text, error=None, usage=usage, sources=sources)
         except anthropic.BadRequestError as exc:
@@ -930,6 +1029,15 @@ async def answer(answer_id: int, searches: int = 0) -> None:
         except Exception:
             logger.exception("[ASSISTANT] Answer %s broke off", answer_id)
             await _fail_quietly(db, answer_id, usage)
+
+
+def _pair_of(row: AssistantMessage, settings: assistant_settings.Settings) -> tuple[str, str]:
+    """The model and the level an answer row is made with, from the table only."""
+    known = assistant_models.BY_ID.get(row.model or "")
+    effort = row.effort
+    if known is not None and effort is not None and effort in known.limits:
+        return known.id, effort
+    return settings.model, assistant_models.DEFAULT_LEVEL
 
 
 def _search_refused(exc: anthropic.BadRequestError) -> bool:
@@ -968,6 +1076,13 @@ def message_view(message: AssistantMessage) -> dict[str, Any]:
         "source": message.source,
         "sources": message.sources,
         "web_searches": message.web_searches,
+        # «ПМ-2e»: «Opus 5.5 · високий» under an answer; None on a question and
+        # on an answer from before the pair was kept.
+        "made_with": (
+            assistant_models.made_with(message.model, message.effort)
+            if message.role == "assistant"
+            else None
+        ),
         "created_at": message.created_at.isoformat() if message.created_at else None,
     }
 
@@ -1085,9 +1200,12 @@ async def purge_old_conversations() -> None:
 async def sweep_stale(db: AsyncSession) -> int:
     """Fail every answer pending longer than twice its own limit; how many. No commit.
 
-    The limit is the source's: `STALE_AFTER` for an answer from the panel,
-    `WEB_STALE_AFTER` for one whose question asked for the internet -- read
-    from the question, the thread's last one before the answer.
+    The limit is the row's own («ПМ-2e»): its pair's in the code's table, plus
+    the internet's share when its question asked for the internet (read from
+    the question, the thread's last one before the answer); a row without a
+    pair has today's, `STALE_AFTER` or `WEB_STALE_AFTER`. A pending answer is
+    one per person, so the few old enough to be candidates are read and each
+    is weighed against its own limit.
 
     The state is the one a failed answer already has (`failed`, `unavailable`):
     the page draws «Сервіс відповідей недоступний. Спробуйте за хвилину», stops
@@ -1095,22 +1213,33 @@ async def sweep_stale(db: AsyncSession) -> int:
     process that spent them is gone and never reported them.
     """
     now = now_kyiv()
-    asked_source = _asked_source()
+    candidates = (
+        await db.execute(
+            select(
+                AssistantMessage.id,
+                AssistantMessage.model,
+                AssistantMessage.effort,
+                AssistantMessage.created_at,
+                _asked_source().label("asked_source"),
+            ).where(
+                AssistantMessage.status == "pending",
+                AssistantMessage.created_at < now - YOUNGEST_STALE,
+            )
+        )
+    ).all()
+    stale: list[int] = []
+    for row in candidates:
+        web = row.asked_source == assistant_tools.SOURCE_WEB
+        limit = assistant_models.limit_seconds(row.model, row.effort, web)
+        if row.created_at < now - timedelta(seconds=2 * limit):
+            stale.append(row.id)
+    if not stale:
+        return 0
     swept = list(
         (
             await db.execute(
                 update(AssistantMessage)
-                .where(
-                    AssistantMessage.status == "pending",
-                    or_(
-                        AssistantMessage.created_at < now - WEB_STALE_AFTER,
-                        and_(
-                            AssistantMessage.created_at < now - STALE_AFTER,
-                            func.coalesce(asked_source, assistant_tools.SOURCE_PANEL)
-                            != assistant_tools.SOURCE_WEB,
-                        ),
-                    ),
-                )
+                .where(AssistantMessage.id.in_(stale), AssistantMessage.status == "pending")
                 .values(
                     status="failed",
                     error_code=ERROR_UNAVAILABLE,

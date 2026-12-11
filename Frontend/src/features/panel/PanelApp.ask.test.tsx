@@ -64,7 +64,23 @@ vi.mock('@/features/control-panel/sections/WarehouseTab', () => ({
     default: () => <div>warehouse-tab-stub</div>,
 }));
 
-const READY = { status: 'success', configured: true, can_manage: false, web_search: false };
+// «ПМ-2e» added `choices`: today's one model at «Середній», so no picker is drawn.
+const READY = {
+    status: 'success',
+    configured: true,
+    can_manage: false,
+    web_search: false,
+    choices: {
+        models: [
+            {
+                id: 'claude-sonnet-5-5',
+                name: 'Sonnet 5.5',
+                levels: [{ id: 'medium', name: 'Середній' }],
+            },
+        ],
+        default: { model: 'claude-sonnet-5-5', effort: 'medium' },
+    },
+};
 
 function withSession(permissions: string[]) {
     vi.mocked(useManagementSession).mockReturnValue({

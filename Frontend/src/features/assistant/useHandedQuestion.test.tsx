@@ -26,7 +26,23 @@ vi.mock('@/api/assistant.api', () => ({
     },
 }));
 
-const READY = { status: 'success', configured: true, can_manage: false, web_search: false };
+// «ПМ-2e» added `choices`: today's one model at «Середній», so no picker is drawn.
+const READY = {
+    status: 'success',
+    configured: true,
+    can_manage: false,
+    web_search: false,
+    choices: {
+        models: [
+            {
+                id: 'claude-sonnet-5-5',
+                name: 'Sonnet 5.5',
+                levels: [{ id: 'medium', name: 'Середній' }],
+            },
+        ],
+        default: { model: 'claude-sonnet-5-5', effort: 'medium' },
+    },
+};
 
 const message = (over: Partial<AssistantMessage>): AssistantMessage => ({
     id: 1,
@@ -38,6 +54,7 @@ const message = (over: Partial<AssistantMessage>): AssistantMessage => ({
     source: null,
     sources: null,
     web_searches: 0,
+    made_with: null,
     created_at: '2026-12-11T10:00:00+02:00',
     ...over,
 });

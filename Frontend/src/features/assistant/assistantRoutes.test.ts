@@ -45,6 +45,10 @@ describe('assistantShown («ПМ-1a» D6)', () => {
         configured,
         can_manage: canManage,
         web_search: false,
+        choices: {
+            models: [{ id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', levels: [] }],
+            default: { model: 'claude-sonnet-5-5', effort: 'medium' },
+        },
     });
 
     it('shows the section with a key to everybody holding the right', () => {

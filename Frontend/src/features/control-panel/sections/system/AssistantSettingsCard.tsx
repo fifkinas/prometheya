@@ -3,7 +3,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { assistantApi, type AssistantCard } from '@/api/assistant.api';
 import { assistantKeys } from '@/api/queryKeys';
-import { Button, Card, CardHeader, Input, Skeleton, Switch, useToast } from '@/components/ui';
+import {
+    Button,
+    Card,
+    CardHeader,
+    Input,
+    Select,
+    Skeleton,
+    Switch,
+    useToast,
+} from '@/components/ui';
 
 /**
  * «Асистент» on «Система › Стан» («ПМ-1a» D7): the month's questions and
@@ -22,7 +31,16 @@ import { Button, Card, CardHeader, Input, Skeleton, Switch, useToast } from '@/c
  * line then adds, today's and the month's searches, and how many answers with
  * a search the budget typed here would carry at about 40 000 tokens each (a
  * hypothesis until measured, `docs/assistant.md`).
+ *
+ * «ПМ-2e» (P-198 D2): «Модель» is a choice from the server's table, and two
+ * fields say what everybody else may pick at the composer: «Моделі для всіх»
+ * (the card's own model is always among them) and «Найвищий рівень для всіх».
+ * The price is the card's model's, so once the month holds answers of other
+ * models the money line gives way to a sentence (`MIXED_MODELS`).
  */
+
+export const MIXED_MODELS =
+    'Цього місяця відповідали різні моделі: суму дивіться в консолі сервісу.';
 
 const NBSP = ' ';
 
@@ -34,7 +52,8 @@ function decimal(value: number): string {
     return value.toFixed(2).replace('.', ',');
 }
 
-type Field = 'model' | 'questions' | 'budget' | 'keep' | 'price' | 'perDay' | 'searchPrice';
+type Field =
+    'model' | 'topLevel' | 'questions' | 'budget' | 'keep' | 'price' | 'perDay' | 'searchPrice';
 
 /** What one answer with a search reads, by the design's estimate (P-195.1 item 9). */
 export const TOKENS_PER_WEB_ANSWER = 40_000;
@@ -47,6 +66,7 @@ function initial(card: AssistantCard): Record<Field, string> {
     const s = card.settings;
     return {
         model: s.model,
+        topLevel: s.public_max_effort,
         questions: String(s.questions_per_day),
         budget: String(s.monthly_token_budget),
         keep: String(s.keep_days),
@@ -69,6 +89,7 @@ export default function AssistantSettingsCard() {
     const toast = useToast();
     const [typed, setTyped] = useState<Partial<Record<Field, string>>>({});
     const [typedWeb, setTypedWeb] = useState<boolean | null>(null);
+    const [typedPublic, setTypedPublic] = useState<string[] | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
 
     const { data, isLoading, isError } = useQuery({
@@ -83,6 +104,7 @@ export default function AssistantSettingsCard() {
             queryClient.setQueryData(assistantKeys.settings(), answer);
             setTyped({});
             setTypedWeb(null);
+            setTypedPublic(null);
             toast.success('Налаштування асистента збережено');
         },
         onError: (error: Error) =>
@@ -91,6 +113,9 @@ export default function AssistantSettingsCard() {
 
     const values = data ? { ...initial(data), ...typed } : null;
     const web = typedWeb ?? data?.settings.web_search_enabled ?? false;
+    const ticked = typedPublic ?? data?.settings.public_models ?? [];
+    const tick = (id: string, on: boolean) =>
+        setTypedPublic(on ? [...ticked, id] : ticked.filter((one) => one !== id));
     const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : null);
     const budgetNow = (values && whole(values.budget)) ?? data?.settings.monthly_token_budget ?? 0;
 
@@ -112,7 +137,10 @@ export default function AssistantSettingsCard() {
             return;
         }
         save.mutate({
-            model: values.model.trim(),
+            model: values.model,
+            // The card's own model is always open to everybody; the list holds the others.
+            public_models: ticked.filter((id) => id !== values.model),
+            public_max_effort: values.topLevel,
             questions_per_day: questions,
             monthly_token_budget: budget,
             keep_days: keep,
@@ -172,6 +200,9 @@ export default function AssistantSettingsCard() {
                             {grouped(data.month.web_searches)}
                         </span>
                         .
+                        {data.mixed_models && data.settings.price_per_million !== null && (
+                            <> {MIXED_MODELS}</>
+                        )}
                         {data.money !== null && (
                             <>
                                 {' '}
@@ -184,7 +215,14 @@ export default function AssistantSettingsCard() {
                         )}
                     </p>
                     <div className="grid gap-3 sm:max-w-2xl sm:grid-cols-2">
-                        <Input label="Модель" {...field('model')} />
+                        <Select
+                            label="Модель"
+                            options={data.table.models.map((row) => ({
+                                value: row.id,
+                                label: row.name,
+                            }))}
+                            {...field('model')}
+                        />
                         <Input
                             label="Питань на людину за день"
                             inputMode="numeric"
@@ -205,6 +243,35 @@ export default function AssistantSettingsCard() {
                             inputMode="decimal"
                             hint="Порожньо: гроші не показуються."
                             {...field('price')}
+                        />
+                    </div>
+                    <div className="grid gap-3 sm:max-w-2xl sm:grid-cols-2">
+                        <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
+                            <legend className="pl-2 overline">Моделі для всіх</legend>
+                            {data.table.models.map((row) => (
+                                <label
+                                    key={row.id}
+                                    className="flex min-h-[44px] items-center gap-2 text-base text-ink"
+                                >
+                                    <input
+                                        type="checkbox"
+                                        className="h-5 w-5 accent-accent"
+                                        checked={row.id === values.model || ticked.includes(row.id)}
+                                        disabled={row.id === values.model}
+                                        onChange={(event) => tick(row.id, event.target.checked)}
+                                    />
+                                    {row.name}
+                                </label>
+                            ))}
+                        </fieldset>
+                        <Select
+                            label="Найвищий рівень для всіх"
+                            hint="Хто налаштовує асистента, вибирає будь-яку модель і рівень."
+                            options={data.table.levels.map((row) => ({
+                                value: row.id,
+                                label: row.name,
+                            }))}
+                            {...field('topLevel')}
                         />
                     </div>
                     <div className="flex flex-col gap-3 sm:max-w-2xl">
@@ -244,7 +311,11 @@ export default function AssistantSettingsCard() {
                         <Button
                             type="submit"
                             isLoading={save.isPending}
-                            disabled={Object.keys(typed).length === 0 && typedWeb === null}
+                            disabled={
+                                Object.keys(typed).length === 0 &&
+                                typedWeb === null &&
+                                typedPublic === null
+                            }
                         >
                             Зберегти налаштування
                         </Button>
