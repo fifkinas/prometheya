@@ -27,6 +27,7 @@ from database.models import (
 )
 from services import merge_settings
 from services.director_common import MANAGEMENT_SHIFT_LABEL, is_own_mark
+from services.own_shift import _touched as decided_row
 from services.production_service import ensure_settings
 from services.role_service import permission_predicate
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
@@ -132,20 +133,24 @@ async def get_live_attendance_board(
 
     **Even then, a draft's row nobody touched is not a mark** («ДФ-6», plan
     P-200, D1). A draft is born full: every person of the roster «був», 9
-    hours, with no `edited_by_id`. The foreman's save stamps every row of his
-    statement («Х-10») and «Перезаписати явку» stamps and locks the row it
-    writes, so a draft row with neither stamp nor lock is the panel's prefill,
-    not anybody's answer. Read as a mark, it stood as a «був» beside every
-    absence of the submitted statements: on 11.12.2026 the owner turned
-    «Показати чернетки» on and «Відсутні» read 0 while the submitted statements
-    held ten absences, because three accounts that lead no crew had each opened
-    a draft holding the whole plant as present, and each of those people read
-    «Бригадири не згодні» besides. So such a row is left out here, the one place
-    «На зміні», «Відсутні», the roster's filter, the disagreement, «У звіт піде»
-    and the person's card all read. A saved draft keeps every row, an
-    overwritten row stays, a person whose only rows are such defaults is not on
-    the board that day, and a day of drafts that hold nothing else reads empty,
-    as it does without the drafts. Without the drafts nothing changes.
+    hours, with no author. Read as a mark, that prefill stood as a «був»
+    beside every absence of the submitted statements: on 11.12.2026 the owner
+    turned «Показати чернетки» on and «Відсутні» read 0 while the submitted
+    statements held ten absences, because three accounts that lead no crew had
+    each opened a draft holding the whole plant as present, and each of those
+    people read «Бригадири не згодні» besides. So a draft's row counts only
+    when somebody decided it, by the repo's one test for that,
+    `own_shift._touched()` (imported here as `decided_row`): the prefill is the
+    row that is present, 9 hours, 0 minutes, with no reason, no note, no
+    author, no lock and no automatic self-mark, of a person who still exists.
+    The foreman's save stamps every row of his statement («Х-10»),
+    «Перезаписати явку» stamps and locks the row it writes, and any other
+    value is somebody's answer, stamped or not. The board is the one place
+    «На зміні», «Відсутні», the roster's filter, the disagreement, «У звіт
+    піде» and the person's card all read, so they agree with the panel's own
+    hand-in prune. A person whose only rows are prefills is not on the board
+    that day, and a day of drafts that hold nothing else reads empty, as it
+    does without the drafts. Without the drafts nothing changes.
 
     The same split already governs the day merge (admin_service._day_shifts)
     and the salary report - both read `closed`/`exported` only.
@@ -169,21 +174,10 @@ async def get_live_attendance_board(
     res_foremen = await db.execute(select(Worker.id, Worker.full_name))
     foremen_dict = {f.id: f.full_name for f in res_foremen.all()}
 
-    # «ДФ-6»: a draft's row with no author and no lock is the panel's prefill
-    # and stays out (the docstring's second paragraph). Added only when the day
-    # holds a draft, so the board without the drafts runs the query it always
-    # ran.
-    decided_only = (
-        [
-            or_(
-                Attendance.shift_id.notin_(draft_ids),
-                Attendance.edited_by_id.isnot(None),
-                Attendance.locked_at.isnot(None),
-            )
-        ]
-        if draft_ids
-        else []
-    )
+    # «ДФ-6»: a draft's row nobody decided is the panel's prefill and stays
+    # out (the docstring's second paragraph). Added only when the day holds a
+    # draft, so the board without the drafts runs the query it always ran.
+    decided_only = [or_(Attendance.shift_id.notin_(draft_ids), decided_row())] if draft_ids else []
 
     res_att = await db.execute(
         select(Attendance, Worker)

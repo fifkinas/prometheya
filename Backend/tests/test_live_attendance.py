@@ -575,3 +575,68 @@ async def test_a_day_of_only_untouched_drafts_reads_empty_with_the_drafts_shown(
         body = response.json()
         assert body["is_empty"] is True, f"drafts={drafts}: an opened draft filled the day"
         assert body["data"] == [], f"drafts={drafts}: a prefill reached the board"
+
+
+# The prefill is judged by `own_shift._touched()`, the test the panel's own
+# hand-in prune uses: anything but «був, 9 год, no note, no author, no lock, not
+# automatic» is somebody's answer, stamped or not. A narrower «has an author or
+# a lock» test dropped these rows from the board with the drafts shown.
+
+
+async def _draft_row_of(db, make_worker, make_shift, *, own=False, **values):
+    """One unstamped, unlocked row in a draft, and the person it is about."""
+    foreman = await make_worker("sub_admin")
+    person = foreman if own else await make_worker("worker")
+    draft_shift = await make_shift(foreman, status="draft")
+    db.add(Attendance(shift_id=draft_shift.id, worker_id=person.id, minutes=0, **values))
+    await db.flush()
+    return person
+
+
+async def test_an_automatic_self_mark_in_a_draft_stays_a_mark(db, make_worker, make_shift):
+    """The holder's own row his submit wrote (`is_auto_self`) carries no author;
+    a recall turns its shift back into a draft and the row stays there."""
+    person = await _draft_row_of(
+        db, make_worker, make_shift, own=True, is_present=True, hours=9, is_auto_self=True
+    )
+
+    row = await _row_of(db, person.id)
+
+    assert row is not None, "the holder's own automatic row was read as a prefill"
+    assert len(row["marks"]) == 1
+    assert row["marks"][0]["is_auto"] is True
+    assert row["marks"][0]["is_preliminary"] is True
+
+
+async def test_an_unstamped_absence_in_a_draft_stays_a_mark(db, make_worker, make_shift):
+    """«Не був» is never the prefill, whoever wrote it: a row marked before the
+    stamp existed (29.10.2026) has no author and is still an answer."""
+    person = await _draft_row_of(
+        db, make_worker, make_shift, is_present=False, hours=0, absence_reason="personal"
+    )
+
+    row = await _row_of(db, person.id)
+
+    assert row is not None, "an absence in a draft was read as a prefill"
+    assert len(row["marks"]) == 1
+    assert row["merged"]["is_present"] is False
+    assert row["merged"]["absence_reason"] == "personal"
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"is_present": True, "hours": 6},
+        {"is_present": True, "hours": 9, "comment": "пішов о 15:00"},
+    ],
+    ids=["other-hours", "a-note"],
+)
+async def test_a_draft_row_with_other_hours_or_a_note_stays_a_mark(
+    db, make_worker, make_shift, values
+):
+    person = await _draft_row_of(db, make_worker, make_shift, **values)
+
+    row = await _row_of(db, person.id)
+
+    assert row is not None, f"{values} in a draft was read as a prefill"
+    assert len(row["marks"]) == 1
