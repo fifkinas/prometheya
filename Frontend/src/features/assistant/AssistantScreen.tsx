@@ -12,7 +12,8 @@ import { assistantKeys } from '@/api/queryKeys';
 import { Button, EmptyState, LoadFailed, Skeleton, useConfirm, useToast } from '@/components/ui';
 
 import AnswerText from './AnswerText';
-import { SourcePicker, useClarifyForm, WEB_HINT } from './ClarifyForm';
+import { SourcePicker, WEB_HINT } from './ClarifyForm';
+import { useClarifyForm } from './useClarifyForm';
 import { asksOf, parseAnswer } from './answerBlocks';
 
 /**

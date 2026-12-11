@@ -11,7 +11,11 @@ import { routeTarget } from './assistantRoutes';
  * that follows no question stays text.
  */
 
-export type AskBlock = { kind: 'ask'; question: string; options: string[] };
+export interface AskBlock {
+    kind: 'ask';
+    question: string;
+    options: string[];
+}
 
 export type Block =
     | { kind: 'paragraph'; lines: string[] }
