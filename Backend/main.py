@@ -788,7 +788,7 @@ CONSTRAINT_MESSAGES = {
     # «Т-2b»: the table tablet's heartbeat row. The beat is an upsert, so the
     # unique answers only two pages that made the same id.
     "uq_station_tablets_device": "Цей планшет уже записано — оновіть сторінку «Пристрої»",
-    "fk_station_tablets_workplace": "Такого стола немає — оновіть сторінку стола",
+    "fk_station_tablets_workplace": "Такого столу немає - оновіть сторінку столу",
     "ck_station_tablets_battery": "Заряд планшета — від 0 до 100 відсотків",
     "ck_station_tablets_unplugged_pair": (
         "«Не заряджається з» буває лише в планшета, відключеного від живлення"
@@ -1162,8 +1162,8 @@ CONSTRAINT_MESSAGES = {
     # and the sentence names the row that went and what to do next.
     # A label run at the assembly table (`created_by_id` is whoever holds it).
     "fk_battery_units_created_by": (
-        "Людину, закріплену за столом складання, не знайдено — "
-        "прив'яжіться до стола ще раз і повторіть друк"
+        "Людину, закріплену за столом складання, не знайдено - "
+        "прив'яжіться до столу ще раз і повторіть друк"
     ),
     "fk_battery_units_order": (
         "Замовлення, під яке друкуються наклейки, не знайдено — "
@@ -1208,17 +1208,17 @@ CONSTRAINT_MESSAGES = {
     ),
     # One press of a print button.
     "fk_label_runs_workplace": (
-        "Стіл, з якого надіслано друк, не знайдено — оновіть сторінку стола і надрукуйте ще раз"
+        "Стіл, з якого надіслано друк, не знайдено - оновіть сторінку столу і надрукуйте ще раз"
     ),
     "fk_label_runs_actor": "Вашу картку не знайдено — увійдіть ще раз і повторіть друк",
     "fk_label_runs_parent": "Запуск друку, який передруковують, не знайдено — оновіть сторінку",
     "fk_label_runs_battery": (
-        "Виріб, для якого друкують наклейки, не знайдено — оновіть сторінку стола"
+        "Виріб, для якого друкують наклейки, не знайдено - оновіть сторінку столу"
     ),
     "fk_label_runs_order": (
-        "Замовлення, за яким друкують наклейки, не знайдено — оновіть сторінку стола"
+        "Замовлення, за яким друкують наклейки, не знайдено - оновіть сторінку столу"
     ),
-    "fk_label_run_items_run": "Запуск друку не знайдено — оновіть сторінку стола",
+    "fk_label_run_items_run": "Запуск друку не знайдено - оновіть сторінку столу",
     # «Ставки зарплати»: who added, re-priced or wrote off a rate.
     "fk_pay_rate_amounts_set_by_id": (
         "Вашу картку не знайдено — увійдіть ще раз і збережіть суму ставки повторно"
@@ -1276,8 +1276,8 @@ CONSTRAINT_MESSAGES = {
     ),
     # A scan credited to whoever is bound to the table.
     "fk_stage_events_worker": (
-        "Людину, закріплену за цим столом, не знайдено — "
-        "прив'яжіться до стола ще раз і відскануйте виріб повторно"
+        "Людину, закріплену за цим столом, не знайдено - "
+        "прив'яжіться до столу ще раз і відскануйте виріб повторно"
     ),
     # A person's own settings, photo and personal rate.
     "fk_worker_notification_prefs_worker_id": (
@@ -1311,7 +1311,7 @@ CONSTRAINT_MESSAGES = {
         "Вашу картку не знайдено — увійдіть ще раз і посадіть людину за стіл повторно"
     ),
     "fk_workplace_bindings_workplace": (
-        "Стіл, за який закріплюють людину, не знайдено — оновіть сторінку стола і повторіть"
+        "Стіл, за який закріплюють людину, не знайдено - оновіть сторінку столу і повторіть"
     ),
     # «ПМ-1a»: the panel's assistant.
     "fk_assistant_threads_worker_id": "Картку людини не знайдено — розмову не створено",

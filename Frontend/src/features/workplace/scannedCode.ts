@@ -22,10 +22,10 @@ const SERIAL_RE = /^[0-9]{10}$/;
 /** What a person may type for a pack: its short form, one to ten digits («З-12»). */
 const TYPED_SERIAL_RE = /^[0-9]{1,10}$/;
 
-export const SCANNED_A_UNIT = 'Це етикетка виробу, а не стола. Наведіть камеру на наклейку стола.';
+export const SCANNED_A_UNIT = 'Це етикетка виробу, а не столу. Наведіть камеру на наклейку столу.';
 /** For «Знайти виріб»: the table screen's code is not a pack. */
-export const SCANNED_A_LOGIN = 'Це код з екрана стола, а не етикетка виробу.';
-export const SCANNED_NOTHING = 'Це не наклейка стола.';
+export const SCANNED_A_LOGIN = 'Це код з екрана столу, а не етикетка виробу.';
+export const SCANNED_NOTHING = 'Це не наклейка столу.';
 /** The server's own sentence for a malformed code (`WORKPLACE_CODE_RULE`). */
 export const CODE_RULE = 'Код столу — латиниця, цифри й підкреслення, до 16 символів';
 
@@ -89,7 +89,7 @@ export function readTableCode(raw: string, typed = false): ScannedTable {
     return { refusal: typed ? CODE_RULE : SCANNED_NOTHING };
 }
 
-export const SCANNED_A_TABLE = 'Це наклейка стола, а не етикетка виробу.';
+export const SCANNED_A_TABLE = 'Це наклейка столу, а не етикетка виробу.';
 export const SERIAL_RULE = 'Серійний номер — це десять цифр з етикетки виробу.';
 
 export type ScannedSerial = { serial: string } | { refusal: string };

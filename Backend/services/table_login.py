@@ -47,11 +47,11 @@ from services.auth_service import SCREEN_GONE as SCREEN_GONE
 from services.presence import NOT_PRESENT_REFUSAL, present_today
 from services.ws_manager import QrSession, manager
 
-CODE_USED = "Код уже використано — відскануйте новий код з екрана"
+CODE_USED = "Код уже використано - відскануйте новий код з екрана"
 # `SCREEN_GONE` lives in `auth_service` since «СК-9b» and is re-exported from
 # the import above: one sentence for a dead code or a screen off its socket,
 # whichever door the code went through.
-WRONG_TABLE = "Код з екрана належить іншому столу — відскануйте код цього столу"
+WRONG_TABLE = "Код з екрана належить іншому столу - відскануйте код цього столу"
 
 BOUND = "bound"
 OCCUPIED = "occupied"
@@ -104,7 +104,7 @@ def note_place(db: AsyncSession, worker: Worker, workplace_code: str, geo: Geo |
         worker_id=worker.id,
         actor_name=worker.full_name,
         action_type="other",
-        details=f"Відсканував код стола «{workplace_code}»: {line}",
+        details=f"Відсканував код столу «{workplace_code}»: {line}",
     )
 
 

@@ -155,7 +155,7 @@ function PagesWithoutPc({
         <Card padding="md" className="min-w-0">
             <CardHeader
                 title="Сторінки без ПК у списку"
-                subtitle="Сторінка стола, чия адреса не збігається з жодним ПК. Перенести її можна так само."
+                subtitle="Сторінка столу, чия адреса не збігається з жодним ПК. Перенести її можна так само."
             />
             <ul className="m-0 list-none divide-y divide-line p-0">
                 {pages.map((page) => (

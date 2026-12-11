@@ -252,7 +252,7 @@ describe('PersonnelInspector in «Люди»', () => {
 
         expect(screen.getByText('Упаковка 1_1')).toBeInTheDocument();
         expect(screen.getByText('p1_1')).toBeInTheDocument();
-        expect(screen.getByText(/Цього стола ще немає в книзі залу/)).toBeInTheDocument();
+        expect(screen.getByText(/Цього столу ще немає в книзі залу/)).toBeInTheDocument();
     });
 
     it('says who sits at the table now, from the table itself', async () => {

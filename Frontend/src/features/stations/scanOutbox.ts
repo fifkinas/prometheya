@@ -81,7 +81,7 @@ export const CHAIN_WAIT_GIVE_UP_MS = 24 * 60 * 60_000;
 /** What a 429 or a 409 without `retry_after` waits before the next try. */
 const RETRY_LATER_MS = 60_000;
 
-export const OUTBOX_FULL = 'Черга повна (500) — зупиніться і покличте бригадира';
+export const OUTBOX_FULL = 'Черга повна (500) - зупиніться і покличте бригадира';
 const NOT_KEPT =
     "Сервер не відповідає, і зберегти скан на цьому пристрої не вдалося. Відскануйте ще раз, коли зв'язок повернеться.";
 

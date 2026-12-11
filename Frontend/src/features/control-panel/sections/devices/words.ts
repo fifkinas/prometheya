@@ -723,7 +723,7 @@ export function boundLine(page: StationPage): string | null {
 }
 
 /** «О-4c»: the server's `station_pages.PAGE_UNSEATED`, for an answer that did not carry it. */
-export const PAGE_UNSEATED = 'ПК ще не знає свого стола';
+export const PAGE_UNSEATED = 'ПК ще не знає свого столу';
 
 /**
  * The table a PC's page shows now, and how long ago its last beat came — or,

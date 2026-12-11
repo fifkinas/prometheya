@@ -422,7 +422,7 @@ async def test_a_new_phone_gets_no_session_and_spends_no_code(
     body = resp.json()
     assert body["status"] == "confirm_device"
     assert body["via"] == "telegram"
-    assert body["title"] == "Новий телефон — потрібне підтвердження"
+    assert body["title"] == "Новий телефон - потрібне підтвердження"
     assert "Telegram" in body["line"]
     assert "worker_code" not in resp.cookies
     assert resp.cookies.get("worker_device") == stranger.device
@@ -762,7 +762,7 @@ async def test_the_chat_says_no_and_the_chief_is_told(
     assert second.trusted_at is None
     assert any("Вхід з нового телефону відхилено" in line for line in await _journal(db, welder.id))
     told = [text for to, text, _ in telegram if to == chief_chat]
-    assert told == ["Хтось намагався увійти як Зварник Сидоренко з нового телефону — відхилено"]
+    assert told == ["Хтось намагався увійти як Зварник Сидоренко з нового телефону - відхилено"]
     # The phone hears it on its next poll.
     resp = await client.get(f"{STATUS}/{request_id}", headers=phone.headers())
     assert resp.json()["status"] == "denied"
@@ -1389,7 +1389,7 @@ async def test_new_requests_are_limited_per_person(client, make_worker, screen, 
     resp = await _login(client, Phone(), contact, await _wall_code())
 
     assert resp.status_code == 429, resp.text
-    assert resp.json()["detail"] == "Забагато запитів на новий телефон — спробуйте за 10 хвилин"
+    assert resp.json()["detail"] == "Забагато запитів на новий телефон - спробуйте за 10 хвилин"
     assert telegram == []
 
 
@@ -1603,10 +1603,10 @@ def test_only_our_own_shape_is_a_cookie():
 # P-59: trust on first use is probation, not trust («СК-35», «СК-36»)
 # ---------------------------------------------------------------------------
 PROBATION_ANSWER = (
-    "Цей телефон довірений лише сьогодні — підтвердити інший можна через 2 години "
+    "Цей телефон довірений лише сьогодні - підтвердити інший можна через 2 години "
     "після входу або через керівника"
 )
-OWN_HAND = "Цей телефон у ваших руках — підтвердити його має сама людина або інший керівник"
+OWN_HAND = "Цей телефон у ваших руках - підтвердити його має сама людина або інший керівник"
 
 
 async def _age(db, worker_id: int, by: timedelta = timedelta(hours=2)) -> None:

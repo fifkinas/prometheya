@@ -368,7 +368,7 @@ export function seatedAt(items: readonly PersonnelItem[]): Map<number, Personnel
     return seats;
 }
 
-/** «Розставлено N з M; без стола: K» over the people the picker offers. */
+/** «Розставлено N з M; без столу: K» over the people the picker offers. */
 export function rosterCounts(
     roster: readonly StaffMember[],
     items: readonly PersonnelItem[],

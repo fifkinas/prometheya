@@ -224,7 +224,7 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
 });
 
 describe("LastScanFeedback — the scanner's own word («СК-6»)", () => {
-    const SLOW = 'Сканер повільний — перевірте кабель або USB-хаб';
+    const SLOW = 'Сканер повільний - перевірте кабель або USB-хаб';
 
     it('names a slow scanner under the accepted scan', () => {
         render(
@@ -248,7 +248,7 @@ describe("LastScanFeedback — the scanner's own word («СК-6»)", () => {
             />,
         );
         expect(
-            screen.getByText('Код закороткий: 4 символи, не 10 — відскануйте етикетку ще раз'),
+            screen.getByText('Код закороткий: 4 символи, не 10 - відскануйте етикетку ще раз'),
         ).toBeInTheDocument();
         expect(screen.queryByText(SLOW)).not.toBeInTheDocument();
 
@@ -260,7 +260,7 @@ describe("LastScanFeedback — the scanner's own word («СК-6»)", () => {
             />,
         );
         expect(
-            screen.getByText('Код закороткий: 5 символів, не 10 — відскануйте етикетку ще раз'),
+            screen.getByText('Код закороткий: 5 символів, не 10 - відскануйте етикетку ще раз'),
         ).toBeInTheDocument();
     });
 
@@ -453,7 +453,7 @@ describe('LastScanFeedback — the whole-screen flash it raises («СК-14»)', 
         rerender(null, { kind: 'short', length: 4 });
         expect(raise).toHaveBeenLastCalledWith({
             tone: 'refused',
-            text: 'Код закороткий: 4 символи, не 10 — відскануйте етикетку ще раз',
+            text: 'Код закороткий: 4 символи, не 10 - відскануйте етикетку ще раз',
         });
     });
 

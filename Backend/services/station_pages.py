@@ -128,12 +128,12 @@ end
 return {0, raw}
 """
 
-NO_SUCH_TABLE = "Стола «{code}» немає — перевірте адресу сторінки стола."
-BAD_DEVICE_ID = "Сторінка стола назвала себе невідомим ідентифікатором — перезавантажте її."
+NO_SUCH_TABLE = "Столу «{code}» немає - перевірте адресу сторінки столу."
+BAD_DEVICE_ID = "Сторінка столу назвала себе невідомим ідентифікатором - перезавантажте її."
 PAGES_UNAVAILABLE = "Стіл сторінки невідомий — Redis недоступний"
 PAGE_NOT_SEEN = "Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі"
 # «О-4c»: the page beats from the bare `/station`, so it shows no table yet.
-PAGE_UNSEATED = "ПК ще не знає свого стола"
+PAGE_UNSEATED = "ПК ще не знає свого столу"
 NO_SUCH_PAGE = "Такої сторінки вже немає — оновіть сторінку «Пристрої»."
 # The bench's own sentence (`useStationHoming.ts`), shared by both doors of
 # «О-4b»: a table somebody holds is released first, then the PC moves.

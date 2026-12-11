@@ -154,7 +154,7 @@ export const personnelApi = {
     },
 
     /**
-     * «Завантажити Excel» («И-6f»): the plan, «Без стола» and «Вільні столи».
+     * «Завантажити Excel» («И-6f»): the plan, «Без столу» and «Вільні столи».
      * An address the browser opens in a new tab rather than a blob: the session
      * cookie travels with it and the file name comes from the server.
      */

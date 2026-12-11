@@ -21,7 +21,7 @@ interface BoardItemViewProps {
     count?: number | undefined;
     /** A table card's table, read live; undefined while loading or once deleted. */
     table?: BoardTable | undefined;
-    /** False until the tables are read: «стола немає» cannot be said yet. */
+    /** False until the tables are read: «столу немає» cannot be said yet. */
     tablesLoaded?: boolean;
     /** A table card's rule in words: «Будь-хто», «Лише: …», «Закріплено: …». */
     chip?: string | undefined;
@@ -220,7 +220,7 @@ export default function BoardItemView({
                 const words = stub
                     ? `${label ?? stub.code} — ще немає в книзі залу`
                     : gone
-                      ? 'Стола немає в списку столів'
+                      ? 'Столу немає в списку столів'
                       : `${label ?? ''}${off ? ' — вимкнено' : ''}`;
                 return (
                     <TableFace
@@ -247,7 +247,7 @@ export default function BoardItemView({
                 >
                     <div className="flex items-baseline gap-2">
                         <span className="truncate text-sm font-semibold">
-                            {label ?? (gone ? 'Стола немає' : '…')}
+                            {label ?? (gone ? 'Столу немає' : '…')}
                         </span>
                         {code && (
                             <span className="shrink-0 font-mono text-xs text-ink-subtle">

@@ -126,7 +126,7 @@ async def export_board(
     db: AsyncSession = Depends(get_db),
     user: Worker = Depends(_may_arrange),
 ) -> StreamingResponse:
-    """«Завантажити Excel» («И-6f»): the plan, «Без стола» and «Вільні столи» in one workbook.
+    """«Завантажити Excel» («И-6f»): the plan, «Без столу» and «Вільні столи» in one workbook.
 
     The day reads as the board shows it: a day with no plan of its own is the
     default's content under that day's title.

@@ -208,7 +208,7 @@ describe('DossierRights and the first-password door', () => {
             await screen.findByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
         ).toBeInTheDocument();
         expect(
-            screen.getByText(/Людина сканує QR-код з екрана будь-якого стола/),
+            screen.getByText(/Людина сканує QR-код з екрана будь-якого столу/),
         ).toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: 'Відкрити вікно для пароля' }),

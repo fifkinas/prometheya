@@ -612,7 +612,7 @@ STATION_ROLLS = {
 
 UNKNOWN_ROLL = "Невідомий рулон. Оберіть 30x20, 58x40 або 65x20."
 TABLE_NOT_ASSEMBLY = "Власний принтер ставлять лише столу складання — це стіл «{label}»."
-TABLE_HAS_PRINTER = "У стола «{label}» уже є принтер «{printer}». Спершу відʼєднайте його."
+TABLE_HAS_PRINTER = "У столу «{label}» уже є принтер «{printer}». Спершу відʼєднайте його."
 NO_SUCH_AGENT = "Такого агента принтера немає."
 AGENT_ALREADY_REVOKED = "Цього агента вже відкликано."
 # «ПГ-2»: no stored key, or nothing to undo.

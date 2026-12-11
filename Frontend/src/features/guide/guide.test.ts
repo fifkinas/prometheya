@@ -32,7 +32,7 @@ describe('the guide source', () => {
 
     // Card "В-135" was answered "a": the foreman, no phone numbers.
     it('ends every failure with the foreman and nothing else', () => {
-        expect(GUIDE.last).toBe('Не допомогло — покличте бригадира.');
+        expect(GUIDE.last).toBe('Не допомогло - покличте бригадира.');
     });
 
     it('lets every «Не допомогло?» link lead to a card', () => {

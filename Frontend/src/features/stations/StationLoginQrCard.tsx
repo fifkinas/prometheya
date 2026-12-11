@@ -44,7 +44,7 @@ function LoginSymbol({
                 <QRCodeSVG
                     value={`${FRONTEND_URL}/?session=${sessionId}`}
                     size={QR_SIZE}
-                    title="QR-код стола для входу з телефону"
+                    title="QR-код столу для входу з телефону"
                     className="h-full w-full"
                 />
             ) : (
@@ -98,7 +98,7 @@ export default function StationLoginQrCard({ qr }: { qr: StationLoginQr }) {
     if (qr.locked) return null;
 
     return (
-        <section aria-label="Код стола" className="flex flex-col items-center gap-4">
+        <section aria-label="Код столу" className="flex flex-col items-center gap-4">
             <LoginSymbol sessionId={qr.sessionId} size="h-[min(52vmin,420px)]" />
             <div className="flex max-w-[36ch] flex-col gap-1 text-center">
                 <p className="text-st-header font-semibold text-ink">
@@ -371,7 +371,7 @@ function PlannedTile({
     return (
         <section
             ref={ref}
-            aria-label="Код стола"
+            aria-label="Код столу"
             data-testid="free-table-planned"
             className="grid h-full min-h-0 items-start"
             style={{ gridTemplateColumns: `${side}px minmax(0,1fr)`, columnGap: gap }}
@@ -437,7 +437,7 @@ export function LoginQrTile() {
     const posts = login.posts ?? [];
     return (
         <section
-            aria-label="Код стола"
+            aria-label="Код столу"
             data-testid="free-table-open"
             className="flex h-full min-h-0 items-center justify-center gap-[5vmin] portrait:flex-col"
         >

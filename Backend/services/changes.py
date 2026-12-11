@@ -63,7 +63,7 @@ KINDS: dict[str, str] = {
 # panel. An entry about one of them draws no «нове» dot anywhere: the station,
 # the cabinet and the tablets have no news surface.
 OUTSIDE_AREAS: dict[str, str] = {
-    "station": "Екран стола",
+    "station": "Екран столу",
     "cabinet": "Кабінет працівника",
     "phone": "Телефон",
     "tablet": "Планшет бригадира",

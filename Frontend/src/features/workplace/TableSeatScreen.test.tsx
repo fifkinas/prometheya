@@ -106,7 +106,7 @@ describe('TableSeatScreen', () => {
     });
 
     it("shows the server's sentence for a used code, as it came", () => {
-        const sentence = 'Цей код уже використано — відскануйте новий код з екрана стола';
+        const sentence = 'Цей код уже використано - відскануйте новий код з екрана столу';
         const open = renderSeat(seat({ result: 'used', detail: sentence, workplace: null }));
 
         expect(screen.getByRole('alert')).toHaveTextContent(sentence);
@@ -119,7 +119,7 @@ describe('TableSeatScreen', () => {
         renderSeat(
             seat({
                 result: 'used',
-                detail: 'Цей код уже використано — відскануйте новий код з екрана столу',
+                detail: 'Цей код уже використано - відскануйте новий код з екрана столу',
                 workplace: null,
             }),
         );

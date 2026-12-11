@@ -191,7 +191,7 @@ describe('the station screen follows who sits («Р-27r»)', () => {
         await occupantBecomes(view(null, { last_scan: assembledBy(A, '0000014430').event }));
 
         expect(await screen.findByText(FREE)).toBeInTheDocument();
-        expect(screen.getByRole('region', { name: 'Код стола' })).toBeInTheDocument();
+        expect(screen.getByRole('region', { name: 'Код столу' })).toBeInTheDocument();
         expect(screen.queryByTestId('scan-tile')).toBeNull();
         expect(screen.queryByText('Останнє сканування')).toBeNull();
         expect(screen.queryByText('Тестовенко Андрій')).toBeNull();

@@ -133,7 +133,7 @@ export default function NewPhoneScreen({ wait, onSignedIn, onLeave }: NewPhoneSc
                 ) : (
                     <p className="m-0">
                         Запит більше не чекає на відповідь. Наведіть камеру телефона на код на
-                        екрані стола, і запит піде знову.
+                        екрані столу, і запит піде знову.
                     </p>
                 )}
             </Frame>

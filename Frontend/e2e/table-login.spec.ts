@@ -21,7 +21,7 @@ import { BASE_URL, type Person, type SeedState } from './stack.ts';
  */
 
 /** The sentence the server sends (`Backend/services/table_login.py`), as the phone shows it. */
-const CODE_USED = 'Код уже використано — відскануйте новий код з екрана';
+const CODE_USED = 'Код уже використано - відскануйте новий код з екрана';
 
 /** What the station draws when a phone sat down (`features/stations/stationLogin.ts`). */
 const seatedLine = (name: string): string => `Вхід виконано — ${name} за столом`;
@@ -115,7 +115,7 @@ test.describe('the table code signs a phone in and seats it, on the real stack',
         // A free table that has done nothing yet: the code is the whole work area.
         await expect(
             station
-                .getByRole('region', { name: 'Код стола' })
+                .getByRole('region', { name: 'Код столу' })
                 .getByText(`Стіл «${seed.workplaces.door.label}» вільний`, { exact: true }),
         ).toBeVisible();
     });
@@ -171,7 +171,7 @@ test.describe('the table code signs a phone in and seats it, on the real stack',
         const window = station.getByRole('dialog', { name: `Вхід за стіл «${table.label}»` });
         await expect(
             window
-                .getByRole('region', { name: 'Код стола' })
+                .getByRole('region', { name: 'Код столу' })
                 .getByText('Код оновлюється сам', { exact: true }),
         ).toBeVisible();
         // The footer's «Закрити», not the corner's icon of the same name.

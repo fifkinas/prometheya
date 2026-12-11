@@ -307,7 +307,7 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
                     disabled={!editable}
                     onChange={setLongSession}
                     label="Вхід із паролем і Telegram"
-                    description="Замість сканування QR-коду з екрана стола. Такому набору потрібен прив'язаний Telegram, інакше людина не увійде взагалі"
+                    description="Замість сканування QR-коду з екрана столу. Такому набору потрібен прив'язаний Telegram, інакше людина не увійде взагалі"
                     className="rounded-lg border border-line px-3 py-2.5"
                 />
 

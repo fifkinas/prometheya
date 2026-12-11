@@ -1534,7 +1534,7 @@ function hallTableFace(
             monitor: Boolean(p.station_kind),
             tint,
             title: ghostRow
-                ? `Стола №${p.workplace_id} немає в списку столів`
+                ? `Столу №${p.workplace_id} немає в списку столів`
                 : `${p.label_uk ?? code} — ще немає в книзі залу`,
         };
     }

@@ -57,7 +57,7 @@ export default function PersonnelPicker({
             </p>
             {counts && (
                 <p className="m-0 text-sm font-semibold text-ink tnum">
-                    {`Розставлено ${counts.placed} з ${counts.total}; без стола: ${counts.without}`}
+                    {`Розставлено ${counts.placed} з ${counts.total}; без столу: ${counts.without}`}
                 </p>
             )}
             <Input

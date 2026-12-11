@@ -110,7 +110,7 @@ export default function HelpPage() {
         body = (
             <div className="flex flex-col gap-3">
                 <p className="text-base text-ink">
-                    Такої сторінки в допомозі немає — посилання застаріло.
+                    Такої сторінки в допомозі немає - посилання застаріло.
                 </p>
                 <Link
                     to="/help"
@@ -156,7 +156,7 @@ function SearchHits({
     if (hits.length === 0) {
         return (
             <p className="text-base text-ink">
-                Нічого не знайдено. Напишіть інакше або виберіть розділ — очистіть поле пошуку.
+                Нічого не знайдено. Напишіть інакше або виберіть розділ - очистіть поле пошуку.
             </p>
         );
     }

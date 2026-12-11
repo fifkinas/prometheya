@@ -81,7 +81,7 @@ export type StationFeedback =
 
 /** What a scan with nobody at the table is told («КЯ-13»). */
 export const UNATTRIBUTED_LINE =
-    'Записано, але нікому не зараховано — за столом нікого. Увійдіть бейджем або QR';
+    'Записано, але нікому не зараховано - за столом нікого. Увійдіть бейджем або QR';
 
 // Long enough to be seen from the next table, short enough that the colour
 // belongs to the scan that caused it and not to the one after.
@@ -274,7 +274,7 @@ interface LastScanFeedbackProps {
 
 function shortText(length: number): string {
     const word = plural(length, 'символ', 'символи', 'символів');
-    return `Код закороткий: ${length} ${word}, не 10 — відскануйте етикетку ще раз`;
+    return `Код закороткий: ${length} ${word}, не 10 - відскануйте етикетку ще раз`;
 }
 
 /**
@@ -567,7 +567,7 @@ export default function LastScanFeedback({
                         <OutboxList />
                         {notice?.kind === 'slow' && (
                             <p className={STRIP_WARNING}>
-                                Сканер повільний — перевірте кабель або USB-хаб
+                                Сканер повільний - перевірте кабель або USB-хаб
                             </p>
                         )}
                         {accepted?.changedFrom && (

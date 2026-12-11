@@ -327,7 +327,7 @@ describe('useWorkerAuth on a phone the person has not been confirmed on («СК-
         status: 'confirm_device',
         via: 'telegram' as const,
         request_id: 'req-1',
-        title: 'Новий телефон — потрібне підтвердження',
+        title: 'Новий телефон - потрібне підтвердження',
         line: 'Підтвердіть у Telegram: бот надіслав вам запит.',
     };
 
@@ -391,8 +391,8 @@ describe('useWorkerAuth on a phone the person has not been confirmed on («СК-
     });
 
     it.each([
-        [429, 'Забагато запитів на новий телефон — спробуйте за 10 хвилин'],
-        [503, 'Підтвердження нового телефону зараз недоступне — спробуйте за хвилину'],
+        [429, 'Забагато запитів на новий телефон - спробуйте за 10 хвилин'],
+        [503, 'Підтвердження нового телефону зараз недоступне - спробуйте за хвилину'],
     ])("keeps a %i's sentence on screen and the code alive", async (status, detail) => {
         window.history.replaceState(null, '', '/?session=alive');
         vi.mocked(authApi.checkSession).mockResolvedValue({ status: 'not_authorized' });

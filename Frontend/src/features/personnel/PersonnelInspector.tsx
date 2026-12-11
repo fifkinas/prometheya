@@ -501,7 +501,7 @@ function WorkplaceSection({
                                             put({ people: people.filter((other) => other !== id) })
                                         }
                                     >
-                                        Прибрати зі стола
+                                        Прибрати зі столу
                                     </Button>
                                 </li>
                             );
@@ -509,7 +509,7 @@ function WorkplaceSection({
                     </ul>
                     {people.length < PEOPLE_MAX ? (
                         <Select
-                            label="Додати людину до стола"
+                            label="Додати людину до столу"
                             selectSize="sm"
                             value=""
                             placeholder="Оберіть людину"
@@ -579,8 +579,8 @@ function WorkplaceSection({
                     <p className="m-0 font-mono text-xs text-ink-subtle">{p.planned_code}</p>
                 )}
                 <p className="m-0 text-sm text-ink-muted">
-                    Цього стола ще немає в книзі залу: план його пам&apos;ятає, а самого стола ще
-                    немає — правило запрацює, коли на схемі натиснуть «Створити стіл».
+                    Цього столу ще немає в книзі залу: план його пам&apos;ятає, а самого столу ще
+                    немає - правило запрацює, коли на схемі натиснуть «Створити стіл».
                 </p>
                 {live && (
                     <p className="m-0 text-sm text-ink">

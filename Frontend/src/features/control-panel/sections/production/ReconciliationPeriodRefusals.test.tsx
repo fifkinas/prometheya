@@ -41,7 +41,7 @@ const PERIOD: PeriodRefusals = {
             scanned_text: 'https://svarog.net.ua/w/a1_1',
             route: 'scan',
             reason: 'label',
-            detail: 'Це наклейка стола, а не етикетка виробу.',
+            detail: 'Це наклейка столу, а не етикетка виробу.',
             source: 'station',
         },
         {

@@ -363,7 +363,7 @@ describe('DevicesTab', () => {
         });
         await user.selectOptions(await within(dialog).findByLabelText('Стіл'), '1');
         await user.selectOptions(within(dialog).getByLabelText('Рулон'), '58x40');
-        await user.click(within(dialog).getByRole('button', { name: 'Прикріпити до стола' }));
+        await user.click(within(dialog).getByRole('button', { name: 'Прикріпити до столу' }));
 
         await waitFor(() => expect(devicesApi.attach).toHaveBeenCalledWith(31, 1, '58x40'));
         expect(await screen.findByText(/Принтер зайняв наявну картку/)).toBeInTheDocument();
@@ -876,7 +876,7 @@ describe('DevicesTab — the two acts from the site', () => {
         it('says plainly when no tablet has opened a station page', async () => {
             renderTab();
             expect(
-                await screen.findByText('Жоден планшет ще не відкривав сторінку стола.'),
+                await screen.findByText('Жоден планшет ще не відкривав сторінку столу.'),
             ).toBeInTheDocument();
         });
 

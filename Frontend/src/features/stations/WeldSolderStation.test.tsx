@@ -121,7 +121,7 @@ describe('WeldSolderStation', () => {
         scanBurst('0000000033');
 
         const line = await screen.findByText(
-            'Записано, але нікому не зараховано — за столом нікого. Увійдіть бейджем або QR',
+            'Записано, але нікому не зараховано - за столом нікого. Увійдіть бейджем або QR',
         );
         expect(line).toHaveClass('text-warning');
         expect(screen.queryByText(/Зараховано:/)).not.toBeInTheDocument();
@@ -235,7 +235,7 @@ describe('WeldSolderStation — a scan kept on the device («СК-20»)', () => 
 
         expect(
             await screen.findByText(
-                'Чекає на попередній етап — спробує ще раз через 60 с (спроба 2)',
+                'Чекає на попередній етап - спробує ще раз через 60 с (спроба 2)',
             ),
         ).toBeInTheDocument();
         expect(outboxState().rows).toHaveLength(1);

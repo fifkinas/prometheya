@@ -939,7 +939,7 @@ function BoardScreen({
                       message:
                           'Схема заміниться цілком схемою з «СХЕМА ЗАЛУ НАРЯД.xlsx»: намальоване вручну не обʼєднується з нею, а зникає, як і незбережені зміни. ' +
                           'Столи з бази не видаляються — коди з книги залу прив’яжуться до наявних столів, решта столів лишиться в списку «Поставити». ' +
-                          'Картка плану, чийого стола не стане на схемі, піде в «Поза схемою» зі своїми людьми.',
+                          'Картка плану, чийого столу не стане на схемі, піде в «Поза схемою» зі своїми людьми.',
                       confirmLabel: 'Перезаповнити схему',
                       cancelLabel: 'Не зараз',
                       danger: true,
@@ -1398,7 +1398,7 @@ function BoardScreen({
                         <Button
                             size="sm"
                             variant="outline"
-                            title="План, люди без стола і вільні столи — три аркуші"
+                            title="План, люди без столу і вільні столи - три аркуші"
                             onClick={() => {
                                 autosave.flush();
                                 window.open(personnelApi.exportUrl(day), '_blank', 'noopener');
@@ -1993,7 +1993,7 @@ function PrintSheet({
                         </span>
                         <span className="text-ink-muted">
                             {counts &&
-                                `Розставлено ${counts.placed} з ${counts.total}; без стола: ${counts.without}. `}
+                                `Розставлено ${counts.placed} з ${counts.total}; без столу: ${counts.without}. `}
                             {SCALE_NOTE}
                         </span>
                     </p>
@@ -2057,7 +2057,7 @@ type LegendKey =
     | 'belt';
 
 const LEGEND_SYMBOLS: readonly (readonly [LegendKey, string])[] = [
-    ['person', 'Людина без стола'],
+    ['person', 'Людина без столу'],
     ['table', 'Стіл'],
     ['stub', 'Заготовка — ще немає в книзі залу'],
     ['off', 'Стіл вимкнено'],

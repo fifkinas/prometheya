@@ -145,7 +145,7 @@ export function StationCabinet({ code, view, onClose, onAskPin }: StationCabinet
                 {line && <p className="text-xl text-ink">{line}</p>}
                 <p className="text-lg text-ink">
                     Щоб звільнити стіл або друкувати свої етикетки з цього екрана, відскануйте свій
-                    бейдж або введіть табельний номер і PIN стола. Вхід діє, поки ви за цим столом.
+                    бейдж або введіть табельний номер і PIN столу. Вхід діє, поки ви за цим столом.
                 </p>
                 <Button size="lg" onClick={onAskPin}>
                     Ввести PIN

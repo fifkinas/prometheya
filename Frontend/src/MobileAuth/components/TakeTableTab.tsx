@@ -154,7 +154,7 @@ export function TakeTableTab({ workerId, movingFrom }: TakeTableTabProps) {
     const codeDoor = (
         <form onSubmit={submitCode} className="flex flex-col gap-2">
             <label htmlFor="take-table-code" className="text-sm font-semibold text-ink">
-                Код стола
+                Код столу
             </label>
             {/* Two storeys on a phone: beside the large button the field was
                 squeezed to ≈ 30 px at 375 (the browser look, 17.10.2026). */}
@@ -180,7 +180,7 @@ export function TakeTableTab({ workerId, movingFrom }: TakeTableTabProps) {
                 </Button>
             </div>
             <p className="text-sm text-ink-muted">
-                Код надруковано під QR-кодом на наклейці стола.
+                Код надруковано під QR-кодом на наклейці столу.
             </p>
         </form>
     );
@@ -200,7 +200,7 @@ export function TakeTableTab({ workerId, movingFrom }: TakeTableTabProps) {
                     {movingFrom ? `Пересісти зі столу ${movingFrom}` : 'Ви зараз не за столом'}
                 </h2>
                 <p className="mt-1 text-sm text-ink-muted">
-                    Відскануйте камерою код з екрана стола або його наклейку, введіть код стола або
+                    Відскануйте камерою код з екрана столу або його наклейку, введіть код столу або
                     оберіть стіл на схемі.
                 </p>
 
@@ -229,7 +229,7 @@ export function TakeTableTab({ workerId, movingFrom }: TakeTableTabProps) {
                                 }}
                             >
                                 <Camera size={20} aria-hidden="true" />
-                                Сканувати наклейку стола
+                                Сканувати наклейку столу
                             </Button>
                         )
                     ) : (
@@ -329,7 +329,7 @@ function PlanDoor({ data, onTake, pending }: DoorProps) {
         <Card padding="lg">
             <h2 className="text-lg font-semibold tracking-tight text-ink">Схема залу</h2>
             <p className="mt-1 text-sm text-ink-muted">
-                Торкніться стола, щоб побачити, хто за ним, і зайняти його.
+                Торкніться столу, щоб побачити, хто за ним, і зайняти його.
             </p>
             <div
                 ref={frameRef}
@@ -504,7 +504,7 @@ function TableList({ data, onTake, pending }: DoorProps) {
         return (
             <Card padding="lg">
                 <p className="text-base text-ink-muted">
-                    На заводі ще немає жодного ввімкненого стола.
+                    На заводі ще немає жодного ввімкненого столу.
                 </p>
             </Card>
         );
@@ -518,7 +518,7 @@ function TableList({ data, onTake, pending }: DoorProps) {
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Пошук за кодом або назвою"
-                aria-label="Пошук стола"
+                aria-label="Пошук столу"
                 className="mt-3 w-full rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-base text-ink outline-none focus:border-accent"
             />
             <div className="mt-4 flex flex-col gap-3">
@@ -535,7 +535,7 @@ function TableList({ data, onTake, pending }: DoorProps) {
                             ))}
                         </ul>
                     ) : (
-                        <p className="text-sm text-ink-muted">Стола «{query.trim()}» немає.</p>
+                        <p className="text-sm text-ink-muted">Столу «{query.trim()}» немає.</p>
                     )
                 ) : (
                     groups.map((group) => (

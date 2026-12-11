@@ -119,9 +119,9 @@ _STATION_CODE = re.compile(r"^st_([0-9]{1,6})$")
 
 NO_SUCH_PC = "Такого ПК немає — оновіть сторінку «Пристрої»."
 NO_SUCH_DEVICE = "Такого пристрою немає — оновіть сторінку «Пристрої»."
-NO_SUCH_TABLE = "Такого стола немає — оновіть сторінку."
+NO_SUCH_TABLE = "Такого столу немає - оновіть сторінку."
 # «СК-28»: «Закріпити за столом» -- the server's own seat for a PC's cookie.
-PAGE_NO_TABLE = "ПК ще не знає стола — спершу посадіть його за стіл"
+PAGE_NO_TABLE = "ПК ще не знає столу - спершу посадіть його за стіл"
 PAGE_ALREADY_BOUND = "ПК уже закріплений за столом «{label}»"
 # «СК-29»: the press named a kiosk identity or a table the page's line no
 # longer shows -- another device beats under this id now, or the page moved.
@@ -149,7 +149,7 @@ class Unsaid:
 # The default of `kiosk_id` below. An explicit None is a statement: the admin
 # saw a page with no cookie.
 UNSAID = Unsaid()
-NOT_A_PRINTER = "Прикріпити до стола можна лише принтер, а це {kind}."
+NOT_A_PRINTER = "Прикріпити до столу можна лише принтер, а це {kind}."
 ALREADY_ATTACHED = "Цей принтер уже прикріплено до картки «{label}»."
 PC_REVOKED_ATTACH = (
     "ПК «{pc}» відкликано — принтер на ньому не друкуватиме. "
@@ -962,7 +962,7 @@ async def _move(
         _log(
             db,
             actor,
-            f"Поставив ПК «{label}» за стіл «{target.label_uk}»{switched} (ПК ще не знав стола)",
+            f"Поставив ПК «{label}» за стіл «{target.label_uk}»{switched} (ПК ще не знав столу)",
         )
     else:
         was = source.label_uk if source is not None else page.code
@@ -1463,7 +1463,7 @@ async def _adoptable(db: AsyncSession, card: Printer, device: StationDevice) -> 
     the plant's `st_1_2` of 26.09.2026 is the case, made by the old
     «Додати принтер столу» before any Godex was plugged in and printing into
     MOCK since. Taking it over keeps its code, its roll and its journal,
-    instead of refusing with «у стола вже є принтер» about a printer that does
+    instead of refusing with «у столу вже є принтер» about a printer that does
     not exist.
     """
     if card.transport != TRANSPORT_AGENT:
@@ -1544,14 +1544,14 @@ async def attach_printer_device(
     _log(
         db,
         actor,
-        f"{verb} {product} ({serial_note}) з ПК «{pc}» до стола «{workplace.label_uk}»: "
+        f"{verb} {product} ({serial_note}) з ПК «{pc}» до столу «{workplace.label_uk}»: "
         f"картка {card.code}, рулон {roll} мм",
     )
     await db.commit()
     await refresh_printers(db)
     await _repaint()
     logger.info(
-        f"[ПРИСТРОЇ] {actor.full_name} прикріпив принтер {serial or '?'} до стола "
+        f"[ПРИСТРОЇ] {actor.full_name} прикріпив принтер {serial or '?'} до столу "
         f"«{workplace.label_uk}» ({card.code})"
     )
     return {

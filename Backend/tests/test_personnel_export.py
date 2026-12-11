@@ -4,7 +4,7 @@ The day plan's workbook («И-6f», 16.10.2026): `GET /personnel/board/export.xl
 What is pinned here: three sheets with Ukrainian names and headers; a placed
 person is a row with the zone of the frame his table card stands in, his code
 and his post; a card that names posts only says «лише: …»; a person of the
-roster no card names lands on «Без стола», a hidden one does not; a table that
+roster no card names lands on «Без столу», a hidden one does not; a table that
 is on with no card or an empty card lands on «Вільні столи», a switched-off one
 does not; a day without its own plan reads as the default under its own title;
 a malformed day is a 422 with the sentence; the door is rank 5; the file is
@@ -122,7 +122,7 @@ async def test_the_day_workbook_has_the_plan_the_unplaced_and_the_free_tables(
 
     resp, book = await fetch(client, auth_cookie(lead), DAY.isoformat())
 
-    assert book.sheetnames == ["План 14.03.2031", "Без стола", "Вільні столи"]
+    assert book.sheetnames == ["План 14.03.2031", "Без столу", "Вільні столи"]
     plan = book["План 14.03.2031"]
     title = plan["A1"].value
     assert title.startswith("План на 14.03.2031. Сформовано ")
@@ -154,14 +154,14 @@ async def test_the_day_workbook_has_the_plan_the_unplaced_and_the_free_tables(
     ]
     assert all(row[2] != empty_card_table.label_uk for row in rows)
 
-    unplaced = rows_of(book["Без стола"])
+    unplaced = rows_of(book["Без столу"])
     names = [row[1] for row in unplaced]
     assert [loose.full_name, loose.unique_code, post_label("welder")] in [
         row[1:] for row in unplaced
     ]
     assert placed.full_name not in names
     assert hidden.full_name not in names
-    assert [c.value for c in book["Без стола"][2]] == ["№", "ПІБ", "Табельний", "Посада"]
+    assert [c.value for c in book["Без столу"][2]] == ["№", "ПІБ", "Табельний", "Посада"]
 
     free = [row[1:] for row in rows_of(book["Вільні столи"])]
     assert [empty_card_table.label_uk, empty_card_table.code, "Пайка"] in free
@@ -286,7 +286,7 @@ async def test_the_zone_column_reads_the_scheme_and_a_card_on_paper_is_listed_by
     rows = [row[1:5] for row in rows_of(book["План 14.03.2031"])]
     assert ["Зварка", in_zone.label_uk, in_zone.code, "Зонний Павло"] in rows
     assert [None, "w9_9", "w9_9 (заготовка)", "Майбутній Степан"] in rows
-    unplaced = [row[1] for row in rows_of(book["Без стола"])]
+    unplaced = [row[1] for row in rows_of(book["Без столу"])]
     assert "Майбутній Степан" not in unplaced
     free = [row[1:] for row in rows_of(book["Вільні столи"])]
     assert [free_in_zone.label_uk, free_in_zone.code, "Зварка"] in free

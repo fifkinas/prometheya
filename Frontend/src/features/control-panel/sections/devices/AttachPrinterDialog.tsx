@@ -112,7 +112,7 @@ export default function AttachPrinterDialog({
                     </p>
                 ) : options.length === 0 ? (
                     <p className="text-sm text-ink-muted">
-                        Немає жодного стола збирання. Додайте стіл у «Виробництво → Столи».
+                        Немає жодного столу збирання. Додайте стіл у «Виробництво → Столи».
                     </p>
                 ) : (
                     <>
@@ -124,7 +124,7 @@ export default function AttachPrinterDialog({
                                 setWorkplaceId(e.target.value);
                                 setError(null);
                             }}
-                            hint="Якщо картка принтера стола ще без Godex (емуляція), цей принтер займе її місце. Стіл, чию картку тримає інший Godex, сервер не віддасть."
+                            hint="Якщо картка принтера столу ще без Godex (емуляція), цей принтер займе її місце. Стіл, чию картку тримає інший Godex, сервер не віддасть."
                         />
                         <Select
                             label="Рулон"
@@ -152,7 +152,7 @@ export default function AttachPrinterDialog({
                         disabled={workplaceId === ''}
                         onClick={() => attach.mutate()}
                     >
-                        Прикріпити до стола
+                        Прикріпити до столу
                     </Button>
                 </div>
             </div>

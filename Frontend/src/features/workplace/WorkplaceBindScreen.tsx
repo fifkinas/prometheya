@@ -194,7 +194,7 @@ export default function WorkplaceBindScreen() {
                 the proof the phone stands in the hall). A password account
                 still signs in below. */}
             <p className="px-4 pt-8 text-center text-xl font-semibold tracking-tight text-ink">
-                Щоб увійти і зайняти стіл {label}, відскануйте код з екрана цього стола
+                Щоб увійти і зайняти стіл {label}, відскануйте код з екрана цього столу
             </p>
             {/* The camera app opens a link in whichever browser it prefers,
                 which is often not the one the person signed in with -- the

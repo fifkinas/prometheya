@@ -124,8 +124,8 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 # id at all: that person never scanned anything, and telling them their code
 # «застарів» sent them looking for a code they never had — round in circles,
 # unable to log in or register (owner report, 19.08.2026).
-QR_MISSING_DETAIL = "Щоб увійти, відскануйте QR-код з екрана будь-якого стола в цеху."
-QR_REQUIRED_DETAIL = "QR-код недійсний або застарів. Відскануйте новий код з екрана стола."
+QR_MISSING_DETAIL = "Щоб увійти, відскануйте QR-код з екрана будь-якого столу в цеху."
+QR_REQUIRED_DETAIL = "QR-код недійсний або застарів. Відскануйте новий код з екрана столу."
 
 
 async def require_qr_session(session_id: str | None) -> None:

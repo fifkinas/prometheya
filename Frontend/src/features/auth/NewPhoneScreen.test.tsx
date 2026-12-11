@@ -20,7 +20,7 @@ vi.mock('@/api/authService', () => ({
 
 const WAIT = {
     requestId: 'req-1',
-    title: 'Новий телефон — потрібне підтвердження',
+    title: 'Новий телефон - потрібне підтвердження',
     line: 'Підтвердіть у Telegram: бот надіслав вам запит. Немає доступу - попросіть бригадира.',
 };
 
@@ -107,7 +107,7 @@ describe('NewPhoneScreen', () => {
 
     it('draws a refusal as a refusal, and stops asking', async () => {
         const detail =
-            'Вхід з цього телефону відхилено. Якщо це помилка — зверніться до бригадира.';
+            'Вхід з цього телефону відхилено. Якщо це помилка - зверніться до бригадира.';
         vi.mocked(authApi.deviceStatus).mockResolvedValue({ status: 'denied', detail });
         const { onLeave, onSignedIn } = renderScreen();
         await settle();

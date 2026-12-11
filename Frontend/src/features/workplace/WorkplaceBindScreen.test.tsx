@@ -393,7 +393,7 @@ describe('WorkplaceBindScreen', () => {
 
         expect(
             screen.getByText(
-                'Щоб увійти і зайняти стіл W-03, відскануйте код з екрана цього стола',
+                'Щоб увійти і зайняти стіл W-03, відскануйте код з екрана цього столу',
             ),
         ).toBeInTheDocument();
         expect(screen.getByLabelText('Номер телефону')).toBeInTheDocument();

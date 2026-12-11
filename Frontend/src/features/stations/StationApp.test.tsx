@@ -46,8 +46,8 @@ function serverDrawsCode(sessionId: string) {
 }
 
 /** The table's one code («СК-23»), wherever it is drawn. */
-const LOGIN_CARD = { name: 'Код стола' } as const;
-const CODE_TITLE = 'QR-код стола для входу з телефону';
+const LOGIN_CARD = { name: 'Код столу' } as const;
+const CODE_TITLE = 'QR-код столу для входу з телефону';
 const GET_TABLE_QR = (code: string) => ({ action: 'get_table_qr', workplace_code: code });
 
 const LOCKED = 'Стіл заблоковано. Введіть пароль планшета.';
@@ -175,7 +175,7 @@ describe('StationApp on a tablet', () => {
 
         await scan('PACK-1');
 
-        expect(screen.getByRole('status')).toHaveTextContent('це не наклейка стола');
+        expect(screen.getByRole('status')).toHaveTextContent('це не наклейка столу');
     });
 
     it('asks for the password with no cookie, and asks the server again after it', async () => {
@@ -325,7 +325,7 @@ describe('StationApp', () => {
         renderAt('/station/w1_4');
 
         expect(await screen.findByRole('button', { name: 'Брак' })).toBeInTheDocument();
-        expect(screen.queryByTitle(/QR-код стола/)).toBeNull();
+        expect(screen.queryByTitle(/QR-код столу/)).toBeNull();
     });
 
     it('gives a free bench with no stage the table code, and no second symbol', async () => {
@@ -347,7 +347,7 @@ describe('StationApp', () => {
         expect(tile).toHaveTextContent('Стіл «Стіл 4» вільний');
         expect(tile).toHaveTextContent('Сісти за стіл з телефону');
         expect(screen.getAllByTitle(CODE_TITLE)).toHaveLength(1);
-        expect(screen.queryByText('Код стола: w1_4')).toBeNull();
+        expect(screen.queryByText('Код столу: w1_4')).toBeNull();
         expect(screen.queryByRole('button', { name: 'QR входу' })).toBeNull();
     });
 
@@ -518,7 +518,7 @@ describe('StationApp', () => {
         await screen.findByRole('heading', { name: 'Зварювання 1' });
         act(() => channel.listener?.onOpen?.((payload) => channel.sent.push(payload)));
         const sentence =
-            "Пристрій не знає свого стола — оновіть сторінку або прив'яжіть його в «Пристроях»";
+            "Пристрій не знає свого столу - оновіть сторінку або прив'яжіть його в «Пристроях»";
 
         act(() => channel.listener?.onMessage?.({ type: 'table_qr_error', message: sentence }));
 
@@ -569,7 +569,7 @@ describe('StationApp', () => {
                 'Оберіть стіл, де етап задано, або попросіть бригадира задати етап столу «Стіл 4».',
             ),
         ).toBeInTheDocument();
-        expect(screen.queryByTitle(/QR-код стола/)).toBeNull();
+        expect(screen.queryByTitle(/QR-код столу/)).toBeNull();
     });
 
     it('asks a PC that has never been told for the table sticker', async () => {
@@ -641,7 +641,7 @@ describe('StationApp', () => {
 
         await scan('https://svarog.net.ua/w/weld_1');
 
-        expect(await screen.findByText('Це наклейка цього стола.')).toBeInTheDocument();
+        expect(await screen.findByText('Це наклейка цього столу.')).toBeInTheDocument();
         expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
     });
 
@@ -768,7 +768,7 @@ describe('StationApp: the PC that knows no table yet («О-4c», «О-4d»)', ()
         await scan('0000000018');
 
         expect(screen.getByRole('status')).toHaveTextContent(
-            'Прочитано «0000000018» — це не наклейка стола. Потрібен QR наклейки з адресою …/w/<код стола>',
+            'Прочитано «0000000018» - це не наклейка столу. Потрібен QR наклейки з адресою …/w/<код столу>',
         );
 
         clock.advance(2000);
@@ -917,7 +917,7 @@ describe('StationApp: the whole screen flashes on every scan («СК-14»)', () 
 
         const overlay = screen.getByTestId('scan-flash');
         expect(overlay).toHaveAttribute('data-tone', 'refused');
-        expect(overlay).toHaveTextContent('Прочитано «0000000018» — це не наклейка стола.');
+        expect(overlay).toHaveTextContent('Прочитано «0000000018» - це не наклейка столу.');
     });
 
     it('answers a badge on the bare /station with its own sentence, never its digits', async () => {
@@ -926,7 +926,7 @@ describe('StationApp: the whole screen flashes on every scan («СК-14»)', () 
 
         await scan('1234567890123456789012345');
 
-        const sentence = 'Спершу відскануйте наклейку стола, потім бейдж';
+        const sentence = 'Спершу відскануйте наклейку столу, потім бейдж';
         expect(screen.getByRole('status')).toHaveTextContent(sentence);
         expect(screen.getByTestId('scan-flash')).toHaveTextContent(sentence);
         expect(document.body.textContent).not.toContain('12345678');

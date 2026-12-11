@@ -239,7 +239,7 @@ async def test_a_table_whose_printer_is_real_is_refused(db, make_worker):
         await device_admin.attach_printer_device(db, newcomer.id, table.id, "30x20", boss)
 
     assert str(refused.value) == (
-        "У стола «Збирання 1» уже є принтер «Принтер столу «Збирання 1»». Спершу відʼєднайте його."
+        "У столу «Збирання 1» уже є принтер «Принтер столу «Збирання 1»». Спершу відʼєднайте його."
     )
     assert newcomer.printer_id is None
 
@@ -276,7 +276,7 @@ async def test_the_refusals_name_their_repair(db, make_worker):
     with pytest.raises(ConflictError) as not_printer:
         await device_admin.attach_printer_device(db, wedge.id, table.id, "30x20", boss)
     assert str(not_printer.value) == (
-        "Прикріпити до стола можна лише принтер, а це клавіатура або сканер."
+        "Прикріпити до столу можна лише принтер, а це клавіатура або сканер."
     )
 
     with pytest.raises(ConflictError) as not_assembly:
