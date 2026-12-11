@@ -67,7 +67,7 @@ from core.sessions import revoke_others, revoke_table_sessions
 from core.spec_registry import ensure_specs_fresh
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
-from services import entry_without_qr, sign_in_standing, worker_journal
+from services import entry_without_qr, sign_in_standing, telegram_binding, worker_journal
 from services.admin_authority import (
     assert_can_manage,
     assert_may_change_post,
@@ -477,6 +477,11 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         # password typed there clears it («СК-32»); without one the dossier offers
         # «Відчинити планшет на 15 хвилин». The fact, never the chat id.
         "has_telegram": bool(worker.tg_chat_id),
+        # «СК-53»: a chat a new password or a promotion took off the card still
+        # has its say for seven days, and a bind from another chat waits on it.
+        # The card draws «Відключити Telegram» on this too, the one repair when
+        # that old phone is gone.
+        "old_telegram_has_say": await telegram_binding.previous_chat(worker.id) is not None,
         "first_password_open_until": (
             worker.first_password_open_until.isoformat()
             if worker.first_password_open_until

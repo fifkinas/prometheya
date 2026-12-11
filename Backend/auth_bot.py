@@ -17,9 +17,7 @@ from telebot.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 # Add the project root to the import path
 sys.path.append(str(Path(__file__).resolve().parent))
 
-from core import door_budget
 from core.logger import logger
-from core.passwords import burn_verification_time, verify_and_upgrade_secret
 from core.permissions import Permission
 from core.quarantine import QUARANTINE_BANNER, is_quarantined
 from core.redis_client import redis_client, redis_get_str
@@ -29,20 +27,22 @@ from core.security import permissions_for
 from core.spec_registry import ensure_specs_fresh
 from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
-from database.models import MaterialTransaction, Shift, Worker
-from services import home_login, telegram_binding, worker_devices
+from database.models import AdminActionLog, MaterialTransaction, Shift, Worker
+from services import home_login, power_watch, telegram_binding, worker_devices, worker_journal
 from services.announce_service import speak_text
 from services.auth_service import resolve_telegram_ticket
-from services.foreman_service import confirm_session, deny_session, undo_promotion_password
+from services.foreman_service import (
+    approve_bound_sign_in,
+    confirm_session,
+    deny_session,
+    undo_promotion_password,
+)
 from services.foreman_warehouse import CONFIRMED_STAMP
 from services.notification_prefs import filter_workers
-from services.removed_numbers import resolve_typed_number
 from services.role_service import workers_with_permission
 from services.telegram_service import (
     escape_html,
     public_button_url,
-    send_detached,
-    tell_the_keepers_of_a_closed_bot_door,
 )
 
 # ==========================================
@@ -150,8 +150,8 @@ async def _brigade_leader(db, chat_id) -> Worker | None:
 # linked yet rather than a stranger.
 _APPEAL_REFUSAL = (
     "❌ <b>Апеляцію може подати лише бригадир.</b>\n\n"
-    "Якщо ви бригадир — спершу прив'яжіть Telegram до свого акаунта: "
-    "натисніть /start і введіть табельний номер."
+    "Якщо ви бригадир - спершу підключіть Telegram: увійдіть на сайті "
+    "зі своїм номером і паролем, сайт дасть кнопку."
 )
 
 
@@ -190,30 +190,59 @@ async def handle_start(message):
             )
             return
 
-        # «СК-51»: a locked chat hears its lock first and is asked nothing, and
-        # a chat bound to a locked account hears the account's — the one chat
-        # it may be said to without telling a stranger anything.
-        if await _say_the_chat_lock(chat_id) or await _say_the_bound_accounts_lock(chat_id):
+        # Any other /start ends a half-typed appeal: the next text is not one.
+        user_states.pop(chat_id, None)
+
+        # «СК-53»: the site's button for a management account whose password
+        # the door has just checked. The bot asks nothing: the ticket is the proof.
+        if len(args) > 1 and args[1].startswith(telegram_binding.BIND_START_PREFIX):
+            await _redeem_bind_ticket(
+                message, args[1].removeprefix(telegram_binding.BIND_START_PREFIX)
+            )
             return
 
-        # The one-tap link: from the login screen for management, where the
-        # person typed a phone number and the payroll number is already known to
-        # the server, and from the cabinet for a worker («СК-32»).
+        # The cabinet's one-tap link for a worker («СК-32»).
         if len(args) > 1 and args[1].startswith("lnk_"):
             await _open_login_link(chat_id, args[1][4:])
             return
 
-        await _ask_for_payroll_number(chat_id)
+        await _greet(chat_id)
     except Exception as e:
         logger.error(f"[BOT] Помилка ініціалізації /start: {e}")
         await bot.send_message(message.chat.id, "⚠️ Системна помилка. Спробуйте пізніше.")
 
 
-async def _say_the_bound_accounts_lock(chat_id) -> bool:
-    """At /start: the lock of the account this chat is bound to, if it has one.
+# «СК-53» (P-187.3): the bot takes no password any more. These are its whole
+# vocabulary about binding, said as written in the plan.
+BIND_DEAD = (
+    "Посилання вже не діє: воно живе 10 хвилин і спрацьовує один раз. "
+    "Увійдіть на сайті ще раз - він дасть нове."
+)
+BIND_FOREIGN_CHAT = (
+    "Цей Telegram уже підключено до іншого облікового запису. Перенести його сюди може "
+    "керівник зміни або директор: він відключить Telegram у тому записі."
+)
+BIND_OLD_CHAT_ASKED = (
+    "Старий Telegram цього запису має підтвердити заміну. Немає до нього доступу - "
+    "керівник зміни або директор відключить його."
+)
+BIND_DONE = "✅ Telegram підключено до Prometheya. Вхід підтверджено."
+# The sign-in the ticket was minted for is gone (ten minutes are the same for
+# both, so this is the rare race); the binding stands and the site asks again.
+BIND_DONE_SIGN_IN_GONE = "✅ Telegram підключено до Prometheya. Увійдіть на сайті ще раз."
+GREETING = (
+    "Вітаємо в Prometheya. Щоб підключити Telegram, увійдіть на сайті {url}: "
+    "введіть свій номер і пароль, сайт дасть кнопку."
+)
+GREETING_BOUND = "Цей Telegram підключено до Prometheya: {name}. Запити на вхід приходитимуть сюди."
 
-    `first()`, not `scalar_one_or_none()`: `_bind_chat` keeps a chat on one
-    account, but a /start must not die on a second row if one ever appears.
+
+async def _greet(chat_id) -> None:
+    """`/start` with nothing after it, or a link that led nowhere: where to go, and nothing asked.
+
+    A chat that is bound hears whose it is; any other hears the site's address.
+    `first()`: `_bind_chat` keeps a chat on one account, but a greeting must
+    not die on a second row if one ever appears.
     """
     async with AsyncSessionLocal() as db:
         bound = (
@@ -221,81 +250,125 @@ async def _say_the_bound_accounts_lock(chat_id) -> bool:
             .scalars()
             .first()
         )
-    return await _say_the_account_lock(bound, chat_id)
+    if bound is not None:
+        await bot.send_message(chat_id, GREETING_BOUND.format(name=bound.full_name))
+        return
+    await bot.send_message(chat_id, GREETING.format(url=FRONTEND_URL))
 
 
-async def _ask_for_payroll_number(chat_id):
-    """The ordinary opening move, and the fallback for a link that led nowhere."""
-    user_states[chat_id] = {"stage": "id", "attempts": 0}
-    await bot.send_message(
-        chat_id,
-        "🔒 <b>Вітаємо в системі Prometheya!</b>\n\nВведіть ваш табельний номер (ID):",
-        parse_mode="HTML",
+def _telegram_name(user) -> str:
+    """How the binding names a chat to people: «@handle», else the profile's name."""
+    if user is None:
+        return "без імені"
+    if getattr(user, "username", None):
+        return f"@{user.username}"
+    name = " ".join(
+        part
+        for part in (getattr(user, "first_name", None), getattr(user, "last_name", None))
+        if part
     )
+    return name or "без імені"
+
+
+async def _redeem_bind_ticket(message, ticket: str) -> None:
+    """`?start=bind_…`: bind this chat to the account whose password the site just checked («СК-53»).
+
+    The ticket is spent first (GETDEL), so it binds at most once, whatever the
+    answer. Then, in order: a ticket that is gone, or whose account no longer
+    signs in by a password, is the dead-link sentence; a chat bound to another
+    account is refused (a keeper moves it); a chat that is not the one with the
+    say is asked about through the old chat's «Так», which approves the waiting
+    sign-in when pressed; otherwise the chat is bound and the sign-in the site
+    is polling is approved, as «Підтвердити вхід» would.
+    """
+    chat_id = message.chat.id
+    redeemed = await telegram_binding.spend_bind_ticket(ticket)
+    if redeemed is None:
+        await bot.send_message(chat_id, BIND_DEAD)
+        return
+    name = _telegram_name(getattr(message, "from_user", None))
+    async with AsyncSessionLocal() as db:
+        await ensure_roles_fresh(db)
+        worker = (
+            await db.execute(select(Worker).where(Worker.id == redeemed.worker_id))
+        ).scalar_one_or_none()
+        if (
+            worker is None
+            or worker.archived_at is not None
+            or worker.system_role not in password_2fa_roles()
+            or not (worker.password_hash or worker.pin_code)
+        ):
+            await bot.send_message(chat_id, BIND_DEAD)
+            return
+        foreign = (
+            (
+                await db.execute(
+                    select(Worker.id).where(
+                        Worker.tg_chat_id == str(chat_id), Worker.id != worker.id
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if foreign is not None:
+            await bot.send_message(chat_id, BIND_FOREIGN_CHAT)
+            return
+        holder = await _chat_with_the_say(worker)
+        if holder and holder != str(chat_id):
+            await _ask_the_bound_chat(
+                worker, holder, chat_id, poll=redeemed.poll, new_chat_name=name
+            )
+            return
+        if not await _bind_chat(db, worker, chat_id, tg_name=name, congratulate=False):
+            return
+    approved = await approve_bound_sign_in(redeemed.poll, worker.id, name)
+    await bot.send_message(chat_id, BIND_DONE if approved else BIND_DONE_SIGN_IN_GONE)
 
 
 async def _open_login_link(chat_id, ticket):
-    """Redeem a `?start=lnk_…` ticket.
+    """Redeem a `?start=lnk_…` ticket: the cabinet's, for a plain worker («СК-32»).
 
     A plain worker is bound here and now, and only by a ticket minted in the
-    cabinet («СК-32», `POST /auth/profile/telegram-link`): a signed-in session on
-    a device proved today, so there is nothing left to prove to the bot. Until
-    02.11.2026 `/auth/identify` minted one from a phone number and a live code,
-    and a photo of a screen sent home was worth somebody's second factor.
+    cabinet (`POST /auth/profile/telegram-link`): a signed-in session on a device
+    proved today, so there is nothing left to prove to the bot. Until 02.11.2026
+    `/auth/identify` minted one from a phone number and a live code, and a photo
+    of a screen sent home was worth somebody's second factor.
 
-    Management is NOT bound by any ticket. Theirs saves them typing a payroll
-    number and nothing else — the password step below still happens, exactly as
-    it would after «/start 007». A manager's phone number is in every workers
-    export, and a second factor that binds itself to whoever follows a link
-    built from one is not a second factor.
+    **Why this is not the hole.** A management chat was bound by no ticket,
+    because that ticket was minted from a phone number, and a manager's phone
+    number is in every workers export. A management account binds by a
+    different ticket now (`bind_…`, `_redeem_bind_ticket`, «СК-53»), and that
+    one is minted only after the bcrypt check at the site's door, the same proof
+    the bot's typed dialog used to ask for. What changed is where the password
+    is typed: in a TLS form, and no longer into a chat's history. A login-screen
+    `lnk_` ticket on a management row binds nothing and earns the greeting.
 
-    A ticket that has expired, been spent or never existed drops through to the
-    ordinary prompt, and so does a login-screen ticket on a plain worker's row.
+    A ticket that has expired, been spent or never existed earns the greeting too.
     """
     link = await resolve_telegram_ticket(ticket)
     if link is None:
-        await _ask_for_payroll_number(chat_id)
+        await _greet(chat_id)
         return
 
     async with AsyncSessionLocal() as db:
         # A separate process from the API: it learns about new permission
-        # bundles through the cache TTL, exactly as process_id_step does.
+        # bundles through the cache TTL.
         await ensure_roles_fresh(db)
         res = await db.execute(select(Worker).where(Worker.id == link.worker_id))
         worker = res.scalar_one_or_none()
         if not worker or worker.archived_at is not None:
-            await _ask_for_payroll_number(chat_id)
+            await _greet(chat_id)
             return
 
         if worker.system_role in password_2fa_roles():
-            # An account promoted but never issued a password used to be told
-            # exactly that here, out loud. That is the same one bit
-            # process_id_step refuses to hand out at the other door, arriving
-            # by this one: a ticket is minted from a phone number, and a
-            # manager's phone number is in every workers export. The dialog
-            # goes to the password step either way now, and `real` carries the
-            # verdict silently into process_pin_step — where an account that
-            # has never had a password is still charged for nothing.
-            real = bool(worker.password_hash or worker.pin_code)
-            if real and await _say_the_account_lock(worker, chat_id):
-                return
-            user_states[chat_id] = {
-                "stage": "pin",
-                "unique_code": worker.unique_code,
-                "attempts": 0,
-                "real": real,
-            }
-            await bot.send_message(
-                chat_id,
-                "🔑 <b>Введіть ваш пароль:</b>",
-                parse_mode="HTML",
-            )
+            await _greet(chat_id)
             return
 
         # A cabinet ticket names its phone («СК-35»). One that does not binds
         # nothing: the chat would have no phone to go with.
         if not link.from_cabinet or link.device_id is None:
-            await _ask_for_payroll_number(chat_id)
+            await _greet(chat_id)
             return
 
         user_states.pop(chat_id, None)
@@ -625,10 +698,28 @@ async def callback_allow_rebind(call):
             if not still_bound or worker is None:
                 await bot.answer_callback_query(call.id, _BINDING_STALE, show_alert=True)
                 return
-            if not await _bind_chat(db, worker, request.new_chat, device_id=request.device_id):
+            if not await _bind_chat(
+                db,
+                worker,
+                request.new_chat,
+                device_id=request.device_id,
+                tg_name=request.new_chat_name,
+                congratulate=request.poll is None,
+            ):
                 await bot.answer_callback_query(call.id, _BINDING_STALE, show_alert=True)
                 return
 
+        if request.poll is not None:
+            # «СК-53»: a bind ticket asked; its sign-in is approved by this «Так».
+            approved = await approve_bound_sign_in(
+                request.poll, request.worker_id, request.new_chat_name or "без імені"
+            )
+            try:
+                await bot.send_message(
+                    request.new_chat, BIND_DONE if approved else BIND_DONE_SIGN_IN_GONE
+                )
+            except Exception as e:
+                logger.warning("[BOT] the bound chat %s was not told: %s", request.new_chat, e)
         await _stamp_the_message(call, "✅ <b>ДОЗВОЛЕНО</b>")
         await bot.answer_callback_query(call.id, "✅ Акаунт прив'язано до іншого Telegram.")
     except Exception as e:
@@ -926,241 +1017,6 @@ async def process_appeal_step(message):
         await bot.send_message(message.chat.id, "⚠️ Помилка обробки апеляції.")
 
 
-# Brute-force protection, in two budgets.
-#
-# Every wrong secret typed in a chat is charged to THAT CHAT and, when the number
-# names an account that has a password, to THE ACCOUNT as well — the very key
-# services/foreman_service.py writes, so a manager's own two typos here plus one
-# at the web login still add up to three.
-#
-# The history, because this has moved twice. It was charged to the account alone,
-# after the bot counted attempts in the in-process user_states dict, which /start
-# resets: unlimited guesses, with tg_chat_id moving to the guesser's chat as the
-# prize. Then to the chat alone (04.09.2026, M2-19-2), so that a stranger's guesses
-# could not lock the owner out and the lockout could not answer «is 007
-# management?». That left a stranger three fresh guesses for every Telegram
-# account they could get (02.11.2026 scan, F2), with the second factor as the
-# prize. So both budgets now («СК-32»), and the oracle stays shut a different way:
-# a stranger's chat never reads the lockout, it hears the ordinary wrong-secret
-# answer even for the right password (process_pin_step).
-#
-# What it costs, stated plainly: three guesses from anywhere lock the owner's
-# password for fifteen minutes. The owner is told by name when it happens.
-_LOCKOUT_SECONDS = 900
-_MAX_PIN_FAILS = 3
-
-# «СК-51» (plan P-187 wave 1a). The chat's lock is said to that chat at /start
-# and at every step, before anything is asked or checked, with the minute it
-# ends: the chat is the one typing, so the sentence speaks about it and about
-# no account. Until 09.12.2026 it came only after the secret was typed, said
-# «через 15 хвилин» every time, and each look cost three messages.
-_CHAT_LOCKED = (
-    "Вхід із цього чату закрито до {t} через невдалі спроби. "
-    "Зачекайте до цього часу — зараз я не перевіряю ні номер, ні пароль."
-)
-# The account's lock, said only to a chat the account knows — bound to it, or
-# the chat a new password cleared and that keeps its say (`_known_chat`). Any
-# other chat would read out of it that the number has a real account with a
-# real password behind it, so it hears what it always heard.
-_ACCOUNT_LOCKED = (
-    "Вхід для вашого запису закрито до {t} через невдалі спроби. Зачекайте до цього часу."
-)
-
-
-async def _chat_lock_clock(chat_id) -> str | None:
-    """When this chat's lock ends («15:47»), or None when the chat is not locked."""
-    return await door_budget.lock_clock(f"lockout:chat:{chat_id}", _LOCKOUT_SECONDS)
-
-
-async def _account_lock_clock(worker) -> str | None:
-    """When the account's own lock in the bot ends, or None.
-
-    The web login has its own budget since M2-21 (`core/door_budget.py`, per
-    address), so this one is about the bot alone. Only a chat the account knows
-    hears it said (`_known_chat`).
-    """
-    return await door_budget.lock_clock(f"lockout:{worker.id}", _LOCKOUT_SECONDS)
-
-
-async def _known_chat(worker, chat_id) -> bool:
-    """Whether this chat is the account's own: bound to it, or remembered as its previous chat."""
-    if worker.tg_chat_id and worker.tg_chat_id == str(chat_id):
-        return True
-    return await telegram_binding.previous_chat(worker.id) == str(chat_id)
-
-
-async def _say_the_chat_lock(chat_id) -> bool:
-    """Say this chat's lock and end its dialog; False when the chat is not locked."""
-    clock = await _chat_lock_clock(chat_id)
-    if clock is None:
-        return False
-    user_states.pop(chat_id, None)
-    await bot.send_message(chat_id, _CHAT_LOCKED.format(t=clock))
-    return True
-
-
-async def _say_the_account_lock(worker, chat_id) -> bool:
-    """Say the account's lock to a chat the account knows and end its dialog; False otherwise."""
-    if worker is None:
-        return False
-    clock = await _account_lock_clock(worker)
-    if clock is None or not await _known_chat(worker, chat_id):
-        return False
-    user_states.pop(chat_id, None)
-    await bot.send_message(chat_id, _ACCOUNT_LOCKED.format(t=clock))
-    return True
-
-
-async def _register_pin_failure(chat_id, worker) -> int:
-    """Charge a wrong secret to this chat and the account; returns what the chat has spent.
-
-    `worker` is None whenever the number typed cannot lead anywhere — unknown,
-    a plain worker's, or an account still waiting for its first password. Those
-    cost this chat exactly what a real miss costs it and cost nobody else
-    anything, which is what makes all four cases read alike.
-    """
-    fails_key = f"fails:chat:{chat_id}"
-    fails = await redis_client.incr(fails_key)
-    if fails == 1:
-        await redis_client.expire(fails_key, _LOCKOUT_SECONDS)
-
-    if worker is not None:
-        account_key = f"fails:{worker.id}"
-        account_fails = await redis_client.incr(account_key)
-        if account_fails == 1:
-            await redis_client.expire(account_key, _LOCKOUT_SECONDS)
-        if account_fails >= _MAX_PIN_FAILS:
-            await redis_client.setex(f"lockout:{worker.id}", _LOCKOUT_SECONDS, "1")
-            await redis_client.delete(account_key)
-            await _warn_the_owner(worker, chat_id)
-
-    if fails >= _MAX_PIN_FAILS:
-        await redis_client.setex(f"lockout:chat:{chat_id}", _LOCKOUT_SECONDS, "1")
-        await redis_client.delete(fails_key)
-
-    return fails
-
-
-async def _warn_the_owner(worker, chat_id) -> None:
-    """Tell an account's own chat that somebody else has been guessing at it.
-
-    The guessing happens in a stranger's chat, so this is the only warning its
-    owner would ever get, and it has to explain the lockout they are about to
-    meet. An account with no chat has nobody to warn, so the keepers hear of it
-    (M2-21c): detached, because the stranger's reply must not wait on their
-    messages and must read the same whichever number was typed.
-    """
-    if worker is None:
-        return
-    if not worker.tg_chat_id:
-        send_detached(tell_the_keepers_of_a_closed_bot_door(worker.full_name))
-        return
-    if worker.tg_chat_id == str(chat_id):
-        return
-    try:
-        await bot.send_message(
-            worker.tg_chat_id,
-            "⚠️ <b>КРИТИЧНА УВАГА!</b>\n\nХтось тричі ввів невірний пароль до вашого "
-            "акаунта в боті з чужого чату.\n\nВхід за паролем у боті заблоковано на 15 хвилин. "
-            "Якщо це були не ви, змініть пароль і повідомте керівництво.",
-            parse_mode="HTML",
-        )
-    except Exception as e:
-        logger.warning(f"[BOT] Не вдалося попередити власника акаунта {worker.id}: {e}")
-
-
-async def _refuse_the_secret(chat_id, worker) -> None:
-    """The one answer to a wrong secret, whoever it was aimed at.
-
-    Both callers share it on purpose: the reply a real account's wrong password
-    earns and the reply a number belonging to nobody earns have to be the same
-    bytes, and the surest way to keep them the same is to have one of them.
-    """
-    fails = await _register_pin_failure(chat_id, worker)
-    # The miss that closes a lock is answered with that lock at once («СК-51»):
-    # the chat's own to any chat, the account's only to a chat the account
-    # knows. A locked account from a known chat never gets this far, so a lock
-    # found here was closed by this very miss.
-    if fails >= _MAX_PIN_FAILS and await _say_the_chat_lock(chat_id):
-        return
-    if await _say_the_account_lock(worker, chat_id):
-        return
-    await bot.send_message(
-        chat_id,
-        f"❌ <b>Невірний пароль!</b>\nЗалишилось спроб: {max(_MAX_PIN_FAILS - fails, 1)}",
-        parse_mode="HTML",
-    )
-
-
-async def process_id_step(message):
-    try:
-        chat_id = message.chat.id
-        unique_code = message.text.strip()
-
-        # Before the number is looked up («СК-51»): a locked chat is told so
-        # and asked nothing more.
-        if await _say_the_chat_lock(chat_id):
-            return
-
-        async with AsyncSessionLocal() as db:
-            # A merged duplicate's number names the card that stayed («ДЛ-1b»);
-            # the PIN step then reads that card by its own number.
-            worker = await resolve_typed_number(db, unique_code)
-            if worker is not None and worker.unique_code:
-                unique_code = str(worker.unique_code)
-
-            # Everyone whose login NEEDS the second factor must be able to link
-            # it. This list used to be three hardcoded roles, which locked out
-            # directors, HR and seniors: send_message auto-unlinks tg_chat_id
-            # on a Telegram 403, and the bot then refused to re-link them —
-            # a dead end only a manual database edit could undo.
-            # A separate process: it never sees the API's writes, so it
-            # catches up on the bundle list through the cache TTL.
-            await ensure_roles_fresh(db)
-            real = (
-                worker is not None
-                and worker.system_role in password_2fa_roles()
-                and bool(worker.password_hash or worker.pin_code)
-            )
-
-        # A locked account is named here, before the password is asked for,
-        # but only to a chat the account knows; every other chat goes on to the
-        # prompt below exactly as it would for any number (M2-19-2).
-        if real and await _say_the_account_lock(worker, chat_id):
-            return
-
-        # Every payroll number reaches the password step, and the three kinds
-        # that cannot possibly get past it are told nothing here (04.09.2026
-        # audit, M2-19-2). An unknown number, a plain worker's, and a manager
-        # still awaiting a first password used to be refused on this line with
-        # one shared sentence. The sentence was shared; the SHAPE of the dialog
-        # was not — a fourth kind of number asked for a PIN instead of asking
-        # for an ID again. Payroll numbers run 001, 002, 003, so walking them
-        # answered «which of these are management» one message at a time.
-        #
-        # `real` carries the verdict silently to process_pin_step, which is the
-        # one place a wrong secret is charged for. The guarantee that nothing
-        # is ever charged to an account that has never had a password has not
-        # moved — only the place it is kept.
-        #
-        # The cost, stated plainly: a plain worker who tries the bot now meets
-        # a prompt they can never satisfy instead of being told so. The bot is
-        # management's second factor; a worker signs in by scanning the tablet,
-        # and there was never a way in for them through this door.
-        user_states[chat_id] = {
-            "stage": "pin",
-            "unique_code": unique_code,
-            "attempts": 0,
-            "real": real,
-        }
-        # «СК-48b»: the step checks the account's password (`verify_and_upgrade_secret`);
-        # asking for a «4-значний PIN-код» sent a manager to guess digits into a lockout.
-        await bot.send_message(chat_id, "🔑 <b>Тепер введіть ваш пароль:</b>", parse_mode="HTML")
-
-    except Exception as e:
-        logger.error(f"[BOT] Помилка БД при перевірці ID: {e}")
-
-
 _PHONE_NO_LONGER_TRUSTED = (
     "⚠️ <b>Прив'язка не змінилась.</b>\n\n"
     "Телефон, з якого відкрито це посилання, більше не підтверджений. Увійдіть у кабінет "
@@ -1192,11 +1048,22 @@ async def _link_and_congratulate(db, worker, chat_id, device_id: int | None = No
 
 
 async def _ask_the_bound_chat(
-    worker, old_chat: str, new_chat, device_id: int | None = None
+    worker,
+    old_chat: str,
+    new_chat,
+    device_id: int | None = None,
+    *,
+    poll: str | None = None,
+    new_chat_name: str | None = None,
 ) -> None:
-    """The question to the chat that holds the binding, and the answer to the one asking."""
+    """The question to the chat that holds the binding, and the answer to the one asking.
+
+    A bind ticket («СК-53») passes the sign-in it was minted for and the new
+    chat's name: the old chat's «Так» approves that sign-in, and the new chat
+    reads the plan's own sentence while it waits.
+    """
     token = await telegram_binding.open_rebind_request(
-        worker.id, str(new_chat), old_chat, device_id
+        worker.id, str(new_chat), old_chat, device_id, poll=poll, new_chat_name=new_chat_name
     )
     markup = InlineKeyboardMarkup()
     markup.add(
@@ -1222,6 +1089,9 @@ async def _ask_the_bound_chat(
             parse_mode="HTML",
         )
         return
+    if poll is not None:
+        await bot.send_message(new_chat, BIND_OLD_CHAT_ASKED)
+        return
     await bot.send_message(
         new_chat,
         "⏳ <b>Цей акаунт уже прив'язаний до іншого Telegram.</b>\n\n"
@@ -1232,8 +1102,22 @@ async def _ask_the_bound_chat(
     )
 
 
-async def _bind_chat(db, worker, chat_id, device_id: int | None = None) -> bool:
+async def _bind_chat(
+    db,
+    worker,
+    chat_id,
+    device_id: int | None = None,
+    *,
+    tg_name: str | None = None,
+    congratulate: bool = True,
+) -> bool:
     """Write the binding and confirm it to the chat; False when the phone is gone.
+
+    A password account's new binding is written down three times («СК-53»,
+    P-187.3): the «Паролі» line of `AdminActionLog`, the person's journal, and
+    `power_watch.announce` to the keepers, «До запису {ПІБ} підключено Telegram
+    {name}». A worker's cabinet binding stays as it was. `congratulate=False`
+    leaves the message to the caller, which says whether the sign-in went through.
 
     The chat remembers the phone whose link bound it («СК-35»). That phone is
     locked first and the worker's row second, the order `_settle_chat` takes
@@ -1254,14 +1138,36 @@ async def _bind_chat(db, worker, chat_id, device_id: int | None = None) -> bool:
         .where(Worker.tg_chat_id == str(chat_id), Worker.id != worker.id)
         .values(tg_chat_id=None, tg_bound_device_id=None)
     )
-    if worker.tg_chat_id != str(chat_id):
+    newly_bound = worker.tg_chat_id != str(chat_id)
+    if newly_bound:
         # A chat that becomes this account's ends every older home password
         # and session, even when the same id comes back after a clear.
         worker.tg_bound_at = now_kyiv()
     worker.tg_chat_id = str(chat_id)
     worker.tg_bound_device_id = device_id
+    bound_line = None
+    if newly_bound and worker.system_role in password_2fa_roles():
+        bound_line = f"До запису {worker.full_name} підключено Telegram {tg_name or 'без імені'}"
+        db.add(
+            AdminActionLog(
+                admin_name=worker.full_name,
+                action_type="Паролі",
+                description=f"{bound_line} (№{worker.unique_code})",
+            )
+        )
+        worker_journal.record(
+            db,
+            worker_id=worker.id,
+            actor_name=worker.full_name,
+            action_type="rights",
+            details=f"Підключено Telegram {tg_name or 'без імені'}",
+        )
     await db.commit()
     await telegram_binding.forget_previous_chat(worker.id)
+    if bound_line is not None:
+        await power_watch.announce(db, None, bound_line)
+    if not congratulate:
+        return True
 
     # Both caches through their TTL helpers, because this is a separate
     # process from the API and never sees its writes: a post added this
@@ -1309,98 +1215,6 @@ async def _bind_chat(db, worker, chat_id, device_id: int | None = None) -> bool:
     return True
 
 
-async def process_pin_step(message):
-    try:
-        chat_id = message.chat.id
-        input_pin = message.text.strip()
-
-        if chat_id not in user_states:
-            await bot.send_message(
-                chat_id, "⏳ Час очікування вичерпано. Натисніть /start для нової спроби."
-            )
-            return
-
-        state = user_states[chat_id]
-        unique_code = state["unique_code"]
-
-        # This chat's own budget, and it survives /start — a chat id does not
-        # change when somebody presses it, which is what the in-process counter
-        # this replaced could never say. Nothing is counted inside the lock.
-        if await _say_the_chat_lock(chat_id):
-            return
-
-        async with AsyncSessionLocal() as db:
-            try:
-                # `real` was decided at the door (process_id_step or
-                # _open_login_link) and is not re-derived here: a number that
-                # can lead nowhere is never looked up, so nothing about it is
-                # read, written or counted. A director who issues the password
-                # while this dialog is open changes nothing until the person
-                # starts again — which is what they would do anyway.
-                worker = None
-                if state.get("real", True):
-                    res_w = await db.execute(
-                        select(Worker).where(Worker.unique_code == unique_code)
-                    )
-                    worker = res_w.scalar_one_or_none()
-
-                # The account's own budget, said aloud only in a chat the
-                # account knows — see _known_chat for why never in anyone
-                # else's. Nothing is checked or counted there.
-                if await _say_the_account_lock(worker, chat_id):
-                    return
-                locked = worker is not None and await _account_lock_clock(worker) is not None
-
-                # In anybody else's chat a locked account takes no guess at all,
-                # the right password included, and the answer is the ordinary
-                # wrong-secret one: fresh chats buy no fresh guesses («СК-32»).
-                if worker is None or locked:
-                    # Nothing to check against — and «nothing to check against»
-                    # has to cost what a check costs. bcrypt is a quarter of a
-                    # second, so identical wording arriving instantly is the
-                    # same one bit, read off a stopwatch instead of a screen.
-                    #
-                    # A row that vanished mid-dialog lands here too, and gets
-                    # the ordinary wrong-secret answer rather than the
-                    # «Помилка синхронізації з БД» it used to earn. That reply
-                    # was a fourth distinguishable one, and an account deleted
-                    # between two messages is not something the person typing
-                    # can do anything about.
-                    burn_verification_time(input_pin)
-                    await _refuse_the_secret(chat_id, None)
-                    return
-
-                # `locked` above already sent every locked account away.
-                #
-                # The check shared with the backend (core/passwords.py): bcrypt, and a
-                # legacy pin_code value exactly once, with an immediate
-                # rehash. This used to hold its own copy of the comparison
-                # against unsalted SHA-256 and plaintext.
-                if not await verify_and_upgrade_secret(db, worker, input_pin):
-                    await _refuse_the_secret(chat_id, worker)
-                    return
-
-                # A clean login clears both counters, and the account one for
-                # the same reason the web path clears it — otherwise two typos
-                # today plus one tomorrow would lock a manager out of their own
-                # account.
-                await redis_client.delete(f"fails:{worker.id}", f"fails:chat:{chat_id}")
-                await _link_and_congratulate(db, worker, chat_id)
-
-            except Exception as db_e:
-                await db.rollback()
-                logger.error(f"[BOT] Password step failed (database or Telegram): {db_e}")
-                await bot.send_message(
-                    chat_id, "⚠️ Системна помилка збереження даних. Спробуйте пізніше."
-                )
-
-        user_states.pop(chat_id, None)
-
-    except Exception as e:
-        logger.error(f"[BOT] Password step failed outside its session: {e}")
-        await bot.send_message(message.chat.id, "⚠️ Системна помилка.")
-
-
 # Registered LAST on purpose: pyTelegramBotAPI walks handlers in registration
 # order, so /start and /shout above keep winning even mid-dialog. This router
 # exists because AsyncTeleBot has no register_next_step_handler (that is a
@@ -1410,11 +1224,7 @@ async def process_pin_step(message):
 @bot.message_handler(content_types=["text"], func=lambda message: message.chat.id in user_states)
 async def route_dialog_reply(message):
     stage = user_states.get(message.chat.id, {}).get("stage")
-    if stage == "id":
-        await process_id_step(message)
-    elif stage == "pin":
-        await process_pin_step(message)
-    elif stage == "appeal":
+    if stage == "appeal":
         await process_appeal_step(message)
 
 

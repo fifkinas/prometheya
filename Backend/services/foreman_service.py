@@ -49,7 +49,7 @@ from core.schemas import AttendanceItem, SyncShiftRequest
 from core.security import permissions_for
 from core.sessions import revoke_all, revoke_others
 from core.spec_registry import read_spec_facts, spec_facts
-from core.timeutils import now_kyiv, today_kyiv, to_kyiv
+from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -68,6 +68,7 @@ from services import (
     card_needs,
     director_batteries,
     scan_write_off,
+    telegram_binding,
     telegram_service,
     warehouse_ledger,
     worker_journal,
@@ -93,7 +94,6 @@ from services.own_shift import (
 from services.removed_numbers import resolve_typed_number
 from services.role_service import workers_with_permission
 from services.spec_order import sort_workers
-from services import telegram_binding
 from services.telegram_binding import forget_previous_chat, previous_chat
 from services.telegram_service import (
     escape_html,

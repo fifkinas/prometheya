@@ -45,7 +45,7 @@ from core.security import (
     verify_token_safe,
     view_as_target,
 )
-from core.sessions import open_session, session_still_open
+from core.sessions import device_label_from, open_session, session_still_open
 from core.timeutils import now_kyiv
 from database.config import get_db
 from database.models import (
@@ -165,7 +165,9 @@ async def request_foreman_auth(
     db: AsyncSession = Depends(get_db),
 ):
     # Returns poll_token -- for status polling only. The token that actually confirms
-    # the login goes to Telegram and is never shown to the client.
+    # the login goes to Telegram and is never shown to the client. An account
+    # with no chat gets the bind link instead, and only after its right
+    # password («СК-53»): `foreman_service.start_telegram_binding`.
     #
     # A ticket that has expired or never existed says so and costs nothing
     # («СК-51»). It used to resolve to an empty number and earn
@@ -182,10 +184,13 @@ async def request_foreman_auth(
             raise HTTPException(status_code=410, detail=auth_service.PAGE_OUTLIVED_ITS_TICKET)
         code = resolved
 
-    poll_token = await foreman_service.process_auth_request(
-        code, payload.pin_code, db, source_address=client_ip(request)
+    return await foreman_service.process_auth_request(
+        code,
+        payload.pin_code,
+        db,
+        source_address=client_ip(request),
+        device=device_label_from(request.headers.get("user-agent")),
     )
-    return {"status": "pending", "poll_token": poll_token}
 
 
 @router.api_route(
@@ -218,7 +223,7 @@ async def check_auth_status(
     would reverse the 19.08.2026 autologin decision and close nothing —
     `/?session=<id>` is the same top-level link either way.
     """
-    status, worker = await foreman_service.check_auth_session_status(poll_token, db)
+    status, worker, telegram_name = await foreman_service.check_auth_session_status(poll_token, db)
     if worker:
         # Long-lived by role (session_expire_minutes): this endpoint only ever
         # completes a password + Telegram login, so the daily re-login the
@@ -234,6 +239,10 @@ async def check_auth_status(
             worker, expires_delta=timedelta(minutes=minutes), session_id=device
         )
         response.set_cookie(value=secure_token, max_age=minutes * 60, **COOKIE_PARAMS)
+    if telegram_name is not None:
+        # A chat bound on the way in («СК-53»): the screen names it, so a
+        # stranger's Telegram does not go unnoticed.
+        return {"status": status, "telegram": telegram_name}
     return {"status": status}
 
 

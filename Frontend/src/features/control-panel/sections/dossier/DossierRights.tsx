@@ -999,8 +999,12 @@ export default function DossierRights({
                     )}
 
                     {/* Outside the block above: a plain worker has a chat too,
-                        and no password tools to stand next to. */}
-                    {!isSelf && canClearTelegram && rights.has_telegram === true && (
+                        and no password tools to stand next to. Drawn for an old
+                        chat that still has its say as well («СК-53»): a bind
+                        from a new phone waits on it, and a lost phone says nothing. */}
+                    {!isSelf &&
+                        canClearTelegram &&
+                        (rights.has_telegram === true || rights.old_telegram_has_say === true) && (
                         <div className="mt-4 border-t border-line pt-3">
                             <Button
                                 type="button"
@@ -1010,12 +1014,12 @@ export default function DossierRights({
                                 onClick={onClearTelegram}
                             >
                                 <Unlink size={16} aria-hidden="true" />
-                                Очистити прив'язку Telegram
+                                Відключити Telegram
                             </Button>
                             <p className="mt-2 text-xs text-ink-muted">
                                 Якщо телефон загублено. Людина підключить новий Telegram сама:
-                                керівництво у боті за табельним номером і паролем, працівник у «Мій
-                                профіль».
+                                керівництво кнопкою на сайті після входу з паролем, працівник у
+                                «Мій профіль».
                             </p>
                         </div>
                     )}

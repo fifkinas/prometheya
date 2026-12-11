@@ -318,8 +318,20 @@ describe('DossierRights Telegram binding', () => {
         });
 
         await userEvent.click(
-            await screen.findByRole('button', { name: "Очистити прив'язку Telegram" }),
+            await screen.findByRole('button', { name: 'Відключити Telegram' }),
         );
+
+        expect(onClear).toHaveBeenCalledOnce();
+    });
+
+    it('offers the clear when no chat is bound but an old one still has its say', async () => {
+        const onClear = vi.fn();
+        renderRights({ has_telegram: false, old_telegram_has_say: true }, false, false, false, {
+            canClearTelegram: true,
+            onClearTelegram: onClear,
+        });
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Відключити Telegram' }));
 
         expect(onClear).toHaveBeenCalledOnce();
     });
@@ -329,12 +341,12 @@ describe('DossierRights Telegram binding', () => {
             canClearTelegram: true,
         });
         await screen.findByRole('button', { name: 'Змінити пароль' });
-        expect(screen.queryByRole('button', { name: "Очистити прив'язку Telegram" })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Відключити Telegram' })).toBeNull();
         unbound.unmount();
 
         renderRights({ has_telegram: true });
         await screen.findByRole('button', { name: 'Змінити пароль' });
-        expect(screen.queryByRole('button', { name: "Очистити прив'язку Telegram" })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Відключити Telegram' })).toBeNull();
     });
 });
 

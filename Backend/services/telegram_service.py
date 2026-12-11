@@ -18,6 +18,7 @@ from core import door_budget, e2e_two_factor, http
 from core.logger import logger
 from core.plural import plural
 from core.quarantine import is_quarantined
+from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Worker
 from services.order_stock import quantity_words
@@ -297,18 +298,27 @@ async def _tell_of_a_day_of_wrong_passwords(
         )
 
 
-async def tell_the_keepers_of_a_closed_bot_door(full_name: str) -> None:
-    """The bot's account lock closed on an account with no chat, so nobody else can hear it."""
-    for chat in await management_chat_ids(LOGIN_ALARM):
-        await send_message(
-            chat,
-            f"Хтось тричі ввів невірний пароль до акаунта {html.escape(full_name)} у боті; "
-            "Telegram не прив'язано, тож вхід у бот для нього закрито на 15 хв.",
-            context="TG ALERT",
-        )
+def confirmation_text(device: str | None) -> str:
+    """The one confirmation sentence every role reads («СК-53», P-187.3).
+
+    It names the minute and the device, so a request the person did not make
+    reads as foreign at once, and it names the button's five minutes
+    (`AUTH_SESSION_TTL`), the life of the waiting sign-in.
+    """
+    label = device or "невідомий пристрій"
+    # `device_label_from`'s «Невідомий пристрій» opens a sentence of its own;
+    # here it stands mid-sentence. «Chrome на Android» keeps its capital.
+    if label.startswith("Невідомий"):
+        label = "н" + label[1:]
+    return (
+        f"🔒 Запит на вхід у Prometheya о {now_kyiv():%H:%M}, {label}. Кнопка діє 5 хвилин. "
+        "Якщо це не ви - натисніть «Це не я»."
+    )
 
 
-async def send_tg_confirmation(chat_id: str, confirm_token: str) -> bool:
+async def send_tg_confirmation(
+    chat_id: str, confirm_token: str, *, device: str | None = None
+) -> bool:
     """
     Sends the second factor. confirm_token exists ONLY in this message -- the
     client that started the login never sees it and cannot confirm itself.
@@ -336,9 +346,7 @@ async def send_tg_confirmation(chat_id: str, confirm_token: str) -> bool:
         return e2e_two_factor.deliver(chat_id, confirm_token)
     return await send_message(
         chat_id,
-        "🔒 Запит на вхід у панель бригадира!\n\n"
-        "Якщо це не ви — натисніть «Це не я».\n\n"
-        "Підтвердіть вхід кнопкою нижче:",
+        confirmation_text(device),
         reply_markup={
             "inline_keyboard": [
                 [{"text": "✅ Підтвердити вхід", "callback_data": f"tg2fa_ok_{confirm_token}"}],

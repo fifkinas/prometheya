@@ -24,8 +24,14 @@ table's screen) or `hall_keeper` (no chat: a keeper's fifteen minutes).
 
 **Locks** are a line of their own and never change the kind: the site's latest
 `lockout:` and the latest `rate:` standing at its cap, from any address, under
-both subjects `door_budget.clear_door_counters` walks; and the bot's
-`lockout:{id}`. The minute comes from `door_budget.lock_clock`.
+both subjects `door_budget.clear_door_counters` walks. The minute comes from
+`door_budget.lock_clock`. The bot's own lock went with its password dialog
+(«СК-53»): the bot takes no password any more.
+
+**The old chat's say** (`old_chat_holds_say`, «СК-53»): a chat a new password
+or a promotion took off the card is remembered for seven days and asked first
+when a bind ticket comes from another chat. The card reads it to draw
+«Відключити Telegram» with no chat bound.
 
 **«Зняти блокування»** (`lift_locks`): MANAGE_SYSTEM on the route, rank 5 and
 up, never yourself, the ladder, a password account, a live lock, three a day
@@ -60,7 +66,7 @@ from database.models import AdminActionLog, Worker, WorkerSession
 # `telegram_service.send_message` (invariant 26).
 from services import telegram_service  # isort: skip
 
-from services import power_watch, worker_journal
+from services import power_watch, telegram_binding, worker_journal
 from services.admin_authority import assert_can_manage, has_supervisor_authority
 from services.admin_roles import NOT_A_PASSWORD_ACCOUNT
 from services.auth_service import (
@@ -91,7 +97,7 @@ WINDOW_SHUT = "Не може увійти: пароля ще немає, вік�
 ARCHIVED = "В архіві: вхід закрито."
 
 STEP_NEEDS_TELEGRAM = (
-    "Далі - сама людина: відкриває бота, вводить табельний номер {code} і свій пароль."
+    "Далі - сама людина: на сайті вводить свій номер і пароль, сайт дасть кнопку Telegram."
 )
 STEP_CODE_LIVE = (
     "Далі - сама людина: на сайті вводить свій номер телефону, код від вас і новий пароль."
@@ -127,7 +133,6 @@ FACT_CODE_MISSES = "Невдалих спроб коду: {n} з 5"
 
 LOCK_SITE_FAILS = "Є блокування входу до {t}: три невдалі спроби пароля."
 LOCK_SITE_RATE = "Є блокування входу до {t}: забагато спроб за пів години."
-LOCK_BOT = "Бот не приймає пароль до {t}: три невдалі спроби."
 FAILED_TODAY = "Невдалих спроб за останню добу: {n}."
 
 RESET_WARNING_YOUNG = "Цей пароль людина задала {date}. Скидання зітре його, і вона почне спочатку."
@@ -154,8 +159,8 @@ LIFT_MESSAGE = (
 class Lock:
     """One live lock: whose door, why, and the minute it ends («15:47»)."""
 
-    kind: Literal["site", "bot"]
-    cause: Literal["fails", "rate", "bot"]
+    kind: Literal["site"]
+    cause: Literal["fails", "rate"]
     until: str
     # How long it still has, so the latest of several is found across midnight
     # too, where «00:05» sorts before «23:50».
@@ -176,9 +181,10 @@ class Standing:
     last_sign_in_at: datetime | None
     window_until: datetime | None
     # Beside the facts, what the sentences and the lift's refusal need of the
-    # person: the number the bot asks for, whether a password exists at all,
-    # and the row the ladder is asked about.
+    # person: whether a password exists at all, whether an old chat still has
+    # its say, and the row the ladder is asked about.
     has_password: bool = False
+    old_chat_holds_say: bool = False
     worker: Worker | None = field(default=None, repr=False, compare=False)
 
 
@@ -222,7 +228,7 @@ async def _latest(pattern: str, full_seconds: int, *, at_cap: bool) -> tuple[int
 
 
 async def read_locks(worker: Worker) -> tuple[Lock, ...]:
-    """The account's live locks: the site's (any address, both subjects) and the bot's."""
+    """The account's live locks: the site's, from any address, under both subjects."""
     subjects: list[int | str] = [worker.id]
     if worker.unique_code and worker.unique_code.strip():
         subjects.append(door_budget.account_subject(worker.unique_code))
@@ -244,9 +250,6 @@ async def read_locks(worker: Worker) -> tuple[Lock, ...]:
         locks.append(Lock("site", "fails", fails[1], fails[0]))
     if rate:
         locks.append(Lock("site", "rate", rate[1], rate[0]))
-    bot = await _latest(f"lockout:{worker.id}", door_budget.DOOR_LOCKOUT_SECONDS, at_cap=False)
-    if bot is not None:
-        locks.append(Lock("bot", "bot", bot[1], bot[0]))
     return tuple(locks)
 
 
@@ -303,6 +306,7 @@ async def standing(db: AsyncSession, worker: Worker, role: str | None) -> Standi
         last_sign_in_at=last_sign_in,
         window_until=window_until,
         has_password=has_password,
+        old_chat_holds_say=await telegram_binding.previous_chat(worker.id) is not None,
         worker=worker,
     )
 
@@ -326,8 +330,7 @@ def _first_line(st: Standing) -> str:
 def _next_step(st: Standing, keeper: bool) -> dict[str, str] | None:
     """The one next step and whose it is; the keeper's verb for a reader who is not one."""
     if st.kind == "needs_telegram":
-        code = st.worker.unique_code if st.worker is not None else ""
-        return {"actor": "person", "text": STEP_NEEDS_TELEGRAM.format(code=code)}
+        return {"actor": "person", "text": STEP_NEEDS_TELEGRAM}
     if st.kind != "no_password":
         return None
     steps: dict[Road, tuple[Actor, str, str]] = {
@@ -362,8 +365,6 @@ def _facts(st: Standing) -> list[str]:
 
 
 def _lock_line(lock: Lock) -> str:
-    if lock.kind == "bot":
-        return LOCK_BOT.format(t=lock.until)
     return (LOCK_SITE_FAILS if lock.cause == "fails" else LOCK_SITE_RATE).format(t=lock.until)
 
 
@@ -427,6 +428,7 @@ def as_payload(st: Standing, viewer: Worker, *, lifts_left: int) -> dict[str, An
         "last_sign_in_at": st.last_sign_in_at.isoformat() if st.last_sign_in_at else None,
         "window_until": st.window_until.isoformat() if st.window_until else None,
         "code_misses": st.code_misses,
+        "old_chat_holds_say": st.old_chat_holds_say,
         "young_password": _young(st),
         "reset_warning": _reset_warning(st),
         "lift": {

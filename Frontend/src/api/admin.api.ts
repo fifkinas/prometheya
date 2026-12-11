@@ -380,6 +380,11 @@ export const WorkerRightsSchema = z.object({
      * «Відчинити вхід без пароля на 15 хвилин». Optional: absent reads as no chat.
      */
     has_telegram: z.boolean().optional(),
+    /**
+     * «СК-53»: an old chat still has its say (seven days after a new password
+     * or a promotion took it off). «Відключити Telegram» is drawn on this too.
+     */
+    old_telegram_has_say: z.boolean().optional(),
     /** When the hour to invent a first password runs out; null means shut. */
     first_password_open_until: z.string().nullable().optional(),
     /**
