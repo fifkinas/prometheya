@@ -65,6 +65,7 @@ from services import (
     production_service,
     role_service,
     seat_notice,
+    sign_in_standing,
     similar_people,
     station_pin,
     trainee_promotions,
@@ -1781,11 +1782,14 @@ async def reset_worker_password(
 ):
     """Take the password off an account so its owner can set a new one.
 
-    MANAGE_SYSTEM opens the door and the service narrows it to rank 6: the
-    permission is editable data, and «Директор» and «Програміст» are who the
-    owner named. A reset ends every session the account has and lets whoever
-    knows its phone number set the next password, so it is the one operation
-    on a card that the rank ladder alone is not enough to guard.
+    MANAGE_SYSTEM opens the door and the service narrows it to rank 5 and up
+    («Керівник зміни», «Директор», «Програміст», since «Х-2»), then the ladder
+    over a strictly lower person: the permission is editable data, and the
+    rank is who the owner named. Never your own password, and since «СК-52» an
+    account with no password is refused 409, whatever its chat: there is
+    nothing to take, and its road is «Відкрити вікно для пароля». A reset ends
+    every session the account has, so it is the one operation on a card that
+    the rank ladder alone is not enough to guard.
 
     Rate-limited for the same reason the old temporary-password route was: it
     revokes every session on every call, which makes a loop against it a
@@ -2013,6 +2017,29 @@ async def clear_telegram(
     """
     await admin_service.clear_telegram_binding(db, worker_id, current_user, background_tasks)
     return {"status": "success"}
+
+
+@router.post(
+    "/worker/{worker_id}/lift-locks",
+    dependencies=[Depends(RateLimit("worker_password", limit=20, window=600))],
+)
+async def lift_locks(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """«Зняти блокування» on the card («СК-52», P-187.2).
+
+    The gate of `clear-telegram`: MANAGE_SYSTEM here, then in the service rank
+    5 and up, never yourself, the ladder, a password account, a live lock
+    (409) and three lifts a day per person (409). Journalled, the bound chat
+    told, announced through `power_watch`. Answers the fresh `sign_in` for
+    this reader. See `services/sign_in_standing.py`.
+    """
+    return {
+        "status": "success",
+        "data": await sign_in_standing.lift_locks(db, worker_id, current_user),
+    }
 
 
 class EntryWithoutQrBody(BaseModel):

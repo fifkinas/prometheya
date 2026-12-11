@@ -31,7 +31,7 @@ import api.routers.auth as auth_router_module
 import api.routers.home as home_router_module
 from core import e2e_two_factor
 from core import home_session as hs
-from core.passwords import hash_secret
+from core.passwords import drop_password, hash_secret
 from core.ratelimit import RateLimit
 from core.redis_client import redis_client
 from core.security import (
@@ -1119,8 +1119,8 @@ async def _lose_the_chat(path, client, db, make_worker, worker, auth_cookie, dev
         # Back on the floor without a token bump, so only the chat can end the door.
         fresh = await _reload(db, worker.id)
         fresh.system_role = "worker"
-        fresh.password_hash = None
-        fresh.pin_code = None
+        # The date goes with the password («СК-52»), or the CHECK refuses the row.
+        drop_password(fresh)
         await db.flush()
     elif path == "blocked_bot":
         forbidden = httpx.HTTPStatusError(

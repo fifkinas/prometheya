@@ -30,9 +30,10 @@ from core.errors import (
 from core.logger import logger
 from core.passwords import (
     burn_verification_time,
-    hash_secret,
+    drop_password,
     looks_like_bcrypt,
     password_too_short,
+    store_password,
     verify_and_upgrade_secret,
 )
 from core.permissions import Permission
@@ -69,8 +70,9 @@ from services import (
     scan_write_off,
     telegram_service,
     warehouse_ledger,
+    worker_journal,
 )
-from services.auth_service import tell_the_keepers_of_a_password
+from services.auth_service import PERSON_CHANGED_THE_PASSWORD, tell_the_keepers_of_a_password
 from services.director_common import mark_source_label
 from services.employment_dates import on_the_staff
 from services.notification_prefs import filter_chat_ids, filter_workers
@@ -769,6 +771,10 @@ async def deny_session(confirm_token: str):
     return True
 
 
+# The person's journal line under «Це не я» («СК-52», P-187.2).
+PASSWORD_UNDONE_BY_THE_PERSON = "Пароль скасовано: людина натиснула «Це не я»"  # noqa: S105 - a sentence
+
+
 async def undo_promotion_password(db: AsyncSession, worker_id: int, chat: str) -> bool:
     """«Це не я» under the notice about a password set on the promotion screen.
 
@@ -804,8 +810,7 @@ async def undo_promotion_password(db: AsyncSession, worker_id: int, chat: str) -
         .where(Worker.tg_chat_id == chat, Worker.id != worker.id)
         .values(tg_chat_id=None, tg_bound_device_id=None)
     )
-    worker.password_hash = None
-    worker.pin_code = None
+    drop_password(worker)
     worker.password_reset_required = True
     worker.tg_chat_id = chat
     # The chat comes back: every home session from before it stays dead.
@@ -819,6 +824,13 @@ async def undo_promotion_password(db: AsyncSession, worker_id: int, chat: str) -
             action_type="Паролі",
             description="Відхилив у Telegram пароль, придуманий на екрані підвищення",
         )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=worker.full_name,
+        action_type="rights",
+        details=PASSWORD_UNDONE_BY_THE_PERSON,
     )
     tasks = BackgroundTasks()
     await tell_the_keepers_of_a_password(
@@ -2389,8 +2401,7 @@ async def change_own_pin(
     if too_short := password_too_short(new_pin):
         raise HTTPException(status_code=400, detail=too_short)
 
-    current_user.password_hash = hash_secret(new_pin)
-    current_user.pin_code = None
+    store_password(current_user, new_pin)
     # The one place the forced-change flag comes off. A password a director
     # issued was spoken aloud and is known to two people; this is the moment it
     # stops being the account's credential, so it is the moment the gate lifts.
@@ -2408,6 +2419,13 @@ async def change_own_pin(
                 f"інших пристроїв завершено: {ended}"
             ),
         )
+    )
+    worker_journal.record(
+        db,
+        worker_id=current_user.id,
+        actor_name=current_user.full_name,
+        action_type="rights",
+        details=PERSON_CHANGED_THE_PASSWORD,
     )
     try:
         await db.commit()

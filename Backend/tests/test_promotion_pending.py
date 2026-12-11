@@ -27,10 +27,11 @@ from core.passwords import hash_secret, verify_secret
 from core.redis_client import redis_client
 from core.security import ACCESS_TOKEN_EXPIRE_MINUTES, FLOOR_PROOF_REFUSAL
 from core.timeutils import as_aware, now_kyiv
-from database.models import AdminActionLog, Worker, WorkerSession
+from database.models import AdminActionLog, Worker, WorkerJournalEntry, WorkerSession
 from services import foreman_service, telegram_service
 from services.admin_roles import NOTHING_TO_RESET, TABLET_DOOR_WINDOW
 from services.auth_service import (
+    PERSON_SET_A_PASSWORD,
     PROMOTED_NEEDS_A_KEEPER,
     PROMOTED_NEEDS_A_SCREEN,
     RESET_NEEDS_A_KEEPER,
@@ -152,6 +153,18 @@ async def test_the_password_is_set_by_the_cookie_and_ends_the_other_devices(
     row = await _reload(db, welder.id)
     assert verify_secret(NEW_PASSWORD, row.password_hash)
     assert row.first_password_open_until is None
+    # «СК-52»: the password carries its date, and the person's journal says it.
+    assert row.password_set_at is not None
+    journal = (
+        (
+            await db.execute(
+                select(WorkerJournalEntry.details).where(WorkerJournalEntry.worker_id == welder.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert PERSON_SET_A_PASSWORD in journal
     # This phone carries on to the second step; the other device was the
     # worker's and is gone.
     assert (await client.get(PROMOTION, headers=phone)).status_code == 200
@@ -494,8 +507,9 @@ async def test_a_ticket_from_before_the_reset_never_sets_a_plant_password(
 async def test_a_reset_of_nothing_is_refused_and_keeps_the_phone(
     client, db, make_worker, auth_cookie, device_cookie
 ):
-    # A promoted person with no password and no chat: the reset would take
-    # nothing and end the one cookie that is about to ask for the password.
+    # A promoted person with no password: the reset would take nothing and
+    # end the one cookie that is about to ask for the password. Since «СК-52»
+    # a bound chat changes nothing (the next test).
     welder = await make_worker("worker")
     phone = await device_cookie(welder)
     director = await _promote(client, auth_cookie, make_worker, welder)
@@ -508,6 +522,24 @@ async def test_a_reset_of_nothing_is_refused_and_keeps_the_phone(
     assert refused.json()["detail"] == NOTHING_TO_RESET
     assert (await _reload(db, welder.id)).token_version == 0
     assert (await client.get(PROMOTION, headers=phone)).status_code == 200
+
+
+async def test_a_reset_of_nothing_is_refused_whatever_the_chat(
+    client, db, make_worker, auth_cookie
+):
+    # «СК-52», D3: until then a bound chat let the reset through, and it ended
+    # every session and took nothing. The road is «Відкрити вікно для пароля».
+    director = await make_worker("super_admin")
+    person = await make_worker("senior", password_hash=None, tg_chat_id="1000052")
+
+    refused = await client.post(
+        f"/api/v1/admin/worker/{person.id}/reset-password", headers=auth_cookie(director)
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == NOTHING_TO_RESET
+    assert NOTHING_TO_RESET == "Пароля немає - скидати нічого. Відкрийте вікно для пароля."
+    assert (await _reload(db, person.id)).token_version == 0
 
 
 async def test_without_a_session_the_login_names_the_tablet_or_the_keeper(

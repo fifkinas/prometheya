@@ -29,14 +29,18 @@ from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, Worker, WorkerJournalEntry
 from services import entry_without_qr, power_watch, telegram_service
 from services.admin_rights import apply_post_rights
-from services.admin_roles import TABLET_DOOR_KEEPER_REFUSAL
+from services.admin_roles import NOTHING_TO_RESET, TABLET_DOOR_KEEPER_REFUSAL
 from services.auth_service import (
     FIRST_WINDOW_CODE_PREFIX,
     FIRST_WINDOW_CODE_REFUSAL,
+    PERSON_SET_A_PASSWORD,
+    PROMOTED_BY_A_CODE,
     PROMOTED_NEEDS_A_KEEPER,
+    RESET_BY_A_CODE,
     RESET_NEEDS_A_KEEPER,
     TABLET_DOOR_WINDOW,
     keeper_window_open,
+    promoted_refusal,
     remote_first_password,
     screen_opens_for,
 )
@@ -338,6 +342,18 @@ async def test_a_switched_plant_account_sets_its_first_password_by_the_keepers_c
     assert verify_secret(NEW_PASSWORD, row.password_hash)
     assert row.tg_chat_id is None, "a chat bound before the password is no second factor"
     assert row.first_password_open_until is None
+    # «СК-52»: the password carries its date, and the person's journal says it.
+    assert row.password_set_at is not None
+    journal = (
+        (
+            await db.execute(
+                select(WorkerJournalEntry.details).where(WorkerJournalEntry.worker_id == person.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert PERSON_SET_A_PASSWORD in journal
     assert any(chat == old_chat for chat, _ in outbox.sent)
     assert any(
         chat == keeper.tg_chat_id and "Встановлено перший пароль" in body
@@ -380,35 +396,28 @@ async def test_no_code_or_a_wrong_code_sets_nothing(client, db, make_worker, aut
     assert (await _reload(db, person.id)).password_hash is None
 
 
-async def test_a_code_from_before_a_reset_sets_nothing(client, db, make_worker, auth_cookie):
-    # A chat makes the reset possible on an account with no password yet.
+async def test_a_reset_of_nothing_leaves_the_open_code_alone(client, db, make_worker, auth_cookie):
+    # Until «СК-52» a chat made the reset possible on an account with no
+    # password yet, and the reset killed the code the keeper had just read out.
+    # Now it is refused (D3): there is nothing to take, and the code still works.
     person = await _office_person(make_worker, tg_chat_id=_chat())
     keeper = await _keeper(make_worker)
     await _switch(client, auth_cookie, keeper, person)
-    old_code = (await client.post(_reopen_url(person), headers=auth_cookie(keeper))).json()["data"][
+    code = (await client.post(_reopen_url(person), headers=auth_cookie(keeper))).json()["data"][
         "code"
     ]
-    old_ticket = (await _identify(client, person.phone)).json()["login_ticket"]
-    assert old_ticket
+    ticket = (await _identify(client, person.phone)).json()["login_ticket"]
+    assert ticket
 
     reset = await client.post(
         f"/api/v1/admin/worker/{person.id}/reset-password", headers=auth_cookie(keeper)
     )
-    assert reset.status_code == 200, reset.text
+    assert reset.status_code == 409, reset.text
+    assert reset.json()["detail"] == NOTHING_TO_RESET
 
-    shut = await _set_first(client, old_ticket, old_code)
-    assert shut.status_code == 403, shut.text
-    assert shut.json()["detail"].startswith(SHUT_WINDOW)
-
-    new_code = (await client.post(_reopen_url(person), headers=auth_cookie(keeper))).json()["data"][
-        "code"
-    ]
-    ticket = (await _identify(client, person.phone)).json()["login_ticket"]
-    if new_code != old_code:
-        stale = await _set_first(client, ticket, old_code)
-        assert stale.status_code == 403, stale.text
-        assert stale.json()["detail"] == FIRST_WINDOW_CODE_REFUSAL
-    assert (await _reload(db, person.id)).password_hash is None
+    done = await _set_first(client, ticket, code)
+    assert done.status_code == 200, done.text
+    assert verify_secret(NEW_PASSWORD, (await _reload(db, person.id)).password_hash)
 
 
 async def test_a_ticket_from_before_a_reset_without_the_button_sets_nothing(
@@ -1155,3 +1164,43 @@ async def test_a_write_decision_reads_the_bundle_off_the_table_not_the_cache(db,
         assert person.entry_without_qr is True
     finally:
         await refresh_roles(db)
+
+
+# ---------------------------------------------------------------------------
+# «СК-52», D6: the road picks the words, not the bundle
+# ---------------------------------------------------------------------------
+
+
+async def test_a_switched_card_is_told_about_the_code_and_a_hall_card_about_the_table(
+    make_worker,
+):
+    switched = await _office_person(make_worker, entry_without_qr=True)
+    hall = await _office_person(make_worker)
+    assert promoted_refusal(switched) == PROMOTED_BY_A_CODE
+    assert promoted_refusal(hall) == PROMOTED_NEEDS_A_KEEPER
+    switched.password_reset_required = True
+    hall.password_reset_required = True
+    assert promoted_refusal(switched) == RESET_BY_A_CODE
+    assert promoted_refusal(hall) == RESET_NEEDS_A_KEEPER
+
+
+async def test_a_reset_tells_a_switched_card_the_road_by_the_code(
+    client, db, make_worker, auth_cookie, outbox, announced
+):
+    keeper = await _keeper(make_worker)
+    person = await make_worker(
+        "senior",
+        phone=_phone(),
+        tg_chat_id=_chat(),
+        password_hash=hash_secret("стара-таємниця"),
+        entry_without_qr=True,
+    )
+
+    done = await client.post(
+        f"/api/v1/admin/worker/{person.id}/reset-password", headers=auth_cookie(keeper)
+    )
+
+    assert done.status_code == 200, done.text
+    told = [body for chat, body in outbox.sent if chat == person.tg_chat_id]
+    assert told and RESET_BY_A_CODE in told[-1]
+    assert "Відскануйте" not in told[-1]

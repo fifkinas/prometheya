@@ -67,7 +67,7 @@ from core.sessions import revoke_others, revoke_table_sessions
 from core.spec_registry import ensure_specs_fresh
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
-from services import entry_without_qr, worker_journal
+from services import entry_without_qr, sign_in_standing, worker_journal
 from services.admin_authority import (
     assert_can_manage,
     assert_may_change_post,
@@ -560,6 +560,9 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         # «СК-48»: the switch «Вхід без QR-коду», whether this reader may move
         # it, and its sentence; None on a floor post, where it does not exist.
         "entry_without_qr": entry_without_qr.view(worker, viewer),
+        # «СК-52»: who can sign in and whose step is next, finished sentences
+        # for this reader; None for an account that does not sign in by a password.
+        "sign_in": await sign_in_standing.card(db, worker, viewer),
     }
 
 

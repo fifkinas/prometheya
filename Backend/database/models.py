@@ -102,6 +102,12 @@ class Worker(Base):
     # Management password -- bcrypt. Empty for ordinary workers:
     # they only ever sign in through the tablet's QR code.
     password_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    # When the password above was chosen («СК-52», P-187.2): stamped by
+    # `core.passwords.store_password`, cleared by `drop_password`, read by the
+    # card as «Пароль: задано {date}». NULL beside a hash is a password older
+    # than the column, read «Пароль: є»; a date without a hash is refused
+    # (ck_workers_password_stamp_needs_password). The legacy rehash leaves it.
+    password_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Set by the temporary passwords the plant issued until 28.08.2026, cleared
     # by change_own_pin. Such a password was meant to survive exactly one login:
@@ -482,6 +488,12 @@ class Worker(Base):
             "(home_password_hash IS NULL) = (home_password_set_at IS NULL) "
             "AND (home_password_hash IS NULL) = (home_password_chat_id IS NULL)",
             name="ck_workers_home_password_whole",
+        ),
+        # A password's date stands only beside a password («СК-52»). Message in
+        # CONSTRAINT_MESSAGES.
+        CheckConstraint(
+            "password_set_at IS NULL OR password_hash IS NOT NULL",
+            name="ck_workers_password_stamp_needs_password",
         ),
         # This used to be a CHECK naming the seven roles. Roles became data in
         # batch 10, so the closed set moved into `roles` and the guarantee is

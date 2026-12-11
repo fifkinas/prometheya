@@ -21,7 +21,7 @@ from api.routers.production import bind_gate, count_refusals, station_gate
 from core import door_budget, geo_signal
 from core.home_session import home_login_enabled, read_auth_settings, set_home_cookie
 from core.netpolicy import KIOSK_UNSET_DETAIL, require_factory_lan
-from core.passwords import hash_secret, password_too_short
+from core.passwords import password_too_short, store_password
 from core.ratelimit import RateLimit, client_ip
 from core.role_registry import is_external_role, password_2fa_roles, role_label, role_rank
 from core.schemas import AttendanceUpdate
@@ -98,6 +98,7 @@ from services import (
     worker_requests,
 )
 from services.auth_service import (
+    PERSON_SET_A_PASSWORD,
     identify_contact,
     issue_login_ticket,
     issue_telegram_ticket,
@@ -1675,8 +1676,7 @@ async def set_promotion_password(
 
     current_user.tg_chat_id = None
     current_user.tg_bound_device_id = None
-    current_user.password_hash = hash_secret(data.new_password)
-    current_user.pin_code = None
+    store_password(current_user, data.new_password)
     # Nothing of the old doors may stand open beside the new password: the
     # partner's hour, the reset flag and the temporary-password gate.
     current_user.first_password_open_until = None
@@ -1692,6 +1692,14 @@ async def set_promotion_password(
             action_type="Паролі",
             description=f"Придумав пароль після підвищення до «{post}»",
         )
+    )
+    # The person's own journal («СК-52»): the card's «Журнал» shows the chain.
+    worker_journal.record(
+        db,
+        worker_id=current_user.id,
+        actor_name=current_user.full_name,
+        action_type="rights",
+        details=PERSON_SET_A_PASSWORD,
     )
 
     ended = await revoke_others(db, current_user.id, keep, reason)

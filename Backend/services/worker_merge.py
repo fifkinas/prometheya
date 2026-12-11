@@ -476,6 +476,7 @@ CARD_FATES: dict[str, Fate] = {
     "tg_bound_at": _SECRET,
     "pin_code": _SECRET,
     "password_hash": _SECRET,
+    "password_set_at": _SECRET,
     "must_change_password": _SECRET,
     "password_reset_required": _SECRET,
     "first_password_open_until": _SECRET,

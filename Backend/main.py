@@ -748,6 +748,8 @@ CONSTRAINT_MESSAGES = {
         "Пароль для входу з дому збережено неповно. Задайте його ще раз у «Мій профіль» → "
         "«Вхід з дому»."
     ),
+    # «СК-52»: a password's date stands only beside a password.
+    "ck_workers_password_stamp_needs_password": "Дата пароля не може стояти без пароля.",
     "ck_home_sessions_expires_after_birth": "Вхід з дому не може закінчитися раніше, ніж почався",
     "ck_home_sessions_revoked_reason": "Завершений вхід з дому має назвати причину",
     "uq_home_sessions_jti": "Такий вхід з дому вже записано — увійдіть ще раз",

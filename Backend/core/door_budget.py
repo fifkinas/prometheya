@@ -250,6 +250,30 @@ async def count_wrong_password_today(worker_id: int, address: str) -> DayOfMisse
     return DayOfMisses(wrong_passwords, seen)
 
 
+# «Зняти блокування» («СК-52», P-187.2): three lifts a day per person. Each
+# lift hands a guesser three more tries per address, so three bound a day at
+# twelve.
+MAX_LIFTS_PER_DAY = 3
+
+
+def lifts_key(worker_id: int) -> str:
+    return f"lifts:day:{worker_id}"
+
+
+async def lifts_today(worker_id: int) -> int:
+    """How many times a keeper has lifted this account's locks in the last 24 hours."""
+    return int(await redis_client.get(lifts_key(worker_id)) or 0)
+
+
+async def count_a_lift(worker_id: int) -> int:
+    """Charge one lift that happened: the count and its 24 hours in one atomic step.
+
+    The step of `_count_in_window`, so a crash between two commands cannot
+    leave a counter that never expires, i.e. a person nobody may help again.
+    """
+    return await _count_in_window(lifts_key(worker_id), DAY_WINDOW_SECONDS)
+
+
 async def reset_after_success(subject: int | str, address: str) -> None:
     """A right password spends nothing: two typos today are not owed tomorrow."""
     await redis_client.delete(_key("fails", subject, address), _key("rate", subject, address))

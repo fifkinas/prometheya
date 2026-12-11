@@ -12,14 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core import door_budget
-from core.passwords import hash_secret, password_too_short
+from core.passwords import password_too_short, store_password
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
 from core.role_registry import is_external_role, password_2fa_roles, role_label
 from core.security import payroll_number
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Worker
-from services import telegram_service
+from services import telegram_service, worker_journal
 from services.removed_numbers import removed_numbers
 from services.role_service import workers_with_permission
 from services.ws_manager import manager
@@ -125,6 +125,23 @@ RESET_NEEDS_A_KEEPER = (
     "пароль."
 )
 
+# «СК-52» (P-187.2, D6/D7): the same two refusals for an account that sets its
+# password away from the plant (`remote_first_password`: a partner, or a plant
+# card holding «Вхід без QR-коду»). Its road is the keeper's window and code,
+# so telling it to scan a table's code sends it to a door it does not have.
+PROMOTED_BY_A_CODE = (
+    "Вас підвищено: тепер ви входите за паролем. Придумайте його на сайті: керівник "
+    "зміни або директор відкриє вам вікно для пароля і прочитає код."
+)
+RESET_BY_A_CODE = (
+    "Пароль скинуто. Новий пароль ви придумаєте на сайті: керівник зміни або директор "
+    "відкриє вам вікно для пароля і прочитає код."
+)
+
+# The person's own journal lines for a password («СК-52», P-187.2).
+PERSON_SET_A_PASSWORD = "Людина задала пароль"  # noqa: S105 - a sentence
+PERSON_CHANGED_THE_PASSWORD = "Людина змінила пароль"  # noqa: S105 - a sentence
+
 # A code that is dead, or whose screen is not on its socket right now. One
 # sentence for every door a QR code goes through; `table_login` imports it.
 SCREEN_GONE = (
@@ -208,7 +225,14 @@ def screen_opens_for(worker: Worker) -> bool:
 
 
 def promoted_refusal(worker: Worker) -> str:
-    """What the worker door tells a plant account with no password whose door is shut."""
+    """What the worker door tells a plant account with no password whose door is shut.
+
+    Chosen by the road, not by the bundle («СК-52»): an account that sets its
+    password by the keeper's code is told about the code, a hall account about
+    the table's screen.
+    """
+    if remote_first_password(worker, worker.system_role):
+        return RESET_BY_A_CODE if worker.password_reset_required else PROMOTED_BY_A_CODE
     return RESET_NEEDS_A_KEEPER if worker.password_reset_required else PROMOTED_NEEDS_A_KEEPER
 
 
@@ -494,10 +518,10 @@ async def set_first_password(
     worker.tg_chat_id = None
     worker.tg_bound_device_id = None
 
-    worker.password_hash = hash_secret(password)
     # Belt and braces: the branch above already refused a row holding either,
-    # and a credential set here must not leave a second one usable beside it.
-    worker.pin_code = None
+    # and a credential set here must not leave a second one usable beside it;
+    # `store_password` clears the legacy pin and stamps the date («СК-52»).
+    store_password(worker, password)
     # The window closes behind them. It has done what it was opened for, and a
     # date left standing on a row that now holds a password would be the one
     # thing this column must never mean.
@@ -515,6 +539,14 @@ async def set_first_password(
             action_type="Паролі",
             description=f"Встановлено перший пароль: '{worker.full_name}' (№{worker.unique_code})",
         )
+    )
+    # The person's own journal, so the card's «Журнал» shows the chain («СК-52»).
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=worker.full_name,
+        action_type="rights",
+        details=PERSON_SET_A_PASSWORD,
     )
     await db.commit()
     await db.refresh(worker)
@@ -674,7 +706,10 @@ async def spend_first_password_code(worker_id: int, given: str) -> bool:
     if fails == 1:
         await redis_client.expire(fails_key, int(FIRST_PASSWORD_WINDOW.total_seconds()))
     if fails >= FIRST_WINDOW_CODE_MAX_FAILS:
-        await redis_client.delete(key, fails_key)
+        # The count stays for its hour: it is how the card tells «five wrong
+        # tries killed the code» from a code that ran out («СК-52»). A spent or
+        # re-minted code clears it; a dead one is refused above, uncounted.
+        await redis_client.delete(key)
     return False
 
 
