@@ -10448,7 +10448,8 @@ def verify_web_search(backend, env, scratch_url: str) -> bool:
         return False
     for line in (
         "Налаштування пошуку асистента виправлено: перемикач 0, ліміт 1, ціна 1",
-        "Лічильників пошуку виправлено: днів 1, відповідей 1",
+        # The answer's -1 and the question's NULL of the hand-made column.
+        "Лічильників пошуку виправлено: днів 1, відповідей 2",
         "Повідомлень асистента виправлено: «Де шукати» 2, джерела 1, коди помилок 0",
     ):
         check(line in result.stdout, f"up: {line}")
