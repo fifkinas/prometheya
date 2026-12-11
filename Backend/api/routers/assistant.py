@@ -119,11 +119,11 @@ async def thread(
 async def ask(
     payload: Question, user: Worker = Depends(_user), db: AsyncSession = Depends(get_db)
 ) -> dict[str, Any]:
-    thread, asked, answer = await assistant.ask(
+    thread, asked, answer, searches = await assistant.ask(
         db, user, payload.text, payload.thread_id, payload.source
     )
     await db.commit()
-    assistant.start(answer.id)
+    assistant.start(answer.id, searches)
     return {
         "status": "success",
         "thread_id": thread.id,

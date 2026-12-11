@@ -30,6 +30,11 @@ import { asksOf, parseAnswer } from './answerBlocks';
  * the question form (`ClarifyForm`); while «Пошук в інтернеті» is on, the
  * composer and the form carry «Де шукати», and a web answer lists the pages
  * it cites under «Джерела з інтернету».
+ *
+ * A web answer never sees the thread's panel answers (P-197 D2: the server
+ * sends it the thread's web turns only), so with «В інтернеті» picked in a
+ * thread that holds panel answers the composer says to write the question in
+ * full: a state under the field, not a toast.
  */
 
 export const NO_KEY = 'Асистента не налаштовано: немає ключа API';
@@ -40,12 +45,27 @@ export const COMPOSER_NOTE =
     'Не пишіть імена, телефони та суми оплат: запит обробляє зовнішній сервіс.';
 export const WEB_OFF =
     'Пошук в інтернеті не ввімкнено в обліковому записі сервісу. Скажіть тому, хто налаштовує асистента.';
+export const WEB_SEES_NO_PANEL =
+    'Пошук в інтернеті не бачить відповідей із панелі в цій розмові. Напишіть питання повністю.';
 
 const ANSWER_ERRORS: Record<string, string> = {
     no_key: NO_KEY,
     unavailable: UNAVAILABLE,
     web_off: WEB_OFF,
 };
+
+/** Whether the thread holds an answer to a question asked «У панелі» (an old one has no source). */
+function holdsPanelAnswers(messages: AssistantMessage[]): boolean {
+    return messages.some((message, index) => {
+        const asked = index > 0 ? messages[index - 1] : undefined;
+        return (
+            message.role === 'assistant' &&
+            message.status === 'done' &&
+            asked?.role === 'user' &&
+            asked.source !== 'web'
+        );
+    });
+}
 
 /** Only a page reached over http(s) becomes a link; anything else is not drawn. */
 function safePage(page: AssistantPage): { title: string; url: string; host: string } | null {
@@ -248,6 +268,7 @@ export default function AssistantScreen() {
 
     const messages = threadId !== null ? (thread.data?.messages ?? []) : [];
     const last = messages[messages.length - 1];
+    const webSeesNoPanel = source === 'web' && holdsPanelAnswers(messages);
     const form: FormProps = {
         source,
         onSource: setPicked,
@@ -353,6 +374,9 @@ export default function AssistantScreen() {
                             <p className="m-0 text-xs text-ink-muted">{COMPOSER_NOTE}</p>
                             {source === 'web' && (
                                 <p className="m-0 text-xs text-ink-muted">{WEB_HINT}</p>
+                            )}
+                            {webSeesNoPanel && (
+                                <p className="m-0 text-xs text-ink-muted">{WEB_SEES_NO_PANEL}</p>
                             )}
                         </div>
                         <Button type="submit" disabled={!draft.trim() || ask.isPending || waiting}>

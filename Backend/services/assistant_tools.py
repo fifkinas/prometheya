@@ -79,11 +79,14 @@ SOURCE_PANEL = "panel"
 SOURCE_WEB = "web"
 SOURCES = (SOURCE_PANEL, SOURCE_WEB)
 CATALOGUE_TOOL = "battery_cards"
-# The API's web search, as its live reference names it (11.12.2026). Three
-# searches per answer. `allowed_callers: ["direct"]`: the model calls it
-# itself rather than from the code-execution sandbox, so `max_uses` holds for
-# the whole answer across `pause_turn` continuations and the tool works with
-# any model the card may pick. No web fetch (P-195.4).
+# The API's web search, as its live reference names it (11.12.2026). At most
+# three searches per answer: the accept hands each answer an allowance of up
+# to three out of what the plant has left today (P-197 D3), and every request
+# of the answer declares `max_uses` as what is left of it, or no search tool
+# once it is spent (`declarations`). `allowed_callers: ["direct"]`: the model
+# calls it itself rather than from the code-execution sandbox, so every search
+# is one the usage counter reports, and the tool works with any model the
+# card may pick. No web fetch (P-195.4).
 WEB_SEARCHES_PER_ANSWER = 3
 WEB_SEARCH_TOOL: dict[str, Any] = {
     "type": "web_search_20260318",
@@ -489,16 +492,23 @@ def offered(source: str) -> frozenset[str]:
     return frozenset(BY_NAME)
 
 
-def declarations(source: str = SOURCE_PANEL) -> list[dict[str, Any]]:
-    """The tool list as the API takes it -- byte-stable per source, so the prefix caches."""
+def declarations(
+    source: str = SOURCE_PANEL, searches_left: int = WEB_SEARCHES_PER_ANSWER
+) -> list[dict[str, Any]]:
+    """The tool list as the API takes it: byte-stable per source and allowance, so it caches.
+
+    A web answer declares the search with `max_uses` set to the searches its
+    allowance still holds, and no search tool at all once none is left (P-197
+    D3). The panel's list never carries the search.
+    """
     names = offered(source)
     tools: list[dict[str, Any]] = [
         {"name": tool.name, "description": tool.description, "input_schema": tool.schema}
         for tool in TOOLS
         if tool.name in names
     ]
-    if source == SOURCE_WEB:
-        tools.append(dict(WEB_SEARCH_TOOL))
+    if source == SOURCE_WEB and searches_left >= 1:
+        tools.append({**WEB_SEARCH_TOOL, "max_uses": min(searches_left, WEB_SEARCHES_PER_ANSWER)})
     return tools
 
 

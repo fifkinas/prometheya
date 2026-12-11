@@ -23,15 +23,27 @@ The shape of one question (D9):
 stored on its row. It fixes the answer's tools for every round
 (`assistant_tools.declarations`): "web" offers the catalogue and the API's web
 search and never the plant's figures, accepted only while «Пошук в інтернеті»
-is on and the plant's searches today are under «Пошуків на день». A web answer
-has `WEB_TIMEOUT_SECONDS`; its searches come from the response's usage
-counter, its pages from the citation objects (`sources`, never a line the
-model wrote), and a service that refuses the search tool for the organisation
-ends it `web_off`.
+is on and the plant has searches left today. A web answer has
+`WEB_TIMEOUT_SECONDS`; its searches come from the response's usage counter,
+its pages from the citation objects (`sources`, never a line the model
+wrote), and a service that refuses the search tool for the organisation ends
+it `web_off`.
+
+The day's cap is exact (P-197 D3). The accept takes one plant-wide lock after
+the asker's own and counts what is left: «Пошуків на день», less today's
+searches, less `WEB_SEARCHES_PER_ANSWER` for every web answer still being
+made by anybody. The answer gets `min(3, left)` searches, its allowance,
+carried to its task; every request of the answer declares what the
+allowance still holds, counted from the usage of the requests before it, and
+no search tool once it is spent.
+
+A web answer never sees a panel turn (P-197 D2): its history is the thread's
+web pairs only, so an answer that read the plant's figures never rides into
+a request whose search queries leave the plant.
 
 What leaves the plant (D5, `docs/assistant.md`): the instructions, the manual,
-the latest «Нововведення» lines, the person's own words in this thread, and
-the aggregates the tools return. Never a name from the database, a phone or a
+the latest «Нововведення» lines, the person's own words in this thread (a web
+answer: only its web turns), and the aggregates the tools return. Never a name from the database, a phone or a
 sum of pay: the tools cannot return one (`assistant_tools`), and a phone typed
 into a question is refused here. A name TYPED into a question cannot be
 recognised reliably and is not scrubbed -- the composer asks people not to.
@@ -94,6 +106,11 @@ WEB_TIMEOUT_SECONDS = 180
 WEB_STALE_AFTER = timedelta(seconds=2 * WEB_TIMEOUT_SECONDS)
 # `pause_turn` continuations of one answer; past it, what was written stands.
 MAX_PAUSES = 5
+# The plant-wide advisory lock under which a web question's searches are
+# reckoned (P-197 D3); its own key, apart from the per-asker "assistant_ask".
+WEB_SEARCH_LOCK = "assistant_web_searches"
+# The blocks a rebuilt tool list invalidates when replayed (preserved thinking).
+THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking"})
 # The pages listed under one answer.
 MAX_SOURCES = 8
 MAX_QUESTION = 2000
@@ -384,11 +401,13 @@ async def ask(
     text: str,
     thread_id: int | None,
     source: str = assistant_tools.SOURCE_PANEL,
-) -> tuple[AssistantThread, AssistantMessage, AssistantMessage]:
+) -> tuple[AssistantThread, AssistantMessage, AssistantMessage, int]:
     """Check, then store the question and its empty answer. No commit -- the route commits.
 
-    A question «В інтернеті» is refused, before anything is stored, while the
-    switch is off or the plant has spent today's searches (P-195.4).
+    The fourth value is the answer's search allowance: what `start` hands the
+    answer, 0 for a panel question. A question «В інтернеті» is refused,
+    before anything is stored, while the switch is off or the plant has no
+    search left for it today (P-195.4, P-197 D3).
     """
     question = text.strip()
     if not question:
@@ -408,11 +427,11 @@ async def ask(
     month = await assistant_settings.month_usage(db)
     if month["billed_tokens"] >= settings.monthly_token_budget:
         raise LimitReachedError(LIMIT, code="limit")
+    searches = 0
     if source == assistant_tools.SOURCE_WEB:
         if not settings.web_search_enabled:
             raise ConflictError(WEB_OFF, code=ERROR_WEB_OFF)
-        if await assistant_settings.searches_today(db) >= settings.web_searches_per_day:
-            raise ConflictError(WEB_LIMIT, code="web_limit")
+        searches = await _search_allowance(db, settings.web_searches_per_day)
 
     now = now_kyiv()
     existing = await _own_thread(db, asker.id, thread_id) if thread_id is not None else None
@@ -446,7 +465,58 @@ async def ask(
     db.add(answer)
     await db.flush()
     await assistant_settings.add_usage(db, questions=1)
-    return thread, asked, answer
+    return thread, asked, answer, searches
+
+
+def _asked_source() -> Any:
+    """The source of an answer row's question: the thread's last user row before it.
+
+    A correlated scalar for a statement over `AssistantMessage`; NULL for a
+    question stored before «Де шукати», which was a panel one.
+    """
+    asked = aliased(AssistantMessage)
+    return (
+        select(asked.source)
+        .where(
+            asked.thread_id == AssistantMessage.thread_id,
+            asked.role == "user",
+            asked.id < AssistantMessage.id,
+        )
+        .order_by(asked.id.desc())
+        .limit(1)
+        .correlate(AssistantMessage)
+        .scalar_subquery()
+    )
+
+
+async def _search_allowance(db: AsyncSession, per_day: int) -> int:
+    """This web answer's searches, at most three; refuses when the plant has none left.
+
+    Two askers are not serialised by their own locks, and the day's count
+    moves only when an answer ends, so both could read the same count and
+    together spend past the cap. One plant-wide transaction lock serialises
+    the reckoning, and every web answer still being made, anybody's, is
+    reserved at the most it may spend. The lock is held until the route
+    commits the new pending answer, so the next asker counts it.
+    """
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(WEB_SEARCH_LOCK))))
+    making = await db.scalar(
+        select(func.count())
+        .select_from(AssistantMessage)
+        .where(
+            AssistantMessage.role == "assistant",
+            AssistantMessage.status == "pending",
+            _asked_source() == assistant_tools.SOURCE_WEB,
+        )
+    )
+    left = (
+        per_day
+        - await assistant_settings.searches_today(db)
+        - assistant_tools.WEB_SEARCHES_PER_ANSWER * int(making or 0)
+    )
+    if left < 1:
+        raise ConflictError(WEB_LIMIT, code="web_limit")
+    return min(assistant_tools.WEB_SEARCHES_PER_ANSWER, left)
 
 
 # --- answering -----------------------------------------------------------------
@@ -454,9 +524,13 @@ async def ask(
 _TASKS: dict[int, asyncio.Task[None]] = {}
 
 
-def start(answer_id: int) -> None:
-    """Make the answer in a task of its own; the request has already answered."""
-    task = asyncio.create_task(answer(answer_id))
+def start(answer_id: int, searches: int = 0) -> None:
+    """Make the answer in a task of its own; the request has already answered.
+
+    `searches` is the allowance the accept gave a web answer; it lives only
+    in the task, as an answer whose process died is swept, not resumed.
+    """
+    task = asyncio.create_task(answer(answer_id, searches))
     _TASKS[answer_id] = task
     task.add_done_callback(lambda _t: _TASKS.pop(answer_id, None))
 
@@ -469,11 +543,18 @@ async def wait(answer_id: int) -> None:
             await task
 
 
-async def _history(db: AsyncSession, thread_id: int, before: int) -> list[dict[str, Any]]:
+async def _history(
+    db: AsyncSession, thread_id: int, before: int, source: str = assistant_tools.SOURCE_PANEL
+) -> list[dict[str, Any]]:
     """The thread so far as API turns: each answered pair, as text, the newest last.
 
     A question whose answer failed is left out with it -- the person asked again
     or moved on, and an unanswered turn would only confuse the next one.
+
+    A web answer gets the thread's web pairs only (P-197 D2): a pair whose
+    question was asked «У панелі» may carry the plant's figures, and a request
+    that declares web search sends its queries out of the plant. A panel
+    answer keeps every pair: it has no way out.
     """
     rows = (
         (
@@ -486,11 +567,13 @@ async def _history(db: AsyncSession, thread_id: int, before: int) -> list[dict[s
         .scalars()
         .all()
     )
+    web = source == assistant_tools.SOURCE_WEB
     pairs: list[tuple[str, str]] = []
     pending_question: str | None = None
     for row in rows:
         if row.role == "user":
-            pending_question = row.text
+            asked_web = row.source == assistant_tools.SOURCE_WEB
+            pending_question = row.text if asked_web or not web else None
         elif pending_question is not None:
             if row.status == "done" and row.text:
                 pairs.append((pending_question, row.text))
@@ -528,13 +611,17 @@ class _Usage:
 
 
 async def _create(
-    client: Any, model: str, asker: Worker, messages: list[dict[str, Any]], source: str
+    client: Any,
+    model: str,
+    asker: Worker,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
 ) -> Any:
     request: dict[str, Any] = {
         "model": model,
         "max_tokens": MAX_TOKENS,
         "system": system_blocks(asker),
-        "tools": assistant_tools.declarations(source),
+        "tools": tools,
         "messages": messages,
         "output_config": {"effort": EFFORT},
     }
@@ -599,6 +686,28 @@ def _sources_of(blocks: list[Any]) -> list[dict[str, str]] | None:
     return found or None
 
 
+def _without_thinking(blocks: list[Any]) -> list[Any]:
+    """The blocks less every thinking block: text, tool calls and their results stay."""
+    return [block for block in blocks if _field(block, "type") not in THINKING_BLOCKS]
+
+
+def _search_waiting(blocks: list[Any]) -> bool:
+    """Whether the turn holds a search call the service has not run yet.
+
+    A paused turn, or one stopped for the panel's own tools, can end with a
+    `server_tool_use` whose result block has not come. The request that
+    continues the turn has to declare the search, or the service refuses it.
+    """
+    called = {_field(block, "id") for block in blocks if _field(block, "type") == "server_tool_use"}
+    answered = {
+        _field(block, "tool_use_id")
+        for block in blocks
+        if str(_field(block, "type") or "").endswith("_tool_result")
+        and _field(block, "type") != "tool_result"
+    }
+    return bool(called - answered)
+
+
 async def _set_reading(db: AsyncSession, answer_id: int, reading: str | None) -> None:
     await db.execute(
         update(AssistantMessage).where(AssistantMessage.id == answer_id).values(reading=reading)
@@ -615,6 +724,7 @@ async def _converse(
     answer_id: int,
     usage: _Usage,
     source: str = assistant_tools.SOURCE_PANEL,
+    searches: int = 0,
 ) -> tuple[str | None, list[dict[str, str]] | None]:
     """The tool loop: the answer's text (None when the model gave none) and its pages.
 
@@ -623,35 +733,63 @@ async def _converse(
     is made again, inside the answer's time limit and outside the count of
     tool rounds, which is about the panel's own tools. The words written
     before a pause are part of the answer.
+
+    A web answer's searches are counted across every request of it (P-197
+    D3): each request declares what the allowance `searches` still holds, and
+    no search tool once it is spent. A changed tool list is an edited prefix,
+    under which the service no longer trusts the thinking blocks written
+    before the change (preserved thinking: a 400 on some models, stale
+    reasoning on others), so from that request on the answer's own turns are
+    sent without their thinking blocks; their text, calls and results stay.
+    With the allowance spent, a turn still waiting on a search the service has
+    not run cannot be continued without the tool, and the answer ends with
+    what was written.
     """
-    idle = WEB_READING if source == assistant_tools.SOURCE_WEB else None
+    web = source == assistant_tools.SOURCE_WEB
+    idle = WEB_READING if web else None
     rounds = 0
     pauses = 0
+    declared: list[dict[str, Any]] | None = None
+    # The assistant's turn so far, one message however many pauses it took:
+    # as the model wrote it (its words and pages) and as it is sent back.
+    written: list[Any] = []
     carried: list[Any] = []
+    in_turn = False
     while True:
-        response = await _create(client, model, asker, messages, source)
+        tools = assistant_tools.declarations(source, searches - usage.web_searches)
+        if declared is not None and tools != declared:
+            messages[:] = [
+                {**message, "content": _without_thinking(message["content"])}
+                if message["role"] == "assistant" and isinstance(message["content"], list)
+                else message
+                for message in messages
+            ]
+            carried = _without_thinking(carried)
+        declared = tools
+        response = await _create(client, model, asker, messages, tools)
         usage.add(response)
         if response.stop_reason == "refusal":
             return REFUSED_ANSWER, None
-        blocks = [*carried, *response.content]
-        # The assistant's turn so far, one message however many pauses it took.
-        turn = {"role": "assistant", "content": blocks}
-        if response.stop_reason == "pause_turn" and pauses < MAX_PAUSES:
+        written = [*written, *response.content]
+        turn = {"role": "assistant", "content": [*carried, *response.content]}
+        stranded = web and usage.web_searches >= searches and _search_waiting(written)
+        if response.stop_reason == "pause_turn" and pauses < MAX_PAUSES and not stranded:
             pauses += 1
-            if carried:
+            if in_turn:
                 messages[-1] = turn
             else:
                 messages.append(turn)
-            carried = blocks
+            carried = turn["content"]
+            in_turn = True
             continue
-        if response.stop_reason != "tool_use" or rounds >= MAX_TOOL_ROUNDS:
-            return _text_of(blocks) or None, _sources_of(blocks)
+        if response.stop_reason != "tool_use" or rounds >= MAX_TOOL_ROUNDS or stranded:
+            return _text_of(written) or None, _sources_of(written)
         rounds += 1
-        if carried:
+        if in_turn:
             messages[-1] = turn
         else:
             messages.append(turn)
-        carried = []
+        written, carried, in_turn = [], [], False
         results: list[dict[str, Any]] = []
         for block in response.content:
             if getattr(block, "type", None) != "tool_use":
@@ -723,8 +861,11 @@ async def _finish(
     await db.commit()
 
 
-async def answer(answer_id: int) -> None:
-    """Fill one pending answer. Never raises: every failure ends in a stored state."""
+async def answer(answer_id: int, searches: int = 0) -> None:
+    """Fill one pending answer. Never raises: every failure ends in a stored state.
+
+    `searches` is a web answer's allowance from the accept (P-197 D3).
+    """
     async with open_session() as db:
         usage = _Usage()
         web = False
@@ -741,7 +882,6 @@ async def answer(answer_id: int) -> None:
                 await _finish(db, answer_id, text=None, error=ERROR_NO_KEY)
                 return
             settings = await assistant_settings.load(db)
-            messages = await _history(db, thread.id, before=answer_id)
             question, asked_source = (
                 await db.execute(
                     select(AssistantMessage.text, AssistantMessage.source)
@@ -756,6 +896,7 @@ async def answer(answer_id: int) -> None:
             ).one()
             source = asked_source or assistant_tools.SOURCE_PANEL
             web = source == assistant_tools.SOURCE_WEB
+            messages = await _history(db, thread.id, before=answer_id, source=source)
             messages.append(
                 {"role": "user", "content": f"Сьогодні {today_kyiv().isoformat()}.\n\n{question}"}
             )
@@ -764,7 +905,9 @@ async def answer(answer_id: int) -> None:
             if web:
                 await _set_reading(db, answer_id, WEB_READING)
             text, sources = await asyncio.wait_for(
-                _converse(db, client, settings.model, asker, messages, answer_id, usage, source),
+                _converse(
+                    db, client, settings.model, asker, messages, answer_id, usage, source, searches
+                ),
                 timeout=WEB_TIMEOUT_SECONDS if web else TIMEOUT_SECONDS,
             )
             await _finish(db, answer_id, text=text, error=None, usage=usage, sources=sources)
@@ -949,19 +1092,7 @@ async def sweep_stale(db: AsyncSession) -> int:
     process that spent them is gone and never reported them.
     """
     now = now_kyiv()
-    asked = aliased(AssistantMessage)
-    asked_source = (
-        select(asked.source)
-        .where(
-            asked.thread_id == AssistantMessage.thread_id,
-            asked.role == "user",
-            asked.id < AssistantMessage.id,
-        )
-        .order_by(asked.id.desc())
-        .limit(1)
-        .correlate(AssistantMessage)
-        .scalar_subquery()
-    )
+    asked_source = _asked_source()
     swept = list(
         (
             await db.execute(
