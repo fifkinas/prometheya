@@ -190,8 +190,7 @@ export function PromotionGate() {
           ? `Вас підвищено до «${pending.post}»`
           : 'Вас підвищено';
 
-    const stepLine =
-        stage.kind === 'password' ? 'Крок 1 з 2 - пароль' : 'Крок 2 з 2 - Telegram';
+    const stepLine = stage.kind === 'password' ? 'Крок 1 з 2 - пароль' : 'Крок 2 з 2 - Telegram';
 
     return (
         <div

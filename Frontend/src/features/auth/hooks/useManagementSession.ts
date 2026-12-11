@@ -110,34 +110,20 @@ export function useManagementSession(requiredPermission?: string, refusal?: stri
             return;
         }
 
-        const reject = async () => {
-            if (data.status === 'success') {
-                // Authenticated but lacking the permission.
-                toast.error(refusal ?? 'Недостатньо прав', 6000);
-            } else if (data.detail?.includes('Telegram')) {
-                // «СК-53»: the bot binds only by the ticket the door mints after
-                // the password, so the way to Telegram is the sign-in form.
-                toast.error(TELEGRAM_BY_THE_DOOR, 8000);
-                void navigate('/foreman-dashboard');
-                return;
-            } else {
-                toast.error(data.detail || 'Недостатньо прав', 6000);
-            }
-            void navigate('/');
-        };
-
-        void reject();
-    }, [
-        data,
-        dataUpdatedAt,
-        error,
-        isLoading,
-        isError,
-        permitted,
-        toast,
-        navigate,
-        refusal,
-    ]);
+        if (data.status === 'success') {
+            // Authenticated but lacking the permission.
+            toast.error(refusal ?? 'Недостатньо прав', 6000);
+        } else if (data.detail?.includes('Telegram')) {
+            // «СК-53»: the bot binds only by the ticket the door mints after
+            // the password, so the way to Telegram is the sign-in form.
+            toast.error(TELEGRAM_BY_THE_DOOR, 8000);
+            void navigate('/foreman-dashboard');
+            return;
+        } else {
+            toast.error(data.detail || 'Недостатньо прав', 6000);
+        }
+        void navigate('/');
+    }, [data, dataUpdatedAt, error, isLoading, isError, permitted, toast, navigate, refusal]);
 
     return {
         isLoading,
