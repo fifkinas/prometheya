@@ -920,7 +920,11 @@ async def test_the_bonuses_are_replaced_wholesale_the_same_way(
 
 async def _stored_bonuses(db, battery_id: int) -> list[tuple[str, int]]:
     rows = (
-        (await db.execute(select(BatteryRoleBonus).where(BatteryRoleBonus.battery_id == battery_id)))
+        (
+            await db.execute(
+                select(BatteryRoleBonus).where(BatteryRoleBonus.battery_id == battery_id)
+            )
+        )
         .scalars()
         .all()
     )
