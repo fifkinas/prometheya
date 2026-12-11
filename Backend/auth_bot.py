@@ -1073,7 +1073,7 @@ async def _ask_the_bound_chat(
         await bot.send_message(
             old_chat,
             f"⚠️ <b>{telegram_binding.REBIND_QUESTION}</b>\n\n"
-            "Запит діє 10 хвилин. Якщо це не ви — нічого не натискайте, змініть пароль "
+            "Запит діє 10 хвилин. Якщо це не ви, нічого не натискайте, змініть пароль "
             "і повідомте керівництво.",
             reply_markup=markup,
             parse_mode="HTML",

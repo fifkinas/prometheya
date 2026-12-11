@@ -532,7 +532,7 @@ async def test_the_login_asks_for_the_password_before_the_bot(client, db, make_w
     Order is the whole of this fix.
 
     The person was sent to the bot first, and the bot then asked for a
-    password they had never been given — three guesses later the account was
+    password they had never been given; three guesses later the account was
     locked for fifteen minutes. Being told there is no password yet, and where
     to go and make one, is a sentence they can act on; the binding screen was
     not.
@@ -549,7 +549,7 @@ async def test_the_login_asks_for_the_password_before_the_bot(client, db, make_w
     assert resp.status_code == 403, resp.text
     detail = resp.json()["detail"]
     assert "Пароля ще немає" in detail
-    # The repair is theirs, at the login page — not an errand to a director.
+    # The road is named: the keeper's window and code, then the login page.
     assert "номер телефону" in detail
     assert "Telegram" not in detail
 

@@ -585,10 +585,10 @@ async def process_auth_request(
 
     # BEFORE the Telegram check, and the order is the whole point. Somebody
     # just promoted into a password role has no credential of any kind, and
-    # linking Telegram means proving yourself to the bot with the password they
-    # do not have: sending them to the binding screen first walked them into a
+    # since «СК-53» the way to Telegram is this door's own button, behind the
+    # password: sending them to the binding first once walked them into a
     # fifteen-minute lockout on their third guess. Nothing is counted against
-    # them here — an account with no password cannot have got one wrong.
+    # them here: an account with no password cannot have got one wrong.
     #
     # Yes, this distinguishes «management account awaiting a password» from
     # everything else: it reaches only someone who already knows a management
@@ -597,8 +597,8 @@ async def process_auth_request(
         raise HTTPException(
             status_code=403,
             detail=(
-                "Пароля ще немає. Відкрийте сторінку входу, введіть свій номер телефону — "
-                "і придумайте пароль самі."
+                "Пароля ще немає. Керівник зміни або директор відкриє вам вікно для пароля "
+                "і прочитає код, тоді на сторінці входу введіть свій номер телефону."
             ),
         )
 
