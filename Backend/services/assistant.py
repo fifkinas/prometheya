@@ -500,6 +500,9 @@ async def _search_allowance(db: AsyncSession, per_day: int) -> int:
     commits the new pending answer, so the next asker counts it.
     """
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(WEB_SEARCH_LOCK))))
+    # The pending answers are counted BEFORE today's searches are read: an
+    # answer that ends in between (its status and its searches land in one
+    # commit) is then counted twice, never missed.
     making = await db.scalar(
         select(func.count())
         .select_from(AssistantMessage)
