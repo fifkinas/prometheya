@@ -2,11 +2,19 @@ import { useState, useEffect } from 'react';
 
 import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
-import {
-    TELEGRAM_UNDELIVERABLE_MARKER,
-    TELEGRAM_UNLINKED_MARKER,
-} from '@/features/auth/serverMarkers';
+import { TELEGRAM_UNDELIVERABLE_MARKER } from '@/features/auth/serverMarkers';
 import { log } from '@/lib/log';
+
+/** «15:47» in Kyiv time, the plant's clock, from the server's ISO moment. */
+export function kyivClock(iso: string): string {
+    const moment = new Date(iso);
+    if (Number.isNaN(moment.getTime())) return '';
+    return new Intl.DateTimeFormat('uk-UA', {
+        timeZone: 'Europe/Kyiv',
+        hour: '2-digit',
+        minute: '2-digit',
+    }).format(moment);
+}
 
 interface UseForemanLoginProps {
     onLogin: (code: string) => void;
@@ -22,25 +30,32 @@ interface UseForemanLoginProps {
 export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
     const [localCode, setLocalCode] = useState<string>('');
     const [pinCode, setPinCode] = useState<string>('');
-    const [step, setStep] = useState<'INPUT' | 'WAITING'>('INPUT');
+    // BIND: the right password of an account with no Telegram («СК-53»): the
+    // screen hands over the bot's link and polls the same session. BOUND: the
+    // chat was bound on the way in, and the screen names it before going on.
+    const [step, setStep] = useState<'INPUT' | 'WAITING' | 'BIND' | 'BOUND'>('INPUT');
     // A token for status polling ONLY. It cannot confirm a login -- that needs a
     // separate secret, which arrives over Telegram.
     const [pollToken, setPollToken] = useState<string>('');
     const [errorMsg, setErrorMsg] = useState<string>('');
     const [isLoading, setIsLoading] = useState(false);
+    // A chat id exists but Telegram refused to deliver (the chat was deleted
+    // or the bot blocked): the person opens the bot, presses «Start» and signs
+    // in again. An account with no chat at all no longer lands here: since
+    // «СК-53» its right password answers with the bind link instead.
     const [showTgBinding, setShowTgBinding] = useState<boolean>(false);
-    // Why the binding screen is open: 'unlinked' — no tg_chat_id on the account;
-    // 'undeliverable' — a chat id exists but Telegram refused to deliver
-    // (deleted chat, stale id). Both are fixed the same way — /start in the bot —
-    // but the person deserves to be told which situation they are in.
-    const [bindingReason, setBindingReason] = useState<'unlinked' | 'undeliverable'>('unlinked');
+    // Until when the screen waits («до 15:47»), the bot's link to bind a chat,
+    // and the name of the chat that was bound.
+    const [expiresAt, setExpiresAt] = useState<string>('');
+    const [bindLink, setBindLink] = useState<string>('');
+    const [boundName, setBoundName] = useState<string>('');
 
     // No more auto-login (isChecking has been removed).
     // The tablet is a kiosk: every login here has to be authorised.
 
     // Status polling (waiting for confirmation from Telegram) stays
     useEffect(() => {
-        if (step !== 'WAITING' || !pollToken) return;
+        if ((step !== 'WAITING' && step !== 'BIND') || !pollToken) return;
 
         let cancelled = false;
 
@@ -49,6 +64,13 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
                 const data = await foremanApi.getAuthStatus(pollToken);
                 if (!cancelled && data.status === 'approved') {
                     clearInterval(interval);
+                    // The cookie is already set. A chat bound on the way in is
+                    // named first, so a stranger's Telegram does not slip by.
+                    if (data.telegram) {
+                        setBoundName(data.telegram);
+                        setStep('BOUND');
+                        return;
+                    }
                     onLogin(localCode);
                     return;
                 }
@@ -103,6 +125,13 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
                 ticket ? { ticket } : { foremanCode: localCode },
                 pinCode,
             );
+            setExpiresAt(data.expires_at ?? '');
+            if (data.status === 'bind_telegram') {
+                setBindLink(data.link);
+                setPollToken(data.poll);
+                setStep('BIND');
+                return;
+            }
             setPollToken(data.poll_token);
             setStep('WAITING');
         } catch (error) {
@@ -110,14 +139,10 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
                 error instanceof Error && error.message ? error.message : 'Помилка авторизації';
             setErrorMsg(errText);
 
-            if (errText.includes(TELEGRAM_UNLINKED_MARKER)) {
-                setBindingReason('unlinked');
-                setShowTgBinding(true);
-            } else if (errText.includes(TELEGRAM_UNDELIVERABLE_MARKER)) {
+            if (errText.includes(TELEGRAM_UNDELIVERABLE_MARKER)) {
                 // The backend's 502: the send was refused by Telegram itself.
                 // Without this branch the person was left staring at red text
                 // that says «відкрийте чат з ботом» with no way to open it.
-                setBindingReason('undeliverable');
                 setShowTgBinding(true);
             }
         } finally {
@@ -128,7 +153,10 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
     const resetToInput = () => {
         setStep('INPUT');
         setPollToken('');
+        setBindLink('');
     };
+
+    const continueAfterBound = () => onLogin(localCode);
 
     const hideTgBinding = () => {
         setShowTgBinding(false);
@@ -143,11 +171,20 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
             errorMsg,
             isLoading,
             showTgBinding,
-            bindingReason,
+            expiresAt,
+            bindLink,
+            boundName,
             isChecking: false,
             /** Whether the payroll field is being stood in for. */
             hasTicket: Boolean(ticket),
         },
-        actions: { handleCodeInput, handlePinInput, requestAuth, resetToInput, hideTgBinding },
+        actions: {
+            handleCodeInput,
+            handlePinInput,
+            requestAuth,
+            resetToInput,
+            hideTgBinding,
+            continueAfterBound,
+        },
     };
 }

@@ -713,11 +713,12 @@ async def start_telegram_confirmation(foreman: Worker, *, device: str | None = N
     # Holding poll_token does not let you confirm a login, and that is the whole point of 2FA.
     chat = foreman.tg_chat_id
     if not chat:
-        # Both callers look at the chat first; this is the type's guard, and a
-        # sentence rather than an assert in case a third caller forgets.
+        # Both callers look at the chat first (the door after the password,
+        # «СК-53»); this is the type's guard, and a sentence rather than an
+        # assert in case a third caller forgets.
         raise HTTPException(
             status_code=409,
-            detail="Telegram не підключено: відкрийте бота, натисніть /start і спробуйте ще раз.",
+            detail="Telegram не підключено: увійдіть ще раз - сайт дасть кнопку Telegram.",
         )
     poll_token = secrets.token_urlsafe(32)
     confirm_token = secrets.token_urlsafe(32)
