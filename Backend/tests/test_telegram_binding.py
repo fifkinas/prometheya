@@ -9,18 +9,22 @@ credential became a management second factor at the promotion (F4).
 
 Since «СК-53» (P-187.3) a password account binds only by the site's ticket,
 minted after the right password; the bot takes no password, so the F2 guesses
-have nowhere to go, and the old chat's say is asked exactly as before.
+have nowhere to go, and the old chat's say is asked exactly as before. Since
+P-197.1 the ticket's chat is bound only once the code it was sent is typed on
+the site, and that is where the old chat is asked from.
 
 Every Telegram here goes through a recording fake or the conftest stub.
 """
 
 import os
+import re
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,7 +46,14 @@ from database.models import (
     WorkerJournalEntry,
     WorkerSession,
 )
-from services import auth_service, power_watch, telegram_binding, telegram_service
+from services import (
+    auth_service,
+    bind_code,
+    foreman_service,
+    power_watch,
+    telegram_binding,
+    telegram_service,
+)
 from services.foreman_service import undo_promotion_password
 from services.presence import BY_DOOR, Presence
 from services.ws_manager import manager
@@ -102,15 +113,32 @@ class _FakeBot:
         return "\n".join(text_ for cid, text_, _ in self.sent if cid == str(chat_id))
 
     def button_of(self, chat_id) -> str:
-        """The callback data of the last button sent to this chat."""
+        """The callback data of the last button sent to this chat, by the bot
+        (a telebot markup) or by the backend (a dict, `telegram_service`)."""
         markups = [m for cid, _, m in self.sent if cid == str(chat_id) and m is not None]
-        return markups[-1].keyboard[0][0].callback_data
+        markup = markups[-1]
+        if isinstance(markup, dict):
+            return markup["inline_keyboard"][0][0]["callback_data"]
+        return markup.keyboard[0][0].callback_data
 
 
 @pytest.fixture
 def fake_bot(monkeypatch):
+    """The bot's client, and the backend's `telegram_service.send_message` into the same record.
+
+    The site's bind code asks the old chat from the backend (P-197.1), so its
+    question lands here beside what the bot says; a refused chat answers False.
+    """
     fake = _FakeBot()
     monkeypatch.setattr(auth_bot, "bot", fake)
+
+    async def record(chat_id, text_, *, reply_markup=None, **kwargs):
+        if str(chat_id) in fake.refuse_chats:
+            return False
+        fake.sent.append((str(chat_id), text_, reply_markup))
+        return True
+
+    monkeypatch.setattr(telegram_service, "send_message", record)
     auth_bot.user_states.clear()
     yield fake
     auth_bot.user_states.clear()
@@ -166,6 +194,7 @@ async def fresh_redis():
         "rl:promotion_password:*",
         "rl:promotion_state:*",
         "rl:auth_login*",
+        "rl:auth_request:*",
     ):
         async for key in redis_client.scan_iter(pattern):
             await redis_client.delete(key)
@@ -200,10 +229,23 @@ async def _reload(db, worker_id: int) -> Worker:
     ).scalar_one()
 
 
-async def _bind_by_ticket(chat: int, worker: Worker) -> None:
-    """What the site's «Підключіть Telegram» does after the right password («СК-53»)."""
-    ticket = await telegram_binding.open_bind_ticket(worker.id, f"poll-{uuid.uuid4().hex}")
+async def _bind_by_ticket(db, chat: int, worker: Worker) -> dict | HTTPException:
+    """What the site's «Підключіть Telegram» does after the right password («СК-53»).
+
+    The door's sign-in and ticket, the chat's «Start», and the four digits the
+    bot sent it, typed on the site (P-197.1). Returns the site's answer to the
+    code, or its refusal.
+    """
+    answer = await foreman_service.start_telegram_binding(worker)
+    ticket = answer["link"].split(f"?start={telegram_binding.BIND_START_PREFIX}", 1)[1]
     await auth_bot.handle_start(_message(chat, f"/start bind_{ticket}"))
+    sent = auth_bot.bot.texts_for(chat)
+    found = re.findall(r"Код для сайту: (\d{4})", sent)
+    assert found, sent
+    try:
+        return await bind_code.redeem_bind_code(db, answer["poll"], found[-1])
+    except HTTPException as refused:
+        return refused
 
 
 # The keeper's six digits each promotion answered («СК-54»), by worker id: the
@@ -331,15 +373,14 @@ async def test_a_rebind_waits_for_the_old_chat_and_nothing_moves_without_it(
         "sub_admin", tg_chat_id=str(old_chat), password_hash=hash_secret(NEW_PASSWORD)
     )
 
-    await _bind_by_ticket(new_chat, foreman)
+    answer = await _bind_by_ticket(db, new_chat, foreman)
 
     assert (await _reload(db, foreman.id)).tg_chat_id == str(old_chat)
     assert "Хтось прив'язує ваш акаунт до іншого Telegram. Дозволити?" in fake_bot.texts_for(
         old_chat
     )
-    told = fake_bot.texts_for(new_chat)
-    assert "Telegram підключено" not in told
-    assert auth_bot.BIND_OLD_CHAT_ASKED in told
+    assert "Telegram підключено" not in fake_bot.texts_for(new_chat)
+    assert answer == {"status": telegram_binding.SIGN_IN_OLD_CHAT_ASKED}
 
 
 async def test_the_old_chats_yes_moves_the_binding_once(db, fake_bot, make_worker):
@@ -347,7 +388,7 @@ async def test_the_old_chats_yes_moves_the_binding_once(db, fake_bot, make_worke
     foreman = await make_worker(
         "sub_admin", tg_chat_id=str(old_chat), password_hash=hash_secret(NEW_PASSWORD)
     )
-    await _bind_by_ticket(new_chat, foreman)
+    await _bind_by_ticket(db, new_chat, foreman)
     button = fake_bot.button_of(old_chat)
 
     await auth_bot.callback_allow_rebind(_press(old_chat, button))
@@ -357,7 +398,7 @@ async def test_the_old_chats_yes_moves_the_binding_once(db, fake_bot, make_worke
 
     # Single-use: the same button, pressed again, moves nothing.
     third = _chat()
-    await _bind_by_ticket(third, foreman)
+    await _bind_by_ticket(db, third, foreman)
     await auth_bot.callback_allow_rebind(_press(old_chat, button))
     assert (await _reload(db, foreman.id)).tg_chat_id == str(new_chat)
 
@@ -367,7 +408,7 @@ async def test_a_press_from_another_chat_neither_moves_nor_spends_it(db, fake_bo
     foreman = await make_worker(
         "sub_admin", tg_chat_id=str(old_chat), password_hash=hash_secret(NEW_PASSWORD)
     )
-    await _bind_by_ticket(new_chat, foreman)
+    await _bind_by_ticket(db, new_chat, foreman)
     button = fake_bot.button_of(old_chat)
 
     await auth_bot.callback_allow_rebind(_press(new_chat, button))
@@ -388,10 +429,13 @@ async def test_an_unreachable_old_chat_moves_nothing_and_names_the_keeper(
     )
     fake_bot.refuse_chats.add(str(old_chat))
 
-    await _bind_by_ticket(new_chat, foreman)
+    refused = await _bind_by_ticket(db, new_chat, foreman)
 
     assert (await _reload(db, foreman.id)).tg_chat_id == str(old_chat)
-    assert "Попросіть керівника зміни або директора" in fake_bot.texts_for(new_chat)
+    # The site says it now (P-197.1): the sign-in ends and the keeper is named.
+    assert isinstance(refused, HTTPException) and refused.status_code == 409
+    assert refused.detail == bind_code.OLD_CHAT_SILENT
+    assert "Керівник зміни або директор" in refused.detail
 
 
 async def test_a_cabinet_link_on_a_bound_account_asks_the_old_chat_too(
@@ -505,7 +549,7 @@ async def test_the_keeper_clears_a_lost_phone_and_the_new_chat_binds(
     )
     assert len(person) == 1
 
-    await _bind_by_ticket(new_chat, foreman)
+    await _bind_by_ticket(db, new_chat, foreman)
     assert (await _reload(db, foreman.id)).tg_chat_id == str(new_chat)
 
 
@@ -733,7 +777,7 @@ async def test_the_same_chat_binds_again_with_the_new_password(
     await _promote(client, auth_cookie, make_worker, welder)
     await _set_on_the_promotion_screen(client, phone, welder)
 
-    await _bind_by_ticket(chat, await _reload(db, welder.id))
+    await _bind_by_ticket(db, chat, await _reload(db, welder.id))
 
     assert (await _reload(db, welder.id)).tg_chat_id == str(chat)
     assert (await client.get(PROMOTION, headers=phone)).json()["step"] is None
@@ -750,7 +794,7 @@ async def test_another_chat_after_a_promotion_waits_for_the_cleared_one(
     await _promote(client, auth_cookie, make_worker, welder)
     await _set_on_the_promotion_screen(client, phone, welder)
 
-    await _bind_by_ticket(stranger, await _reload(db, welder.id))
+    await _bind_by_ticket(db, stranger, await _reload(db, welder.id))
 
     assert (await _reload(db, welder.id)).tg_chat_id is None
     assert "Дозволити?" in fake_bot.texts_for(chat)

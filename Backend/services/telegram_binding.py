@@ -14,20 +14,33 @@ both processes:
   the same chat binds again with the new password, a different one needs its «Так»;
 - an **undo**: the «Це не я» under the message that told that chat;
 - a **bind ticket** («СК-53», P-187.3): the site's door mints one for an account
-  whose password was just checked and that has no chat, and the bot binds the
-  chat that opens `t.me/{bot}?start=bind_{ticket}`. The password is typed on the
-  site and nowhere else; the chat only presses «Start».
+  whose password was just checked and that has no chat. The chat that opens
+  `t.me/{bot}?start=bind_{ticket}` is sent a four-digit code and nothing more
+  (P-197.1, D1); the binding is written only when that code is typed on the
+  site (`services/bind_code.py`). The password is typed on the site and nowhere
+  else; the chat only presses «Start» and reads the code.
 
 A keeper's clear in the dossier forgets the previous chat, which is the repair
 for a lost phone, and with it every «Це не я» that chat still holds: the undo asks
 `previous_chat` before it does anything («СК-37»).
+
+`write_binding` is the one write that gives an account its chat: the bot's
+`_bind_chat` (the cabinet's phone link, the old chat's «Так») and the site's
+code (`bind_code.redeem_bind_code`) both call it.
 """
 
 import json
 import secrets
 from typing import NamedTuple
 
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from core.redis_client import redis_client, redis_get_str
+from core.role_registry import password_2fa_roles
+from core.timeutils import now_kyiv
+from database.models import AdminActionLog, Worker
+from services import power_watch, worker_journal
 
 REBIND_TTL_SECONDS = 600
 PREVIOUS_CHAT_TTL_SECONDS = 7 * 24 * 3600
@@ -52,10 +65,34 @@ REBIND_CALLBACK = "tgrebind_"
 UNDO_CALLBACK = "tgundo_"
 
 REBIND_QUESTION = "Хтось прив'язує ваш акаунт до іншого Telegram. Дозволити?"
+# The whole message the chat with the say reads above its «Так», from the bot
+# (a cabinet link) and from the site's code alike.
+REBIND_QUESTION_TEXT = (
+    f"⚠️ <b>{REBIND_QUESTION}</b>\n\n"
+    "Запит діє 10 хвилин. Якщо це не ви, нічого не натискайте, змініть пароль "
+    "і повідомте керівництво."
+)
 ASK_A_KEEPER = (
     "Немає доступу до того Telegram? Попросіть керівника зміни або директора очистити "
     "прив'язку у вашій картці — і підключіться знову."
 )
+
+# «СК-53» (P-187.3, P-197.1): what a binding by the site's ticket says, shared
+# by the bot and the site's code route because both finish such a binding.
+BIND_FOREIGN_CHAT = (
+    "Цей Telegram уже підключено до іншого облікового запису. Перенести його сюди може "
+    "керівник зміни або директор: він відключить Telegram у тому записі."
+)
+BIND_DONE = "✅ Telegram підключено до Prometheya. Вхід підтверджено."
+# The sign-in the ticket was minted for is gone (the code and the old chat's
+# «Так» both have to fit in its ten minutes); the binding stands and the site asks again.
+BIND_DONE_SIGN_IN_GONE = "✅ Telegram підключено до Prometheya. Увійдіть на сайті ще раз."
+
+# The states of a sign-in a bind ticket was minted for (`auth_session:{poll}`,
+# `binding: true`), past the `pending` it is born in: the bot sent the chat its
+# code; the right code was typed and the chat with the say was asked.
+SIGN_IN_CODE_SENT = "code_sent"
+SIGN_IN_OLD_CHAT_ASKED = "old_chat_asked"
 
 
 class RebindRequest(NamedTuple):
@@ -177,6 +214,72 @@ async def drop_undo(token: str) -> None:
 def undo_keyboard(token: str) -> dict:
     """The inline keyboard `telegram_service.send_message` takes."""
     return {"inline_keyboard": [[{"text": "Це не я", "callback_data": f"{UNDO_CALLBACK}{token}"}]]}
+
+
+def rebind_keyboard(token: str) -> dict:
+    """The old chat's «Так» as `telegram_service.send_message` takes it (the site's code path)."""
+    return {"inline_keyboard": [[{"text": "Так", "callback_data": f"{REBIND_CALLBACK}{token}"}]]}
+
+
+async def write_binding(
+    db: AsyncSession,
+    worker: Worker,
+    chat_id: int | str,
+    *,
+    device_id: int | None = None,
+    tg_name: str | None = None,
+) -> None:
+    """Give the account this chat, commit, and write down a password account's new binding.
+
+    The one write behind every binding, imported by both processes: the bot's
+    `_bind_chat` and the site's code route (`bind_code.redeem_bind_code`,
+    P-197.1). A password account's new binding is written three times
+    («СК-53», P-187.3): the «Паролі» line of `AdminActionLog`, the person's
+    journal, and `power_watch.announce` to the keepers,
+    «До запису {ПІБ} підключено Telegram {name}». A worker's cabinet binding
+    writes none of these.
+
+    Whatever a caller must hold first (the cabinet's phone, locked before the
+    worker's row in `_bind_chat`, «СК-35») it takes before calling this, so its
+    lock order stays its own.
+    """
+    # One chat backs exactly one account: every handler that resolves the
+    # sender does it by tg_chat_id with scalar_one_or_none, so leaving the
+    # same chat on a second row would crash them all. A re-link moves the
+    # chat onto the account being linked.
+    await db.execute(
+        update(Worker)
+        .where(Worker.tg_chat_id == str(chat_id), Worker.id != worker.id)
+        .values(tg_chat_id=None, tg_bound_device_id=None)
+    )
+    newly_bound = worker.tg_chat_id != str(chat_id)
+    if newly_bound:
+        # A chat that becomes this account's ends every older home password
+        # and session, even when the same id comes back after a clear.
+        worker.tg_bound_at = now_kyiv()
+    worker.tg_chat_id = str(chat_id)
+    worker.tg_bound_device_id = device_id
+    bound_line = None
+    if newly_bound and worker.system_role in password_2fa_roles():
+        bound_line = f"До запису {worker.full_name} підключено Telegram {tg_name or 'без імені'}"
+        db.add(
+            AdminActionLog(
+                admin_name=worker.full_name,
+                action_type="Паролі",
+                description=f"{bound_line} (№{worker.unique_code})",
+            )
+        )
+        worker_journal.record(
+            db,
+            worker_id=worker.id,
+            actor_name=worker.full_name,
+            action_type="rights",
+            details=f"Підключено Telegram {tg_name or 'без імені'}",
+        )
+    await db.commit()
+    await forget_previous_chat(worker.id)
+    if bound_line is not None:
+        await power_watch.announce(db, None, bound_line)
 
 
 async def open_bind_ticket(worker_id: int, poll: str) -> str:

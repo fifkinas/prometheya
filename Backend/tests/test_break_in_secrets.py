@@ -43,6 +43,9 @@ pytestmark = pytest.mark.skipif(
 # never was in `.env` or in a pulled copy.
 OWN_KEY_FILE = "vault_sign.key"  # the sidecar's named volume, made on this box at its first start
 ENV_SIGNING = {"JWT_SECRET_KEY", "HIK_WEBHOOK_SECRET"}
+# Keyed by nothing that outlives one sign-in: the poll names the Redis key the
+# digest sits under and dies with it in ten minutes, so there is nothing to rotate.
+PER_SIGN_IN = "the sign-in's own poll"
 SIGNERS = {
     "core/security.py": "JWT_SECRET_KEY",
     # «СК-45»: the home cookie's key is HMAC(JWT_SECRET_KEY, "home-session-v1"),
@@ -50,6 +53,8 @@ SIGNERS = {
     "core/home_session.py": "JWT_SECRET_KEY",
     "core/door_events.py": "HIK_WEBHOOK_SECRET",
     "core/vault_seal.py": OWN_KEY_FILE,
+    # P-197.1: the Telegram code's digest, HMAC(poll, code), never the code as typed.
+    "services/bind_code.py": PER_SIGN_IN,
 }
 
 # Secret-shaped names the rotation deliberately leaves alone, each with why.
@@ -133,7 +138,9 @@ def test_every_signing_module_names_the_secret_it_keys_on():
 def test_the_rotation_regenerates_every_env_signing_secret():
     missing = ENV_SIGNING - _regenerated()
     assert not missing, f"failover.sh --break-in leaves these signing secrets alive: {missing}"
-    assert {name for name in SIGNERS.values() if name != OWN_KEY_FILE} == ENV_SIGNING
+    assert {
+        name for name in SIGNERS.values() if name not in (OWN_KEY_FILE, PER_SIGN_IN)
+    } == ENV_SIGNING
 
 
 def test_every_secret_shaped_name_has_been_decided():

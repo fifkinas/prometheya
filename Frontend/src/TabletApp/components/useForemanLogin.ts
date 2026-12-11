@@ -31,9 +31,14 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
     const [localCode, setLocalCode] = useState<string>('');
     const [pinCode, setPinCode] = useState<string>('');
     // BIND: the right password of an account with no Telegram («СК-53»): the
-    // screen hands over the bot's link and polls the same session. BOUND: the
-    // chat was bound on the way in, and the screen names it before going on.
-    const [step, setStep] = useState<'INPUT' | 'WAITING' | 'BIND' | 'BOUND'>('INPUT');
+    // screen hands over the bot's link and polls the same session. CODE: the
+    // link bound nothing (P-197.1); the bot sent the chat four digits and they
+    // are typed here. OLD_CHAT: the code was right and the account's old
+    // Telegram has to say «Так». BOUND: the chat was bound on the way in, and
+    // the screen names it before going on.
+    const [step, setStep] = useState<'INPUT' | 'WAITING' | 'BIND' | 'CODE' | 'OLD_CHAT' | 'BOUND'>(
+        'INPUT',
+    );
     // A token for status polling ONLY. It cannot confirm a login -- that needs a
     // separate secret, which arrives over Telegram.
     const [pollToken, setPollToken] = useState<string>('');
@@ -49,13 +54,24 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
     const [expiresAt, setExpiresAt] = useState<string>('');
     const [bindLink, setBindLink] = useState<string>('');
     const [boundName, setBoundName] = useState<string>('');
+    // The code step: the chat the bot sent the digits to, the field, the
+    // server's word about the last try, and whether a right code is waiting
+    // for the poll to carry the cookie (the poll alone claims the sign-in, so
+    // the submit never polls on its own).
+    const [codeChat, setCodeChat] = useState<string>('');
+    const [bindCode, setBindCode] = useState<string>('');
+    const [codeError, setCodeError] = useState<string>('');
+    const [codeBusy, setCodeBusy] = useState(false);
+    const [codeAccepted, setCodeAccepted] = useState(false);
 
     // No more auto-login (isChecking has been removed).
     // The tablet is a kiosk: every login here has to be authorised.
 
     // Status polling (waiting for confirmation from Telegram) stays
     useEffect(() => {
-        if ((step !== 'WAITING' && step !== 'BIND') || !pollToken) return;
+        const polling =
+            step === 'WAITING' || step === 'BIND' || step === 'CODE' || step === 'OLD_CHAT';
+        if (!polling || !pollToken) return;
 
         let cancelled = false;
 
@@ -72,6 +88,18 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
                         return;
                     }
                     onLogin(localCode);
+                    return;
+                }
+                // The bot sent the chat its code: the screen asks for it and
+                // names the chat that has it, so a stranger's link shows.
+                if (!cancelled && data.status === 'enter_code') {
+                    setCodeChat(data.telegram ?? '');
+                    if (data.expires_at) setExpiresAt(data.expires_at);
+                    setStep((current) => (current === 'BIND' ? 'CODE' : current));
+                    return;
+                }
+                if (!cancelled && data.status === 'old_chat_asked') {
+                    setStep('OLD_CHAT');
                     return;
                 }
                 // The owner pressed «Ні» in Telegram (F-9): the session is
@@ -150,10 +178,61 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
         }
     };
 
+    const handleBindCodeInput = (value: string) => {
+        setBindCode(value.replace(/\D/g, '').slice(0, 4));
+        if (codeError) setCodeError('');
+    };
+
+    const clearCodeStep = () => {
+        setCodeChat('');
+        setBindCode('');
+        setCodeError('');
+        setCodeAccepted(false);
+    };
+
+    /**
+     * The four digits to the server (P-197.1). Nothing is said to be done
+     * until the poll's «approved» arrives (invariant 29): a miss or the
+     * door's limit stays on this screen with the server's sentence and an
+     * empty field; a burnt, expired or refused sign-in goes back to the
+     * number with its sentence; a request that never came back keeps the
+     * digits, because they were not refused.
+     */
+    const submitBindCode = async () => {
+        if (bindCode.length !== 4 || codeBusy || codeAccepted || !pollToken) return;
+        setCodeBusy(true);
+        try {
+            const data = await foremanApi.submitBindCode(pollToken, bindCode);
+            if (data.status === 'old_chat_asked') {
+                setStep('OLD_CHAT');
+                return;
+            }
+            setCodeAccepted(true);
+        } catch (error) {
+            const message =
+                error instanceof Error && error.message
+                    ? error.message
+                    : 'Код не прийнято. Спробуйте ще раз.';
+            if (error instanceof ApiError && [404, 409, 410].includes(error.status)) {
+                clearCodeStep();
+                setStep('INPUT');
+                setPollToken('');
+                setBindLink('');
+                setErrorMsg(message);
+                return;
+            }
+            if (error instanceof ApiError && error.status < 500) setBindCode('');
+            setCodeError(message);
+        } finally {
+            setCodeBusy(false);
+        }
+    };
+
     const resetToInput = () => {
         setStep('INPUT');
         setPollToken('');
         setBindLink('');
+        clearCodeStep();
     };
 
     const continueAfterBound = () => onLogin(localCode);
@@ -174,6 +253,11 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
             expiresAt,
             bindLink,
             boundName,
+            codeChat,
+            bindCode,
+            codeError,
+            codeBusy,
+            codeAccepted,
             isChecking: false,
             /** Whether the payroll field is being stood in for. */
             hasTicket: Boolean(ticket),
@@ -185,6 +269,8 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
             resetToInput,
             hideTgBinding,
             continueAfterBound,
+            handleBindCodeInput,
+            submitBindCode,
         },
     };
 }

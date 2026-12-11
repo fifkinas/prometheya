@@ -747,10 +747,27 @@ export const foremanApi = {
      * for (M2-19-3). Bodyless, like `confirmAuth` and `denyAuth` beside it:
      * the token is in the path and there is nothing else to send.
      */
-    /** `telegram` names a chat bound on the way in («СК-53»). */
+    /**
+     * `telegram` names a chat bound on the way in («СК-53»), or, while the
+     * status is `enter_code`, the chat the bot sent the four digits to, with
+     * `expires_at` the moment the code dies (P-197.1). `old_chat_asked`: the
+     * code was right and the account's old Telegram is deciding.
+     */
     getAuthStatus: (pollToken: string) =>
-        api.post<{ status: string; telegram?: string }>(
+        api.post<{ status: string; telegram?: string; expires_at?: string }>(
             `/api/v1/foreman/auth-status/${encodeURIComponent(pollToken)}`,
+        ),
+
+    /**
+     * The four digits the bot sent, typed at the door (P-197.1). `approved`
+     * or `accepted`: the poll's next answer carries the cookie; `old_chat_asked`:
+     * the old Telegram has to say «Так». A miss is a 400 with the tries left,
+     * the fifth a 410, an expired sign-in a 404, a chat taken meanwhile a 409.
+     */
+    submitBindCode: (poll: string, code: string) =>
+        api.post<{ status: 'approved' | 'accepted' | 'old_chat_asked' }>(
+            '/api/v1/foreman/bind-code',
+            { poll, code },
         ),
 
     confirmAuth: (confirmToken: string) =>

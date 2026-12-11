@@ -115,3 +115,13 @@ def deliver_bind_link(worker_id: int, link: str) -> None:
     what lets a spec on a stack with no bot find it by the same marker.
     """
     logger.warning("%s worker=%s bind_link=%s", LOG_MARKER, worker_id, link)
+
+
+def deliver_bind_code(worker_id: int, code: str) -> None:
+    """P-197.1: the four digits a chat is sent for its binding, logged the way the link is.
+
+    Never in an HTTP answer: the code is what proves the chat's holder sits at
+    the browser, and reading this log is the stack's equivalent of holding the
+    phone, as it is for the confirm token.
+    """
+    logger.warning("%s worker=%s bind_code=%s", LOG_MARKER, worker_id, code)

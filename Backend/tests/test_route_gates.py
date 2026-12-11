@@ -57,6 +57,9 @@ PUBLIC = {
     ("POST", "/api/v1/foreman/request-auth"),
     ("GET", "/api/v1/foreman/auth-status/{poll_token}"),
     ("POST", "/api/v1/foreman/auth-status/{poll_token}"),
+    # «СК-53» (P-197.1): the bind code is the second half of the door; the
+    # poll it names is the only credential, and the door's bucket meters it.
+    ("POST", "/api/v1/foreman/bind-code"),
     ("GET", "/api/v1/foreman/check-session"),
     ("POST", "/api/v1/foreman/confirm-auth/{confirm_token}"),
     ("POST", "/api/v1/foreman/deny-auth/{confirm_token}"),

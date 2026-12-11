@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import Literal, NoReturn
+from typing import Literal, NamedTuple, NoReturn
 from zoneinfo import ZoneInfo
 
 from fastapi import BackgroundTasks, HTTPException
@@ -655,12 +655,16 @@ def _clock_after(seconds: int) -> str:
 async def start_telegram_binding(foreman: Worker) -> dict[str, str]:
     """The right password of an account with no chat: the bind link and the sign-in waiting on it.
 
-    «СК-53» (P-187.3). A pending sign-in under a fresh poll token, living as
-    long as the ticket, and a `tg:bind:` ticket that names it: the chat that
-    opens the link is bound by the bot, which then confirms this sign-in the way
-    «Підтвердити вхід» does. The ticket is minted after the bcrypt check and
-    never before, so it proves exactly what the bot's typed dialog asked for,
-    with the password typed into a TLS form instead of a chat's history.
+    «СК-53» (P-187.3, P-197.1). A pending sign-in under a fresh poll token,
+    living as long as the ticket, and a `tg:bind:` ticket that names it. The
+    chat that opens the link binds nothing: the bot sends it four digits
+    (`bind_code.offer_bind_code`), the person types them on this screen, and
+    only then does the backend bind the chat and approve this sign-in
+    (`bind_code.redeem_bind_code`). The ticket is minted after the bcrypt check
+    and never before, so it proves the password, typed into a TLS form instead
+    of a chat's history; the code proves that the chat's holder sits at the
+    browser that typed it. A link alone, photographed or forwarded, is worth
+    nothing without the screen.
     """
     poll = secrets.token_urlsafe(32)
     session_data = {"foreman_id": foreman.id, "status": "pending", "binding": True}
@@ -680,19 +684,33 @@ async def start_telegram_binding(foreman: Worker) -> dict[str, str]:
     }
 
 
-async def approve_bound_sign_in(poll: str, worker_id: int, telegram_name: str) -> bool:
-    """The bot bound a chat by a bind ticket: the sign-in waiting on it is approved («СК-53»).
+async def approve_bound_sign_in(
+    poll: str,
+    worker_id: int,
+    telegram_name: str,
+    *,
+    from_status: str = telegram_binding.SIGN_IN_OLD_CHAT_ASKED,
+) -> bool:
+    """A chat was bound for a bind ticket's sign-in: that sign-in is approved («СК-53»).
 
-    The same effect as «Підтвердити вхід»: whoever holds the ticket typed the
-    right password within these ten minutes, and a press would prove nothing
-    more. The bound account's Telegram name rides along, so the site's next
-    screen can name it. False when the sign-in is gone or is not this account's.
+    The same effect as «Підтвердити вхід»: the ticket proved the password, the
+    code typed on the site proved the chat's holder sits at that browser
+    (P-197.1), and a press would prove nothing more. Two callers, each from its
+    own state: the site's code route from `code_sent`, and the old chat's «Так»
+    in the bot from `old_chat_asked` (the default). The bound account's
+    Telegram name rides along, so the site's next screen can name it. False
+    when the sign-in is gone, is no binding, is not this account's or is not in
+    the state its caller left it in.
     """
     data = await redis_client.get(f"auth_session:{poll}")
     if not data:
         return False
     session = json.loads(data)
-    if session.get("foreman_id") != worker_id or session.get("status") != "pending":
+    if (
+        session.get("foreman_id") != worker_id
+        or not session.get("binding")
+        or session.get("status") != from_status
+    ):
         return False
     session["status"] = "approved"
     session["telegram_name"] = telegram_name
@@ -750,18 +768,38 @@ async def start_telegram_confirmation(foreman: Worker, *, device: str | None = N
     return poll_token
 
 
-async def check_auth_session_status(
-    poll_token: str, db: AsyncSession
-) -> tuple[str, Worker | None, str | None]:
-    """The poll's answer: the status, the account once approved, and the Telegram
-    name a bind ticket bound on the way («СК-53»), for the site to name it."""
+class SignInStatus(NamedTuple):
+    """What the login poll answers («СК-53»).
+
+    `telegram_name` is the chat a bind ticket's sign-in is about: the one the
+    code went to (`enter_code`) or the one bound on the way (`approved`), for
+    the site to name it. `expires_at` is the minute the code lives to.
+    """
+
+    status: str
+    worker: Worker | None
+    telegram_name: str | None
+    expires_at: str | None = None
+
+
+async def check_auth_session_status(poll_token: str, db: AsyncSession) -> SignInStatus:
+    """The poll's answer: the status, the account once approved, and the chat's name.
+
+    A bind ticket's sign-in («СК-53», P-197.1) reads `pending` until the bot
+    sends the code, then `enter_code` with the chat's name and the code's
+    minute, then `old_chat_asked` while the chat with the say decides.
+    """
     data = await redis_client.get(f"auth_session:{poll_token}")
     if not data:
         raise HTTPException(status_code=404, detail="Сесія закінчилась")
 
     session = json.loads(data)
+    if session["status"] == telegram_binding.SIGN_IN_CODE_SENT:
+        return SignInStatus(
+            "enter_code", None, session.get("telegram_name"), session.get("code_until")
+        )
     if session["status"] != "approved":
-        return session["status"], None, None
+        return SignInStatus(session["status"], None, None)
 
     # The session is single-use: the cookie is issued exactly once, after which the
     # login request is burnt. Otherwise the same token would stay valid for its whole
@@ -789,7 +827,7 @@ async def check_auth_session_status(
     if not worker:
         raise HTTPException(status_code=404, detail="Обліковий запис не знайдено")
 
-    return "approved", worker, session.get("telegram_name")
+    return SignInStatus("approved", worker, session.get("telegram_name"))
 
 
 async def confirm_session(confirm_token: str):

@@ -6,7 +6,8 @@ bound again comes back with the SAME `tg_chat_id`. The home door tells the new
 binding from the old one only by `workers.tg_bound_at`
 (`core/home_session.home_door_open`): a bind site that forgets the stamp
 revives every home session and the old home password from before the clear.
-Two sites bind today, `auth_bot._bind_chat` and
+Two sites bind today, `telegram_binding.write_binding` (the bot's
+`_bind_chat` and the site's bind code both call it, P-197.1) and
 `foreman_service.undo_promotion_password`, and nothing but habit kept a third
 from forgetting. This test is that habit, written down: every assignment of a
 value other than None to `tg_chat_id` anywhere under `Backend/` (outside
@@ -33,7 +34,7 @@ STAMP = "tg_bound_at"
 # change that hides them from it (a renamed column, a new spelling of the
 # write) fails here instead of passing with nothing to check.
 KNOWN_BIND_SITES = {
-    ("auth_bot.py", "_bind_chat"),
+    ("services/telegram_binding.py", "write_binding"),
     ("services/foreman_service.py", "undo_promotion_password"),
 }
 
