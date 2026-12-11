@@ -16,7 +16,7 @@ Two questions, both answered from `worker_removals` alone:
   merged into. A tombstone without a code (`unique_code` NULL) is never
   followed. Used where a person types a number to act as
   or for somebody: the station's number + PIN, the management door's number +
-  password, the Telegram bot's number step and the print-for-somebody target.
+  password and the print-for-somebody target.
   A session cookie is NOT one of these: it carries the number of the card it
   was minted for, and a removed card's sessions end with it.
 """

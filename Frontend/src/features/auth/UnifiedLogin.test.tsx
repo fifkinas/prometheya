@@ -195,7 +195,7 @@ describe('UnifiedLogin number the worker door could not find («СК-55», E4)',
  * themselves. So the plaque is a form, and the four steps are two.
  */
 describe('UnifiedLogin first password', () => {
-    it('sends the ticket and the chosen password, then offers the bot', async () => {
+    it('sends the ticket and the chosen password, then sends the person to the door', async () => {
         const user = userEvent.setup();
         answersPromoted(false);
         vi.mocked(authApi.setFirstPassword).mockResolvedValue({ status: 'success' });
@@ -215,20 +215,20 @@ describe('UnifiedLogin first password', () => {
                 code: '123456',
             }),
         );
-        // The account is not signed in yet — Telegram is still owed — so the
-        // bot is where this screen points. Its FRONT door, with no `lnk_`
-        // payload on it: see the next test for why that matters.
-        const link = await screen.findByText('Відкрити Telegram-бота');
-        expect(link.closest('a')).toHaveAttribute('href', 'https://t.me/prometeya_auth_Bot');
+        // The account is not signed in yet: Telegram is still owed, and since
+        // «СК-53» it is bound by the button the door gives after the password.
+        expect(
+            await screen.findByRole('button', { name: 'Увійти з новим паролем' }),
+        ).toBeInTheDocument();
     });
 
     it('never hands the binding link to whoever just set the password', async () => {
         // The defect this pins is not on screen, it is in the sequence. The
         // route knows one thing about its caller: they held a ticket minted for
-        // a phone number. If that was not the number's owner, a deep link here
-        // would bind the stranger's chat to the account — password and second
-        // factor collected at one form. So the deep link is gone from this leg
-        // entirely, and the bot asks for a payroll number the owner knows.
+        // a phone number. If that was not the number's owner, a link here would
+        // bind the stranger's chat to the account: password and second factor
+        // collected at one form. So this leg links to no bot at all; the bind
+        // link comes only from the door, after the password («СК-53»).
         const user = userEvent.setup();
         answersPromoted(false);
         vi.mocked(authApi.setFirstPassword).mockResolvedValue({ status: 'success' });
@@ -241,11 +241,11 @@ describe('UnifiedLogin first password', () => {
         await user.type(screen.getByLabelText('Повторіть пароль'), 'мій-пароль');
         await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
 
-        const link = await screen.findByText('Відкрити Telegram-бота');
-        expect(link.closest('a')?.getAttribute('href')).not.toContain('start=');
-        // And the screen says what the bot will ask, so the question is not a
-        // surprise the person reads as a broken link.
-        expect(screen.getByText(/табельний номер/)).toBeInTheDocument();
+        await screen.findByText('Пароль збережено');
+        for (const link of screen.queryAllByRole('link')) {
+            expect(link.getAttribute('href') ?? '').not.toContain('t.me');
+        }
+        expect(screen.getByText(/сайт дасть кнопку/)).toBeInTheDocument();
     });
 
     it('names a reset as a reset, because the two empty states are not the same', async () => {

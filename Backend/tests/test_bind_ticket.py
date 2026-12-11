@@ -224,7 +224,7 @@ class TestTheBotRedeemsTheTicket:
         status = await client.post(f"/api/v1/foreman/auth-status/{body['poll']}")
         assert status.status_code == 200, status.text
         assert status.json() == {"status": "approved", "telegram": "@new_phone"}
-        assert "access_token" in status.headers.get("set-cookie", "")
+        assert "worker_code=" in status.headers.get("set-cookie", "")
 
         line = f"До запису {person.full_name} підключено Telegram @new_phone"
         assert announced == [(None, line)]
