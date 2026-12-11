@@ -132,6 +132,15 @@ async def threshold(db):
     return settings
 
 
+@pytest_asyncio.fixture(autouse=True)
+async def forget_notices():
+    """A notice key outlives the database. A rerun on a fresh schema mints the same binding ids
+    for the same fixed moments, so a key left by the last run would read as «told already»
+    (two builders' second full runs on 11.12.2026 saw `told == 0`)."""
+    async for key in redis_client.scan_iter("idle_notice:[0-9]*"):
+        await redis_client.delete(key)
+
+
 @pytest_asyncio.fixture
 async def fresh_count():
     key = idle_watch.count_key(MONDAY.isoformat())
