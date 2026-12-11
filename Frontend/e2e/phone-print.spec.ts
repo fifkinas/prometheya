@@ -163,7 +163,7 @@ test('an assembler prints from their own phone, and finishes a run the printer d
     // job carries is the one the PC reported.
     const office = await desk(browser, seed.people.admin.cookie);
     const created = await office.request.post('/api/v1/admin/devices/agents', {
-        data: { label_uk: 'ПК стола друку e2e' },
+        data: { label_uk: 'ПК столу друку e2e' },
     });
     expect(created.status(), await created.text()).toBe(200);
     const pc = ((await created.json()) as { data: { agent_id: number; enrollment_code: string } })

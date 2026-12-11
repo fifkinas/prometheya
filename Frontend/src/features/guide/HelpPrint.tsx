@@ -112,7 +112,7 @@ export default function HelpPrint() {
                 >
                     <h1 className="text-[28pt] leading-tight font-semibold">Якщо не працює</h1>
                     <p className="mt-[1mm] text-[13pt]">
-                        Спершу прочитайте екран — там названо причину.
+                        Спершу прочитайте екран - там названо причину.
                     </p>
                     {/* A row is as tall as its fullest card, never less; the
                         page's spare height is shared out after that, so no
@@ -124,7 +124,7 @@ export default function HelpPrint() {
                     </div>
                     <div className="mt-auto flex flex-col gap-[1mm] border-t-2 border-ink pt-[3mm] text-[12pt]">
                         <b>{GUIDE.last}</b>
-                        <span>Інші випадки — на телефоні, за кодом на сторінці 1.</span>
+                        <span>Інші випадки - на телефоні, за кодом на сторінці 1.</span>
                     </div>
                 </section>
             ))}

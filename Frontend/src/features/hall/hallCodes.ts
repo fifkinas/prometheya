@@ -401,7 +401,7 @@ export const TABLE_H = GRID;
 
 /** Said when «Стіл» is pressed with the last click outside every zone. */
 export const TABLE_NEEDS_A_ZONE =
-    'Клацніть на схемі всередині зони, куди ставите стіл: код стола підказує літера зони.';
+    'Клацніть на схемі всередині зони, куди ставите стіл: код столу підказує літера зони.';
 
 /** «Я-19»: the server places a new table in a zone of the SAVED scheme. */
 export const ZONE_NOT_SAVED = 'Спершу збережіть схему з цією зоною — тоді додайте в неї стіл.';

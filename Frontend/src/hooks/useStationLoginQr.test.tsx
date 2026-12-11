@@ -195,7 +195,7 @@ describe('useStationLoginQr', () => {
         socket.open();
         socket.receive(tableCode('abc'));
 
-        const sentence = "Цей пристрій прив'язаний до іншого стола — оновіть сторінку";
+        const sentence = "Цей пристрій прив'язаний до іншого столу - оновіть сторінку";
         socket.receive({ type: 'table_qr_error', message: sentence });
         expect(result.current.error).toBe(sentence);
         expect(result.current.sessionId).toBeNull();

@@ -6,7 +6,7 @@ they used to keep in their own Excel sheet. Three sheets:
 * the plan -- one row per (table card, person); a card that names posts only
   is one row whose «ПІБ» says «лише: …», a card that names nobody but carries
   a note keeps its note on a «будь-хто» row so the note is not lost;
-* «Без стола» -- every person of the roster no table card names;
+* «Без столу» -- every person of the roster no table card names;
 * «Вільні столи» -- every table that is on and has no card, or a card that
   names nobody and no post.
 
@@ -46,7 +46,7 @@ from services.excel_service import SAFE_STRINGS
 PLAN_HEADERS = ["№", "Зона", "Стіл", "Код", "ПІБ", "Табельний", "Посада сьогодні", "Примітка"]
 UNPLACED_HEADERS = ["№", "ПІБ", "Табельний", "Посада"]
 FREE_HEADERS = ["№", "Стіл", "Код", "Зона"]
-UNPLACED_SHEET = "Без стола"
+UNPLACED_SHEET = "Без столу"
 FREE_SHEET = "Вільні столи"
 OFF_WORDS = "{code} (вимкнено)"
 DEFAULT_TITLE = "Типовий план"

@@ -389,7 +389,7 @@ _MISSING_STAGE = {
 PASSED_ON = "Цей виріб уже пройшов далі — зараз він «{stage}»."
 
 TESTING_NEEDS_VERDICT = (
-    "Це стіл ВТК: скан на екрані стола записує «Готово», а для браку спершу натисніть «Брак»."
+    "Це стіл ВТК: скан на екрані столу записує «Готово», а для браку спершу натисніть «Брак»."
 )
 VERDICT_ONLY_AT_TESTING = "Результат перевірки ставлять лише на столі ВТК — це стіл «{label}»."
 MINT_ONLY_AT_ASSEMBLY = "Номери виробів друкують лише на столі складання — це стіл «{label}»."
@@ -398,7 +398,7 @@ MINT_ONLY_AT_ASSEMBLY = "Номери виробів друкують лише �
 # («СК-15», 29.10.2026) -- so its own button is named; a stage the table could
 # not have received the pack from is refused with the ones it can.
 FLOOR_DEFECT_AT_TESTING = (
-    "На столі ВТК брак ставлять на екрані стола: спершу «Брак», потім скан виробу."
+    "На столі ВТК брак ставлять на екрані столу: спершу «Брак», потім скан виробу."
 )
 FLOOR_DEFECT_STAGE = (
     "На цьому столі етап браку — лише: {allowed}. Виберіть етап, на якому пакет зіпсували."
@@ -444,7 +444,7 @@ ITEM_NOT_IN_ORDER = (
 )
 ORDERS_ONLY = (
     "Друк лише за замовленням: виберіть замовлення на вкладці «За замовленням» "
-    "на екрані стола складання"
+    "на екрані столу складання"
 )
 # «У-8» (the owner's note on card «В-116», 16.11.2026: once enough is printed,
 # say the order is closed and whom to ask — the shift lead or the senior):
@@ -537,7 +537,7 @@ TABLE_PRINTS_NOTHING = (
     "Стіл «{label}» не друкує етикеток виробів — власний принтер ставлять столу збирання."
 )
 NO_SUCH_PAGE = "Аркуша {page} немає — усього {pages}. Відкрийте аркуш зі списку столів."
-NOT_BOUND = "Ви не закріплені за жодним столом. Відскануйте QR стола своїм телефоном."
+NOT_BOUND = "Ви не закріплені за жодним столом. Відскануйте QR столу своїм телефоном."
 PHONE_NOT_ASSEMBLY = "Стіл «{label}» не збирає пакети — етикетки друкують лише за столом збирання."
 NOT_YOUR_UNIT = "Цей виріб друкували не ви — передрукувати може лише той, хто його зробив."
 NO_LABEL_PRINTER = (
@@ -596,7 +596,7 @@ UNKNOWN_POST = "Посади «{code}» немає в довіднику. Обе
 # take the table, or give the table a stage.
 TABLE_KIND_UNSET_UNBOUND = (
     "За столом «{label}» етап не задано, і за ним ніхто не закріплений. "
-    "Відскануйте QR стола своїм телефоном або попросіть бригадира задати етап цьому столу."
+    "Відскануйте QR столу своїм телефоном або попросіть бригадира задати етап цьому столу."
 )
 # The same table with somebody at it whose post scans nothing -- a packer, an
 # assembler, a trainee whose trade nobody has decided. His post is named, not

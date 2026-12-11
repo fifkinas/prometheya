@@ -195,7 +195,7 @@ describe('TakeTableTab', () => {
     it('takes a table by its typed code, read first and then bound', async () => {
         renderTab();
 
-        fireEvent.change(await screen.findByLabelText('Код стола'), { target: { value: 'W1_1' } });
+        fireEvent.change(await screen.findByLabelText('Код столу'), { target: { value: 'W1_1' } });
         fireEvent.click(screen.getByRole('button', { name: 'Зайняти стіл' }));
 
         await waitFor(() => expect(productionApi.bind).toHaveBeenCalledWith('w1_1', undefined));
@@ -205,7 +205,7 @@ describe('TakeTableTab', () => {
     it('answers a typed code with a wrong character with the code rule, and binds nothing', async () => {
         renderTab();
 
-        fireEvent.change(await screen.findByLabelText('Код стола'), { target: { value: 'w1-1' } });
+        fireEvent.change(await screen.findByLabelText('Код столу'), { target: { value: 'w1-1' } });
         fireEvent.click(screen.getByRole('button', { name: 'Зайняти стіл' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -221,7 +221,7 @@ describe('TakeTableTab', () => {
         );
         renderTab();
 
-        fireEvent.change(await screen.findByLabelText('Код стола'), { target: { value: 'x9' } });
+        fireEvent.change(await screen.findByLabelText('Код столу'), { target: { value: 'x9' } });
         fireEvent.click(screen.getByRole('button', { name: 'Зайняти стіл' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent('Стіл «x9» не знайдено.');
@@ -237,7 +237,7 @@ describe('TakeTableTab', () => {
         });
         renderTab();
 
-        fireEvent.change(await screen.findByLabelText('Код стола'), { target: { value: 'w1_2' } });
+        fireEvent.change(await screen.findByLabelText('Код столу'), { target: { value: 'w1_2' } });
         fireEvent.click(screen.getByRole('button', { name: 'Зайняти стіл' }));
 
         const dialog = await screen.findByRole('dialog');
@@ -289,15 +289,15 @@ describe('TakeTableTab', () => {
     it('narrows the list by code or name', async () => {
         renderTab();
 
-        fireEvent.change(await screen.findByLabelText('Пошук стола'), {
+        fireEvent.change(await screen.findByLabelText('Пошук столу'), {
             target: { value: 's1_1' },
         });
 
         expect(screen.getByRole('button', { name: 'Зайняти стіл Пайка 1_1' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Зайняти стіл Зварка 1_1' })).toBeNull();
 
-        fireEvent.change(screen.getByLabelText('Пошук стола'), { target: { value: 'щось' } });
-        expect(screen.getByText('Стола «щось» немає.')).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Пошук столу'), { target: { value: 'щось' } });
+        expect(screen.getByText('Столу «щось» немає.')).toBeInTheDocument();
     });
 
     it('takes a table from its row', async () => {
@@ -314,7 +314,7 @@ describe('TakeTableTab', () => {
 
         expect(await screen.findByText(CAMERA_UNAVAILABLE)).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Сканувати/ })).toBeNull();
-        expect(screen.getByLabelText('Код стола')).toBeInTheDocument();
+        expect(screen.getByLabelText('Код столу')).toBeInTheDocument();
     });
 
     it('offers the camera by a tap, never on its own', async () => {
@@ -326,7 +326,7 @@ describe('TakeTableTab', () => {
         renderTab();
 
         expect(
-            await screen.findByRole('button', { name: 'Сканувати наклейку стола' }),
+            await screen.findByRole('button', { name: 'Сканувати наклейку столу' }),
         ).toBeInTheDocument();
         expect(getUserMedia).not.toHaveBeenCalled();
     });
@@ -338,14 +338,14 @@ describe('TakeTableTab', () => {
         renderTab();
 
         expect(await screen.findByRole('alert')).toHaveTextContent(FLOOR_PROOF);
-        expect(screen.queryByLabelText('Код стола')).toBeNull();
+        expect(screen.queryByLabelText('Код столу')).toBeNull();
         expect(screen.getByRole('button', { name: 'Спробувати ще раз' })).toBeInTheDocument();
     });
 
     it('opens its own login link with the id of a table screen code, never the scanned address', async () => {
         renderTab();
 
-        fireEvent.change(await screen.findByLabelText('Код стола'), {
+        fireEvent.change(await screen.findByLabelText('Код столу'), {
             target: { value: 'https://evil.example/?session=ab3_d-ef9hij' },
         });
         fireEvent.click(screen.getByRole('button', { name: 'Зайняти стіл' }));
@@ -357,7 +357,7 @@ describe('TakeTableTab', () => {
     it('keeps the unit-label sentence for a pack pasted into the code field', async () => {
         renderTab();
 
-        fireEvent.change(await screen.findByLabelText('Код стола'), {
+        fireEvent.change(await screen.findByLabelText('Код столу'), {
             target: { value: '0000012345' },
         });
         fireEvent.click(screen.getByRole('button', { name: 'Зайняти стіл' }));

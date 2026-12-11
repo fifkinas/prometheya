@@ -6,7 +6,7 @@ export const DEAF_AFTER_MS = 2_000;
 /** The check that catches a focus lost without a `blur` — a page that never had it. */
 export const LISTEN_CHECK_MS = 2_000;
 
-export const NOT_LISTENING = 'Екран не слухає сканер — торкніться екрана';
+export const NOT_LISTENING = 'Екран не слухає сканер - торкніться екрана';
 
 /**
  * Whether the station page can hear the scanner, and the tap that gives it

@@ -120,7 +120,7 @@ export default function TableInspector({
         return (
             <div className="flex flex-col gap-3">
                 <p role="alert" className="m-0 text-sm text-danger">
-                    Стола №{workplaceId} немає в списку столів.
+                    Столу №{workplaceId} немає в списку столів.
                 </p>
                 {children}
             </div>

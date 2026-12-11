@@ -162,7 +162,7 @@ describe('StationPrintersCard', () => {
         // The badge roll the owner chose for the unit label («М-14»), untouched.
         expect(within(dialog).getByLabelText('Рулон')).toHaveValue('30x20');
         await user.selectOptions(await within(dialog).findByLabelText('Стіл'), '1');
-        await user.click(within(dialog).getByRole('button', { name: 'Прикріпити до стола' }));
+        await user.click(within(dialog).getByRole('button', { name: 'Прикріпити до столу' }));
 
         await waitFor(() => expect(devicesApi.attach).toHaveBeenCalledWith(9, 1, '30x20'));
     });
@@ -210,7 +210,7 @@ describe('StationPrintersCard', () => {
             page(stationPcPrinters({ printers: [], new_printers: [stationDevice()] })),
         );
         vi.mocked(devicesApi.attach).mockRejectedValue(
-            new Error('У стола «Складання 1» уже є принтер «Принтер столу «Складання 1»».'),
+            new Error('У столу «Складання 1» уже є принтер «Принтер столу «Складання 1»».'),
         );
         renderCard();
         const user = userEvent.setup();
@@ -218,7 +218,7 @@ describe('StationPrintersCard', () => {
         await user.click(await screen.findByRole('button', { name: 'Прикріпити' }));
         const dialog = await screen.findByRole('dialog');
         await user.selectOptions(await within(dialog).findByLabelText('Стіл'), '1');
-        await user.click(within(dialog).getByRole('button', { name: 'Прикріпити до стола' }));
+        await user.click(within(dialog).getByRole('button', { name: 'Прикріпити до столу' }));
 
         expect(await within(dialog).findByRole('alert')).toHaveTextContent(/уже є принтер/);
     });

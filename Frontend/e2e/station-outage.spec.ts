@@ -16,7 +16,7 @@ import { compose } from './stack.ts';
 // it would load the station's modules, and with them the service-worker
 // client, into Node.
 const QUEUED_TEXT =
-    "Збережено на цьому пристрої — сервер не відповідає. Піде само, коли зв'язок повернеться";
+    "Збережено на цьому пристрої - сервер не відповідає. Піде само, коли зв'язок повернеться";
 
 /** The outage the plan's acceptance names (P-32, D9): long enough to queue a burst. */
 const OUTAGE_MS = 20_000;

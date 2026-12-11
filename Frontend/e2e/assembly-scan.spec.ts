@@ -5,12 +5,12 @@ import { serialForPeople } from '../src/lib/serial.ts';
 import { mintUnits, readSeed, unlockStation, wedgeScan } from './fixtures.ts';
 
 // The free table's work area: the table's one code («СК-23», `LoginQrTile`).
-const LOGIN_TILE = { name: 'Код стола' } as const;
+const LOGIN_TILE = { name: 'Код столу' } as const;
 // The station's own line for a scan nobody is credited with («КЯ-13»,
 // `LastScanFeedback.UNATTRIBUTED_LINE`), retyped: importing it would load the
 // station's modules into Node.
 const UNATTRIBUTED =
-    'Записано, але нікому не зараховано — за столом нікого. Увійдіть бейджем або QR';
+    'Записано, але нікому не зараховано - за столом нікого. Увійдіть бейджем або QR';
 const ASSEMBLED_AGAIN = new RegExp(
     'Цей пакет зібрали \\d{2}\\.\\d{2} о \\d{2}:\\d{2}, стіл не був закріплений\\. ' +
         'Якщо це інший акумулятор — скануйте його власну етикетку\\.',

@@ -36,7 +36,7 @@ import {
  * false: the row then sends the reader to «Сторінки без ПК у списку».
  *
  * A page on the bare `/station` («О-4c») is seen and knows no table: its line
- * says «ПК ще не знає свого стола», and every active table is offered,
+ * says «ПК ще не знає свого столу», and every active table is offered,
  * because there is no current table to leave out. This is the first seat of
  * a PC whose scanner never homed it.
  *

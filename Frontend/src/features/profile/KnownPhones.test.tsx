@@ -533,13 +533,13 @@ describe('KnownPhones — «Новий телефон просить досту�
 
     it("a refused answer says the server's sentence and nothing else changes", async () => {
         vi.mocked(authApi.answerPhoneRequest).mockRejectedValue(
-            new ApiError(404, { detail: 'Запит застарів — людина має відсканувати код ще раз' }),
+            new ApiError(404, { detail: 'Запит застарів - людина має відсканувати код ще раз' }),
         );
         renderPhones({ devices: [phone({ is_current: true })], requests: [REQUEST] });
         const user = userEvent.setup();
         await user.click(await screen.findByRole('button', { name: 'Ні, це не я' }));
         expect(
-            await screen.findByText('Запит застарів — людина має відсканувати код ще раз'),
+            await screen.findByText('Запит застарів - людина має відсканувати код ще раз'),
         ).toBeInTheDocument();
         expect(screen.queryByText(/Вхід з нового телефону відхилено/)).toBeNull();
         expect(screen.getByTestId('where')).toHaveTextContent('/cabinet');

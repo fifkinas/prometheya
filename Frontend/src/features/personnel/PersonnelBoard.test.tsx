@@ -732,7 +732,7 @@ describe('PersonnelBoard and its days', () => {
         fireEvent.click(await screen.findByRole('button', { name: /Додати людину/ }));
         const picker = screen.getByRole('region', { name: 'Додати людину' });
 
-        expect(within(picker).getByText('Розставлено 1 з 2; без стола: 1')).toBeInTheDocument();
+        expect(within(picker).getByText('Розставлено 1 з 2; без столу: 1')).toBeInTheDocument();
         await waitFor(() =>
             expect(within(picker).getByRole('button', { name: /Шевчук О\./ })).toHaveTextContent(
                 'за столом «Пайка 1_1»',
@@ -761,7 +761,7 @@ describe('PersonnelBoard and its days', () => {
         // «Я-6»: «Четвер, 16.10.2026», the counts, the scale, the legend.
         expect(sheet).toHaveTextContent(`Розподіл персоналу — ${printDayWords(todayKyivISO())}`);
         expect(sheet).toHaveTextContent(/^Розподіл персоналу — \S+, \d{2}\.\d{2}\.\d{4}/);
-        expect(sheet).toHaveTextContent('Розставлено 1 з 2; без стола: 1');
+        expect(sheet).toHaveTextContent('Розставлено 1 з 2; без столу: 1');
         expect(sheet).toHaveTextContent('1 клітинка = 0,5 м');
         expect(sheet).toHaveTextContent('Стіл вимкнено');
         expect(sheet).toHaveTextContent('Заготовка — ще немає в книзі залу');

@@ -35,7 +35,7 @@ const LIST: ChangesList = {
     sections: [
         { id: 'people', label: 'Люди', panel: true },
         { id: 'payments', label: 'Оплати', panel: true },
-        { id: 'station', label: 'Екран стола', panel: false },
+        { id: 'station', label: 'Екран столу', panel: false },
     ],
     // Newest first, as the server sends it.
     entries: [
@@ -58,7 +58,7 @@ const LIST: ChangesList = {
             at: '2026-10-14T12:00:00+03:00',
             kind: 'changed',
             section: 'station',
-            text: 'Екран стола: інший шрифт.',
+            text: 'Екран столу: інший шрифт.',
             by: 'Стас, програміст',
         },
         {
@@ -163,7 +163,7 @@ describe('ChangesTab («Ю»)', () => {
 
         await userEvent.selectOptions(screen.getByLabelText('Тип'), '');
         await userEvent.selectOptions(screen.getByLabelText('Розділ'), 'station');
-        expect(screen.getByText('Екран стола: інший шрифт.')).toBeInTheDocument();
+        expect(screen.getByText('Екран столу: інший шрифт.')).toBeInTheDocument();
         expect(screen.queryByText('Оплати: виправлено суму.')).not.toBeInTheDocument();
     });
 

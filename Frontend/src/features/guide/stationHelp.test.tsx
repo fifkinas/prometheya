@@ -65,7 +65,7 @@ describe('the station sheet with the guide', () => {
         await user.click(screen.getByRole('button', { name: /ПК столу і принтер/ }));
         await user.click(screen.getByRole('button', { name: /Принтер не готовий/ }));
         expect(screen.getByRole('heading', { name: 'Принтер не готовий' })).toBeInTheDocument();
-        expect(screen.getByText('Не допомогло — покличте бригадира.')).toBeInTheDocument();
+        expect(screen.getByText('Не допомогло - покличте бригадира.')).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: 'Назад' }));
         expect(screen.getByRole('button', { name: /Принтер не готовий/ })).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: 'Назад' }));

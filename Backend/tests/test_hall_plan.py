@@ -444,7 +444,7 @@ async def test_a_table_that_does_not_exist_is_refused(client, db, make_worker, a
 
     assert resp.status_code == 422
     assert resp.json()["detail"] == (
-        "Стола №2000000 немає — оновіть сторінку, його могли вимкнути чи змінити."
+        "Столу №2000000 немає - оновіть сторінку, його могли вимкнути чи змінити."
     )
 
 

@@ -133,7 +133,7 @@ export function TableCard({
                     Ви зараз не за столом
                 </h3>
                 <p className="m-0 text-[15px] leading-snug text-ink-muted">
-                    Камера, код стола або схема цеху.
+                    Камера, код столу або схема цеху.
                 </p>
                 <div>
                     <Button size="md" onClick={onTakeTable} className="min-h-11">

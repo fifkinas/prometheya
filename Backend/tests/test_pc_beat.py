@@ -512,7 +512,7 @@ async def test_devices_says_the_pc_knows_no_table_and_seats_it_at_any_active_tab
     data = (await client.get(DEVICES, headers=headers)).json()["data"]
     page = data["pcs"][0]["page"]
     assert (page["device_id"], page["code"], page["label_uk"]) == (PAGE, None, None)
-    assert page["state_uk"] == station_pages.PAGE_UNSEATED == "ПК ще не знає свого стола"
+    assert page["state_uk"] == station_pages.PAGE_UNSEATED == "ПК ще не знає свого столу"
     codes = [t["code"] for t in data["tables"]]
     assert "pb_1" in codes and "pb_2" in codes and "pb_off" not in codes
 
@@ -526,7 +526,7 @@ async def test_devices_says_the_pc_knows_no_table_and_seats_it_at_any_active_tab
         "move_to": "pb_1",
         "kid": None,
     }
-    assert await journal(db) == ["Поставив ПК «station-7» за стіл «Пайка 1» (ПК ще не знав стола)"]
+    assert await journal(db) == ["Поставив ПК «station-7» за стіл «Пайка 1» (ПК ще не знав столу)"]
     assert (await unseated_beat(client)).json()["data"] == {
         "command": {"move_to": "pb_1"},
         "kiosk_id": None,

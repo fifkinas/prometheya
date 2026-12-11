@@ -93,7 +93,7 @@ test('a wedge scan at welding is credited to the bound worker, a repeat is refus
     await expect(header).toContainText(solder.label);
     // Nobody holds the soldering table: its work area is the table's one code
     // until the first scan («СК-17», «СК-23»).
-    await expect(page.getByRole('region', { name: 'Код стола' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Код столу' })).toBeVisible();
     await wedgeScan(page, unwelded);
     await expect(feedback).toContainText(serialForPeople(unwelded));
     await expect(feedback).toContainText('Цей виріб ще не зварений. Спершу зварювання.');

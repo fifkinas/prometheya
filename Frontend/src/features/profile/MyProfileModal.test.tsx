@@ -413,7 +413,7 @@ describe('MyProfileModal Telegram', () => {
     it("a phone on its first 2 h reads the route's own sentence under the button", async () => {
         const user = userEvent.setup();
         const sentence =
-            'Цей телефон довірений лише сьогодні — підключити Telegram можна через 2 години після входу';
+            'Цей телефон довірений лише сьогодні - підключити Telegram можна через 2 години після входу';
         vi.mocked(authApi.getTelegramLink).mockRejectedValue(
             new ApiError(403, { detail: sentence }),
         );

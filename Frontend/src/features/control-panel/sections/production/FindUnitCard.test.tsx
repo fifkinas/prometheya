@@ -90,7 +90,7 @@ describe('FindUnitCard', () => {
         );
 
         expect(screen.getByRole('alert')).toHaveTextContent(
-            'Це наклейка стола, а не етикетка виробу.',
+            'Це наклейка столу, а не етикетка виробу.',
         );
         expect(productionApi.getUnitTimeline).not.toHaveBeenCalled();
     });

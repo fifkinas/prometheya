@@ -169,7 +169,7 @@ export function GuideHome({
                 ))}
             {hidden.some((group) => group.id === 'printer') && (
                 <p className={`text-ink-muted ${size.body}`}>
-                    Цей стіл без принтера — розділ «ПК столу і принтер» сховано.
+                    Цей стіл без принтера - розділ «ПК столу і принтер» сховано.
                 </p>
             )}
         </section>

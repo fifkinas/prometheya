@@ -556,9 +556,9 @@ for (const viewport of VIEWPORTS) {
                 });
                 await page.goto('/station/weld_1');
                 await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-                await expect(page.getByRole('region', { name: 'Код стола' }).first()).toBeVisible();
+                await expect(page.getByRole('region', { name: 'Код столу' }).first()).toBeVisible();
                 await expect(
-                    page.getByRole('img', { name: 'QR-код стола для входу з телефону' }),
+                    page.getByRole('img', { name: 'QR-код столу для входу з телефону' }),
                 ).toBeVisible();
                 await proveOneScreen(page, name('station-idle'), 'station-root', unanswered);
             });
@@ -671,7 +671,7 @@ for (const viewport of VIEWPORTS) {
 
             test('station: a table the server no longer has', async ({ page }) => {
                 const unanswered = await mockStation(page, {
-                    station: refused(404, 'Стола з кодом «weld_9» немає.'),
+                    station: refused(404, 'Столу з кодом «weld_9» немає.'),
                 });
                 await page.goto('/station/weld_9');
                 await expect(
@@ -735,7 +735,7 @@ for (const viewport of VIEWPORTS) {
                 });
                 await page.goto(`/station/${VTK_CODE}`);
                 await expect(
-                    page.getByRole('img', { name: 'QR-код стола для входу з телефону' }),
+                    page.getByRole('img', { name: 'QR-код столу для входу з телефону' }),
                 ).toBeVisible();
                 await proveOneScreen(page, name('vtk-idle'), 'station-root', unanswered);
             });
@@ -1091,7 +1091,7 @@ for (const viewport of EYE_VIEWPORTS) {
                     });
                     await page.goto('/station/weld_1');
                     await expect(
-                        page.getByRole('img', { name: 'QR-код стола для входу з телефону' }),
+                        page.getByRole('img', { name: 'QR-код столу для входу з телефону' }),
                     ).toBeVisible();
                     await hold(1500);
 
@@ -1161,7 +1161,7 @@ for (const viewport of EYE_VIEWPORTS) {
                     });
                     await page.goto(`/station/${VTK_CODE}`);
                     await expect(
-                        page.getByRole('img', { name: 'QR-код стола для входу з телефону' }),
+                        page.getByRole('img', { name: 'QR-код столу для входу з телефону' }),
                     ).toBeVisible();
                     await hold(1500);
 

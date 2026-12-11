@@ -202,13 +202,13 @@ describe('PcGroup: the page and its move', () => {
 
 describe('PcGroup: a PC whose page knows no table yet («О-4c»)', () => {
     const unseated = () =>
-        aPage({ code: null, label_uk: null, state_uk: 'ПК ще не знає свого стола' });
+        aPage({ code: null, label_uk: null, state_uk: 'ПК ще не знає свого столу' });
 
     it('says so instead of «not seen», and offers every table', async () => {
         const user = userEvent.setup();
         renderRow(stationPc({ page: unseated() }));
 
-        expect(screen.getByText('ПК ще не знає свого стола, бачили 12 с тому')).toBeInTheDocument();
+        expect(screen.getByText('ПК ще не знає свого столу, бачили 12 с тому')).toBeInTheDocument();
         expect(screen.queryByText(/Сторінку не бачили/)).toBeNull();
         const rows = await offered(user, PUT);
         expect(rows.map((row) => row.inactive)).toEqual([false, false, false, true]);

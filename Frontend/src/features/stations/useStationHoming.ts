@@ -128,7 +128,7 @@ export function useStationHoming({
             if (target === here.code) {
                 pendingCode.current = null;
                 setPending(null);
-                say('Це наклейка цього стола.');
+                say('Це наклейка цього столу.');
                 return;
             }
 

@@ -186,7 +186,7 @@ TOO_MANY_ITEMS = "На {loc} щонайбільше {limit} елементів �
 BAD_ITEM = "Елемент №{n} {gen} має неправильну будову: {why}."
 DUPLICATE_ITEM_ID = "Два елементи {gen} мають однаковий ідентифікатор «{item_id}»."
 UNKNOWN_KIND = "невідомий вид «{kind}»"
-NO_SUCH_TABLE = "Стола №{workplace_id} немає — оновіть сторінку, його могли вимкнути чи змінити."
+NO_SUCH_TABLE = "Столу №{workplace_id} немає - оновіть сторінку, його могли вимкнути чи змінити."
 TABLE_TWICE = "Стіл «{label}» стоїть на схемі двічі — залиште одне місце."
 # «Я-19»: a table on paper no longer exists. A page that still draws one is
 # older than the server.
@@ -196,11 +196,11 @@ NO_PAPER_TABLES = (
 )
 # «Я-19» D7: where a new table goes, and what stops it.
 NO_SUCH_ZONE = "Такої зони на збереженій схемі немає — збережіть схему й спробуйте ще раз."
-NO_CODE_NO_ZONE = "Введіть код стола або додайте стіл на схемі, усередині потрібної зони."
+NO_CODE_NO_ZONE = "Введіть код столу або додайте стіл на схемі, усередині потрібної зони."
 OFF_SCHEME = (
     "Стіл створено поза схемою: на схемі немає зони з його літерою — поставте його на схему."
 )
-ZONE_WITHOUT_LETTER = "У зони «{zone}» немає літери — введіть код стола."
+ZONE_WITHOUT_LETTER = "У зони «{zone}» немає літери - введіть код столу."
 CODE_TAKEN = "Код «{code}» уже має стіл «{label}» — оберіть інший код."
 PUT_IN_CORNER = "Стіл поставлено в кут зони — переставте його на схемі."
 # «Я-19» D8: taking a table away.
@@ -231,7 +231,7 @@ EXTERNAL_WORKER = "{name} — зовнішній партнер, не праці
 # A table card naming somebody archived or hidden since, or an id nobody holds.
 # Never the name: the hidden are not named even in a refusal.
 OFF_THE_FLOOR_ON_CARD = (
-    "На картці стола «{label}» є людина, якої немає в списку працівників — приберіть її"
+    "На картці столу «{label}» є людина, якої немає в списку працівників - приберіть її"
 )
 PERSON_TWICE = "{name} уже на дошці."
 BOARD_TABLE_TWICE = "Стіл «{label}» стоїть на дошці двічі — залиште одну картку."

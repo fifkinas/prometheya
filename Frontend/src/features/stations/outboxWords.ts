@@ -20,15 +20,15 @@ export function hmOf(value: string | number): string {
 }
 
 export const QUEUED_TEXT =
-    "Збережено на цьому пристрої — сервер не відповідає. Піде само, коли зв'язок повернеться";
+    "Збережено на цьому пристрої - сервер не відповідає. Піде само, коли зв'язок повернеться";
 
 /** The chain rule's wait, with the server's own count of tries. */
 export function chainWaitText(attempts: number): string {
-    return `Чекає на попередній етап — спробує ще раз через 60 с (спроба ${attempts})`;
+    return `Чекає на попередній етап - спробує ще раз через 60 с (спроба ${attempts})`;
 }
 
 export const CHAIN_STUCK_TEXT =
-    'Не прийнято: попередній етап не надійшов за добу — покличте бригадира';
+    'Не прийнято: попередній етап не надійшов за добу - покличте бригадира';
 
 /**
  * The two times of a scan the outbox delivered: when it is recorded and when
@@ -54,6 +54,6 @@ export function isStuck(row: OutboxRow, now = Date.now()): boolean {
 /** One held scan's state, in the word the foreman reads off the screen. */
 export function heldWord(row: OutboxRow): string {
     if (row.chain_attempts === undefined) return 'очікує';
-    if (isStuck(row)) return 'не прийнято — покличте бригадира';
+    if (isStuck(row)) return 'не прийнято - покличте бригадира';
     return `чекає на попередній етап (спроба ${row.chain_attempts ?? row.attempts})`;
 }

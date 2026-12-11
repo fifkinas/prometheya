@@ -317,9 +317,9 @@ function LockedScreen({
  */
 function notAStickerText(text: string): string {
     if (classifyScan(text).kind === 'badge') {
-        return 'Спершу відскануйте наклейку стола, потім бейдж';
+        return 'Спершу відскануйте наклейку столу, потім бейдж';
     }
-    return `Прочитано ${quotedScan(text)} — це не наклейка стола. Потрібен QR наклейки з адресою …/w/<код стола>`;
+    return `Прочитано ${quotedScan(text)} - це не наклейка столу. Потрібен QR наклейки з адресою …/w/<код столу>`;
 }
 
 /**
@@ -329,7 +329,7 @@ function notAStickerText(text: string): string {
  *
  * Two ways out. The sticker, read by `useStationHoming` above this screen;
  * or «Пристрої»: the page beats with no code, so the panel lists it as
- * «ПК ще не знає свого стола», and a move sent from there arrives on the
+ * «ПК ще не знає свого столу», and a move sent from there arrives on the
  * beat's answer and is executed exactly as a sticker is.
  *
  * The screen is never silent about a scan (the owner at station-3 on

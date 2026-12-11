@@ -1585,7 +1585,7 @@ describe('the person page passwords', () => {
         const dialog = await screen.findByRole('dialog', { name: 'Скинути пароль?' });
         expect(dialog).toHaveTextContent(
             'Тестовий Працівник втратить пароль негайно, разом з усіма активними сесіями. ' +
-                'Новий пароль людина придумає сама: у цеху — з коду на екрані стола; не на заводі — ' +
+                'Новий пароль людина придумає сама: у цеху - з коду на екрані столу; не на заводі - ' +
                 'за кодом, який ви продиктуєте телефоном («Вхід без QR-коду»). ' +
                 'Робіть це лише тоді, коли пароль забуто або скомпрометовано.',
         );
@@ -1609,7 +1609,7 @@ describe('the person page passwords', () => {
             'Під час наступного входу за своїм номером людина побачить прохання придумати новий ' +
                 'пароль, а після нього підключить Telegram знову.',
         );
-        expect(dialog).not.toHaveTextContent(/з коду на екрані стола/);
+        expect(dialog).not.toHaveTextContent(/з коду на екрані столу/);
     });
 
     it('offers nothing to a worker who signs in by scanning a QR code', async () => {

@@ -29,7 +29,7 @@ test('a table is taken from the cabinet by its code, and again on the hall plan'
     const doors = seeker.getByRole('dialog', { name: 'Взяти стіл' });
 
     // The code door.
-    await doors.getByLabel('Код стола').fill(table.code.toUpperCase());
+    await doors.getByLabel('Код столу').fill(table.code.toUpperCase());
     await doors.getByRole('button', { name: 'Зайняти стіл' }).click();
     const release = doors.getByRole('button', { name: 'Звільнити стіл' });
     await expect(release).toBeVisible();

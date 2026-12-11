@@ -105,8 +105,8 @@ const DEVICE_PAGE: DevicesPage = {
                 {
                     id: 5,
                     kind: 'scanner',
-                    label_uk: 'Сканер біля стола',
-                    name: 'Сканер біля стола',
+                    label_uk: 'Сканер біля столу',
+                    name: 'Сканер біля столу',
                     bus_path: '1-1.4',
                     vendor_id: '0c2e',
                     product_id: '0b61',
@@ -298,7 +298,7 @@ describe('GlobalSearch', () => {
 
         await user.clear(screen.getByLabelText('Пошук по панелі керування'));
         await type(user, 'hw0042');
-        const hit = await screen.findByRole('button', { name: /Сканер біля стола/ });
+        const hit = await screen.findByRole('button', { name: /Сканер біля столу/ });
         expect(within(hit).getByText('сканер на ПК «Збирання 1», відсутній')).toBeInTheDocument();
     });
 
