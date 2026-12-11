@@ -204,16 +204,53 @@ production technology), answered from the model's own knowledge.
 - Nothing new leaves the plant: the same request, the same host, the same
   limits. The model is told never to write a long dash.
 
-«ПМ-2b» (plan P-195.3 to .5) turns the two line words into a form: in the
-last answer of a conversation each question's «Варіанти» are toggle chips
-with a field «Своя відповідь»; «Надіслати відповіді» sends `Відповіді на
-уточнення:` and one line `N. <питання> <відповідь>` per question (one left
-alone says «не важливо»), «Відповісти без уточнень» sends «Відповідайте без
-уточнень.». The marks stay until the server accepts the message. In an
-older answer the questions are plain text. The closing line is «Джерело:
-загальні знання моделі», «Джерело: каталог панелі» after the catalogue, or
-nothing after a search (the pages are listed). «Де шукати» and the search:
-«What leaves the plant» above.
+«ПМ-2b» (plan P-195.3 to .5) turned the two line words into a form with
+every question at once; «ПМ-2d» (plan P-198 D1, the owner's word of
+11.12.2026: one question at a time, press a button or «Уточнити вручну»)
+draws the round as steps. The message that leaves did not change: `Відповіді
+на уточнення:` and one line `N. <питання> <відповідь>` per question (one
+left alone says «не важливо»), or «Відповідайте без уточнень.» when nothing
+was answered. The closing line is «Джерело: загальні знання моделі»,
+«Джерело: каталог панелі» after the catalogue, or nothing after a search
+(the pages are listed). «Де шукати» and the search: «What leaves the plant»
+above.
+
+### The round, one question at a time («ПМ-2d»)
+
+`useClarifyForm` draws the last answer's round where its last question
+stood; the text before and between the questions stays, the questions are
+not printed as a list. In an older answer they stay plain text.
+
+- The step: «Питання {i} з {n}» muted, the question in semibold, its
+  «Варіанти» as `secondary` buttons one under another (full width on a
+  phone). A press is the answer and opens the next question.
+- «Уточнити вручну» opens the field «Ваша відповідь» (200 characters) with
+  «Далі», disabled while the field is empty; Enter does the same.
+- The quiet row, `ghost`: «Назад» from the second question, «Пропустити»
+  (no answer, no line), «Досить питань, відповідайте» (sends what is
+  answered, a text typed into the open field included; with nothing
+  answered it sends «Відповідайте без уточнень.»).
+- Above the step every answered question is one line, the question muted
+  and the answer in ink, with «Змінити»: it reopens that question and keeps
+  the later answers; the answer given there returns to the furthest
+  question reached. An own answer comes back into the field.
+- After the last question: the lines, «Де шукати» with its hint while the
+  search is on, and «Отримати відповідь». Nothing is sent before that press
+  or «Досить питань, відповідайте», so a wrong press on the last question
+  stays mendable.
+- A press moves the focus to the new step's first control (a keyboard and a
+  tablet without a scanner both work); the first paint takes no focus, so an
+  answer that arrives does not pull the caret out of the composer. Nothing
+  fades or slides.
+- A refused message keeps every answer and the place, and says the server's
+  sentence under the round (invariant 29); while a message is in flight
+  every control of the round is disabled.
+
+Why the model still writes the whole round in one answer (P-195 decision 2
+stands): every next question is already on the screen, so a press costs no
+wait and no paid request. A request per question would make the person wait
+several seconds after every press and spend five to ten requests on one
+round, each counted by the day's question limit and the pending lock.
 
 ## Not in v1
 

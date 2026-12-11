@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
-import { parseAnswer, type AskBlock } from './answerBlocks';
+import { parseAnswer } from './answerBlocks';
 
 /**
  * An answer as safe text («ПМ-1a» D10): paragraphs, numbered steps, **bold**,
@@ -11,15 +11,15 @@ import { parseAnswer, type AskBlock } from './answerBlocks';
  * line it came as (D3: the frontend refuses any other target).
  *
  * A clarifying question («ПМ-2b») is drawn as the question and its options as
- * text; the last answer of a conversation hands in `form`, which draws each
- * one as chips and puts its buttons after the last question (P-195.3).
+ * text. The last answer of a conversation hands in `form` («ПМ-2d», P-198
+ * D1): its questions are no longer printed, and the round, one question at
+ * a time, stands where the last of them stood. The text before and between
+ * the questions stays where it is.
  */
 
 export interface AnswerForm {
-    /** One question with its controls; `index` counts questions from 0. */
-    renderAsk: (block: AskBlock, index: number) => ReactNode;
-    /** «Де шукати» and the two buttons, after the last question. */
-    footer: ReactNode;
+    /** The clarifying round, drawn in place of the last question. */
+    round: ReactNode;
 }
 
 /** `**bold**` inside a line; everything else is text. */
@@ -39,28 +39,21 @@ function inline(line: string): ReactNode[] {
 export default function AnswerText({ text, form }: { text: string; form?: AnswerForm }) {
     const blocks = parseAnswer(text);
     const lastAsk = blocks.map((block) => block.kind).lastIndexOf('ask');
-    let asked = 0;
     return (
         <div className="flex flex-col gap-3 text-base leading-relaxed text-ink">
             {blocks.map((block, index) => {
                 if (block.kind === 'ask') {
-                    const number = asked++;
-                    const drawn = form ? (
-                        form.renderAsk(block, number)
-                    ) : (
-                        <div className="flex flex-col gap-1">
+                    if (form) {
+                        return index === lastAsk ? <div key={index}>{form.round}</div> : null;
+                    }
+                    return (
+                        <div key={index} className="flex flex-col gap-1">
                             <p className="m-0 font-semibold">{inline(block.question)}</p>
                             {block.options.length > 0 && (
                                 <p className="m-0 text-sm text-ink-muted">
                                     Варіанти: {block.options.join(' | ')}
                                 </p>
                             )}
-                        </div>
-                    );
-                    return (
-                        <div key={index} className="flex flex-col gap-3">
-                            {drawn}
-                            {form && index === lastAsk && form.footer}
                         </div>
                     );
                 }
