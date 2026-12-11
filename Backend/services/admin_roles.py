@@ -732,8 +732,8 @@ async def reopen_first_password_window(
     would lock the person out for up to an hour whenever the keeper closed the
     card or misread a digit, the 09.12 trap again. Whether a code was live is
     read BEFORE the mint, so the journal says «попередній скасовано» only then.
-    A dead code (the hour open, the code gone or killed) is the card's «дайте
-    новий код», and this button is how it is given too.
+    A dead code (the hour open, the code gone or killed) is the card's
+    «дайте новий код», and this button is how it is given too.
 
     Bounded by the shared `worker_password` limiter, as the reset is: that is
     the only bound on re-minting.
