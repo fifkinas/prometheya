@@ -15,7 +15,7 @@ from core import door_budget
 from core.passwords import password_too_short, store_password
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
-from core.role_registry import is_external_role, password_2fa_roles, role_label
+from core.role_registry import password_2fa_roles, role_label
 from core.security import payroll_number
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Worker
@@ -39,13 +39,9 @@ _WORKER_CODE_LOCK_KEY = 0x70726F6D  # "prom"
 # «Відкрив вікно першого пароля» starts outnumbering «Змінено роль» in the
 # journal, this constant is wrong and the people are not.
 FIRST_PASSWORD_WINDOW = timedelta(minutes=60)
-# «Х-4b» (09.10.2026): what «Відчинити планшет» gives a plant account with no
-# password and no chat — the walk from the office to the entrance, not an
-# afternoon. The stamp shares the partner's column and opens one QR login alone
-# (`keeper_window_open`): the plant network, a live code, the screen's socket,
-# one scan. Lives here, not in `admin_roles`, because `keeper_window_open`
-# bounds the stamp by it and `admin_roles` imports this module.
-TABLET_DOOR_WINDOW = timedelta(minutes=15)
+# «СК-54» (P-187.4, 11.12.2026): «Відчинити вхід без пароля на 15 хвилин» and
+# its `TABLET_DOOR_WINDOW` are gone with the hall road. Every account with no
+# password reaches one only by the keeper's hour and six digits.
 
 # What a `lnk_` ticket holds when it was minted in the cabinet («СК-32»).
 _CABINET_TICKET_MARK = "cabinet:"
@@ -58,8 +54,8 @@ FIRST_WINDOW_CODE_MAX_FAILS = 5
 # is worth something to a stranger holding the phone number and nothing to the
 # person, who does the same thing about all three.
 FIRST_WINDOW_CODE_REFUSAL = (
-    "Потрібен правильний одноразовий код. Його читає керівник, коли відкриває вам вікно "
-    "для пароля. Перевірте цифри або попросіть відкрити вікно ще раз."
+    "Потрібен правильний код від керівника. Його читає керівник зміни або директор, коли "
+    "відкриває вам вікно для пароля. Перевірте цифри або попросіть відкрити вікно ще раз."
 )
 
 
@@ -78,17 +74,14 @@ FIRST_WINDOW_CODE_REFUSAL = (
 # would confirm the person exists and hand over their payroll number. So
 # `worker` and `unknown` leave here as one outcome with identical fields.
 #
-# `promoted_at_screen` never leaves the route under that name: it is the plant
-# account on a password post with no password yet, holding a live QR code from
-# a screen in the hall («Х-4», 08.10.2026), for whom the door is open («Х-4b»,
-# 09.10.2026) — a bound Telegram chat, whose button then confirms the new
-# password, or a keeper's fifteen minutes. The route answers it as `promoted`
-# with no ticket, and the login screen sends the person through the worker
-# door. Without either key the same person is a `worker` here, with a code or
-# not: the security review of 08.10 showed that a QR alone proves only that
-# somebody on the plant network knows the number — enough, for an account with
-# no chat, to set the password and bind their own Telegram.
-IdentifyOutcome = Literal["management", "promoted", "promoted_at_screen", "worker", "unknown"]
+# `promoted` is a password account with no password inside the hour a keeper
+# opened («СК-54», P-187.4): the same answer for a partner and a plant account,
+# with a login ticket for `/auth/set-first-password`. The hall's own outcome,
+# `promoted_at_screen` (a table's code plus a bound chat or a keeper's fifteen
+# minutes, «Х-4b»), went with the hall road: a table's code is no key to a
+# password any more, and outside the hour such an account is a `worker` here,
+# field for field, with a code or without one.
+IdentifyOutcome = Literal["management", "promoted", "worker", "unknown"]
 
 # The number the door needs, held server-side and handed out as an opaque
 # string. The login screen learns a phone number belongs to a manager; it must
@@ -98,37 +91,12 @@ LOGIN_TICKET_PREFIX = "login:ticket:"
 TG_LINK_PREFIX = "tg:link:"
 TICKET_TTL_SECONDS = 600
 
-# «Х-4»: the worker door's refusal to a promoted plant worker who reached it
-# without a code from a screen. It may say «вас підвищено» where /auth/identify
-# may not: this route's 403 already tells a management number from a worker's.
-# Since «Х-4b» it is said only to somebody for whom the door is open.
-PROMOTED_NEEDS_A_SCREEN = (
-    "Вас підвищено: придумайте пароль на телефоні, де ви вже увійшли, "
-    "або відскануйте QR-код з екрана будь-якого столу в цеху"
-)
-
-# «Х-4b» (09.10.2026): the same door's refusal when the door is shut for the
-# person — no bound chat to confirm a password typed there, and no keeper's
-# fifteen minutes running. It names the two doors that remain: the phone
-# already signed in, and a keeper who opens «вхід без пароля» with the person
-# in front of them. After a reset every cookie is gone, so that sentence names
-# the keeper alone.
-PROMOTED_NEEDS_A_KEEPER = (
-    "Вас підвищено: придумайте пароль на телефоні, де ви вже увійшли. "
-    "Якщо того телефону немає під рукою - підійдіть до керівника зміни або "
-    "директора: він відчинить вам вхід без пароля, і ви відскануєте QR-код з "
-    "екрана столу."
-)
-RESET_NEEDS_A_KEEPER = (
-    "Пароль скинуто: підійдіть до керівника зміни або директора - він відчинить "
-    "вам вхід без пароля. Відскануйте QR-код з екрана столу й придумайте новий "
-    "пароль."
-)
-
-# «СК-52» (P-187.2, D6/D7): the same two refusals for an account that sets its
-# password away from the plant (`remote_first_password`: a partner, or a plant
-# card holding «Вхід без QR-коду»). Its road is the keeper's window and code,
-# so telling it to scan a table's code sends it to a door it does not have.
+# «СК-52» (P-187.2, D6/D7) wrote these two for the accounts that set a
+# password by the keeper's code; since «СК-54» (P-187.4) that is every
+# password account, so they are the only refusals the worker door and the
+# first-password route say about a missing password. The hall's three
+# (`PROMOTED_NEEDS_A_SCREEN`, `PROMOTED_NEEDS_A_KEEPER`, `RESET_NEEDS_A_KEEPER`)
+# sent people to a table's screen and a keeper's fifteen minutes, both gone.
 PROMOTED_BY_A_CODE = (
     "Вас підвищено: тепер ви входите за паролем. Придумайте його на сайті: керівник "
     "зміни або директор відкриє вам вікно для пароля і прочитає код."
@@ -136,6 +104,19 @@ PROMOTED_BY_A_CODE = (
 RESET_BY_A_CODE = (
     "Пароль скинуто. Новий пароль ви придумаєте на сайті: керівник зміни або директор "
     "відкриє вам вікно для пароля і прочитає код."
+)
+
+# `/auth/set-first-password` past the hour («СК-54»): who opens it again, and
+# that the number comes straight after.
+WINDOW_SHUT_REFUSAL = (
+    "Час на встановлення пароля минув. Попросіть керівника зміни або директора відкрити "
+    "вікно для пароля знову і одразу введіть свій номер телефону."
+)
+
+# The promotion screen of a signed-in phone with no hour open («СК-54», D20).
+PROMOTION_WINDOW_SHUT = (
+    "Вікно для пароля зачинене. Попросіть керівника зміни або директора відкрити його і "
+    "прочитати вам код."
 )
 
 # The person's own journal lines for a password («СК-52», P-187.2).
@@ -161,79 +142,13 @@ NUMBER_NOT_FOUND = (
 )
 
 
-def remote_first_password(worker: Worker, bundle: str | None) -> bool:
-    """Whether this account sets its first password away from the plant («СК-48», P-179 A1).
-
-    The partner's road — the keeper's hour and six digits, `/auth/identify`'s
-    `promoted` with a ticket, `/auth/set-first-password` — serves an external
-    bundle, and since «СК-48» a plant account whose card holds
-    «Вхід без QR-коду». The three places that decide it ask this one helper,
-    so they cannot drift: the plant branch of `reopen_first_password_window`, the
-    `promoted` arm of `identify_contact` and the bundle test of
-    `set_first_password`. Asked at use, so a switch turned off inside an open
-    hour shuts the road. Only the keeper's button opens it for a plant
-    account: the four events that stamp a partner's hour stamp nothing here.
-    The switch counts on a password post only. A move off one clears the column
-    (`entry_without_qr.leave_password_post`), and so does a bundle that stops
-    being one (`entry_without_qr.clear_for_bundle`, «СК-48a»); the bundle test
-    here still refuses a column left on by any other write.
-    """
-    if is_external_role(bundle):
-        return True
-    return bool(worker.entry_without_qr) and bundle in password_2fa_roles()
-
-
-def keeper_window_open(worker: Worker) -> bool:
-    """Whether a keeper's fifteen minutes are running on this plant account («Х-4b»).
-
-    `first_password_open_until` means two things by the bundle since «Х-4». On
-    a partner's account it is the hour in which the first password may be set
-    from anywhere. On a plant account nothing stamps it but the keeper's
-    «вхід без пароля» (`reopen_first_password_window`), and what it opens is
-    one QR login alone — the plant network, a live code, the screen's socket,
-    one scan. No door reads the stamp on a plant account but this one.
-
-    Since «СК-48» a plant account holding «Вхід без QR-коду» reads the stamp
-    as the partner's hour (`remote_first_password`), which the keeper's code
-    guards: the screen must not read that hour as fifteen minutes of a
-    passwordless scan, or a live code and the number would set the password
-    without the six digits for an hour.
-
-    And a stamp further ahead than `TABLET_DOOR_WINDOW` is no keeper's fifteen
-    minutes, whatever wrote it: the keeper's hour for a switched account read
-    after a switch-off that raced it, or any other hour left on the column,
-    never opens the passwordless scan (security review of «СК-48», item 1).
-    """
-    if remote_first_password(worker, worker.system_role):
-        return False
-    until = worker.first_password_open_until
-    if until is None:
-        return False
-    now = now_kyiv()
-    return now < as_aware(until) <= now + TABLET_DOOR_WINDOW
-
-
-def screen_opens_for(worker: Worker) -> bool:
-    """The two keys of the QR door for a plant account with no password.
-
-    A bound chat: the password typed after the scan ends every session and the
-    bot asks that chat to confirm, so a stranger who knew the number gets a
-    password the owner refuses with one press. Or a keeper's stamp: somebody of
-    rank 5 or above has just opened «вхід без пароля» for this one person.
-    """
-    return bool(worker.tg_chat_id) or keeper_window_open(worker)
-
-
 def promoted_refusal(worker: Worker) -> str:
-    """What the worker door tells a plant account with no password whose door is shut.
+    """What a door tells a password account with no password: the one road («СК-54»).
 
-    Chosen by the road, not by the bundle («СК-52»): an account that sets its
-    password by the keeper's code is told about the code, a hall account about
-    the table's screen.
+    One road for every such account, a partner or a plant card alike: a keeper
+    opens the hour and reads the code, and the password is set on the site.
     """
-    if remote_first_password(worker, worker.system_role):
-        return RESET_BY_A_CODE if worker.password_reset_required else PROMOTED_BY_A_CODE
-    return RESET_NEEDS_A_KEEPER if worker.password_reset_required else PROMOTED_NEEDS_A_KEEPER
+    return RESET_BY_A_CODE if worker.password_reset_required else PROMOTED_BY_A_CODE
 
 
 def normalise_contact(contact: str) -> str:
@@ -292,9 +207,7 @@ async def _find_by_contact(contact: str, db: AsyncSession) -> Worker | None:
     return res.scalars().first()
 
 
-async def identify_contact(
-    contact: str, db: AsyncSession, *, at_screen: bool = False
-) -> tuple[IdentifyOutcome, Worker | None]:
+async def identify_contact(contact: str, db: AsyncSession) -> tuple[IdentifyOutcome, Worker | None]:
     """Which of the four doors this phone number or email opens.
 
     `promoted` is the one the plant kept tripping over: somebody was moved into
@@ -303,14 +216,11 @@ async def identify_contact(
     outcome so the answer can be «вас підвищено», which is a thing a person can
     act on.
 
-    Since 08.10.2026 («Х-4») the hour is a partner's alone. A plant worker
-    promoted without a password is told so only with a code from a screen in
-    the hall — `at_screen`, a live QR code, which the caller verifies — and
-    anywhere else answers as a worker, field for field: the number alone is no
-    longer a way in to an account that has no password. Since 09.10.2026
-    («Х-4b») the screen's code tells it only to an account for whom the door is
-    open — a bound chat or a keeper's fifteen minutes (`screen_opens_for`); to
-    anybody else it answers as a worker too.
+    Since «СК-54» (P-187.4, 11.12.2026) one rule for every password account,
+    a partner or a plant card: `promoted` inside the hour a keeper opened
+    (the hour comes with the six digits, so the number alone sets nothing),
+    and outside it a worker's answer, field for field. A table's code no
+    longer changes the answer: the hall road («Х-4», «Х-4b») is gone.
     """
     worker = await _find_by_contact(contact, db)
     if worker is None:
@@ -333,14 +243,10 @@ async def identify_contact(
         # above folds away. Somebody inside the hour gets the news; everybody
         # else gets a plain worker's answer, field for field — which is also
         # what keeps the byte-identity test honest.
-        # The partner's hour, and since «СК-48» a switched plant account's —
-        # stamped for it by the keeper's button alone (P-179 A1).
-        if remote_first_password(worker, worker.system_role):
-            until = worker.first_password_open_until
-            if until is not None and as_aware(until) > now_kyiv():
-                return "promoted", worker
-        if not is_external_role(worker.system_role) and at_screen and screen_opens_for(worker):
-            return "promoted_at_screen", worker
+        # The keeper's hour, the same for a partner and a plant account («СК-54»).
+        until = worker.first_password_open_until
+        if until is not None and as_aware(until) > now_kyiv():
+            return "promoted", worker
         return "worker", worker
     return "management", worker
 
@@ -474,20 +380,12 @@ async def set_first_password(
             detail="Цей обліковий запис уже має пароль. Увійдіть із ним або зверніться до керівництва.",
         )
 
-    # A plant account never sets its password here, whatever its stamp says
-    # («Х-4b», the review of 09.10.2026). Since «Х-4b» the stamp on a plant row
-    # is a keeper's fifteen minutes of the QR door, and only a QR login may read
-    # it; `identify_contact` mints no ticket for such a row, but a ticket minted
-    # while the account still had a password lives ten minutes and survives a
-    # reset — with the keeper's stamp after it, that ticket set the password
-    # from anywhere. Refused by the bundle, so no ticket can reach the row.
-    # Since «СК-48» a plant account holding «Вхід без QR-коду» is admitted the
-    # partner's way: its hour is stamped by the keeper's button alone, together
-    # with the code below, so a ticket from before a reset still sets nothing
-    # without six digits minted after it.
-    if not remote_first_password(worker, worker.system_role):
-        await spend_login_ticket(ticket)
-        raise HTTPException(status_code=403, detail=promoted_refusal(worker))
+    # «СК-54» (P-187.4): one road for every password account, so the bundle
+    # no longer decides here; the hall branch that refused a plant account
+    # (`remote_first_password`, «Х-4b», «СК-48») is gone. The worry it answered,
+    # a ticket minted while the account still had a password and spent after a
+    # reset, is answered by the code: the hour opens only with six digits
+    # minted at that moment and read out by a keeper.
 
     # Its own sentence, and NOT a fifth state folded into the block above — the
     # difference is the whole reason that block shares one.
@@ -500,8 +398,7 @@ async def set_first_password(
         await spend_login_ticket(ticket)
         raise HTTPException(
             status_code=403,
-            detail="Час на встановлення пароля минув. Попросіть керівництво "
-            "відкрити його знову — і одразу введіть свій номер телефону.",
+            detail=WINDOW_SHUT_REFUSAL,
         )
 
     # The ticket survives this one refusal and no other: a mistyped code costs a
@@ -689,19 +586,20 @@ def _first_password_digest(worker_id: int, code: str) -> str:
     return hashlib.sha256(f"{worker_id}:{code}".encode()).hexdigest()
 
 
-async def spend_first_password_code(worker_id: int, given: str) -> bool:
-    """Whether `given` is the live code; a right one is spent, five wrong ones kill it."""
+async def _first_password_code_check(worker_id: int, given: str) -> bool | None:
+    """The one digest compare and miss count both doors share, so they cannot drift.
+
+    None when there is no live code; True on a match (nothing consumed here);
+    False on a miss, which is counted, and the fifth kills the code.
+    """
     key = f"{FIRST_WINDOW_CODE_PREFIX}{worker_id}"
     fails_key = f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{worker_id}"
     stored = await redis_get_str(key)
     if stored is None:
-        return False
+        return None
     digest = _first_password_digest(worker_id, "".join(given.split()))
     if secrets.compare_digest(stored, digest):
-        # GETDEL decides a race between two tabs: one password, one code.
-        spent = await redis_client.getdel(key)
-        await redis_client.delete(fails_key)
-        return bool(spent)
+        return True
     fails = await redis_client.incr(fails_key)
     if fails == 1:
         await redis_client.expire(fails_key, int(FIRST_PASSWORD_WINDOW.total_seconds()))
@@ -711,6 +609,26 @@ async def spend_first_password_code(worker_id: int, given: str) -> bool:
         # re-minted code clears it; a dead one is refused above, uncounted.
         await redis_client.delete(key)
     return False
+
+
+async def first_password_code_matches(worker_id: int, given: str) -> bool:
+    """Whether `given` is the live code, consuming nothing; a miss counts as in the spend.
+
+    The promotion screen peeks first, sends the old chat its message, and only
+    then spends: a Telegram refusal answers «спробуйте ще раз», and the code
+    the keeper read must still work for that retry.
+    """
+    return await _first_password_code_check(worker_id, given) is True
+
+
+async def spend_first_password_code(worker_id: int, given: str) -> bool:
+    """Whether `given` is the live code; a right one is spent, five wrong ones kill it."""
+    if await _first_password_code_check(worker_id, given) is not True:
+        return False
+    # GETDEL decides a race between two tabs: one password, one code.
+    spent = await redis_client.getdel(f"{FIRST_WINDOW_CODE_PREFIX}{worker_id}")
+    await redis_client.delete(f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{worker_id}")
+    return bool(spent)
 
 
 # 🔥 Asynchronous code generation (moved here for isolation and speed)
@@ -813,24 +731,12 @@ async def resolve_login_worker(
     # sentence is corrected rather than dropped because a stale reason is what
     # gets a boundary re-opened by somebody who checks it and finds it false.
     if worker.system_role in password_2fa_roles():
-        promoted = (
-            not worker.password_hash
-            and not worker.pin_code
-            and not is_external_role(worker.system_role)
-        )
-        if promoted:
-            # «Х-4» (08.10.2026) made this the one exception: a plant account on
-            # a password post with no password yet is let in by the QR the way
-            # a worker is, for a worker's twelve hours — a pending cookie that
-            # every route but the promotion screen refuses. «Х-4b» (09.10.2026)
-            # narrowed it to the two keys that prove the person afterwards — a
-            # bound chat or a keeper's fifteen minutes — because a QR alone
-            # proves only that somebody on the plant network knows the number.
-            if not screen_opens_for(worker):
-                raise HTTPException(status_code=403, detail=promoted_refusal(worker))
-            if not session_id:
-                raise HTTPException(status_code=403, detail=PROMOTED_NEEDS_A_SCREEN)
-            return worker
+        # A password account with no password is told the one road
+        # («СК-54», P-187.4): a table's code is no key to a password, so the
+        # pending cookie «Х-4» minted here for a promoted plant worker, and
+        # the two keys «Х-4b» asked for it, went with the hall road.
+        if not worker.password_hash and not worker.pin_code:
+            raise HTTPException(status_code=403, detail=promoted_refusal(worker))
         # The button this used to name is gone: there is one login screen now,
         # and it asks for a password by itself when the contact belongs to a
         # management account. Reaching this line means something bypassed
@@ -846,18 +752,11 @@ async def resolve_login_worker(
 async def spend_login_code(
     worker: Worker, db: AsyncSession, session_id: str | None, *, spend: bool = True
 ) -> None:
-    """Spend the code of a login `resolve_login_worker` let through."""
-    if worker.system_role in password_2fa_roles():
-        # Only a promoted person gets here on a password post.
-        # The code is spent as a worker's is — one scan, one account, once —
-        # and the screen hears nothing: the phone is about to ask for a
-        # password.
-        if spend and not await manager.spend_without_unlock(session_id or ""):
-            raise HTTPException(status_code=409, detail=SCREEN_GONE)
-        # The keeper's stamp is single-use; flushed with the session row the
-        # route writes next.
-        worker.first_password_open_until = None
-        return
+    """Spend the code of a login `resolve_login_worker` let through.
+
+    Only a worker gets here: `resolve_login_worker` refuses every password
+    post, and since «СК-54» the promoted plant account too.
+    """
 
     # This used to catch any exception and hand the error text to the client in
     # detail -- leaking internal details outward.

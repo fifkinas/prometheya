@@ -7,7 +7,7 @@ import type { IdentifyResult } from '@/api/authService';
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import { HomeLoginDoor } from '@/features/auth/HomeLoginDoor';
-import { HELP_LINK } from '@/features/auth/signInWords';
+import { HELP_LINK, OFFICE_WITHOUT_PASSWORD } from '@/features/auth/signInWords';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/features/profile/passwordRules';
 import { Button, Card, Input, useToast } from '@/components/ui';
 
@@ -143,15 +143,13 @@ export function UnifiedLogin({
                 return;
             }
             if (result.outcome === 'promoted') {
-                // «Х-4»: a plant worker promoted onto a password post, standing
-                // at the tablet with its code scanned. No ticket comes back —
-                // the worker's own door lets them in, and the promotion screen
-                // asks for the password once they are.
-                if (!result.login_ticket && hasQrSession) {
-                    onWorkerLogin(value);
-                    return;
-                }
-                setStep('PROMOTED');
+                // «СК-54» (P-187.4): one road for every password account, so
+                // `promoted` comes with a ticket and the first-password form.
+                // Without one (an older server) it lands on the uniform screen,
+                // which names the keeper's step: D25 was the CONTACT form
+                // drawn back with no word, because PROMOTED needs a ticket. A
+                // promoted number never goes through the worker door any more.
+                setStep(result.login_ticket ? 'PROMOTED' : 'TELEGRAM');
                 return;
             }
             // A worker holding a live code goes through the door they always
@@ -216,7 +214,7 @@ export function UnifiedLogin({
                     </h1>
                     <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
                         Залишився останній крок: підтвердіть себе в Telegram-боті. Він запитає ваш
-                        табельний номер і новий пароль. Без цього вхід не завершиться — так система
+                        табельний номер і новий пароль. Без цього вхід не завершиться - так система
                         переконується, що це справді ви.
                     </p>
                     <div className="flex flex-col gap-3">
@@ -272,9 +270,19 @@ export function UnifiedLogin({
                             {notice}
                         </p>
                     )}
-                    <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
+                    <p className="mb-4 text-center text-base leading-relaxed text-ink-muted">
                         Підійдіть до свого столу й наведіть камеру телефона на код з екрана столу -
                         ви увійдете в систему і сядете за цей стіл.
+                    </p>
+                    {/* «СК-54» (P-187.4, D1, D22): the same paragraph for every
+                        number, known or not, so it discloses nothing. It gives
+                        an office person without a password the keeper's step,
+                        and says whom the door from home below is for. */}
+                    <p
+                        className="mb-6 text-center text-sm leading-relaxed text-ink-muted"
+                        data-testid="office-without-password"
+                    >
+                        {OFFICE_WITHOUT_PASSWORD}
                     </p>
                     {/* «СК-45», D6: only while the plant's switch is on. The
                         flag is about the plant, not the person, so a stranger
@@ -294,7 +302,7 @@ export function UnifiedLogin({
                         Назад
                     </Button>
                     <p className="mt-6 text-center text-sm text-ink-subtle">
-                        Якщо вас ще немає в системі — бригадир додасть вас і видасть табельний
+                        Якщо вас ще немає в системі - бригадир додасть вас і видасть табельний
                         номер.
                     </p>
                     <HelpLink />
@@ -315,7 +323,7 @@ export function UnifiedLogin({
                     Вхід у систему
                 </h1>
                 <p className="mb-6 text-center text-sm leading-relaxed text-ink-subtle">
-                    Введіть свій {kind === 'phone' ? 'номер телефону' : 'email'} — далі система
+                    Введіть свій {kind === 'phone' ? 'номер телефону' : 'email'} - далі система
                     підкаже, що робити.
                 </p>
 
@@ -435,9 +443,9 @@ interface FirstPasswordScreenProps {
  * than the dashboard, and it points at the bot's front door, where the person
  * is asked for the payroll number only the account's owner knows.
  *
- * Only a partner's account reaches this form, and since «СК-32» it asks for the
- * six digits the keeper read out when they opened the hour: a phone number alone
- * is what anybody who knows the partner has.
+ * Every password account reaches this form since «СК-54» (P-187.4), and since
+ * «СК-32» it asks for the six digits the keeper read out when they opened the
+ * hour: a phone number alone is what anybody who knows the person has.
  */
 function FirstPasswordScreen({
     ticket,
@@ -457,7 +465,7 @@ function FirstPasswordScreen({
         // The dossier shows it as «123 456», and that is how it gets typed.
         const digits = code.replaceAll(' ', '');
         if (!digits) {
-            setError('Введіть одноразовий код, який прочитав вам керівник');
+            setError('Введіть код від керівника: його читає керівник зміни або директор');
             return;
         }
         if (password.length < MIN_PASSWORD_LENGTH) {
@@ -489,13 +497,13 @@ function FirstPasswordScreen({
                 <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
                     {wasReset ? (
                         <>
-                            Керівництво скинуло ваш пароль. Придумайте новий — далі ви входитимете з
+                            Керівництво скинуло ваш пароль. Придумайте новий - далі ви входитимете з
                             ним.
                         </>
                     ) : (
                         <>
-                            Тепер ваша роль — {roleLabel ?? 'керівна'}. Такий обліковий запис
-                            входить за паролем, а не за QR-кодом. Придумайте пароль — його не знає
+                            Тепер ваша роль - {roleLabel ?? 'керівна'}. Такий обліковий запис
+                            входить за паролем, а не за QR-кодом. Придумайте пароль - його не знає
                             ніхто, крім вас.
                         </>
                     )}
@@ -503,7 +511,7 @@ function FirstPasswordScreen({
 
                 <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
                     <Input
-                        label="Одноразовий код"
+                        label="Код від керівника"
                         inputMode="numeric"
                         autoComplete="one-time-code"
                         inputSize="lg"
@@ -511,7 +519,7 @@ function FirstPasswordScreen({
                         autoFocus
                         required
                         disabled={saving}
-                        hint="Шість цифр. Їх читає керівник, коли відкриває вам вікно для пароля."
+                        hint="Шість цифр. Їх читає керівник зміни або директор, коли відкриває вам вікно для пароля."
                         value={code}
                         onChange={(e) => setCode(e.target.value)}
                     />
@@ -546,7 +554,7 @@ function FirstPasswordScreen({
                 </form>
 
                 <p className="mt-6 text-center text-sm text-ink-subtle">
-                    Далі знадобиться підтвердження в Telegram — бот запитає ваш табельний номер. Без
+                    Далі знадобиться підтвердження в Telegram - бот запитає ваш табельний номер. Без
                     цього вхід не завершиться.
                 </p>
             </Card>

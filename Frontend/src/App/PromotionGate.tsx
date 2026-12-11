@@ -6,6 +6,7 @@ import { KeyRound, Send } from 'lucide-react';
 import { authApi } from '@/api/authService';
 import { setPromotionPendingHandler, type PromotionPending } from '@/api/client';
 import { Button, Input } from '@/components/ui';
+import { PROMOTED_SET_IT_HERE } from '@/features/auth/signInWords';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import {
     MAX_PASSWORD_LENGTH,
@@ -50,6 +51,7 @@ export function PromotionGate() {
     const [stage, setStage] = useState<Stage>({ kind: 'password' });
     const stageRef = useRef<Stage>(stage);
 
+    const [code, setCode] = useState('');
     const [next, setNext] = useState('');
     const [repeat, setRepeat] = useState('');
     const [error, setError] = useState<string | null>(null);
@@ -92,6 +94,7 @@ export function PromotionGate() {
 
     const close = useCallback(() => {
         setPending(null);
+        setCode('');
         setNext('');
         setRepeat('');
         setError(null);
@@ -153,6 +156,12 @@ export function PromotionGate() {
     if (!pending) return null;
 
     const submit = async () => {
+        // The card shows it as «123 456», and that is how it gets typed.
+        const digits = code.replaceAll(' ', '');
+        if (!digits) {
+            setError('Введіть код від керівника: його читає керівник зміни або директор');
+            return;
+        }
         const wrong = passwordFormError(next, repeat, '', 'старого');
         if (wrong) {
             setError(wrong);
@@ -161,7 +170,8 @@ export function PromotionGate() {
         setError(null);
         setSaving(true);
         try {
-            const answer = await authApi.setPromotionPassword(next);
+            const answer = await authApi.setPromotionPassword(next, digits);
+            setCode('');
             setNext('');
             setRepeat('');
             if (answer.step === 'telegram') {
@@ -185,7 +195,7 @@ export function PromotionGate() {
           : 'Вас підвищено';
 
     const stepLine =
-        stage.kind === 'password' ? 'Крок 1 з 2 — пароль' : 'Крок 2 з 2 — Telegram-бот';
+        stage.kind === 'password' ? 'Крок 1 з 2 - пароль' : 'Крок 2 з 2 - Telegram-бот';
 
     return (
         <div
@@ -215,11 +225,22 @@ export function PromotionGate() {
                             void submit();
                         }}
                     >
+                        {/* «СК-54» (P-187.4, D20): the keeper's code is asked
+                            here too, and the sentence names who reads it. */}
                         <p className="text-sm leading-relaxed text-ink-muted">
                             {pending.reset
-                                ? 'Придумайте новий пароль. Після нього підключіть Telegram-бота: він запитає табельний номер і новий пароль — і панель відкриється.'
-                                : 'Нова посада входить за паролем і Telegram-ботом. Придумайте пароль — права посади відкриються, щойно обидва кроки буде зроблено.'}
+                                ? 'Пароль скинуто. Придумайте новий тут. Код вам прочитає керівник зміни або директор.'
+                                : PROMOTED_SET_IT_HERE}
                         </p>
+                        <Input
+                            label="Код від керівника"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={7}
+                            hint="Шість цифр. Їх читає керівник зміни або директор, коли відкриває вам вікно для пароля."
+                            value={code}
+                            onChange={(e) => setCode(e.target.value)}
+                        />
                         <Input
                             label="Новий пароль"
                             type="password"
@@ -242,7 +263,11 @@ export function PromotionGate() {
                                 {error}
                             </p>
                         )}
-                        <Button type="submit" isLoading={saving} disabled={!next || !repeat}>
+                        <Button
+                            type="submit"
+                            isLoading={saving}
+                            disabled={!code || !next || !repeat}
+                        >
                             Зберегти пароль
                         </Button>
                     </form>

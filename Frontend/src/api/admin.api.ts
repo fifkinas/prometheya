@@ -324,6 +324,21 @@ export interface RightsReset {
     removed_overrides: number;
     /** How many exceptions rode across the move; absent from an older server. */
     kept_overrides?: number;
+    /**
+     * «СК-54»: the hour and the six digits a keeper's promotion opened, shown
+     * once on the card; null for anybody else's move, absent from an older server.
+     */
+    first_password?: FirstPasswordHour | null;
+}
+
+/**
+ * The keeper's hour and its code («СК-54», P-187.4): what a reset, a keeper's
+ * promotion and «Відкрити вікно для пароля» answer, once. The card shows the
+ * code to this keeper and nobody else; only its digest stays on the server.
+ */
+export interface FirstPasswordHour {
+    open_until: string;
+    code: string;
 }
 
 /**
@@ -332,21 +347,6 @@ export interface RightsReset {
  * THIS viewer may touch — `editable`/`refusal`/`locked` are data, so the
  * panel greys a checkbox out instead of letting the save come back 403.
  */
-/**
- * «Вхід без QR-коду» on a password post («СК-48», plan P-179): with it on, the
- * keeper's «Відкрити вікно для пароля» opens an hour and six digits read over
- * the phone, so the first password is set away from the plant. `kind` is a
- * plain string: the server names the post's kind, and a new word must not
- * blank the whole tab.
- */
-export const EntryWithoutQrSchema = z.object({
-    enabled: z.boolean(),
-    can_set: z.boolean(),
-    kind: z.string(),
-    sentence: z.string(),
-});
-export type EntryWithoutQr = z.infer<typeof EntryWithoutQrSchema>;
-
 export const WorkerRightsSchema = z.object({
     worker_id: z.number(),
     full_name: z.string(),
@@ -366,19 +366,12 @@ export const WorkerRightsSchema = z.object({
      */
     has_password: z.boolean().optional(),
     /**
-     * Whether the bundle is an outside partner's («У-1»). Since «Х-4»
-     * (08.10.2026) the hour to invent a first password is the partner's door
-     * alone — a plant worker sets the password on the phone they are signed
-     * in on, or at the tablet by the entrance. Optional: absent reads as a
-     * plant account.
+     * Whether the bundle is an outside partner's («У-1»). Since «СК-54» it
+     * no longer changes the road to a password: one set of tools for both.
+     * Optional: absent reads as a plant account.
      */
     is_external: z.boolean().optional(),
-    /**
-     * Whether a Telegram chat is bound («Х-4b», 09.10.2026). For a plant
-     * account with no password it decides which key opens the login: a bound
-     * chat opens it by itself, and without one the card offers the keeper's
-     * «Відчинити вхід без пароля на 15 хвилин». Optional: absent reads as no chat.
-     */
+    /** Whether a Telegram chat is bound. Optional: absent reads as no chat. */
     has_telegram: z.boolean().optional(),
     /** When the hour to invent a first password runs out; null means shut. */
     first_password_open_until: z.string().nullable().optional(),
@@ -391,6 +384,13 @@ export const WorkerRightsSchema = z.object({
      * sentence «до 14:35».
      */
     first_password_open: z.boolean().optional(),
+    /**
+     * The sign-in standing («СК-52»), as far as the card reads it today: the
+     * road to a first password. `code_live` makes the hour's button
+     * «Дати новий код» («СК-54»). Optional and loose, so a rolled-back
+     * server, or a standing with more fields than this, still parses.
+     */
+    sign_in: z.looseObject({ road: z.string().nullable().optional() }).nullable().optional(),
     base: z.array(z.string()),
     granted: z.array(z.string()),
     revoked: z.array(z.string()),
@@ -473,13 +473,6 @@ export const WorkerRightsSchema = z.object({
      */
     blocked: z.record(z.string(), z.string()).optional(),
     viewer_permissions: z.array(z.string()),
-    /**
-     * The switch «Вхід без QR-коду» («СК-48»): its state, whether THIS reader
-     * may move it, and the sentence under it. Null on a floor post and on a
-     * partner's card, where the switch does not exist and nothing is drawn;
-     * optional, so an older server hides it rather than failing the tab.
-     */
-    entry_without_qr: EntryWithoutQrSchema.nullable().optional(),
 });
 export type WorkerRights = z.infer<typeof WorkerRightsSchema>;
 
@@ -782,12 +775,16 @@ export const adminApi = {
     /**
      * The emergency door: takes the password away without knowing it.
      *
-     * «Директор» and «Програміст» only — the server checks the rank, not this
-     * file. Every session of theirs dies, and the next time they type their
-     * number the login form asks them to think of a new password.
+     * Rank 5 and up with «Права доступу»; the server checks it, not this
+     * file. Every session of theirs dies. Since «СК-54» the same press opens
+     * the hour and answers its six digits once: the card shows them to this
+     * keeper, who reads them to the person.
      */
     resetWorkerPassword: (workerId: number) =>
-        api.post<{ status: string }>(`/api/v1/admin/worker/${workerId}/reset-password`, {}),
+        api.post<{ status: string; data: FirstPasswordHour }>(
+            `/api/v1/admin/worker/${workerId}/reset-password`,
+            {},
+        ),
 
     /** Whether this person has a table PIN, and whether the reader may change it. */
     getWorkerStationPin: async (workerId: number): Promise<WorkerStationPin> => {
@@ -859,35 +856,15 @@ export const adminApi = {
     },
 
     /**
-     * Another hour for somebody who missed the one their promotion opened.
-     *
-     * Not the route above with a friendlier name. That one takes a credential
-     * off an account and needs rank 6; this one opens an hour on an account
-     * that has none, and ASSIGN_ROLES is enough — the person who made the
-     * promotion is the person who should be able to finish it. The ordinary
-     * way to meet a shut window is not an attack, it is a fitter who was at a
-     * workbench when the director clicked.
-     *
-     * On a plant account it opens the tablet by the entrance for fifteen
-     * minutes instead («Х-4b», 09.10.2026), and `tablet` says which it was.
-     * `code` comes down with a partner's hour only, once («СК-32»): the keeper
-     * reads it to the person and the password form asks for it.
+     * «Відкрити вікно для пароля» («СК-54», P-187.4): the hour and its code
+     * for an account with no password and no live code, the same act as the
+     * reset's second half. The keeper's (rank 5 and up with «Права доступу»),
+     * for a partner and a plant account alike; `code` comes down once.
      */
     reopenFirstPassword: (workerId: number) =>
-        api.post<{
-            status: string;
-            data: { open_until: string; tablet?: boolean; code?: string };
-        }>(`/api/v1/admin/worker/${workerId}/reopen-first-password`, {}),
-
-    /**
-     * The switch «Вхід без QR-коду» on one card («СК-48»). The server answers
-     * with the card's new state in the dossier's own shape; null would mean
-     * the card has no switch (a floor post), which the route refuses with 409.
-     */
-    setEntryWithoutQr: (workerId: number, enabled: boolean) =>
-        api.put<{ status: string; data: EntryWithoutQr | null }>(
-            `/api/v1/admin/worker/${workerId}/entry-without-qr`,
-            { enabled },
+        api.post<{ status: string; data: FirstPasswordHour }>(
+            `/api/v1/admin/worker/${workerId}/reopen-first-password`,
+            {},
         ),
 
     /** The lost phone («СК-32»): the person binds a new chat themselves. */

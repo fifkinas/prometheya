@@ -750,8 +750,9 @@ export default function PersonPageBody({
                             canResetPassword={d.canResetPassword}
                             onResetPassword={() => void d.handleResetPassword()}
                             isResettingPassword={d.isResettingPassword}
-                            canReopenFirstPassword={d.canReopenFirstPassword}
-                            canOpenTablet={d.canOpenTablet}
+                            // «СК-54»: the keeper of the hour, the reset's gate
+                            // with `manage_system`, as on the server.
+                            canReopenFirstPassword={canManageSystem && d.canResetPassword}
                             onReopenFirstPassword={d.reopenFirstPassword}
                             isReopeningFirstPassword={d.isReopeningFirstPassword}
                             firstPasswordCode={d.firstPasswordCode}

@@ -802,11 +802,17 @@ export const authApi = {
 
     /**
      * The promoted person's first password, set by the cookie they are signed
-     * in with — no number is typed, so knowing one opens nothing.
+     * in with, and since «СК-54» (P-187.4, D20) with the code from the keeper:
+     * the session was minted by the worker's credential and proves no more
+     * than a phone number does.
      */
-    setPromotionPassword: async (newPassword: string): Promise<PromotionPasswordAnswer> => {
+    setPromotionPassword: async (
+        newPassword: string,
+        code: string,
+    ): Promise<PromotionPasswordAnswer> => {
         const data = await api.post<unknown>('/api/v1/auth/profile/promotion/password', {
             new_password: newPassword,
+            code,
         });
         return validate(PromotionPasswordSchema, data, 'auth/profile/promotion/password');
     },
