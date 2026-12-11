@@ -578,9 +578,9 @@ async def test_a_day_of_only_untouched_drafts_reads_empty_with_the_drafts_shown(
 
 
 # The prefill is judged by `own_shift._touched()`, the test the panel's own
-# hand-in prune uses: anything but «був, 9 год, no note, no author, no lock, not
-# automatic» is somebody's answer, stamped or not. A narrower «has an author or
-# a lock» test dropped these rows from the board with the drafts shown.
+# hand-in prune uses: anything but «був», 9 hours, no note, no author, no lock
+# and not automatic is somebody's answer, stamped or not. A narrower test
+# (an author or a lock) dropped these rows from the board with the drafts shown.
 
 
 async def _draft_row_of(db, make_worker, make_shift, *, own=False, **values):

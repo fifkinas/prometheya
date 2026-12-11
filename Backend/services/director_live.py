@@ -146,9 +146,9 @@ async def get_live_attendance_board(
     The foreman's save stamps every row of his statement («Х-10»),
     «Перезаписати явку» stamps and locks the row it writes, and any other
     value is somebody's answer, stamped or not. The board is the one place
-    «На зміні», «Відсутні», the roster's filter, the disagreement, «У звіт
-    піде» and the person's card all read, so they agree with the panel's own
-    hand-in prune. A person whose only rows are prefills is not on the board
+    «На зміні», «Відсутні», the roster's filter, the disagreement,
+    «У звіт піде» and the person's card all read, so they agree with the
+    panel's own hand-in prune. A person whose only rows are prefills is not on the board
     that day, and a day of drafts that hold nothing else reads empty, as it
     does without the drafts. Without the drafts nothing changes.
 
