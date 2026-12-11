@@ -260,6 +260,17 @@ The owner 05.12.2026 00:00: a person writes to management from «Мій проф
 | ЗК-А0 | The pilot before step 2 (plan P-180): one cloud routine fired by hand on a planted bug in a scratch repository — whether a subagent can change model, what a run draws on, whether a push to a protected branch is refused. After «ЗК-1…3» have carried about twenty real reports. | planned | 06.12.2026 |
 | ЗК-А | Step 2 (plan P-180): a bug report goes to analysis by itself and the programmer gets a proposed fix in Telegram with «Виправити» / «Ні». Nothing changes without his yes; the fix lands on dev first and reaches the plant by an ordinary release; no claude.ai sign-in and no API key on the plant server. Off by default. | planned | 06.12.2026 |
 
+## Batch СК - the sign-in thought through after the 09.12.2026 lockout (designed 11.12.2026, plan P-187)
+
+The owner 09.12.2026 15:19, after an HR account stood locked out for about two hours and was reset twice: «полностью систему авторизации, входа и тому подобное нужно продумать». The design (plan P-187, written out 11.12.2026): one standing per person from one server function, one next step with its actor, a lock said with its minute and lifted by a keeper, the password typed only on the site, one road to a password, one name for each thing. Cards В-145 and В-146 are the two decisions that are his; the pictures page shows every screen before a card part is built.
+
+| Item | What | Status | Date |
+|---|---|---|---|
+| СК-52 | The card says the standing and the one next step (plan P-187.2): `services/sign_in_standing.py` (`archived` / `no_password` with its road / `needs_telegram` / `ready`, the locks with their minute, the facts) carried in `GET /admin/worker/{id}/permissions`; `POST /admin/worker/{id}/lift-locks` (`MANAGE_SYSTEM`, rank 5 and up, never yourself, three a day); `workers.password_set_at` written only through `core/passwords.py`, CHECK `ck_workers_password_stamp_needs_password`; the reset confirm names a young password; a table test pins the door against the card. One migration: rehearse on a dump before main. The server part is built first, the card part after the owner's marks on the pictures | planned | 11.12.2026 |
+| СК-53 | Telegram by a button (plan P-187.3; card В-145, ★ «a»): the door checks the password before the chat; a right password with no chat mints a single-use ten-minute bind ticket; the bot binds on `/start bind_{ticket}`, refuses a chat bound elsewhere and asks the old chat first; the typed dialog and the bot's four lock keys retire. Waits for В-145 | planned | 11.12.2026 |
+| СК-54 | One road to a password (plan P-187.4; card В-146, ★ «a», takes back the switch of 04.12): the reset opens the hour and returns the six digits itself; the switch «Вхід без QR-коду», the 15-minute tablet door and the hall branch retire; the uniform screen «Потрібен код з екрана стола» gains one paragraph for an office person. No migration. Waits for В-146 | planned | 11.12.2026 |
+| СК-55 | The workers' sign-in texts and one counter (plan P-187.6): seven places where a screen misleads or names no next step get exact words; the counter counts misses only; one name for each thing (P-187.5), held by `tests/test_sign_in_words.py` | planned | 11.12.2026 |
+
 ## Batch И — infrastructure
 
 | Item | What | Status | Date |
