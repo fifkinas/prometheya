@@ -429,8 +429,8 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         email=email,
         specialization=specialization,
         system_role=granted_role,
+        # No password: the column's default. Only core/passwords.py writes it.
         pin_code=None,
-        password_hash=None,
         # A card opened straight onto a post that signs in with a password is
         # the fourth way to make an account with none. Since «Х-4» (08.10.2026)
         # only a partner's opens the hour: a plant worker scans the QR on the

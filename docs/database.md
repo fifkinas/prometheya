@@ -3397,7 +3397,19 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 - **What the rename could meet.** No constraint or index on either label column: `uq_specializations_code` and `uq_roles_code` are on the codes, and the one unique label index, `uq_pay_rates_label`, is on the rates. But `create_specialization` refuses a duplicate post by reading one row by its label (`scalar_one_or_none`), so a post whose new label would equal another post's, case ignored, keeps its label, and so does its own bundle; the deploy log names it («Посаду «…» не перейменовано …») for HR to settle on the post card.
 - **Nothing to repair (invariant 10).** Labels only; nothing is constrained.
 - **Down** puts the seeded labels back by code, with their bundles, wherever they still read the new word, and prints how many labels carrying «паяльщик» stay as typed — nothing records how a hand-typed one was written, and «Стажер паяльщик» was typed that way long before.
-- **Proof.** `scripts/check_migration_repairs.py` [88/89] plants hand-typed posts in four case forms (one with its bundle), a pair that would collide, and a material, an instruction and a journal line naming the tool, then goes up, down and up again.
+- **Proof.** `scripts/check_migration_repairs.py` [88/90] plants hand-typed posts in four case forms (one with its bundle), a pair that would collide, and a material, an instruction and a journal line naming the tool, then goes up, down and up again.
+
+## A password's date (`workers.password_set_at`, `d3a7f1c9e254`)
+
+«СК-52», 11.12.2026 (plan P-187.2). One migration after `c9f4e2a7b318`. The rule and its surfaces: `docs/auth.md` «The card's standing («СК-52»)».
+
+- **`workers.password_set_at`** (nullable timestamptz): when the password in `password_hash` was chosen. Stamped by `core.passwords.store_password`, cleared by `drop_password`; the legacy rehash inside `verify_and_upgrade_secret` leaves it, since the password is the same. The card reads it «Пароль: задано {date}». In a merge it is `_SECRET` (`worker_merge.CARD_FATES`), like the hash beside it.
+- **`ck_workers_password_stamp_needs_password`**: `password_set_at IS NULL OR password_hash IS NOT NULL`, a date only beside a password. Its sentence in `CONSTRAINT_MESSAGES`: «Дата пароля не може стояти без пароля.» A hash with no date is legal: every password set before the column, read «Пароль: є».
+- **No backfill.** No honest date exists for a password set before 11.12.2026; one read out of the action journal's wording would break on the first reworded line.
+- **Repair, then constrain (invariant 10).** The column is adopted where somebody added it by hand; a type without a zone is converted, a naive time read as Kyiv's (`AT TIME ZONE 'Europe/Kyiv'`, said in the statement); a date beside no password is cleared and counted («Дат пароля без пароля очищено: N»); only then the CHECK.
+- **Down** drops the constraint, then the column: every date is forgotten, no password goes with it.
+- **Proof.** `scripts/check_migration_repairs.py` [89/90]: the CHECK bites at head; down, the column is gone and the hash stays; a hand-made column without a zone holding a date beside no password and one beside a password; up clears and counts the first, keeps the second at its Kyiv minute, and the CHECK bites again.
+- **The rule in the code.** `tests/test_password_stamp.py` walks every source under `Backend/` (not `tests/`, not `alembic/`) and refuses a write of `password_hash` outside `core/passwords.py`; `services/kiosk_service.py` is allowed by name, since it writes `kiosk_settings.password_hash`, another table's column.
 
 ## Indexes and performance
 

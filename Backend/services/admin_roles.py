@@ -20,7 +20,12 @@ from sqlalchemy.future import select
 
 from core import door_budget
 from core.logger import logger
-from core.passwords import hash_secret, password_too_short, verify_and_upgrade_secret
+from core.passwords import (
+    drop_password,
+    password_too_short,
+    store_password,
+    verify_and_upgrade_secret,
+)
 from core.permissions import Permission
 from core.role_registry import (
     is_external_role,
@@ -54,6 +59,7 @@ from services.admin_authority import (
 )
 from services.auth_service import (
     FIRST_PASSWORD_WINDOW,
+    RESET_BY_A_CODE,
     TABLET_DOOR_WINDOW,
     issue_first_password_code,
     remote_first_password,
@@ -75,13 +81,22 @@ NOTHING_TO_CLEAR = "Telegram не прив'язано — очищати ніч�
 # shift lead and the director, and so does the door now.
 TABLET_DOOR_KEEPER_REFUSAL = "Вхід без пароля відчиняє керівник зміни або директор"
 
-# Why a reset refuses a plant account that has no password and no chat yet:
-# there is nothing to take, and the reset would end the one cookie such a
-# person may still hold — the phone that is about to ask for the password.
-NOTHING_TO_RESET = (
-    "Пароля ще немає — скидати нічого. Людина придумує його на телефоні, де вже "
-    "увійшла; немає того телефону — відчиніть їй вхід без пароля."
+# Why a reset refuses an account that has no password («СК-52», P-187.2, D3):
+# there is nothing to take. Until then a bound chat let it through, and the
+# reset ended every session and stamped nothing anybody needed; the road to a
+# first password is the window's button, whatever the chat. The partner's hour
+# is that button's too (`reopen_first_password_window`), so no account needs
+# this reset to reach its door.
+NOTHING_TO_RESET = "Пароля немає - скидати нічого. Відкрийте вікно для пароля."
+
+# Why a password write refuses an account that signs in by a QR scan; the
+# lift of «СК-52» says it too.
+NOT_A_PASSWORD_ACCOUNT = (
+    "Пароль потрібен лише тим, хто входить із паролем — спочатку призначте керівну роль"  # noqa: S105 - a sentence
 )
+
+# The person's journal line for a reset («СК-52», P-187.2).
+PASSWORD_RESET_LINE = "Пароль скинуто"  # noqa: S105 - a sentence
 
 
 def open_first_password_window(worker: Worker) -> datetime:
@@ -401,11 +416,7 @@ def _assert_password_account(worker: Worker) -> None:
     the card as a person who has a password and cannot use it.
     """
     if worker.system_role not in password_2fa_roles():
-        raise HTTPException(
-            status_code=409,
-            detail="Пароль потрібен лише тим, хто входить із паролем — "
-            "спочатку призначте керівну роль",
-        )
+        raise HTTPException(status_code=409, detail=NOT_A_PASSWORD_ACCOUNT)
 
 
 async def change_worker_password(
@@ -505,8 +516,7 @@ async def change_worker_password(
         )
         raise HTTPException(status_code=403, detail="Поточний пароль невірний")
 
-    worker.password_hash = hash_secret(new_password)
-    worker.pin_code = None
+    store_password(worker, new_password)
     # Whatever forced-change state the account was in is answered: it has a
     # password again, and this one was not shouted across a workshop.
     worker.must_change_password = False
@@ -583,8 +593,9 @@ async def reset_worker_password(
     bound chat, whose button then confirms the password, or after a keeper
     opened «вхід без пароля» for the person (an account without a chat). A
     partner (`is_external`, «У-1») cannot stand at that screen, so his account
-    keeps the hour. A plant account with no password and no chat has nothing to
-    reset, and is refused (`NOTHING_TO_RESET`).
+    keeps the hour. An account with no password has nothing to reset, and is
+    refused (`NOTHING_TO_RESET`) whatever its chat («СК-52», D3): its road is
+    «Відкрити вікно для пароля», which serves a partner too.
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
@@ -613,11 +624,10 @@ async def reset_worker_password(
     assert_can_manage(current_user, worker)
     _assert_password_account(worker)
     external = is_external_role(worker.system_role)
-    if not external and not worker.password_hash and not worker.pin_code and not worker.tg_chat_id:
+    if not worker.password_hash and not worker.pin_code:
         raise HTTPException(status_code=409, detail=NOTHING_TO_RESET)
 
-    worker.password_hash = None
-    worker.pin_code = None
+    drop_password(worker)
     worker.password_reset_required = True
     # The partner's door alone (see the docstring): a plant worker sets the new
     # password after a scan of a table's code, and an hour standing on his row would be a
@@ -643,6 +653,13 @@ async def reset_worker_password(
             description=f"Скинув пароль '{worker.full_name}' (№{worker.unique_code})",
         )
     )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=current_user.full_name,
+        action_type="rights",
+        details=PASSWORD_RESET_LINE,
+    )
     await db.commit()
     await db.refresh(worker)
 
@@ -658,11 +675,12 @@ async def reset_worker_password(
         logger.warning("[PASSWORDS] door counters of %s not lifted: %s", worker.unique_code, e)
 
     if background_tasks is not None and worker.tg_chat_id:
+        # Chosen by the road, not by the bundle («СК-52», D6): a plant card
+        # holding «Вхід без QR-коду» sets its password by the keeper's code, as
+        # a partner does, and must not be told to scan a table.
         how = (
-            "Відкрийте сайт, введіть свій номер телефону — система попросить "
-            "придумати новий пароль і одноразовий код: його прочитає керівник, який "
-            "відкриє вам вікно для пароля. Після цього Telegram доведеться підключити знову."
-            if external
+            RESET_BY_A_CODE
+            if remote_first_password(worker, worker.system_role)
             else "Відскануйте QR-код з екрана будь-якого стола в цеху і введіть свій "
             "номер телефону — система попросить придумати новий пароль. Після цього "
             "Telegram доведеться підключити знову: бот запитає табельний номер і пароль."

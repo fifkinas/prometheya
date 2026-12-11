@@ -19,6 +19,8 @@ from typing import Any
 
 import bcrypt
 
+from core.timeutils import now_kyiv
+
 # A child of "prometheya": a bare name propagates to the handler-less root
 # and every INFO line silently vanishes from app.log.
 logger = logging.getLogger("prometheya.passwords")
@@ -57,6 +59,33 @@ def hash_secret(plain: str) -> str:
     """Returns the bcrypt hash of a password as a string ($2b$12$...)."""
     raw = plain.encode("utf-8")[:MAX_SECRET_BYTES]
     return bcrypt.hashpw(raw, bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode("ascii")
+
+
+def store_password(worker: Any, plain: str) -> None:
+    """Give an account a password somebody chose, and stamp when («СК-52», P-187.2).
+
+    The one writer of `workers.password_hash`: it takes the plain secret, so no
+    caller can store an unhashed string, and it stamps `password_set_at`, which
+    the card reads as «Пароль: задано {date}». The legacy pin goes with it, so
+    no second credential stays usable beside the new one. Nothing else is
+    touched: `password_reset_required`, the chat and the forced-change flag are
+    the caller's own lines. Writes and does not commit.
+    """
+    worker.password_hash = hash_secret(plain)
+    worker.pin_code = None
+    worker.password_set_at = now_kyiv()
+
+
+def drop_password(worker: Any) -> None:
+    """Take the password off an account: the hash, the legacy pin and the stamp.
+
+    The reset and «Це не я» call this. The stamp goes with the hash because
+    `ck_workers_password_stamp_needs_password` refuses a date without a
+    password. Writes and does not commit.
+    """
+    worker.password_hash = None
+    worker.pin_code = None
+    worker.password_set_at = None
 
 
 def verify_secret(plain: str, hashed: str | None) -> bool:
@@ -148,6 +177,8 @@ async def verify_and_upgrade_secret(db: Any, worker: Any, plain: str) -> bool:
         return False
 
     try:
+        # Assigned directly and not through `store_password`: the password is
+        # the same one, so its date is not today, and the stamp stays as it was.
         worker.password_hash = hash_secret(plain)
         worker.pin_code = None
         await db.commit()
