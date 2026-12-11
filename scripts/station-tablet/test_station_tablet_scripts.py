@@ -154,8 +154,11 @@ class CheckReleaseTest(unittest.TestCase):
                 check_release.expected_certificate(Path(tmp) / "release-cert.sha256")
             self.assertIn("has not been recorded", str(caught.exception))
 
-    def test_the_repository_has_no_certificate_yet(self):
-        self.assertFalse(check_release.CERT_FILE.exists())
+    def test_the_repository_pins_the_owners_certificate(self):
+        # The owner made the key on 11.12.2026 (release.md step 5); the pin is one
+        # SHA-256 in hex, and expected_certificate reads it back unchanged.
+        pinned = check_release.expected_certificate(check_release.CERT_FILE)
+        self.assertRegex(pinned, r"^[0-9a-f]{64}$")
 
     def test_refuses_another_key(self):
         with tempfile.TemporaryDirectory() as tmp:

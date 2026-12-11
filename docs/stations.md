@@ -615,7 +615,7 @@ two copies, one offline; CI builds the release APK unsigned and he signs it), th
 own signing block in plain Python, the name and passphrase asked on the keyboard and never
 printed, the picture refused inside a git work tree, destroyed after the rollout).
 `check_release.py` refuses an APK signed by any key but the one in
-`kiosk-android/release-cert.sha256` — a file that does not exist until his key does — and
+`kiosk-android/release-cert.sha256` (pinned 11.12.2026, the day he made the key: `3c45d26f…e32e5`) and
 writes `version.json` beside the committed APK and the backend's offer
 `Backend/data/kiosk_shell.json`; the two are committed together. The committed `kiosk-android/app/debug.keystore`
 (PKCS#12, alias `androiddebugkey`, the stock password `android`) signs only the bench's debug
