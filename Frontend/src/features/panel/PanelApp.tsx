@@ -17,6 +17,11 @@ import { panelLinksFor } from '@/components/layout/panelLinks';
 import type { NavItem } from '@/components/layout/types';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { assistantShown, withAssistant } from '@/features/assistant/assistantRoutes';
+import {
+    HandedQuestionContext,
+    type HandedQuestion,
+    type HandedQuestionSlot,
+} from '@/features/assistant/useHandedQuestion';
 import GlobalSearch, { type SearchTarget } from '@/features/control-panel/GlobalSearch';
 import ChangesStrip from '@/features/control-panel/changes/ChangesStrip';
 import { freshBySection } from '@/features/control-panel/changes/changesCodes';
@@ -231,6 +236,10 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     // A person «Люди» was asked to open. Put back to null every time the
     // palette opens, so asking for the same person twice still reads as a change.
     const [focusWorkerId, setFocusWorkerId] = useState<number | null>(null);
+    // «ПМ-2f» (P-199 D4): a question the search handed to «Асистент», held
+    // here in memory until the screen takes it, the way a person is handed to
+    // «Люди»: never in the address, never in browser storage.
+    const [handed, setHanded] = useState<HandedQuestion | null>(null);
 
     const segments = (params['*'] ?? '').split('/');
     const asked = resolvePanelPlace(open, segments, coarse, Boolean(renderPerson));
@@ -344,6 +353,17 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     const entry = motion.drawn === activePath ? motion.entry : null;
 
     const goToHit = (target: SearchTarget) => goTo(target.section, target.workerId);
+    // «ПМ-2f» (P-199 D2): the search offers the assistant only to a session
+    // whose «Асистент» is open and answers: the right and a key. A section
+    // drawn for setting it up is not one to hand a question to.
+    const mayHandQuestion =
+        open.some((section) => section.path === 'assistant') &&
+        assistantStatus.data?.configured === true;
+    const askAssistant = (text: string) => {
+        setHanded({ text });
+        goTo('assistant');
+    };
+    const handedSlot: HandedQuestionSlot = { handed, take: () => setHanded(null) };
     const canOpenBoard = openIds.has('personnel');
     const openScheme = () => {
         setBoardAsk('scheme');
@@ -598,6 +618,7 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                         permissions={permissions}
                         sections={NAV.map((entry) => entry.id).filter((id) => openIds.has(id))}
                         onGo={goToHit}
+                        {...(mayHandQuestion ? { onAsk: askAssistant } : {})}
                     />
                 )}
 
@@ -675,7 +696,9 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                             }
                             shape={place.kind === 'tab' ? place.tab.skeleton : 'cards'}
                         >
-                            {body}
+                            <HandedQuestionContext.Provider value={handedSlot}>
+                                {body}
+                            </HandedQuestionContext.Provider>
                         </PanelSuspense>
                     </div>
                 </div>

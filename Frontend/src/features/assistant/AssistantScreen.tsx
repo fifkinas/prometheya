@@ -15,6 +15,7 @@ import AnswerText from './AnswerText';
 import { SourcePicker, WEB_HINT } from './ClarifyForm';
 import { useClarifyForm } from './useClarifyForm';
 import { asksOf, parseAnswer } from './answerBlocks';
+import { useHandedQuestion } from './useHandedQuestion';
 
 /**
  * «Асистент» («ПМ-1a» D10): the person's conversations on the left with
@@ -165,6 +166,7 @@ export default function AssistantScreen() {
     const toast = useToast();
     const [threadId, setThreadId] = useState<number | null>(null);
     const [draft, setDraft] = useState('');
+    useHandedQuestion(setDraft, 'assistant-question');
     const [refusal, setRefusal] = useState<string | null>(null);
     const [formRefusal, setFormRefusal] = useState<string | null>(null);
     const [picked, setPicked] = useState<AssistantSource>('panel');

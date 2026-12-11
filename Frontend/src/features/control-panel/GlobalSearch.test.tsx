@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -10,7 +10,7 @@ import { devicesApi, type DevicesPage } from '@/api/devices.api';
 import { directorApi, type Material } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
-import GlobalSearch, { type SearchTarget } from './GlobalSearch';
+import GlobalSearch, { ASK_HINT, ASK_INVITE, ASK_ROW, type SearchTarget } from './GlobalSearch';
 
 /**
  * One box for a panel with nine sections (C-13).
@@ -132,7 +132,12 @@ function WhereAmI() {
 }
 
 function renderSearch(
-    over: { permissions?: string[]; isOpen?: boolean; workers?: StaffMember[] } = {},
+    over: {
+        permissions?: string[];
+        isOpen?: boolean;
+        workers?: StaffMember[];
+        onAsk?: (text: string) => void;
+    } = {},
 ) {
     const onGo = vi.fn<(target: SearchTarget) => void>();
     const onClose = vi.fn();
@@ -151,6 +156,7 @@ function renderSearch(
             materials={MATERIALS}
             permissions={over.permissions ?? ALL_RIGHTS}
             onGo={onGo}
+            {...(over.onAsk ? { onAsk: over.onAsk } : {})}
         />,
         { wrapper },
     );
@@ -403,5 +409,146 @@ describe('GlobalSearch', () => {
         renderSearch();
 
         expect(screen.getByText('Що шукаємо?')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «ПМ-2f» (plan P-199): a question typed into the search can be handed to the
+ * assistant. The row only places the text: the search is where surnames are
+ * typed, and a reflex Enter must never send one to the outside service (D1).
+ */
+describe('GlobalSearch hands a question to the assistant («ПМ-2f»)', () => {
+    const askRow = () => screen.queryByRole('button', { name: new RegExp(ASK_ROW) });
+    const rows = () =>
+        Array.from(document.querySelectorAll<HTMLButtonElement>('[data-hit]')).map(
+            (row) => row.textContent,
+        );
+
+    it('offers no row and no sentence to a session that may not ask', async () => {
+        const user = userEvent.setup();
+        renderSearch();
+
+        expect(screen.queryByText(new RegExp(ASK_INVITE))).not.toBeInTheDocument();
+        await type(user, 'як закрити зміну');
+
+        expect(screen.getByText('Нічого не знайдено')).toBeInTheDocument();
+        expect(askRow()).not.toBeInTheDocument();
+        expect(screen.queryByText(ASK_HINT)).not.toBeInTheDocument();
+    });
+
+    it('says in the opening state that a question can go to the assistant, without a long dash', () => {
+        renderSearch({ onAsk: vi.fn() });
+
+        const opening = screen.getByText(new RegExp(ASK_INVITE));
+        expect(opening.textContent).toBe(
+            `Введіть частину назви або прізвища: знайдемо людину, батарею, матеріал, посаду чи принтер і одразу відкриємо потрібний розділ. ${ASK_INVITE}`,
+        );
+        // The em dash and the en dash, by code point.
+        expect(opening.textContent).not.toMatch(/[—–]/);
+    });
+
+    it('draws no row for two letters, which are a piece of a surname', async () => {
+        const user = userEvent.setup();
+        renderSearch({ onAsk: vi.fn() });
+
+        await type(user, 'як');
+
+        expect(screen.getByText('Нічого не знайдено')).toBeInTheDocument();
+        expect(askRow()).not.toBeInTheDocument();
+    });
+
+    it('puts the row under «Нічого не знайдено» on the cursor, and Enter hands the trimmed text over', async () => {
+        const user = userEvent.setup();
+        const onAsk = vi.fn<(text: string) => void>();
+        const { onClose, onGo } = renderSearch({ onAsk });
+
+        await type(user, '  як закрити зміну  ');
+
+        expect(screen.getByText('Нічого не знайдено')).toBeInTheDocument();
+        const row = askRow();
+        expect(row).toHaveTextContent(`${ASK_ROW}: «як закрити зміну»`);
+        expect(row).toHaveTextContent(ASK_HINT);
+        // Alone, it carries no heading of its own.
+        expect(screen.queryByRole('heading', { name: 'Асистент' })).not.toBeInTheDocument();
+
+        await user.keyboard('{Enter}');
+
+        expect(onAsk).toHaveBeenCalledExactlyOnceWith('як закрити зміну');
+        expect(onClose).toHaveBeenCalled();
+        expect(onGo).not.toHaveBeenCalled();
+    });
+
+    it('hands the text over on a click as well', async () => {
+        const user = userEvent.setup();
+        const onAsk = vi.fn<(text: string) => void>();
+        const { onClose } = renderSearch({ onAsk });
+
+        await type(user, 'скільки зробили вчора');
+        await user.click(askRow()!);
+
+        expect(onAsk).toHaveBeenCalledExactlyOnceWith('скільки зробили вчора');
+        expect(onClose).toHaveBeenCalled();
+    });
+
+    it('stands last under its own heading when something is found, and Enter still opens the first hit', async () => {
+        const user = userEvent.setup();
+        const onAsk = vi.fn<(text: string) => void>();
+        renderSearch({ onAsk });
+
+        await type(user, 'енко');
+
+        expect(screen.getByRole('heading', { name: 'Асистент' })).toBeInTheDocument();
+        const drawn = rows();
+        expect(drawn).toHaveLength(3);
+        expect(drawn[0]).toMatch(/Іваненко Іван/);
+        expect(drawn[1]).toMatch(/Петренко Петро/);
+        expect(drawn[2]).toMatch(new RegExp(`${ASK_ROW}: «енко»`));
+
+        await user.keyboard('{Enter}');
+
+        expect(screen.getByTestId('where')).toHaveTextContent('/panel/people/7');
+        expect(onAsk).not.toHaveBeenCalled();
+    });
+
+    it('is reached by the arrows, past every hit and back round from the first', async () => {
+        const user = userEvent.setup();
+        const onAsk = vi.fn<(text: string) => void>();
+        renderSearch({ onAsk });
+
+        await type(user, 'енко');
+        await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+
+        expect(onAsk).toHaveBeenCalledExactlyOnceWith('енко');
+        expect(screen.getByTestId('where')).toHaveTextContent('/control-panel');
+    });
+
+    it('wraps from the first hit up to the row', async () => {
+        const user = userEvent.setup();
+        const onAsk = vi.fn<(text: string) => void>();
+        renderSearch({ onAsk });
+
+        await type(user, 'енко');
+        await user.keyboard('{ArrowUp}{Enter}');
+
+        expect(onAsk).toHaveBeenCalledExactlyOnceWith('енко');
+    });
+
+    it('hands over at most the 2000 characters the field holds, and quotes 80', async () => {
+        const user = userEvent.setup();
+        const onAsk = vi.fn<(text: string) => void>();
+        renderSearch({ onAsk });
+        const long = 'як закрити зміну '.repeat(130).slice(0, 2100);
+        const field = screen.getByLabelText('Пошук по панелі керування');
+
+        // Pasted whole: typing 2100 characters one by one says nothing more.
+        fireEvent.change(field, { target: { value: long } });
+        const title = askRow()!.querySelector('span span')!;
+        expect(title.textContent).toBe(`${ASK_ROW}: «${long.slice(0, 79)}…»`);
+
+        await user.click(field);
+        await user.keyboard('{Enter}');
+
+        expect(onAsk).toHaveBeenCalledExactlyOnceWith(long.trim().slice(0, 2000));
+        expect(onAsk.mock.calls[0]![0]).toHaveLength(2000);
     });
 });
