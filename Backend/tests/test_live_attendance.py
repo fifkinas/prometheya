@@ -411,11 +411,11 @@ async def test_todays_hours_count_from_the_shift_start_on_the_settings(
 # read «Бригадири не згодні» besides.
 
 
-async def _absent_beside_a_draft(db, make_worker, make_shift, **draft_row):
+async def _absent_beside_a_draft(db, make_worker, make_shift, *, saved=False):
     """A submitted «не був» and a draft's «був» about the same person.
 
-    `draft_row` adds the draft row's stamps (`edited_by_id`, `locked_at`, ...);
-    none is the panel's untouched prefill.
+    `saved` stamps the draft row with its foreman, as his «Зберегти зміну»
+    does («Х-10»); without it the row is the panel's untouched prefill.
     """
     submitting = await make_worker("sub_admin")
     drafting = await make_worker("sub_admin")
@@ -439,7 +439,7 @@ async def _absent_beside_a_draft(db, make_worker, make_shift, **draft_row):
                 is_present=True,
                 hours=9,
                 minutes=0,
-                **draft_row,
+                edited_by_id=drafting.id if saved else None,
             ),
         ]
     )
@@ -448,9 +448,7 @@ async def _absent_beside_a_draft(db, make_worker, make_shift, **draft_row):
 
 
 async def _row_of(db, worker_id, *, drafts=True):
-    _, rows = await director_live.get_live_attendance_board(
-        db, today_kyiv(), include_drafts=drafts
-    )
+    _, rows = await director_live.get_live_attendance_board(db, today_kyiv(), include_drafts=drafts)
     return next((r for r in rows if r["worker_id"] == worker_id), None)
 
 
@@ -473,10 +471,7 @@ async def test_an_untouched_draft_row_does_not_hide_a_submitted_absence(
 async def test_a_saved_draft_row_is_a_real_disagreement(db, make_worker, make_shift):
     """The foreman's save stamps every row of his statement («Х-10»): his «був»
     is an answer, and it disagrees with the submitted absence."""
-    holder = await make_worker("sub_admin")
-    submitting, _, worker = await _absent_beside_a_draft(
-        db, make_worker, make_shift, edited_by_id=holder.id
-    )
+    _, _, worker = await _absent_beside_a_draft(db, make_worker, make_shift, saved=True)
 
     row = await _row_of(db, worker.id)
 
@@ -515,9 +510,7 @@ async def test_a_locked_draft_row_with_no_author_stays_a_mark(db, make_worker, m
     assert row["merged"]["is_present"] is False
 
 
-async def test_a_person_only_in_an_untouched_draft_is_not_on_the_board(
-    db, make_worker, make_shift
-):
+async def test_a_person_only_in_an_untouched_draft_is_not_on_the_board(db, make_worker, make_shift):
     submitting = await make_worker("sub_admin")
     drafting = await make_worker("sub_admin")
     handed_in = await make_worker("worker")
