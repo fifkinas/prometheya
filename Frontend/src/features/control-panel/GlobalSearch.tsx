@@ -57,7 +57,8 @@ interface GlobalSearchProps {
 /** The start of the row that hands the query to the assistant (D3). */
 export const ASK_ROW = 'Запитати асистента';
 /** The row's second line: the question is placed, not sent (D1). */
-export const ASK_HINT = "Питання з'явиться в полі асистента. Перевірте його і натисніть «Запитати».";
+export const ASK_HINT =
+    "Питання з'явиться в полі асистента. Перевірте його і натисніть «Запитати».";
 /** Added to the opening state for a session that may ask (D3). */
 export const ASK_INVITE = 'Питання словами можна передати асистенту.';
 const OPENING =

@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+    createContext,
+    useContext,
+    useEffect,
+    useState,
+    type Dispatch,
+    type SetStateAction,
+} from 'react';
 
 /** The composer's limit, the same 2000 as the field's `maxLength`. */
 export const QUESTION_LIMIT = 2000;
