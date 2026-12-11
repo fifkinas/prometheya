@@ -33,9 +33,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.battery_article import ArticleParts, parse
 from core.battery_colors import color_of
-from core.errors import ValidationError
+from core.errors import ForbiddenError, ValidationError
 from core.norms import NormedTask
+from core.permissions import Permission
 from core.printer_registry import printer_for_kind
+from core.security import permissions_for
 from database.models import (
     AdminActionLog,
     BatteryCell,
@@ -53,6 +55,23 @@ from database.models import (
 )
 from services import battery_norms, catalog_media_service
 from services.label_render import LabelOverflowError, TitleSetting, plan_label
+
+# «БХ-2c» review: what a post earns per unit above the norm is a pay rule by
+# the same test as the norm itself, so writing it asks for the pay rules too.
+BONUS_RIGHT_REFUSAL = (
+    "Надбавку за одиницю понад норму задає лише той, хто має право «Ставки та правила "
+    "оплати». Попросіть директора або керівника зміни."
+)
+
+
+def assert_may_set_bonuses(actor: Worker) -> None:
+    """Refuse a per-post bonus write to anybody without the pay rules («БХ-2c»).
+
+    The shape of `battery_norms.assert_may_set`, with its own sentence: the
+    route stays on `manage_system`, and this runs before the first delete.
+    """
+    if Permission.MANAGE_PAY_RATES not in permissions_for(actor):
+        raise ForbiddenError(BONUS_RIGHT_REFUSAL)
 
 
 def _battery_dict(
@@ -508,6 +527,11 @@ async def _write_norms(
         if starts is not None:
             battery_norms.check_valid_from(starts)
         planned.append((task, old, new, starts))
+    # «БХ-2c»: a norm is a pay rule. Asked once, before the first row, and only
+    # when a norm really moves; `update_battery_config` calls this before any
+    # field of the card is assigned, so a refusal saves none of the payload.
+    if planned:
+        battery_norms.assert_may_set(director)
     lines: list[str] = []
     for task, old, new, starts in planned:
         written = await battery_norms.set_norm(db, bat, task, new, starts, director)
@@ -517,6 +541,10 @@ async def _write_norms(
 
 
 async def create_battery_config(db: AsyncSession, data, director: Worker) -> dict:
+    # «БХ-2c»: a card is born with its norms, and a norm is a pay rule, so a
+    # new card carrying one asks for the pay rules before anything is written.
+    if data.norm is not None or data.norm_weld is not None:
+        battery_norms.assert_may_set(director)
     # No length-on-the-label refusal any more («Ж-1e»): a name longer than one
     # line of the roll prints on two (`label_render.title_lines`), and the card
     # editor says how before anybody saves (`title_fit_report`).
@@ -755,13 +783,15 @@ async def replace_bonuses(
 ) -> list[dict]:
     """Rewrite what each post earns per unit above the norm on this battery.
 
-    Full replacement, the same contract as the components above.
+    Full replacement, the same contract as the components above. Asks for
+    `manage_pay_rates` beside the route's `manage_system` («БХ-2c»), checked
+    before anything is deleted, so a refused list leaves the stored one.
 
     **Nothing computes with these rows yet** — the payroll that reads them is
-    «З-7». They are stored, shown on the card and journalled, and the editor says
-    that plainly, because a field that looks like it changes pay and does not is
-    worse than no field at all.
+    «З-7». They are stored and journalled; the panel has no editor for them
+    yet.
     """
+    assert_may_set_bonuses(director)
     bat = await _load_card(db, battery_id)
 
     posts = [line.specialization_code for line in bonuses]

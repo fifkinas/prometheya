@@ -40,6 +40,8 @@ interface ModelsPanelProps {
     cells: BatteryCell[];
     /** `manage_system` — the permission every write behind the card asks for. */
     canManage: boolean;
+    /** `manage_pay_rates`: a norm is a pay rule («БХ-2c»). */
+    canManageRates: boolean;
     canViewWarehouse: boolean;
     canManageWarehouse: boolean;
 }
@@ -73,6 +75,7 @@ export default function ModelsPanel({
     isLoading,
     cells,
     canManage,
+    canManageRates,
     canViewWarehouse,
     canManageWarehouse,
 }: ModelsPanelProps) {
@@ -364,6 +367,7 @@ export default function ModelsPanel({
                     batteries={batteries}
                     cells={cells}
                     canManage={canManage}
+                    canManageRates={canManageRates}
                     canViewWarehouse={canViewWarehouse}
                     canManageWarehouse={canManageWarehouse}
                     onClose={() => setEditor(null)}

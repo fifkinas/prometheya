@@ -527,7 +527,21 @@ export default function DossierRights({
         },
         onSuccess: (res, { code }) => {
             const { changed, sessions_ended, granted, revoked, effective } = res.data;
+            const notActing = res.data.not_acting ?? [];
             if (changed && granted && revoked && effective) {
+                // «БХ-2c»: a hard pair lets one click move ANOTHER row (the
+                // payroll switched off holds the pay rules back), which the
+                // cell below cannot carry, so a change elsewhere in
+                // `not_acting` reads the tab again.
+                const before =
+                    queryClient.getQueryData<WorkerRights>(staffKeys.workerRights(workerId))
+                        ?.not_acting ?? [];
+                const elsewhere = (list: readonly string[]) =>
+                    list
+                        .filter((c) => c !== code)
+                        .sort((a, b) => a.localeCompare(b))
+                        .join(',');
+                const othersMoved = elsewhere(before) !== elsewhere(notActing);
                 // Only this right's cell is taken from the answer. With rows
                 // in flight side by side, the answers can land out of order,
                 // and writing each one's whole arrays would let an older answer
@@ -545,9 +559,19 @@ export default function DossierRights({
                                       code,
                                       effective.includes(code),
                                   ),
+                                  not_acting: withCell(
+                                      current.not_acting ?? [],
+                                      code,
+                                      notActing.includes(code),
+                                  ),
                               }
                             : current,
                 );
+                if (othersMoved) {
+                    void queryClient.invalidateQueries({
+                        queryKey: staffKeys.workerRights(workerId),
+                    });
+                }
             }
             updatedRef.current += 1;
             sessionsEndedRef.current += sessions_ended;
@@ -722,7 +746,13 @@ export default function DossierRights({
                                 : []),
                             ...rights.all_permissions.map((permission): PermissionMatrixRow => {
                                 const { code, label } = permission;
-                                const saved = rights.effective.includes(code);
+                                // «БХ-2c»: on when it acts, or when the stored
+                                // state switches it on and a hard pair holds it
+                                // back; the matrix's own hint then says
+                                // «Увімкнено, але не діє» and names the pair.
+                                const saved =
+                                    rights.effective.includes(code) ||
+                                    (rights.not_acting ?? []).includes(code);
                                 const checked = pending.get(code) ?? saved;
                                 const isLocked = rights.locked.includes(code);
                                 const held = rights.viewer_permissions.includes(code);

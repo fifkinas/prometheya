@@ -47,7 +47,9 @@ from api.routers.director import (
 )
 from core.battery_article import SPEC_TITLE_MAX, parse
 from core.errors import ValidationError
+from core.permissions import Permission
 from core.schemas import BatterySpecCreate
+from core.security import permissions_for
 from database.models import (
     AdminActionLog,
     BatteryCell,
@@ -914,6 +916,81 @@ async def test_the_bonuses_are_replaced_wholesale_the_same_way(
         .all()
     )
     assert [row.specialization_code for row in rows] == [welder.code]
+
+
+async def _stored_bonuses(db, battery_id: int) -> list[tuple[str, int]]:
+    rows = (
+        (
+            await db.execute(
+                select(BatteryRoleBonus).where(BatteryRoleBonus.battery_id == battery_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return sorted((row.specialization_code, row.bonus_kopecks) for row in rows)
+
+
+async def test_a_bonus_list_without_the_pay_rules_is_refused_and_the_stored_one_stays(
+    db, client, auth_cookie, make_worker, make_cell, make_post
+):
+    """«БХ-2c» review: a per-post bonus is a pay rule, like the norm.
+
+    The route stays on `manage_system`; the service refuses a keeper without
+    `manage_pay_rates` before the first delete, so the stored list survives.
+    """
+    director = await make_worker(role="super_admin")
+    await make_cell("EVE50E")
+    created = await director_batteries.create_battery_config(db, _card(CARD), director)
+    welder = await make_post("Зварник")
+    solderer = await make_post("Паяльщик")
+    await director_batteries.replace_bonuses(
+        db,
+        created["id"],
+        [BatteryBonusPayload(specialization_code=welder.code, bonus_kopecks=2050)],
+        director,
+    )
+    keeper = await make_worker("super_admin", revoked_permissions=["manage_pay_rates"])
+    assert Permission.MANAGE_SYSTEM in permissions_for(keeper)
+    assert Permission.MANAGE_PAY_RATES not in permissions_for(keeper)
+    journal_before = (await db.execute(select(func.count()).select_from(AdminActionLog))).scalar()
+
+    refused = await client.put(
+        f"/api/v1/director/batteries/{created['id']}/bonuses",
+        json={"bonuses": [{"specialization_code": solderer.code, "bonus_kopecks": 1200}]},
+        headers=auth_cookie(keeper),
+    )
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == director_batteries.BONUS_RIGHT_REFUSAL
+    assert director_batteries.BONUS_RIGHT_REFUSAL == (
+        "Надбавку за одиницю понад норму задає лише той, хто має право «Ставки та правила "
+        "оплати». Попросіть директора або керівника зміни."
+    )
+    assert await _stored_bonuses(db, created["id"]) == [(welder.code, 2050)]
+    journal_after = (await db.execute(select(func.count()).select_from(AdminActionLog))).scalar()
+    assert journal_after == journal_before
+
+
+async def test_a_holder_of_both_rights_writes_the_bonus_list_as_before(
+    db, client, auth_cookie, make_worker, make_cell, make_post
+):
+    director = await make_worker(role="super_admin")
+    await make_cell("EVE50E")
+    created = await director_batteries.create_battery_config(db, _card(CARD), director)
+    solderer = await make_post("Паяльщик")
+    lead = await make_worker("shift_lead")
+    assert {Permission.MANAGE_SYSTEM, Permission.MANAGE_PAY_RATES} <= set(permissions_for(lead))
+
+    saved = await client.put(
+        f"/api/v1/director/batteries/{created['id']}/bonuses",
+        json={"bonuses": [{"specialization_code": solderer.code, "bonus_kopecks": 1200}]},
+        headers=auth_cookie(lead),
+    )
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"] == [{"specialization_code": solderer.code, "bonus_kopecks": 1200}]
+    assert await _stored_bonuses(db, created["id"]) == [(solderer.code, 1200)]
 
 
 def test_a_bonus_of_zero_is_refused_at_the_door_because_no_premium_is_an_absent_row():

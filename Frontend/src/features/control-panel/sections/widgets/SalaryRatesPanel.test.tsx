@@ -215,7 +215,7 @@ describe('SalaryRatesPanel — the list «Щ»', () => {
  * never a press that does nothing.
  */
 describe('SalaryRatesPanel — without the right to change the rates', () => {
-    const REASON = 'Змінювати ставки може директор або керівник зміни';
+    const REASON = 'Змінювати ставки може той, хто має право «Ставки та правила оплати»';
 
     it('draws every write disabled with the reason, and sends nothing', async () => {
         renderPanel(undefined, false);

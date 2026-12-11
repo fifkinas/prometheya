@@ -35,9 +35,12 @@ import xlsxwriter
 from sqlalchemy import func, select
 
 from api.routers.director import _validate_merged_card
-from core.errors import ValidationError
-from database.models import AdminActionLog, BatteryCell, BatteryConfig
+from core.errors import ForbiddenError, ValidationError
+from core.permissions import Permission
+from core.security import permissions_for
+from database.models import AdminActionLog, BatteryCell, BatteryConfig, BatteryNorm, Worker
 from services import battery_import as importer
+from services import battery_norms
 
 pytestmark = pytest.mark.db
 
@@ -92,8 +95,14 @@ def one_card(**cells) -> bytes:
     return book_with(["Артикул", *headers], [[ARTICLE, *(cells[name] for name in headers)]])
 
 
-async def plan(db, raw: bytes) -> dict:
-    return await importer.preview(db, importer.read_sheet(raw), _validate_merged_card)
+# «БХ-2c»: the preview asks who is importing, as a file that writes a norm
+# asks for the pay rules. A transient builtin director holds every right; the
+# refusal itself is pinned in `TestNormRight` below.
+DIRECTOR = Worker(full_name="Директор імпорту", system_role="super_admin")
+
+
+async def plan(db, raw: bytes, actor: Worker = DIRECTOR) -> dict:
+    return await importer.preview(db, importer.read_sheet(raw), actor, _validate_merged_card)
 
 
 async def commit(db, raw: bytes, director, filename: str = "каталог.xlsx") -> dict:
@@ -717,6 +726,105 @@ class TestApplying:
 
 
 # --------------------------------------------------------------------------
+# «БХ-2c»: a norm is a pay rule
+# --------------------------------------------------------------------------
+
+
+async def _keeper_without_the_rules(make_worker) -> Worker:
+    """The card's right without the rules': nobody on the plant is like this today."""
+    keeper = await make_worker("super_admin", revoked_permissions=["manage_pay_rates"])
+    assert Permission.MANAGE_SYSTEM in permissions_for(keeper)
+    assert Permission.MANAGE_PAY_RATES not in permissions_for(keeper)
+    return keeper
+
+
+async def _norm_rows(db) -> int:
+    return (await db.execute(select(func.count()).select_from(BatteryNorm))).scalar_one()
+
+
+class TestTheNormRight:
+    """A file that writes a norm asks for «Ставки та правила оплати», as a refused file."""
+
+    @pytest.mark.asyncio
+    async def test_the_preview_of_a_norm_change_is_a_refused_file(self, db, make_worker):
+        await _a_cell(db)
+        await _a_battery(db, display_name="Стара", norm=5)
+        keeper = await _keeper_without_the_rules(make_worker)
+
+        with pytest.raises(ForbiddenError) as refused:
+            await plan(db, one_card(Наименование="Нова", Норма=8), keeper)
+
+        assert refused.value.detail == battery_norms.NORM_RIGHT_REFUSAL
+        assert refused.value.code == importer.REFUSED
+
+    @pytest.mark.asyncio
+    async def test_the_apply_of_a_norm_change_writes_nothing(self, db, make_worker):
+        await _a_cell(db)
+        card = await _a_battery(db, display_name="Стара", norm=5)
+        keeper = await _keeper_without_the_rules(make_worker)
+        rows_before = await _norm_rows(db)
+
+        with pytest.raises(ForbiddenError) as refused:
+            await commit(db, one_card(Наименование="Нова", Норма=8), keeper)
+
+        assert refused.value.detail == battery_norms.NORM_RIGHT_REFUSAL
+        await db.refresh(card)
+        assert (card.display_name, card.norm) == ("Стара", 5)
+        assert await _norm_rows(db) == rows_before
+        journal = await db.execute(
+            select(func.count())
+            .select_from(AdminActionLog)
+            .where(AdminActionLog.action_type == "Імпорт")
+        )
+        assert journal.scalar_one() == 0
+
+    @pytest.mark.asyncio
+    async def test_a_new_card_in_the_file_is_a_norm_write(self, db, make_worker):
+        """A created card is born with its soldering norm (1 when the file has none)."""
+        await _a_cell(db)
+        keeper = await _keeper_without_the_rules(make_worker)
+
+        with pytest.raises(ForbiddenError):
+            await commit(db, one_card(Наименование="Нова"), keeper)
+
+        cards = (await db.execute(select(func.count()).select_from(BatteryConfig))).scalar_one()
+        assert cards == 0
+
+    @pytest.mark.asyncio
+    async def test_a_file_that_moves_no_norm_imports_as_before(self, db, make_worker):
+        await _a_cell(db)
+        card = await _a_battery(db, display_name="Стара", norm=5)
+        keeper = await _keeper_without_the_rules(make_worker)
+        # The norm repeated unchanged is no norm write.
+        raw = one_card(Наименование="Нова", Норма=5)
+
+        report = await plan(db, raw, keeper)
+        assert report["totals"]["update"] == 1
+        await commit(db, raw, keeper)
+
+        await db.refresh(card)
+        assert (card.display_name, card.norm) == ("Нова", 5)
+
+    @pytest.mark.asyncio
+    async def test_a_holder_of_both_rights_writes_the_norm_and_its_row(self, db, make_worker):
+        await _a_cell(db)
+        card = await _a_battery(db, norm=5)
+        lead = await make_worker("shift_lead")
+        assert {Permission.MANAGE_SYSTEM, Permission.MANAGE_PAY_RATES} <= set(permissions_for(lead))
+
+        await commit(db, one_card(Норма=8), lead)
+
+        await db.refresh(card)
+        assert card.norm == 8
+        written = await db.execute(
+            select(BatteryNorm.norm).where(
+                BatteryNorm.battery_id == card.id, BatteryNorm.task == "soldering"
+            )
+        )
+        assert list(written.scalars()) == [8]
+
+
+# --------------------------------------------------------------------------
 # The route
 # --------------------------------------------------------------------------
 
@@ -787,6 +895,26 @@ class TestTheRoute:
         )
         assert response.status_code == 422
         assert "Книга Excel" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_a_norm_change_without_the_rules_is_a_refused_file(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """«БХ-2c»: the panel shows the sentence and draws no «Застосувати»."""
+        await _a_cell(db)
+        await _a_battery(db, norm=5)
+        keeper = await _keeper_without_the_rules(make_worker)
+
+        for url in (
+            "/api/v1/director/batteries/import",
+            "/api/v1/director/batteries/import?dry_run=false",
+        ):
+            response = await client.post(
+                url, headers=auth_cookie(keeper), files=self._upload(one_card(Норма=8))
+            )
+            assert response.status_code == 403, (url, response.text)
+            assert response.json()["detail"] == battery_norms.NORM_RIGHT_REFUSAL
+            assert response.json()["code"] == importer.REFUSED
 
     @pytest.mark.asyncio
     async def test_an_empty_file_is_a_422(self, client, db, make_worker, auth_cookie):

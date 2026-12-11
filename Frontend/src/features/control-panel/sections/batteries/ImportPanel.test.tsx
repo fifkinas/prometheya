@@ -228,6 +228,23 @@ describe('the catalogue import', () => {
         expect(screen.queryByText(/Прочитано з аркуша/)).not.toBeInTheDocument();
     });
 
+    it('shows the norm refusal as a refused file, with no table and no «Застосувати»', async () => {
+        // «БХ-2c»: a file that writes a norm, from a keeper without the rules.
+        vi.mocked(directorApi.importBatteries).mockRejectedValue(
+            new ApiError(403, {
+                detail: 'Норму виробітку задає лише той, хто має право «Ставки та правила оплати»: вона входить у розрахунок премії. Попросіть директора або керівника зміни.',
+                code: 'workbook_refused',
+            }),
+        );
+        const user = userEvent.setup();
+        renderPanel();
+        await choose(user, aWorkbook('каталог.xlsx'));
+
+        expect(await screen.findByText(/Норму виробітку задає лише той/)).toBeInTheDocument();
+        expect(screen.queryByText(/Прочитано з аркуша/)).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Застосувати/ })).not.toBeInTheDocument();
+    });
+
     it('offers nobody without the right a way to import', () => {
         renderPanel({ canManage: false });
         expect(screen.queryByRole('button', { name: 'Вибрати книгу' })).not.toBeInTheDocument();

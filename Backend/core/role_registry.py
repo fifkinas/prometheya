@@ -38,7 +38,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
-from core.permissions import Permission, ordered_permissions
+from core.permissions import HARD_REQUIRES, Permission, ordered_permissions
 
 
 class RoleRecord:
@@ -212,6 +212,23 @@ def external_only_dropped(permissions: Iterable[Permission], is_external: bool) 
     if is_external:
         return list(permissions)
     return [p for p in permissions if p not in EXTERNAL_ONLY_PERMISSIONS]
+
+
+def hard_requires_dropped(permissions: Iterable[Permission]) -> list[Permission]:
+    """The rights as held: a right whose hard requirement is missing does not act.
+
+    «БХ-2c» (`permissions.HARD_REQUIRES`): repeated until nothing changes, so a
+    right that needs a dropped right drops too. Pure and order-keeping; the
+    bundles and the person's two arrays are never touched, which is why giving
+    the requirement back brings the right back with no other write.
+    """
+    held = list(permissions)
+    while True:
+        present = set(held)
+        kept = [p for p in held if all(r in present for r in HARD_REQUIRES.get(p, ()))]
+        if len(kept) == len(held):
+            return kept
+        held = kept
 
 
 # From here up a person runs at least a brigade; «Старший» (rank 1) and

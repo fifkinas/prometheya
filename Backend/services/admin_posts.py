@@ -88,6 +88,22 @@ from services import telegram_service  # isort: skip
 # to open.
 MANAGEMENT_SPECIALIZATIONS = ("sub_admin", "super_admin", "hr")
 
+# «БХ-2c» (P-194.1, 11.12.2026): a post's rate link is a pay rule. Moving it
+# reprices every unpaid day of everybody on the post, so the dictionary's own
+# right (MANAGE_POSTS) no longer opens it alone: the actor's effective rights
+# must hold MANAGE_PAY_RATES too. Appointing a person to a post on another
+# rate is not this write and stays with the assign rights.
+POST_RATE_REFUSAL = (
+    "Ставку посади змінює лише той, хто має право «Ставки та правила оплати». "
+    "Збережіть інші зміни без ставки або попросіть директора чи керівника зміни."
+)
+
+
+def assert_may_link_rate(actor: Worker) -> None:
+    """Refuse a post's rate link to anybody without the pay rules («БХ-2c»)."""
+    if Permission.MANAGE_PAY_RATES not in permissions_for(actor):
+        raise ForbiddenError(POST_RATE_REFUSAL)
+
 
 async def get_specializations(
     db: AsyncSession, include_retired: bool = False
@@ -294,12 +310,15 @@ async def create_specialization(
     # Resolved before anything is written: a refused source must leave no
     # half-made post behind.
     source = await _rights_source(db, current_user, rights_from_post, rights_from_worker)
-    # «Щ»: the rate the form picked, or the plant's default one.
-    if pay_rate_id is not None:
-        rate = await pay_rates.assert_live_rate(db, pay_rate_id)
-    else:
-        settings = await pay_rates.payroll_settings(db)
-        rate = await pay_rates.assert_live_rate(db, settings.default_pay_rate_id)
+    # «Щ»: the rate the form picked, or the plant's default one. «БХ-2c»: a
+    # rate other than the default is a price written for everybody who will
+    # wear the post, so it asks for the pay rules, before anything is written.
+    settings = await pay_rates.payroll_settings(db)
+    if pay_rate_id is not None and pay_rate_id != settings.default_pay_rate_id:
+        assert_may_link_rate(current_user)
+    rate = await pay_rates.assert_live_rate(
+        db, pay_rate_id if pay_rate_id is not None else settings.default_pay_rate_id
+    )
 
     slug = slugify_post_code(label)
     if not slug:
@@ -484,6 +503,11 @@ async def update_specialization_flags(
         # a stale 0 here would open «Директор» to a group leader.
         await refresh_roles(db)
         assert_post_below(current_user, spec)
+    # «БХ-2c»: a moved rate asks for the pay rules, here, before any write of
+    # this call, so a refused payload saves nothing of what it carried (not
+    # the retirement, not the group). A null or equal id is «unchanged».
+    if pay_rate_id is not None and spec.pay_rate_id != pay_rate_id:
+        assert_may_link_rate(current_user)
     if (
         retired is not None
         and bool(spec.is_retired) != retired

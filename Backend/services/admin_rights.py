@@ -62,7 +62,7 @@ from core.role_registry import (
     role_rank,
 )
 from core.schemas import post_label
-from core.security import permissions_for
+from core.security import held_back_by_hard_pairs, permissions_for
 from core.sessions import revoke_others, revoke_table_sessions
 from core.spec_registry import ensure_specs_fresh
 from core.timeutils import as_aware, now_kyiv
@@ -496,6 +496,11 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         "granted": [p.value for p in granted],
         "revoked": [p.value for p in revoked],
         "effective": [p.value for p in permissions_for(worker)],
+        # «БХ-2c»: rights the stored state switches on that a hard pair holds
+        # back (`manage_pay_rates` beside a revoked `export_salary`). The row
+        # is drawn on, with the hint saying what it waits for; `effective`
+        # stays what acts.
+        "not_acting": [p.value for p in held_back_by_hard_pairs(worker)],
         # The two arrays above are the KNOWN codes only — the matrix draws its
         # badges from them and cannot draw a right it has no row for — so the
         # leftovers travel beside them. Without these the dialog would name two
@@ -619,6 +624,17 @@ async def set_worker_permission(
     granted = set(worker.granted_permissions or [])
     revoked = set(worker.revoked_permissions or [])
 
+    # Nothing to do when the STORED switch already stands as asked: a double
+    # click, or a second panel that got there first. Read from the stored
+    # state and not from `effective`, because a right a hard pair holds back
+    # («БХ-2c») is stored on and does not act: pressing it «on» found it in
+    # the base, rewrote nothing, and journalled a grant over nothing.
+    stored_before = (
+        permission in base or permission.value in granted
+    ) and permission.value not in revoked
+    if stored_before == enabled:
+        return {"changed": False, "sessions_ended": 0}
+
     if enabled:
         revoked.discard(permission.value)
         if permission in base:
@@ -640,11 +656,6 @@ async def set_worker_permission(
     worker.revoked_permissions = _ordered_codes(revoked)
 
     effective_after = set(permissions_for(worker))
-    if effective_after == effective_before and (permission in effective_before) == enabled:
-        # Already in the asked-for state — a double click, or a second panel
-        # that got there first. Nothing to journal and nobody to log out.
-        return {"changed": False, "sessions_ended": 0}
-
     ended = 0
     if effective_before - effective_after:
         worker.token_version = (worker.token_version or 0) + 1
@@ -681,6 +692,7 @@ async def set_worker_permission(
         "granted": worker.granted_permissions,
         "revoked": worker.revoked_permissions,
         "effective": [p.value for p in permissions_for(worker)],
+        "not_acting": [p.value for p in held_back_by_hard_pairs(worker)],
     }
 
 

@@ -44,6 +44,7 @@ import { postDictionaryQuery } from '@/features/panel/queries/staff';
 import { perHour } from '@/lib/money';
 import { plural } from '@/lib/plural';
 import { BUNDLE_KIND_LABEL } from '@/lib/roles';
+import { RATES_LOCKED_REASON } from '@/features/control-panel/sections/payments/payments.utils';
 import PostRequestBand from './PostRequestBand';
 import PostRightsModal from './PostRightsModal';
 import RoleBundleModal from './RoleBundleModal';
@@ -196,6 +197,7 @@ function SortableSpecRow({
     traineeDaysPending,
     onTraineeDays,
     payRates,
+    mayRate,
     mayRetire,
     openRequest,
     decidedRequest,
@@ -224,6 +226,13 @@ function SortableSpecRow({
     onTraineeDays: (spec: ManagedSpecialization, days: number) => void;
     /** «Щ»: the live rates of the list, which the row's «Ставка» offers. */
     payRates: PostRateOption[];
+    /**
+     * «БХ-2c»: whether the viewer holds `manage_pay_rates`. Moving a post to
+     * another rate reprices everybody on it, so without the right the Select
+     * is drawn disabled with the reason, never hidden: the keeper of posts
+     * still sees which rate a post is on.
+     */
+    mayRate: boolean;
     /** Rank 5 and above retire directly; everybody else asks («Р-16»). */
     mayRetire: boolean;
     openRequest: PostDeletionRequest | undefined;
@@ -329,9 +338,10 @@ function SortableSpecRow({
                             selectSize="sm"
                             aria-label={`Ставка посади: ${spec.label}`}
                             value={spec.pay_rate_id}
-                            disabled={ratePending || !mayEdit}
+                            disabled={ratePending || !mayEdit || !mayRate}
                             onChange={(e) => onRate(spec, Number(e.target.value))}
                             options={rateOptions(payRates, spec)}
+                            {...(mayRate ? {} : { hint: RATES_LOCKED_REASON })}
                         />
                     </div>
                     <Badge tone={spec.is_retired ? 'warning' : 'success'} size="sm">
@@ -387,6 +397,7 @@ function SortableSpecRow({
 export default function SpecializationsPanel({
     canEditBundles = true,
     canManageSystem = false,
+    canManageRates,
 }: {
     canEditBundles?: boolean;
     /**
@@ -398,6 +409,14 @@ export default function SpecializationsPanel({
      * list to a 403 instead of losing one group.
      */
     canManageSystem?: boolean;
+    /**
+     * Whether the viewer holds `manage_pay_rates` («БХ-2c»). A post's rate is
+     * a pay rule: the server refuses a moved rate without it, so the row's and
+     * the new-post form's «Ставка» are drawn disabled with the reason and the
+     * form sends no rate (the post lands on the default one). Required, so a
+     * caller cannot forget to say it.
+     */
+    canManageRates: boolean;
 }) {
     const toast = useToast();
     const queryClient = useQueryClient();
@@ -634,7 +653,8 @@ export default function SpecializationsPanel({
         }
         const options: CreatePostOptions = {};
         if (newGroup) options.groupCode = newGroup;
-        if (newRate) options.payRateId = Number(newRate);
+        // «БХ-2c»: without the rules' right no rate is sent at all.
+        if (newRate && canManageRates) options.payRateId = Number(newRate);
         if (newSource.startsWith(FROM_POST_PREFIX)) {
             options.rightsFromPost = newSource.slice(FROM_POST_PREFIX.length);
         } else if (newSource === FROM_PERSON) {
@@ -693,8 +713,10 @@ export default function SpecializationsPanel({
                     />
                     <Select
                         label="Ставка"
-                        value={newRate}
+                        value={canManageRates ? newRate : ''}
                         onChange={(e) => setNewRate(e.target.value)}
+                        disabled={!canManageRates}
+                        {...(canManageRates ? {} : { hint: RATES_LOCKED_REASON })}
                         options={[
                             {
                                 value: '',
@@ -789,6 +811,7 @@ export default function SpecializationsPanel({
                                     onRights={setRightsSpec}
                                     retirePending={retireMut.isPending}
                                     ratePending={rateMut.isPending}
+                                    mayRate={canManageRates}
                                     onRetire={(s) =>
                                         retireMut.mutate({ id: s.id, isRetired: !s.is_retired })
                                     }

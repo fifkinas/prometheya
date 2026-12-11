@@ -54,6 +54,7 @@ import {
     draftChanged,
     draftFromCard,
     emptyCardDraft,
+    NORMS_LOCKED_REASON,
     parseCount,
     parseLengthCm,
     parseWeight,
@@ -106,6 +107,12 @@ interface BatteryCardModalProps {
     cells: BatteryCell[];
     /** `manage_system` — every write behind this modal asks for it. */
     canManage: boolean;
+    /**
+     * `manage_pay_rates` («БХ-2c»): a norm write asks for it beside
+     * `manage_system`. Without it the norms are drawn disabled with the
+     * reason, and a new card, which is born with its norm, cannot be saved.
+     */
+    canManageRates: boolean;
     canViewWarehouse: boolean;
     canManageWarehouse: boolean;
     onClose: () => void;
@@ -184,6 +191,7 @@ export default function BatteryCardModal({
     batteries,
     cells,
     canManage,
+    canManageRates,
     canViewWarehouse,
     canManageWarehouse,
     onClose,
@@ -572,6 +580,13 @@ export default function BatteryCardModal({
         clash !== undefined ||
         (editing && problem !== null);
 
+    // «БХ-2c»: a keeper of the cards without the rules' right edits everything
+    // but the norms. The «діє з» date appears only beside a norm that moved,
+    // and a locked norm cannot move, so the dates are locked with it. A new
+    // card is born with its soldering norm: it is not saved at all.
+    const normsLocked = canManage && !canManageRates;
+    const newCardLocked = normsLocked && card === null;
+
     return (
         <>
             <Modal
@@ -597,11 +612,16 @@ export default function BatteryCardModal({
                                     className="flex-1"
                                     onClick={() => attemptSave(draft.is_active)}
                                     isLoading={saveMutation.isPending}
-                                    disabled={blocked}
+                                    disabled={blocked || newCardLocked}
                                 >
                                     <Save size={16} aria-hidden="true" />
                                     Зберегти
                                 </Button>
+                                {newCardLocked && (
+                                    <span className="text-sm text-ink-muted">
+                                        {NORMS_LOCKED_REASON}
+                                    </span>
+                                )}
                                 {/* «Или удалить полностью, или поместить в архив» — the
                                     owner's own two options, side by side, at the place
                                     somebody looks for a delete. The archive is the same
@@ -781,6 +801,7 @@ export default function BatteryCardModal({
                                     label="Норма паяння (шт/зміну)"
                                     type="tel"
                                     inputMode="numeric"
+                                    disabled={normsLocked}
                                     value={draft.norm}
                                     onChange={(e) =>
                                         setDraft({
@@ -808,6 +829,7 @@ export default function BatteryCardModal({
                                     label="Норма зварювання (шт/зміну)"
                                     type="tel"
                                     inputMode="numeric"
+                                    disabled={normsLocked}
                                     value={draft.norm_weld}
                                     onChange={(e) =>
                                         setDraft({
@@ -827,6 +849,10 @@ export default function BatteryCardModal({
                                 />
                             </div>
                         </div>
+
+                        {normsLocked && (
+                            <p className="m-0 text-xs text-ink-muted">{NORMS_LOCKED_REASON}</p>
+                        )}
 
                         {/* «У-5b» (13.11.2026): only soldering and welding have
                             a norm — the owner's word. Assembly and testing count

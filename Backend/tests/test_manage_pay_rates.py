@@ -10,7 +10,9 @@ Pinned here: the right's place among the others, the code floor matching the
 seed, the accountant refused every moved write while every other holder of the
 payroll still writes, the refusal under view-as unchanged, and the migration
 on a filled database -- a hand-made bundle, a personal grant and a personal
-revoke of `export_salary`.
+revoke of `export_salary`. Since «БХ-2c» (11.12.2026) also the one enforced
+pair: `manage_pay_rates` does not act without `export_salary`, whichever way
+the payroll went missing, and comes back with it.
 """
 
 import importlib.util
@@ -436,3 +438,82 @@ async def test_down_strips_both_arrays_and_up_twice_adds_nothing(db, make_worker
     assert await one(db, MIGRATION.GRANT_ARM, **bundle) == 0
     assert await one(db, MIGRATION.REVOKE_ARM, **bundle) == 0
     assert await holders(db) == before
+
+
+# ---------------------------------------------------------------------------
+# «БХ-2c»: the rules do not act without the payroll (`HARD_REQUIRES`)
+# ---------------------------------------------------------------------------
+
+SESSION = "/api/v1/foreman/check-session"
+
+
+async def a_rules_desk(db) -> str:
+    """A hand-made bundle holding the rules and the door, without the payroll."""
+    code = f"rules_{uuid.uuid4().hex[:6]}"
+    db.add(
+        Role(
+            code=code,
+            label_uk=f"Стіл правил {code}",
+            rank=4,
+            display_order=961,
+            is_builtin=False,
+            is_management=True,
+            long_session=True,
+        )
+    )
+    await db.flush()
+    for right in (Permission.ACCESS_CONTROL_PANEL, RIGHT):
+        db.add(RolePermission(role_code=code, permission_code=right.value))
+    await db.flush()
+    await refresh_roles(db)
+    return code
+
+
+async def test_a_personal_revoke_of_the_payroll_takes_the_rules_along(
+    client, db, make_worker, auth_cookie
+):
+    """The director's word about one person and money holds on every route:
+    the bundle still holds both rights, the person holds neither."""
+    clerk = await make_worker("hr", revoked_permissions=[Permission.EXPORT_SALARY.value])
+    rate_id = await one(db, "SELECT id FROM pay_rates ORDER BY id LIMIT 1")
+    assert {RIGHT, Permission.EXPORT_SALARY} <= set(BUILTIN_ROLES["hr"].permissions)
+    held = permissions_for(clerk)
+    assert RIGHT not in held
+    assert Permission.EXPORT_SALARY not in held
+
+    renamed = {"label": f"Ставка {uuid.uuid4().hex[:6]}"}
+    refused = await client.patch(f"{RATES}/{rate_id}", json=renamed, headers=auth_cookie(clerk))
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == REFUSAL
+
+    session = await client.get(SESSION, headers=auth_cookie(clerk))
+    assert session.status_code == 200, session.text
+    listed = set(session.json()["permissions"])
+    assert RIGHT.value not in listed
+    assert Permission.EXPORT_SALARY.value not in listed
+
+    # The revoke lifted: both rights are back, and nothing else was written.
+    clerk.revoked_permissions = []
+    await db.flush()
+    assert {RIGHT, Permission.EXPORT_SALARY} <= set(permissions_for(clerk))
+    allowed = await client.patch(f"{RATES}/{rate_id}", json=renamed, headers=auth_cookie(clerk))
+    assert allowed.status_code == 200, allowed.text
+    session = await client.get(SESSION, headers=auth_cookie(clerk))
+    assert {RIGHT.value, Permission.EXPORT_SALARY.value} <= set(session.json()["permissions"])
+
+
+async def test_the_rules_on_a_bundle_act_with_a_personal_payroll_grant(db, make_worker):
+    code = await a_rules_desk(db)
+    desk = await make_worker(code, granted_permissions=[Permission.EXPORT_SALARY.value])
+
+    assert {RIGHT, Permission.EXPORT_SALARY} <= set(permissions_for(desk))
+
+
+async def test_the_rules_on_a_bundle_without_the_payroll_do_not_act(db, make_worker):
+    code = await a_rules_desk(db)
+    desk = await make_worker(code)
+
+    held = permissions_for(desk)
+    assert RIGHT not in held
+    # The door the bundle holds is untouched: only the pair is enforced.
+    assert Permission.ACCESS_CONTROL_PANEL in held

@@ -635,9 +635,12 @@ async def test_a_senior_resets_own_people_only_and_never_himself(
     db, client, auth_cookie, make_worker
 ):
     # The rules' right granted to him personally (the «БХ-2a» review): the
-    # reach rule is what this test reads, not the door.
+    # reach rule is what this test reads, not the door. With the payroll it
+    # needs since «БХ-2c» (`HARD_REQUIRES`), or the rules would not act.
     senior = await make_worker(
-        "senior", specialization="senior_welder", granted_permissions=["manage_pay_rates"]
+        "senior",
+        specialization="senior_welder",
+        granted_permissions=["export_salary", "manage_pay_rates"],
     )
     welder = await make_worker(specialization="welder")
     solderer = await make_worker(specialization="solderer", full_name="Паяльщик Іван")
@@ -664,9 +667,12 @@ async def test_a_reset_asks_for_the_rules_right_beside_the_correction(
     from `max(start, reset_from)`), so it changes pay by rule. «Бригадир» holds
     `correct_production` and not `manage_pay_rates`: refused, naming the
     missing right, nothing written. The same post with the rules' right granted
-    personally resets the same person."""
+    personally (with the payroll it needs since «БХ-2c») resets the same
+    person."""
     foreman = await make_worker("sub_admin")
-    holder = await make_worker("sub_admin", granted_permissions=["manage_pay_rates"])
+    holder = await make_worker(
+        "sub_admin", granted_permissions=["export_salary", "manage_pay_rates"]
+    )
     welder = await make_worker(specialization="welder")
     assert Permission.CORRECT_PRODUCTION in permissions_for(foreman)
     assert Permission.MANAGE_PAY_RATES not in permissions_for(foreman)

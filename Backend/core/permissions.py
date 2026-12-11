@@ -609,6 +609,7 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
 # prerequisite stays a legal, saved state; the «Права» tab only says it does
 # nothing yet. Every section right of the control panel needs the door,
 # because the door is the route the sections are drawn on.
+# The one exception is `HARD_REQUIRES` below: a pair there is also enforced.
 PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
     Permission.VIEW_ALL_LOGS: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.VIEW_PRODUCTION: (Permission.ACCESS_CONTROL_PANEL,),
@@ -640,6 +641,27 @@ PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
         Permission.ACCESS_CONTROL_PANEL,
         Permission.OVERRIDE_ATTENDANCE,
     ),
+}
+
+# «БХ-2c» (P-194, 11.12.2026): the one dependency the server enforces.
+# `security.permissions_for` drops a right whose hard requirement is missing
+# from the effective set (`role_registry.hard_requires_dropped`), so a personal
+# revoke of «Завантажує зарплатну відомість» takes «Ставки та правила оплати»
+# with it on every route, and giving the payroll back brings the rules back:
+# nothing stored is rewritten.
+#
+# One pair and not the whole map above, by the census of 11.12.2026: the other
+# edges say where a control is drawn, not what the API allows, and two live
+# bundles hold rights without the door they name by design: the builtin `hr`,
+# whose rights act on «Люди» and a person's card, and the post bundle
+# «Груп лідер». Enforcing the map would strip them on the day it deployed.
+#
+# Adding a pair takes a census on the plant showing that nobody holds the right
+# without the other (or the owner's word that losing it is meant), the same
+# pair in PERMISSION_REQUIRES so the «Права» tab says it, and a test in
+# `tests/test_manage_pay_rates.py` or its own area.
+HARD_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
+    Permission.MANAGE_PAY_RATES: (Permission.EXPORT_SALARY,),
 }
 
 # A requirement that holds back one part of what a right opens, not all of it:

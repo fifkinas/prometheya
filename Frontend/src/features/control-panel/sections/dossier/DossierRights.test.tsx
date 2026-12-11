@@ -535,6 +535,89 @@ describe('DossierRights grouped, with the card switches', () => {
 });
 
 /**
+ * «БХ-2c» review: a right the hard pair holds back. The bundle holds the pay
+ * rules and the payroll, the payroll was revoked personally, so the rules are
+ * stored on and do not act. The row reads on, from `not_acting`, and the
+ * matrix's own hint names what it waits for.
+ */
+describe('DossierRights and a right the hard pair holds back', () => {
+    const PAY_HINT = 'Увімкнено, але не діє: потрібно «Завантажує зарплатну відомість»';
+    const payRights = (over: Partial<WorkerRights> = {}): Partial<WorkerRights> => ({
+        base: ['access_control_panel', 'export_salary', 'manage_pay_rates'],
+        revoked: ['export_salary'],
+        effective: ['access_control_panel'],
+        not_acting: ['manage_pay_rates'],
+        all_permissions: [
+            { code: 'access_control_panel', label: 'Відкриває панель керування' },
+            {
+                code: 'export_salary',
+                label: 'Завантажує зарплатну відомість',
+                requires: ['access_control_panel'],
+            },
+            {
+                code: 'manage_pay_rates',
+                label: 'Ставки та правила оплати',
+                requires: ['access_control_panel', 'export_salary'],
+            },
+        ],
+        viewer_permissions: ['access_control_panel', 'export_salary', 'manage_pay_rates'],
+        ...over,
+    });
+
+    it('draws the held-back right on, with the hint naming the payroll', async () => {
+        renderRights(payRights());
+
+        const rules = await screen.findByRole('switch', { name: /Ставки та правила оплати/ });
+        expect(rules).toBeChecked();
+        expect(
+            within(screen.getByTestId('permission-row-manage_pay_rates')).getByText(PAY_HINT),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByRole('switch', { name: /Завантажує зарплатну відомість/ }),
+        ).not.toBeChecked();
+    });
+
+    it('draws it off as before when nothing is held back', async () => {
+        renderRights(payRights({ not_acting: [], revoked: ['export_salary', 'manage_pay_rates'] }));
+
+        const rules = await screen.findByRole('switch', { name: /Ставки та правила оплати/ });
+        expect(rules).not.toBeChecked();
+        expect(screen.queryByText(PAY_HINT)).toBeNull();
+    });
+
+    it('reads the tab again when a click holds back another row', async () => {
+        const acting = payRights({
+            revoked: [],
+            effective: ['access_control_panel', 'export_salary', 'manage_pay_rates'],
+            not_acting: [],
+        });
+        renderRights(acting);
+        const payroll = await screen.findByRole('switch', {
+            name: /Завантажує зарплатну відомість/,
+        });
+        expect(screen.queryByText(PAY_HINT)).toBeNull();
+        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights(payRights()));
+        vi.mocked(adminApi.setWorkerPermission).mockResolvedValue({
+            status: 'success',
+            data: {
+                changed: true,
+                sessions_ended: 1,
+                granted: [],
+                revoked: ['export_salary'],
+                effective: ['access_control_panel'],
+                not_acting: ['manage_pay_rates'],
+            },
+        });
+
+        await userEvent.click(payroll);
+
+        expect(await screen.findByText(PAY_HINT)).toBeInTheDocument();
+        expect(adminApi.getWorkerRights).toHaveBeenCalledTimes(2);
+        expect(screen.getByRole('switch', { name: /Ставки та правила оплати/ })).toBeChecked();
+    });
+});
+
+/**
  * «СК-48»: the switch «Вхід без QR-коду» on a password post. The card draws
  * what the server sent — nothing on a floor post, a grey switch with the
  * reason for a reader who may not move it — and a refused write leaves the

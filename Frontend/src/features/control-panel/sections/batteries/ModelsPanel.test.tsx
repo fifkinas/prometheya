@@ -102,6 +102,7 @@ function draw(batteries = CATALOGUE, entry = '/panel/production/batteries') {
                     isLoading={false}
                     cells={CELLS}
                     canManage
+                    canManageRates
                     canViewWarehouse={false}
                     canManageWarehouse={false}
                 />

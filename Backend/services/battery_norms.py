@@ -58,8 +58,10 @@ from sqlalchemy import case, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.errors import ValidationError
+from core.errors import ForbiddenError, ValidationError
 from core.norms import NORM_TASKS, NormedTask
+from core.permissions import Permission
+from core.security import permissions_for
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import BatteryConfig, BatteryNorm, Worker
 
@@ -76,6 +78,27 @@ TASK_LABEL: dict[NormedTask, str] = {
 }
 
 UNKNOWN_TASK_REFUSAL = "Невідомий етап для норми батареї"
+
+# «БХ-2c» (P-194.2, 11.12.2026): a norm is a pay rule. The premium is output
+# over the norm, so a lower norm raises it for everybody who makes the battery,
+# and a norm dated in the past reprices days already worked. Writing one asks
+# for MANAGE_PAY_RATES beside the card's own MANAGE_SYSTEM.
+NORM_RIGHT_REFUSAL = (
+    "Норму виробітку задає лише той, хто має право «Ставки та правила оплати»: "
+    "вона входить у розрахунок премії. Попросіть директора або керівника зміни."
+)
+
+
+def assert_may_set(actor: Worker, code: str | None = None) -> None:
+    """Refuse a norm write to anybody without the pay rules («БХ-2c»).
+
+    The one check the three request paths share (a card save, a new card, the
+    catalogue import), each calling it once before its first write and only
+    when a norm is really written. `code` lets the import mark the refusal as
+    a refused file.
+    """
+    if Permission.MANAGE_PAY_RATES not in permissions_for(actor):
+        raise ForbiddenError(NORM_RIGHT_REFUSAL, code=code)
 
 
 def normed(task: str) -> NormedTask:
@@ -199,6 +222,9 @@ async def set_norm(
     and does not reach today, so it leaves the column alone. The card must have
     an id (flush a new one first). Nothing is committed here. A task code
     without a norm -- assembly, testing, anything else -- is refused («У-5b»).
+
+    No rights are checked here: the migration, the seeds and scripts call it.
+    A request path that writes a norm asks `assert_may_set` first («БХ-2c»).
     """
     task = normed(task_code)
     if norm is not None and norm <= 0:

@@ -14,6 +14,7 @@ import {
     type SystemRolesPayload,
 } from '@/api/staff.api';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
+import { RATES_LOCKED_REASON } from '@/features/control-panel/sections/payments/payments.utils';
 
 vi.mock('@/api/staff.api', () => ({
     staffApi: {
@@ -53,7 +54,9 @@ const GROUPS = [
     { code: 'management', label: 'Керівництво' },
 ];
 
-function renderPanel(props: { canEditBundles?: boolean; canManageSystem?: boolean } = {}) {
+function renderPanel(
+    props: { canEditBundles?: boolean; canManageSystem?: boolean; canManageRates?: boolean } = {},
+) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -64,7 +67,8 @@ function renderPanel(props: { canEditBundles?: boolean; canManageSystem?: boolea
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<SpecializationsPanel {...props} />, { wrapper });
+    // A holder of the rules unless a test says otherwise («БХ-2c»).
+    return render(<SpecializationsPanel canManageRates {...props} />, { wrapper });
 }
 
 type Bundle = SystemRolesPayload['data'][number];
@@ -319,6 +323,41 @@ describe('SpecializationsPanel', () => {
                 expect.objectContaining({ payRateId: 1 }),
             );
         });
+    });
+
+    it('draws the rates disabled with the reason, and sends none, without the rules («БХ-2c»)', async () => {
+        vi.mocked(staffApi.createSpecialization).mockResolvedValue({
+            status: 'success',
+            data: { id: 3, value: 'фрезерувальник', label: 'Фрезерувальник' },
+        });
+        renderPanel({ canManageRates: false });
+
+        const row = await screen.findByLabelText('Ставка посади: мотальник');
+        // Disabled, never hidden: the keeper of posts still sees the rate.
+        expect(row).toBeDisabled();
+        expect(row).toHaveValue('2');
+        expect(row).toHaveAccessibleDescription(RATES_LOCKED_REASON);
+        const form = screen.getByLabelText('Ставка');
+        expect(form).toBeDisabled();
+        expect(form).toHaveAccessibleDescription(RATES_LOCKED_REASON);
+
+        await userEvent.type(screen.getByLabelText('Назва нової посади'), 'Фрезерувальник');
+        await userEvent.click(screen.getByRole('button', { name: /Додати$/ }));
+
+        await waitFor(() => {
+            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник', {});
+        });
+        expect(staffApi.setSpecializationRate).not.toHaveBeenCalled();
+    });
+
+    it('keeps the rates live for a holder of the rules', async () => {
+        renderPanel({ canManageRates: true });
+
+        const row = await screen.findByLabelText('Ставка посади: мотальник');
+        expect(row).toBeEnabled();
+        expect(row).not.toHaveAccessibleDescription(RATES_LOCKED_REASON);
+        expect(screen.getByLabelText('Ставка')).toBeEnabled();
+        expect(screen.queryByText(RATES_LOCKED_REASON)).not.toBeInTheDocument();
     });
 
     it('creates a post from the trimmed name alone — rights are a second act', async () => {

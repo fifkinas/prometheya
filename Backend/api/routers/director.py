@@ -2181,10 +2181,10 @@ async def replace_battery_bonuses(
 ):
     """Rewrite what each post earns per unit above the norm on this battery.
 
-    Full replacement, the same contract as the components beside it. **Nothing
-    computes with these rows yet** — the payroll that reads them is «З-7» — and
-    the editor says so in as many words, because a field that looks like it
-    changes pay and does not is worse than no field at all.
+    Full replacement, the same contract as the components beside it. The
+    service also asks for `manage_pay_rates` («БХ-2c»): a bonus is a pay rule.
+    **Nothing computes with these rows yet**: the payroll that reads them is
+    «З-7», and the panel has no editor for them yet.
     """
     data = await director_batteries.replace_bonuses(db, battery_id, payload.bonuses, current_user)
     return {"status": "success", "data": data}
@@ -2315,8 +2315,10 @@ async def import_batteries(
     # not exceptions at all, they are rows of the report below.
     sheet = await asyncio.to_thread(battery_import.read_sheet, raw)
 
+    # «БХ-2c»: a file that writes a norm asks for the pay rules too; the
+    # preview and the apply refuse it as a refused file (403, `REFUSED`).
     if dry_run:
-        report = await battery_import.preview(db, sheet, _validate_merged_card)
+        report = await battery_import.preview(db, sheet, current_user, _validate_merged_card)
     else:
         report = await battery_import.apply(
             db,

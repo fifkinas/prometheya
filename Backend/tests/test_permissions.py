@@ -668,6 +668,72 @@ def test_every_requirement_names_a_right_that_exists_and_never_loops():
         assert needed in PERMISSION_REQUIRES[permission], "часткова вимога — теж вимога"
 
 
+def test_every_hard_requirement_is_also_a_hint():
+    """«БХ-2c»: every guard has its hint, so the «Права» tab says why a right
+    held without its pair does nothing (`missingHint`)."""
+    from core.permissions import HARD_REQUIRES, PERMISSION_REQUIRES
+
+    assert HARD_REQUIRES, "the one enforced pair is gone"
+    for permission, needs in HARD_REQUIRES.items():
+        for needed in needs:
+            assert needed in PERMISSION_REQUIRES.get(permission, ()), (permission, needed)
+
+
+def test_no_shipped_bundle_holds_a_right_without_its_hard_requirement():
+    """The seed and the code floor: a bundle that broke the pair would lose
+    the right on every route the day it shipped, without a word."""
+    from core.permissions import HARD_REQUIRES
+
+    for code, role in BUILTIN_ROLES.items():
+        held = set(role.permissions)
+        for permission, needs in HARD_REQUIRES.items():
+            if permission in held:
+                assert set(needs) <= held, (code, permission)
+
+
+def test_a_right_without_its_hard_requirement_does_not_act(make_worker_obj):
+    """`permissions_for` drops it; nothing stored is rewritten, so giving the
+    requirement back brings the right back."""
+    clerk = make_worker_obj(system_role="hr")
+    assert {Permission.EXPORT_SALARY, Permission.MANAGE_PAY_RATES} <= set(permissions_for(clerk))
+
+    clerk.revoked_permissions = [Permission.EXPORT_SALARY.value]
+    held = permissions_for(clerk)
+    assert Permission.EXPORT_SALARY not in held
+    assert Permission.MANAGE_PAY_RATES not in held
+    # Everything else the bundle holds still acts.
+    assert Permission.MANAGE_POSTS in held
+
+    clerk.revoked_permissions = []
+    assert {Permission.EXPORT_SALARY, Permission.MANAGE_PAY_RATES} <= set(permissions_for(clerk))
+
+
+def test_the_hard_drop_repeats_to_a_fixed_point_and_keeps_the_order(monkeypatch):
+    from core import role_registry
+    from core.role_registry import hard_requires_dropped
+
+    held = [
+        Permission.VIEW_ALL_LOGS,
+        Permission.MANAGE_PAY_RATES,
+        Permission.ACCESS_CONTROL_PANEL,
+    ]
+    assert hard_requires_dropped(held) == [
+        Permission.VIEW_ALL_LOGS,
+        Permission.ACCESS_CONTROL_PANEL,
+    ]
+    assert hard_requires_dropped([*held, Permission.EXPORT_SALARY]) == [
+        *held,
+        Permission.EXPORT_SALARY,
+    ]
+    # A chain: a right that needs a dropped right drops too.
+    chain = {
+        Permission.MANAGE_PAY_RATES: (Permission.EXPORT_SALARY,),
+        Permission.VIEW_ALL_LOGS: (Permission.MANAGE_PAY_RATES,),
+    }
+    monkeypatch.setattr(role_registry, "HARD_REQUIRES", chain)
+    assert hard_requires_dropped(held) == [Permission.ACCESS_CONTROL_PANEL]
+
+
 def test_every_panel_section_right_requires_the_door():
     from core.permissions import PANEL_SECTION_RIGHTS, PERMISSION_GROUPS, PERMISSION_REQUIRES
 

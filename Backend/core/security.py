@@ -25,6 +25,7 @@ from core.role_registry import (
     BUILTIN_ROLES,
     SUPERVISOR_RANK,
     external_only_dropped,
+    hard_requires_dropped,
     is_external_role,
     password_2fa_roles,
     permissions_for_role,
@@ -305,8 +306,10 @@ def permissions_for(user: "Worker") -> list[Permission]:
     The bundle's grants, plus the person's own granted_permissions, minus
     their revoked_permissions — in that order, so a revocation beats a bundle
     row and a grant never resurrects what was revoked (the CHECK constraint
-    keeps the two arrays disjoint anyway). Every consumer — route guards, the
-    WebSocket subscribe check, session responses — must call this rather than
+    keeps the two arrays disjoint anyway). Then the external-only drop, and
+    since «БХ-2c» the one hard pair (`permissions.HARD_REQUIRES`). Every
+    consumer - route guards, the WebSocket subscribe check, session
+    responses - must call this rather than
     reading a role map, or the per-person overlay silently stops applying
     there. The old is_elite override lives on as an ordinary
     ACCESS_CONTROL_PANEL row in granted_permissions.
@@ -316,14 +319,40 @@ def permissions_for(user: "Worker") -> list[Permission]:
     after every edit and on a 60 s timer; the two arrays are columns of the
     Worker row already in hand.
     """
+    # «БХ-2c»: the one enforced dependency (`permissions.HARD_REQUIRES`).
+    # `manage_pay_rates` does not act while `export_salary` is absent, so a
+    # personal revoke of the payroll takes the pay rules with it everywhere.
+    held = hard_requires_dropped(_switched_on(user))
+    return list(ordered_permissions(held))
+
+
+def _switched_on(user: "Worker") -> list[Permission]:
+    """What the stored state switches on: the bundle, the overlay, the external-only drop.
+
+    Everything `permissions_for` does except the hard pairs, so the two
+    agree by construction on every right no pair holds back.
+    """
     perms = set(permissions_for_role(user.system_role))
     perms |= _overlay(user, "granted_permissions")
     perms -= _overlay(user, "revoked_permissions")
     # «ЗВ-4»: an external-only right counts on an outside partner's bundle
     # only, so a `granted_permissions` row written past the service on a staff
     # card opens nothing (`role_registry.EXTERNAL_ONLY_PERMISSIONS`).
-    held = external_only_dropped(perms, is_external_role(user.system_role))
-    return list(ordered_permissions(held))
+    return external_only_dropped(perms, is_external_role(user.system_role))
+
+
+def held_back_by_hard_pairs(user: "Worker") -> list[Permission]:
+    """The rights this person's stored state switches on that a hard pair holds back.
+
+    «БХ-2c» review: the dossier's «Права» tab draws a row from what acts, so
+    `manage_pay_rates` stored on beside a revoked `export_salary` read as
+    switched off, and pressing it «on» journalled a grant over nothing. The
+    tab draws these rows as on, and its hint says what they wait for.
+    `permissions_for` stays the only answer to what acts. Synchronous like
+    it, in declaration order, empty for almost everybody.
+    """
+    acting = set(permissions_for(user))
+    return list(ordered_permissions(p for p in _switched_on(user) if p not in acting))
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:

@@ -22,7 +22,7 @@ from core.errors import ForbiddenError
 from core.permissions import Permission
 from core.security import permissions_for
 from core.timeutils import now_kyiv
-from database.models import AdminActionLog, Worker, WorkerSession
+from database.models import AdminActionLog, Worker, WorkerJournalEntry, WorkerSession
 from services.admin_rights import set_worker_permission, worker_rights_payload
 
 pytestmark = pytest.mark.db
@@ -290,3 +290,136 @@ async def test_a_programmer_card_blocks_nothing(db, make_worker):
     payload = await worker_rights_payload(db, other.id, programmer)
 
     assert set(payload["blocked"]) == {Permission.VIEW_FLOOR.value}
+
+
+# «БХ-2c» review: a right the hard pair holds back. `hr` holds both pay rights
+# by its bundle; with the payroll revoked personally, the pay rules are stored
+# on and do not act. The tab reads them from `not_acting`, and a press there
+# compares the stored switch, never `effective`.
+RULES = Permission.MANAGE_PAY_RATES.value
+PAYROLL = Permission.EXPORT_SALARY.value
+
+
+async def _person_journal(db, worker_id: int) -> list[str]:
+    rows = await db.execute(
+        select(WorkerJournalEntry.details).where(WorkerJournalEntry.worker_id == worker_id)
+    )
+    return list(rows.scalars().all())
+
+
+async def _rules_held_back(make_worker) -> Worker:
+    person = await make_worker(role="hr", revoked_permissions=[PAYROLL])
+    assert Permission.MANAGE_PAY_RATES not in permissions_for(person)
+    return person
+
+
+async def test_a_right_the_pair_holds_back_is_reported_as_not_acting(db, make_worker):
+    director = await make_worker(role="super_admin")
+    person = await _rules_held_back(make_worker)
+
+    payload = await worker_rights_payload(db, person.id, director)
+
+    assert RULES not in payload["effective"]
+    assert PAYROLL not in payload["effective"]
+    assert payload["not_acting"] == [RULES]
+    ordinary = await worker_rights_payload(db, (await make_worker(role="hr")).id, director)
+    assert ordinary["not_acting"] == []
+
+
+async def test_pressing_a_held_back_right_on_is_a_no_op_that_writes_nothing(db, make_worker):
+    """The reviewer's case: the right is already in the base, nothing to do."""
+    director = await make_worker(role="super_admin")
+    person = await _rules_held_back(make_worker)
+
+    result = await set_worker_permission(db, person.id, RULES, True, director)
+
+    assert result == {"changed": False, "sessions_ended": 0}
+    assert await _journal(db) == []
+    assert await _person_journal(db, person.id) == []
+    assert person.granted_permissions in (None, [])
+    assert person.revoked_permissions == [PAYROLL]
+
+
+async def test_switching_a_held_back_right_off_and_on_again_is_stored_and_journalled(
+    db, make_worker
+):
+    director = await make_worker(role="super_admin")
+    person = await _rules_held_back(make_worker)
+    db.add(_session(person, "held-back-keeps-this-one"))
+    await db.flush()
+    version = person.token_version or 0
+
+    off = await set_worker_permission(db, person.id, RULES, False, director)
+
+    assert off["changed"] is True
+    assert RULES in off["revoked"]
+    assert off["sessions_ended"] == 0, "нічого, що діяло, не забрано"
+    assert (person.token_version or 0) == version
+    assert off["not_acting"] == []
+    assert await _journal(db) == [
+        f"Знято право «Ставки та правила оплати»: {person.full_name} (окремо від посади)"
+    ]
+
+    on = await set_worker_permission(db, person.id, RULES, True, director)
+
+    assert on["changed"] is True
+    assert RULES not in on["revoked"]
+    assert RULES not in on["effective"]
+    assert on["not_acting"] == [RULES]
+    assert sorted(await _journal(db)) == sorted(
+        [
+            f"Знято право «Ставки та правила оплати»: {person.full_name} (окремо від посади)",
+            f"Надано право «Ставки та правила оплати»: {person.full_name} (окремо від посади)",
+        ]
+    )
+    assert len(await _person_journal(db, person.id)) == 2
+
+
+async def test_giving_the_payroll_back_brings_the_rules_back(db, make_worker):
+    director = await make_worker(role="super_admin")
+    person = await _rules_held_back(make_worker)
+
+    result = await set_worker_permission(db, person.id, PAYROLL, True, director)
+
+    assert result["changed"] is True
+    assert {PAYROLL, RULES} <= set(result["effective"])
+    assert result["not_acting"] == []
+
+
+async def test_revoking_the_payroll_ends_sessions_and_holds_the_rules_back(db, make_worker):
+    director = await make_worker(role="super_admin")
+    person = await make_worker(role="hr")
+    db.add(_session(person, "payroll-revoke-ends-this-one"))
+    await db.flush()
+
+    result = await set_worker_permission(db, person.id, PAYROLL, False, director)
+
+    assert result["changed"] is True
+    assert result["sessions_ended"] == 1
+    assert person.token_version == 1
+    assert RULES not in result["effective"]
+    assert result["not_acting"] == [RULES]
+
+
+async def test_an_ordinary_double_click_writes_once_each_way(db, make_worker):
+    """The stored-switch test keeps the old guarantees on an ordinary right."""
+    director = await make_worker(role="super_admin")
+    worker = await make_worker(role="worker")
+
+    first = await set_worker_permission(db, worker.id, PANEL, True, director)
+    again = await set_worker_permission(db, worker.id, PANEL, True, director)
+    assert first["changed"] is True
+    assert again == {"changed": False, "sessions_ended": 0}
+
+    off = await set_worker_permission(db, worker.id, PANEL, False, director)
+    off_again = await set_worker_permission(db, worker.id, PANEL, False, director)
+    assert off["changed"] is True
+    assert off_again == {"changed": False, "sessions_ended": 0}
+
+    assert sorted(await _journal(db)) == sorted(
+        [
+            f"Надано право «Відкриває панель керування»: {worker.full_name} (окремо від посади)",
+            f"Знято право «Відкриває панель керування»: {worker.full_name} (окремо від посади)",
+        ]
+    )
+    assert worker.granted_permissions == [] and worker.revoked_permissions == []

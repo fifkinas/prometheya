@@ -288,6 +288,7 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
             canExportSalary={can('export_salary')}
             canViewActionLogs={can('view_action_logs')}
             canManagePosts={can('manage_posts')}
+            canManageRates={can('manage_pay_rates')}
             canAssignRoles={can('assign_roles')}
             canOverrideAttendance={can('override_attendance')}
             canViewProduction={can('view_production')}
@@ -520,9 +521,13 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
                         <SpecializationsPanel
                             canManageSystem={can('manage_system')}
                             canEditBundles={can('assign_roles')}
+                            canManageRates={can('manage_pay_rates')}
                         />
                     ) : (
-                        <SpecializationsPanel canEditBundles={false} />
+                        <SpecializationsPanel
+                            canEditBundles={false}
+                            canManageRates={can('manage_pay_rates')}
+                        />
                     );
             }
 
@@ -558,6 +563,7 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
                 <BatteriesTab
                     section={CATALOG_TAB[tab] ?? 'models'}
                     canManage={can('manage_system')}
+                    canManageRates={can('manage_pay_rates')}
                     canViewWarehouse={can('view_warehouse')}
                     canManageWarehouse={can('manage_warehouse')}
                 />

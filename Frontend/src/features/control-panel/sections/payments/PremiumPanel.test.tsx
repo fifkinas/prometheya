@@ -169,7 +169,7 @@ describe('«Оплати → Премії»', () => {
  * with the reason; the list of people stays as it is.
  */
 describe('«Оплати → Премії» without the right to change the rules', () => {
-    const REASON = 'Змінювати ставки може директор або керівник зміни';
+    const REASON = 'Змінювати ставки може той, хто має право «Ставки та правила оплати»';
 
     it('draws the three fields and the button disabled, with the reason', async () => {
         vi.mocked(premiumApi.getPeople).mockResolvedValue({
