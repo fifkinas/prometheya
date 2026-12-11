@@ -9,6 +9,7 @@ import { staffApi } from '@/api/staff.api';
 import { directorKeys, staffKeys } from '@/api/queryKeys';
 import { EmptyState, Input, Modal } from '@/components/ui';
 import { compareWorkers } from '@/lib/roles';
+import { QUESTION_LIMIT } from '@/features/assistant/useHandedQuestion';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 import type { TabId } from './nav';
@@ -45,7 +46,30 @@ interface GlobalSearchProps {
      */
     sections?: readonly TabId[];
     onGo: (target: SearchTarget) => void;
+    /**
+     * «ПМ-2f» (plan P-199 D2): given only to a session whose «Асистент» is
+     * open and configured. Without it there is no row and no sentence about
+     * the assistant, never a disabled row.
+     */
+    onAsk?: (text: string) => void;
 }
+
+/** The start of the row that hands the query to the assistant (D3). */
+export const ASK_ROW = 'Запитати асистента';
+/** The row's second line: the question is placed, not sent (D1). */
+export const ASK_HINT =
+    "Питання з'явиться в полі асистента. Перевірте його і натисніть «Запитати».";
+/** Added to the opening state for a session that may ask (D3). */
+export const ASK_INVITE = 'Питання словами можна передати асистенту.';
+const OPENING =
+    'Введіть частину назви або прізвища: знайдемо людину, батарею, матеріал, посаду чи принтер і одразу відкриємо потрібний розділ.';
+/** Two letters are a fragment of a surname, not a question. */
+const ASK_MIN = 3;
+/** The query as the row quotes it; the whole of it is what is handed over. */
+const ASK_SHOWN = 80;
+
+const quoted = (text: string) =>
+    text.length > ASK_SHOWN ? `${text.slice(0, ASK_SHOWN - 1)}…` : text;
 
 /** Ukrainian folds through the locale, never through code points. */
 const fold = (value: string) => value.toLocaleLowerCase('uk');
@@ -82,6 +106,7 @@ export default function GlobalSearch({
     permissions,
     sections,
     onGo,
+    onAsk,
 }: GlobalSearchProps) {
     const [query, setQuery] = useState('');
     const [cursor, setCursor] = useState(0);
@@ -282,6 +307,13 @@ export default function GlobalSearch({
 
     const flat = useMemo(() => groups.flatMap((g) => g.hits), [groups]);
 
+    // «ПМ-2f»: the row that hands the query to the assistant is the last row
+    // the cursor walks, after every hit: with hits the cursor still starts on
+    // the first of them, and with none it starts on this row.
+    const question = query.trim();
+    const asking = onAsk !== undefined && question.length >= ASK_MIN;
+    const rowCount = flat.length + (asking ? 1 : 0);
+
     // A palette that remembers last time's query is a palette that opens
     // showing yesterday's answer. Cleared on the way out rather than from an
     // effect on `isOpen`, so there is no render in which the box is stale.
@@ -329,20 +361,33 @@ export default function GlobalSearch({
         close();
     };
 
+    // The panel opens «Асистент» with the text in its field; nothing is sent
+    // from here (D1). The whole query goes, cut to what the field holds.
+    const ask = () => {
+        onAsk?.(question.slice(0, QUESTION_LIMIT));
+        close();
+    };
+
     const onKeyDown = (event: React.KeyboardEvent) => {
-        if (flat.length === 0) return;
+        if (rowCount === 0) return;
         if (event.key === 'ArrowDown') {
             event.preventDefault();
-            moveCursor((cursor + 1) % flat.length);
+            moveCursor((cursor + 1) % rowCount);
         } else if (event.key === 'ArrowUp') {
             event.preventDefault();
-            moveCursor((cursor - 1 + flat.length) % flat.length);
+            moveCursor((cursor - 1 + rowCount) % rowCount);
         } else if (event.key === 'Enter') {
             event.preventDefault();
             const hit = flat[cursor];
             if (hit) go(hit);
+            else if (asking && cursor === flat.length) ask();
         }
     };
+
+    const rowClass = (isOnCursor: boolean) =>
+        `flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors ${
+            isOnCursor ? 'border-accent bg-accent/10' : 'border-line bg-canvas hover:border-accent'
+        }`;
 
     return (
         <Modal isOpen={isOpen} onClose={close} title="Пошук по панелі" size="lg">
@@ -369,7 +414,7 @@ export default function GlobalSearch({
                     {query.trim() === '' && (
                         <EmptyState
                             title="Що шукаємо?"
-                            description="Введіть частину назви або прізвища — знайдемо людину, батарею, матеріал, посаду чи принтер і одразу відкриємо потрібний розділ."
+                            description={onAsk ? `${OPENING} ${ASK_INVITE}` : OPENING}
                         />
                     )}
 
@@ -402,11 +447,7 @@ export default function GlobalSearch({
                                                 setCursor(flat.findIndex((h) => h.id === hit.id))
                                             }
                                             onClick={() => go(hit)}
-                                            className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors ${
-                                                isOnCursor
-                                                    ? 'border-accent bg-accent/10'
-                                                    : 'border-line bg-canvas hover:border-accent'
-                                            }`}
+                                            className={rowClass(isOnCursor)}
                                         >
                                             <span className="flex min-w-0 flex-col">
                                                 <span className="truncate text-sm font-semibold text-ink">
@@ -425,6 +466,29 @@ export default function GlobalSearch({
                             </div>
                         </section>
                     ))}
+
+                    {/* A real button like the hits, so a touch and Tab reach it
+                        too. Its heading is drawn only under hits: alone, it
+                        stands under «Нічого не знайдено». */}
+                    {asking && (
+                        <section className="mb-4 last:mb-0">
+                            {flat.length > 0 && <h3 className="overline mb-2">Асистент</h3>}
+                            <button
+                                type="button"
+                                data-hit
+                                onMouseEnter={() => setCursor(flat.length)}
+                                onClick={ask}
+                                className={rowClass(cursor === flat.length)}
+                            >
+                                <span className="flex min-w-0 flex-col">
+                                    <span className="truncate text-sm font-semibold text-ink">
+                                        {ASK_ROW}: «{quoted(question)}»
+                                    </span>
+                                    <span className="text-xs text-ink-muted">{ASK_HINT}</span>
+                                </span>
+                            </button>
+                        </section>
+                    )}
                 </div>
             </div>
         </Modal>

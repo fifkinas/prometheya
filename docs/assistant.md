@@ -293,6 +293,48 @@ wait and no paid request. A request per question would make the person wait
 several seconds after every press and spend five to ten requests on one
 round, each counted by the day's question limit and the pending lock.
 
+## «Пошук» hands a question over («ПМ-2f», plan P-199)
+
+The owner, 11.12.2026, asked why the panel has both a search and an
+assistant. They answer different things: the search (Ctrl+K,
+`GlobalSearch`) jumps to a person, battery, material, post, printer or
+device already on screen, at once, free, and nothing leaves the plant; the
+assistant answers in sentences, paid, in seconds, through an outside
+service. Both stay, linked by one row.
+
+- **The row.** `PanelApp` gives the search `onAsk` only for a session whose
+  «Асистент» is open and configured (the right and a key); without it there
+  is no row and no sentence, never a disabled row. A query of three
+  characters or more after trimming gets «Запитати асистента: «…»» (the
+  query cut to 80 characters with «…») and under it «Питання з'явиться в
+  полі асистента. Перевірте його і натисніть «Запитати».». With nothing
+  found it stands under «Нічого не знайдено» and holds the cursor; with hits
+  it is the last row, under its own heading «Асистент», reachable by the
+  arrows, and the cursor still starts on the first hit. It is a real button,
+  so Tab and a touch reach it. The opening state «Що шукаємо?» adds
+  «Питання словами можна передати асистенту.».
+- **It fills the field; it does not send (D1).** The search is where
+  surnames are typed, and Enter is a reflex there. A mistyped surname finds
+  nothing, the row is then the only one, and one reflex Enter would send a
+  person's name to the outside service and spend a question of the day. In
+  the field the text stands under the composer's own «Не пишіть імена,
+  телефони та суми оплат…» and leaves only by the person's «Запитати». The
+  cost is one more Enter.
+- **How the text travels (D4).** In memory, once: `PanelApp` holds it in its
+  state and hands it down through `HandedQuestionContext`; the screen takes
+  it with `useHandedQuestion` (`features/assistant/useHandedQuestion.ts`).
+  Never in the address and never in browser storage, because a query may be
+  a name. From another section the screen opens on a new conversation with
+  the text in the field, the focus there and the caret at the end. An open
+  «Асистент» keeps its conversation: an empty field takes the text, a field
+  that holds text keeps it and gets the new text after an empty line. The
+  text is cut to the field's 2000. The slot is emptied as the screen takes
+  it, so a remount brings nothing back.
+
+Tests: `GlobalSearch.test.tsx` (the row), `useHandedQuestion.test.tsx` (the
+field), `PanelApp.ask.test.tsx` (when the row is offered, and that the
+address, history and storage never hold the text).
+
 ## Not in v1
 
 Export of an answer, a button that focuses a field, workers and tablets,
