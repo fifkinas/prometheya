@@ -250,19 +250,23 @@ function CodeForPerson({ code }: { code: string }) {
 
 /**
  * «Відкрити вікно для пароля»: the hour and the six digits, for an account
- * with no password and no live code («СК-54»). The same button for a partner
- * and a plant account; the code it gives is drawn by `CodeForPerson`.
+ * with no password («СК-54»). The same button for a partner and a plant
+ * account; the code it gives is drawn by `CodeForPerson`. While a code is
+ * live (the standing's road `code_live`) it is «Дати новий код»: a lost or
+ * misread code is replaced at once, and the old one stops working.
  */
 function FirstPasswordHour({
     isLoading,
     onOpen,
     windowRunning,
     openUntil,
+    codeLive,
 }: {
     isLoading: boolean;
     onOpen: () => void;
     windowRunning: boolean;
     openUntil: string | null;
+    codeLive: boolean;
 }) {
     return (
         <div>
@@ -274,15 +278,19 @@ function FirstPasswordHour({
                 onClick={onOpen}
             >
                 <Clock size={16} aria-hidden="true" />
-                Відкрити вікно для пароля
+                {codeLive ? 'Дати новий код' : 'Відкрити вікно для пароля'}
             </Button>
             <p className="mt-2 text-xs text-ink-muted">
-                {windowRunning && openUntil
+                {codeLive && openUntil
                     ? `Вікно відкрите до ${untilLabel(openUntil)}. Людина на сайті вводить свій ` +
-                      'номер телефону, код від вас і новий пароль. Код втрачено або він більше не ' +
-                      'діє - кнопка дасть новий, коли старий перестане діяти.'
-                    : 'Пароля ще немає. Кнопка відкриває годину й показує код: прочитайте його ' +
-                      'людині, і вона придумає пароль на сайті.'}
+                      'номер телефону, код від вас і новий пароль. Код втрачено - кнопка дасть ' +
+                      'новий, а попередній перестане діяти.'
+                    : windowRunning && openUntil
+                      ? `Вікно відкрите до ${untilLabel(openUntil)}. Людина на сайті вводить ` +
+                        'свій номер телефону, код від вас і новий пароль. Код втрачено або він ' +
+                        'більше не діє - кнопка дасть новий.'
+                      : 'Пароля ще немає. Кнопка відкриває годину й показує код: прочитайте ' +
+                        'його людині, і вона придумає пароль на сайті.'}
             </p>
         </div>
     );
@@ -774,6 +782,7 @@ export default function DossierRights({
                                         onOpen={onReopenFirstPassword}
                                         windowRunning={windowRunning}
                                         openUntil={openUntil}
+                                        codeLive={rights.sign_in?.road === 'code_live'}
                                     />
                                 ) : (
                                     <p className="text-xs text-ink-muted">

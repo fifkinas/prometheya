@@ -54,6 +54,7 @@ function renderRights(
         firstPasswordCode?: string;
         canClearTelegram?: boolean;
         onClearTelegram?: () => void;
+        onReopenFirstPassword?: () => void;
     } = {},
 ) {
     vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights(over));
@@ -279,6 +280,52 @@ describe('DossierRights and the one road to a password', () => {
         expect(status).toHaveTextContent(
             'Читайте код лише людині, яку впізнаєте: особисто або знайомим голосом.',
         );
+    });
+
+    it('gives a new code while one is live, and says the old one stops working', async () => {
+        const onOpen = vi.fn();
+        renderRights(
+            {
+                has_password: false,
+                first_password_open: true,
+                first_password_open_until: '2026-12-11T09:15:00+02:00',
+                sign_in: { road: 'code_live' },
+            },
+            false,
+            true,
+            { onReopenFirstPassword: onOpen },
+        );
+
+        const button = await screen.findByRole('button', { name: 'Дати новий код' });
+        expect(
+            screen.queryByRole('button', { name: 'Відкрити вікно для пароля' }),
+        ).not.toBeInTheDocument();
+        expect(
+            screen.getByText(
+                /^Вікно відкрите до \d{2}:\d{2}\. Людина на сайті вводить свій номер телефону, код від вас і новий пароль\. Код втрачено - кнопка дасть новий, а попередній перестане діяти\.$/,
+            ),
+        ).toBeInTheDocument();
+        await userEvent.setup().click(button);
+        expect(onOpen).toHaveBeenCalledTimes(1);
+    });
+
+    it('opens the window for a dead code and a shut window alike', async () => {
+        for (const road of ['code_dead', 'window_shut']) {
+            const view = renderRights(
+                {
+                    has_password: false,
+                    first_password_open: road === 'code_dead',
+                    sign_in: { road },
+                },
+                false,
+                true,
+            );
+            expect(
+                await screen.findByRole('button', { name: 'Відкрити вікно для пароля' }),
+            ).toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'Дати новий код' })).toBeNull();
+            view.unmount();
+        }
     });
 
     it('does not read out a code once the hour has shut', async () => {

@@ -384,6 +384,17 @@ export const WorkerRightsSchema = z.object({
      * sentence «до 14:35».
      */
     first_password_open: z.boolean().optional(),
+    /**
+     * The sign-in standing («СК-52»), as far as the card reads it today: the
+     * road to a first password. `code_live` makes the hour's button «Дати
+     * новий код» («СК-54»). Optional and loose, so a rolled-back server, or a
+     * standing with more fields than this, still parses.
+     */
+    sign_in: z
+        .object({ road: z.string().nullable().optional() })
+        .passthrough()
+        .nullable()
+        .optional(),
     base: z.array(z.string()),
     granted: z.array(z.string()),
     revoked: z.array(z.string()),

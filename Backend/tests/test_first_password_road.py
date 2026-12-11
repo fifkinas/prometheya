@@ -31,7 +31,7 @@ from core.role_registry import refresh_roles
 from database.models import Worker
 from services import sign_in_standing as sis
 from services import telegram_service
-from services.admin_roles import CODE_STILL_LIVE, WINDOW_KEEPER_REFUSAL
+from services.admin_roles import WINDOW_KEEPER_REFUSAL
 from services.auth_service import (
     FIRST_WINDOW_CODE_FAILS_PREFIX,
     FIRST_WINDOW_CODE_MAX_FAILS,
@@ -39,6 +39,9 @@ from services.auth_service import (
     FIRST_WINDOW_CODE_REFUSAL,
     PROMOTED_BY_A_CODE,
     RESET_BY_A_CODE,
+    first_password_code_matches,
+    issue_first_password_code,
+    spend_first_password_code,
 )
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
@@ -254,15 +257,78 @@ async def test_the_reset_returns_the_code_once(client, db, make_worker, auth_coo
     # Only a digest stays behind: the six digits are in this answer alone.
     stored = await redis_client.get(f"{FIRST_WINDOW_CODE_PREFIX}{person.id}")
     assert stored and data["code"] not in str(stored)
-    again = await client.post(
-        f"/api/v1/admin/worker/{person.id}/reopen-first-password", headers=auth_cookie(director)
-    )
-    assert again.status_code == 409, again.text
-    assert again.json()["detail"].startswith(CODE_STILL_LIVE.split("{t}")[0])
-    assert data["code"] not in again.text
     # The person's own chat is told the code road, never the hall.
     to_person = [body for chat, body in outbox.sent if chat == person.tg_chat_id]
     assert len(to_person) == 1 and RESET_BY_A_CODE in to_person[0]
+
+
+# ---------------------------------------------------------------------------
+# A lost code is replaced at once (review F1)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_new_code_while_one_is_live_kills_the_old_and_sets_the_password(
+    client, db, make_worker, auth_cookie
+):
+    person = await _passwordless(db, make_worker, "plant")
+    keeper = await make_worker("shift_lead")
+    url = f"/api/v1/admin/worker/{person.id}/reopen-first-password"
+    old = (await client.post(url, headers=auth_cookie(keeper))).json()["data"]["code"]
+    wrong = f"{(int(old) + 1) % 1_000_000:06d}"
+    assert await first_password_code_matches(person.id, wrong) is False
+
+    again = await client.post(url, headers=auth_cookie(keeper))
+
+    assert again.status_code == 200, again.text
+    new = again.json()["data"]["code"]
+    assert await redis_client.get(f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{person.id}") is None
+    ticket = (await _identify(client, person.phone))["login_ticket"]
+    if new != old:
+        stale = await _set_first(client, ticket, old)
+        assert stale.status_code == 403, stale.text
+        assert stale.json()["detail"] == FIRST_WINDOW_CODE_REFUSAL
+    made = await _set_first(client, ticket, new)
+    assert made.status_code == 200, made.text
+    assert verify_secret(NEW_PASSWORD, (await _reload(db, person.id)).password_hash)
+
+
+async def test_a_non_keeper_gets_no_new_code_either(client, db, make_worker, auth_cookie):
+    person = await _passwordless(db, make_worker, "plant")
+    keeper = await make_worker("shift_lead")
+    url = f"/api/v1/admin/worker/{person.id}/reopen-first-password"
+    code = (await client.post(url, headers=auth_cookie(keeper))).json()["data"]["code"]
+
+    refused = await client.post(url, headers=auth_cookie(await make_worker("hr")))
+
+    assert refused.status_code == 403, refused.text
+    assert await first_password_code_matches(person.id, code) is True
+
+
+# ---------------------------------------------------------------------------
+# The peek: the promotion screen's check that consumes nothing (review F2)
+# ---------------------------------------------------------------------------
+
+
+async def test_a_right_peek_consumes_nothing(make_worker):
+    person = await make_worker("hr", password_hash=None)
+    code = await issue_first_password_code(person.id)
+
+    assert await first_password_code_matches(person.id, code) is True
+    assert await first_password_code_matches(person.id, code) is True
+    assert await spend_first_password_code(person.id, code) is True
+    assert await first_password_code_matches(person.id, code) is False
+
+
+async def test_the_peek_counts_misses_and_five_kill_the_code(make_worker):
+    person = await make_worker("hr", password_hash=None)
+    code = await issue_first_password_code(person.id)
+    wrong = f"{(int(code) + 1) % 1_000_000:06d}"
+
+    for _ in range(FIRST_WINDOW_CODE_MAX_FAILS):
+        assert await first_password_code_matches(person.id, wrong) is False
+
+    assert await first_password_code_matches(person.id, code) is False
+    assert await redis_client.get(f"{FIRST_WINDOW_CODE_PREFIX}{person.id}") is None
 
 
 # ---------------------------------------------------------------------------

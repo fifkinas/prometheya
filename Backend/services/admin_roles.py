@@ -36,7 +36,7 @@ from core.role_registry import (
 from core.security import permissions_for
 from core.sessions import revoke_all, revoke_others, revoke_table_sessions
 from core.spec_registry import ensure_specs_fresh
-from core.timeutils import as_aware, now_kyiv, to_kyiv
+from core.timeutils import as_aware, now_kyiv
 from database.models import (
     AdminActionLog,
     Role,
@@ -75,14 +75,6 @@ NOTHING_TO_CLEAR = "Telegram не прив'язано — очищати ніч�
 # lead and the director for the tablet's fifteen minutes; the hour and its
 # code are theirs now for every account, a partner's included.
 WINDOW_KEEPER_REFUSAL = "Вікно для пароля відкривають лише керівник зміни і директор"
-
-# Why «Відкрити вікно для пароля» refuses while a code still works: the code
-# was shown once, to the keeper who opened the hour, and a second one would
-# leave two people holding digits for the same account.
-CODE_STILL_LIVE = (
-    "Код для пароля ще діє до {t}: людина вводить його на сайті. Новий код можна дати, "
-    "коли цей перестане діяти."
-)
 
 # Why a reset refuses an account that has no password («СК-52», P-187.2, D3):
 # there is nothing to take. Until then a bound chat let it through, and the
@@ -734,12 +726,17 @@ async def reopen_first_password_window(
     HR opened it; there is no hour without a code now, and the code is read
     to the person by somebody who knows them, so it is the keeper's alone.
 
-    Refused while a code still works (`CODE_STILL_LIVE`): it was shown once,
-    to whoever opened the hour, and a second would put two sets of digits on
-    one account. A dead code (the hour open, the code gone or killed) is the
-    card's «дайте новий код», and this button is how it is given.
+    A press while a code still works re-mints: a new hour and a new code, and
+    the old code dies, because `issue_first_password_code` replaces the digest
+    and clears the miss count, so exactly one code ever works. Refusing it
+    would lock the person out for up to an hour whenever the keeper closed the
+    card or misread a digit, the 09.12 trap again. Whether a code was live is
+    read BEFORE the mint, so the journal says «попередній скасовано» only then.
+    A dead code (the hour open, the code gone or killed) is the card's «дайте
+    новий код», and this button is how it is given too.
 
-    Bounded by the shared `worker_password` limiter, as the reset is.
+    Bounded by the shared `worker_password` limiter, as the reset is: that is
+    the only bound on re-minting.
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id).with_for_update())
     worker = res.scalar_one_or_none()
@@ -765,19 +762,20 @@ async def reopen_first_password_window(
             "скиньте пароль, якщо його забуто.",
         )
     until = worker.first_password_open_until
-    if (
+    replaced = bool(
         until is not None
         and as_aware(until) > now_kyiv()
         and await redis_client.exists(f"{FIRST_WINDOW_CODE_PREFIX}{worker.id}")
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail=CODE_STILL_LIVE.format(t=to_kyiv(as_aware(until)).strftime("%H:%M")),
-        )
+    )
 
     hour = await open_hour_with_code(worker)
     hours = int(FIRST_PASSWORD_WINDOW.total_seconds() // 3600)
-    opened = f"Відкрив вікно для пароля '{worker.full_name}' (№{worker.unique_code}) на {hours} год"
+    who = f"'{worker.full_name}' (№{worker.unique_code})"
+    opened = (
+        f"Дав новий код для пароля {who} на {hours} год (попередній скасовано)"
+        if replaced
+        else f"Відкрив вікно для пароля {who} на {hours} год"
+    )
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
@@ -813,10 +811,13 @@ async def reopen_first_password_window(
     )
     # The account's keepers hear of every hour opened on it («СК-48»), now for
     # a partner too: the hour is one road for everybody.
+    named = f"«{worker.full_name}» (№{worker.unique_code})"
     await power_watch.announce(
         db,
         current_user,
-        f"відкрив вікно для пароля «{worker.full_name}» (№{worker.unique_code}) на {hours} год",
+        f"дав новий код для пароля {named} на {hours} год (попередній скасовано)"
+        if replaced
+        else f"відкрив вікно для пароля {named} на {hours} год",
     )
     return hour.as_payload()
 

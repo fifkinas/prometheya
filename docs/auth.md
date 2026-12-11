@@ -326,7 +326,7 @@ This paragraph used to end «the window is short by construction: it opens at th
 - the switch «Вхід без QR-коду» («СК-48»): its card block, `PUT /admin/worker/{id}/entry-without-qr`, `services/entry_without_qr.py` and `auth_service.remote_first_password`. The column `workers.entry_without_qr` stays in the schema, unread (no migration); `tests/test_first_password_road.py` keeps it unread;
 - the hall's door: «Відчинити вхід без пароля на 15 хвилин» (`_open_the_tablet`, `TABLET_DOOR_WINDOW`, `keeper_window_open`), the bound chat as a key at a table's screen (`screen_opens_for`, `promoted_at_screen`), and the hall branch of the first password. A table's code is a worker's door only: a password account with no password is refused there with `PROMOTED_BY_A_CODE` or `RESET_BY_A_CODE`, the same sentences its chat hears after a promotion or a reset;
 - HR's partner hour: «Відкрити вікно для пароля» is the keeper's (`MANAGE_SYSTEM` on the route, then `is_password_keeper`, 403 `WINDOW_KEEPER_REFUSAL` «Вікно для пароля відкривають лише керівник зміни і директор»), because there is no hour without a code and the code is read by somebody who knows the person;
-- a lost code waits: the button refuses 409 `CODE_STILL_LIVE` while a code still works (it was shown once, to whoever opened the hour), and gives a new one once the code is dead, by the five misses or the clock.
+- a lost code is replaced at once (review F1, 11.12.2026): while a code is live (the standing's road `code_live`) the card's button reads «Дати новий код», and a press re-mints: a new hour, a new code, and the old one dies, because `issue_first_password_code` replaces the digest and clears the miss count, so exactly one code ever works. A 409 that made the person wait out the hour was the 09.12 trap again. Whether a code was live is read before the mint, and then the «Паролі» line, the person's journal and the keepers' `power_watch` line say «Дав новий код для пароля … (попередній скасовано)». The `worker_password` limiter is the only bound. In `code_dead` and `window_shut` the button stays «Відкрити вікно для пароля». The phone panel (`AdminDashboard`) holds a promotion's code in a `Modal` («Код для людини», «Діє до HH:MM») until the person presses «Закрити»; it was a 60-second toast.
 
 **The uniform screen tells an office person the step (D1, D22).** `UnifiedLogin`'s «Потрібен код з екрана столу», the answer a worker, a stranger and a password account outside its hour share, gains one paragraph that is the same for every number: «Працюєте в офісі й входите за паролем? Перевірте номер. Якщо він правильний, пароля зараз немає: керівник зміни або директор відкриє вам вікно для нового пароля і прочитає код. Вхід з дому за паролем - лише для працівників цеху.» The home-door button stays on that screen: hiding it for a password number would tell the account kind apart and break the byte-identical answer, so the paragraph's last sentence says whom it is for. A number with a password never reaches this screen (it gets the password form). `promoted` with no ticket (an older server) lands here too, never on a silent form (D25, `UnifiedLogin.test.tsx`).
 
@@ -398,8 +398,13 @@ could set the password before its owner. Both are gone for a plant account.
   QR-кодом, пароля у вас немає» outside the password bundles and 409 «Пароль уже є — увійдіть з ним»
   to somebody who has one, and keeps the eight-character floor of «M2-20k». Since «СК-54» (P-187.4,
   D20) it also wants the hour open (403 `PROMOTION_WINDOW_SHUT`) and the keeper's six digits (403
-  `FIRST_WINDOW_CODE_REFUSAL`), spent before the password is written: the pending cookie was minted by
-  the worker's credential and proves no more than a phone number. The screen says «Вас підвищено: тепер
+  `FIRST_WINDOW_CODE_REFUSAL`): the pending cookie was minted by the worker's credential and proves no
+  more than a phone number. **Peek, send, spend** (review F2): `auth_service.first_password_code_matches`
+  checks the code first and consumes nothing (a miss counts, five kill the code, one private helper
+  shared with the spend so the two cannot drift); then the old chat's message goes out, and a refused
+  send answers 502 «…спробуйте ще раз» with the code still live; `spend_first_password_code` runs right
+  before `store_password`, and a false there (a re-mint, a second tab) drops the «Це не я» and refuses
+  403 `FIRST_WINDOW_CODE_REFUSAL`. The screen says «Вас підвищено: тепер
   ви входите за паролем. Придумайте його тут. Код вам прочитає керівник зміни або директор.» It clears the
   hour, the reset flag and the temporary-password gate, writes «Паролі»: «Придумав пароль після
   підвищення до «{post}»», lifts the lockout, and tells every `MANAGE_SYSTEM` holder with a chat

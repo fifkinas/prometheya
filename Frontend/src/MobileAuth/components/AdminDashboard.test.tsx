@@ -1,10 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AdminDashboard } from './AdminDashboard';
+import { AdminDashboard, PromotionCodeDialog } from './AdminDashboard';
+import type { FirstPasswordHour } from '@/api/admin.api';
+import { CODE_READ_RULE } from '@/features/auth/signInWords';
 import { authApi } from '@/api/authService';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
@@ -100,5 +103,46 @@ describe('AdminDashboard «Мій бейдж»', () => {
         await waitFor(() => expect(screen.getByText('Тест Керівник')).toBeInTheDocument());
         await act(async () => {});
         expect(screen.queryByRole('button', BUTTON)).toBeNull();
+    });
+});
+
+/**
+ * «СК-54»: the code a keeper's promotion answered is a state on this panel,
+ * not a toast. It was a 60-second toast; a keeper who looked away lost it.
+ */
+const HOUR: FirstPasswordHour = { code: '482913', open_until: '2026-12-11T10:15:00+02:00' };
+
+function CodeHarness() {
+    const [hour, setHour] = useState<FirstPasswordHour | null>(HOUR);
+    return <PromotionCodeDialog hour={hour} onClose={() => setHour(null)} />;
+}
+
+describe('PromotionCodeDialog', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('holds the code past the old toast time, with the rule and the hour', () => {
+        vi.useFakeTimers();
+        render(<CodeHarness />);
+
+        act(() => {
+            vi.advanceTimersByTime(120_000);
+        });
+
+        const shown = screen.getByTestId('promotion-code');
+        expect(shown).toHaveTextContent('482 913');
+        expect(shown).toHaveTextContent(CODE_READ_RULE);
+        expect(shown).toHaveTextContent('Діє до 10:15');
+        expect(screen.getByRole('dialog')).toHaveTextContent('Код для людини');
+    });
+
+    it('goes only when the person presses «Закрити»', async () => {
+        const user = userEvent.setup();
+        render(<CodeHarness />);
+
+        await user.click(screen.getByRole('button', { name: 'Закрити' }));
+
+        await waitFor(() => expect(screen.queryByTestId('promotion-code')).toBeNull());
     });
 });

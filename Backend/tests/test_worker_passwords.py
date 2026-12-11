@@ -35,12 +35,13 @@ from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Worker
-from services.admin_roles import CODE_STILL_LIVE, WINDOW_KEEPER_REFUSAL
+from services.admin_roles import WINDOW_KEEPER_REFUSAL
 from services.admin_service import (
     change_worker_password,
     reopen_first_password_window,
     reset_worker_password,
 )
+from services.auth_service import spend_first_password_code
 
 pytestmark = pytest.mark.db
 
@@ -485,16 +486,43 @@ class TestReopeningTheWindow:
             assert timedelta(minutes=55) < remaining <= timedelta(minutes=60)
             assert answer["code"]
 
-    async def test_a_live_code_is_not_given_twice(self, db, make_worker):
+    async def test_a_live_code_is_replaced_and_the_old_one_dies(self, db, make_worker):
+        """«СК-54» review F1: a lost or misread code is replaced at once; one
+        code ever works, so the old one is refused from that moment."""
         director = await make_worker("super_admin")
         manager = await make_worker("hr", password_hash=None, first_password_open_until=None)
+        first = await reopen_first_password_window(db, manager.id, director)
+        wrong = f"{(int(first['code']) + 1) % 1_000_000:06d}"
+        assert await spend_first_password_code(manager.id, wrong) is False
+        assert await redis_client.get(f"first_pw_code_fails:{manager.id}")
+
+        second = await reopen_first_password_window(db, manager.id, director)
+
+        assert second["code"]
+        # The re-mint clears the miss count with the old digest.
+        assert await redis_client.get(f"first_pw_code_fails:{manager.id}") is None
+        if second["code"] != first["code"]:
+            assert await spend_first_password_code(manager.id, first["code"]) is False
+        assert await spend_first_password_code(manager.id, second["code"]) is True
+
+    async def test_the_journal_says_the_old_code_was_cancelled_only_when_one_was_live(
+        self, db, make_worker
+    ):
+        director = await make_worker("super_admin")
+        manager = await make_worker(
+            "hr", full_name="Кадри Леся", password_hash=None, first_password_open_until=None
+        )
+
         await reopen_first_password_window(db, manager.id, director)
+        lines = [line for line in await _log_lines(db) if "Кадри Леся" in line]
+        assert lines and all("попередній скасовано" not in line for line in lines)
 
-        with pytest.raises(HTTPException) as raised:
-            await reopen_first_password_window(db, manager.id, director)
-
-        assert raised.value.status_code == 409
-        assert raised.value.detail.startswith(CODE_STILL_LIVE.split("{t}")[0])
+        await reopen_first_password_window(db, manager.id, director)
+        lines = [line for line in await _log_lines(db) if "Кадри Леся" in line]
+        assert any(
+            line.startswith("Дав новий код для пароля") and "(попередній скасовано)" in line
+            for line in lines
+        )
 
     async def test_a_dead_code_is_replaced(self, db, make_worker):
         director = await make_worker("super_admin")

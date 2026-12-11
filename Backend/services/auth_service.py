@@ -586,19 +586,20 @@ def _first_password_digest(worker_id: int, code: str) -> str:
     return hashlib.sha256(f"{worker_id}:{code}".encode()).hexdigest()
 
 
-async def spend_first_password_code(worker_id: int, given: str) -> bool:
-    """Whether `given` is the live code; a right one is spent, five wrong ones kill it."""
+async def _first_password_code_check(worker_id: int, given: str) -> bool | None:
+    """The one digest compare and miss count both doors share, so they cannot drift.
+
+    None when there is no live code; True on a match (nothing consumed here);
+    False on a miss, which is counted, and the fifth kills the code.
+    """
     key = f"{FIRST_WINDOW_CODE_PREFIX}{worker_id}"
     fails_key = f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{worker_id}"
     stored = await redis_get_str(key)
     if stored is None:
-        return False
+        return None
     digest = _first_password_digest(worker_id, "".join(given.split()))
     if secrets.compare_digest(stored, digest):
-        # GETDEL decides a race between two tabs: one password, one code.
-        spent = await redis_client.getdel(key)
-        await redis_client.delete(fails_key)
-        return bool(spent)
+        return True
     fails = await redis_client.incr(fails_key)
     if fails == 1:
         await redis_client.expire(fails_key, int(FIRST_PASSWORD_WINDOW.total_seconds()))
@@ -608,6 +609,26 @@ async def spend_first_password_code(worker_id: int, given: str) -> bool:
         # re-minted code clears it; a dead one is refused above, uncounted.
         await redis_client.delete(key)
     return False
+
+
+async def first_password_code_matches(worker_id: int, given: str) -> bool:
+    """Whether `given` is the live code, consuming nothing; a miss counts as in the spend.
+
+    The promotion screen peeks first, sends the old chat its message, and only
+    then spends: a Telegram refusal answers «спробуйте ще раз», and the code
+    the keeper read must still work for that retry.
+    """
+    return await _first_password_code_check(worker_id, given) is True
+
+
+async def spend_first_password_code(worker_id: int, given: str) -> bool:
+    """Whether `given` is the live code; a right one is spent, five wrong ones kill it."""
+    if await _first_password_code_check(worker_id, given) is not True:
+        return False
+    # GETDEL decides a race between two tabs: one password, one code.
+    spent = await redis_client.getdel(f"{FIRST_WINDOW_CODE_PREFIX}{worker_id}")
+    await redis_client.delete(f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{worker_id}")
+    return bool(spent)
 
 
 # 🔥 Asynchronous code generation (moved here for isolation and speed)

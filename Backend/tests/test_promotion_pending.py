@@ -37,6 +37,7 @@ from services.auth_service import (
     PROMOTED_BY_A_CODE,
     PROMOTION_WINDOW_SHUT,
     RESET_BY_A_CODE,
+    first_password_code_matches,
     process_login,
 )
 from services.ws_manager import manager
@@ -222,6 +223,58 @@ async def test_the_promotion_screen_wants_the_keepers_code(
     assert (await _reload(db, welder.id)).password_hash is None
     right = await client.post(PROMOTION_PASSWORD, json=_pw(welder), headers=phone)
     assert right.status_code == 200, right.text
+
+
+async def test_a_telegram_refusal_keeps_the_code_for_the_retry(
+    client, db, make_worker, auth_cookie, device_cookie, monkeypatch
+):
+    # Review F2: peek, send, spend. The 502 says «спробуйте ще раз», so the
+    # code the keeper read must still work for that retry.
+    chat = _chat()
+    welder = await make_worker("worker", tg_chat_id=chat)
+    phone = await device_cookie(welder)
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    async def refuse(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(telegram_service, "send_message", refuse)
+    failed = await client.post(PROMOTION_PASSWORD, json=_pw(welder), headers=phone)
+
+    assert failed.status_code == 502, failed.text
+    assert await first_password_code_matches(welder.id, CODES[welder.id]) is True
+    assert (await _reload(db, welder.id)).password_hash is None
+
+    async def deliver(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(telegram_service, "send_message", deliver)
+    retried = await client.post(PROMOTION_PASSWORD, json=_pw(welder), headers=phone)
+
+    assert retried.status_code == 200, retried.text
+    assert verify_secret(NEW_PASSWORD, (await _reload(db, welder.id)).password_hash)
+    assert await first_password_code_matches(welder.id, CODES[welder.id]) is False
+
+
+async def test_a_code_lost_between_the_peek_and_the_spend_sets_nothing(
+    client, db, make_worker, auth_cookie, device_cookie, monkeypatch
+):
+    # A re-mint by the keeper or a second tab in between: refused, nothing saved.
+    import api.routers.auth as auth_router
+
+    welder = await make_worker("worker")
+    phone = await device_cookie(welder)
+    await _promote(client, auth_cookie, make_worker, welder)
+
+    async def raced(worker_id, given):
+        return False
+
+    monkeypatch.setattr(auth_router, "spend_first_password_code", raced)
+    resp = await client.post(PROMOTION_PASSWORD, json=_pw(welder), headers=phone)
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == FIRST_WINDOW_CODE_REFUSAL
+    assert (await _reload(db, welder.id)).password_hash is None
 
 
 async def test_the_promotion_screen_is_shut_without_the_hour(

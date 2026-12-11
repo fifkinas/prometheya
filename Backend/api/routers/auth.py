@@ -101,6 +101,7 @@ from services.auth_service import (
     FIRST_WINDOW_CODE_REFUSAL,
     PERSON_SET_A_PASSWORD,
     PROMOTION_WINDOW_SHUT,
+    first_password_code_matches,
     identify_contact,
     issue_login_ticket,
     issue_telegram_ticket,
@@ -1638,13 +1639,17 @@ async def set_promotion_password(
     until = current_user.first_password_open_until
     if until is None or as_aware(until) <= now_kyiv():
         raise HTTPException(status_code=403, detail=PROMOTION_WINDOW_SHUT)
-    if not await spend_first_password_code(current_user.id, data.code):
+    # Peek, send, spend: a Telegram refusal below answers «спробуйте ще раз»,
+    # so the code the keeper read must survive it. The peek counts a miss and
+    # kills the code at five exactly as the spend does.
+    if not await first_password_code_matches(current_user.id, data.code):
         raise HTTPException(status_code=403, detail=FIRST_WINDOW_CODE_REFUSAL)
 
     # Before anything touches the row: a refused message unbinds the chat from a
     # session of its own (`telegram_service.handle_tg_error`), and that UPDATE
     # would wait on this transaction's lock for as long as the send waited on it.
     previous_chat = current_user.tg_chat_id
+    undo = None
     if previous_chat:
         undo = await telegram_binding.open_undo(current_user.id, previous_chat)
         told = await telegram_service.send_message(
@@ -1665,6 +1670,14 @@ async def set_promotion_password(
                 "натисніть /start і спробуйте ще раз.",
             )
         await telegram_binding.remember_previous_chat(current_user.id, previous_chat)
+
+    # The spend, right before the password lands. False here is a race (a
+    # re-mint by the keeper, a second tab): the «Це не я» just sent leads nowhere.
+    if not await spend_first_password_code(current_user.id, data.code):
+        if undo is not None:
+            await telegram_binding.drop_undo(undo)
+            await telegram_binding.forget_previous_chat(current_user.id)
+        raise HTTPException(status_code=403, detail=FIRST_WINDOW_CODE_REFUSAL)
 
     current_user.tg_chat_id = None
     current_user.tg_bound_device_id = None
