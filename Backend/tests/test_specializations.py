@@ -879,9 +879,7 @@ async def test_a_new_post_without_the_rules_lands_on_the_default_rate_only(
     assert named.status_code == 201, named.text
 
     label = f"Оператор В{suffix}"
-    refused = await client.post(
-        POSTS, json={"name": label, "pay_rate_id": other}, headers=headers
-    )
+    refused = await client.post(POSTS, json={"name": label, "pay_rate_id": other}, headers=headers)
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"] == POST_RATE_REFUSAL
     left = (

@@ -772,9 +772,9 @@ class TestTheNormRight:
         assert (card.display_name, card.norm) == ("Стара", 5)
         assert await _norm_rows(db) == rows_before
         journal = await db.execute(
-            select(func.count()).select_from(AdminActionLog).where(
-                AdminActionLog.action_type == "Імпорт"
-            )
+            select(func.count())
+            .select_from(AdminActionLog)
+            .where(AdminActionLog.action_type == "Імпорт")
         )
         assert journal.scalar_one() == 0
 
@@ -810,9 +810,7 @@ class TestTheNormRight:
         await _a_cell(db)
         card = await _a_battery(db, norm=5)
         lead = await make_worker("shift_lead")
-        assert {Permission.MANAGE_SYSTEM, Permission.MANAGE_PAY_RATES} <= set(
-            permissions_for(lead)
-        )
+        assert {Permission.MANAGE_SYSTEM, Permission.MANAGE_PAY_RATES} <= set(permissions_for(lead))
 
         await commit(db, one_card(Норма=8), lead)
 

@@ -713,9 +713,7 @@ async def a_card_keeper_without_the_rules(make_worker):
     return keeper
 
 
-async def test_a_card_save_that_moves_a_norm_is_refused_whole(
-    db, client, auth_cookie, make_worker
-):
+async def test_a_card_save_that_moves_a_norm_is_refused_whole(db, client, auth_cookie, make_worker):
     keeper = await a_card_keeper_without_the_rules(make_worker)
     card = await a_card(db, norm=5, display_name="Стара назва")
 
