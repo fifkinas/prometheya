@@ -463,7 +463,11 @@ describe("the person's rate", () => {
         renderPanel();
 
         expect(await screen.findByRole('button', { name: 'Задати особисту ставку' })).toBeEnabled();
-        expect(screen.queryByText('Змінювати ставки може той, хто має право «Ставки та правила оплати»')).toBeNull();
+        expect(
+            screen.queryByText(
+                'Змінювати ставки може той, хто має право «Ставки та правила оплати»',
+            ),
+        ).toBeNull();
     });
 
     it("shows the server's refusal as it came", async () => {
