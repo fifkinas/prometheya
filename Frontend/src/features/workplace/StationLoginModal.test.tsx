@@ -82,7 +82,9 @@ describe('StationLoginModal', () => {
     it('says where the table password is set, before anybody types («СК-55», E10)', () => {
         renderModal();
         expect(
-            screen.getByText('Пароль для стола задають у «Мій профіль» на телефоні або у відділі кадрів.'),
+            screen.getByText(
+                'Пароль для стола задають у «Мій профіль» на телефоні або у відділі кадрів.',
+            ),
         ).toBeInTheDocument();
     });
 
