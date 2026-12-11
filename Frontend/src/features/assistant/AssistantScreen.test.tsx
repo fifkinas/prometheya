@@ -7,7 +7,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { assistantApi, type AssistantMessage } from '@/api/assistant.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
-import AssistantScreen, { COMPOSER_NOTE, EMPTY, NO_KEY, UNAVAILABLE } from './AssistantScreen';
+import AssistantScreen, {
+    COMPOSER_NOTE,
+    EMPTY,
+    NO_KEY,
+    UNAVAILABLE,
+    WEB_OFF,
+} from './AssistantScreen';
+import { WEB_HINT } from './ClarifyForm';
 
 vi.mock('@/api/assistant.api', () => ({
     assistantApi: {
@@ -19,7 +26,8 @@ vi.mock('@/api/assistant.api', () => ({
     },
 }));
 
-const READY = { status: 'success', configured: true, can_manage: false };
+const READY = { status: 'success', configured: true, can_manage: false, web_search: false };
+const SEARCHING = { ...READY, web_search: true };
 
 const message = (over: Partial<AssistantMessage>): AssistantMessage => ({
     id: 1,
@@ -28,6 +36,9 @@ const message = (over: Partial<AssistantMessage>): AssistantMessage => ({
     text: null,
     reading: null,
     error_code: null,
+    source: null,
+    sources: null,
+    web_searches: 0,
     created_at: '2026-12-10T10:00:00+02:00',
     ...over,
 });
@@ -69,6 +80,7 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
             status: 'success',
             configured: false,
             can_manage: true,
+            web_search: false,
         });
         renderScreen();
         expect(await screen.findByText(NO_KEY)).toBeInTheDocument();
@@ -98,7 +110,9 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
         expect(field).toHaveValue('Скільки\nклею?');
         expect(assistantApi.ask).not.toHaveBeenCalled();
         await user.type(field, '{Enter}');
-        await waitFor(() => expect(assistantApi.ask).toHaveBeenCalledWith('Скільки\nклею?', null));
+        await waitFor(() =>
+            expect(assistantApi.ask).toHaveBeenCalledWith('Скільки\nклею?', null, 'panel'),
+        );
         expect(await screen.findByText('Читаю залишки складу…')).toBeInTheDocument();
         expect(field).toHaveValue('');
     });
@@ -145,5 +159,190 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
             'href',
             '/panel/warehouse/stock',
         );
+    });
+    const CLARIFYING = [
+        'Уточню два моменти.',
+        'Питання: Який струм розряду?',
+        'Варіанти: 10 А | 20 А | 30 А',
+        'Питання: Яка температура в цеху?',
+        'Варіанти: до 25 °C | до 40 °C',
+    ].join('\n');
+
+    function openClarifying(extra: Partial<AssistantMessage> = {}) {
+        vi.mocked(assistantApi.threads).mockResolvedValue([
+            {
+                id: 5,
+                title: 'Збірка 6S3P',
+                updated_at: '2026-12-11T10:00:00+02:00',
+                pending: false,
+            },
+        ]);
+        vi.mocked(assistantApi.thread).mockResolvedValue({
+            id: 5,
+            title: 'Збірка 6S3P',
+            updated_at: '2026-12-11T10:00:00+02:00',
+            messages: [
+                message({ id: 1, role: 'user', text: 'Зберіть мені 6S3P', source: 'panel' }),
+                message({ id: 2, text: CLARIFYING, ...extra }),
+            ],
+        });
+    }
+
+    it("draws the last answer's questions as chips; sending waits for one answer", async () => {
+        openClarifying();
+        vi.mocked(assistantApi.ask).mockResolvedValue({
+            status: 'success',
+            thread_id: 5,
+            question: message({ id: 3, role: 'user', text: 'x' }),
+            answer: message({ id: 4, status: 'pending' }),
+        });
+        const user = userEvent.setup();
+        renderScreen();
+        await user.click(await screen.findByRole('button', { name: 'Збірка 6S3P' }));
+        const send = await screen.findByRole('button', { name: 'Надіслати відповіді' });
+        expect(send).toBeDisabled();
+        const chip = screen.getByRole('button', { name: '20 А' });
+        await user.click(chip);
+        expect(chip).toHaveAttribute('aria-pressed', 'true');
+        expect(send).toBeEnabled();
+        await user.click(send);
+        await waitFor(() =>
+            expect(assistantApi.ask).toHaveBeenCalledWith(
+                [
+                    'Відповіді на уточнення:',
+                    '1. Який струм розряду? 20 А',
+                    '2. Яка температура в цеху? не важливо',
+                ].join('\n'),
+                5,
+                'panel',
+            ),
+        );
+    });
+
+    it('a typed answer wins over a chip, and «Відповісти без уточнень» says so', async () => {
+        openClarifying();
+        vi.mocked(assistantApi.ask).mockRejectedValue(new Error('Ліміт запитів вичерпано.'));
+        const user = userEvent.setup();
+        renderScreen();
+        await user.click(await screen.findByRole('button', { name: 'Збірка 6S3P' }));
+        await user.type(
+            await screen.findByLabelText('Своя відповідь на питання 2'),
+            'близько 30 °C',
+        );
+        await user.click(screen.getByRole('button', { name: 'Надіслати відповіді' }));
+        await waitFor(() =>
+            expect(assistantApi.ask).toHaveBeenCalledWith(
+                [
+                    'Відповіді на уточнення:',
+                    '1. Який струм розряду? не важливо',
+                    '2. Яка температура в цеху? близько 30 °C',
+                ].join('\n'),
+                5,
+                'panel',
+            ),
+        );
+        // A refused message keeps the marks and says why under the buttons.
+        expect(await screen.findByText('Ліміт запитів вичерпано.')).toBeInTheDocument();
+        expect(screen.getByLabelText('Своя відповідь на питання 2')).toHaveValue('близько 30 °C');
+        await user.click(screen.getByRole('button', { name: 'Відповісти без уточнень' }));
+        await waitFor(() =>
+            expect(assistantApi.ask).toHaveBeenLastCalledWith(
+                'Відповідайте без уточнень.',
+                5,
+                'panel',
+            ),
+        );
+    });
+
+    it("an earlier answer's questions stay plain text", async () => {
+        vi.mocked(assistantApi.threads).mockResolvedValue([
+            { id: 6, title: 'Стара', updated_at: '2026-12-11T10:00:00+02:00', pending: false },
+        ]);
+        vi.mocked(assistantApi.thread).mockResolvedValue({
+            id: 6,
+            title: 'Стара',
+            updated_at: '2026-12-11T10:00:00+02:00',
+            messages: [
+                message({ id: 1, role: 'user', text: 'Зберіть 6S3P' }),
+                message({ id: 2, text: CLARIFYING }),
+                message({ id: 3, role: 'user', text: 'Відповідайте без уточнень.' }),
+                message({ id: 4, text: 'Ось збірка.' }),
+            ],
+        });
+        const user = userEvent.setup();
+        renderScreen();
+        await user.click(await screen.findByRole('button', { name: 'Стара' }));
+        expect(await screen.findByText('Ось збірка.')).toBeInTheDocument();
+        expect(screen.getByText('Який струм розряду?')).toBeInTheDocument();
+        expect(screen.getByText('Варіанти: 10 А | 20 А | 30 А')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Надіслати відповіді' })).toBeNull();
+    });
+
+    it('offers «Де шукати» only while the search is on, and sends the pick', async () => {
+        vi.mocked(assistantApi.status).mockResolvedValue(SEARCHING);
+        vi.mocked(assistantApi.ask).mockResolvedValue({
+            status: 'success',
+            thread_id: 8,
+            question: message({ id: 1, role: 'user', text: 'Струм 21700?' }),
+            answer: message({ id: 2, status: 'pending' }),
+        });
+        vi.mocked(assistantApi.thread).mockResolvedValue({
+            id: 8,
+            title: 'Струм 21700?',
+            updated_at: '2026-12-11T10:00:00+02:00',
+            messages: [message({ id: 1, role: 'user', text: 'Струм 21700?' })],
+        });
+        const user = userEvent.setup();
+        renderScreen();
+        const web = await screen.findByRole('button', { name: 'В інтернеті' });
+        expect(screen.queryByText(WEB_HINT)).toBeNull();
+        await user.click(web);
+        expect(screen.getByText(WEB_HINT)).toBeInTheDocument();
+        await user.type(screen.getByLabelText('Питання асистенту'), 'Струм 21700?{Enter}');
+        await waitFor(() =>
+            expect(assistantApi.ask).toHaveBeenCalledWith('Струм 21700?', null, 'web'),
+        );
+    });
+
+    it('hides «Де шукати» while the search is off', async () => {
+        renderScreen();
+        expect(await screen.findByText(EMPTY)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'В інтернеті' })).toBeNull();
+    });
+
+    it('lists the cited pages as outside links, drops a non-http one, says web_off', async () => {
+        vi.mocked(assistantApi.threads).mockResolvedValue([
+            { id: 9, title: 'Даташит', updated_at: '2026-12-11T10:00:00+02:00', pending: false },
+        ]);
+        vi.mocked(assistantApi.thread).mockResolvedValue({
+            id: 9,
+            title: 'Даташит',
+            updated_at: '2026-12-11T10:00:00+02:00',
+            messages: [
+                message({ id: 1, role: 'user', text: 'Струм?', source: 'web' }),
+                message({
+                    id: 2,
+                    text: 'До 15 А.',
+                    web_searches: 1,
+                    sources: [
+                        { title: 'Datasheet TPM2B', url: 'https://maker.example/ds.pdf' },
+                        { title: 'Script', url: 'javascript:alert(1)' },
+                    ],
+                }),
+                message({ id: 3, role: 'user', text: 'А температура?', source: 'web' }),
+                message({ id: 4, status: 'failed', error_code: 'web_off' }),
+            ],
+        });
+        const user = userEvent.setup();
+        renderScreen();
+        await user.click(await screen.findByRole('button', { name: 'Даташит' }));
+        expect(await screen.findByText('Джерела з інтернету')).toBeInTheDocument();
+        const link = screen.getByRole('link', { name: 'Datasheet TPM2B' });
+        expect(link).toHaveAttribute('href', 'https://maker.example/ds.pdf');
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+        expect(screen.getByText('maker.example')).toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: 'Script' })).toBeNull();
+        expect(screen.getByText(WEB_OFF)).toBeInTheDocument();
     });
 });

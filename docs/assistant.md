@@ -67,6 +67,34 @@ Whatever a person types besides that is sent as typed.
 Tool results reach the model as JSON with a note that they are data; text in
 a material's name is a value, not an instruction (tested).
 
+**The internet search («ПМ-2b», off as shipped).** A question asked with «Де
+шукати» = «В інтернеті» offers the model only `battery_cards` and the API's
+own web search tool (`web_search_20260318`, `max_uses` 3,
+`allowed_callers: ["direct"]`, so the cap holds across `pause_turn` on every
+model). The model's search queries then go from Anthropic to the search
+service the API uses; the plant's server still talks to api.anthropic.com
+only. The instructions forbid the plant's name, clients, people, order
+numbers and figures in a query, and the composer says «З пошуком в інтернеті
+запит бачить і пошуковий сервіс: не пишіть назв клієнтів, імен і цифр
+заводу.» Text in a search result is data and never instructs (in the
+instructions). The pages an answer cites come back as citation objects; the
+server keeps at most eight unique http(s) `{title, url}` in
+`assistant_messages.sources`, and the page draws them under «Джерела з
+інтернету» as outside links (`rel="noopener noreferrer"`). A web question
+never gets the five plant-figure tools: the figures are read with «У
+панелі». If the organisation has not enabled the search in the service's
+console, the 400 the API answers is stored as `web_off`, drawn «Пошук в
+інтернеті не ввімкнено в обліковому записі сервісу. Скажіть тому, хто
+налаштовує асистента.» (enabled by default per the reference read
+11.12.2026; the owner step only if it was switched off).
+
+`battery_cards` (both sources, the right `view_all_logs` that opens
+«Каталог» for reading): up to five cards by a piece of the article or name,
+each with its cell (maker, model, chemistry, capacity, voltage, top current,
+datasheet address), the layout, weights, wire lengths and the pack's nominal
+voltage, capacity and energy worked out from them; without a text, the active
+articles. Never a price, a bonus, a norm or a person (the walk covers it).
+
 ## Limits
 
 | What | Default | Where |
@@ -81,12 +109,26 @@ a material's name is a value, not an instruction (tested).
 | Output tokens per request | 8 000 | `MAX_TOKENS` |
 | One answer, start to end | 60 s | `TIMEOUT_SECONDS` |
 | Question length | 2 000 characters | `MAX_QUESTION`, the table's CHECK |
+| Internet searches per Kyiv day, the whole plant (1 to 500) | 30 | «Система» card, `ck_assistant_settings_web_searches` |
+| Internet searches per answer | 3 | `WEB_SEARCH_TOOL["max_uses"]` |
+| One answer with the search, start to end | 180 s | `WEB_TIMEOUT_SECONDS`; the sweep waits 2 × that for it |
 
 Over either limit a question is refused before anything is stored:
-«Ліміт запитів на сьогодні вичерпано. Спробуйте завтра.» Cache reads are
+«Ліміт запитів на сьогодні вичерпано. Спробуйте завтра.» A web question is
+refused, also before anything is stored, with 409 «Пошук в інтернеті
+вимкнено.» while the switch is off and «Ліміт пошуків в інтернеті на сьогодні
+вичерпано. Запитайте з пошуком «У панелі» або завтра.» once today's searches
+(read from `usage.server_tool_use.web_search_requests` of every round) reach
+the cap. One answer can pass the cap by up to two searches: the count is
+checked when it is asked. Cache reads are
 shown on the card but not counted against the budget. The money line is the
 billed tokens times the typed price - an approximation, in whatever currency
-the price was typed in.
+the price was typed in. With «Ціна за 1000 пошуків» typed as well, the month's
+searches are added (the API's price read 11.12.2026: $10 per 1 000 searches,
+plus the tokens of what the search brings back); a search price alone shows
+no money, since the tokens would be missing from it. The card says how many
+answers with a search the budget carries at about 40 000 tokens each (the
+design's estimate, a hypothesis until a month of real answers is read).
 
 A failed answer (timeout, the API down, a refusal of the service) is stored
 as such and drawn «Сервіс відповідей недоступний. Спробуйте за хвилину»;
@@ -162,10 +204,16 @@ production technology), answered from the model's own knowledge.
 - Nothing new leaves the plant: the same request, the same host, the same
   limits. The model is told never to write a long dash.
 
-«ПМ-2b» (designed, not built) turns the two line words into a form with
-ready answers, adds «Де шукати» («У панелі» | «В інтернеті»), the internet
-search behind its own switch and daily cap, its sources and the catalogue
-tool. The write-out: plan P-195.
+«ПМ-2b» (plan P-195.3 to .5) turns the two line words into a form: in the
+last answer of a conversation each question's «Варіанти» are toggle chips
+with a field «Своя відповідь»; «Надіслати відповіді» sends `Відповіді на
+уточнення:` and one line `N. <питання> <відповідь>` per question (one left
+alone says «не важливо»), «Відповісти без уточнень» sends «Відповідайте без
+уточнень.». The marks stay until the server accepts the message. In an
+older answer the questions are plain text. The closing line is «Джерело:
+загальні знання моделі», «Джерело: каталог панелі» after the catalogue, or
+nothing after a search (the pages are listed). «Де шукати» and the search:
+«What leaves the plant» above.
 
 ## Not in v1
 

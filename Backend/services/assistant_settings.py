@@ -17,6 +17,12 @@ counting it would exhaust the budget on the thing caching exists to make cheap.
 The money line is that count times the typed price per million: an
 approximation (input and output are priced differently), said so in
 `docs/assistant.md`, and absent until a price is typed.
+
+The internet search («ПМ-2b», P-195.5) ships off. Its searches are counted per
+day beside the tokens, `web_searches`, from the API's own usage counter; the
+plant-wide cap «Пошуків на день» is checked against today's count before a
+question «В інтернеті» is stored. With «Ціна за 1000 пошуків» typed, the money
+line adds the month's searches at that price.
 """
 
 from dataclasses import dataclass
@@ -37,6 +43,14 @@ DEFAULT_MODEL = "claude-sonnet-5-5"
 DEFAULT_QUESTIONS_PER_DAY = 40
 DEFAULT_MONTHLY_TOKEN_BUDGET = 2_000_000
 DEFAULT_KEEP_DAYS = 90
+DEFAULT_WEB_SEARCHES_PER_DAY = 30
+
+
+class _Keep:
+    """A save's «leave this value as it is»: the card of «ПМ-1a» sends no search fields."""
+
+
+KEEP = _Keep()
 
 
 @dataclass(frozen=True)
@@ -50,6 +64,9 @@ class Settings:
     price_per_million: Decimal | None = None
     updated_at: str | None = None
     updated_by: str | None = None
+    web_search_enabled: bool = False
+    web_searches_per_day: int = DEFAULT_WEB_SEARCHES_PER_DAY
+    price_per_thousand_searches: Decimal | None = None
 
 
 FIELD_WORDS = {
@@ -58,6 +75,9 @@ FIELD_WORDS = {
     "monthly_token_budget": "токенів на місяць",
     "keep_days": "зберігати розмови, днів",
     "price_per_million": "ціна за мільйон токенів",
+    "web_search_enabled": "пошук в інтернеті",
+    "web_searches_per_day": "пошуків на день",
+    "price_per_thousand_searches": "ціна за 1000 пошуків",
 }
 
 
@@ -76,11 +96,16 @@ async def load(db: AsyncSession) -> Settings:
         price_per_million=row.price_per_million,
         updated_at=row.updated_at.isoformat() if row.updated_at else None,
         updated_by=row.updated_by,
+        web_search_enabled=row.web_search_enabled,
+        web_searches_per_day=row.web_searches_per_day,
+        price_per_thousand_searches=row.price_per_thousand_searches,
     )
 
 
 def _word(value: Any) -> str:
-    return "—" if value is None else str(value)
+    if isinstance(value, bool):
+        return "увімкнено" if value else "вимкнено"
+    return "-" if value is None else str(value)
 
 
 async def save(
@@ -92,20 +117,30 @@ async def save(
     keep_days: int,
     price_per_million: Decimal | None,
     actor: Worker,
+    web_search_enabled: bool | _Keep = KEEP,
+    web_searches_per_day: int | _Keep = KEEP,
+    price_per_thousand_searches: Decimal | _Keep | None = KEEP,
 ) -> Settings:
-    """Write the card's five values and journal what changed. No commit.
+    """Write the card's values and journal what changed. No commit.
 
     The values are checked by the table's constraints (invariant 9), whose
     Ukrainian sentences reach the card through `CONSTRAINT_MESSAGES`. An
-    unchanged save writes nothing.
+    unchanged save writes nothing. A search field left `KEEP` stays as it is.
     """
     before = await load(db)
-    after = {
+    after: dict[str, Any] = {
         "model": model,
         "questions_per_day": questions_per_day,
         "monthly_token_budget": monthly_token_budget,
         "keep_days": keep_days,
         "price_per_million": price_per_million,
+        "web_search_enabled": web_search_enabled,
+        "web_searches_per_day": web_searches_per_day,
+        "price_per_thousand_searches": price_per_thousand_searches,
+    }
+    after = {
+        name: getattr(before, name) if isinstance(value, _Keep) else value
+        for name, value in after.items()
     }
     changed = [name for name, value in after.items() if getattr(before, name) != value]
     if not changed:
@@ -147,6 +182,7 @@ async def add_usage(
     output_tokens: int = 0,
     cache_read_tokens: int = 0,
     cache_write_tokens: int = 0,
+    web_searches: int = 0,
 ) -> None:
     """Add to today's row, created on first use (invariant 8). No commit."""
     values = {
@@ -155,6 +191,7 @@ async def add_usage(
         "output_tokens": output_tokens,
         "cache_read_tokens": cache_read_tokens,
         "cache_write_tokens": cache_write_tokens,
+        "web_searches": web_searches,
     }
     table = AssistantUsageDay.__table__
     await db.execute(
@@ -167,8 +204,18 @@ async def add_usage(
     )
 
 
+async def searches_today(db: AsyncSession) -> int:
+    """The plant's internet searches today: what «Пошуків на день» is checked against."""
+    count = (
+        await db.execute(
+            select(AssistantUsageDay.web_searches).where(AssistantUsageDay.day == today_kyiv())
+        )
+    ).scalar_one_or_none()
+    return int(count or 0)
+
+
 async def month_usage(db: AsyncSession, day: date | None = None) -> dict[str, int]:
-    """The month to date: questions and the four token counts, summed."""
+    """The month to date: questions, the four token counts and the searches, summed."""
     today = day or today_kyiv()
     row = (
         await db.execute(
@@ -178,10 +225,13 @@ async def month_usage(db: AsyncSession, day: date | None = None) -> dict[str, in
                 func.coalesce(func.sum(AssistantUsageDay.output_tokens), 0),
                 func.coalesce(func.sum(AssistantUsageDay.cache_read_tokens), 0),
                 func.coalesce(func.sum(AssistantUsageDay.cache_write_tokens), 0),
+                func.coalesce(func.sum(AssistantUsageDay.web_searches), 0),
             ).where(AssistantUsageDay.day >= month_start(today), AssistantUsageDay.day <= today)
         )
     ).one()
-    questions, input_tokens, output_tokens, cache_read, cache_write = (int(v) for v in row)
+    questions, input_tokens, output_tokens, cache_read, cache_write, searches = (
+        int(v) for v in row
+    )
     return {
         "questions": questions,
         "input_tokens": input_tokens,
@@ -190,16 +240,27 @@ async def month_usage(db: AsyncSession, day: date | None = None) -> dict[str, in
         "cache_write_tokens": cache_write,
         # What the budget is checked against (the module docstring).
         "billed_tokens": input_tokens + cache_write + output_tokens,
+        "web_searches": searches,
     }
 
 
-def money(billed_tokens: int, price_per_million: Decimal | None) -> float | None:
-    """The approximate cost in the typed price's currency, or None without a price."""
+def money(
+    billed_tokens: int,
+    price_per_million: Decimal | None,
+    web_searches: int = 0,
+    price_per_thousand_searches: Decimal | None = None,
+) -> float | None:
+    """The approximate cost in the typed price's currency, or None without a token price.
+
+    The searches are added only beside the tokens: a money line of searches
+    alone would read as the whole bill and be most of it missing.
+    """
     if price_per_million is None:
         return None
-    return float(
-        (Decimal(billed_tokens) * price_per_million / Decimal(1_000_000)).quantize(Decimal("0.01"))
-    )
+    total = Decimal(billed_tokens) * price_per_million / Decimal(1_000_000)
+    if price_per_thousand_searches is not None:
+        total += Decimal(web_searches) * price_per_thousand_searches / Decimal(1000)
+    return float(total.quantize(Decimal("0.01")))
 
 
 def as_dict(settings: Settings) -> dict[str, Any]:
@@ -214,4 +275,11 @@ def as_dict(settings: Settings) -> dict[str, Any]:
         ),
         "updated_at": settings.updated_at,
         "updated_by": settings.updated_by,
+        "web_search_enabled": settings.web_search_enabled,
+        "web_searches_per_day": settings.web_searches_per_day,
+        "price_per_thousand_searches": (
+            float(settings.price_per_thousand_searches)
+            if settings.price_per_thousand_searches is not None
+            else None
+        ),
     }

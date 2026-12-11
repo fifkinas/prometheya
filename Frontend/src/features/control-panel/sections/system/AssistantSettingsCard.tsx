@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { assistantApi, type AssistantCard } from '@/api/assistant.api';
 import { assistantKeys } from '@/api/queryKeys';
-import { Button, Card, CardHeader, Input, Skeleton, useToast } from '@/components/ui';
+import { Button, Card, CardHeader, Input, Skeleton, Switch, useToast } from '@/components/ui';
 
 /**
  * «Асистент» on «Система › Стан» («ПМ-1a» D7): the month's questions and
@@ -13,9 +13,15 @@ import { Button, Card, CardHeader, Input, Skeleton, useToast } from '@/component
  *
  * The budget counts input, cache writes and output; cache reads are shown
  * beside it and not counted (`services/assistant_settings.py` says why). The
- * money is that count times the typed price — an approximation, since input
+ * money is that count times the typed price: an approximation, since input
  * and output are priced differently, and in whatever currency the price was
  * typed in. Nothing is hard-coded about prices.
+ *
+ * «ПМ-2b» (P-195.5): the switch «Пошук в інтернеті» (off as shipped), the
+ * plant's searches a day, an optional price per 1000 searches that the money
+ * line then adds, today's and the month's searches, and how many answers with
+ * a search the budget typed here would carry at about 40 000 tokens each (a
+ * hypothesis until measured, `docs/assistant.md`).
  */
 
 const NBSP = ' ';
@@ -28,7 +34,14 @@ function decimal(value: number): string {
     return value.toFixed(2).replace('.', ',');
 }
 
-type Field = 'model' | 'questions' | 'budget' | 'keep' | 'price';
+type Field = 'model' | 'questions' | 'budget' | 'keep' | 'price' | 'perDay' | 'searchPrice';
+
+/** What one answer with a search reads, by the design's estimate (P-195.1 item 9). */
+export const TOKENS_PER_WEB_ANSWER = 40_000;
+
+function money(value: number | null): string {
+    return value === null ? '' : String(value).replace('.', ',');
+}
 
 function initial(card: AssistantCard): Record<Field, string> {
     const s = card.settings;
@@ -37,14 +50,25 @@ function initial(card: AssistantCard): Record<Field, string> {
         questions: String(s.questions_per_day),
         budget: String(s.monthly_token_budget),
         keep: String(s.keep_days),
-        price: s.price_per_million === null ? '' : String(s.price_per_million).replace('.', ','),
+        price: money(s.price_per_million),
+        perDay: String(s.web_searches_per_day),
+        searchPrice: money(s.price_per_thousand_searches),
     };
+}
+
+/** A typed price: null when empty, NaN when it is not a positive number. */
+function price(text: string): number | null {
+    const plain = text.trim().replace(',', '.');
+    if (plain === '') return null;
+    const value = Number(plain);
+    return value > 0 ? value : Number.NaN;
 }
 
 export default function AssistantSettingsCard() {
     const queryClient = useQueryClient();
     const toast = useToast();
     const [typed, setTyped] = useState<Partial<Record<Field, string>>>({});
+    const [typedWeb, setTypedWeb] = useState<boolean | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
 
     const { data, isLoading, isError } = useQuery({
@@ -58,6 +82,7 @@ export default function AssistantSettingsCard() {
         onSuccess: (answer) => {
             queryClient.setQueryData(assistantKeys.settings(), answer);
             setTyped({});
+            setTypedWeb(null);
             toast.success('Налаштування асистента збережено');
         },
         onError: (error: Error) =>
@@ -65,22 +90,25 @@ export default function AssistantSettingsCard() {
     });
 
     const values = data ? { ...initial(data), ...typed } : null;
+    const web = typedWeb ?? data?.settings.web_search_enabled ?? false;
+    const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : null);
+    const budgetNow = (values && whole(values.budget)) ?? data?.settings.monthly_token_budget ?? 0;
 
     const submit = (event: SyntheticEvent) => {
         event.preventDefault();
         if (!values) return;
-        const whole = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : null);
         const questions = whole(values.questions);
         const budget = whole(values.budget);
         const keep = whole(values.keep);
-        if (questions === null || budget === null || keep === null) {
-            setFailure('Питання, токени й дні — цілі числа, наприклад 40.');
+        const perDay = whole(values.perDay);
+        if (questions === null || budget === null || keep === null || perDay === null) {
+            setFailure('Питання, токени, дні й пошуки: цілі числа, наприклад 40.');
             return;
         }
-        const priceText = values.price.trim().replace(',', '.');
-        const price = priceText === '' ? null : Number(priceText);
-        if (price !== null && !(price > 0)) {
-            setFailure('Ціна — додатне число, наприклад 3,5; або залиште поле порожнім.');
+        const tokenPrice = price(values.price);
+        const searchPrice = price(values.searchPrice);
+        if (Number.isNaN(tokenPrice) || Number.isNaN(searchPrice)) {
+            setFailure('Ціна: додатне число, наприклад 3,5; або залиште поле порожнім.');
             return;
         }
         save.mutate({
@@ -88,7 +116,10 @@ export default function AssistantSettingsCard() {
             questions_per_day: questions,
             monthly_token_budget: budget,
             keep_days: keep,
-            price_per_million: price,
+            price_per_million: tokenPrice,
+            web_search_enabled: web,
+            web_searches_per_day: perDay,
+            price_per_thousand_searches: searchPrice,
         });
     };
 
@@ -132,7 +163,15 @@ export default function AssistantSettingsCard() {
                         <span className="tabular-nums">
                             {grouped(data.month.cache_read_tokens)}
                         </span>{' '}
-                        прочитано з кешу, вони в ліміт не входять).
+                        прочитано з кешу, вони в ліміт не входять). Пошуків в інтернеті сьогодні{' '}
+                        <span className="font-semibold tabular-nums">
+                            {grouped(data.today_searches)}
+                        </span>{' '}
+                        із {grouped(data.settings.web_searches_per_day)}, цього місяця{' '}
+                        <span className="font-semibold tabular-nums">
+                            {grouped(data.month.web_searches)}
+                        </span>
+                        .
                         {data.money !== null && (
                             <>
                                 {' '}
@@ -164,9 +203,37 @@ export default function AssistantSettingsCard() {
                         <Input
                             label="Ціна за мільйон токенів"
                             inputMode="decimal"
-                            hint="Порожньо — гроші не показуються."
+                            hint="Порожньо: гроші не показуються."
                             {...field('price')}
                         />
+                    </div>
+                    <div className="flex flex-col gap-3 sm:max-w-2xl">
+                        <Switch
+                            checked={web}
+                            onChange={setTypedWeb}
+                            label="Пошук в інтернеті"
+                            description="Питання з «В інтернеті» бачить і пошуковий сервіс; кожен пошук оплачується окремо."
+                        />
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <Input
+                                label="Пошуків на день, увесь завод"
+                                inputMode="numeric"
+                                hint="Від 1 до 500; одна відповідь шукає до 3 разів."
+                                {...field('perDay')}
+                            />
+                            <Input
+                                label="Ціна за 1000 пошуків"
+                                inputMode="decimal"
+                                hint="Порожньо: пошуки до грошей не додаються."
+                                {...field('searchPrice')}
+                            />
+                        </div>
+                        <p className="m-0 text-sm text-ink-muted">
+                            Відповідь із пошуком читає близько 40 000 токенів: місячного бюджету
+                            вистачить приблизно на{' '}
+                            {grouped(Math.floor(budgetNow / TOKENS_PER_WEB_ANSWER))} таких
+                            відповідей.
+                        </p>
                     </div>
                     {failure && (
                         <p role="alert" className="m-0 text-sm text-danger">
@@ -177,7 +244,7 @@ export default function AssistantSettingsCard() {
                         <Button
                             type="submit"
                             isLoading={save.isPending}
-                            disabled={Object.keys(typed).length === 0}
+                            disabled={Object.keys(typed).length === 0 && typedWeb === null}
                         >
                             Зберегти налаштування
                         </Button>
