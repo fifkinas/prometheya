@@ -1087,15 +1087,15 @@ DELETE FROM assistant_usage_days WHERE day IN ('2026-01-04', '2026-01-05');
 BEFORE_MODEL_LEVEL = "e8c4a2f7d193"
 MODEL_LEVEL_AT_HEAD = """
 INSERT INTO workers (id, full_name, unique_code, system_role, granted_permissions) VALUES
-    (9561, 'Питач Вигаданий', 'Q561', 'worker', ARRAY['use_assistant']);
-INSERT INTO assistant_threads (id, worker_id, title) VALUES (95611, 9561, 'Клей');
+    (9581, 'Питач Вигаданий', 'Q581', 'worker', ARRAY['use_assistant']);
+INSERT INTO assistant_threads (id, worker_id, title) VALUES (95811, 9581, 'Клей');
 INSERT INTO assistant_messages (id, thread_id, role, status, text) VALUES
-    (956111, 95611, 'user', 'done', 'Скільки клею?');
+    (958111, 95811, 'user', 'done', 'Скільки клею?');
 INSERT INTO assistant_messages
     (id, thread_id, role, status, text, answered_at, model, effort) VALUES
-    (956112, 95611, 'assistant', 'done', 'Досить.', now(), 'claude-opus-5-5', 'high'),
-    (956113, 95611, 'assistant', 'done', 'Так.', now(), NULL, NULL),
-    (956114, 95611, 'assistant', 'done', 'Ні.', now(), 'claude-sonnet-5-5', 'low');
+    (958112, 95811, 'assistant', 'done', 'Досить.', now(), 'claude-opus-5-5', 'high'),
+    (958113, 95811, 'assistant', 'done', 'Так.', now(), NULL, NULL),
+    (958114, 95811, 'assistant', 'done', 'Ні.', now(), 'claude-sonnet-5-5', 'low');
 INSERT INTO assistant_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 """
 MODEL_LEVEL_REFUSED_AT_HEAD = (
@@ -1107,9 +1107,9 @@ MODEL_LEVEL_REFUSED_AT_HEAD = (
     ("UPDATE assistant_settings SET public_models = NULL WHERE id = 1", "no list"),
     ("UPDATE assistant_settings SET public_max_effort = 'ultra' WHERE id = 1", "a sixth level"),
     ("UPDATE assistant_settings SET public_max_effort = NULL WHERE id = 1", "no top level"),
-    ("UPDATE assistant_messages SET effort = 'ultra' WHERE id = 956112", "an unknown level"),
-    ("UPDATE assistant_messages SET effort = 'high' WHERE id = 956111", "a level on a question"),
-    ("UPDATE assistant_messages SET model = NULL WHERE id = 956112", "a level without a model"),
+    ("UPDATE assistant_messages SET effort = 'ultra' WHERE id = 958112", "an unknown level"),
+    ("UPDATE assistant_messages SET effort = 'high' WHERE id = 958111", "a level on a question"),
+    ("UPDATE assistant_messages SET model = NULL WHERE id = 958112", "a level without a model"),
 )
 MODEL_LEVEL_ACCEPTED_AT_HEAD = (
     "UPDATE assistant_settings SET model = 'claude-fable-5-2', "
@@ -1122,10 +1122,10 @@ UPDATE assistant_settings SET public_models = ARRAY['claude-fable-5-2', 'claude-
     'claude-opus-5-5', 'claude-fable-5-2', 'claude-opus-5-5-and-a-name-far-longer-than-forty'],
     public_max_effort = 'ultra' WHERE id = 1;
 ALTER TABLE assistant_messages ADD COLUMN effort TEXT;
-UPDATE assistant_messages SET effort = 'high' WHERE id = 956111;
-UPDATE assistant_messages SET effort = 'max' WHERE id = 956112;
-UPDATE assistant_messages SET effort = 'low' WHERE id = 956113;
-UPDATE assistant_messages SET effort = 'turbo' WHERE id = 956114;
+UPDATE assistant_messages SET effort = 'high' WHERE id = 958111;
+UPDATE assistant_messages SET effort = 'max' WHERE id = 958112;
+UPDATE assistant_messages SET effort = 'low' WHERE id = 958113;
+UPDATE assistant_messages SET effort = 'turbo' WHERE id = 958114;
 """
 MODEL_LEVEL_TYPES = (
     "SELECT string_agg(table_name || '.' || column_name || '=' || data_type, ',' "
@@ -1139,8 +1139,8 @@ MODEL_LEVEL_TYPES_AT_HEAD = (
     "assistant_settings.public_models=ARRAY"
 )
 FORGET_MODEL_LEVEL = """
-DELETE FROM assistant_threads WHERE id = 95611;
-DELETE FROM workers WHERE id = 9561;
+DELETE FROM assistant_threads WHERE id = 95811;
+DELETE FROM workers WHERE id = 9581;
 UPDATE assistant_settings SET model = 'claude-sonnet-5-5' WHERE id = 1;
 """
 
@@ -10595,7 +10595,7 @@ def verify_model_and_level(backend, env, scratch_url: str) -> bool:
             "down: the card's model stays",
         )
         check(
-            one_of(conn, "SELECT model FROM assistant_messages WHERE id = 956112")
+            one_of(conn, "SELECT model FROM assistant_messages WHERE id = 958112")
             == "claude-opus-5-5",
             "down: the answer's model stays",
         )
@@ -10630,15 +10630,15 @@ def verify_model_and_level(backend, env, scratch_url: str) -> bool:
         )
         messages = conn.execute(
             "SELECT id, model, effort FROM assistant_messages "
-            "WHERE id BETWEEN 956111 AND 956114 ORDER BY id"
+            "WHERE id BETWEEN 958111 AND 958114 ORDER BY id"
         ).fetchall()
         check(
             messages
             == [
-                (956111, None, None),
-                (956112, "claude-opus-5-5", "max"),
-                (956113, None, None),
-                (956114, "claude-sonnet-5-5", None),
+                (958111, None, None),
+                (958112, "claude-opus-5-5", "max"),
+                (958113, None, None),
+                (958114, "claude-sonnet-5-5", None),
             ],
             f"up: the levels repaired, got {messages}",
         )
