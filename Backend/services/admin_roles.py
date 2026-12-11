@@ -233,9 +233,7 @@ async def move_facts(
     codes = {code for code in (old_code, new_code) if code}
     rows = (
         await db.execute(
-            select(Role.code, Role.rank, Role.long_session).where(
-                Role.code.in_(codes)
-            )
+            select(Role.code, Role.rank, Role.long_session).where(Role.code.in_(codes))
         )
     ).all()
     facts = {row.code: row for row in rows}
@@ -779,9 +777,7 @@ async def reopen_first_password_window(
 
     hour = await open_hour_with_code(worker)
     hours = int(FIRST_PASSWORD_WINDOW.total_seconds() // 3600)
-    opened = (
-        f"Відкрив вікно для пароля '{worker.full_name}' (№{worker.unique_code}) на {hours} год"
-    )
+    opened = f"Відкрив вікно для пароля '{worker.full_name}' (№{worker.unique_code}) на {hours} год"
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,

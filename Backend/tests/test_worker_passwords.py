@@ -14,9 +14,9 @@ a workshop. It is gone, and two narrower acts replaced it.
            because a person replacing their own credential is usually replacing
            it for a reason.
   reset    «Директор» and «Програміст» only. The password is taken without
-           knowing it, so everything goes with it — the hash, the legacy pin,
-           every session, the lockout — and the account lands back in the state
-           a promotion leaves it in, to be repaired at the login screen.
+           knowing it, so everything goes with it (the hash, the legacy pin,
+           every session, the lockout), and since «СК-54» (P-187.4) the same
+           press opens the hour and answers the code the keeper reads out.
 
 What each one refuses is as much the design as what it does, so both halves are
 here.
@@ -35,11 +35,7 @@ from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Worker
-from services.admin_roles import (
-    TABLET_DOOR_KEEPER_REFUSAL,
-    TABLET_DOOR_WINDOW,
-    TABLET_OPEN_BY_TELEGRAM,
-)
+from services.admin_roles import CODE_STILL_LIVE, WINDOW_KEEPER_REFUSAL
 from services.admin_service import (
     change_worker_password,
     reopen_first_password_window,
@@ -256,20 +252,19 @@ class TestResettingAPasswordNobodyRemembers:
         remaining = as_aware(manager.first_password_open_until) - now_kyiv()
         assert timedelta(minutes=55) < remaining <= timedelta(minutes=60)
 
-    async def test_the_reset_of_a_plant_account_opens_no_hour(self, db, make_worker):
-        """«Х-4»: a plant worker repairs the password at the tablet by the
-        entrance, and an hour on his row would be a window for anybody who
-        knows his number. Cleared even when one was standing."""
+    async def test_the_reset_of_a_plant_account_opens_the_same_hour(self, db, make_worker):
+        """«СК-54» (P-187.4): one road for every account. The hall's tablet
+        door («Х-4») is gone, so a plant account gets the hour and the code
+        exactly as a partner does; the code, not the bundle, guards it."""
         director = await make_worker("super_admin")
-        manager = await make_worker(
-            "hr",
-            password_hash=hash_secret("забутий"),
-            first_password_open_until=now_kyiv() + timedelta(minutes=20),
-        )
+        manager = await make_worker("hr", password_hash=hash_secret("забутий"))
 
-        await reset_worker_password(db, manager.id, director)
+        hour = await reset_worker_password(db, manager.id, director)
 
-        assert manager.first_password_open_until is None
+        remaining = as_aware(manager.first_password_open_until) - now_kyiv()
+        assert timedelta(minutes=55) < remaining <= timedelta(minutes=60)
+        assert len(hour.code) == 6 and hour.code.isdigit()
+        assert await redis_client.exists(f"first_pw_code:{manager.id}")
 
     async def test_the_flag_is_what_tells_the_two_empty_states_apart(self, db, make_worker):
         """A promotion and a reset both leave `password_hash IS NULL`, and the
@@ -457,36 +452,63 @@ class TestThroughTheRoutes:
 class TestReopeningTheWindow:
     """The door beside the wall the hour builds.
 
-    The hour is stamped when the programmer acts, and the partner may not be at
-    a computer when that happens. So the ordinary way to meet a shut window is
-    not an attack, it is a manager in Dnipro who opened the site after lunch —
-    and without this route the only answer to that would be a password reset,
-    which ends every session on an account which never had one.
-
-    Since «Х-4» (08.10.2026) the hour is the partner's alone. Since «Х-4b»
-    (09.10.2026) the same button opens the tablet by the door for fifteen
-    minutes on a plant account with no chat, and refuses one whose chat is
-    bound — its tablet is open already, and the bot confirms the password.
-    Since «Х-4c» (10.10.2026) only rank 5 and up opens the tablet; HR's
-    ASSIGN_ROLES reaches the route and is refused there.
+    The hour may run out before the person reaches a computer, and a promotion
+    by somebody who is not a keeper opens none. Without this route the only
+    answer would be a password reset, which an account with no password has
+    nothing to give. Since «СК-54» (P-187.4) it is the same act for every
+    password account: the keeper (rank 5 and up holding MANAGE_SYSTEM) opens
+    the hour and reads the code; the tablet's fifteen minutes («Х-4b») and
+    HR's partner hour («Х-4c») are gone.
     """
 
-    async def test_it_opens_another_hour(self, db, partner, make_worker):
+    async def test_it_opens_another_hour_and_answers_the_code(self, db, partner, make_worker):
         programmer = await make_worker("programmer")
         manager = await partner(password_hash=None, first_password_open_until=None)
 
         answer = await reopen_first_password_window(db, manager.id, programmer)
 
-        assert manager.first_password_open_until is not None
         remaining = as_aware(manager.first_password_open_until) - now_kyiv()
         assert timedelta(minutes=55) < remaining <= timedelta(minutes=60)
         assert answer["open_until"]
+        assert len(answer["code"]) == 6 and answer["code"].isdigit()
+
+    async def test_a_plant_account_gets_the_same_hour(self, db, make_worker):
+        director = await make_worker("super_admin")
+        for chat in (None, "1000601"):
+            manager = await make_worker(
+                "hr", password_hash=None, tg_chat_id=chat, first_password_open_until=None
+            )
+
+            answer = await reopen_first_password_window(db, manager.id, director)
+
+            remaining = as_aware(manager.first_password_open_until) - now_kyiv()
+            assert timedelta(minutes=55) < remaining <= timedelta(minutes=60)
+            assert answer["code"]
+
+    async def test_a_live_code_is_not_given_twice(self, db, make_worker):
+        director = await make_worker("super_admin")
+        manager = await make_worker("hr", password_hash=None, first_password_open_until=None)
+        await reopen_first_password_window(db, manager.id, director)
+
+        with pytest.raises(HTTPException) as raised:
+            await reopen_first_password_window(db, manager.id, director)
+
+        assert raised.value.status_code == 409
+        assert raised.value.detail.startswith(CODE_STILL_LIVE.split("{t}")[0])
+
+    async def test_a_dead_code_is_replaced(self, db, make_worker):
+        director = await make_worker("super_admin")
+        manager = await make_worker("hr", password_hash=None, first_password_open_until=None)
+        first = await reopen_first_password_window(db, manager.id, director)
+        await redis_client.delete(f"first_pw_code:{manager.id}")
+
+        second = await reopen_first_password_window(db, manager.id, director)
+
+        assert second["code"]
+        assert second["open_until"] >= first["open_until"]
 
     async def test_an_account_that_already_has_a_password_is_refused(self, db, make_worker):
-        """409, and the sentence names the right repair. Opening a window for
-        somebody who has a password would be nothing at all — the route behind
-        it refuses a row with a hash — so the honest answer points at
-        «скиньте пароль» rather than pretending to have done something."""
+        """409, and the sentence names the right repair: «скиньте пароль»."""
         director = await make_worker("super_admin")
         manager = await make_worker("hr", password_hash=hash_secret("памʼятає"))
 
@@ -495,33 +517,6 @@ class TestReopeningTheWindow:
 
         assert raised.value.status_code == 409
         assert "скиньте пароль" in raised.value.detail
-
-    async def test_a_plant_account_without_a_chat_gets_the_tablet_for_fifteen_minutes(
-        self, db, make_worker
-    ):
-        director = await make_worker("super_admin")
-        manager = await make_worker(
-            "hr", password_hash=None, tg_chat_id=None, first_password_open_until=None
-        )
-
-        answer = await reopen_first_password_window(db, manager.id, director)
-
-        assert answer["tablet"] is True
-        remaining = as_aware(manager.first_password_open_until) - now_kyiv()
-        assert TABLET_DOOR_WINDOW - timedelta(minutes=1) < remaining <= TABLET_DOOR_WINDOW
-        lines = await _log_lines(db)
-        assert any("Відчинив вхід без пароля для" in line for line in lines)
-
-    async def test_a_plant_account_with_a_chat_needs_no_keeper(self, db, make_worker):
-        director = await make_worker("super_admin")
-        manager = await make_worker("hr", password_hash=None, first_password_open_until=None)
-
-        with pytest.raises(HTTPException) as raised:
-            await reopen_first_password_window(db, manager.id, director)
-
-        assert raised.value.status_code == 409
-        assert raised.value.detail == TABLET_OPEN_BY_TELEGRAM
-        assert manager.first_password_open_until is None
 
     async def test_a_qr_only_worker_has_no_window_to_open(self, db, make_worker):
         director = await make_worker("super_admin")
@@ -534,8 +529,8 @@ class TestReopeningTheWindow:
         assert worker.first_password_open_until is None
 
     async def test_your_own_is_refused_for_the_reason_a_reset_is(self, db, make_worker):
-        # The way in through this door is a phone number, so opening it on
-        # yourself opens it for anybody who knows yours.
+        # The way in through this door is a phone number and a code read out;
+        # opening it on yourself reads the code to nobody but you.
         director = await make_worker("super_admin", first_password_open_until=None)
 
         with pytest.raises(HTTPException) as raised:
@@ -544,9 +539,7 @@ class TestReopeningTheWindow:
         assert raised.value.status_code == 400
         assert director.first_password_open_until is None
 
-    async def test_a_foreman_cannot_reach_over_a_director(self, db, make_worker):
-        """The ladder still applies. ASSIGN_ROLES opens the route; whom it may
-        be used on is `assert_can_manage`, exactly as everywhere else."""
+    async def test_a_foreman_is_no_keeper(self, db, make_worker):
         foreman = await make_worker("sub_admin")
         director = await make_worker("super_admin", first_password_open_until=None)
 
@@ -565,14 +558,13 @@ class TestReopeningTheWindow:
         await reopen_first_password_window(db, manager.id, programmer)
 
         lines = await _log_lines(db)
-        written = [line for line in lines if "Відкрив вікно першого пароля" in line]
+        written = [line for line in lines if "Відкрив вікно для пароля" in line]
         assert written, "opening a credential's door must be written down"
         assert "Партнер Ольга" in written[0]
 
-    async def test_hr_does_not_open_the_tablet(self, db, make_worker):
-        """«Х-4c»: HR holds ASSIGN_ROLES, which opens the route, and is not a
-        keeper of the tablet — the texts for people name the shift lead and the
-        director, and so does the door."""
+    async def test_hr_opens_no_hour_for_anybody(self, db, partner, make_worker):
+        """«СК-54»: HR holds ASSIGN_ROLES and is not a keeper; the code is read
+        to the person by the shift lead or the director, so the door says so."""
         chief = await make_worker("hr")
         manager = await make_worker(
             "sub_admin", password_hash=None, tg_chat_id=None, first_password_open_until=None
@@ -582,15 +574,12 @@ class TestReopeningTheWindow:
             await reopen_first_password_window(db, manager.id, chief)
 
         assert raised.value.status_code == 403
-        assert raised.value.detail == TABLET_DOOR_KEEPER_REFUSAL
+        assert raised.value.detail == WINDOW_KEEPER_REFUSAL
         assert manager.first_password_open_until is None
 
-    async def test_the_route_refuses_hr_with_the_sentence(
+    async def test_the_route_refuses_hr_with_the_permission(
         self, client, db, make_worker, auth_cookie
     ):
-        """Through the route, where the owner meets it. Before «Х-4c» HR opened
-        the tablet here for a foreman with no chat while the reset next door
-        refused her; now both refuse, each with its own sentence."""
         chief = await make_worker("hr")
         manager = await make_worker(
             "sub_admin", password_hash=None, tg_chat_id=None, first_password_open_until=None
@@ -602,11 +591,10 @@ class TestReopeningTheWindow:
         )
 
         assert opened.status_code == 403, opened.text
-        assert opened.json()["detail"] == TABLET_DOOR_KEEPER_REFUSAL
         fresh = (await db.execute(select(Worker).where(Worker.id == manager.id))).scalar_one()
         assert fresh.first_password_open_until is None
 
-    async def test_the_shift_lead_opens_the_tablet_through_the_route(
+    async def test_the_shift_lead_opens_the_hour_through_the_route(
         self, client, db, make_worker, auth_cookie
     ):
         lead = await make_worker("shift_lead")
@@ -620,6 +608,6 @@ class TestReopeningTheWindow:
         )
 
         assert opened.status_code == 200, opened.text
-        assert opened.json()["data"]["tablet"] is True
+        assert len(opened.json()["data"]["code"]) == 6
         fresh = (await db.execute(select(Worker).where(Worker.id == manager.id))).scalar_one()
         assert fresh.first_password_open_until is not None

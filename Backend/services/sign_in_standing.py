@@ -5,8 +5,7 @@ password was reset twice, because the card told the keeper nothing: not whether
 she had a password, not whether Telegram was bound, not that a lock was live,
 not what the next step was or whose. One function answers it now, `standing`,
 read from the columns and the door's own Redis keys; `as_payload` turns it into
-the finished sentences for one reader, the way `entry_without_qr.view` builds
-its own. The card composes none.
+the finished sentences for one reader. The card composes none.
 
 **Kinds**, tested in this order: `archived`, `no_password` (neither
 `password_hash` nor `pin_code`), `needs_telegram` (no `tg_chat_id`), `ready`.
@@ -15,12 +14,12 @@ answers the missing password before the chat), and `tests/test_sign_in_standing.
 pins the two together: the card never says «Може входити.» for an account the
 door refuses, and never refuses one the door lets through.
 
-**Roads**, only with `no_password`. The away road (`auth_service.remote_first_password`:
-a partner, or a plant card holding «Вхід без QR-коду») is `code_live` (the hour
-is open and `first_pw_code:{id}` exists), `code_dead` (the hour is open and the
-code is gone; `first_pw_code_fails:{id}` says whether five wrong tries killed
-it) or `window_shut`. The hall road is `hall_own` (a bound chat opens the
-table's screen) or `hall_keeper` (no chat: a keeper's fifteen minutes).
+**Roads**, only with `no_password`, one road for every account since «СК-54»
+(P-187.4): `code_live` (the hour is open and `first_pw_code:{id}` exists),
+`code_dead` (the hour is open and the code is gone; `first_pw_code_fails:{id}`
+says whether five wrong tries killed it) or `window_shut`. The hall road
+(`hall_own`, `hall_keeper`: a table's code behind a bound chat or a keeper's
+fifteen minutes) went with «Вхід без QR-коду».
 
 **Locks** are a line of their own and never change the kind: the site's latest
 `lockout:` and the latest `rate:` standing at its cap, from any address, under
@@ -67,11 +66,10 @@ from services.auth_service import (
     FIRST_WINDOW_CODE_FAILS_PREFIX,
     FIRST_WINDOW_CODE_MAX_FAILS,
     FIRST_WINDOW_CODE_PREFIX,
-    remote_first_password,
 )
 
 Kind = Literal["archived", "no_password", "needs_telegram", "ready"]
-Road = Literal["code_live", "code_dead", "window_shut", "hall_own", "hall_keeper"]
+Road = Literal["code_live", "code_dead", "window_shut"]
 Actor = Literal["keeper", "person"]
 
 # A password set less than this long ago is «young»: the reset's confirm names it.
@@ -102,23 +100,6 @@ STEP_WINDOW_SHUT = "Далі - ви: відкрийте вікно для пар
 STEP_WINDOW_SHUT_OTHER = (
     "Далі - керівник зміни або директор: відкриває вікно для пароля і читає людині код."
 )
-STEP_HALL_OWN = (
-    "Далі - сама людина, у цеху: сканує код з екрана стола і придумує пароль. "
-    "Вона не на заводі - увімкніть нижче «Вхід без QR-коду»."
-)
-STEP_HALL_OWN_OTHER = (
-    "Далі - сама людина, у цеху: сканує код з екрана стола і придумує пароль. "
-    "Вона не на заводі - «Вхід без QR-коду» вмикає керівник зміни або директор."
-)
-STEP_HALL_KEEPER = (
-    "Далі - ви, у цеху: «Відчинити вхід без пароля на 15 хвилин». "
-    "Людина не на заводі - увімкніть нижче «Вхід без QR-коду»."
-)
-STEP_HALL_KEEPER_OTHER = (
-    "Далі - керівник зміни або директор, у цеху: відчиняє вхід без пароля на 15 хвилин. "
-    "Людина не на заводі - він же вмикає «Вхід без QR-коду»."
-)
-
 FACT_PASSWORD_DATED = "Пароль: задано {date}"  # noqa: S105 - a sentence
 FACT_PASSWORD = "Пароль: є"  # noqa: S105 - a sentence
 FACT_TELEGRAM = "Telegram: підключено {date}"
@@ -273,15 +254,12 @@ async def standing(db: AsyncSession, worker: Worker, role: str | None) -> Standi
             int(await redis_client.get(f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{worker.id}") or 0),
             FIRST_WINDOW_CODE_MAX_FAILS,
         )
-        if remote_first_password(worker, role):
-            if window_until is None:
-                road = "window_shut"
-            elif await redis_client.exists(f"{FIRST_WINDOW_CODE_PREFIX}{worker.id}"):
-                road = "code_live"
-            else:
-                road = "code_dead"
+        if window_until is None:
+            road = "window_shut"
+        elif await redis_client.exists(f"{FIRST_WINDOW_CODE_PREFIX}{worker.id}"):
+            road = "code_live"
         else:
-            road = "hall_own" if worker.tg_chat_id else "hall_keeper"
+            road = "code_dead"
     elif not worker.tg_chat_id:
         kind = "needs_telegram"
     else:
@@ -334,8 +312,6 @@ def _next_step(st: Standing, keeper: bool) -> dict[str, str] | None:
         "code_live": ("person", STEP_CODE_LIVE, STEP_CODE_LIVE),
         "code_dead": ("keeper", STEP_CODE_DEAD, STEP_CODE_DEAD_OTHER),
         "window_shut": ("keeper", STEP_WINDOW_SHUT, STEP_WINDOW_SHUT_OTHER),
-        "hall_own": ("person", STEP_HALL_OWN, STEP_HALL_OWN_OTHER),
-        "hall_keeper": ("keeper", STEP_HALL_KEEPER, STEP_HALL_KEEPER_OTHER),
     }
     if st.road is None:
         return None

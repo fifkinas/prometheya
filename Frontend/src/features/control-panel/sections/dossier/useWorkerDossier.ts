@@ -46,6 +46,7 @@ import {
 } from '@/features/control-panel/sections/dossier/attendance.utils';
 import { todayLocalISO } from '@/lib/date';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
+import { RESET_NEXT_STEP } from '@/features/auth/signInWords';
 import {
     employmentAfterPost,
     employmentHistoryLine,
@@ -712,34 +713,42 @@ export function useWorkerDossier({
         onError: (error: Error) => toast.error(error.message, 6000),
     });
 
+    /**
+     * The six digits of the keeper's hour («СК-54», P-187.4): answered once by
+     * the reset, a keeper's promotion and «Відкрити вікно для пароля», and held
+     * here for this person's card rather than in a toast, which is gone before
+     * anybody has finished reading it out.
+     */
+    const [revealedCode, setRevealedCode] = useState<{ workerId: number; code: string } | null>(
+        null,
+    );
+
     const resetPasswordMutation = useMutation({
         mutationFn: () => adminApi.resetWorkerPassword(worker.id),
-        onSuccess: () => {
-            // «СК-48b»: the road to the new password depends on where the person
-            // is, and the card below says which — so «Права» must be read again,
-            // or it goes on drawing the password that is gone.
+        onSuccess: (answer) => {
+            // «Права» must be read again, or it goes on drawing the password
+            // that is gone and the hour that is not.
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(worker.id) });
+            setRevealedCode({ workerId: worker.id, code: answer.data.code });
             // A short name ends in an initial's full stop («Шпак Ж.»), which
-            // closes the sentence too — never «Ж..».
+            // closes the sentence too - never «Ж..».
             const who = shortenName(worker.full_name).replace(/\.$/, '');
-            toast.success(`Пароль скинуто: ${who}. Що далі — нижче на картці.`, 9000);
+            toast.success(`Пароль скинуто: ${who}. Код для людини - на картці нижче.`, 9000);
         },
         onError: (error: Error) => toast.error(error.message, 6000),
     });
 
     /**
-     * The door beside the wall: another hour for somebody who missed theirs.
+     * «Відкрити вікно для пароля»: the hour and its code for an account with
+     * no password and no live code («СК-54»).
      *
      * No confirmation, and that is the point rather than an omission. What it
      * does is open an hour on an account that has no password to lose, and it
-     * undoes itself when the hour runs out — a dialog in front of it would put
+     * undoes itself when the hour runs out - a dialog in front of it would put
      * the same weight on it as on the reset above, which ends every session
      * the person holds. The two buttons sit next to each other and must not
      * read alike.
      */
-    const [revealedCode, setRevealedCode] = useState<{ workerId: number; code: string } | null>(
-        null,
-    );
     const reopenFirstPasswordMutation = useMutation({
         mutationFn: () => adminApi.reopenFirstPassword(worker.id),
         onSuccess: (answer) => {
@@ -747,22 +756,9 @@ export function useWorkerDossier({
             // stamp the server just wrote has to reach the tab — otherwise the
             // screen goes on offering an hour that is already running.
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(worker.id) });
-            // The partner's one-time code («СК-32»). Held here rather than in a
-            // toast, which is gone before anybody has finished reading it out.
-            setRevealedCode(
-                answer.data.code ? { workerId: worker.id, code: answer.data.code } : null,
-            );
-            // «Х-4b»: on a plant account the same button opens the login without
-            // a password for fifteen minutes (the response key is still
-            // `tablet`, a contract), and the toast must name that, not the hour.
-            toast.success(
-                answer.data.tablet === true
-                    ? `${shortenName(worker.full_name)} може увійти без пароля протягом 15 хвилин: ` +
-                          'сканує QR-код з екрана будь-якого столу, вводить свій номер і придумує пароль.'
-                    : `${shortenName(worker.full_name)} має годину: прочитайте людині код, вона ` +
-                          'зайде на сайт за своїм номером телефону, введе його й придумає пароль.',
-                9000,
-            );
+            setRevealedCode({ workerId: worker.id, code: answer.data.code });
+            const who = shortenName(worker.full_name).replace(/\.$/, '');
+            toast.success(`Вікно для пароля відкрито: ${who}. Код для людини - на картці нижче.`, 9000);
         },
         onError: (error: Error) => toast.error(error.message, 6000),
     });
@@ -794,21 +790,13 @@ export function useWorkerDossier({
     };
 
     const handleResetPassword = async () => {
-        // «СК-48b» (owner, 09.12.2026): on a plant account the next login does
-        // not simply ask for a new password — inside the hall it takes a
-        // table's code, and outside it the keeper's code over the phone. The
-        // partner's sentence stays the partner's.
-        const nextStep =
-            worker.is_external === true
-                ? 'Під час наступного входу за своїм номером людина побачить прохання придумати новий ' +
-                  'пароль, а після нього підключить Telegram знову. '
-                : 'Новий пароль людина придумає сама: у цеху - з коду на екрані столу; не на заводі - ' +
-                  'за кодом, який ви продиктуєте телефоном («Вхід без QR-коду»). ';
+        // «СК-54» (P-187.4): one next step for everybody, a partner and a
+        // plant account alike - the reset itself opens the hour and shows the code.
         const ok = await confirm({
             title: 'Скинути пароль?',
             message:
                 `${worker.full_name} втратить пароль негайно, разом з усіма активними сесіями. ` +
-                nextStep +
+                `${RESET_NEXT_STEP} ` +
                 'Робіть це лише тоді, коли пароль забуто або скомпрометовано.',
             confirmLabel: 'Скинути й завершити сесії',
             danger: true,
@@ -943,6 +931,11 @@ export function useWorkerDossier({
             const reset = res.data?.rights_reset;
             if (reset) {
                 toast.success(rightsResetLine(reset), 8000);
+                // «СК-54»: a keeper's promotion opened the hour; its code is
+                // shown on the card once, the reset's way.
+                if (reset.first_password) {
+                    setRevealedCode({ workerId: worker.id, code: reset.first_password.code });
+                }
                 void queryClient.invalidateQueries({
                     queryKey: staffKeys.workerRights(worker.id),
                 });
@@ -1431,27 +1424,9 @@ export function useWorkerDossier({
         canResetPassword: !isSelf && viewerRank >= SUPERVISOR_RANK,
         handleResetPassword,
         isResettingPassword: resetPasswordMutation.isPending,
-        /**
-         * Whether to offer «Відкрити вікно для пароля» at all.
-         *
-         * ASSIGN_ROLES, deliberately, and not the rank the reset above needs:
-         * the person who made a promotion is the person who should be able to
-         * finish it, and requiring rank 6 here would mean a director could
-         * appoint an HR manager and then not be able to let her in. WHETHER
-         * this particular account is in a state that needs it is decided in
-         * «Права» from the rights payload, because that is where the fact is.
-         */
-        canReopenFirstPassword: !isSelf && canAssignRoles,
-        /**
-         * Whether to offer «Відчинити вхід без пароля» on a plant account («Х-4c»,
-         * 10.10.2026): rank 5 and up on top of ASSIGN_ROLES, mirroring the
-         * service. HR holds ASSIGN_ROLES and keeps the partner's hour; the
-         * door is the shift lead's and the director's to open.
-         */
-        canOpenTablet: !isSelf && canAssignRoles && viewerRank >= SUPERVISOR_RANK,
         reopenFirstPassword: () => reopenFirstPasswordMutation.mutate(),
         isReopeningFirstPassword: reopenFirstPasswordMutation.isPending,
-        /** The partner's code from the last press, for this person only («СК-32»). */
+        /** The code of the keeper's last press, for this person only («СК-54»). */
         firstPasswordCode: revealedCode?.workerId === worker.id ? revealedCode.code : null,
         handleClearTelegram,
         isClearingTelegram: clearTelegramMutation.isPending,

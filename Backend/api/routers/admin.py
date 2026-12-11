@@ -52,7 +52,6 @@ from services import (
     admin_service,
     device_admin,
     employment_history,
-    entry_without_qr,
     hik_sync,
     home_login,
     kiosk_service,
@@ -1691,10 +1690,12 @@ async def update_worker_role(
 
     `needs_password` is the half of the promotion the person still has to
     finish. A role that signs in with a password is useless to somebody who
-    has none, and a shop-floor worker never had one — so the answer says so,
-    and the dossier says where the person chooses it.
+    has none, and a shop-floor worker never had one, so the answer says so.
+    Since «СК-54» (P-187.4) a keeper's move also answers `first_password`:
+    the hour it opened and the six digits, once, for the keeper to read out;
+    anybody else's move opens nothing and the field is null.
     """
-    worker = await admin_service.update_worker_role(
+    worker, first_password = await admin_service.update_worker_role(
         db,
         worker_id,
         data.system_role,
@@ -1727,6 +1728,7 @@ async def update_worker_role(
         "needs_password": worker.system_role in password_2fa_roles()
         and not worker.password_hash
         and not worker.pin_code,
+        "first_password": first_password.as_payload() if first_password else None,
     }
 
 
@@ -1791,12 +1793,16 @@ async def reset_worker_password(
     every session the account has, so it is the one operation on a card that
     the rank ladder alone is not enough to guard.
 
+    Since «СК-54» (P-187.4) the same press opens the hour and answers its six
+    digits in `data` (`open_until`, `code`), once: the keeper reads them to
+    the person, who sets the new password on the site.
+
     Rate-limited for the same reason the old temporary-password route was: it
     revokes every session on every call, which makes a loop against it a
     denial of service aimed at the accounts that run the plant.
     """
-    await admin_service.reset_worker_password(db, worker_id, current_user, background_tasks)
-    return {"status": "success"}
+    hour = await admin_service.reset_worker_password(db, worker_id, current_user, background_tasks)
+    return {"status": "success", "data": hour.as_payload()}
 
 
 class StationPinBody(BaseModel):
@@ -1967,29 +1973,20 @@ async def reopen_first_password(
     worker_id: int,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.ASSIGN_ROLES)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    """Another hour for somebody who missed the one their promotion opened.
+    """«Відкрити вікно для пароля»: the hour and its code, for an account with no password.
 
-    ASSIGN_ROLES, and NOT the MANAGE_SYSTEM + rank 6 its neighbour above
-    demands. The two routes look alike and are not: a reset takes a credential
-    off an account and ends every session on it, which is why only the people
-    who already hold every other key may do it. This one opens an hour on an
-    account that has no password to take — and the person who should be able to
-    finish a promotion is the person who made it. Requiring rank 6 here would
-    mean a director could appoint an HR manager and then not be able to let her
-    in. If a later reader «fixes» this to match the route above, they have
-    reintroduced exactly the wall the 19.08.2026 owner report was about.
+    Since «СК-54» (P-187.4) the reset's gate: MANAGE_SYSTEM here, then rank 5
+    and up, the ladder and never yourself in the service, for a partner and a
+    plant account alike; refused while a code still works. Answers
+    `open_until` and `code`, once. It shares the reset's rate-limit bucket: a
+    loop against it is a machine handing out codes.
 
-    It shares the reset's rate-limit bucket deliberately: a loop against this
-    route is a machine handing out first-password windows on every management
-    account whose number it knows.
-
-    On a plant account it opens the tablet by the entrance for fifteen minutes
-    instead of an hour from anywhere («Х-4b», 09.10.2026) — see
-    `admin_roles.reopen_first_password_window`. That branch asks rank 5 and up
-    on top of ASSIGN_ROLES since 10.10.2026 («Х-4c»): HR keeps the partner's
-    hour and no longer opens the tablet.
+    Until «СК-54» it stood on ASSIGN_ROLES so HR could finish a partner's
+    promotion, and on a plant account it opened the tablet for fifteen
+    minutes. There is no hour without a code now, and the code is read out by
+    a keeper who knows the person, so the button is the keeper's.
     """
     return {
         "status": "success",
@@ -2039,34 +2036,6 @@ async def lift_locks(
     return {
         "status": "success",
         "data": await sign_in_standing.lift_locks(db, worker_id, current_user),
-    }
-
-
-class EntryWithoutQrBody(BaseModel):
-    enabled: bool
-
-
-@router.put(
-    "/worker/{worker_id}/entry-without-qr",
-    dependencies=[Depends(RateLimit("worker_password", limit=20, window=600))],
-)
-async def put_entry_without_qr(
-    worker_id: int,
-    payload: EntryWithoutQrBody,
-    db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
-):
-    """«Вхід без QR-коду» on the «Права» tab («СК-48», P-179 A3).
-
-    The gate of `clear-telegram` exactly: MANAGE_SYSTEM here, rank 5, the
-    ladder and never yourself in the service, 409 on an archived person or a
-    floor post (the switch exists on password posts only), and its rate-limit
-    bucket. Journalled under «Доступ», announced through
-    `power_watch`. See `services/entry_without_qr.py`.
-    """
-    return {
-        "status": "success",
-        "data": await entry_without_qr.set_switch(db, worker_id, payload.enabled, current_user),
     }
 
 

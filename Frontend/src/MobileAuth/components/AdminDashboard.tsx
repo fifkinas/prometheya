@@ -16,6 +16,7 @@ import { useLogout } from '@/features/auth/hooks/useLogout';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { postOptions, staffApi } from '@/api/staff.api';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
+import { CODE_READ_RULE } from '@/features/auth/signInWords';
 import { staffKeys } from '@/api/queryKeys';
 import { bundleLabel, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 import { todayLocalISO } from '@/lib/date';
@@ -160,6 +161,17 @@ export function AdminDashboard({
                 void queryClient.invalidateQueries({
                     queryKey: staffKeys.workerRights(worker.id),
                 });
+                // «СК-54»: a keeper's promotion opened the hour and answered
+                // its code once. This panel has no card to hold it on, so it
+                // stays on screen for a minute, with the rule for reading it.
+                const fresh = reset.first_password;
+                if (fresh) {
+                    toast.success(
+                        `Код для людини: ${fresh.code.slice(0, 3)} ${fresh.code.slice(3)}. ` +
+                            CODE_READ_RULE,
+                        60000,
+                    );
+                }
             }
         },
         onError: (error: Error) => {

@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Clock, KeyRound, RotateCcw, ShieldAlert, Unlink, UserCog } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { adminApi, type EntryWithoutQr, type WorkerRights } from '@/api/admin.api';
+import { adminApi, type WorkerRights } from '@/api/admin.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Badge, Button, Switch, useConfirm, useToast } from '@/components/ui';
+import { Badge, Button, useConfirm, useToast } from '@/components/ui';
+import { CODE_READ_RULE } from '@/features/auth/signInWords';
 import PermissionMatrix, {
     type PermissionMatrixRow,
 } from '@/features/control-panel/sections/widgets/PermissionMatrix';
@@ -43,7 +44,7 @@ function panelHint(
     if (sections.length === 0) {
         return (
             'Жодного розділу: панель відкриється порожньою. Кожен розділ відкриває окреме ' +
-            'право — почніть із «Бачить явку і виробіток усіх».'
+            'право - почніть із «Бачить явку і виробіток усіх».'
         );
     }
     return `Відкриє розділи: ${sections.join(', ')}.`;
@@ -136,7 +137,7 @@ function FlagsSaveBar({ flags }: { flags: DossierFlags }) {
             className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning px-3 py-2"
         >
             <p className="text-sm text-ink">
-                «Може відмічати себе» зберігається разом із карткою — ще не збережено.
+                «Може відмічати себе» зберігається разом із карткою - ще не збережено.
             </p>
             <Button
                 type="button"
@@ -194,20 +195,18 @@ interface DossierRightsProps {
     wearsPostBundle?: boolean;
     /** Opens the form that asks for the person's current password first. */
     onChangePassword: () => void;
-    /** Whether the viewer is rank 5 or up («Х-2») — the server checks too. */
+    /** Whether the viewer is rank 5 or up («Х-2») - the server checks too. */
     canResetPassword: boolean;
     onResetPassword: () => void;
     isResettingPassword: boolean;
-    /** Whether the viewer holds `assign_roles` — a lower bar than the reset's. */
-    canReopenFirstPassword: boolean;
     /**
-     * Whether the viewer may open the tablet for a plant account — rank 5 and
-     * up on top of `assign_roles` («Х-4c», 10.10.2026); the server checks too.
+     * Whether the viewer is the keeper of the hour («СК-54»): rank 5 and up
+     * holding `manage_system`, never on your own card; the server checks too.
      */
-    canOpenTablet: boolean;
+    canReopenFirstPassword: boolean;
     onReopenFirstPassword: () => void;
     isReopeningFirstPassword: boolean;
-    /** The six digits the last «Відкрити вікно» gave, to read out («СК-32»). */
+    /** The six digits the keeper's last press gave, to read out («СК-54»). */
     firstPasswordCode?: string | null;
     /** `manage_system` and rank 5 and up, as on the server; drawn only with a chat bound. */
     canClearTelegram?: boolean;
@@ -226,57 +225,44 @@ function untilLabel(iso: string) {
     return new Date(iso).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
 }
 
-/** Who may move «Вхід без QR-коду» — the server's rank refusal, said before the click. */
-export const ENTRY_WITHOUT_QR_KEEPERS = 'Вмикає керівник зміни, директор або програміст';
+/** Under a missing password, to a reader who is not the keeper of the hour. */
+export const KEEPER_OPENS_THE_HOUR =
+    'Вікно для пароля відкриває керівник зміни або директор: він же читає людині код.';
 
 /**
- * What the switch is for, under the server's sentence («СК-48b»). The owner
- * read it as a daily door (09.12.2026); it is the road to a missing password
- * and nothing else.
+ * The code of the keeper's hour («СК-54», P-187.4): what the reset, a keeper's
+ * promotion and «Відкрити вікно для пароля» answered, shown once, with the
+ * rule for reading it out under it.
  */
-export const ENTRY_WITHOUT_QR_WHEN =
-    'Потрібно лише тоді, коли пароля немає: після призначення або скидання. ' +
-    'Щоденний вхід — за паролем і Telegram, звідки завгодно.';
-
-/** The plant window's nature, under its button («СК-48b»). */
-export const FIRST_PASSWORD_WINDOW_ONE_TIME =
-    'Вікно одноразове: година й один код. Після нового пароля воно зникає.';
-
-/**
- * The road for a person outside the plant, under a missing password while the
- * switch is off («СК-48b»): to a reader who may move the switch, where it is;
- * to one who may not, whom to ask.
- */
-export const OUTSIDE_PLANT_TURN_ON =
-    "Людина не на заводі? Увімкніть «Вхід без QR-коду» вище — під ним з'явиться " +
-    '«Відкрити вікно для пароля».';
-export const OUTSIDE_PLANT_ASK =
-    'Людина не на заводі? Попросіть керівника зміни або директора відкрити їй вікно для пароля.';
+function CodeForPerson({ code }: { code: string }) {
+    return (
+        <div role="status" data-testid="first-password-code">
+            <p className="text-sm text-ink">
+                Код для людини:{' '}
+                <span className="font-semibold tabular-nums">
+                    {code.slice(0, 3)} {code.slice(3)}
+                </span>
+            </p>
+            <p className="mt-1 text-xs text-ink-muted">{CODE_READ_RULE}</p>
+        </div>
+    );
+}
 
 /**
- * «Відкрити вікно для пароля»: the hour and the six digits shown once.
- *
- * The partner's button since «СК-32», and since «СК-48» also the button of a
- * plant password post whose card holds «Вхід без QR-коду» — the server sends
- * both down the same branch, so both cards draw the same control and the same
- * sentences. `code` is what the last press returned; the caller decides when
- * it is still worth reading out.
+ * «Відкрити вікно для пароля»: the hour and the six digits, for an account
+ * with no password and no live code («СК-54»). The same button for a partner
+ * and a plant account; the code it gives is drawn by `CodeForPerson`.
  */
 function FirstPasswordHour({
     isLoading,
     onOpen,
-    code,
     windowRunning,
     openUntil,
-    oneTime = false,
 }: {
     isLoading: boolean;
     onOpen: () => void;
-    code: string | null;
     windowRunning: boolean;
     openUntil: string | null;
-    /** The plant account's window («СК-48b»): says it is spent by the password. */
-    oneTime?: boolean;
 }) {
     return (
         <div>
@@ -290,73 +276,14 @@ function FirstPasswordHour({
                 <Clock size={16} aria-hidden="true" />
                 Відкрити вікно для пароля
             </Button>
-            {code && (
-                <p role="status" className="mt-2 text-sm text-ink">
-                    Код для людини:{' '}
-                    <span className="font-semibold tabular-nums">
-                        {code.slice(0, 3)} {code.slice(3)}
-                    </span>
-                    . Прочитайте його людині: він показаний один раз.
-                </p>
-            )}
             <p className="mt-2 text-xs text-ink-muted">
                 {windowRunning && openUntil
-                    ? `Вікно відкрите до ${untilLabel(openUntil)}. Людина ` +
-                      'входить на сайті за своїм номером телефону, вводить ' +
-                      'код від вас і придумує пароль. Без коду пароль не ' +
-                      'збережеться: кнопка дає новий код і відлічує годину заново.'
-                    : 'Людина ще не придумала свій пароль. Кнопка відкриває ' +
-                      'годину й показує одноразовий код: прочитайте його людині, ' +
-                      'і вона введе його на сайті разом зі своїм номером телефону.'}
+                    ? `Вікно відкрите до ${untilLabel(openUntil)}. Людина на сайті вводить свій ` +
+                      'номер телефону, код від вас і новий пароль. Код втрачено або він більше не ' +
+                      'діє - кнопка дасть новий, коли старий перестане діяти.'
+                    : 'Пароля ще немає. Кнопка відкриває годину й показує код: прочитайте його ' +
+                      'людині, і вона придумає пароль на сайті.'}
             </p>
-            {oneTime && (
-                <p className="mt-1 text-xs text-ink-muted">{FIRST_PASSWORD_WINDOW_ONE_TIME}</p>
-            )}
-        </div>
-    );
-}
-
-/**
- * The switch «Вхід без QR-коду» («СК-48»), drawn only where the server sent
- * it — a password post of the plant; on a floor post the field is null and
- * the tab draws nothing.
- *
- * A write of its own, not part of the card's save: the route journals and
- * announces each change, and it is undone by the same click, so no dialog.
- * The switch draws the server's state alone — while the PUT is on its way it
- * is held still, and a refusal leaves it where it was with the reason said.
- */
-function EntryWithoutQrBlock({
-    state,
-    isSelf,
-    isSaving,
-    onChange,
-}: {
-    state: EntryWithoutQr;
-    isSelf: boolean;
-    isSaving: boolean;
-    onChange: (enabled: boolean) => void;
-}) {
-    return (
-        <div className="mt-4 border-t border-line pt-3" data-testid="entry-without-qr">
-            <Switch
-                checked={state.enabled}
-                onChange={onChange}
-                disabled={!state.can_set || isSaving}
-                label="Вхід без QR-коду"
-                description={
-                    <>
-                        {state.sentence}
-                        <span className="mt-1 block">{ENTRY_WITHOUT_QR_WHEN}</span>
-                    </>
-                }
-            />
-            {!state.can_set && (
-                <p className="mt-2 text-xs text-ink-muted">
-                    {/* The server's own two refusals, said before the click. */}
-                    {isSelf ? 'Собі цей перемикач не вмикають' : ENTRY_WITHOUT_QR_KEEPERS}
-                </p>
-            )}
         </div>
     );
 }
@@ -409,7 +336,7 @@ function bundleMove(rights: WorkerRights): string | null {
 function applyBaseHint(rights: WorkerRights): string {
     const move = bundleMove(rights);
     const cleared = 'Знімає всі позначки «змінено вручну» і «знято вручну»';
-    if (!move) return `${cleared} — людина повертається до бази своєї посади.`;
+    if (!move) return `${cleared} - людина повертається до бази своєї посади.`;
     if (rightsExceptions(rights).length > 0) return `${cleared} і переводить людину ${move}.`;
     return `Переводить людину ${move}.`;
 }
@@ -435,7 +362,6 @@ export default function DossierRights({
     onResetPassword,
     isResettingPassword,
     canReopenFirstPassword,
-    canOpenTablet,
     onReopenFirstPassword,
     isReopeningFirstPassword,
     firstPasswordCode = null,
@@ -608,23 +534,6 @@ export default function DossierRights({
         onError: (err: Error) => toast.error(err.message, 6000),
     });
 
-    // «Вхід без QR-коду» («СК-48»). The answer is the card's new state, written
-    // into the tab at once; the rights are read again too, because switching
-    // shuts a running hour on the server and the button's sentence reads it.
-    const entryMut = useMutation({
-        mutationFn: (enabled: boolean) => adminApi.setEntryWithoutQr(workerId, enabled),
-        onSuccess: (res, enabled) => {
-            queryClient.setQueryData<WorkerRights>(staffKeys.workerRights(workerId), (current) =>
-                current ? { ...current, entry_without_qr: res.data } : current,
-            );
-            void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(workerId) });
-            const name = rights?.full_name;
-            const what = enabled ? 'Вхід без QR-коду увімкнено' : 'Вхід без QR-коду вимкнено';
-            toast.success(name ? `${what}: ${name}` : what);
-        },
-        onError: (err: Error) => toast.error(err.message, 6000),
-    });
-
     // Asked, because what goes is not written down anywhere else: once the
     // two arrays are empty, nobody can tell which rights were the person's own.
     const askThenApplyBase = async (current: WorkerRights) => {
@@ -665,7 +574,7 @@ export default function DossierRights({
         }
         if (parts.length === 0) parts.push('Людина повернеться до бази посади.');
         if (base?.loses_password_login) {
-            parts.push('Вхід за паролем припиниться — далі лише QR.');
+            parts.push('Вхід за паролем припиниться - далі лише QR.');
         }
         // The server's answer and not a count made here: a bundle move ends the
         // sessions even with both arrays empty — the «К-N8» case, where this
@@ -674,7 +583,7 @@ export default function DossierRights({
         // The fallback is the old rule, for a rolled-back server.
         const endsSessions = base?.ends_sessions ?? current.granted.length > 0;
         if (endsSessions) {
-            parts.push('Активні сесії людини буде завершено — увійти доведеться заново.');
+            parts.push('Активні сесії людини буде завершено - увійти доведеться заново.');
         }
         const ok = await confirm({
             title: 'Повернути права посади?',
@@ -707,7 +616,7 @@ export default function DossierRights({
             ) : (
                 <>
                     {/* The badge, not the sentence, says where the base comes
-                        from: «База — за посадою» was a half-truth for the
+                        from: «База - за посадою» was a half-truth for the
                         people who wear a named bundle over their post, and
                         those are exactly the people whose rights get argued
                         about. */}
@@ -722,7 +631,7 @@ export default function DossierRights({
                         {wearsPostBundle
                             ? 'Права цієї посади однакові в усіх, хто її обіймає; змінюють їх у «Довіднику посад».'
                             : 'Цей набір прав людина носить понад свою посаду; змінюють його у «Системних ролях».'}{' '}
-                        Галочки нижче — особисті винятки понад базу чи всупереч їй. Під час зміни
+                        Галочки нижче - особисті винятки понад базу чи всупереч їй. Під час зміни
                         посади їх можна зняти разом зі старою посадою або залишити.
                     </p>
 
@@ -779,7 +688,7 @@ export default function DossierRights({
                                     ...(isLocked
                                         ? {
                                               description:
-                                                  '«Директор» — аварійний доступ, це право незнімне',
+                                                  '«Директор» - аварійний доступ, це право незнімне',
                                           }
                                         : blocked
                                           ? { description: blocked }
@@ -820,7 +729,7 @@ export default function DossierRights({
                     />
 
                     {/* Only when there is something to give back, and only to
-                        a viewer the server lets edit this person — the same
+                        a viewer the server lets edit this person - the same
                         `editable` the checkboxes above obey. The fallback
                         count is for a rolled-back server without the flag. */}
                     {rights.editable &&
@@ -843,124 +752,32 @@ export default function DossierRights({
                             </div>
                         )}
 
-                    {rights.entry_without_qr && (
-                        <EntryWithoutQrBlock
-                            state={rights.entry_without_qr}
-                            isSelf={isSelf}
-                            isSaving={entryMut.isPending}
-                            onChange={(enabled) => entryMut.mutate(enabled)}
-                        />
-                    )}
-
                     {/* Two doors, and which one is right depends on whether the
                         person still knows their password. Neither is offered on
                         your own dossier: the server refuses both there, and your
                         own password is changed in your own cabinet. */}
                     {!isSelf && rights.long_session && (
                         <div className="mt-4 flex flex-col gap-3 border-t border-line pt-3">
-                            {/* Only for an account that has no password yet,
-                                which is the only state this route accepts —
-                                offering it beside a working credential would be
-                                a button whose single answer is 409. The field
-                                is optional, so a rolled-back server hides it
-                                rather than drawing a control its API lacks. */}
-                            {/* «Х-4b» (09.10.2026): the hour is a partner's door
-                                alone, and a plant account with no password gets in
-                                at the tablet by one of two keys. A bound chat opens
-                                it by itself, and the password typed there clears
-                                that chat («СК-32»); without a chat a keeper opens it for
-                                fifteen minutes with the person in front of them —
-                                rank 5 and up since «Х-4c» (10.10.2026). */}
-                            {/* «СК-48»: with «Вхід без QR-коду» on, the same
-                                route gives this plant account the partner's hour
-                                and code instead of the tablet's fifteen minutes,
-                                whether a chat is bound or not — so the card
-                                offers the partner's button. The code is read out
-                                only while the hour runs: a switch turned off and
-                                on again has killed the one on screen. */}
+                            {/* «СК-54» (P-187.4): one road for every account.
+                                The code the keeper's last press gave is drawn
+                                while the hour runs; the button only for an
+                                account with no password (the route's 409
+                                otherwise), and only to the keeper. The field is
+                                optional, so a rolled-back server hides it. */}
+                            {firstPasswordCode && windowRunning && (
+                                <CodeForPerson code={firstPasswordCode} />
+                            )}
                             {rights.has_password === false &&
-                                rights.is_external !== true &&
-                                rights.entry_without_qr?.enabled === true &&
-                                (canOpenTablet ? (
+                                (canReopenFirstPassword ? (
                                     <FirstPasswordHour
                                         isLoading={isReopeningFirstPassword}
                                         onOpen={onReopenFirstPassword}
-                                        code={windowRunning ? firstPasswordCode : null}
-                                        windowRunning={windowRunning}
-                                        openUntil={openUntil}
-                                        oneTime
-                                    />
-                                ) : (
-                                    <p className="text-xs text-ink-muted">
-                                        Пароль людина задає без заводу: вікно для пароля й код до
-                                        нього їй дає керівник зміни або директор.
-                                    </p>
-                                ))}
-                            {rights.has_password === false &&
-                                rights.is_external !== true &&
-                                rights.entry_without_qr?.enabled !== true &&
-                                (rights.has_telegram === true ? (
-                                    <p className="text-xs text-ink-muted">
-                                        Планшет для нього відчинений: Telegram прив'язано. Після
-                                        пароля людина підключить бота заново.
-                                    </p>
-                                ) : canOpenTablet ? (
-                                    <div>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            isLoading={isReopeningFirstPassword}
-                                            onClick={onReopenFirstPassword}
-                                        >
-                                            <Clock size={16} aria-hidden="true" />
-                                            Відчинити вхід без пароля на 15 хвилин
-                                        </Button>
-                                        <p className="mt-2 text-xs text-ink-muted">
-                                            {windowRunning && openUntil
-                                                ? `Вхід відчинено до ${untilLabel(openUntil)}: ` +
-                                                  'людина сканує QR-код з екрана будь-якого столу, ' +
-                                                  'вводить свій номер - і придумує пароль на телефоні.'
-                                                : 'Людина сканує QR-код з екрана будь-якого столу, ' +
-                                                  'вводить свій номер - і придумує пароль на телефоні.'}
-                                        </p>
-                                    </div>
-                                ) : (
-                                    <p className="text-xs text-ink-muted">
-                                        Пароль людина придумує на телефоні, де вже увійшла; немає
-                                        того телефону — вхід без пароля їй відчиняє керівник зміни
-                                        або директор.
-                                    </p>
-                                ))}
-                            {/* «СК-48b» (owner, 09.12.2026): the lines above are
-                                the hall's roads; somebody in another building
-                                needs the switch, and the card names it — or, to
-                                a reader the switch refuses, who moves it. Only
-                                where the server sent the switch at all. */}
-                            {rights.has_password === false &&
-                                rights.is_external !== true &&
-                                rights.entry_without_qr != null &&
-                                !rights.entry_without_qr.enabled && (
-                                    <p
-                                        className="text-xs text-ink-muted"
-                                        data-testid="outside-plant-hint"
-                                    >
-                                        {rights.entry_without_qr.can_set
-                                            ? OUTSIDE_PLANT_TURN_ON
-                                            : OUTSIDE_PLANT_ASK}
-                                    </p>
-                                )}
-                            {canReopenFirstPassword &&
-                                rights.has_password === false &&
-                                rights.is_external === true && (
-                                    <FirstPasswordHour
-                                        isLoading={isReopeningFirstPassword}
-                                        onOpen={onReopenFirstPassword}
-                                        code={firstPasswordCode}
                                         windowRunning={windowRunning}
                                         openUntil={openUntil}
                                     />
-                                )}
+                                ) : (
+                                    <p className="text-xs text-ink-muted">{KEEPER_OPENS_THE_HOUR}</p>
+                                ))}
                             <div>
                                 <Button
                                     type="button"
@@ -973,7 +790,7 @@ export default function DossierRights({
                                 </Button>
                                 <p className="mt-2 text-xs text-ink-muted">
                                     Людина вводить свій поточний пароль, а потім новий. Активна
-                                    сесія зберігається — виходити з акаунта не доведеться.
+                                    сесія зберігається - виходити з акаунта не доведеться.
                                 </p>
                             </div>
                             {canResetPassword && (
@@ -990,8 +807,8 @@ export default function DossierRights({
                                     </Button>
                                     <p className="mt-2 text-xs text-ink-muted">
                                         Якщо пароль забуто або скомпрометовано. Пароль зникає
-                                        негайно, усі сесії людини завершуються, а новий вона
-                                        придумає сама під час наступного входу.
+                                        негайно, усі сесії людини завершуються, а картка покаже
+                                        код: людина придумає новий пароль на сайті.
                                     </p>
                                 </div>
                             )}

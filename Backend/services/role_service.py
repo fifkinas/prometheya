@@ -579,10 +579,9 @@ async def update_role(
     auto-managed post bundles. The direct roles CRUD refuses them: one row
     edited from two screens is one change under two names in the journal.
 
-    The bundle's row is locked first («СК-48a»): `entry_without_qr.set_switch`
-    takes it FOR SHARE before it turns a switch on, so a flip off a password
-    post and that press are serialised, and the holders' clear below sees
-    every switch committed before it — bundle first, then people, on both paths.
+    The bundle's row is locked first («СК-48a»), so two edits of one bundle
+    are serialised. The switch «Вхід без QR-коду» it once cleared for the
+    holders of a bundle leaving the password posts went with «СК-54».
     """
     row = await _load_role(db, code, lock=True)
     if row.is_post_base and not allow_post_base:
@@ -627,9 +626,6 @@ async def update_role(
 
     changes: list[str] = []
     revoked = False
-    # «СК-48a»: the same test `entry_without_qr.password_post` asks, read off
-    # the row before the edit, so the clear below knows the bundle left.
-    was_password_post = bool(row.long_session) and not row.is_external
 
     if data.label is not None:
         label = " ".join(data.label.split())
@@ -691,15 +687,6 @@ async def update_role(
     if not changes:
         return {"code": code, "changed": False, "sessions_ended": 0, "session_refreshed": False}
 
-    # Here, after every guard and before the commit: a refusal above leaves
-    # the switches alone, and the flip and the clear land together.
-    cleared = 0
-    if was_password_post and not (bool(row.long_session) and not row.is_external):
-        # Imported here: entry_without_qr reaches back into this module
-        # through auth_service.
-        from services import entry_without_qr
-
-        cleared = await entry_without_qr.clear_for_bundle(db, code, row.label_uk, current_user)
     ended = await _bump_holders(db, code, keep_session) if revoked else 0
     # Editing the bundle on your own back is legal now, and `_bump_holders`
     # does not know to spare you. Nothing is being protected by logging the
@@ -720,10 +707,6 @@ async def update_role(
         # The bump landed on this row too; the route needs the new counter to
         # mint a cookie the very next request will accept.
         await db.refresh(current_user)
-    if cleared:
-        from services import entry_without_qr
-
-        await entry_without_qr.announce_bundle_clear(db, current_user, row.label_uk, cleared)
     logger.info("[РОЛІ] %s змінив набір %s (%s)", current_user.full_name, code, "; ".join(changes))
     return {
         "code": code,

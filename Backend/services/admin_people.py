@@ -31,7 +31,6 @@ from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from core.worker_status import INTERNSHIP_FAILED
 from database.models import (
     AdminActionLog,
-    Role,
     Specialization,
     Worker,
 )
@@ -61,7 +60,6 @@ from services.admin_rights import apply_post_rights
 # against the auto-assignment scan without running it.
 from services.auth_service import (
     _WORKER_CODE_LOCK_KEY,
-    FIRST_PASSWORD_WINDOW,
     contact_variants,
     get_next_worker_code_async,
 )
@@ -379,18 +377,6 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     # «БХ-1»: the office key's guard reads the post dictionary snapshot.
     await ensure_specs_fresh(db)
     assert_registrable_bundle(current_user, granted_role, has_contact=bool(phone or email))
-    # Whether the bundle this card is born on is a partner's («У-1») — the one
-    # account that still gets the first-password hour since «Х-4». From the
-    # table rather than the role registry for the reason `apply_post_rights`
-    # gives: the code beside it came from the database, the registry is a cache
-    # that holds no post bundles at all when it has fallen back, and the cost of
-    # answering wrong here is a partner who cannot get into a brand-new account.
-    born_external = bool(
-        (
-            await db.execute(select(Role.is_external).where(Role.code == granted_role))
-        ).scalar_one_or_none()
-    )
-
     # A date already gone by is not a future start, it is somebody who works
     # here: stored as NULL so no roster has to compare it every time it is read.
     starts_on = getattr(data, "starts_on", None)
@@ -432,11 +418,11 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         # No password: the column's default. Only core/passwords.py writes it.
         pin_code=None,
         # A card opened straight onto a post that signs in with a password is
-        # the fourth way to make an account with none. Since «Х-4» (08.10.2026)
-        # only a partner's opens the hour: a plant worker scans the QR on the
-        # tablet by the entrance and sets the password there, and an hour on
-        # his row would let whoever knows his number set it for him.
-        first_password_open_until=(now_kyiv() + FIRST_PASSWORD_WINDOW if born_external else None),
+        # the fourth way to make an account with none. Since «СК-54» (P-187.4)
+        # it opens no hour, a partner's included: there is no hour without the
+        # code, and the code is shown by «Відкрити вікно для пароля» on the
+        # card, to the keeper who reads it to the person.
+        first_password_open_until=None,
         is_hidden=False,
         # «Ч-1»: the seniors and the group leader start with their own row in
         # the list they look at; every other post starts without it.
