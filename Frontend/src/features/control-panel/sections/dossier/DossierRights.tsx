@@ -1005,24 +1005,24 @@ export default function DossierRights({
                     {!isSelf &&
                         canClearTelegram &&
                         (rights.has_telegram === true || rights.old_telegram_has_say === true) && (
-                        <div className="mt-4 border-t border-line pt-3">
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="danger"
-                                isLoading={isClearingTelegram}
-                                onClick={onClearTelegram}
-                            >
-                                <Unlink size={16} aria-hidden="true" />
-                                Відключити Telegram
-                            </Button>
-                            <p className="mt-2 text-xs text-ink-muted">
-                                Якщо телефон загублено. Людина підключить новий Telegram сама:
-                                керівництво кнопкою на сайті після входу з паролем, працівник у
-                                «Мій профіль».
-                            </p>
-                        </div>
-                    )}
+                            <div className="mt-4 border-t border-line pt-3">
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="danger"
+                                    isLoading={isClearingTelegram}
+                                    onClick={onClearTelegram}
+                                >
+                                    <Unlink size={16} aria-hidden="true" />
+                                    Відключити Telegram
+                                </Button>
+                                <p className="mt-2 text-xs text-ink-muted">
+                                    Якщо телефон загублено. Людина підключить новий Telegram сама:
+                                    керівництво кнопкою на сайті після входу з паролем, працівник у
+                                    «Мій профіль».
+                                </p>
+                            </div>
+                        )}
                 </>
             )}
         </div>

@@ -192,7 +192,8 @@ export default function ForemanLogin({
                             Вхід підтверджено
                         </h1>
                         <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                            Підключено Telegram: {state.boundName}. Не ваш - скажіть керівнику зміни.
+                            Підключено Telegram: {state.boundName}. Не ваш - скажіть керівнику
+                            зміни.
                         </p>
                         <Button size="xl" onClick={actions.continueAfterBound}>
                             Продовжити

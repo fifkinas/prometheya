@@ -317,9 +317,7 @@ describe('DossierRights Telegram binding', () => {
             onClearTelegram: onClear,
         });
 
-        await userEvent.click(
-            await screen.findByRole('button', { name: 'Відключити Telegram' }),
-        );
+        await userEvent.click(await screen.findByRole('button', { name: 'Відключити Telegram' }));
 
         expect(onClear).toHaveBeenCalledOnce();
     });
