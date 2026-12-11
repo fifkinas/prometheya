@@ -34,9 +34,8 @@ async function toTheCodeScreen() {
 
     fireEvent.change(screen.getByLabelText('Табельний номер'), { target: { value: '42' } });
     fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: '1234' } });
-    await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Увійти' }));
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Увійти' }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
 
     expect(
         screen.getByText(
@@ -55,9 +54,8 @@ async function toTheCodeScreen() {
 
 async function typeAndSend(code: string) {
     fireEvent.change(screen.getByLabelText('Код із Telegram'), { target: { value: code } });
-    await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Підключити Telegram' }));
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Підключити Telegram' }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
 }
 
 describe('ForemanLogin: the bind code', () => {
