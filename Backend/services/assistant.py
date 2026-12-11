@@ -774,7 +774,7 @@ async def _converse(
         if response.stop_reason == "refusal":
             return REFUSED_ANSWER, None
         written = [*written, *response.content]
-        turn = {"role": "assistant", "content": [*carried, *response.content]}
+        turn: dict[str, Any] = {"role": "assistant", "content": [*carried, *response.content]}
         stranded = web and usage.web_searches >= searches and _search_waiting(written)
         if response.stop_reason == "pause_turn" and pauses < MAX_PAUSES and not stranded:
             pauses += 1
