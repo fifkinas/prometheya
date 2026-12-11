@@ -169,9 +169,7 @@ function Message({ message, form }: { message: AssistantMessage; form?: FormProp
                 <AnswerText text={text} />
             )}
             {message.sources && message.sources.length > 0 && <Sources pages={message.sources} />}
-            {message.made_with && (
-                <p className="m-0 text-xs text-ink-muted">{message.made_with}</p>
-            )}
+            {message.made_with && <p className="m-0 text-xs text-ink-muted">{message.made_with}</p>}
         </div>
     );
 }

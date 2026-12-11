@@ -53,14 +53,7 @@ function decimal(value: number): string {
 }
 
 type Field =
-    | 'model'
-    | 'topLevel'
-    | 'questions'
-    | 'budget'
-    | 'keep'
-    | 'price'
-    | 'perDay'
-    | 'searchPrice';
+    'model' | 'topLevel' | 'questions' | 'budget' | 'keep' | 'price' | 'perDay' | 'searchPrice';
 
 /** What one answer with a search reads, by the design's estimate (P-195.1 item 9). */
 export const TOKENS_PER_WEB_ANSWER = 40_000;
