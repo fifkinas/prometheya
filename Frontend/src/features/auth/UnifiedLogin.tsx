@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import type { ReactNode, SyntheticEvent } from 'react';
-import { ArrowLeft, House, KeyRound, QrCode, Send } from 'lucide-react';
+import { ArrowLeft, House, KeyRound, QrCode } from 'lucide-react';
 
 import { authApi } from '@/api/authService';
 import type { IdentifyResult } from '@/api/authService';
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
-import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import { HomeLoginDoor } from '@/features/auth/HomeLoginDoor';
 import { HELP_LINK, OFFICE_WITHOUT_PASSWORD } from '@/features/auth/signInWords';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/features/profile/passwordRules';
@@ -174,7 +173,6 @@ export function UnifiedLogin({
             <ForemanLogin
                 title="Введіть пароль"
                 ticket={answer.login_ticket}
-                telegramTicket={answer.telegram_ticket ?? undefined}
                 onLogin={onManagementLogin}
                 onBack={backToContact}
             />
@@ -199,13 +197,12 @@ export function UnifiedLogin({
         // account — so this screen is a step in a sequence, not the dead end
         // the QR-code screen below is for somebody with no code.
         //
-        // A plain bot link, never a `lnk_` deep link. Until 04.09.2026 the
-        // answer to the password carried a binding ticket and this screen
-        // spent it, which meant whoever set the password bound the chat in the
-        // same breath — including, if the phone number was not theirs, a
-        // stranger. The bot asks for the payroll number instead, and the copy
-        // below has to say so: a link that leads to an unannounced question is
-        // how somebody decides the system is broken and stops.
+        // No bot link at all since «СК-53». Until 04.09.2026 the answer to
+        // the password carried a binding ticket and this screen spent it,
+        // which meant whoever set the password bound the chat in the same
+        // breath, a stranger included. Now the person signs in with the new
+        // password, and the door answers with the bind link: the ticket is
+        // minted only after that password is checked.
         return (
             <Screen>
                 <Card padding="lg">
@@ -213,25 +210,13 @@ export function UnifiedLogin({
                         Пароль збережено
                     </h1>
                     <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                        Залишився останній крок: підтвердіть себе в Telegram-боті. Він запитає ваш
-                        табельний номер і новий пароль. Без цього вхід не завершиться - так система
-                        переконується, що це справді ви.
+                        Залишився останній крок: увійдіть з новим паролем - сайт дасть кнопку
+                        Telegram. Без цього вхід не завершиться: так система переконується, що це
+                        справді ви.
                     </p>
-                    <div className="flex flex-col gap-3">
-                        <a
-                            href={TELEGRAM_BOT_URL}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex h-14 w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface-hover px-8 text-base font-semibold text-ink transition-[background-color,border-color,color,transform] duration-200 ease-swift hover:border-line-strong active:scale-[0.98]"
-                        >
-                            <Send size={16} aria-hidden="true" />
-                            Відкрити Telegram-бота
-                        </a>
-                        <Button variant="ghost" onClick={backToContact}>
-                            <ArrowLeft size={16} aria-hidden="true" />
-                            Увійти з новим паролем
-                        </Button>
-                    </div>
+                    <Button size="xl" onClick={backToContact}>
+                        Увійти з новим паролем
+                    </Button>
                 </Card>
             </Screen>
         );
@@ -554,7 +539,7 @@ function FirstPasswordScreen({
                 </form>
 
                 <p className="mt-6 text-center text-sm text-ink-subtle">
-                    Далі знадобиться підтвердження в Telegram - бот запитає ваш табельний номер. Без
+                    Далі знадобиться Telegram: увійдіть з новим паролем - сайт дасть кнопку. Без
                     цього вхід не завершиться.
                 </p>
             </Card>

@@ -503,11 +503,14 @@ export interface ForemanMoveBody {
     note?: string;
 }
 
-export interface AuthRequestResponse {
-    status: string;
-    poll_token: string;
-    detail?: string;
-}
+/**
+ * `/foreman/request-auth`: a confirmation sent to the bound chat, or, for the
+ * right password of an account with no chat, the bot's link to bind one
+ * («СК-53»). `expires_at` is the moment the screen says «до 15:47» about.
+ */
+export type AuthRequestResponse =
+    | { status: 'pending'; poll_token: string; expires_at?: string }
+    | { status: 'bind_telegram'; link: string; poll: string; expires_at?: string };
 
 /**
  * The roster's day under each name on «Явка» («Р-27» pass 2), from
@@ -744,8 +747,9 @@ export const foremanApi = {
      * for (M2-19-3). Bodyless, like `confirmAuth` and `denyAuth` beside it:
      * the token is in the path and there is nothing else to send.
      */
+    /** `telegram` names a chat bound on the way in («СК-53»). */
     getAuthStatus: (pollToken: string) =>
-        api.post<{ status: string }>(
+        api.post<{ status: string; telegram?: string }>(
             `/api/v1/foreman/auth-status/${encodeURIComponent(pollToken)}`,
         ),
 

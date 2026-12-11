@@ -604,7 +604,7 @@ async def test_an_ordinary_denial_leaves_the_password_alone(client, db, make_wor
     # The management door's own 2FA: «Ні» refuses the login and nothing else.
     tokens: list[str] = []
 
-    async def deliver(chat_id, confirm_token):
+    async def deliver(chat_id, confirm_token, **_kwargs):
         tokens.append(confirm_token)
         return True
 

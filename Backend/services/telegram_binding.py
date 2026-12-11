@@ -12,7 +12,11 @@ both processes:
   But the same chat opened the tablet door on the number alone, so whoever stood
   there may have been somebody else. The cleared chat keeps its say for a week:
   the same chat binds again with the new password, a different one needs its «Так»;
-- an **undo**: the «Це не я» under the message that told that chat.
+- an **undo**: the «Це не я» under the message that told that chat;
+- a **bind ticket** («СК-53», P-187.3): the site's door mints one for an account
+  whose password was just checked and that has no chat, and the bot binds the
+  chat that opens `t.me/{bot}?start=bind_{ticket}`. The password is typed on the
+  site and nowhere else; the chat only presses «Start».
 
 A keeper's clear in the dossier forgets the previous chat, which is the repair
 for a lost phone, and with it every «Це не я» that chat still holds: the undo asks
@@ -31,6 +35,15 @@ PREVIOUS_CHAT_TTL_SECONDS = 7 * 24 * 3600
 _REBIND_PREFIX = "tg:rebind:"
 _PREVIOUS_CHAT_PREFIX = "tg:prev_chat:"
 _UNDO_PREFIX = "tg:undo:"
+BIND_PREFIX = "tg:bind:"
+BIND_TTL_SECONDS = 600
+# 32 random bytes are 43 characters; with «bind_» the deep link's payload is 48,
+# inside Telegram's 64 for `?start=`.
+_BIND_TOKEN_BYTES = 32
+BIND_START_PREFIX = "bind_"
+
+# The bot's public handle, the same constant as Frontend/src/features/auth/telegram.ts.
+BOT_USERNAME = "prometeya_auth_Bot"
 
 # Telegram caps callback data at 64 bytes; 16 random bytes are 22 characters.
 _TOKEN_BYTES = 16
@@ -51,6 +64,17 @@ class RebindRequest(NamedTuple):
     old_chat: str
     # The phone whose cabinet link asked («СК-35»); None when a password did.
     device_id: int | None = None
+    # «СК-53»: the sign-in a bind ticket was minted for, confirmed when the old
+    # chat says «Так», and the new chat's name for the announcement.
+    poll: str | None = None
+    new_chat_name: str | None = None
+
+
+class BindTicket(NamedTuple):
+    """What a spent `tg:bind:` ticket says: whose account, and which sign-in waits on it."""
+
+    worker_id: int
+    poll: str
 
 
 class UndoRequest(NamedTuple):
@@ -59,7 +83,13 @@ class UndoRequest(NamedTuple):
 
 
 async def open_rebind_request(
-    worker_id: int, new_chat: str, old_chat: str, device_id: int | None = None
+    worker_id: int,
+    new_chat: str,
+    old_chat: str,
+    device_id: int | None = None,
+    *,
+    poll: str | None = None,
+    new_chat_name: str | None = None,
 ) -> str:
     """The token behind the old chat's «Так». Ten minutes, single-use."""
     token = secrets.token_urlsafe(_TOKEN_BYTES)
@@ -72,6 +102,8 @@ async def open_rebind_request(
                 "new_chat": new_chat,
                 "old_chat": old_chat,
                 "device_id": device_id,
+                "poll": poll,
+                "new_chat_name": new_chat_name,
             }
         ),
     )
@@ -85,11 +117,15 @@ async def read_rebind_request(token: str) -> RebindRequest | None:
         return None
     data = json.loads(raw)
     device_id = data.get("device_id")
+    poll = data.get("poll")
+    name = data.get("new_chat_name")
     return RebindRequest(
         int(data["worker_id"]),
         str(data["new_chat"]),
         str(data["old_chat"]),
         int(device_id) if device_id is not None else None,
+        str(poll) if poll else None,
+        str(name) if name else None,
     )
 
 
@@ -141,3 +177,34 @@ async def drop_undo(token: str) -> None:
 def undo_keyboard(token: str) -> dict:
     """The inline keyboard `telegram_service.send_message` takes."""
     return {"inline_keyboard": [[{"text": "Це не я", "callback_data": f"{UNDO_CALLBACK}{token}"}]]}
+
+
+async def open_bind_ticket(worker_id: int, poll: str) -> str:
+    """The ticket behind `?start=bind_…` («СК-53»): ten minutes, single use, 32 random bytes.
+
+    Minted by the site's door only after the password was checked, for an
+    account with no chat; `poll` is the sign-in waiting on it.
+    """
+    ticket = secrets.token_urlsafe(_BIND_TOKEN_BYTES)
+    await redis_client.setex(
+        f"{BIND_PREFIX}{ticket}",
+        BIND_TTL_SECONDS,
+        json.dumps({"worker_id": worker_id, "poll": poll}),
+    )
+    return ticket
+
+
+async def spend_bind_ticket(ticket: str) -> BindTicket | None:
+    """GETDEL: the first chat that opens the link spends it, and nobody after."""
+    if not ticket:
+        return None
+    raw = await redis_client.getdel(f"{BIND_PREFIX}{ticket}")
+    if raw is None:
+        return None
+    data = json.loads(raw.decode() if isinstance(raw, bytes) else str(raw))
+    return BindTicket(int(data["worker_id"]), str(data["poll"]))
+
+
+def bind_link(ticket: str) -> str:
+    """The deep link the site draws as a QR and as «Відкрити Telegram»."""
+    return f"https://t.me/{BOT_USERNAME}?start={BIND_START_PREFIX}{ticket}"

@@ -106,3 +106,12 @@ def deliver(chat_id: str, confirm_token: str) -> bool:
     """Write the confirm token where a spec reads it. True: it was delivered."""
     logger.warning("%s chat=%s confirm_token=%s", LOG_MARKER, chat_id, confirm_token)
     return True
+
+
+def deliver_bind_link(worker_id: int, link: str) -> None:
+    """«СК-53»: the bind link of an account with no chat, for a spec to read beside the token.
+
+    The link is in the HTTP answer too (the screen draws it); the log line is
+    what lets a spec on a stack with no bot find it by the same marker.
+    """
+    logger.warning("%s worker=%s bind_link=%s", LOG_MARKER, worker_id, link)

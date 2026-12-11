@@ -77,7 +77,11 @@ def _url(worker: Worker) -> str:
 
 
 async def _locked(client, make_worker, role: str = "hr") -> Worker:
-    """An account the door shut after three wrong passwords, and the bot as well."""
+    """An account the door shut after three wrong passwords.
+
+    The bot's own pair (`lockout:{id}`, `fails:{id}`) went with its password
+    dialog («СК-53»), so the site's door is the only lock left to lift.
+    """
     person = await make_worker(role, tg_chat_id=_chat())
     for _ in range(door_budget.MAX_DOOR_FAILS):
         await client.post(
@@ -85,9 +89,12 @@ async def _locked(client, make_worker, role: str = "hr") -> Worker:
             json={"foreman_code": person.unique_code, "pin_code": "навмання-не-той"},
             headers={"X-Forwarded-For": HOME},
         )
-    await redis_client.set(f"lockout:{person.id}", "1", ex=900)
-    await redis_client.set(f"fails:{person.id}", "3", ex=900)
     return person
+
+
+def _site_lock(person: Worker) -> str:
+    """The site's lockout of this account from the home address, as the door writes it."""
+    return f"lockout:{door_budget.account_subject(person.unique_code)}:{HOME}"
 
 
 async def _keys(person: Worker) -> list[str]:
@@ -95,9 +102,6 @@ async def _keys(person: Worker) -> list[str]:
     for subject in (person.id, door_budget.account_subject(person.unique_code)):
         for kind in ("lockout", "fails", "rate"):
             found += [k async for k in redis_client.scan_iter(match=f"{kind}:{subject}:*")]
-    for key in (f"lockout:{person.id}", f"fails:{person.id}"):
-        if await redis_client.exists(key):
-            found.append(key)
     return found
 
 
@@ -187,7 +191,7 @@ async def test_below_rank_five_is_refused_with_the_sentence(client, make_worker,
 
 async def test_never_your_own_lock(client, make_worker, auth_cookie):
     keeper = await make_worker("shift_lead", tg_chat_id=_chat())
-    await redis_client.set(f"lockout:{keeper.id}", "1", ex=900)
+    await redis_client.set(_site_lock(keeper), "1", ex=900)
     answer = await client.post(_url(keeper), headers=auth_cookie(keeper))
     assert answer.status_code == 400
     assert answer.json()["detail"] == sign_in_standing.LIFT_SELF_REFUSAL
@@ -223,16 +227,16 @@ async def test_the_fourth_lift_of_a_day_is_refused(
     keeper = await make_worker("shift_lead", tg_chat_id=_chat())
     person = await make_worker("hr", tg_chat_id=_chat())
     for _ in range(door_budget.MAX_LIFTS_PER_DAY):
-        await redis_client.set(f"lockout:{person.id}", "1", ex=900)
+        await redis_client.set(_site_lock(person), "1", ex=900)
         answer = await client.post(_url(person), headers=auth_cookie(keeper))
         assert answer.status_code == 200, answer.text
     assert answer.json()["data"]["sign_in"]["lift"]["left_today"] == 0
 
-    await redis_client.set(f"lockout:{person.id}", "1", ex=900)
-    until = await door_budget.lock_clock(f"lockout:{person.id}", 900)
+    await redis_client.set(_site_lock(person), "1", ex=900)
+    until = await door_budget.lock_clock(_site_lock(person), 900)
     fourth = await client.post(_url(person), headers=auth_cookie(keeper))
 
     assert fourth.status_code == 409
     assert fourth.json()["detail"] == sign_in_standing.LIFT_CAP_REFUSAL.format(t=until)
-    assert await redis_client.exists(f"lockout:{person.id}")
+    assert await redis_client.exists(_site_lock(person))
     assert await redis_client.get(door_budget.lifts_key(person.id)) == "3"

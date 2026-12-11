@@ -398,7 +398,7 @@ async def _cabinet_ticket(db, worker) -> str:
 
 async def test_a_cabinet_ticket_that_names_no_phone_binds_nobody(db, fake_bot, make_worker):
     # A ticket minted in the ten minutes before the deploy, or by a caller that
-    # forgot: the chat would have no phone to go with («СК-35»), so it asks instead.
+    # forgot: the chat would have no phone to go with («СК-35»), so it only greets.
     worker = await make_worker("worker", tg_chat_id=None)
     ticket = await auth_service.issue_telegram_ticket(worker, from_cabinet=True)
     chat = _chat_id()
@@ -408,7 +408,8 @@ async def test_a_cabinet_ticket_that_names_no_phone_binds_nobody(db, fake_bot, m
     await db.refresh(worker)
     assert worker.tg_chat_id is None
     assert "Успішно прив'язано" not in fake_bot.texts_for(chat)
-    assert auth_bot.user_states[chat]["stage"] == "id"
+    assert "Вітаємо в Prometheya" in fake_bot.texts_for(chat)
+    assert chat not in auth_bot.user_states
 
 
 async def test_the_link_binds_a_worker_on_the_spot(db, fake_bot, make_worker):
@@ -431,8 +432,8 @@ async def test_the_link_binds_a_worker_on_the_spot(db, fake_bot, make_worker):
 async def test_the_link_never_binds_a_manager_by_itself(db, fake_bot, make_worker):
     # A manager's phone number is in every workers export. A second factor that
     # binds itself to whoever follows a link built from one is not a second
-    # factor. The ticket saves them typing a payroll number; the password step
-    # happens exactly as it would after «/start 007».
+    # factor. Since «СК-53» the bot asks nobody for a password: the link only
+    # greets, and the site's own door gives a manager the bind button.
     director = await make_worker("super_admin", tg_chat_id=None, pin_code="1234")
     ticket = await auth_service.issue_telegram_ticket(director)
     chat = _chat_id()
@@ -441,20 +442,16 @@ async def test_the_link_never_binds_a_manager_by_itself(db, fake_bot, make_worke
 
     await db.refresh(director)
     assert director.tg_chat_id is None
-    assert auth_bot.user_states[chat]["stage"] == "pin"
-    assert auth_bot.user_states[chat]["unique_code"] == director.unique_code
-    assert "пароль" in fake_bot.texts_for(chat).lower()
+    assert chat not in auth_bot.user_states
+    assert "Вітаємо в Prometheya" in fake_bot.texts_for(chat)
 
 
 async def test_the_link_no_longer_says_whether_a_password_exists(fake_bot, make_worker):
     """
-    This branch used to answer «Пароля ще немає» out loud, so that three
-    inevitable wrong guesses could not lock the account of somebody who was
-    never given anything to type. It bought that with the one bit
-    `process_id_step` refuses to hand out at the other door — and this door is
-    opened with a phone number, which is in every workers export. Since
-    04.09.2026 both kinds of account reach the password step, and what protects
-    the passwordless one is that nothing is charged to it (M2-19-2).
+    This branch once answered «Пароля ще немає» out loud, and later led both
+    kinds of account to the bot's password step. Since «СК-53» the bot takes no
+    password at all: a link from a phone number, which is in every workers
+    export, reads the same greeting for every account and charges nothing.
     """
     promoted = await make_worker("hr", tg_chat_id=None, password_hash=None)
     ready = await make_worker("hr", tg_chat_id=None, pin_code="1234")
@@ -466,26 +463,20 @@ async def test_the_link_no_longer_says_whether_a_password_exists(fake_bot, make_
         await auth_bot.handle_start(_message(chat, f"/start lnk_{ticket}"))
 
     assert fake_bot.texts_for(chats[0]) == fake_bot.texts_for(chats[1])
-    assert auth_bot.user_states[chats[0]]["stage"] == "pin"
-
-    for _ in range(3):
-        await auth_bot.process_pin_step(_message(chats[0], "0000"))
-
+    assert "Вітаємо в Prometheya" in fake_bot.texts_for(chats[0])
+    assert not auth_bot.user_states
     assert await redis_client.get(f"fails:{promoted.id}") is None
     assert await redis_client.get(f"lockout:{promoted.id}") is None
 
 
 async def test_the_link_never_binds_a_promoted_person_with_no_password(db, fake_bot, make_worker):
-    # Even a cabinet ticket, minted before the promotion: whoever follows it has
-    # no password to give the bot, and a guess cannot become one because nothing
-    # is looked up for an account that has never had one.
+    # Even a cabinet ticket, minted before the promotion: a management account
+    # binds only by the site's ticket, which needs the password first.
     promoted = await make_worker("hr", tg_chat_id=None, password_hash=None, pin_code=None)
     ticket = await auth_service.issue_telegram_ticket(promoted, from_cabinet=True)
     chat = _chat_id()
 
     await auth_bot.handle_start(_message(chat, f"/start lnk_{ticket}"))
-    for guess in ("1234", "0000", "password1"):
-        await auth_bot.process_pin_step(_message(chat, guess))
 
     await db.refresh(promoted)
     assert promoted.tg_chat_id is None
@@ -504,8 +495,8 @@ async def test_the_link_is_single_use(db, fake_bot, make_worker):
 
     # A spent link is an ordinary /start, which is also what an expired one and
     # one minted for a contact belonging to nobody both are.
-    assert "табельний номер" in fake_bot.texts_for(second)
-    assert auth_bot.user_states[second] == {"stage": "id", "attempts": 0}
+    assert "Вітаємо в Prometheya" in fake_bot.texts_for(second)
+    assert second not in auth_bot.user_states
 
 
 async def test_a_link_that_leads_nowhere_is_an_ordinary_start(fake_bot):
@@ -513,7 +504,8 @@ async def test_a_link_that_leads_nowhere_is_an_ordinary_start(fake_bot):
 
     await auth_bot.handle_start(_message(chat, "/start lnk_nothing-here"))
 
-    assert "табельний номер" in fake_bot.texts_for(chat)
+    assert "Вітаємо в Prometheya" in fake_bot.texts_for(chat)
+    assert chat not in auth_bot.user_states
 
 
 # ---------------------------------------------------------------------------

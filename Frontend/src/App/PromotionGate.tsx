@@ -7,7 +7,6 @@ import { authApi } from '@/api/authService';
 import { setPromotionPendingHandler, type PromotionPending } from '@/api/client';
 import { Button, Input } from '@/components/ui';
 import { PROMOTED_SET_IT_HERE } from '@/features/auth/signInWords';
-import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import {
     MAX_PASSWORD_LENGTH,
     MIN_PASSWORD_LENGTH,
@@ -20,9 +19,6 @@ import { isUnattendedRoute } from './unattendedRoutes';
 export const TELEGRAM_POLL_MS = 5000;
 
 type Stage = { kind: 'password' } | { kind: 'telegram' };
-
-const BOT_LINK_CLASS =
-    'inline-flex h-14 w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface-hover px-8 text-base font-semibold text-ink transition-[background-color,border-color,color,transform] duration-200 ease-swift hover:border-line-strong active:scale-[0.98]';
 
 /**
  * Finishes a promotion on the phone the person is already signed in on
@@ -194,8 +190,7 @@ export function PromotionGate() {
           ? `Вас підвищено до «${pending.post}»`
           : 'Вас підвищено';
 
-    const stepLine =
-        stage.kind === 'password' ? 'Крок 1 з 2 - пароль' : 'Крок 2 з 2 - Telegram-бот';
+    const stepLine = stage.kind === 'password' ? 'Крок 1 з 2 - пароль' : 'Крок 2 з 2 - Telegram';
 
     return (
         <div
@@ -275,22 +270,12 @@ export function PromotionGate() {
 
                 {stage.kind === 'telegram' && (
                     <>
+                        {/* «СК-53»: the bot binds only by the ticket the door
+                            mints after the password, so this stage links to
+                            no bot; it sends the person to the door. */}
                         <p className="text-sm leading-relaxed text-ink-muted">
-                            Відкрийте бота й надішліть /start. Він запитає ваш табельний номер і
-                            щойно придуманий пароль. Ця сторінка відкриється сама, щойно бот
-                            підтвердить прив&apos;язку.
-                        </p>
-                        <a
-                            href={TELEGRAM_BOT_URL}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={BOT_LINK_CLASS}
-                        >
-                            <Send size={16} aria-hidden="true" />
-                            Відкрити Telegram-бота
-                        </a>
-                        <p role="status" className="text-sm text-ink-muted">
-                            Чекаємо, поки бот підтвердить прив&apos;язку.
+                            Натисніть «Вийти» і увійдіть на сайті з новим паролем - сайт дасть
+                            кнопку Telegram.
                         </p>
                     </>
                 )}

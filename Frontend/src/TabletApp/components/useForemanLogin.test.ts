@@ -125,16 +125,42 @@ describe('useForemanLogin', () => {
         expect(result.current.state.showTgBinding).toBe(false);
     });
 
-    it('an unlinked Telegram account gets the binding help, not a dead end', async () => {
-        vi.spyOn(foremanApi, 'requestAuth').mockRejectedValue(
-            new ApiError(403, { detail: "Telegram не прив'язано" }),
-        );
-        const { result } = renderHook(() => useForemanLogin({ onLogin: vi.fn() }));
+    it('a right password with no Telegram shows the bind link and names the chat it bound', async () => {
+        // «СК-53»: the door answers the bind link instead of a refusal; the
+        // screen polls the same session, and a chat bound on the way in is
+        // named before anybody is let through.
+        vi.useFakeTimers();
+        vi.spyOn(foremanApi, 'requestAuth').mockResolvedValue({
+            status: 'bind_telegram',
+            link: 'https://t.me/prometeya_auth_Bot?start=bind_abc',
+            poll: 'poll-bind',
+            expires_at: '2026-12-11T10:10:00+02:00',
+        });
+        const getStatus = vi
+            .spyOn(foremanApi, 'getAuthStatus')
+            .mockResolvedValue({ status: 'pending' });
+        const onLogin = vi.fn();
+        const { result } = renderHook(() => useForemanLogin({ onLogin }));
 
+        act(() => result.current.actions.handleCodeInput('42'));
         await act(() => result.current.actions.requestAuth());
 
-        expect(result.current.state.showTgBinding).toBe(true);
-        expect(result.current.state.bindingReason).toBe('unlinked');
+        expect(result.current.state.step).toBe('BIND');
+        expect(result.current.state.bindLink).toBe(
+            'https://t.me/prometeya_auth_Bot?start=bind_abc',
+        );
+        expect(result.current.state.expiresAt).toBe('2026-12-11T10:10:00+02:00');
+
+        getStatus.mockResolvedValue({ status: 'approved', telegram: '@new_phone' });
+        await act(() => vi.advanceTimersByTimeAsync(2100));
+
+        expect(getStatus).toHaveBeenCalledWith('poll-bind');
+        expect(result.current.state.step).toBe('BOUND');
+        expect(result.current.state.boundName).toBe('@new_phone');
+        expect(onLogin).not.toHaveBeenCalled();
+
+        act(() => result.current.actions.continueAfterBound());
+        expect(onLogin).toHaveBeenCalledWith('42');
     });
 
     it('a refused Telegram send opens the binding screen too, with its own wording', async () => {
@@ -154,7 +180,6 @@ describe('useForemanLogin', () => {
 
         expect(result.current.state.step).toBe('INPUT');
         expect(result.current.state.showTgBinding).toBe(true);
-        expect(result.current.state.bindingReason).toBe('undeliverable');
     });
 
     it('a denial from Telegram ends the wait without logging in', async () => {

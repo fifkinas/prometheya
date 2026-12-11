@@ -774,18 +774,18 @@ export function useWorkerDossier({
         mutationFn: () => adminApi.clearTelegram(worker.id),
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(worker.id) });
-            toast.success(`Прив'язку Telegram очищено: ${shortenName(worker.full_name)}.`);
+            toast.success(`Telegram відключено: ${shortenName(worker.full_name)}.`);
         },
         onError: (error: Error) => toast.error(error.message, 6000),
     });
 
     const handleClearTelegram = async () => {
         const ok = await confirm({
-            title: "Очистити прив'язку Telegram?",
+            title: 'Відключити Telegram?',
             message:
                 `${worker.full_name} не отримуватиме повідомлень і не підтверджуватиме вхід, поки ` +
                 'не підключить Telegram знову. Попередній чат отримає про це повідомлення.',
-            confirmLabel: "Очистити прив'язку",
+            confirmLabel: 'Відключити Telegram',
             danger: true,
         });
         if (!ok) return;

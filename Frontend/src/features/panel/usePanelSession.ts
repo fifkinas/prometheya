@@ -8,7 +8,7 @@ import { useManagementSession } from '@/features/auth/hooks/useManagementSession
  * `useManagementSession` with no right required: the panel's door is not a
  * right any more but the question «does anything open?», answered by the
  * registry. Everything else is that hook's, unchanged — the promotion screen,
- * «Прив'яжіть Telegram», the way home for a session that is gone. The backend
+ * «Підключіть Telegram», the way home for a session that is gone. The backend
  * decides; this only reads.
  */
 export function usePanelSession() {

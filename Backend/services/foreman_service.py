@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import aliased
 
-from core import door_budget
+from core import door_budget, e2e_two_factor
 from core.errors import (
     AttendanceLockedError,
     InsufficientStockError,
@@ -49,7 +49,7 @@ from core.schemas import AttendanceItem, SyncShiftRequest
 from core.security import permissions_for
 from core.sessions import revoke_all, revoke_others
 from core.spec_registry import read_spec_facts, spec_facts
-from core.timeutils import now_kyiv, today_kyiv
+from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -68,6 +68,7 @@ from services import (
     card_needs,
     director_batteries,
     scan_write_off,
+    telegram_binding,
     telegram_service,
     warehouse_ledger,
     worker_journal,
@@ -508,11 +509,16 @@ async def process_auth_request(
     db: AsyncSession,
     *,
     source_address: str,
-) -> str:
+    device: str | None = None,
+) -> dict[str, str]:
     """
     First step of a management login: number plus password, then confirmation in Telegram.
 
-    Returns poll_token -- the identifier the tablet polls the status with.
+    Returns the answer of `/foreman/request-auth`: `{status: "pending",
+    poll_token, expires_at}` when a chat is bound, or, for the right password
+    of an account with no chat, `{status: "bind_telegram", link, expires_at,
+    poll}` («СК-53», `start_telegram_binding`). The poll token is the identifier
+    the tablet polls the status with.
     The confirmation token (the one that goes to Telegram) is a DIFFERENT value and
     is never given to the client. Both roles used to be played by one session_id
     from the response body, so an attacker simply called /confirm-auth on
@@ -526,6 +532,11 @@ async def process_auth_request(
     number is looked up. A try inside it is not checked and not counted, and is
     answered with the minute the lock ends; the miss that closes the door is
     answered the same way at once, never «Невірний номер або пароль».
+
+    «СК-53»: the password is checked BEFORE the chat is looked at.
+    «Telegram не прив'язано!» used to be said to anybody who knew a management
+    number; now a wrong password of an unbound account is the one refusal, byte for byte, and
+    the right one gets the bind link instead of a sentence.
     """
     typed = (foreman_code or "").strip()
     subject = door_budget.number_subject(typed)
@@ -539,9 +550,8 @@ async def process_auth_request(
     # before any credential is checked. Three distinguishable replies turned
     # sequential payroll numbers (001, 002, 003…) into a directory of every
     # management account — the reconnaissance half of a bot PIN attack.
-    # «Telegram не прив'язано» stays separate on purpose: the frontend keys
-    # its binding screen off that exact string, it only reaches someone who
-    # already knows a management number, and the repair is theirs to do.
+    # A missing chat is no longer a reply of its own («СК-53»): it is looked at
+    # only after the password, below.
     #
     # Only sub_admin and super_admin used to be let in here, so the director, HR and
     # the shift supervisor could not sign in at all -- even though the system
@@ -575,27 +585,22 @@ async def process_auth_request(
 
     # BEFORE the Telegram check, and the order is the whole point. Somebody
     # just promoted into a password role has no credential of any kind, and
-    # linking Telegram means proving yourself to the bot with the password they
-    # do not have: sending them to the binding screen first walked them into a
+    # since «СК-53» the way to Telegram is this door's own button, behind the
+    # password: sending them to the binding first once walked them into a
     # fifteen-minute lockout on their third guess. Nothing is counted against
-    # them here — an account with no password cannot have got one wrong.
+    # them here: an account with no password cannot have got one wrong.
     #
     # Yes, this distinguishes «management account awaiting a password» from
-    # everything else. It is the same trade-off the note above already accepts
-    # for the «Telegram не прив'язано!» answer, on the same terms: it reaches
-    # only someone who already knows a management payroll number, and the
-    # repair is the person's own to ask for.
+    # everything else: it reaches only someone who already knows a management
+    # payroll number, and the repair is the person's own to ask for.
     if not foreman.password_hash and not foreman.pin_code:
         raise HTTPException(
             status_code=403,
             detail=(
-                "Пароля ще немає. Відкрийте сторінку входу, введіть свій номер телефону — "
-                "і придумайте пароль самі."
+                "Пароля ще немає. Керівник зміни або директор відкриє вам вікно для пароля "
+                "і прочитає код, тоді на сторінці входу введіть свій номер телефону."
             ),
         )
-
-    if not foreman.tg_chat_id:
-        raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
 
     # 1. The attempt budget of this number from this address: a stranger's
     # failures close the door in front of the stranger. The address has to
@@ -616,8 +621,12 @@ async def process_auth_request(
         _, door_shut = await _count_a_login_miss(account, source_address, f"№{foreman.unique_code}")
         # One warning per account per lockout period, however many addresses
         # are spending their budgets on it.
-        if door_shut and await redis_client.set(
-            f"lockout_alert:{foreman.id}", "1", nx=True, ex=door_budget.DOOR_LOCKOUT_SECONDS
+        if (
+            door_shut
+            and foreman.tg_chat_id
+            and await redis_client.set(
+                f"lockout_alert:{foreman.id}", "1", nx=True, ex=door_budget.DOOR_LOCKOUT_SECONDS
+            )
         ):
             send_detached(send_tg_alert(foreman.tg_chat_id))
         await telegram_service.watch_the_day_of_wrong_passwords(
@@ -626,10 +635,73 @@ async def process_auth_request(
         await _refuse_the_miss(account, source_address)
 
     await door_budget.reset_after_success(account, source_address)
-    return await start_telegram_confirmation(foreman)
+    # After the password, and only here («СК-53»): an account with no chat gets
+    # the bind link, minted by the very check the bot's typed dialog used to make.
+    if not foreman.tg_chat_id:
+        return await start_telegram_binding(foreman)
+    poll_token = await start_telegram_confirmation(foreman, device=device)
+    return {
+        "status": "pending",
+        "poll_token": poll_token,
+        "expires_at": _clock_after(AUTH_SESSION_TTL),
+    }
 
 
-async def start_telegram_confirmation(foreman: Worker) -> str:
+def _clock_after(seconds: int) -> str:
+    """The moment `seconds` from now, ISO in Kyiv time: the screen says «до {t}» from it."""
+    return to_kyiv(now_kyiv() + timedelta(seconds=seconds)).isoformat()
+
+
+async def start_telegram_binding(foreman: Worker) -> dict[str, str]:
+    """The right password of an account with no chat: the bind link and the sign-in waiting on it.
+
+    «СК-53» (P-187.3). A pending sign-in under a fresh poll token, living as
+    long as the ticket, and a `tg:bind:` ticket that names it: the chat that
+    opens the link is bound by the bot, which then confirms this sign-in the way
+    «Підтвердити вхід» does. The ticket is minted after the bcrypt check and
+    never before, so it proves exactly what the bot's typed dialog asked for,
+    with the password typed into a TLS form instead of a chat's history.
+    """
+    poll = secrets.token_urlsafe(32)
+    session_data = {"foreman_id": foreman.id, "status": "pending", "binding": True}
+    await redis_client.setex(
+        f"auth_session:{poll}", telegram_binding.BIND_TTL_SECONDS, json.dumps(session_data)
+    )
+    ticket = await telegram_binding.open_bind_ticket(foreman.id, poll)
+    link = telegram_binding.bind_link(ticket)
+    if e2e_two_factor.enabled():
+        e2e_two_factor.deliver_bind_link(foreman.id, link)
+    logger.info("[AUTH] bind link minted for №%s", foreman.unique_code)
+    return {
+        "status": "bind_telegram",
+        "link": link,
+        "expires_at": _clock_after(telegram_binding.BIND_TTL_SECONDS),
+        "poll": poll,
+    }
+
+
+async def approve_bound_sign_in(poll: str, worker_id: int, telegram_name: str) -> bool:
+    """The bot bound a chat by a bind ticket: the sign-in waiting on it is approved («СК-53»).
+
+    The same effect as «Підтвердити вхід»: whoever holds the ticket typed the
+    right password within these ten minutes, and a press would prove nothing
+    more. The bound account's Telegram name rides along, so the site's next
+    screen can name it. False when the sign-in is gone or is not this account's.
+    """
+    data = await redis_client.get(f"auth_session:{poll}")
+    if not data:
+        return False
+    session = json.loads(data)
+    if session.get("foreman_id") != worker_id or session.get("status") != "pending":
+        return False
+    session["status"] = "approved"
+    session["telegram_name"] = telegram_name
+    ttl = await redis_client.ttl(f"auth_session:{poll}")
+    await redis_client.setex(f"auth_session:{poll}", max(int(ttl or 0), 30), json.dumps(session))
+    return True
+
+
+async def start_telegram_confirmation(foreman: Worker, *, device: str | None = None) -> str:
     """Send the «Підтвердити вхід» button to the person's bound chat; return the poll token.
 
     The second half of every management login. The caller has checked whatever
@@ -641,11 +713,12 @@ async def start_telegram_confirmation(foreman: Worker) -> str:
     # Holding poll_token does not let you confirm a login, and that is the whole point of 2FA.
     chat = foreman.tg_chat_id
     if not chat:
-        # Both callers look at the chat first; this is the type's guard, and a
-        # sentence rather than an assert in case a third caller forgets.
+        # Both callers look at the chat first (the door after the password,
+        # «СК-53»); this is the type's guard, and a sentence rather than an
+        # assert in case a third caller forgets.
         raise HTTPException(
             status_code=409,
-            detail="Telegram не підключено: відкрийте бота, натисніть /start і спробуйте ще раз.",
+            detail="Telegram не підключено: увійдіть ще раз - сайт дасть кнопку Telegram.",
         )
     poll_token = secrets.token_urlsafe(32)
     confirm_token = secrets.token_urlsafe(32)
@@ -662,7 +735,7 @@ async def start_telegram_confirmation(foreman: Worker) -> str:
     # button in a chat that stayed empty, and the spinner ran the full five
     # minutes. A login must not claim the second factor is on its way until
     # Telegram has actually accepted the message.
-    sent = await send_tg_confirmation(chat, confirm_token)
+    sent = await send_tg_confirmation(chat, confirm_token, device=device)
     if not sent:
         # Burn both halves of the session: nothing can be confirmed anyway.
         await redis_client.delete(f"auth_session:{poll_token}")
@@ -677,14 +750,18 @@ async def start_telegram_confirmation(foreman: Worker) -> str:
     return poll_token
 
 
-async def check_auth_session_status(poll_token: str, db: AsyncSession) -> tuple[str, Worker | None]:
+async def check_auth_session_status(
+    poll_token: str, db: AsyncSession
+) -> tuple[str, Worker | None, str | None]:
+    """The poll's answer: the status, the account once approved, and the Telegram
+    name a bind ticket bound on the way («СК-53»), for the site to name it."""
     data = await redis_client.get(f"auth_session:{poll_token}")
     if not data:
         raise HTTPException(status_code=404, detail="Сесія закінчилась")
 
     session = json.loads(data)
     if session["status"] != "approved":
-        return session["status"], None
+        return session["status"], None, None
 
     # The session is single-use: the cookie is issued exactly once, after which the
     # login request is burnt. Otherwise the same token would stay valid for its whole
@@ -712,7 +789,7 @@ async def check_auth_session_status(poll_token: str, db: AsyncSession) -> tuple[
     if not worker:
         raise HTTPException(status_code=404, detail="Обліковий запис не знайдено")
 
-    return "approved", worker
+    return "approved", worker, session.get("telegram_name")
 
 
 async def confirm_session(confirm_token: str):

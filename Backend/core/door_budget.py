@@ -28,10 +28,9 @@ old sentence said «через 15 хвилин» to every try inside the lock, a
 thirty-minute window of attempts used it too, so the time it named was wrong
 twice over and the person kept trying, the right password included (09.12.2026).
 
-The bot's `fails:{id}` / `lockout:{id}` and the per-chat pair are a different
-budget and are not read here: a chat is not an address, and letting a stranger's
-chat close this door would be F11 by another road. `clear_door_counters` still
-lifts the account pair, because a new password behind any wall is no repair.
+The bot no longer takes a password at all («СК-53», P-187.3): its typed dialog
+and its two budgets (`fails:{id}` / `lockout:{id}` and the per-chat pair) are
+gone, so this door is the only place a password is counted.
 
 The day's count (`fails:day:{id}`, M2-21c, F6) is the only thing here that sees
 one account across addresses, and it refuses nobody: an account-wide refusal is
@@ -285,16 +284,18 @@ async def clear_door_counters(worker_id: int, unique_code: str | None) -> None:
     From every address, because whoever lifts it is usually not where the
     person was locked: a keeper's reset comes from the keeper's computer. The
     keyspace is walked rather than indexed since this runs a few times a week.
-    Both subjects: the id (the bot's pair, the change-password route) and the
-    payroll number the login door keys by since «СК-51».
+    Both subjects: the id (the change-password route) and the payroll number
+    the login door keys by since «СК-51». The bot's own pair (`lockout:{id}`,
+    `fails:{id}`) went with the bot's password dialog («СК-53»).
     """
     subjects: list[int | str] = [worker_id]
     if unique_code and unique_code.strip():
         subjects.append(account_subject(unique_code))
-    keys = [f"lockout:{worker_id}", f"fails:{worker_id}"]
+    keys: list[str] = []
     for subject in subjects:
         for kind in ("lockout", "fails", "rate"):
             keys += [
                 k async for k in redis_client.scan_iter(match=f"{kind}:{subject}:*", count=500)
             ]
-    await redis_client.delete(*keys)
+    if keys:
+        await redis_client.delete(*keys)

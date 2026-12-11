@@ -19,7 +19,7 @@ from core.role_registry import password_2fa_roles, role_label
 from core.security import payroll_number
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Worker
-from services import telegram_service, worker_journal
+from services import telegram_binding, telegram_service, worker_journal
 from services.removed_numbers import removed_numbers
 from services.role_service import workers_with_permission
 from services.ws_manager import manager
@@ -347,7 +347,9 @@ async def set_first_password(
 
     The chat goes too («СК-32», F4): whatever was bound before this password
     was bound under another credential and is no second factor for this one. The
-    person binds again at the bot's door, payroll number + the new password.
+    person binds again by signing in with the new password: the door answers
+    with a bind ticket («СК-53»). The old chat is remembered and asked first
+    for seven days (`telegram_binding.remember_previous_chat`).
     """
     # Before the ticket is spent: a password one character short must cost
     # the person a retype, not a second trip through «Увійти».
@@ -447,6 +449,10 @@ async def set_first_password(
     )
     await db.commit()
     await db.refresh(worker)
+    # The chat it had keeps its say for seven days («СК-53», P-187.3): a bind
+    # ticket opened from another chat asks it first, the way a promotion's does.
+    if previous_chat:
+        await telegram_binding.remember_previous_chat(worker.id, previous_chat)
 
     # The account is almost certainly locked: the way somebody arrives here is
     # having tried to sign in with a password they never had. A new password
@@ -462,9 +468,9 @@ async def set_first_password(
                 telegram_service.send_message,
                 previous_chat,
                 "🔑 <b>Встановлено новий пароль</b>\n\n"
-                "Цей Telegram відв'язано. Щоб підключити його знову, натисніть /start "
-                "і введіть табельний номер і новий пароль.\n\n"
-                "Якщо це не ви — негайно повідомте керівництво.",
+                "Цей Telegram відв'язано. Щоб підключити його знову, увійдіть на сайті "
+                "з новим паролем - сайт дасть кнопку Telegram.\n\n"
+                "Якщо це не ви - негайно повідомте керівництво.",
                 context="TG PASSWORD",
             )
         await tell_the_keepers_of_a_password(

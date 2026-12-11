@@ -5,8 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, announcePromotionPending } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import type { PrintFor } from '@/features/staff/printTargets';
-import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
-import { useConfirm, useToast } from '@/components/ui';
+import { TELEGRAM_BY_THE_DOOR } from '@/features/auth/telegram';
+import { useToast } from '@/components/ui';
 import { foremanKeys } from '@/api/queryKeys';
 import { UI_SETTINGS_DEFAULTS } from '@/features/auth/hooks/useUiSettings';
 
@@ -43,7 +43,6 @@ let rateLimitToldFor: number | null = null;
 export function useManagementSession(requiredPermission?: string, refusal?: string) {
     const navigate = useNavigate();
     const toast = useToast();
-    const confirm = useConfirm();
     const queryClient = useQueryClient();
 
     const { data, isLoading, isError, error, dataUpdatedAt } = useQuery({
@@ -111,40 +110,20 @@ export function useManagementSession(requiredPermission?: string, refusal?: stri
             return;
         }
 
-        const reject = async () => {
-            if (data.status === 'success') {
-                // Authenticated but lacking the permission.
-                toast.error(refusal ?? 'Недостатньо прав', 6000);
-            } else if (data.detail?.includes('Telegram')) {
-                const openBot = await confirm({
-                    title: "Прив'яжіть Telegram",
-                    message:
-                        "Панель керівника захищена другим фактором. Відкрийте бота й надішліть /start, щоб завершити прив'язку.",
-                    confirmLabel: 'Відкрити бота',
-                });
-                if (openBot) {
-                    window.location.href = TELEGRAM_BOT_URL;
-                    return;
-                }
-            } else {
-                toast.error(data.detail || 'Недостатньо прав', 6000);
-            }
-            void navigate('/');
-        };
-
-        void reject();
-    }, [
-        data,
-        dataUpdatedAt,
-        error,
-        isLoading,
-        isError,
-        permitted,
-        confirm,
-        toast,
-        navigate,
-        refusal,
-    ]);
+        if (data.status === 'success') {
+            // Authenticated but lacking the permission.
+            toast.error(refusal ?? 'Недостатньо прав', 6000);
+        } else if (data.detail?.includes('Telegram')) {
+            // «СК-53»: the bot binds only by the ticket the door mints after
+            // the password, so the way to Telegram is the sign-in form.
+            toast.error(TELEGRAM_BY_THE_DOOR, 8000);
+            void navigate('/foreman-dashboard');
+            return;
+        } else {
+            toast.error(data.detail || 'Недостатньо прав', 6000);
+        }
+        void navigate('/');
+    }, [data, dataUpdatedAt, error, isLoading, isError, permitted, toast, navigate, refusal]);
 
     return {
         isLoading,

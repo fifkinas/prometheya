@@ -360,19 +360,21 @@ async def _send(db: AsyncSession, text: str) -> None:
     task.add_done_callback(_background_tasks.discard)
 
 
-async def announce(db: AsyncSession, actor: Worker, act: str) -> None:
+async def announce(db: AsyncSession, actor: Worker | None, act: str) -> None:
     """One act of power, said by the writer that did it, after its commit.
 
     `act` is the sentence after the actor's name, in plain text:
-    «скинув пароль Іваненко І.». Never raises: the act has already happened,
-    and a message that failed must not turn it into an error on the screen.
+    «скинув пароль Іваненко І.». With no actor it is the whole sentence: a
+    Telegram bound by a bind ticket («СК-53») is done by the person's own
+    chat, «До запису … підключено Telegram …». Never raises: the act has
+    already happened, and a message that failed must not turn it into an error
+    on the screen.
     """
     stamp = datetime.now(UTC).astimezone(KYIV_TZ).strftime("%d.%m %H:%M")
-    text = (
-        "<b>Безпека</b>\n"
-        f"{html.escape(actor.full_name)} {html.escape(act)}\n"
-        f"{stamp}. Якщо це не очікувано — «Журнал дій» і зміна паролів."
+    said = (
+        html.escape(act) if actor is None else f"{html.escape(actor.full_name)} {html.escape(act)}"
     )
+    text = f"<b>Безпека</b>\n{said}\n{stamp}. Якщо це не очікувано - «Журнал дій» і зміна паролів."
     try:
         await _send(db, text)
     except Exception:

@@ -1418,8 +1418,8 @@ async def promotion_state(current_user: Worker = Depends(get_current_user)):
 
 
 TELEGRAM_LINK_MANAGEMENT_ACCOUNT = (
-    "Telegram для входу за паролем підключається в боті: натисніть /start і введіть "
-    "табельний номер і пароль."
+    "Telegram для входу за паролем підключається на сайті: увійдіть зі своїм номером "
+    "і паролем, сайт дасть кнопку."
 )
 
 
@@ -1656,8 +1656,8 @@ async def set_promotion_password(
             previous_chat,
             "🔑 <b>На вашому акаунті придумали пароль</b>\n\n"
             "Тепер вхід за паролем, тому цей Telegram відв'язано. Щоб підключити його знову, "
-            "натисніть /start і введіть табельний номер і новий пароль.\n\n"
-            "Якщо пароль придумали не ви — натисніть «Це не я»: пароль буде знято, а Telegram "
+            "увійдіть на сайті з новим паролем - сайт дасть кнопку Telegram.\n\n"
+            "Якщо пароль придумали не ви, натисніть «Це не я»: пароль буде знято, а Telegram "
             "прив'язано назад.",
             reply_markup=telegram_binding.undo_keyboard(undo),
             context="TG PASSWORD",

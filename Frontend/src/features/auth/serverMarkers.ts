@@ -18,12 +18,13 @@
 // second door to be redirected to. The 403 that route still raises is now a
 // sentence a person can act on by itself, and it is shown as one.
 
-/** `foreman_service`: management account with no `tg_chat_id` at all. */
-export const TELEGRAM_UNLINKED_MARKER = "Telegram не прив'язано";
+// TELEGRAM_UNLINKED_MARKER lived here, for «Telegram не прив'язано!». Since
+// «СК-53» the door checks the password first and answers an account with no
+// chat with the bind link, so that sentence is never sent.
 
 /**
  * `foreman_service` 502: a chat id exists, Telegram refused to deliver to it
- * (deleted chat, stale id). Fixed the same way — /start in the bot — but the
- * person deserves to be told which of the two they are in.
+ * (deleted chat, a blocked bot). The person opens the bot, presses «Start» and
+ * signs in again.
  */
 export const TELEGRAM_UNDELIVERABLE_MARKER = 'Не вдалося надіслати повідомлення в Telegram';

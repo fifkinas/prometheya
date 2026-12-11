@@ -4,15 +4,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { foremanApi } from '@/api/foreman.api';
-import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
-import { FullScreenLoader, useConfirm, useToast } from '@/components/ui';
+import { FullScreenLoader, useToast } from '@/components/ui';
 import { authKeys, foremanKeys } from '@/api/queryKeys';
 
 export default function ForemanDashboardDirect() {
     const navigate = useNavigate();
     const { search } = useLocation();
     const toast = useToast();
-    const confirm = useConfirm();
     const queryClient = useQueryClient();
 
     // Deliberately NOT useManagementSession: that hook redirects to `/` on any
@@ -29,12 +27,12 @@ export default function ForemanDashboardDirect() {
     });
 
     // Guards a StrictMode double-invoke and a refetch on window focus: without
-    // it the Telegram dialog could open twice for a single failed check.
+    // it a toast could be said twice for a single failed check.
     const handledRef = useRef(false);
 
-    // A signed-in manager without the second factor cannot fix that by logging
-    // in again — they need the bot, not the form.
-    const needsTelegram = data?.status !== 'success' && !!data?.detail?.includes('Telegram');
+    // A signed-in manager without the second factor gets the form like anyone
+    // else since «СК-53»: the door answers the right password with the bind
+    // button, and the bot binds by nothing else.
 
     // The sign-in form below is open to every role on purpose (D-2) — but
     // «may open the form» is not «may open the panel». The panel is two
@@ -69,27 +67,7 @@ export default function ForemanDashboardDirect() {
             }
             return;
         }
-
-        if (!needsTelegram) return;
-
-        handledRef.current = true;
-
-        const reject = async () => {
-            const openBot = await confirm({
-                title: "Прив'яжіть Telegram",
-                message:
-                    "Панель керівника захищена другим фактором. Відкрийте бота й надішліть /start, щоб завершити прив'язку.",
-                confirmLabel: 'Відкрити бота',
-            });
-            if (openBot) {
-                window.location.href = TELEGRAM_BOT_URL;
-                return;
-            }
-            void navigate('/');
-        };
-
-        void reject();
-    }, [data, isLoading, isError, needsTelegram, belongsHere, confirm, toast, navigate]);
+    }, [data, isLoading, isError, belongsHere, toast, navigate]);
 
     if (isLoading) {
         return <FullScreenLoader label="Перевіряємо доступ" />;
@@ -101,7 +79,7 @@ export default function ForemanDashboardDirect() {
     // to the worker QR page. The backend decides who may open the panel; it
     // already accepts every management role — re-listing roles here is what
     // once shut the director out of the panel their own dashboard links to.
-    if (data && data.status !== 'success' && !needsTelegram) {
+    if (data && data.status !== 'success') {
         return (
             <ForemanLogin
                 onLogin={() => {

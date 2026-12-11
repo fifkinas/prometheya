@@ -7,6 +7,10 @@ behind it cost only the chat (F2). A first password set from a phone number was
 followed by a chat the same person bound, and a chat bound under the worker
 credential became a management second factor at the promotion (F4).
 
+Since «СК-53» (P-187.3) a password account binds only by the site's ticket,
+minted after the right password; the bot takes no password, so the F2 guesses
+have nowhere to go, and the old chat's say is asked exactly as before.
+
 Every Telegram here goes through a recording fake or the conftest stub.
 """
 
@@ -41,7 +45,6 @@ from database.models import (
 from services import auth_service, power_watch, telegram_binding, telegram_service
 from services.foreman_service import undo_promotion_password
 from services.presence import BY_DOOR, Presence
-from services.telegram_service import wait_for_detached_sends
 from services.ws_manager import manager
 
 pytestmark = pytest.mark.db
@@ -197,13 +200,10 @@ async def _reload(db, worker_id: int) -> Worker:
     ).scalar_one()
 
 
-async def _type_password(chat: int, worker: Worker, secret: str) -> None:
-    auth_bot.user_states[chat] = {
-        "stage": "pin",
-        "unique_code": worker.unique_code,
-        "attempts": 0,
-    }
-    await auth_bot.process_pin_step(_message(chat, secret))
+async def _bind_by_ticket(chat: int, worker: Worker) -> None:
+    """What the site's «Підключіть Telegram» does after the right password («СК-53»)."""
+    ticket = await telegram_binding.open_bind_ticket(worker.id, f"poll-{uuid.uuid4().hex}")
+    await auth_bot.handle_start(_message(chat, f"/start bind_{ticket}"))
 
 
 # The keeper's six digits each promotion answered («СК-54»), by worker id: the
@@ -277,7 +277,7 @@ async def test_the_cabinet_route_refuses_a_shared_screen(client, db, make_worker
     assert resp.status_code == 403, resp.text
 
 
-async def test_a_password_account_binds_at_the_bots_door_not_here(
+async def test_a_password_account_binds_at_the_sites_door_not_here(
     client, make_worker, device_cookie
 ):
     foreman = await make_worker("sub_admin")
@@ -285,7 +285,8 @@ async def test_a_password_account_binds_at_the_bots_door_not_here(
     resp = await client.post(TELEGRAM_LINK, headers=await device_cookie(foreman))
 
     assert resp.status_code == 403, resp.text
-    assert "табельний номер" in resp.json()["detail"]
+    assert resp.json()["detail"] == auth_router.TELEGRAM_LINK_MANAGEMENT_ACCOUNT
+    assert "сайт дасть кнопку" in resp.json()["detail"]
 
 
 async def test_the_link_from_the_cabinet_binds_the_worker(
@@ -312,7 +313,8 @@ async def test_a_ticket_not_minted_in_the_cabinet_binds_no_worker(db, fake_bot, 
     await auth_bot.handle_start(_message(chat, f"/start lnk_{ticket}"))
 
     assert (await _reload(db, welder.id)).tg_chat_id is None
-    assert auth_bot.user_states[chat]["stage"] == "id"
+    assert chat not in auth_bot.user_states
+    assert "Вітаємо в Prometheya" in fake_bot.texts_for(chat)
     assert "Успішно прив'язано" not in fake_bot.texts_for(chat)
 
 
@@ -329,15 +331,15 @@ async def test_a_rebind_waits_for_the_old_chat_and_nothing_moves_without_it(
         "sub_admin", tg_chat_id=str(old_chat), password_hash=hash_secret(NEW_PASSWORD)
     )
 
-    await _type_password(new_chat, foreman, NEW_PASSWORD)
+    await _bind_by_ticket(new_chat, foreman)
 
     assert (await _reload(db, foreman.id)).tg_chat_id == str(old_chat)
     assert "Хтось прив'язує ваш акаунт до іншого Telegram. Дозволити?" in fake_bot.texts_for(
         old_chat
     )
     told = fake_bot.texts_for(new_chat)
-    assert "Успішно прив'язано" not in told
-    assert "Попросіть керівника зміни або директора" in told
+    assert "Telegram підключено" not in told
+    assert auth_bot.BIND_OLD_CHAT_ASKED in told
 
 
 async def test_the_old_chats_yes_moves_the_binding_once(db, fake_bot, make_worker):
@@ -345,17 +347,17 @@ async def test_the_old_chats_yes_moves_the_binding_once(db, fake_bot, make_worke
     foreman = await make_worker(
         "sub_admin", tg_chat_id=str(old_chat), password_hash=hash_secret(NEW_PASSWORD)
     )
-    await _type_password(new_chat, foreman, NEW_PASSWORD)
+    await _bind_by_ticket(new_chat, foreman)
     button = fake_bot.button_of(old_chat)
 
     await auth_bot.callback_allow_rebind(_press(old_chat, button))
 
     assert (await _reload(db, foreman.id)).tg_chat_id == str(new_chat)
-    assert "Успішно прив'язано" in fake_bot.texts_for(new_chat)
+    assert "Telegram підключено до Prometheya" in fake_bot.texts_for(new_chat)
 
     # Single-use: the same button, pressed again, moves nothing.
     third = _chat()
-    await _type_password(third, foreman, NEW_PASSWORD)
+    await _bind_by_ticket(third, foreman)
     await auth_bot.callback_allow_rebind(_press(old_chat, button))
     assert (await _reload(db, foreman.id)).tg_chat_id == str(new_chat)
 
@@ -365,7 +367,7 @@ async def test_a_press_from_another_chat_neither_moves_nor_spends_it(db, fake_bo
     foreman = await make_worker(
         "sub_admin", tg_chat_id=str(old_chat), password_hash=hash_secret(NEW_PASSWORD)
     )
-    await _type_password(new_chat, foreman, NEW_PASSWORD)
+    await _bind_by_ticket(new_chat, foreman)
     button = fake_bot.button_of(old_chat)
 
     await auth_bot.callback_allow_rebind(_press(new_chat, button))
@@ -386,7 +388,7 @@ async def test_an_unreachable_old_chat_moves_nothing_and_names_the_keeper(
     )
     fake_bot.refuse_chats.add(str(old_chat))
 
-    await _type_password(new_chat, foreman, NEW_PASSWORD)
+    await _bind_by_ticket(new_chat, foreman)
 
     assert (await _reload(db, foreman.id)).tg_chat_id == str(old_chat)
     assert "Попросіть керівника зміни або директора" in fake_bot.texts_for(new_chat)
@@ -449,46 +451,6 @@ async def test_a_rebind_for_a_phone_forgotten_meanwhile_moves_nothing(
     assert "більше не підтверджений" in fake_bot.texts_for(new_chat)
 
 
-async def test_failures_typed_in_the_bot_count_against_the_account(db, fake_bot, make_worker):
-    # Three fresh guesses per Telegram account was the hole: the budget lived on
-    # the chat alone, with the second factor as the prize.
-    owner_chat = _chat()
-    foreman = await make_worker(
-        "sub_admin", tg_chat_id=str(owner_chat), password_hash=hash_secret(NEW_PASSWORD)
-    )
-    guesser = _chat()
-
-    for _ in range(3):
-        await _type_password(guesser, foreman, "не-той-пароль")
-
-    assert await redis_client.get(f"lockout:{foreman.id}") == "1"
-    assert await redis_client.get(f"lockout:chat:{guesser}") == "1"
-    assert "заблоковано на 15 хвилин" in fake_bot.texts_for(owner_chat)
-
-
-async def test_a_fresh_chat_takes_no_guess_at_a_locked_account_and_learns_nothing(
-    db, fake_bot, make_worker
-):
-    foreman = await make_worker(
-        "sub_admin", tg_chat_id=str(_chat()), password_hash=hash_secret(NEW_PASSWORD)
-    )
-    await redis_client.setex(f"lockout:{foreman.id}", 900, "1")
-    right_at_locked, wrong_at_nobody = _chat(), _chat()
-    nobody = await make_worker("worker", tg_chat_id=None)
-
-    await _type_password(right_at_locked, foreman, NEW_PASSWORD)
-    auth_bot.user_states[wrong_at_nobody] = {
-        "stage": "pin",
-        "unique_code": nobody.unique_code,
-        "attempts": 0,
-        "real": False,
-    }
-    await auth_bot.process_pin_step(_message(wrong_at_nobody, "0000"))
-
-    assert "Дозволити?" not in fake_bot.texts_for(foreman.tg_chat_id)
-    assert fake_bot.texts_for(right_at_locked) == fake_bot.texts_for(wrong_at_nobody)
-
-
 # ---------------------------------------------------------------------------
 # The lost phone: the dossier's clear
 # ---------------------------------------------------------------------------
@@ -543,7 +505,7 @@ async def test_the_keeper_clears_a_lost_phone_and_the_new_chat_binds(
     )
     assert len(person) == 1
 
-    await _type_password(new_chat, foreman, NEW_PASSWORD)
+    await _bind_by_ticket(new_chat, foreman)
     assert (await _reload(db, foreman.id)).tg_chat_id == str(new_chat)
 
 
@@ -771,7 +733,7 @@ async def test_the_same_chat_binds_again_with_the_new_password(
     await _promote(client, auth_cookie, make_worker, welder)
     await _set_on_the_promotion_screen(client, phone, welder)
 
-    await _type_password(chat, await _reload(db, welder.id), NEW_PASSWORD)
+    await _bind_by_ticket(chat, await _reload(db, welder.id))
 
     assert (await _reload(db, welder.id)).tg_chat_id == str(chat)
     assert (await client.get(PROMOTION, headers=phone)).json()["step"] is None
@@ -788,11 +750,11 @@ async def test_another_chat_after_a_promotion_waits_for_the_cleared_one(
     await _promote(client, auth_cookie, make_worker, welder)
     await _set_on_the_promotion_screen(client, phone, welder)
 
-    await _type_password(stranger, await _reload(db, welder.id), NEW_PASSWORD)
+    await _bind_by_ticket(stranger, await _reload(db, welder.id))
 
     assert (await _reload(db, welder.id)).tg_chat_id is None
     assert "Дозволити?" in fake_bot.texts_for(chat)
-    assert "Успішно прив'язано" not in fake_bot.texts_for(stranger)
+    assert "Telegram підключено" not in fake_bot.texts_for(stranger)
 
 
 async def test_this_is_not_me_takes_the_password_off_and_binds_the_chat_back(
@@ -921,121 +883,6 @@ async def test_the_clear_forgets_the_chat_before_it_commits(
 
     assert cleared.status_code == 200, cleared.text
     assert order[-2:] == ["forget", "commit"]
-
-
-# ---------------------------------------------------------------------------
-# M2-21c: the bot's account lock closing on an account nobody can warn
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def keepers_can_be_found(db, monkeypatch):
-    """`management_chat_ids` opens a session of its own, as an alarm has to.
-
-    Here every session shares one connection, so the detached message waits for
-    the handler to close its own; two sessions' savepoints cannot interleave.
-    """
-
-    def factory() -> AsyncSession:
-        return AsyncSession(
-            bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
-        )
-
-    held: list = []
-    monkeypatch.setattr(telegram_service, "AsyncSessionLocal", factory)
-    monkeypatch.setattr(auth_bot, "send_detached", held.append)
-    return held
-
-
-async def _three_strangers_guess(worker: Worker, held: list) -> None:
-    for _ in range(3):
-        await _type_password(_chat(), worker, "навмання")
-    for message in held:
-        telegram_service.send_detached(message)
-    await wait_for_detached_sends()
-
-
-async def test_the_lock_closing_on_an_account_with_no_chat_tells_the_keepers(
-    db, fake_bot, make_worker, monkeypatch, keepers_can_be_found
-):
-    # F6: `_warn_the_owner` had nobody to warn here, so the one account the hard
-    # lock protects could be locked again and again and no person ever heard.
-    sent = await _record_chat_messages(monkeypatch)
-    keeper_chat = str(_chat())
-    await make_worker("super_admin", tg_chat_id=keeper_chat)
-    foreman_chat = str(_chat())
-    await make_worker("sub_admin", tg_chat_id=foreman_chat)
-    unbound = await make_worker(
-        "hr",
-        tg_chat_id=None,
-        full_name="Кадровик Ольга",
-        password_hash=hash_secret(NEW_PASSWORD),
-    )
-
-    await _three_strangers_guess(unbound, keepers_can_be_found)
-
-    assert await redis_client.get(f"lockout:{unbound.id}") == "1"
-    assert [(chat, text_) for chat, text_, _ in sent] == [
-        (
-            keeper_chat,
-            "Хтось тричі ввів невірний пароль до акаунта Кадровик Ольга у боті; "
-            "Telegram не прив'язано, тож вхід у бот для нього закрито на 15 хв.",
-        )
-    ]
-    await redis_client.delete(f"lockout:{unbound.id}")
-
-
-async def test_a_name_in_the_keepers_message_is_escaped(
-    db, fake_bot, make_worker, monkeypatch, keepers_can_be_found
-):
-    sent = await _record_chat_messages(monkeypatch)
-    await make_worker("super_admin", tg_chat_id=str(_chat()))
-    unbound = await make_worker(
-        "hr",
-        tg_chat_id=None,
-        full_name="Ольга <b>",
-        password_hash=hash_secret(NEW_PASSWORD),
-    )
-
-    await _three_strangers_guess(unbound, keepers_can_be_found)
-
-    assert "Ольга &lt;b&gt;" in sent[0][1]
-    await redis_client.delete(f"lockout:{unbound.id}")
-
-
-async def test_the_lock_closing_on_a_bound_account_warns_the_person_as_before(
-    db, fake_bot, make_worker, monkeypatch, keepers_can_be_found
-):
-    sent = await _record_chat_messages(monkeypatch)
-    await make_worker("super_admin", tg_chat_id=str(_chat()))
-    owner_chat = _chat()
-    bound = await make_worker(
-        "hr", tg_chat_id=str(owner_chat), password_hash=hash_secret(NEW_PASSWORD)
-    )
-
-    await _three_strangers_guess(bound, keepers_can_be_found)
-
-    assert "Хтось тричі ввів невірний пароль до вашого" in fake_bot.texts_for(owner_chat)
-    assert sent == [], "the keepers hear only about an account nobody else can be told of"
-    await redis_client.delete(f"lockout:{bound.id}")
-
-
-async def test_a_broken_keeper_message_does_not_change_the_strangers_answer(
-    db, fake_bot, make_worker, monkeypatch, keepers_can_be_found
-):
-    async def down(*args, **kwargs):
-        raise RuntimeError("Telegram is down")
-
-    monkeypatch.setattr(telegram_service, "send_message", down)
-    await make_worker("super_admin", tg_chat_id=str(_chat()))
-    unbound = await make_worker("hr", tg_chat_id=None, password_hash=hash_secret(NEW_PASSWORD))
-    chat = _chat()
-
-    await _three_strangers_guess(unbound, keepers_can_be_found)
-    await _type_password(chat, unbound, "навмання")
-
-    assert "Невірний пароль" in fake_bot.texts_for(chat)
-    await redis_client.delete(f"lockout:{unbound.id}")
 
 
 async def test_a_message_telegram_refuses_saves_nothing(

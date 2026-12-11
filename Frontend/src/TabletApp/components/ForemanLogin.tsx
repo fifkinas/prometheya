@@ -1,7 +1,9 @@
-import { ArrowLeft, Globe, Smartphone } from 'lucide-react';
+import { ArrowLeft, Send } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 
-import { useForemanLogin } from '@/TabletApp/components/useForemanLogin';
-import { TELEGRAM_BOT_URL, botAppLink, botStartLink } from '@/features/auth/telegram';
+import { kyivClock, useForemanLogin } from '@/TabletApp/components/useForemanLogin';
+import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
+import { useCoarsePointer } from '@/features/panel/usePanelSession';
 import { Button, Card, Input, Spinner } from '@/components/ui';
 
 interface ForemanLoginProps {
@@ -14,15 +16,14 @@ interface ForemanLoginProps {
      * phone number in the first place.
      */
     ticket?: string | undefined;
-    /**
-     * Deep-link payload for the bot, for the account that has no Telegram yet.
-     * The binding screen normally shows «/start {number}» to copy — which is
-     * not available behind a ticket, so it shows a link instead.
-     */
-    telegramTicket?: string | undefined;
-    /** The tablet's «Вхід для бригадира»; the phone's unified screen names its own step. */
+    /** The phone's unified screen names its own step; the panel's door says «Вхід у Prometheya». */
     title?: string;
 }
+
+// The primary `lg` recipe from Button.tsx verbatim, on an <a>: a button nested
+// in a link is invalid, and a link that navigates must stay a link.
+const LINK_AS_PRIMARY_BUTTON =
+    'inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer bg-accent text-on-accent hover:bg-accent-hover active:scale-[0.98] px-8 h-14 text-base rounded-lg w-full';
 
 /**
  * Foreman sign-in on the wall tablet.
@@ -41,10 +42,12 @@ export default function ForemanLogin({
     onLogin,
     onBack,
     ticket,
-    telegramTicket,
-    title = 'Вхід для бригадира',
+    title = 'Вхід у Prometheya',
 }: ForemanLoginProps) {
     const { state, actions } = useForemanLogin({ onLogin, ticket });
+    // A phone opens Telegram by a tap; a computer shows the code for the phone.
+    const coarse = useCoarsePointer();
+    const until = kyivClock(state.expiresAt);
 
     const handleLocalBack = () => {
         if (state.showTgBinding) actions.hideTgBinding();
@@ -55,12 +58,6 @@ export default function ForemanLogin({
     // decides whether the form can be sent.
     const identified = state.hasTicket || state.localCode.length > 0;
     const canSubmit = identified && state.pinCode.length >= 4 && !state.isLoading;
-
-    // What the bot is handed when the person opens it from this screen: a
-    // ticket if the server issued one, otherwise the payroll number they just
-    // typed — which is what they would have typed into the bot anyway.
-    const startPayload = telegramTicket ? `lnk_${telegramTicket}` : state.localCode;
-    const openBotHref = startPayload ? botStartLink(startPayload) : TELEGRAM_BOT_URL;
 
     return (
         <div className="flex min-h-screen w-full items-center justify-center bg-canvas p-6">
@@ -128,58 +125,79 @@ export default function ForemanLogin({
                 {state.step === 'INPUT' && state.showTgBinding && (
                     <Card padding="lg">
                         <h1 className="mb-2 text-center text-2xl font-semibold tracking-tight text-warning">
-                            Увага
+                            Telegram не отримує повідомлень
                         </h1>
-                        {state.bindingReason === 'undeliverable' ? (
-                            <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                                Telegram не доставляє повідомлення від бота.
-                                <br />
-                                Схоже, чат видалено або прив’язка застаріла.
-                                <br />
-                                Відкрийте бота та прив’яжіть акаунт заново.
-                            </p>
-                        ) : (
-                            <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                                Ваш обліковий запис не прив’язано до Telegram.
-                                <br />
-                                Без цього вхід неможливий.
-                            </p>
-                        )}
-
-                        {!state.hasTicket && (
-                            <div className="mb-5 rounded-lg border border-line bg-surface-raised p-5">
-                                <p className="mb-3 overline">Скопіюйте команду</p>
-                                <code className="block rounded-md border border-line bg-canvas px-4 py-3 text-center font-mono text-lg text-accent-text select-all">
-                                    /start {state.localCode}
-                                </code>
-                            </div>
-                        )}
-
+                        <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
+                            Схоже, чат з ботом видалено або бота зупинено. Відкрийте бота, натисніть
+                            «Start» і увійдіть ще раз.
+                        </p>
                         <div className="flex flex-col gap-3">
-                            {/* Button visuals on an <a>: the primary `lg` recipe from
-                                Button.tsx verbatim — a button nested in a link is
-                                invalid, and a link that navigates must stay a link. */}
                             <a
-                                href={botAppLink(startPayload)}
-                                className="inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed bg-accent text-on-accent hover:bg-accent-hover active:scale-[0.98] px-8 h-14 text-base rounded-lg w-full"
-                            >
-                                <Smartphone size={16} aria-hidden="true" />
-                                Відкрити застосунок
-                            </a>
-                            <a
-                                href={openBotHref}
+                                href={TELEGRAM_BOT_URL}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed bg-surface-hover text-ink border border-line hover:border-line-strong active:scale-[0.98] px-8 h-14 text-base rounded-lg w-full"
+                                className={LINK_AS_PRIMARY_BUTTON}
                             >
-                                <Globe size={16} aria-hidden="true" />
-                                Telegram Web
+                                <Send size={16} aria-hidden="true" />
+                                Відкрити Telegram
                             </a>
                             <Button variant="ghost" onClick={handleLocalBack}>
                                 <ArrowLeft size={16} aria-hidden="true" />
-                                Назад до вводу
+                                Увійти ще раз
                             </Button>
                         </div>
+                    </Card>
+                )}
+
+                {state.step === 'BIND' && (
+                    <Card padding="lg">
+                        <h1 className="mb-4 text-center text-2xl font-semibold tracking-tight text-ink">
+                            Підключіть Telegram
+                        </h1>
+                        {coarse ? (
+                            <a
+                                href={state.bindLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={`${LINK_AS_PRIMARY_BUTTON} mb-5`}
+                            >
+                                <Send size={16} aria-hidden="true" />
+                                Відкрити Telegram
+                            </a>
+                        ) : (
+                            // White, and not a token: a camera reads the symbol off
+                            // the quiet zone, whatever theme the screen is set to.
+                            <div className="mb-5 flex justify-center rounded-lg border border-line bg-white p-5">
+                                <QRCodeSVG
+                                    value={state.bindLink}
+                                    size={208}
+                                    title="Код для Telegram: відскануйте камерою телефону"
+                                />
+                            </div>
+                        )}
+                        <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
+                            У Telegram натисніть кнопку внизу («Start» або «Розпочати»). Вхід
+                            підтвердиться сам, до {until}.
+                        </p>
+                        <Button variant="ghost" onClick={actions.resetToInput}>
+                            <ArrowLeft size={16} aria-hidden="true" />
+                            Скасувати
+                        </Button>
+                    </Card>
+                )}
+
+                {state.step === 'BOUND' && (
+                    <Card padding="lg">
+                        <h1 className="mb-4 text-center text-2xl font-semibold tracking-tight text-ink">
+                            Вхід підтверджено
+                        </h1>
+                        <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
+                            Підключено Telegram: {state.boundName}. Не ваш - скажіть керівнику
+                            зміни.
+                        </p>
+                        <Button size="xl" onClick={actions.continueAfterBound}>
+                            Продовжити
+                        </Button>
                     </Card>
                 )}
 
@@ -196,7 +214,9 @@ export default function ForemanLogin({
 
                         <div className="mb-6 flex flex-col items-center gap-4 rounded-lg border border-line bg-surface-raised px-5 py-8">
                             <Spinner size="lg" label="Очікуємо підтвердження" />
-                            <p className="text-lg font-semibold text-accent-text">Очікування…</p>
+                            <p className="text-center text-base font-semibold text-accent-text">
+                                Чекаємо на підтвердження в Telegram до {until}
+                            </p>
                         </div>
 
                         <p className="mb-3 text-center text-sm text-ink-subtle">

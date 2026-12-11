@@ -532,7 +532,7 @@ async def test_the_login_asks_for_the_password_before_the_bot(client, db, make_w
     Order is the whole of this fix.
 
     The person was sent to the bot first, and the bot then asked for a
-    password they had never been given — three guesses later the account was
+    password they had never been given; three guesses later the account was
     locked for fifteen minutes. Being told there is no password yet, and where
     to go and make one, is a sentence they can act on; the binding screen was
     not.
@@ -549,7 +549,7 @@ async def test_the_login_asks_for_the_password_before_the_bot(client, db, make_w
     assert resp.status_code == 403, resp.text
     detail = resp.json()["detail"]
     assert "Пароля ще немає" in detail
-    # The repair is theirs, at the login page — not an errand to a director.
+    # The road is named: the keeper's window and code, then the login page.
     assert "номер телефону" in detail
     assert "Telegram" not in detail
 
@@ -560,7 +560,11 @@ async def test_the_login_asks_for_the_password_before_the_bot(client, db, make_w
 async def test_telegram_is_still_demanded_once_a_password_exists(
     client, db, make_worker, auth_cookie
 ):
-    """The second factor did not become optional — it moved to the door."""
+    """The second factor did not become optional - it moved to the door.
+
+    Since «СК-53» the right password of an unbound account starts no
+    confirmation: it answers the bind link, and no cookie comes of it.
+    """
     director = await make_worker("super_admin")
     target = await make_worker("worker")
     await _change_role(client, auth_cookie(director), target.id, "hr")
@@ -574,8 +578,9 @@ async def test_telegram_is_still_demanded_once_a_password_exists(
         "/api/v1/foreman/request-auth",
         json={"foreman_code": target.unique_code, "pin_code": "своя-таємниця"},
     )
-    assert resp.status_code == 403, resp.text
-    assert "Telegram" in resp.json()["detail"]
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "bind_telegram"
+    assert "set-cookie" not in resp.headers
 
 
 async def test_a_worker_becomes_a_senior_once_telegram_is_linked(

@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
 import { announcePromotionPending } from '@/api/client';
-import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 
 import { PromotionGate, TELEGRAM_POLL_MS } from './PromotionGate';
 
@@ -110,7 +109,7 @@ describe('PromotionGate', () => {
         expect(authApi.setPromotionPassword).not.toHaveBeenCalled();
     });
 
-    it('moves to the bot after the password and opens the post once the bot answers', async () => {
+    it('sends the person to the door after the password and opens the post once Telegram is bound', async () => {
         vi.mocked(authApi.setPromotionPassword).mockResolvedValue({
             status: 'success',
             ended: 1,
@@ -138,11 +137,10 @@ describe('PromotionGate', () => {
         await typePassword(user);
 
         expect(authApi.setPromotionPassword).toHaveBeenCalledWith(PASSWORD, '123456');
-        expect(await screen.findByText('Крок 2 з 2 - Telegram-бот')).toBeInTheDocument();
-        expect(screen.getByRole('link', { name: 'Відкрити Telegram-бота' })).toHaveAttribute(
-            'href',
-            TELEGRAM_BOT_URL,
-        );
+        expect(await screen.findByText('Крок 2 з 2 - Telegram')).toBeInTheDocument();
+        // «СК-53»: no bot link here; the door gives the bind button after the password.
+        expect(screen.queryByRole('link', { name: /Telegram/ })).toBeNull();
+        expect(screen.getByText(/сайт дасть\s+кнопку Telegram/)).toBeInTheDocument();
 
         await act(() => vi.advanceTimersByTimeAsync(TELEGRAM_POLL_MS));
         expect(screen.getByRole('alertdialog')).toBeInTheDocument();

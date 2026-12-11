@@ -679,9 +679,8 @@ async def reset_worker_password(
 
     # The account is very likely locked — the usual road here is somebody
     # guessing at a password they no longer remember. A reset behind a
-    # fifteen-minute wall is not a repair. Both keys, and both are the
-    # account's, not the chat's — see the note on _register_pin_failure in
-    # auth_bot.py.
+    # fifteen-minute wall is not a repair. Every address, both subjects
+    # (`door_budget.clear_door_counters`).
     try:
         await door_budget.clear_door_counters(worker.id, worker.unique_code)
     except Exception as e:
