@@ -160,7 +160,28 @@ describe('UnifiedLogin worker screen', () => {
         await user.click(screen.getByRole('button', { name: 'Далі' }));
 
         expect(await screen.findByText('Потрібен код з екрана стола')).toBeInTheDocument();
-        expect(screen.queryByRole('link')).not.toBeInTheDocument();
+        // «СК-55», E9: the one link is the help, which binds nothing.
+        expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+            '/help',
+        ]);
+        expect(screen.getByRole('link', { name: 'Не входить - що робити?' })).toBeInTheDocument();
+    });
+});
+
+describe('UnifiedLogin number the worker door could not find («СК-55», E4)', () => {
+    const SENTENCE =
+        'Сайт не знайшов цей номер. Перевірте цифри. Якщо все правильно - зверніться до бригадира або у відділ кадрів.';
+
+    it('keeps the line under the field until the number changes', async () => {
+        const user = userEvent.setup();
+        const onNumberEdit = vi.fn();
+        renderLogin({ numberRefusal: SENTENCE, onNumberEdit });
+
+        expect(screen.getByRole('alert')).toHaveTextContent(SENTENCE);
+        expect(onNumberEdit).not.toHaveBeenCalled();
+
+        await user.type(screen.getByLabelText('Номер телефону'), '5');
+        expect(onNumberEdit).toHaveBeenCalled();
     });
 });
 

@@ -129,8 +129,8 @@ other way to seat the PC needs no scanner: «Пристрої» → the PC → �
 When the scanner beeps and the station neither sounds nor changes, go in this order:
 
 1. **Look at the line under the last scan.** A refusal names its cause and its repair
-   («Цей виріб ще не зварений. Спершу зварювання.», «Бейдж не діє. Новий видає бригадир або відділ
-   кадрів.»). A slow or partial read says so in its own line, and so does a scan with no Enter
+   («Цей виріб ще не зварений. Спершу зварювання.», «Бейдж не діє. Зверніться до
+   бригадира.»). A slow or partial read says so in its own line, and so does a scan with no Enter
    («Сканер надрукував «…», але не надіслав Enter…» — re-program the scanner's CR suffix).
 2. **No tone, but the screen answers** — the sound is off: the speaker's cable or volume on a PC; on a
    tablet «Autoplay of media» in Fully, or the tablet's volume. The scans are recorded; only the tone

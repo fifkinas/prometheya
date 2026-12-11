@@ -8,7 +8,7 @@ import { authKeys } from '@/api/queryKeys';
 import { Button, Card } from '@/components/ui';
 import type { NewPhoneWait } from '@/features/auth/hooks/useWorkerAuth';
 import { describeSessionFailure } from '@/features/auth/sessionFailure';
-import { Screen } from '@/features/auth/UnifiedLogin';
+import { HelpLink, Screen } from '@/features/auth/UnifiedLogin';
 
 /**
  * The phone a person has not been confirmed on («СК-30», P-58, M2-21 F1).
@@ -52,6 +52,8 @@ function Frame({
                     {children}
                 </div>
                 <div className="flex flex-col gap-3">{action}</div>
+                {/* «СК-55», E9: every state of the wait, the refusal included. */}
+                <HelpLink />
             </Card>
         </Screen>
     );

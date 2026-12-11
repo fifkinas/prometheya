@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { NUMBER_NOT_FOUND, SCREEN_SHOWS_NO_CODE } from '@/features/auth/signInWords';
+
 import {
     ALL_DEVICES,
     GUIDE,
@@ -97,7 +99,9 @@ describe('searchGuide', () => {
 describe('cardForSentence', () => {
     it('finds the card that quotes a server sentence, with its «…» filled', () => {
         expect(cardForSentence('Стіл «Збирання 1_1» зайнятий')?.cardId).toBe('login-occupied');
-        expect(cardForSentence('Користувача не знайдено')?.cardId).toBe('login-unknown');
+        expect(cardForSentence(NUMBER_NOT_FOUND)?.cardId).toBe('login-unknown');
+        // «СК-55» E1: the dark screen's sentence opens the code card.
+        expect(cardForSentence(SCREEN_SHOWS_NO_CODE)?.cardId).toBe('login-code-failed');
     });
 
     it('answers null for a sentence no card quotes, and for nothing', () => {

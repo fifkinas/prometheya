@@ -143,13 +143,7 @@ class RateLimit:
         # not in the query string the way /auth/check does. Starlette caches
         # the body on the Request, and the endpoint's own parsing reads the
         # same object, so consuming it here costs the route nothing.
-        subject: str | Awaitable[str]
-        if self.key_by is None:
-            subject = client_ip(request)
-        else:
-            subject = self.key_by(request)
-            if inspect.isawaitable(subject):
-                subject = await subject
+        subject = await self._subject(request)
         key = f"rl:{self.bucket}:{subject}"
 
         try:
@@ -185,3 +179,42 @@ class RateLimit:
                 detail=(self.message or ROUTE_LIMIT_DETAIL).format(seconds=max(ttl, 1)),
                 headers={"Retry-After": str(max(ttl, 1))},
             )
+
+    async def _subject(self, request: Request) -> str:
+        if self.key_by is None:
+            return client_ip(request)
+        subject = self.key_by(request)
+        if inspect.isawaitable(subject):
+            return await subject
+        return subject
+
+    async def refund(self, request: Request) -> None:
+        """Hand back the one hit `__call__` charged this request («СК-55», E2).
+
+        For a bucket that should count misses only: the route calls it once
+        the request turned out right, so a right entry neither spends the
+        budget nor is refused by misses still under the limit. The hit is
+        taken at the door and handed back after, never counted after the
+        check, so requests racing in parallel still meet the limit before
+        anything is checked. The window is left as it runs; a key that has
+        already expired is not brought back as a negative count.
+        """
+        if self.limit <= 0:
+            return
+        key = f"rl:{self.bucket}:{await self._subject(request)}"
+        try:
+            await redis_client.eval(_REFUND, 1, key)
+        except Exception as e:
+            # Fail-open, as the count itself is: a lost refund costs one
+            # slot of the window, never a request.
+            logger.warning("[RATE LIMIT] %s: refund not recorded: %s", self.bucket, e)
+
+
+# Decrement a live count, never below zero, never a key that has gone.
+_REFUND = """
+local n = tonumber(redis.call('GET', KEYS[1]) or '0')
+if n > 0 then
+  return redis.call('DECR', KEYS[1])
+end
+return 0
+"""

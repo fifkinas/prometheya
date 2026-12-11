@@ -112,6 +112,32 @@ describe('useWorkerAuth with a QR code the server refuses', () => {
     });
 });
 
+describe('useWorkerAuth when nobody holds the number («СК-55», E4)', () => {
+    const SENTENCE =
+        'Сайт не знайшов цей номер. Перевірте цифри. Якщо все правильно - зверніться до бригадира або у відділ кадрів.';
+
+    it('keeps the code and holds the sentence until the number changes', async () => {
+        window.history.replaceState(null, '', '/?session=alive');
+        vi.mocked(authApi.checkSession).mockResolvedValue({ status: 'not_authorized' });
+        vi.mocked(authApi.login).mockRejectedValue(new ApiError(404, { detail: SENTENCE }));
+
+        const { result } = renderAuth('alive');
+        await waitFor(() => expect(result.current.status).toBe('needs_interaction'));
+
+        act(() => result.current.login('0501112233'));
+
+        await waitFor(() => expect(result.current.numberRefusal).toBe(SENTENCE));
+        // Not a toast that vanishes, and not the code's refusal.
+        expect(screen.queryByText(SENTENCE)).not.toBeInTheDocument();
+        expect(result.current.qrRefusal).toBeNull();
+        expect(result.current.hasQrSession).toBe(true);
+        expect(window.location.search).toBe('?session=alive');
+
+        act(() => result.current.clearNumberRefusal());
+        expect(result.current.numberRefusal).toBeNull();
+    });
+});
+
 /**
  * The code somebody else scanned days ago, still sitting in the address bar.
  *

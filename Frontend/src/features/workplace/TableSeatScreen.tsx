@@ -6,6 +6,7 @@ import { productionApi, type Seat } from '@/api/production.api';
 import { authKeys } from '@/api/queryKeys';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar, Button, Card } from '@/components/ui';
+import { SCREEN_SHOWS_NO_CODE } from '@/features/auth/signInWords';
 import { cardForSentence, guideCard } from '@/features/guide/guide';
 import { WhatToDo } from '@/features/guide/WhatToDo';
 import { positionBody, positionFor } from '@/lib/position';
@@ -178,7 +179,7 @@ export function TableSeatScreen({ seat: first, sessionId, onOpenCabinet }: Table
                     role="alert"
                     className="mt-4 rounded-md border border-danger/30 bg-danger/15 p-3 text-base font-semibold text-danger"
                 >
-                    {seat.detail ?? 'Стіл не зайнято — відскануйте новий код з екрана'}
+                    {seat.detail ?? SCREEN_SHOWS_NO_CODE}
                 </p>
                 <p className="mt-5 text-base leading-relaxed text-ink-muted">
                     Ви увійшли в систему, але стіл не зайняли.

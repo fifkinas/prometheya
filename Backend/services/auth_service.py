@@ -127,7 +127,21 @@ RESET_NEEDS_A_KEEPER = (
 
 # A code that is dead, or whose screen is not on its socket right now. One
 # sentence for every door a QR code goes through; `table_login` imports it.
-SCREEN_GONE = "Екран столу не відповідає або код застарів — відскануйте новий код з екрана"
+SCREEN_GONE = (
+    "Екран стола не показує код? Увійдіть паролем для стола чи бейджем або покличте бригадира."
+)
+# «СК-55» E1 (P-187.6): the screen here is dark or deaf, so it draws no fresh
+# code to scan; the sentence names the two ways in that need no screen. A code
+# somebody else took first keeps «відскануйте новий код з екрана»
+# (`table_login.CODE_USED`): that screen has already drawn the next one.
+
+# «СК-55» E4: a number the worker's door cannot find, an archived person's
+# included, word for word the same. The phone keeps it on screen until the
+# number is changed (`useWorkerAuth`), where a six-second toast used to vanish.
+NUMBER_NOT_FOUND = (
+    "Сайт не знайшов цей номер. Перевірте цифри. Якщо все правильно - зверніться до "
+    "бригадира або у відділ кадрів."
+)
 
 
 def remote_first_password(worker: Worker, bundle: str | None) -> bool:
@@ -736,7 +750,7 @@ async def resolve_login_worker(
     worker = await _find_by_contact(contact_info, db)
 
     if not worker:
-        raise HTTPException(status_code=404, detail="Користувача не знайдено")
+        raise HTTPException(status_code=404, detail=NUMBER_NOT_FOUND)
 
     # An archived account gets the answer a stranger gets, and the sameness is
     # the point: /auth/identify already refuses to tell a worker apart from a
@@ -746,7 +760,7 @@ async def resolve_login_worker(
     # the HR manager, who has «Повернути з архіву» on the same screen that put
     # them there.
     if worker.archived_at is not None:
-        raise HTTPException(status_code=404, detail="Користувача не знайдено")
+        raise HTTPException(status_code=404, detail=NUMBER_NOT_FOUND)
 
     # A QR scan plus a phone number is the WORKER credential, and the router
     # mints the cookie with session_expire_minutes(worker.system_role) — so

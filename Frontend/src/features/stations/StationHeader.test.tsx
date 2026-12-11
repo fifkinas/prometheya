@@ -135,6 +135,32 @@ describe('StationHeader «Увійти паролем»', () => {
         expect(await screen.findByLabelText('Табельний номер')).toBeInTheDocument();
     });
 
+    it('says in the «QR входу» window where the table password is set («СК-55», E10)', async () => {
+        const user = userEvent.setup();
+        renderHeader(
+            makeStationView(
+                {},
+                {
+                    binding: {
+                        worker_id: 51,
+                        full_name: 'Коваленко Олег',
+                        post_label: 'Зварник',
+                        photo_version: null,
+                        bound_at: '2026-09-11T05:12:00Z',
+                    },
+                },
+            ),
+        );
+
+        await user.click(screen.getByRole('button', { name: 'QR входу' }));
+
+        expect(
+            within(screen.getByRole('dialog')).getByText(
+                'Пароль для стола задають у «Мій профіль» на телефоні або у відділі кадрів.',
+            ),
+        ).toBeInTheDocument();
+    });
+
     it('offers no «QR входу» while the work area is the code itself', () => {
         const client = makeQueryClient();
         render(
@@ -334,7 +360,7 @@ describe('StationHeader badge', () => {
 
     it('shows the server’s sentence for a badge that does not work', async () => {
         vi.mocked(authApi.stationBadge).mockRejectedValue(
-            new ApiError(403, { detail: 'Бейдж не діє. Новий видає бригадир або відділ кадрів.' }),
+            new ApiError(403, { detail: 'Бейдж не діє. Зверніться до бригадира.' }),
         );
         vi.mocked(playScanSound).mockClear();
         renderHeader(makeStationView());
@@ -342,7 +368,7 @@ describe('StationHeader badge', () => {
         await scan(BADGE);
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Бейдж не діє. Новий видає бригадир або відділ кадрів.',
+            'Бейдж не діє. Зверніться до бригадира.',
         );
         expect(vi.mocked(playScanSound).mock.calls).toEqual([['refused']]);
     });
