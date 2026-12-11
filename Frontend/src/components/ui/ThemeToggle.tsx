@@ -1,3 +1,4 @@
+import { Moon, Sun } from 'lucide-react';
 import React from 'react';
 
 import { useTheme, type ThemeChoice } from '@/theme/useTheme';
@@ -62,22 +63,32 @@ export const ThemeToggleButton: React.FC<{ className?: string; labelled?: boolea
 }) => {
     const { resolved, toggle } = useTheme();
     const goingTo = resolved === 'dark' ? 'світлу' : 'темну';
+    // 11.12.2026: «Перемкнути на темну тему» wrapped onto two centred lines in
+    // the 240 px user menu; «Увімкнути» is shorter and says the same act.
+    const sentence = `Увімкнути ${goingTo} тему`;
     const shape = labelled
-        ? 'flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-sm font-semibold text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink'
+        ? 'flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm font-semibold text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink'
         : 'flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-lg text-ink-muted transition-colors hover:border-line-strong hover:text-ink';
 
     return (
         <button
             type="button"
             onClick={toggle}
-            aria-label={`Перемкнути на ${goingTo} тему`}
-            title={`Перемкнути на ${goingTo} тему`}
+            aria-label={sentence}
+            title={sentence}
             className={`${shape} ${className}`}
         >
-            <span aria-hidden="true" className={labelled ? 'w-5 text-center text-lg' : ''}>
-                {resolved === 'dark' ? '☀' : '☾'}
-            </span>
-            {labelled && <span aria-hidden="true">Перемкнути на {goingTo} тему</span>}
+            {labelled ? (
+                // The same 20 px line icons as the menu rows around it.
+                resolved === 'dark' ? (
+                    <Sun size={20} aria-hidden="true" className="shrink-0" />
+                ) : (
+                    <Moon size={20} aria-hidden="true" className="shrink-0" />
+                )
+            ) : (
+                <span aria-hidden="true">{resolved === 'dark' ? '☀' : '☾'}</span>
+            )}
+            {labelled && <span aria-hidden="true">{sentence}</span>}
         </button>
     );
 };

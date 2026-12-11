@@ -20,11 +20,11 @@ import AnswerText from './AnswerText';
  */
 
 export const NO_KEY = 'Асистента не налаштовано: немає ключа API';
-export const UNAVAILABLE = 'Сервіс відповідей недоступний — спробуйте за хвилину';
+export const UNAVAILABLE = 'Сервіс відповідей недоступний. Спробуйте за хвилину';
 export const EMPTY = 'Запитайте, як щось зробити в системі, або про цифри виробництва';
 export const WAITING = 'Шукаю відповідь…';
 export const COMPOSER_NOTE =
-    'Не пишіть імена, телефони та суми оплат — запит обробляє зовнішній сервіс.';
+    'Не пишіть імена, телефони та суми оплат: запит обробляє зовнішній сервіс.';
 
 const ANSWER_ERRORS: Record<string, string> = { no_key: NO_KEY, unavailable: UNAVAILABLE };
 

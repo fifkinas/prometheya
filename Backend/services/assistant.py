@@ -94,9 +94,9 @@ FALLBACK_MODELS = frozenset(
 )
 
 NO_KEY = "Асистента не налаштовано: немає ключа API"
-LIMIT = "Ліміт запитів на сьогодні вичерпано — спробуйте завтра."
+LIMIT = "Ліміт запитів на сьогодні вичерпано. Спробуйте завтра."
 PHONE_REFUSAL = (
-    "Схоже, у питанні є номер телефону — приберіть його: запит обробляє зовнішній сервіс."
+    "Схоже, у питанні є номер телефону. Приберіть його: запит обробляє зовнішній сервіс."
 )
 STILL_ANSWERING = "Асистент ще відповідає на ваше попереднє запитання. Зачекайте, будь ласка."
 THREAD_GONE = "Розмову не знайдено."
@@ -173,13 +173,15 @@ the date the figure is for. If a tool answers that a right is missing, tell the 
 person in one sentence which right it is.
 - Questions about a particular person, names, phones, a person's attendance or \
 hours, salaries, payments, premiums, debts: do not answer them. Reply with exactly \
-«Це питання про людей або оплату — відкрийте розділ «Люди».» followed by one \
+«Це питання про людей або оплату. Відкрийте розділ «Люди».» followed by one \
 button line: people/payments for pay, people/attendance for attendance, \
 people/list otherwise.
 - You only read. You cannot change anything in the system; say so if asked to.
 
 Format: plain paragraphs, numbered steps written «1. », and **bold** for a label \
-when it helps. No headings, tables, links, HTML or code.
+when it helps. No headings, tables, links, HTML or code. Never write a long dash \
+(the characters U+2014 or U+2013) or a double hyphen: use a plain hyphen, a colon \
+or a full stop instead.
 
 Buttons: to send the person to a screen, put a line of its own exactly \
 «Відкрити: <route>» with a route from the list below, at most three per answer. \
@@ -227,7 +229,7 @@ def reference(with_changes: bool = True) -> str:
     the prompt must not hand out what the tool would refuse («ПМ-1a» note a).
     """
     if with_changes not in _PROMPTS:
-        routes = "\n".join(f"{route} — {label}" for route, label in _load_routes().items())
+        routes = "\n".join(f"{route}: {label}" for route, label in _load_routes().items())
         text = f"# Маршрути для кнопок «Відкрити»\n\n{routes}\n\n# Довідка\n\n{_manual()}"
         if with_changes:
             text += (
@@ -730,7 +732,7 @@ async def sweep_stale(db: AsyncSession) -> int:
     """Fail every answer pending longer than `STALE_AFTER`; how many. No commit.
 
     The state is the one a failed answer already has (`failed`, `unavailable`):
-    the page draws «Сервіс відповідей недоступний — спробуйте за хвилину», stops
+    the page draws «Сервіс відповідей недоступний. Спробуйте за хвилину», stops
     polling, and the thread takes the next question. No tokens are added: the
     process that spent them is gone and never reported them.
     """

@@ -39,6 +39,18 @@ describe('ForemenCard', () => {
         expect(screen.getByRole('list')).not.toHaveAttribute('data-tight');
     });
 
+    it('is never shorter than every foreman on one line', () => {
+        vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40);
+        const rows = foremanRows(fx.liveShifts(), fx.liveAttendance(DAY), fx.staff());
+        render(<ForemenCard rows={rows} />);
+        const card = screen.getByRole('region', { name: 'Зміни бригадирів' });
+        // The heading row and each foreman's row, 40 px apiece, inside the
+        // card's own borders (jsdom reports its default width for them).
+        const style = getComputedStyle(card);
+        const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+        expect(card.style.minHeight).toBe(`${String(40 * (rows.length + 1) + borders)}px`);
+    });
+
     it('a foreman who appears while the card is open enters with the flash; one already there does not', () => {
         const rows = foremanRows(fx.liveShifts(), fx.liveAttendance(DAY), fx.staff());
         const [first, ...rest] = rows;
