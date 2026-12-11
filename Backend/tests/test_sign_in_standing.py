@@ -21,6 +21,7 @@ from core.redis_client import redis_client
 from core.timeutils import now_kyiv
 from database.models import Worker, WorkerSession
 from services import sign_in_standing as sis
+from services import telegram_binding
 from services.auth_service import FIRST_WINDOW_CODE_FAILS_PREFIX, FIRST_WINDOW_CODE_PREFIX
 from tests.conftest import FIXTURE_PASSWORD
 
@@ -71,6 +72,7 @@ async def _person(make_worker, road: str) -> Worker:
     shapes: dict[str, dict] = {
         "ready": {},
         "needs_telegram": {"tg_chat_id": None},
+        "needs_telegram_old_chat": {"tg_chat_id": None},
         "hall_own": {"password_hash": None, "first_password_open_until": None},
         "hall_keeper": {
             "password_hash": None,
@@ -100,6 +102,9 @@ async def _person(make_worker, road: str) -> Worker:
         "archived": {"archived_at": now_kyiv() - timedelta(days=1)},
     }
     worker = await make_worker("hr", **shapes[road])
+    if road == "needs_telegram_old_chat":
+        # A new password took the chat off the card; it keeps its say a week («СК-53»).
+        await telegram_binding.remember_previous_chat(worker.id, str(_chat()))
     if road == "code_live":
         await redis_client.set(f"{FIRST_WINDOW_CODE_PREFIX}{worker.id}", "x", ex=3600)
         await redis_client.set(f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{worker.id}", 2, ex=3600)
@@ -120,6 +125,7 @@ async def _door(client, worker: Worker, password: str):
 TABLE = {
     "ready": ("ready", None, sis.READY),
     "needs_telegram": ("needs_telegram", None, sis.NEEDS_TELEGRAM),
+    "needs_telegram_old_chat": ("needs_telegram", None, sis.NEEDS_TELEGRAM),
     "hall_own": ("no_password", "hall_own", sis.NO_PASSWORD),
     "hall_keeper": ("no_password", "hall_keeper", sis.NO_PASSWORD),
     "window_shut": ("no_password", "window_shut", sis.WINDOW_SHUT),
@@ -145,10 +151,15 @@ async def test_the_card_agrees_with_the_door(client, db, make_worker, row, right
         assert card["line"] == line
 
     answer = await _door(client, person, FIXTURE_PASSWORD if right else "навмання-не-той")
-    let_through = answer.status_code == 200
+    let_through = answer.status_code == 200 and answer.json().get("status") == "pending"
     assert let_through == (card["kind"] == "ready" and right), answer.text
     if card["line"] == sis.READY:
         assert right or not let_through
+    # «СК-53»: the card's «Telegram ще не підключено» is the door's bind link,
+    # and only for the right password; a wrong one is the one refusal.
+    binding = answer.status_code == 200 and answer.json().get("status") == "bind_telegram"
+    assert binding == (card["kind"] == "needs_telegram" and right), answer.text
+    assert card["old_chat_holds_say"] == (row == "needs_telegram_old_chat")
 
 
 async def test_a_live_lock_is_a_line_and_leaves_the_kind(client, db, make_worker):
@@ -190,14 +201,15 @@ async def test_a_spent_window_counts_only_at_its_cap(db, make_worker):
     assert locks[0]["line"] == sis.LOCK_SITE_RATE.format(t=locks[0]["until"])
 
 
-async def test_the_bot_lock_is_its_own_line(db, make_worker):
+async def test_the_bot_keeps_no_lock_of_its_own(db, make_worker):
+    """«СК-53»: the bot takes no password, so a stale `lockout:{id}` is nobody's lock."""
     person = await _person(make_worker, "needs_telegram")
     keeper = await _keeper(make_worker)
     await redis_client.set(f"lockout:{person.id}", "1", ex=900)
     card = await sis.card(db, person, keeper)
     assert card["kind"] == "needs_telegram"
-    assert [(lock["kind"], lock["cause"]) for lock in card["locks"]] == [("bot", "bot")]
-    assert card["locks"][0]["line"] == sis.LOCK_BOT.format(t=card["locks"][0]["until"])
+    assert card["locks"] == []
+    assert not hasattr(sis, "LOCK_BOT")
 
 
 async def test_a_qr_account_has_no_standing(db, make_worker):
@@ -230,11 +242,11 @@ async def test_both_readers_are_told_whose_step_it_is(db, make_worker, road):
     assert (await sis.card(db, person, other))["next_step"] == {"actor": actor, "text": for_other}
 
 
-async def test_the_person_s_own_step_names_the_number(db, make_worker):
+async def test_the_person_s_own_step_is_the_site_s_button(db, make_worker):
     person = await _person(make_worker, "needs_telegram")
     keeper = await _keeper(make_worker)
     other = await _not_a_keeper(make_worker)
-    step = {"actor": "person", "text": sis.STEP_NEEDS_TELEGRAM.format(code=person.unique_code)}
+    step = {"actor": "person", "text": sis.STEP_NEEDS_TELEGRAM}
     assert (await sis.card(db, person, keeper))["next_step"] == step
     assert (await sis.card(db, person, other))["next_step"] == step
 
@@ -296,7 +308,9 @@ async def test_the_lift_button_says_why_this_reader_cannot_press(db, make_worker
     person = await _person(make_worker, "ready")
     keeper = await _keeper(make_worker)
     other = await _not_a_keeper(make_worker)
-    await redis_client.set(f"lockout:{person.id}", "1", ex=900)
+    await redis_client.set(
+        f"lockout:{door_budget.account_subject(person.unique_code)}:{HOME}", "1", ex=900
+    )
 
     assert (await sis.card(db, person, other))["lift"] == {
         "can": False,

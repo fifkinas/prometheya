@@ -125,7 +125,7 @@ async def test_the_login_answer_carries_no_confirm_token(
         )
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert set(body) == {"status", "poll_token"}, body
+    assert set(body) == {"status", "poll_token", "expires_at"}, body
     lines = [r.getMessage() for r in caplog.records if e2e_two_factor.LOG_MARKER in r.getMessage()]
     tokens = [line.rsplit("confirm_token=", 1)[1] for line in lines if "confirm_token=" in line]
     assert len(tokens) == 1

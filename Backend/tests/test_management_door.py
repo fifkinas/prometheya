@@ -225,7 +225,6 @@ class TestABudgetBelongsToAnAddress:
                 await door_budget.charge_failure(_budget(boss), address)
                 await door_budget.charge_failure(boss.id, address)
             await door_budget.attempts_spent(_budget(boss), address)
-        await redis_client.setex(f"lockout:{boss.id}", 900, "1")
 
         await door_budget.clear_door_counters(boss.id, boss.unique_code)
 
@@ -233,7 +232,12 @@ class TestABudgetBelongsToAnAddress:
             assert not await door_budget.is_locked(subject, HOME)
             assert not await door_budget.is_locked(subject, STRANGER)
         assert await redis_client.get(f"rate:{_budget(boss)}:{HOME}") is None
-        assert await redis_client.get(f"lockout:{boss.id}") is None
+
+    async def test_lifting_a_door_with_nothing_on_it_is_quiet(self, make_worker):
+        """The bot's pair is gone («СК-53»): with no key at all, the clear deletes nothing."""
+        boss = await _boss(make_worker)
+
+        await door_budget.clear_door_counters(boss.id, boss.unique_code)
 
     async def test_a_reset_lifts_the_lock_from_the_address_the_person_was_at(
         self, client, make_worker, auth_cookie

@@ -39,6 +39,7 @@ from sqlalchemy import select, text
 
 os.environ.setdefault("AUTH_BOT_TOKEN", "123456:TEST-TOKEN")
 
+from core import door_budget
 from core.passwords import hash_secret, verify_secret
 from core.redis_client import redis_client
 from core.role_registry import refresh_roles
@@ -180,12 +181,13 @@ class TestTheHappyRoad:
         # were never given. A new password behind a fifteen-minute wall is not
         # a repair.
         promoted = await promote()
-        await redis_client.setex(f"lockout:{promoted.id}", 900, "1")
+        lock = f"lockout:{door_budget.account_subject(promoted.unique_code)}:198.51.100.7"
+        await redis_client.setex(lock, 900, "1")
         ticket = await _ticket_for(client, promoted)
 
         await _set(client, ticket, "мій-власний-пароль")
 
-        assert await redis_client.get(f"lockout:{promoted.id}") is None
+        assert await redis_client.get(lock) is None
 
     async def test_the_journal_says_the_person_did_it_themselves(
         self, promote, client, db, make_worker
