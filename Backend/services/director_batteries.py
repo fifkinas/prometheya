@@ -33,9 +33,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.battery_article import ArticleParts, parse
 from core.battery_colors import color_of
-from core.errors import ValidationError
+from core.errors import ForbiddenError, ValidationError
 from core.norms import NormedTask
+from core.permissions import Permission
 from core.printer_registry import printer_for_kind
+from core.security import permissions_for
 from database.models import (
     AdminActionLog,
     BatteryCell,
@@ -53,6 +55,23 @@ from database.models import (
 )
 from services import battery_norms, catalog_media_service
 from services.label_render import LabelOverflowError, TitleSetting, plan_label
+
+# «БХ-2c» review: what a post earns per unit above the norm is a pay rule by
+# the same test as the norm itself, so writing it asks for the pay rules too.
+BONUS_RIGHT_REFUSAL = (
+    "Надбавку за одиницю понад норму задає лише той, хто має право «Ставки та правила "
+    "оплати». Попросіть директора або керівника зміни."
+)
+
+
+def assert_may_set_bonuses(actor: Worker) -> None:
+    """Refuse a per-post bonus write to anybody without the pay rules («БХ-2c»).
+
+    The shape of `battery_norms.assert_may_set`, with its own sentence: the
+    route stays on `manage_system`, and this runs before the first delete.
+    """
+    if Permission.MANAGE_PAY_RATES not in permissions_for(actor):
+        raise ForbiddenError(BONUS_RIGHT_REFUSAL)
 
 
 def _battery_dict(
@@ -764,13 +783,15 @@ async def replace_bonuses(
 ) -> list[dict]:
     """Rewrite what each post earns per unit above the norm on this battery.
 
-    Full replacement, the same contract as the components above.
+    Full replacement, the same contract as the components above. Asks for
+    `manage_pay_rates` beside the route's `manage_system` («БХ-2c»), checked
+    before anything is deleted, so a refused list leaves the stored one.
 
     **Nothing computes with these rows yet** — the payroll that reads them is
-    «З-7». They are stored, shown on the card and journalled, and the editor says
-    that plainly, because a field that looks like it changes pay and does not is
-    worse than no field at all.
+    «З-7». They are stored and journalled; the panel has no editor for them
+    yet.
     """
+    assert_may_set_bonuses(director)
     bat = await _load_card(db, battery_id)
 
     posts = [line.specialization_code for line in bonuses]

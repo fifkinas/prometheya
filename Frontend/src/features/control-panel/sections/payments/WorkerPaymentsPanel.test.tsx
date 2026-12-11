@@ -230,7 +230,7 @@ describe('WorkerPaymentsPanel', () => {
         const field = screen.getByLabelText(/Інша сума для цих днів/);
         expect(field).toBeDisabled();
         expect(field).toHaveAccessibleDescription(
-            'Змінювати ставки може директор або керівник зміни',
+            'Змінювати ставки може той, хто має право «Ставки та правила оплати»',
         );
         await userEvent.click(payBar(1));
         await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
@@ -453,7 +453,7 @@ describe("the person's rate", () => {
         expect(screen.getByRole('button', { name: 'Повернути ставку посади' })).toBeDisabled();
         expect(screen.getByRole('button', { name: 'Скасувати запис' })).toBeDisabled();
         expect(
-            screen.getByText('Змінювати ставки може директор або керівник зміни'),
+            screen.getByText('Змінювати ставки може той, хто має право «Ставки та правила оплати»'),
         ).toBeInTheDocument();
         expect(staffApi.setWorkerPayRate).not.toHaveBeenCalled();
         expect(staffApi.withdrawWorkerPayRate).not.toHaveBeenCalled();
@@ -463,7 +463,7 @@ describe("the person's rate", () => {
         renderPanel();
 
         expect(await screen.findByRole('button', { name: 'Задати особисту ставку' })).toBeEnabled();
-        expect(screen.queryByText('Змінювати ставки може директор або керівник зміни')).toBeNull();
+        expect(screen.queryByText('Змінювати ставки може той, хто має право «Ставки та правила оплати»')).toBeNull();
     });
 
     it("shows the server's refusal as it came", async () => {

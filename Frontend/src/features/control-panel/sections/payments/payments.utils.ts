@@ -30,7 +30,8 @@ const UK_MONTHS = [
  * accountant pays by the rules and does not write them. The control is drawn
  * disabled with this beside it, never hidden: she sees the rule she pays by.
  */
-export const RATES_LOCKED_REASON = 'Змінювати ставки може директор або керівник зміни';
+export const RATES_LOCKED_REASON =
+    'Змінювати ставки може той, хто має право «Ставки та правила оплати»';
 
 /** Mon-first, as the plant's week runs and as the calendar below draws it. */
 export const WEEKDAY_LABELS = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'нд'] as const;

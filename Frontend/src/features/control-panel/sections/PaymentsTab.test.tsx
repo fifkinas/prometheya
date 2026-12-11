@@ -739,7 +739,7 @@ describe('the date payouts are recorded from', () => {
         expect(field).toHaveValue('01.12.2026');
         expect(screen.getByRole('button', { name: 'Зберегти дату' })).toBeDisabled();
         expect(
-            screen.getByText('Змінювати ставки може директор або керівник зміни'),
+            screen.getByText('Змінювати ставки може той, хто має право «Ставки та правила оплати»'),
         ).toBeInTheDocument();
         expect(directorApi.savePayoutsFrom).not.toHaveBeenCalled();
     });
@@ -752,7 +752,7 @@ describe('the date payouts are recorded from', () => {
         renderTab();
 
         expect(await screen.findByLabelText('Виплати ведуться з')).toBeEnabled();
-        expect(screen.queryByText('Змінювати ставки може директор або керівник зміни')).toBeNull();
+        expect(screen.queryByText('Змінювати ставки може той, хто має право «Ставки та правила оплати»')).toBeNull();
     });
 
     it('draws an older server’s answer as before — the tile, no field', async () => {

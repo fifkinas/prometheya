@@ -396,6 +396,13 @@ export const WorkerRightsSchema = z.object({
     revoked: z.array(z.string()),
     effective: z.array(z.string()),
     /**
+     * «БХ-2c»: rights the stored state switches on that a hard pair holds back
+     * (`manage_pay_rates` beside a revoked `export_salary`). The row is drawn
+     * on and its hint says what it waits for; `effective` stays what acts.
+     * Optional, so an older cached answer still parses.
+     */
+    not_acting: z.array(z.string()).optional(),
+    /**
      * Whether the person differs from their post's base at all («К-N6») — the
      * server's answer, because the two arrays above carry known codes only and
      * a leftover unknown one is still something to give back. Optional, so a
@@ -738,6 +745,7 @@ export const adminApi = {
                 granted?: string[];
                 revoked?: string[];
                 effective?: string[];
+                not_acting?: string[];
             };
         }>(`/api/v1/admin/worker/${workerId}/permissions`, { permission, enabled }),
 

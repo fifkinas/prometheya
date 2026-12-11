@@ -2347,7 +2347,8 @@ and voiding a day and a premium, the workbooks and the worker requests stay on
 `export_salary`. The builtins holding it are «Директор», «Програміст», «Керівник
 зміни» and «HR-Менеджер» — every builtin with `export_salary` except
 «Бухгалтер», whose screens draw those controls disabled with the reason
-«Змінювати ставки може директор або керівник зміни».
+«Змінювати ставки може той, хто має право «Ставки та правила оплати»» (named
+after the right since «БХ-2c»: «HR-Менеджер» holds it too).
 
 `e4b8c2f6a917` seeds it on every bundle that holds `export_salary` except the
 builtin `accountant` — post bundles and hand-made ones included, `ON CONFLICT DO
@@ -2358,16 +2359,21 @@ well, so nobody wakes up writing rates they cannot read. Each arm prints its
 «[МІГРАЦІЯ]» count. The downgrade strips the bundles and both arrays, counted.
 `scripts/check_migration_repairs.py` [87/89] proves it on a planted database.
 
-**Two more doors and one hard pair («БХ-2c», P-194, 11.12.2026).** A post's
+**Three more doors and one hard pair («БХ-2c», P-194, 11.12.2026).** A post's
 rate link (`PUT`/`POST /admin/specializations`, a `pay_rate_id` that moves or
-is not the default: `admin_posts.POST_RATE_REFUSAL`) and a battery norm (a card
+is not the default: `admin_posts.POST_RATE_REFUSAL`), a battery norm (a card
 save that moves one, a new card, an import that writes one:
-`battery_norms.NORM_RIGHT_REFUSAL`) ask for `manage_pay_rates` beside
+`battery_norms.NORM_RIGHT_REFUSAL`) and a per-post bonus on a battery
+(`director_batteries.BONUS_RIGHT_REFUSAL`) ask for `manage_pay_rates` beside
 `manage_posts` and `manage_system`, checked before anything of the request is
 written. Appointing a person to a post on another rate stays with the assign
 rights. And `manage_pay_rates` does not act without `export_salary`
 (`permissions.HARD_REQUIRES`): `permissions_for` drops it when the payroll is
-missing, whichever way, and giving the payroll back brings it back. One pair,
+missing, whichever way, and giving the payroll back brings it back. The
+person's rights payload carries `not_acting`, the rights the stored state
+switches on that a pair holds back (`security.held_back_by_hard_pairs`); the
+tab draws them on with the hint, and `set_worker_permission` calls a press a
+no-op when the STORED switch already stands as asked. One pair,
 not the whole map: the census of 11.12.2026 found `hr` and «Груп лідер» holding
 rights without the door by design. The routes and the panel:
 `docs/shifts-and-exports.md`, «Who changes how the plant pays».

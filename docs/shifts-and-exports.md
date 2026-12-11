@@ -357,14 +357,15 @@ under view-as every write is refused before the gate, as before. The panel
 never hides the controls from a holder of `export_salary` without the new right:
 the rates list, the person's «Ставка», the premium settings, the date and the
 field «Інша сума для цих днів» are drawn disabled with «Змінювати ставки може
-директор або керівник зміни» beside them (`payments.utils.RATES_LOCKED_REASON`).
+той, хто має право «Ставки та правила оплати»» beside them
+(`payments.utils.RATES_LOCKED_REASON`; it named two posts until «БХ-2c»).
 A holder of `correct_production` without the new right — «Бригадир» and
 «Старший» by their bundles — sees «Скинути баланс з дати…» disabled with
 «Скидання балансу змінює премію — його робить директор або керівник зміни»
 (`PersonNormBalance.tsx`). `tests/test_manage_pay_rates.py`,
 `tests/test_norm_balance.py`.
 
-**Two more doors («БХ-2c», P-194, 11.12.2026).** The test is the one above: a
+**Three more doors («БХ-2c», P-194, 11.12.2026).** The test is the one above: a
 write that changes what people are paid BY RULE asks for `manage_pay_rates`
 beside the area's own right, checked in the service before anything of that
 request is written, so a refused payload saves nothing.
@@ -388,6 +389,11 @@ request is written, so a refused payload saves nothing.
   `battery_norms.assert_may_set`; `set_norm` itself checks no rights, because
   the migration, the seeds and scripts call it. The card editor draws both
   norms disabled with the reason; on a new card «Зберегти» is disabled with it.
+- **A per-post bonus on a battery.** `PUT /director/batteries/{id}/bonuses`
+  stays on `manage_system`; `director_batteries.replace_bonuses` refuses a
+  keeper without the rules before the first delete, 403 with
+  `director_batteries.BONUS_RIGHT_REFUSAL` (`assert_may_set_bonuses`). Nothing
+  reads those rows until «З-7» and the panel has no editor for them yet.
 - **Outside on purpose: appointing a person to a post on another rate.** It is
   an act about one person inside the reach the assign rights already bound, it
   is journalled, and the price it lands on was written by a holder of the rules.
@@ -396,9 +402,11 @@ request is written, so a refused payload saves nothing.
 `export_salary` (`core/permissions.HARD_REQUIRES`): `security.permissions_for`
 drops it when the payroll is missing, whichever way it went (a personal revoke,
 a bundle save, «Права посади», a move to another post). Nothing stored is
-rewritten, so giving the payroll back brings the rules back. Every route guard,
-the session answer and the «Права» tab read `permissions_for`, so the API and
-the hint («Увімкнено, але не діє») agree. It is one pair and not the whole of
+rewritten, so giving the payroll back brings the rules back. Every route guard
+and the session answer read `permissions_for`. The «Права» tab draws such a
+right as on, from the payload's `not_acting`
+(`security.held_back_by_hard_pairs`), so its hint reads «Увімкнено, але не
+діє», and a press there compares the stored switch, never `effective`. It is one pair and not the whole of
 `PERMISSION_REQUIRES`: the census of 11.12.2026 found the other edges describe
 where a control is drawn, and two live bundles (the builtin `hr`, the post
 bundle «Груп лідер») hold rights without the door by design. The SQL audiences
