@@ -533,9 +533,9 @@ async def process_auth_request(
     answered with the minute the lock ends; the miss that closes the door is
     answered the same way at once, never «Невірний номер або пароль».
 
-    «СК-53»: the password is checked BEFORE the chat is looked at. «Telegram не
-    прив'язано!» used to be said to anybody who knew a management number; now a
-    wrong password of an unbound account is the one refusal, byte for byte, and
+    «СК-53»: the password is checked BEFORE the chat is looked at.
+    «Telegram не прив'язано!» used to be said to anybody who knew a management
+    number; now a wrong password of an unbound account is the one refusal, byte for byte, and
     the right one gets the bind link instead of a sentence.
     """
     typed = (foreman_code or "").strip()

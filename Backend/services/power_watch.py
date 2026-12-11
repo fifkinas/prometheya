@@ -374,7 +374,7 @@ async def announce(db: AsyncSession, actor: Worker | None, act: str) -> None:
     said = (
         html.escape(act) if actor is None else f"{html.escape(actor.full_name)} {html.escape(act)}"
     )
-    text = f"<b>Безпека</b>\n{said}\n{stamp}. Якщо це не очікувано — «Журнал дій» і зміна паролів."
+    text = f"<b>Безпека</b>\n{said}\n{stamp}. Якщо це не очікувано - «Журнал дій» і зміна паролів."
     try:
         await _send(db, text)
     except Exception:

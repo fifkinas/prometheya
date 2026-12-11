@@ -353,8 +353,12 @@ class TestTheBotAsksNothing:
 async def test_nothing_reaches_api_telegram_org(client, db, make_worker, fake_bot, monkeypatch):
     """The whole road, with httpx itself refusing to send: the stub and the fake bot hold."""
     reached: list[str] = []
+    real_send = httpx.AsyncClient.send
 
     async def refuse(self, request, *args, **kwargs):
+        # The test client is an httpx client too: its own ASGI host passes.
+        if request.url.host == "test":
+            return await real_send(self, request, *args, **kwargs)
         reached.append(str(request.url))
         raise AssertionError(f"a request left the test: {request.url}")
 

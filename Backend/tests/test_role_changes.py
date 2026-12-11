@@ -562,7 +562,7 @@ async def test_the_login_asks_for_the_password_before_the_bot(client, db, make_w
 async def test_telegram_is_still_demanded_once_a_password_exists(
     client, db, make_worker, auth_cookie
 ):
-    """The second factor did not become optional — it moved to the door.
+    """The second factor did not become optional - it moved to the door.
 
     Since «СК-53» the right password of an unbound account starts no
     confirmation: it answers the bind link, and no cookie comes of it.

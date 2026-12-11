@@ -1115,8 +1115,9 @@ async def _bind_chat(
 
     A password account's new binding is written down three times («СК-53»,
     P-187.3): the «Паролі» line of `AdminActionLog`, the person's journal, and
-    `power_watch.announce` to the keepers, «До запису {ПІБ} підключено Telegram
-    {name}». A worker's cabinet binding stays as it was. `congratulate=False`
+    `power_watch.announce` to the keepers:
+    «До запису {ПІБ} підключено Telegram {name}».
+    A worker's cabinet binding stays as it was. `congratulate=False`
     leaves the message to the caller, which says whether the sign-in went through.
 
     The chat remembers the phone whose link bound it («СК-35»). That phone is
