@@ -262,7 +262,7 @@ async def test_the_reset_returns_the_code_once(client, db, make_worker, auth_coo
     assert data["code"] not in again.text
     # The person's own chat is told the code road, never the hall.
     to_person = [body for chat, body in outbox.sent if chat == person.tg_chat_id]
-    assert to_person == [RESET_BY_A_CODE]
+    assert len(to_person) == 1 and RESET_BY_A_CODE in to_person[0]
 
 
 # ---------------------------------------------------------------------------
@@ -319,7 +319,7 @@ async def test_a_keepers_promotion_opens_the_hour_and_answers_the_code(
     assert re.fullmatch(r"\d{6}", hour["code"])
     row = await _reload(db, person.id)
     assert row.first_password_open_until is not None
-    assert any(body == PROMOTED_BY_A_CODE for chat, body in outbox.sent if chat == row.tg_chat_id)
+    assert any(PROMOTED_BY_A_CODE in body for chat, body in outbox.sent if chat == row.tg_chat_id)
 
 
 async def test_a_promotion_below_the_keeper_opens_nothing(client, db, make_worker, auth_cookie):

@@ -1016,7 +1016,11 @@ async def test_a_changed_chat_closes_the_door_and_every_session_promotion_passwo
 
     resp = await client.post(
         "/api/v1/auth/profile/promotion/password",
-        json={"new_password": "новий-пароль-керівника-1"},
+        json={
+            "new_password": "новий-пароль-керівника-1",
+            # The keeper's six digits the promotion answered («СК-54»).
+            "code": promoted.json()["first_password"]["code"],
+        },
         headers=phone,
     )
     assert resp.status_code == 200, resp.text
@@ -1112,7 +1116,11 @@ async def _lose_the_chat(path, client, db, make_worker, worker, auth_cookie, dev
         assert promoted.status_code == 200, promoted.text
         resp = await client.post(
             "/api/v1/auth/profile/promotion/password",
-            json={"new_password": "новий-пароль-керівника-1"},
+            json={
+                "new_password": "новий-пароль-керівника-1",
+                # The keeper's six digits the promotion answered («СК-54»).
+                "code": promoted.json()["first_password"]["code"],
+            },
             headers=phone,
         )
         assert resp.status_code == 200, resp.text

@@ -86,7 +86,7 @@ async def _reload(db, worker_id: int) -> Worker:
 async def _card(client, keeper_cookie, worker: Worker) -> dict:
     resp = await client.get(f"/api/v1/admin/worker/{worker.id}/permissions", headers=keeper_cookie)
     assert resp.status_code == 200, resp.text
-    return resp.json()["sign_in"]
+    return resp.json()["data"]["sign_in"]
 
 
 async def _door(client, worker: Worker, password: str):
@@ -115,7 +115,7 @@ async def test_the_day_from_the_reset_to_the_sign_in(client, db, make_worker, au
     assert reset.status_code == 200, reset.text
     code = reset.json()["data"]["code"]
     assert len(code) == 6 and code.isdigit()
-    assert (person.tg_chat_id, RESET_BY_A_CODE) in outbox.sent
+    assert any(chat == person.tg_chat_id and RESET_BY_A_CODE in body for chat, body in outbox.sent)
     standing = await _card(client, auth_cookie(keeper_b), person)
     assert (standing["kind"], standing["road"]) == ("no_password", "code_live")
     assert standing["next_step"]["actor"] == "person"
@@ -170,7 +170,7 @@ async def test_the_day_from_the_reset_to_the_sign_in(client, db, make_worker, au
         f"/api/v1/admin/worker/{row.id}/lift-locks", headers=auth_cookie(keeper_b)
     )
     assert lifted.status_code == 200, lifted.text
-    assert lifted.json()["data"]["locks"] == []
+    assert lifted.json()["data"]["sign_in"]["locks"] == []
     inside = await _door(client, row, NEW_PASSWORD)
     assert inside.status_code == 200, inside.text
     assert inside.json()["poll_token"]

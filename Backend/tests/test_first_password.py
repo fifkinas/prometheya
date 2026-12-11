@@ -361,7 +361,7 @@ class TestTheWindow:
 
         assert refused.status_code == 403, refused.text
         detail = refused.json()["detail"]
-        assert "Попросіть керівництво" in detail
+        assert detail == auth_service.WINDOW_SHUT_REFUSAL
         assert "уже має пароль" not in detail
         fresh = (await db.execute(select(Worker).where(Worker.id == promoted.id))).scalar_one()
         assert fresh.password_hash is None

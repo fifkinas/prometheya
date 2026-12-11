@@ -43,6 +43,7 @@ from database.models import (
 )
 from main import CONSTRAINT_MESSAGES
 from services import power_watch, telegram_binding, worker_devices
+from services.auth_service import PROMOTED_BY_A_CODE
 from services.spec_order import spec_priority_map, spec_rank
 from services.ws_manager import manager
 
@@ -499,20 +500,21 @@ async def test_a_rescan_keeps_one_question_with_the_fresh_code_in_it(
     assert held.session_id == fresh
 
 
-async def test_a_pending_login_leaves_a_keepers_stamp_unspent(client, db, make_worker, screen):
+async def test_a_password_account_without_a_password_is_no_table_login(
+    client, db, make_worker, screen
+):
+    # «СК-54» retired the keeper's stamp that let such an account in at a
+    # table: the table refuses it with the code road and leaves the hour alone.
     contact = _contact()
     promoted = await make_worker("sub_admin", phone=contact, password_hash=None, tg_chat_id=None)
     stamp = now_kyiv() + timedelta(minutes=15)
     promoted.first_password_open_until = stamp
     await db.flush()
-    first_phone = await _signed_in(client, contact)
-    assert first_phone.session is not None
-    promoted.first_password_open_until = stamp
-    await db.flush()
 
     resp = await _login(client, Phone(), contact, await _wall_code())
 
-    assert resp.json()["status"] == "confirm_device"
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == PROMOTED_BY_A_CODE
     await db.refresh(promoted)
     assert promoted.first_password_open_until is not None
 
@@ -1019,7 +1021,10 @@ async def test_a_hidden_person_stays_hidden_from_a_chief_below_the_stealth_gate(
 
 async def test_a_request_from_above_the_chiefs_rank_is_refused(client, db, make_worker, screen):
     contact = _contact()
-    await make_worker("sub_admin", phone=contact, password_hash=None, tg_chat_id=_chat())
+    # Rank 3 on a QR bundle: since «СК-54» a password account never signs in
+    # at a table, so the person above the chief is a QR post of higher rank.
+    above = await _bundle(db, "post_sk30_b_above", [], rank=3)
+    await make_worker(above, phone=contact, tg_chat_id=_chat())
     code = await _bundle(db, "post_sk30_b", [Permission.MANAGE_DEVICES], rank=2)
     keeper = await make_worker(code, tg_chat_id=_chat())
     await _signed_in(client, contact)
