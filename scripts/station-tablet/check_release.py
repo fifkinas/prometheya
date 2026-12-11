@@ -114,9 +114,11 @@ def shell_offer(version: dict[str, object], apk_name: str) -> dict[str, object]:
 
 def write_manifests(version: dict[str, object], apk_name: str, version_json: Path, shell_json: Path) -> None:
     offer = shell_offer(version, apk_name)
-    for target, body in ((version_json, version), (shell_json, offer)):
+    # The frontend's copy is checked by prettier (four spaces, the frontend gate);
+    # the backend's is not, and keeps the two it was first written with.
+    for target, body, indent in ((version_json, version, 4), (shell_json, offer, 2)):
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+        target.write_text(json.dumps(body, indent=indent) + "\n", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
