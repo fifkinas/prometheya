@@ -354,7 +354,7 @@ describe('DossierRights Telegram binding', () => {
 
     it('offers the clear when no chat is bound but an old one still has its say', async () => {
         const onClear = vi.fn();
-        renderRights({ has_telegram: false, old_telegram_has_say: true }, false, false, false, {
+        renderRights({ has_telegram: false, old_telegram_has_say: true }, false, false, {
             canClearTelegram: true,
             onClearTelegram: onClear,
         });
