@@ -67,7 +67,7 @@ from core.sessions import revoke_others, revoke_table_sessions
 from core.spec_registry import ensure_specs_fresh
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
-from services import entry_without_qr, sign_in_standing, telegram_binding, worker_journal
+from services import sign_in_standing, telegram_binding, worker_journal
 from services.admin_authority import (
     assert_can_manage,
     assert_may_change_post,
@@ -82,7 +82,7 @@ from services.admin_authority import (
 # — «what they hold the key with» — and a post change is one of the four events
 # that leaves somebody without one. It imports nothing from here, so the arrow
 # only ever points one way.
-from services.admin_roles import move_facts, open_first_password_window
+from services.admin_roles import FirstPasswordHour, move_facts, promotion_hour
 from services.role_service import (
     KEEP_SECTIONS,
     PROTECTED_PERMISSIONS,
@@ -463,19 +463,15 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         # bundles are filtered out of GET /admin/roles and the panel cannot
         # look the flag up there.
         "long_session": bool(role.long_session) if role else False,
-        # «Х-4»: the hour without a session is a partner's door alone, so the
-        # dossier offers «Відкрити вікно для пароля» only on this flag; a plant
-        # account gets «Відчинити планшет» instead («Х-4b»).
+        # The partner's bundle («У-1»). Since «СК-54» it no longer changes the
+        # road to a password: the dossier draws one set of tools for both.
         "is_external": bool(role.is_external) if role else False,
         # Whether this person still has a password at all, and until when they
         # may set one. The dossier draws «Відкрити вікно для пароля» from these
         # two: the button is pointless for somebody who has a password, and
         # misleading if it does not say that an hour is already running.
         "has_password": bool(worker.password_hash or worker.pin_code),
-        # «Х-4b» (09.10.2026): which of the tablet's two keys a plant account
-        # with no password holds. A bound chat opens the tablet by itself, and the
-        # password typed there clears it («СК-32»); without one the dossier offers
-        # «Відчинити планшет на 15 хвилин». The fact, never the chat id.
+        # Whether a chat is bound: the fact, never the chat id.
         "has_telegram": bool(worker.tg_chat_id),
         # «СК-53»: a chat a new password or a promotion took off the card still
         # has its say for seven days, and a bind from another chat waits on it.
@@ -562,9 +558,6 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         "rank": role_rank(worker.system_role),
         "blocked": _person_blocks(worker),
         "viewer_permissions": [p.value for p in ordered_permissions(grantable_rights(viewer))],
-        # «СК-48»: the switch «Вхід без QR-коду», whether this reader may move
-        # it, and its sentence; None on a floor post, where it does not exist.
-        "entry_without_qr": entry_without_qr.view(worker, viewer),
         # «СК-52»: who can sign in and whose step is next, finished sentences
         # for this reader; None for an account that does not sign in by a password.
         "sign_in": await sign_in_standing.card(db, worker, viewer),
@@ -713,14 +706,15 @@ async def _land_on_bundle(
     keep_session: str | None,
     reason: str,
     rights_before: Iterable[Permission],
-) -> tuple[str, int]:
+) -> tuple[str, int, FirstPasswordHour | None]:
     """Move the person onto `target` the way a role change does. No commit.
 
     Split out of `apply_post_rights` for «К-N6», so a post change (either
     answer of the dialog) and «Повернути права посади» land on a bundle
     through one set of steps: the version bump, the first-password hour, the
-    other sessions ended, the notice. Returns the bundle worn before and how
-    many sessions ended.
+    other sessions ended, the notice. Returns the bundle worn before, how
+    many sessions ended, and the hour with its code a keeper's move opened
+    («СК-54», `admin_roles.promotion_hour`), or None.
 
     `rights_before` is what the person held before the caller touched the two
     arrays — the wipe happens first, and the loss has to be measured against
@@ -737,7 +731,6 @@ async def _land_on_bundle(
     # manager who cannot get into the account they were just given.
     facts = await move_facts(db, worker, old_role, target, rights_before)
     worker.system_role = target
-    await entry_without_qr.leave_password_post(db, worker, actor)
     is_self = actor is not None and worker.id == actor.id
     ended = 0
     if facts.takes_away:
@@ -750,21 +743,23 @@ async def _land_on_bundle(
         # owner's «не выкидывать». A table session does not ride along: a
         # shared screen is never signed in as a password post.
         ended = await revoke_table_sessions(db, worker.id, reason)
-    # The hour without a session is a partner's alone since «Х-4»: a plant
-    # worker sets the password on the phone he is signed in on, or at the
-    # tablet by the door. Written through the caller's transaction like
-    # everything else here, which is what makes it right:
-    # `update_worker_profile` still has four guards to run after this returns,
-    # and a save it refuses rolls the stamp back with the rest of the row
-    # rather than leaving a window standing open on a card nobody saved.
-    if facts.target_external:
-        open_first_password_window(worker)
+    # The one road («СК-54», P-187.4): a keeper's move onto a password post
+    # opens the hour with its code; anybody else's, and the nightly pass
+    # (`actor is None`), open nothing. Written through the caller's
+    # transaction like everything else here: `update_worker_profile` still has
+    # guards to run after this returns, and a save it refuses rolls the stamp
+    # back with the rest of the row. The code it minted then dies unread: it
+    # has no hour to be typed in.
+    if actor is not None:
+        first_password = await promotion_hour(worker, facts, actor)
     else:
-        worker.first_password_open_until = None
+        first_password = None
+        if not facts.target_long_session:
+            worker.first_password_open_until = None
     if not is_self:
         worker.role_notice_from = old_role
         worker.role_notice_at = now_kyiv()
-    return old_role, ended
+    return old_role, ended, first_password
 
 
 async def apply_post_rights(
@@ -834,7 +829,6 @@ async def apply_post_rights(
         # the D1 migration performed — but no guard, no bump, no journal:
         # nobody's access changed, so there is nothing to refuse or record.
         worker.system_role = target
-        await entry_without_qr.leave_password_post(db, worker, actor)
         return None
 
     if actor is not None:
@@ -857,7 +851,7 @@ async def apply_post_rights(
     if not kept:
         worker.granted_permissions = []
         worker.revoked_permissions = []
-    old_role, _ended = await _land_on_bundle(
+    old_role, _ended, first_password = await _land_on_bundle(
         db,
         worker,
         target,
@@ -913,6 +907,9 @@ async def apply_post_rights(
         # How many deviations rode across the move — the panel says
         # «Посада змінена: персональні винятки збережено ({n})» from this.
         "kept_overrides": overrides if kept else 0,
+        # «СК-54»: the hour and the code a keeper's promotion opened, shown
+        # once on the card; None for anybody else's move.
+        "first_password": first_password.as_payload() if first_password else None,
     }
 
 
@@ -963,7 +960,6 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
         # guard, no bump, no journal and nobody logged off: honouring it loudly
         # would end a tablet session mid-shift over a bundle's name.
         worker.system_role = target
-        await entry_without_qr.leave_password_post(db, worker, actor)
         # «Ч-1»: the post's base includes where the self-mark switch starts.
         # Nobody's access moved, so the repoint stays silent — but a switch
         # that did move is a change somebody reads the card's journal for.
@@ -1003,8 +999,9 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
     # the refusal above, so a refused press leaves the row untouched.
     self_mark_note = follow_post_default(worker, worker.specialization)
     ended = 0
+    first_password = None
     if plan.moves_bundle:
-        _old_role, ended = await _land_on_bundle(
+        _old_role, ended, first_password = await _land_on_bundle(
             db,
             worker,
             target,
@@ -1050,6 +1047,7 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
         "sessions_ended": ended,
         "new_role_label": role_label(target),
         "effective": [p.value for p in permissions_for(worker)],
+        "first_password": first_password.as_payload() if first_password else None,
     }
 
 

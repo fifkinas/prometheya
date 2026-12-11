@@ -100,15 +100,17 @@ async def test_the_nightly_pass_resets_without_a_ladder(db, make_worker):
     )
 
 
-async def test_a_move_onto_a_password_post_opens_no_hour_for_a_plant_worker(db, make_worker):
+async def test_a_keepers_move_onto_a_password_post_opens_the_hour_for_a_plant_worker(
+    db, make_worker
+):
     """The third of the four events that leave somebody without a password.
 
     «Старший зварник» clones the `senior` bundle, which is long_session, so a
-    solderer moved onto it acquires a password login and no password. Until
-    «Х-4» (08.10.2026) the move opened an hour in which whoever knew his number
-    could set that password — the owner's complaint. Now the phone he is signed
-    in on, or the tablet by the door, is where he sets it, and the row carries
-    no hour. The partner's post is the one move that still opens it (below).
+    solderer moved onto it acquires a password login and no password. From
+    «Х-4» (08.10.2026) to «СК-54» the plant's road was the phone or the tablet
+    by the door and the row carried no hour. Since «СК-54» (P-187.4) there is
+    one road for everybody: a keeper's move opens the hour with a code, plant
+    and partner alike.
     """
     # The suite runs on BUILTIN_ROLES on purpose (see `fresh_role_registry`),
     # and post bundles are not in it — so `_same_rights` would read two empty
@@ -129,7 +131,7 @@ async def test_a_move_onto_a_password_post_opens_no_hour_for_a_plant_worker(db, 
         actor=boss,
     )
 
-    assert person.first_password_open_until is None
+    assert person.first_password_open_until is not None
 
 
 async def test_a_move_onto_the_partners_post_opens_the_hour(db, make_worker):
@@ -248,7 +250,9 @@ async def test_a_card_opened_straight_onto_a_password_post_opens_no_hour(db, mak
     assert person.first_password_open_until is None
 
 
-async def test_a_card_opened_onto_the_partners_post_opens_the_hour(db, make_worker):
+async def test_a_card_opened_onto_the_partners_post_opens_no_hour(db, make_worker):
+    # «СК-54»: a new card opens nothing; the keeper opens the hour from the card
+    # («Відкрити вікно для пароля») and reads the code then.
     await refresh_roles(db)  # the post bundle, as in the move tests above
     programmer = await make_worker("programmer")
 
@@ -256,7 +260,7 @@ async def test_a_card_opened_onto_the_partners_post_opens_the_hour(db, make_work
         db, _NewWorker("Партнер Дмитро", "order_manager", phone="+380501112266"), programmer
     )
 
-    assert person.first_password_open_until is not None
+    assert person.first_password_open_until is None
 
 
 async def test_a_card_opened_onto_a_shop_floor_post_opens_nothing(db, make_worker):

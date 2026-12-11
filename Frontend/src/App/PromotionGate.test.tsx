@@ -44,6 +44,7 @@ function promoted(over: Partial<{ step: 'password' | 'telegram'; reset: boolean 
 }
 
 async function typePassword(user: ReturnType<typeof userEvent.setup>, repeat = PASSWORD) {
+    await user.type(screen.getByLabelText('Код від керівника'), '123 456');
     await user.type(screen.getByLabelText('Новий пароль'), PASSWORD);
     await user.type(screen.getByLabelText('Новий пароль ще раз'), repeat);
     await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
@@ -76,7 +77,19 @@ describe('PromotionGate', () => {
 
         expect(screen.getByRole('alertdialog')).toBeInTheDocument();
         expect(screen.getByText('Вас підвищено до «Старший зварник»')).toBeInTheDocument();
-        expect(screen.getByText('Крок 1 з 2 — пароль')).toBeInTheDocument();
+        expect(screen.getByText('Крок 1 з 2 - пароль')).toBeInTheDocument();
+    });
+
+    it('asks for the code from the keeper and names who reads it («СК-54», D20)', () => {
+        renderGate();
+        promoted();
+
+        expect(screen.getByLabelText('Код від керівника')).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Вас підвищено: тепер ви входите за паролем. Придумайте його тут. Код вам прочитає керівник зміни або директор.',
+            ),
+        ).toBeInTheDocument();
     });
 
     it('says a reset, not a promotion, when the password was taken away', () => {
@@ -124,8 +137,8 @@ describe('PromotionGate', () => {
 
         await typePassword(user);
 
-        expect(authApi.setPromotionPassword).toHaveBeenCalledWith(PASSWORD);
-        expect(await screen.findByText('Крок 2 з 2 — Telegram-бот')).toBeInTheDocument();
+        expect(authApi.setPromotionPassword).toHaveBeenCalledWith(PASSWORD, '123456');
+        expect(await screen.findByText('Крок 2 з 2 - Telegram-бот')).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Відкрити Telegram-бота' })).toHaveAttribute(
             'href',
             TELEGRAM_BOT_URL,

@@ -30,19 +30,25 @@ export function Button({
         'inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,scale,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:cursor-not-allowed';
 
     // Colours go through semantic tokens, so both themes work
-    // without separate dark: classes. Disabled («Р-27f»): a fill fades to
-    // half, an unfilled button drops its surface and keeps muted ink, so
-    // the label still reads (6:1 and better) instead of fading to a ghost.
+    // without separate dark: classes. «Р-27u» (P-196, the owner's pick «A»,
+    // 11.12.2026): `secondary` and `outline` are one look, a tint of the
+    // ink with no visible frame. The old outline (grey ink in a hairline
+    // of 1,25 : 1) read as a disabled field beside the inputs. The tint
+    // works on canvas, surface and raised in both themes; the transparent
+    // border keeps every button exactly as wide as before. Text buttons
+    // (`ghost`) take full ink: an action is not a caption on a tablet that
+    // has no hover. Disabled: a fill fades to half, a text button drops to
+    // subtle ink.
     const variants = {
         primary:
             'bg-accent text-on-accent hover:bg-accent-hover disabled:opacity-50 disabled:hover:bg-accent',
         success: 'bg-success text-on-status hover:opacity-90 disabled:opacity-50',
         danger: 'bg-danger-solid text-white hover:opacity-90 disabled:opacity-50',
         secondary:
-            'bg-surface-hover text-ink border border-line hover:border-line-strong disabled:bg-transparent disabled:text-ink-muted disabled:hover:border-line',
+            'bg-ink/8 text-ink border border-transparent hover:bg-ink/12 disabled:opacity-50 disabled:hover:bg-ink/8',
         outline:
-            'bg-transparent text-ink-muted border border-line hover:border-line-strong hover:text-ink disabled:text-ink-subtle disabled:hover:border-line disabled:hover:text-ink-subtle',
-        ghost: 'bg-transparent text-ink-muted hover:text-ink hover:bg-surface-hover disabled:text-ink-subtle disabled:hover:bg-transparent disabled:hover:text-ink-subtle',
+            'bg-ink/8 text-ink border border-transparent hover:bg-ink/12 disabled:opacity-50 disabled:hover:bg-ink/8',
+        ghost: 'bg-transparent text-ink hover:bg-ink/8 disabled:text-ink-subtle disabled:hover:bg-transparent',
     };
 
     const sizes = {

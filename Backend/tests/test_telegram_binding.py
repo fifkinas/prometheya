@@ -206,6 +206,11 @@ async def _bind_by_ticket(chat: int, worker: Worker) -> None:
     await auth_bot.handle_start(_message(chat, f"/start bind_{ticket}"))
 
 
+# The keeper's six digits each promotion answered («СК-54»), by worker id: the
+# promotion screen wants them with the new password.
+_CODES: dict[int, str] = {}
+
+
 async def _promote(client, auth_cookie, make_worker, worker: Worker) -> Worker:
     director = await make_worker("super_admin")
     resp = await client.put(
@@ -214,6 +219,7 @@ async def _promote(client, auth_cookie, make_worker, worker: Worker) -> Worker:
         headers=auth_cookie(director),
     )
     assert resp.status_code == 200, resp.text
+    _CODES[worker.id] = resp.json()["first_password"]["code"]
     return director
 
 
@@ -594,7 +600,7 @@ async def test_a_phone_number_alone_sets_no_first_password(client, db, partner):
     resp = await _set_first(client, ticket)
 
     assert resp.status_code == 403, resp.text
-    assert "одноразовий код" in resp.json()["detail"]
+    assert resp.json()["detail"] == auth_service.FIRST_WINDOW_CODE_REFUSAL
     assert (await _reload(db, person.id)).password_hash is None
 
 
@@ -635,9 +641,8 @@ async def test_five_wrong_codes_kill_the_code(client, make_worker, auth_cookie, 
     assert await auth_service.spend_first_password_code(person.id, code) is False
 
 
-async def test_the_plant_account_keeps_the_keepers_stamp_and_gets_no_code(
-    client, make_worker, auth_cookie
-):
+async def test_the_plant_account_gets_the_same_hour_and_a_code(client, make_worker, auth_cookie):
+    # «СК-54»: one road; the plant's keeper stamp without a code is retired.
     lead = await make_worker("shift_lead")
     foreman = await make_worker(
         "sub_admin", password_hash=None, tg_chat_id=None, first_password_open_until=None
@@ -648,8 +653,8 @@ async def test_the_plant_account_keeps_the_keepers_stamp_and_gets_no_code(
     )
 
     assert resp.status_code == 200, resp.text
-    assert resp.json()["data"]["tablet"] is True
-    assert "code" not in resp.json()["data"]
+    assert "tablet" not in resp.json()["data"]
+    assert len(resp.json()["data"]["code"]) == 6
 
 
 async def test_a_first_password_clears_the_chat(
@@ -678,9 +683,11 @@ async def test_a_first_password_clears_the_chat(
 # ---------------------------------------------------------------------------
 
 
-async def _set_on_the_promotion_screen(client, cookie) -> dict:
+async def _set_on_the_promotion_screen(client, cookie, worker: Worker) -> dict:
     resp = await client.post(
-        PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=cookie
+        PROMOTION_PASSWORD,
+        json={"new_password": NEW_PASSWORD, "code": _CODES[worker.id]},
+        headers=cookie,
     )
     assert resp.status_code == 200, resp.text
     return resp.json()
@@ -706,7 +713,7 @@ async def test_a_promotion_clears_the_chat_and_holds_the_session_at_the_bot(
     phone = await device_cookie(welder)
     await _promote(client, auth_cookie, make_worker, welder)
 
-    body = await _set_on_the_promotion_screen(client, phone)
+    body = await _set_on_the_promotion_screen(client, phone, welder)
 
     row = await _reload(db, welder.id)
     assert row.tg_chat_id is None, "a binding made under the worker credential is no second factor"
@@ -724,7 +731,7 @@ async def test_the_same_chat_binds_again_with_the_new_password(
     welder = await make_worker("worker", tg_chat_id=str(chat))
     phone = await device_cookie(welder)
     await _promote(client, auth_cookie, make_worker, welder)
-    await _set_on_the_promotion_screen(client, phone)
+    await _set_on_the_promotion_screen(client, phone, welder)
 
     await _bind_by_ticket(chat, await _reload(db, welder.id))
 
@@ -741,7 +748,7 @@ async def test_another_chat_after_a_promotion_waits_for_the_cleared_one(
     welder = await make_worker("worker", tg_chat_id=str(chat))
     phone = await device_cookie(welder)
     await _promote(client, auth_cookie, make_worker, welder)
-    await _set_on_the_promotion_screen(client, phone)
+    await _set_on_the_promotion_screen(client, phone, welder)
 
     await _bind_by_ticket(stranger, await _reload(db, welder.id))
 
@@ -759,7 +766,7 @@ async def test_this_is_not_me_takes_the_password_off_and_binds_the_chat_back(
     phone = await device_cookie(welder)
     keeper = await make_worker("super_admin", tg_chat_id=str(_chat()))
     await _promote(client, auth_cookie, make_worker, welder)
-    await _set_on_the_promotion_screen(client, phone)
+    await _set_on_the_promotion_screen(client, phone, welder)
     markup = next(m[2] for m in sent if m[0] == str(chat) and m[2] is not None)
     button = markup["inline_keyboard"][0][0]["callback_data"]
 
@@ -781,7 +788,7 @@ async def test_this_is_not_me_from_another_chat_changes_nothing(
     welder = await make_worker("worker", tg_chat_id=str(chat))
     phone = await device_cookie(welder)
     await _promote(client, auth_cookie, make_worker, welder)
-    await _set_on_the_promotion_screen(client, phone)
+    await _set_on_the_promotion_screen(client, phone, welder)
     markup = next(m[2] for m in sent if m[0] == str(chat) and m[2] is not None)
     button = markup["inline_keyboard"][0][0]["callback_data"]
 
@@ -800,7 +807,7 @@ async def _a_password_set_on_the_promotion_screen(
     welder = await make_worker("worker", tg_chat_id=str(chat))
     phone = await device_cookie(welder)
     director = await _promote(client, auth_cookie, make_worker, welder)
-    await _set_on_the_promotion_screen(client, phone)
+    await _set_on_the_promotion_screen(client, phone, welder)
     markup = next(m[2] for m in sent if m[0] == str(chat) and m[2] is not None)
     return chat, welder, director, markup["inline_keyboard"][0][0]["callback_data"]
 
@@ -891,7 +898,11 @@ async def test_a_message_telegram_refuses_saves_nothing(
     phone = await device_cookie(welder)
     await _promote(client, auth_cookie, make_worker, welder)
 
-    resp = await client.post(PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=phone)
+    resp = await client.post(
+        PROMOTION_PASSWORD,
+        json={"new_password": NEW_PASSWORD, "code": _CODES[welder_id]},
+        headers=phone,
+    )
 
     assert resp.status_code == 502, resp.text
     await db.rollback()
@@ -900,11 +911,12 @@ async def test_a_message_telegram_refuses_saves_nothing(
     assert row.tg_chat_id == chat
 
 
-async def test_the_x4b_door_still_opens_on_a_bound_chat(
+async def test_after_a_reset_the_code_road_clears_a_bound_chat(
     client, db, make_worker, auth_cookie, monkeypatch
 ):
-    # The chat is read before the password is set, so the door opens on it and
-    # the password then clears it.
+    # «СК-54» retired the X4b door (a reset password set at a table): a table
+    # login is refused with the code road, and the code road clears the chat
+    # the way the door's password did.
     async def unlock(*args, **kwargs):
         return True
 
@@ -919,19 +931,19 @@ async def test_the_x4b_door_still_opens_on_a_bound_chat(
         f"/api/v1/admin/worker/{senior.id}/reset-password", headers=auth_cookie(director)
     )
     assert reset.status_code == 200, reset.text
+    code = reset.json()["data"]["code"]
     session_id = f"qr-{uuid.uuid4().hex[:8]}"
     await manager.sessions.assign(session_id, "tablet-1")
 
-    seen = await client.post(IDENTIFY, json={"contact": phone, "session_id": session_id})
-    assert seen.json()["outcome"] == "promoted", seen.text
     login = await client.post(
         "/api/v1/auth/login", json={"contact_info": phone, "session_id": session_id}
     )
-    assert login.status_code == 200, login.text
-    cookie = {"Cookie": f"worker_code={login.cookies['worker_code']}"}
+    assert login.status_code == 403, login.text
+    assert login.json()["detail"] == auth_service.RESET_BY_A_CODE
 
-    await _set_on_the_promotion_screen(client, cookie)
+    resp = await _set_first(client, await _ticket(client, senior), code=code)
 
+    assert resp.status_code == 200, resp.text
     assert (await _reload(db, senior.id)).tg_chat_id is None
 
 

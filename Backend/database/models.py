@@ -148,12 +148,11 @@ class Worker(Base):
         DateTime(timezone=True), nullable=True
     )
 
-    # «Вхід без QR-коду» («СК-48», P-179): one switch on the card of a person
-    # on a password post, set by rank 5 and up over a strictly lower person.
-    # The keeper's «Відкрити вікно для пароля» then opens the partner's road
-    # for this plant account (`auth_service.remote_first_password`). Read with
-    # the bundle at use: on a floor post it opens nothing, and it never
-    # touches the home door or mints a worker session.
+    # «Вхід без QR-коду» («СК-48», P-179), retired by «СК-54» (P-187.4,
+    # 11.12.2026): one road to a password for every account made the switch
+    # pointless. The column stays, unread and unwritten, so no migration ran;
+    # `tests/test_first_password_road.py` refuses a reader outside this file,
+    # the migrations and `worker_merge.CARD_FATES`.
     entry_without_qr: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )

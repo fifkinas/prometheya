@@ -110,13 +110,35 @@ describe('UnifiedLogin contact field', () => {
 });
 
 /**
- * «Х-4» (08.10.2026): a plant worker promoted onto a password post, at the
- * tablet with its code scanned. The server issues no ticket — the hour is the
- * outside partner's door alone — and the worker's own door lets them in, after
- * which the promotion screen asks for the password.
+ * «СК-54» (P-187.4): one road for every password account, so `promoted`
+ * always comes with a ticket and the first-password form. The hall branch
+ * (`promoted` with no ticket, sent through the worker door at a table) is gone.
+ *
+ * D25 (P-187 web map): `promoted` with no ticket and no scanned code set the
+ * step to PROMOTED, whose render needs a ticket, so the CONTACT form came back
+ * with no word at all. Reproduced first, then mended: such an answer (an older
+ * server) lands on the uniform screen, which says what to do.
  */
-describe('UnifiedLogin promoted at the tablet', () => {
-    it('goes through the worker door when no ticket comes back', async () => {
+describe('UnifiedLogin promoted', () => {
+    it('D25: promoted with no ticket and no scanned code is not a silent form', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.identify).mockResolvedValue({
+            status: 'success',
+            outcome: 'promoted',
+            login_ticket: null,
+            telegram_ticket: null,
+            role_label: 'Старший зварник',
+            password_reset: false,
+        });
+        renderLogin({ hasQrSession: false });
+
+        await identify(user);
+
+        expect(await screen.findByText('Потрібен код з екрана столу')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Далі' })).not.toBeInTheDocument();
+    });
+
+    it('never sends a promoted number through the worker door, even with a code scanned', async () => {
         const user = userEvent.setup();
         vi.mocked(authApi.identify).mockResolvedValue({
             status: 'success',
@@ -131,11 +153,11 @@ describe('UnifiedLogin promoted at the tablet', () => {
 
         await identify(user);
 
-        await waitFor(() => expect(onWorkerLogin).toHaveBeenCalledWith('+380501112233'));
-        expect(screen.queryByLabelText('Новий пароль')).not.toBeInTheDocument();
+        expect(await screen.findByText('Потрібен код з екрана столу')).toBeInTheDocument();
+        expect(onWorkerLogin).not.toHaveBeenCalled();
     });
 
-    it('keeps the partner on the first-password screen when a ticket comes back', async () => {
+    it('keeps the person on the first-password form when a ticket comes back', async () => {
         const user = userEvent.setup();
         answersPromoted(false);
         const onWorkerLogin = vi.fn();
@@ -144,6 +166,7 @@ describe('UnifiedLogin promoted at the tablet', () => {
         await identify(user);
 
         expect(await screen.findByLabelText('Новий пароль')).toBeInTheDocument();
+        expect(screen.getByLabelText('Код від керівника')).toBeInTheDocument();
         expect(onWorkerLogin).not.toHaveBeenCalled();
     });
 });
@@ -165,6 +188,20 @@ describe('UnifiedLogin worker screen', () => {
             '/help',
         ]);
         expect(screen.getByRole('link', { name: 'Не входить - що робити?' })).toBeInTheDocument();
+    });
+
+    it('gives an office person without a password the keeper step, for any number (D1, D22)', async () => {
+        // «СК-54» (P-187.4): the same paragraph for a worker, a stranger and a
+        // password account outside its hour, so it discloses nothing.
+        const user = userEvent.setup();
+        answersTelegram(null);
+        renderLogin();
+
+        await identify(user);
+
+        expect(await screen.findByTestId('office-without-password')).toHaveTextContent(
+            'Працюєте в офісі й входите за паролем? Перевірте номер. Якщо він правильний, пароля зараз немає: керівник зміни або директор відкриє вам вікно для нового пароля і прочитає код. Вхід з дому за паролем - лише для працівників цеху.',
+        );
     });
 });
 
@@ -203,7 +240,7 @@ describe('UnifiedLogin first password', () => {
         await identify(user);
 
         expect(await screen.findByText('Вас підвищено')).toBeInTheDocument();
-        await user.type(screen.getByLabelText('Одноразовий код'), '123 456');
+        await user.type(screen.getByLabelText('Код від керівника'), '123 456');
         await user.type(screen.getByLabelText('Новий пароль'), 'мій-пароль');
         await user.type(screen.getByLabelText('Повторіть пароль'), 'мій-пароль');
         await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
@@ -236,7 +273,7 @@ describe('UnifiedLogin first password', () => {
         await identify(user);
 
         await screen.findByText('Вас підвищено');
-        await user.type(screen.getByLabelText('Одноразовий код'), '123 456');
+        await user.type(screen.getByLabelText('Код від керівника'), '123 456');
         await user.type(screen.getByLabelText('Новий пароль'), 'мій-пароль');
         await user.type(screen.getByLabelText('Повторіть пароль'), 'мій-пароль');
         await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
@@ -266,7 +303,7 @@ describe('UnifiedLogin first password', () => {
         await identify(user);
 
         await screen.findByText('Вас підвищено');
-        await user.type(screen.getByLabelText('Одноразовий код'), '123 456');
+        await user.type(screen.getByLabelText('Код від керівника'), '123 456');
         await user.type(screen.getByLabelText('Новий пароль'), 'мій-пароль');
         await user.type(screen.getByLabelText('Повторіть пароль'), 'мій-паролю');
         await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
@@ -282,7 +319,7 @@ describe('UnifiedLogin first password', () => {
         await identify(user);
 
         await screen.findByText('Вас підвищено');
-        await user.type(screen.getByLabelText('Одноразовий код'), '123456');
+        await user.type(screen.getByLabelText('Код від керівника'), '123456');
         await user.type(screen.getByLabelText('Новий пароль'), '1234567');
         await user.type(screen.getByLabelText('Повторіть пароль'), '1234567');
         await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));

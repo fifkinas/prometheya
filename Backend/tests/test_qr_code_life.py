@@ -19,7 +19,6 @@ import pytest_asyncio
 from sqlalchemy import select
 
 import services.ws_manager as wm
-from api.routers import auth as auth_router
 from core.redis_client import redis_client
 from database.models import Workplace, WorkplaceBinding
 from services.ws_manager import (
@@ -213,28 +212,9 @@ async def test_a_polled_code_cannot_log_in_past_its_cap(client, db, make_worker,
     assert await open_bindings(db, table) == []
 
 
-async def test_identify_stops_counting_a_dead_code_as_at_the_tablet(client, db, clock, monkeypatch):
-    """`at_screen` reads the same `get()`, however long the code was polled."""
-    seen: list[bool] = []
-
-    async def spy(contact, db, *, at_screen=False):
-        seen.append(at_screen)
-        return "unknown", None
-
-    monkeypatch.setattr(auth_router, "identify_contact", spy)
-    code = await table_code(await make_table(db))
-    body = {"contact": phone(), "session_id": code}
-
-    assert await manager.claim_session(code)
-    clock.at(TABLE_CAP - 1)
-    assert await manager.claim_session(code)
-    assert (await client.post(IDENTIFY, json=body, headers=WAN)).status_code == 200
-
-    clock.at(TABLE_CAP + 1)
-    await manager.claim_session(code)
-    assert (await client.post(IDENTIFY, json=body, headers=WAN)).status_code == 200
-
-    assert seen == [True, False]
+# `test_identify_stops_counting_a_dead_code_as_at_the_tablet` went with
+# «СК-54» (P-187.4): identify no longer reads the table code at all, since the
+# hall's door it decided (`at_screen`) is gone.
 
 
 # --- the sliding window stays, inside the cap ---

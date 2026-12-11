@@ -19,10 +19,12 @@ export const EXPORT_HOUR = '17:40';
  * «Зміни бригадирів»: each foreman's statement for today, from
  * `/shifts/live`. The read carries no trade and no «x з y» of marks, so the
  * row says the status, when it was handed in or last saved, and — for a
- * handed-in statement only — how many people it marks. A name wraps rather
- * than being cut; between 1024 and 1280 px the second line gives way, so the
- * three rows fit the card whole — and so it does wherever the rows would not
- * fit (`useTightList`).
+ * handed-in statement only - how many people it marks. A name wraps rather
+ * than being cut; between 1024 and 1280 px the second line gives way, and so
+ * it does wherever the rows would not fit (`useTightList`). Every foreman is
+ * always on the card: it is never shorter than all its rows on one line each
+ * (11.12.2026, the owner's screenshot: four orders beside a short people card
+ * left one row of three visible), and the page scrolls instead.
  */
 export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
     const listRef = useTightList(
@@ -35,9 +37,9 @@ export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
         <OverviewCard
             id="foremen"
             title="Зміни бригадирів"
-            // Size-contained on a desktop: its rows give way inside (tight
-            // mode, below), so they must not make the row taller — the people
-            // card beside it sets the row's floor.
+            // Size-contained on a desktop: its second lines give way inside
+            // (tight mode, below), so they never make the row taller. The
+            // floor is set by `useTightList`: every row on one line.
             className="lg:[contain:size]"
             aside={
                 <span className="text-[13px] text-ink-subtle tabular-nums">
@@ -86,8 +88,11 @@ export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
 }
 
 /**
- * Marks the list `data-tight` while its rows do not fit the card, so the
- * second lines give way. Inside «Панель» («Р-27», pass 3) a heading and two tab
+ * Gives the card its floor, then marks the list `data-tight` while its rows
+ * do not fit the card, so the second lines give way. The floor is the heading
+ * plus every row measured tight, written as the card's `min-height`; the card
+ * is size-contained, so only that number can make the row taller.
+ * Inside «Панель» («Р-27», pass 3) a heading and two tab
  * rows stand above «Огляд», and at 1440×900 three two-line rows need about
  * 20 px more than the card is given. Tight, the face also drops from 32 to
  * 24 px — the padding stays, because at 1280×800 it is already the low-screen
@@ -101,6 +106,20 @@ function useTightList(rowsKey: string) {
         const list = ref.current;
         if (!list) return undefined;
         const check = () => {
+            const card = list.parentElement;
+            if (card) {
+                list.setAttribute('data-tight', '');
+                let rows = 0;
+                for (const row of Array.from(list.children)) {
+                    rows += (row as HTMLElement).offsetHeight;
+                }
+                const heading = list.previousElementSibling as HTMLElement | null;
+                const style = getComputedStyle(card);
+                const borders =
+                    (parseFloat(style.borderTopWidth) || 0) +
+                    (parseFloat(style.borderBottomWidth) || 0);
+                card.style.minHeight = `${String((heading?.offsetHeight ?? 0) + rows + borders)}px`;
+            }
             list.removeAttribute('data-tight');
             if (list.scrollHeight > list.clientHeight + 1) list.setAttribute('data-tight', '');
         };

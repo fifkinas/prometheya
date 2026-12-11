@@ -121,7 +121,7 @@ async def save(
         AdminActionLog(
             admin_name=actor.full_name,
             action_type=JOURNAL_ACTION,
-            description="Асистент: налаштування — "
+            description="Асистент, налаштування: "
             + "; ".join(
                 f"{FIELD_WORDS[name]}: {_word(getattr(before, name))} → {_word(after[name])}"
                 for name in changed

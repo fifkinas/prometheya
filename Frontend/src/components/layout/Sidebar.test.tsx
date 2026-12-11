@@ -52,7 +52,7 @@ describe('Sidebar', () => {
         // Two toggles: one in the lg-only identity row, one in the lg:hidden
         // strip that the wall tablets are the only device to see. Drop the
         // second and those tablets lose theme switching entirely.
-        const toggles = screen.getAllByRole('button', { name: /Перемкнути на .* тему/ });
+        const toggles = screen.getAllByRole('button', { name: /Увімкнути .* тему/ });
         expect(toggles).toHaveLength(2);
 
         const narrowOnly = container.querySelector('.lg\\:hidden.flex.justify-center');

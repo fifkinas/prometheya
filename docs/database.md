@@ -3372,6 +3372,8 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 
 «СК-48», 04.12.2026 (plan P-179, amendment 1; «СК-49» dropped the same day). One migration after `c5e1a7d93f42`. The rule and its surfaces: `docs/auth.md` «Вхід без QR-коду».
 
+**Retired by «СК-54» (P-187.4, 11.12.2026): the column stays, unread.** The one road to a password made the switch pointless, so its route, service and every reader went; the column was left in the schema rather than dropped, so the retirement carries no migration and can be rolled back by code alone. Only the model, the migrations and `worker_merge.CARD_FATES` name it, and `tests/test_first_password_road.py` keeps it that way. A later migration may drop it once nobody wants the code back.
+
 - **`workers.entry_without_qr`** — `BOOLEAN NOT NULL DEFAULT false`, the shape of `must_change_password` (`Boolean, default=False, server_default="false", nullable=False`). It counts on a password post only, read from the bundle at use: the partner's road for a plant account. A card that held it and moved to a floor post keeps the column, and it opens nothing there; it never touches the home door. In a merge it is `KEPT` (`worker_merge.CARD_FATES`): the kept card keeps its own, like the two rights arrays.
 - **No named constraint, so no `CONSTRAINT_MESSAGES` line.** A NOT NULL boolean refuses nothing a person can send.
 - **Nothing to repair (invariant 10).** The column is new, and the server default fills every row with false — today's behaviour for everybody.

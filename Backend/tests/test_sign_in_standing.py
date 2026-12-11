@@ -73,32 +73,17 @@ async def _person(make_worker, road: str) -> Worker:
         "ready": {},
         "needs_telegram": {"tg_chat_id": None},
         "needs_telegram_old_chat": {"tg_chat_id": None},
-        "hall_own": {"password_hash": None, "first_password_open_until": None},
-        "hall_keeper": {
+        # «СК-54» (P-187.4): one road, so a chat bound or not and the
+        # retired switch change nothing; the hall roads are gone.
+        "window_shut": {"password_hash": None, "first_password_open_until": None},
+        "window_shut_no_chat": {
             "password_hash": None,
             "first_password_open_until": None,
             "tg_chat_id": None,
         },
-        "window_shut": {
-            "password_hash": None,
-            "first_password_open_until": None,
-            "entry_without_qr": True,
-        },
-        "code_live": {
-            "password_hash": None,
-            "first_password_open_until": later,
-            "entry_without_qr": True,
-        },
-        "code_dead": {
-            "password_hash": None,
-            "first_password_open_until": later,
-            "entry_without_qr": True,
-        },
-        "code_dead_by_misses": {
-            "password_hash": None,
-            "first_password_open_until": later,
-            "entry_without_qr": True,
-        },
+        "code_live": {"password_hash": None, "first_password_open_until": later},
+        "code_dead": {"password_hash": None, "first_password_open_until": later},
+        "code_dead_by_misses": {"password_hash": None, "first_password_open_until": later},
         "archived": {"archived_at": now_kyiv() - timedelta(days=1)},
     }
     worker = await make_worker("hr", **shapes[road])
@@ -126,9 +111,8 @@ TABLE = {
     "ready": ("ready", None, sis.READY),
     "needs_telegram": ("needs_telegram", None, sis.NEEDS_TELEGRAM),
     "needs_telegram_old_chat": ("needs_telegram", None, sis.NEEDS_TELEGRAM),
-    "hall_own": ("no_password", "hall_own", sis.NO_PASSWORD),
-    "hall_keeper": ("no_password", "hall_keeper", sis.NO_PASSWORD),
     "window_shut": ("no_password", "window_shut", sis.WINDOW_SHUT),
+    "window_shut_no_chat": ("no_password", "window_shut", sis.WINDOW_SHUT),
     "code_live": ("no_password", "code_live", sis.CODE_LIVE),
     "code_dead": ("no_password", "code_dead", sis.CODE_DEAD),
     "code_dead_by_misses": ("no_password", "code_dead", sis.CODE_DEAD_BY_MISSES),
@@ -223,8 +207,7 @@ STEPS = {
     "code_live": (sis.STEP_CODE_LIVE, sis.STEP_CODE_LIVE, "person"),
     "code_dead": (sis.STEP_CODE_DEAD, sis.STEP_CODE_DEAD_OTHER, "keeper"),
     "window_shut": (sis.STEP_WINDOW_SHUT, sis.STEP_WINDOW_SHUT_OTHER, "keeper"),
-    "hall_own": (sis.STEP_HALL_OWN, sis.STEP_HALL_OWN_OTHER, "person"),
-    "hall_keeper": (sis.STEP_HALL_KEEPER, sis.STEP_HALL_KEEPER_OTHER, "keeper"),
+    "window_shut_no_chat": (sis.STEP_WINDOW_SHUT, sis.STEP_WINDOW_SHUT_OTHER, "keeper"),
 }
 
 

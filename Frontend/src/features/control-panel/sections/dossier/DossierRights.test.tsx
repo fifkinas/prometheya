@@ -13,7 +13,6 @@ vi.mock('@/api/admin.api', () => ({
         getWorkerRights: vi.fn(),
         setWorkerPermission: vi.fn(),
         applyPostRights: vi.fn(),
-        setEntryWithoutQr: vi.fn(),
     },
 }));
 
@@ -51,11 +50,11 @@ function renderRights(
     over: Partial<WorkerRights> = {},
     wearsPostBundle = false,
     canReopen = false,
-    canOpenTablet = canReopen,
     telegram: {
         firstPasswordCode?: string;
         canClearTelegram?: boolean;
         onClearTelegram?: () => void;
+        onReopenFirstPassword?: () => void;
     } = {},
 ) {
     vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights(over));
@@ -79,7 +78,6 @@ function renderRights(
             onResetPassword={vi.fn()}
             isResettingPassword={false}
             canReopenFirstPassword={canReopen}
-            canOpenTablet={canOpenTablet}
             onReopenFirstPassword={vi.fn()}
             {...telegram}
             isReopeningFirstPassword={false}
@@ -195,124 +193,156 @@ describe('DossierRights and the «змінено вручну» badge', () => {
 });
 
 /**
- * «Х-4» (08.10.2026): the first-password hour is the order partner's door
- * alone. «Х-4b» (09.10.2026): a plant account with no password gets in from a
- * table's code by one of two keys — a bound chat opens it by itself, and without one
- * the keeper opens it for fifteen minutes with the person in front of them.
+ * «СК-54» (P-187.4): one road to a password for every password account. The
+ * keeper (rank 5 and up with `manage_system`) presses the window button or
+ * the reset, and the card reads out the code; the retired switch
+ * «Вхід без QR-коду» and the fifteen-minute tablet door are gone.
  */
-describe('DossierRights and the first-password door', () => {
-    it('offers the keeper the login without a password for a plant account with no chat', async () => {
+describe('DossierRights and the one road to a password', () => {
+    const KEEPER_LINE =
+        'Вікно для пароля відкриває керівник зміни або директор: він же читає людині код.';
+
+    it('offers the keeper the hour for a plant account and a partner alike', async () => {
+        const plant = renderRights(
+            { has_password: false, is_external: false, has_telegram: false },
+            false,
+            true,
+        );
+        expect(
+            await screen.findByRole('button', { name: 'Відкрити вікно для пароля' }),
+        ).toBeInTheDocument();
+        plant.unmount();
+
+        renderRights({ has_password: false, is_external: true }, false, true);
+        expect(
+            await screen.findByRole('button', { name: 'Відкрити вікно для пароля' }),
+        ).toBeInTheDocument();
+    });
+
+    it('never draws the retired tablet door or the switch', async () => {
         renderRights({ has_password: false, is_external: false, has_telegram: false }, false, true);
 
+        await screen.findByRole('button', { name: 'Відкрити вікно для пароля' });
         expect(
-            await screen.findByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
-        ).toBeInTheDocument();
-        expect(
-            screen.getByText(/Людина сканує QR-код з екрана будь-якого столу/),
-        ).toBeInTheDocument();
+            screen.queryByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
+        ).not.toBeInTheDocument();
+        expect(screen.queryByRole('switch', { name: /Вхід без QR-коду/ })).toBeNull();
+    });
+
+    it('names the keeper to a reader who is not one', async () => {
+        renderRights({ has_password: false, is_external: true }, false, false);
+
+        expect(await screen.findByText(KEEPER_LINE)).toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: 'Відкрити вікно для пароля' }),
         ).not.toBeInTheDocument();
     });
 
-    it('says until when the login without a password is open', async () => {
+    it('offers nothing where a password exists', async () => {
+        renderRights({ has_password: true }, false, true);
+
+        await screen.findByRole('button', { name: 'Змінити пароль' });
+        expect(
+            screen.queryByRole('button', { name: 'Відкрити вікно для пароля' }),
+        ).not.toBeInTheDocument();
+        expect(screen.queryByText(KEEPER_LINE)).toBeNull();
+    });
+
+    it('says until when the hour is open', async () => {
         renderRights(
             {
                 has_password: false,
-                is_external: false,
-                has_telegram: false,
                 first_password_open: true,
-                first_password_open_until: '2026-10-09T09:15:00+03:00',
+                first_password_open_until: '2026-12-11T09:15:00+02:00',
             },
             false,
             true,
         );
 
-        expect(await screen.findByText(/Вхід відчинено до/)).toBeInTheDocument();
+        expect(await screen.findByText(/Вікно відкрите до/)).toBeInTheDocument();
     });
 
-    it('needs no keeper when the chat is bound', async () => {
-        renderRights({ has_password: false, is_external: false, has_telegram: true }, false, true);
-
-        expect(await screen.findByText(/Telegram прив'язано. Після/)).toBeInTheDocument();
-        expect(
-            screen.queryByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
-        ).not.toBeInTheDocument();
-    });
-
-    it('names the keeper to somebody who cannot open the tablet', async () => {
+    it('shows the code to read out in the form it is read, with the rule under it', async () => {
         renderRights(
-            { has_password: false, is_external: false, has_telegram: false },
-            false,
-            false,
-        );
-
-        expect(
-            await screen.findByText(/вхід без пароля їй відчиняє керівник зміни/),
-        ).toBeInTheDocument();
-        expect(
-            screen.queryByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
-        ).not.toBeInTheDocument();
-    });
-
-    /**
-     * «Х-4c» (10.10.2026): HR holds ASSIGN_ROLES and keeps the partner's hour;
-     * the tablet is opened from rank 5, so on a plant account she reads who
-     * opens it instead of a button that would answer 403.
-     */
-    it('gives HR the partner’s hour and not the plant tablet', async () => {
-        const plant = renderRights(
-            { has_password: false, is_external: false, has_telegram: false },
+            {
+                has_password: false,
+                is_external: false,
+                first_password_open: true,
+                first_password_open_until: '2026-12-11T09:15:00+02:00',
+            },
             false,
             true,
-            false,
+            { firstPasswordCode: '482913' },
         );
 
-        expect(
-            await screen.findByText(/вхід без пароля їй відчиняє керівник зміни/),
-        ).toBeInTheDocument();
-        expect(
-            screen.queryByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
-        ).not.toBeInTheDocument();
-        plant.unmount();
-
-        renderRights({ has_password: false, is_external: true }, false, true, false);
-
-        expect(
-            await screen.findByRole('button', { name: 'Відкрити вікно для пароля' }),
-        ).toBeInTheDocument();
+        const status = await screen.findByTestId('first-password-code');
+        expect(status).toHaveTextContent('Код для людини: 482 913');
+        expect(status).toHaveTextContent(
+            'Читайте код лише людині, яку впізнаєте: особисто або знайомим голосом.',
+        );
     });
 
-    it('offers the hour to the partner, who has no tablet', async () => {
-        renderRights({ has_password: false, is_external: true }, false, true);
+    it('gives a new code while one is live, and says the old one stops working', async () => {
+        const onOpen = vi.fn();
+        renderRights(
+            {
+                has_password: false,
+                first_password_open: true,
+                first_password_open_until: '2026-12-11T09:15:00+02:00',
+                sign_in: { road: 'code_live' },
+            },
+            false,
+            true,
+            { onReopenFirstPassword: onOpen },
+        );
 
+        const button = await screen.findByRole('button', { name: 'Дати новий код' });
         expect(
-            await screen.findByRole('button', { name: 'Відкрити вікно для пароля' }),
-        ).toBeInTheDocument();
-        expect(
-            screen.queryByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
+            screen.queryByRole('button', { name: 'Відкрити вікно для пароля' }),
         ).not.toBeInTheDocument();
+        expect(
+            screen.getByText(
+                /^Вікно відкрите до \d{2}:\d{2}\. Людина на сайті вводить свій номер телефону, код від вас і новий пароль\. Код втрачено - кнопка дасть новий, а попередній перестане діяти\.$/,
+            ),
+        ).toBeInTheDocument();
+        await userEvent.setup().click(button);
+        expect(onOpen).toHaveBeenCalledTimes(1);
     });
-});
 
-/**
- * The two things «СК-32» put on this tab: the code a keeper reads out to a
- * partner, and the clear that repairs a lost phone.
- */
-describe('DossierRights Telegram binding', () => {
-    it('shows the code to read out in the form it is read', async () => {
-        renderRights({ has_password: false, is_external: true }, false, true, false, {
+    it('opens the window for a dead code and a shut window alike', async () => {
+        for (const road of ['code_dead', 'window_shut']) {
+            const view = renderRights(
+                {
+                    has_password: false,
+                    first_password_open: road === 'code_dead',
+                    sign_in: { road },
+                },
+                false,
+                true,
+            );
+            expect(
+                await screen.findByRole('button', { name: 'Відкрити вікно для пароля' }),
+            ).toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'Дати новий код' })).toBeNull();
+            view.unmount();
+        }
+    });
+
+    it('does not read out a code once the hour has shut', async () => {
+        renderRights({ has_password: false, first_password_open: false }, false, true, {
             firstPasswordCode: '482913',
         });
 
-        expect(await screen.findByRole('status')).toHaveTextContent(
-            'Код для людини: 482 913. Прочитайте його людині: він показаний один раз.',
-        );
+        await screen.findByRole('button', { name: 'Відкрити вікно для пароля' });
+        expect(screen.queryByText(/Код для людини/)).not.toBeInTheDocument();
     });
+});
 
+/** The clear that repairs a lost phone («СК-32»). */
+describe('DossierRights Telegram binding', () => {
     it('offers the clear on a bound chat, to a worker with no password tools too', async () => {
         const onClear = vi.fn();
-        renderRights({ has_telegram: true, long_session: false }, false, false, false, {
+        renderRights({ has_telegram: true, long_session: false }, false, false, {
             canClearTelegram: true,
             onClearTelegram: onClear,
         });
@@ -335,7 +365,7 @@ describe('DossierRights Telegram binding', () => {
     });
 
     it('does not draw a clear with nothing to clear or for a reader the route refuses', async () => {
-        const unbound = renderRights({ has_telegram: false }, false, false, false, {
+        const unbound = renderRights({ has_telegram: false }, false, false, {
             canClearTelegram: true,
         });
         await screen.findByRole('button', { name: 'Змінити пароль' });
@@ -430,7 +460,6 @@ function renderWithFlags(over: Partial<WorkerRights>, flags: DossierFlags) {
                         onResetPassword={vi.fn()}
                         isResettingPassword={false}
                         canReopenFirstPassword={false}
-                        canOpenTablet={false}
                         onReopenFirstPassword={vi.fn()}
                         isReopeningFirstPassword={false}
                         flags={flags}
@@ -624,217 +653,5 @@ describe('DossierRights and a right the hard pair holds back', () => {
         expect(await screen.findByText(PAY_HINT)).toBeInTheDocument();
         expect(adminApi.getWorkerRights).toHaveBeenCalledTimes(2);
         expect(screen.getByRole('switch', { name: /Ставки та правила оплати/ })).toBeChecked();
-    });
-});
-
-/**
- * «СК-48»: the switch «Вхід без QR-коду» on a password post. The card draws
- * what the server sent — nothing on a floor post, a grey switch with the
- * reason for a reader who may not move it — and a refused write leaves the
- * switch where it was.
- */
-describe('DossierRights entry without a QR code', () => {
-    const PASSWORD_SENTENCE =
-        'Перший пароль можна задати без заводу: за кодом, який керівник зміни продиктує телефоном.';
-    const state = (enabled: boolean, can_set = true) => ({
-        enabled,
-        can_set,
-        kind: 'password',
-        sentence: PASSWORD_SENTENCE,
-    });
-
-    it('draws the switch off with its sentence, and turns it on by the server’s answer', async () => {
-        vi.mocked(adminApi.setEntryWithoutQr).mockResolvedValue({
-            status: 'success',
-            data: state(true),
-        });
-        renderRights({ entry_without_qr: state(false), has_password: true });
-
-        const toggle = await screen.findByRole('switch', { name: /Вхід без QR-коду/ });
-        expect(toggle).not.toBeChecked();
-        expect(toggle).toBeEnabled();
-        expect(screen.getByText(PASSWORD_SENTENCE)).toBeInTheDocument();
-
-        // The tab reads the rights again after the write; the server now says on.
-        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(
-            rights({ entry_without_qr: state(true), has_password: true }),
-        );
-        await userEvent.click(toggle);
-
-        expect(adminApi.setEntryWithoutQr).toHaveBeenCalledWith(28, true);
-        expect(
-            await screen.findByText('Вхід без QR-коду увімкнено: Шпак Жанна'),
-        ).toBeInTheDocument();
-        expect(screen.getByRole('switch', { name: /Вхід без QR-коду/ })).toBeChecked();
-    });
-
-    it('on a password post with no password, offers the partner’s hour and its code', async () => {
-        renderRights(
-            {
-                entry_without_qr: state(true),
-                has_password: false,
-                is_external: false,
-                has_telegram: false,
-                first_password_open: true,
-                first_password_open_until: '2026-12-05T15:30:00+02:00',
-            },
-            false,
-            true,
-            true,
-            { firstPasswordCode: '482913' },
-        );
-
-        expect(await screen.findByRole('switch', { name: /Вхід без QR-коду/ })).toBeChecked();
-        expect(
-            screen.getByRole('button', { name: 'Відкрити вікно для пароля' }),
-        ).toBeInTheDocument();
-        expect(
-            screen.queryByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
-        ).not.toBeInTheDocument();
-        expect(screen.getByRole('status')).toHaveTextContent('Код для людини: 482 913.');
-    });
-
-    it('does not read out a code once the hour has shut', async () => {
-        renderRights(
-            {
-                entry_without_qr: state(true),
-                has_password: false,
-                is_external: false,
-                first_password_open: false,
-            },
-            false,
-            true,
-            true,
-            { firstPasswordCode: '482913' },
-        );
-
-        await screen.findByRole('button', { name: 'Відкрити вікно для пароля' });
-        expect(screen.queryByText(/Код для людини/)).not.toBeInTheDocument();
-    });
-
-    it('draws nothing on a floor post, where the server sends no switch', async () => {
-        renderRights({ entry_without_qr: null, long_session: false });
-
-        await screen.findByText('База:');
-        expect(screen.queryByRole('switch', { name: /Вхід без QR-коду/ })).not.toBeInTheDocument();
-        expect(screen.queryByTestId('entry-without-qr')).not.toBeInTheDocument();
-    });
-
-    it('shows the state and who may change it to a reader who may not', async () => {
-        renderRights({ entry_without_qr: state(true, false) });
-
-        const toggle = await screen.findByRole('switch', { name: /Вхід без QR-коду/ });
-        expect(toggle).toBeChecked();
-        expect(toggle).toBeDisabled();
-        expect(
-            screen.getByText('Вмикає керівник зміни, директор або програміст'),
-        ).toBeInTheDocument();
-    });
-
-    /**
-     * «СК-48b» (owner, 09.12.2026): the HR manager in another building, her
-     * password reset, met «Потрібен код з екрана столу». The card names the
-     * road for a person outside the plant, says what the switch is for, and
-     * that the window is spent by the password.
-     */
-    it('says under the switch that it is needed only while there is no password', async () => {
-        renderRights({ entry_without_qr: state(false), has_password: true });
-
-        await screen.findByRole('switch', { name: /Вхід без QR-коду/ });
-        expect(screen.getByText(PASSWORD_SENTENCE)).toBeInTheDocument();
-        expect(
-            screen.getByText(
-                'Потрібно лише тоді, коли пароля немає: після призначення або скидання. ' +
-                    'Щоденний вхід — за паролем і Telegram, звідки завгодно.',
-            ),
-        ).toBeInTheDocument();
-    });
-
-    it('points a reader who may move the switch at it when a plant password is missing', async () => {
-        renderRights(
-            {
-                entry_without_qr: state(false),
-                has_password: false,
-                is_external: false,
-                has_telegram: false,
-            },
-            false,
-            true,
-            true,
-        );
-
-        expect(await screen.findByTestId('outside-plant-hint')).toHaveTextContent(
-            "Людина не на заводі? Увімкніть «Вхід без QR-коду» вище — під ним з'явиться " +
-                '«Відкрити вікно для пароля».',
-        );
-        // The hall's road stays where it was, above the new line.
-        expect(
-            screen.getByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
-        ).toBeInTheDocument();
-    });
-
-    it('names who to ask to a reader the switch refuses', async () => {
-        renderRights(
-            {
-                entry_without_qr: state(false, false),
-                has_password: false,
-                is_external: false,
-                has_telegram: true,
-            },
-            false,
-            false,
-            false,
-        );
-
-        expect(await screen.findByTestId('outside-plant-hint')).toHaveTextContent(
-            'Людина не на заводі? Попросіть керівника зміни або директора відкрити їй вікно для пароля.',
-        );
-        expect(screen.queryByText(/Увімкніть «Вхід без QR-коду» вище/)).not.toBeInTheDocument();
-    });
-
-    it('says nothing about the switch where a password exists or the switch is on', async () => {
-        const withPassword = renderRights({ entry_without_qr: state(false), has_password: true });
-        await screen.findByRole('switch', { name: /Вхід без QR-коду/ });
-        expect(screen.queryByTestId('outside-plant-hint')).not.toBeInTheDocument();
-        withPassword.unmount();
-
-        renderRights(
-            { entry_without_qr: state(true), has_password: false, is_external: false },
-            false,
-            true,
-            true,
-        );
-        await screen.findByRole('button', { name: 'Відкрити вікно для пароля' });
-        expect(screen.queryByTestId('outside-plant-hint')).not.toBeInTheDocument();
-    });
-
-    it('says the plant window is one hour and one code, gone after the password', async () => {
-        renderRights(
-            { entry_without_qr: state(true), has_password: false, is_external: false },
-            false,
-            true,
-            true,
-        );
-
-        await screen.findByRole('button', { name: 'Відкрити вікно для пароля' });
-        expect(
-            screen.getByText(
-                'Вікно одноразове: година й один код. Після нового пароля воно зникає.',
-            ),
-        ).toBeInTheDocument();
-    });
-
-    it('leaves the switch where it was and says the server’s reason when the write is refused', async () => {
-        vi.mocked(adminApi.setEntryWithoutQr).mockRejectedValue(
-            new Error('Людина в архіві — перемикач не має сенсу'),
-        );
-        renderRights({ entry_without_qr: state(false) });
-
-        await userEvent.click(await screen.findByRole('switch', { name: /Вхід без QR-коду/ }));
-
-        expect(
-            await screen.findByText('Людина в архіві — перемикач не має сенсу'),
-        ).toBeInTheDocument();
-        expect(screen.getByRole('switch', { name: /Вхід без QR-коду/ })).not.toBeChecked();
     });
 });

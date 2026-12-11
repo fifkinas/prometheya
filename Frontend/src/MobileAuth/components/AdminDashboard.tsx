@@ -9,13 +9,15 @@ import {
     CardHeader,
     DateField,
     Input,
+    Modal,
     useConfirm,
     useToast,
 } from '@/components/ui';
 import { useLogout } from '@/features/auth/hooks/useLogout';
-import { adminApi, type StaffMember } from '@/api/admin.api';
+import { adminApi, type FirstPasswordHour, type StaffMember } from '@/api/admin.api';
 import { postOptions, staffApi } from '@/api/staff.api';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
+import { CODE_READ_RULE } from '@/features/auth/signInWords';
 import { staffKeys } from '@/api/queryKeys';
 import { bundleLabel, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 import { todayLocalISO } from '@/lib/date';
@@ -66,6 +68,9 @@ export function AdminDashboard({
     // `phone_badge: false`; a director-made bundle that leads the whole plant
     // without the management flag reads true and must get its badge.
     const [badgeOpen, setBadgeOpen] = useState(false);
+    // «СК-54»: the code a keeper's promotion answered, held as a state until
+    // the person closes it; a toast that leaves on a timer lost it.
+    const [codeShown, setCodeShown] = useState<FirstPasswordHour | null>(null);
     const { profile, offersBadge, ownPhoto } = useMyBadgeOffer();
 
     /**
@@ -160,6 +165,10 @@ export function AdminDashboard({
                 void queryClient.invalidateQueries({
                     queryKey: staffKeys.workerRights(worker.id),
                 });
+                // «СК-54»: a keeper's promotion opened the hour and answered
+                // its code once. This panel has no card to hold it on, so a
+                // dialog holds it until the person closes it.
+                if (reset.first_password) setCodeShown(reset.first_password);
             }
         },
         onError: (error: Error) => {
@@ -327,6 +336,8 @@ export function AdminDashboard({
                 </Button>
             </div>
 
+            <PromotionCodeDialog hour={codeShown} onClose={() => setCodeShown(null)} />
+
             {badgeOpen && (
                 <MyBadge
                     name={workerName}
@@ -336,5 +347,50 @@ export function AdminDashboard({
                 />
             )}
         </div>
+    );
+}
+
+/**
+ * The code a keeper's promotion answered («СК-54»), held as a state: open
+ * while `hour` is set, closed only by the person pressing «Закрити»,
+ * never by a timer, a backdrop tap or Escape.
+ */
+export function PromotionCodeDialog({
+    hour,
+    onClose,
+}: {
+    hour: FirstPasswordHour | null;
+    onClose: () => void;
+}) {
+    return (
+        <Modal
+            isOpen={hour !== null}
+            onClose={onClose}
+            title="Код для людини"
+            size="sm"
+            dismissible={false}
+            footer={
+                <Button type="button" onClick={onClose}>
+                    Закрити
+                </Button>
+            }
+        >
+            {hour && (
+                <div data-testid="promotion-code">
+                    <p className="font-mono text-4xl font-semibold tnum text-ink">
+                        {hour.code.slice(0, 3)} {hour.code.slice(3)}
+                    </p>
+                    <p className="mt-3 text-sm text-ink-muted">{CODE_READ_RULE}</p>
+                    <p className="mt-2 text-sm text-ink">
+                        Діє до{' '}
+                        {new Date(hour.open_until).toLocaleTimeString('uk-UA', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            timeZone: 'Europe/Kyiv',
+                        })}
+                    </p>
+                </div>
+            )}
+        </Modal>
     );
 }

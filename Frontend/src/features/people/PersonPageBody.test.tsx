@@ -762,7 +762,7 @@ describe('the person page gives the post’s rights back', () => {
             'Людина перейде на набір «Працівник» і втратить: Бачить явку і виробіток усіх, ' +
                 'Реєструє працівників.',
         );
-        expect(message).toHaveTextContent('Вхід за паролем припиниться — далі лише QR.');
+        expect(message).toHaveTextContent('Вхід за паролем припиниться - далі лише QR.');
         expect(message).toHaveTextContent('Активні сесії людини буде завершено');
         expect(adminApi.applyPostBaseRights).not.toHaveBeenCalled();
     });
@@ -988,7 +988,7 @@ describe('the person page rights matrix', () => {
             await screen.findByRole('switch', { name: /Доступ до панелі керування/ }),
         ).toBeDisabled();
         expect(
-            screen.getByText('«Директор» — аварійний доступ, це право незнімне'),
+            screen.getByText('«Директор» - аварійний доступ, це право незнімне'),
         ).toBeInTheDocument();
     });
 
@@ -1568,15 +1568,15 @@ describe('the person page passwords', () => {
     });
 
     /**
-     * «СК-48b» (owner, 09.12.2026): on a plant account the next login does not
-     * simply ask for a new password — the confirm names both roads, the hall's
-     * table code and the keeper's code over the phone, and the toast sends the
-     * reader to the card below. A partner keeps today's sentence.
+     * «СК-54» (P-187.4): one road for every password account. The confirm says
+     * the same next step for a plant account and a partner, and the reset's
+     * answer carries the code, which the card then reads out.
      */
-    it('names both roads to a new password on a plant account, and points at the card', async () => {
-        vi.mocked(adminApi.resetWorkerPassword).mockResolvedValue(
-            {} as Awaited<ReturnType<typeof adminApi.resetWorkerPassword>>,
-        );
+    it('says the one next step and reads out the code the reset answered', async () => {
+        vi.mocked(adminApi.resetWorkerPassword).mockResolvedValue({
+            status: 'success',
+            data: { open_until: '2026-12-11T10:30:00+02:00', code: '482913' },
+        });
         renderDossier({ canManageSystem: true });
         await showTab('Права');
 
@@ -1585,20 +1585,21 @@ describe('the person page passwords', () => {
         const dialog = await screen.findByRole('dialog', { name: 'Скинути пароль?' });
         expect(dialog).toHaveTextContent(
             'Тестовий Працівник втратить пароль негайно, разом з усіма активними сесіями. ' +
-                'Новий пароль людина придумає сама: у цеху - з коду на екрані столу; не на заводі - ' +
-                'за кодом, який ви продиктуєте телефоном («Вхід без QR-коду»). ' +
+                'Після скидання картка покаже код: прочитайте його людині, і вона придумає ' +
+                'новий пароль на сайті. ' +
                 'Робіть це лише тоді, коли пароль забуто або скомпрометовано.',
         );
-        expect(dialog).not.toHaveTextContent(/прохання придумати новий/);
 
         await userEvent.click(screen.getByRole('button', { name: 'Скинути й завершити сесії' }));
 
         expect(
-            await screen.findByText('Пароль скинуто: Тестовий П. Що далі — нижче на картці.'),
+            await screen.findByText(
+                'Пароль скинуто: Тестовий П. Код для людини - на картці нижче.',
+            ),
         ).toBeInTheDocument();
     });
 
-    it('keeps the partner’s sentence on an external account', async () => {
+    it('says the same next step on an external account', async () => {
         renderDossier({ canManageSystem: true, worker: { ...worker, is_external: true } });
         await showTab('Права');
 
@@ -1606,10 +1607,10 @@ describe('the person page passwords', () => {
 
         const dialog = await screen.findByRole('dialog', { name: 'Скинути пароль?' });
         expect(dialog).toHaveTextContent(
-            'Під час наступного входу за своїм номером людина побачить прохання придумати новий ' +
-                'пароль, а після нього підключить Telegram знову.',
+            'Після скидання картка покаже код: прочитайте його людині, і вона придумає новий ' +
+                'пароль на сайті.',
         );
-        expect(dialog).not.toHaveTextContent(/з коду на екрані столу/);
+        expect(dialog).not.toHaveTextContent(/Вхід без QR-коду/);
     });
 
     it('offers nothing to a worker who signs in by scanning a QR code', async () => {

@@ -105,14 +105,14 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
 
     it('a refused question stays in the field and the server sentence is said', async () => {
         vi.mocked(assistantApi.ask).mockRejectedValue(
-            new Error('Ліміт запитів на сьогодні вичерпано — спробуйте завтра.'),
+            new Error('Ліміт запитів на сьогодні вичерпано. Спробуйте завтра.'),
         );
         const user = userEvent.setup();
         renderScreen();
         const field = await screen.findByLabelText('Питання асистенту');
         await user.type(field, 'Що нового?{Enter}');
         expect(
-            await screen.findByText('Ліміт запитів на сьогодні вичерпано — спробуйте завтра.'),
+            await screen.findByText('Ліміт запитів на сьогодні вичерпано. Спробуйте завтра.'),
         ).toBeInTheDocument();
         expect(field).toHaveValue('Що нового?');
     });

@@ -56,7 +56,7 @@ describe('TopBar', () => {
         const menu = await openMenu(user);
         expect(menu.getByRole('menuitem', { name: 'Панель бригадира' })).toBeInTheDocument();
         expect(menu.getByRole('menuitem', { name: 'Вийти' })).toBeInTheDocument();
-        expect(menu.getByRole('button', { name: /Перемкнути на .* тему/ })).toBeInTheDocument();
+        expect(menu.getByRole('button', { name: /Увімкнути .* тему/ })).toBeInTheDocument();
     });
 
     it('closes the menu once something in it was chosen', async () => {

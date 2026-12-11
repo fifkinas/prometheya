@@ -193,16 +193,14 @@ async def test_a_manager_whose_window_ran_out_a_minute_ago_is_too(client, promot
     await promote(phone, first_password_open_until=now_kyiv() - timedelta(minutes=1))
 
 
-async def test_a_promoted_plant_worker_is_answered_like_a_stranger_by_number_alone(
-    client, make_worker
+async def test_a_plant_account_in_its_hour_gets_the_ticket_and_outside_it_a_strangers_answer(
+    client, db, make_worker
 ):
-    # «Х-4»: the hour is the partner's. A plant worker promoted into a password
-    # post with the hour wide open is still answered as a worker from a bare
-    # number — the password is set on the phone he is signed in on, or at the
-    # tablet when his chat or a keeper opens it («Х-4b») — so the directory
-    # question stays refused for him as well.
+    # «СК-54» (P-187.4): one road for plant and partner alike. Inside the hour
+    # the number earns the ticket (which still needs the keeper's code); outside
+    # it the answer is a stranger's, so the directory question stays refused.
     phone = _phone()
-    await make_worker(
+    person = await make_worker(
         "hr",
         phone=phone,
         password_hash=None,
@@ -210,11 +208,12 @@ async def test_a_promoted_plant_worker_is_answered_like_a_stranger_by_number_alo
     )
 
     promoted = await _identify(client, phone)
-    unknown = await _identify(client, _phone())
 
-    assert promoted.json() == unknown.json()
-    assert promoted.json()["login_ticket"] is None
+    assert promoted.json()["outcome"] == "promoted"
+    assert promoted.json()["login_ticket"]
 
+    person.first_password_open_until = now_kyiv() - timedelta(minutes=1)
+    await db.flush()
     expired = await _identify(client, phone)
     unknown = await _identify(client, _phone())
 

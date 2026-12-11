@@ -44,7 +44,6 @@ from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.security import create_session_token
 from core.sessions import open_session
-from core.timeutils import now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Worker
 from services.admin_rights import set_worker_permission
 from services.admin_service import update_worker_role
@@ -420,26 +419,25 @@ async def test_a_promotion_leaves_no_credential_behind_it(client, db, make_worke
     assert target.must_change_password is False
 
 
-async def test_a_promotion_of_a_plant_worker_opens_no_hour(client, db, make_worker, auth_cookie):
+async def test_a_keepers_promotion_of_a_plant_worker_opens_the_hour_with_a_code(
+    client, db, make_worker, auth_cookie
+):
     """The credential-less state above used to have no clock on it at all, and
-    then it had an hour (d1a8c5f2b703) — in which whoever knew the phone number
-    could set the password. Since «Х-4» (08.10.2026) a plant worker sets it on
-    the phone he is signed in on, or at the tablet by the door when his chat or
-    a keeper opens it («Х-4b»), so the row carries no hour. The partner's hour
-    is pinned in test_post_rights.py.
+    then it had an hour (d1a8c5f2b703) in which whoever knew the phone number
+    could set the password. From «Х-4» (08.10.2026) a plant worker set it on
+    his phone or at the tablet, with no hour. Since «СК-54» (P-187.4) there is
+    one road: a keeper's promotion opens a fresh hour and answers the code, so
+    the number alone still sets nothing.
     """
     director = await make_worker("super_admin")
-    target = await make_worker(
-        "worker",
-        tg_chat_id="1000038",
-        first_password_open_until=now_kyiv() + timedelta(minutes=30),
-    )
+    target = await make_worker("worker", tg_chat_id="1000038", first_password_open_until=None)
 
     resp = await _change_role(client, auth_cookie(director), target.id, "hr")
     assert resp.status_code == 200, resp.text
 
     await db.refresh(target)
-    assert target.first_password_open_until is None
+    assert target.first_password_open_until is not None
+    assert len(resp.json()["first_password"]["code"]) == 6
 
 
 async def test_a_move_to_a_qr_role_opens_nothing(client, db, make_worker, auth_cookie):
