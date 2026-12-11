@@ -24,6 +24,14 @@ plant-wide cap «Пошуків на день» is reckoned against today's coun
 answers still being made before a question «В інтернеті» is stored
 (`assistant._search_allowance`, P-197 D3). With «Ціна за 1000 пошуків» typed, the money
 line adds the month's searches at that price.
+
+The model and the level («ПМ-2e», P-198 D2): «Модель» is one of the code's
+table (`core/assistant_models.py`); «Моделі для всіх» and
+«Найвищий рівень для всіх» are what everybody but the card's managers may
+pick. The price is one
+number for the card's model, so the money line is drawn only while every
+answer of the month was made with that model (`mixed_models`); otherwise the
+card says to read the sum in the service's console.
 """
 
 from dataclasses import dataclass
@@ -31,16 +39,23 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.timeutils import now_kyiv, today_kyiv
-from database.models import AdminActionLog, AssistantSettings, AssistantUsageDay, Worker
+from core import assistant_models
+from core.timeutils import now_kyiv, start_of_day_kyiv, today_kyiv
+from database.models import (
+    AdminActionLog,
+    AssistantMessage,
+    AssistantSettings,
+    AssistantUsageDay,
+    Worker,
+)
 
 JOURNAL_ACTION = "Асистент"
 
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MODEL = assistant_models.DEFAULT_MODEL
 DEFAULT_QUESTIONS_PER_DAY = 40
 DEFAULT_MONTHLY_TOKEN_BUDGET = 2_000_000
 DEFAULT_KEEP_DAYS = 90
@@ -48,7 +63,7 @@ DEFAULT_WEB_SEARCHES_PER_DAY = 30
 
 
 class _Keep:
-    """A save's «leave this value as it is»: the card of «ПМ-1a» sends no search fields."""
+    """A save's «leave this value as it is»: an older card sends no search or pick fields."""
 
 
 KEEP = _Keep()
@@ -68,6 +83,10 @@ class Settings:
     web_search_enabled: bool = False
     web_searches_per_day: int = DEFAULT_WEB_SEARCHES_PER_DAY
     price_per_thousand_searches: Decimal | None = None
+    # «ПМ-2e»: the models everybody may pick besides `model`, in the table's
+    # order, and the highest level everybody may pick.
+    public_models: tuple[str, ...] = ()
+    public_max_effort: str = assistant_models.DEFAULT_LEVEL
 
 
 FIELD_WORDS = {
@@ -79,6 +98,8 @@ FIELD_WORDS = {
     "web_search_enabled": "пошук в інтернеті",
     "web_searches_per_day": "пошуків на день",
     "price_per_thousand_searches": "ціна за 1000 пошуків",
+    "public_models": "моделі для всіх",
+    "public_max_effort": "найвищий рівень для всіх",
 }
 
 
@@ -100,13 +121,38 @@ async def load(db: AsyncSession) -> Settings:
         web_search_enabled=row.web_search_enabled,
         web_searches_per_day=row.web_searches_per_day,
         price_per_thousand_searches=row.price_per_thousand_searches,
+        public_models=tuple(row.public_models or ()),
+        public_max_effort=row.public_max_effort,
     )
 
 
-def _word(value: Any) -> str:
+def _model_name(model_id: str) -> str:
+    known = assistant_models.BY_ID.get(model_id)
+    return known.name if known is not None else model_id
+
+
+def _word(name: str, value: Any) -> str:
+    """A value as the journal line writes it: models and levels by the names people read."""
+    if name == "public_models":
+        return ", ".join(_model_name(model_id) for model_id in value) or "-"
+    if name == "public_max_effort":
+        return assistant_models.LEVEL_NAMES.get(value, str(value))
+    if name == "model":
+        return _model_name(value)
     if isinstance(value, bool):
         return "увімкнено" if value else "вимкнено"
     return "-" if value is None else str(value)
+
+
+def ordered_models(models: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """Each model once, the table's first in its order; one it does not know last.
+
+    The route refuses an unknown model with its own sentence; one that slips
+    past it is kept, for the table's CHECK to refuse rather than to vanish.
+    """
+    unique = list(dict.fromkeys(models))
+    known = [model_id for model_id in assistant_models.MODEL_IDS if model_id in unique]
+    return (*known, *(model_id for model_id in unique if model_id not in known))
 
 
 async def save(
@@ -121,12 +167,15 @@ async def save(
     web_search_enabled: bool | _Keep = KEEP,
     web_searches_per_day: int | _Keep = KEEP,
     price_per_thousand_searches: Decimal | _Keep | None = KEEP,
+    public_models: list[str] | _Keep = KEEP,
+    public_max_effort: str | _Keep = KEEP,
 ) -> Settings:
     """Write the card's values and journal what changed. No commit.
 
     The values are checked by the table's constraints (invariant 9), whose
     Ukrainian sentences reach the card through `CONSTRAINT_MESSAGES`. An
-    unchanged save writes nothing. A search field left `KEEP` stays as it is.
+    unchanged save writes nothing. A search or pick field left `KEEP` stays
+    as it is.
     """
     before = await load(db)
     after: dict[str, Any] = {
@@ -138,6 +187,10 @@ async def save(
         "web_search_enabled": web_search_enabled,
         "web_searches_per_day": web_searches_per_day,
         "price_per_thousand_searches": price_per_thousand_searches,
+        "public_models": (
+            public_models if isinstance(public_models, _Keep) else ordered_models(public_models)
+        ),
+        "public_max_effort": public_max_effort,
     }
     after = {
         name: getattr(before, name) if isinstance(value, _Keep) else value
@@ -147,7 +200,12 @@ async def save(
     if not changed:
         return before
     stamp = now_kyiv()
-    values = {**after, "updated_at": stamp, "updated_by": actor.full_name}
+    values = {
+        **after,
+        "public_models": list(after["public_models"]),
+        "updated_at": stamp,
+        "updated_by": actor.full_name,
+    }
     await db.execute(
         pg_insert(AssistantSettings)
         .values(id=1, **values)
@@ -159,7 +217,8 @@ async def save(
             action_type=JOURNAL_ACTION,
             description="Асистент, налаштування: "
             + "; ".join(
-                f"{FIELD_WORDS[name]}: {_word(getattr(before, name))} → {_word(after[name])}"
+                f"{FIELD_WORDS[name]}: {_word(name, getattr(before, name))} → "
+                f"{_word(name, after[name])}"
                 for name in changed
             ),
         )
@@ -245,6 +304,29 @@ async def month_usage(db: AsyncSession, day: date | None = None) -> dict[str, in
     }
 
 
+async def mixed_models(db: AsyncSession, model: str, day: date | None = None) -> bool:
+    """Whether an answer of the month was made with a model other than `model`.
+
+    The price per million is the card's model's, so its money line holds only
+    while every answer was made with it. Read from the answers themselves
+    (`assistant_messages.model`): a conversation purged by
+    «Зберігати розмови» before the month ends takes its answers out of this
+    check.
+    """
+    since = start_of_day_kyiv(month_start(day or today_kyiv()))
+    other = await db.scalar(
+        select(
+            exists().where(
+                AssistantMessage.role == "assistant",
+                AssistantMessage.created_at >= since,
+                AssistantMessage.model.isnot(None),
+                AssistantMessage.model != model,
+            )
+        )
+    )
+    return bool(other)
+
+
 def money(
     billed_tokens: int,
     price_per_million: Decimal | None,
@@ -283,4 +365,6 @@ def as_dict(settings: Settings) -> dict[str, Any]:
             if settings.price_per_thousand_searches is not None
             else None
         ),
+        "public_models": list(settings.public_models),
+        "public_max_effort": settings.public_max_effort,
     }

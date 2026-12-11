@@ -1326,7 +1326,7 @@ CONSTRAINT_MESSAGES = {
     "ck_assistant_usage_days_counts": "Лічильник асистента не може бути від'ємним",
     "ck_assistant_settings_singleton": "Налаштування асистента зберігаються одним рядком",
     "ck_assistant_settings_model": (
-        "Назва моделі має починатися з «claude-» і містити лише малі літери, цифри, крапки й дефіси"
+        "Модель асистента - одна зі списку: Sonnet 5.5, Opus 5.5 або Fable 5.2"
     ),
     "ck_assistant_settings_questions": "Питань на людину за день — від 1 до 1000",
     "ck_assistant_settings_budget": "Бюджет токенів на місяць — від 1 000 до 10 000 000 000",
@@ -1339,6 +1339,16 @@ CONSTRAINT_MESSAGES = {
     "ck_assistant_usage_days_web_searches": "Лічильник пошуків не може бути від'ємним",
     "ck_assistant_settings_web_searches": "Пошуків на день, увесь завод - від 1 до 500",
     "ck_assistant_settings_search_price": "Ціна за 1000 пошуків має бути більшою за нуль",
+    # «ПМ-2e»: the model and the level of thought.
+    "ck_assistant_settings_public_models": (
+        "«Моделі для всіх» - лише моделі зі списку: Sonnet 5.5, Opus 5.5, Fable 5.2"
+    ),
+    "ck_assistant_settings_public_effort": (
+        "«Найвищий рівень для всіх» - один із рівнів роздумів зі списку"
+    ),
+    "ck_assistant_messages_effort": (
+        "Рівень роздумів записується лише на відповідь асистента, разом із моделлю"
+    ),
 }
 
 

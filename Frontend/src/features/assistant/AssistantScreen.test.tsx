@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { assistantApi, type AssistantMessage } from '@/api/assistant.api';
+import { assistantApi, type AssistantMessage, type AssistantStatus } from '@/api/assistant.api';
+import { foremanKeys } from '@/api/queryKeys';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
 import AssistantScreen, {
@@ -16,6 +17,7 @@ import AssistantScreen, {
     WEB_SEES_NO_PANEL,
 } from './AssistantScreen';
 import { WEB_HINT } from './ClarifyForm';
+import { PICK_HINT, pickKey } from './useAssistantPick';
 
 vi.mock('@/api/assistant.api', () => ({
     assistantApi: {
@@ -27,7 +29,31 @@ vi.mock('@/api/assistant.api', () => ({
     },
 }));
 
-const READY = { status: 'success', configured: true, can_manage: false, web_search: false };
+const MEDIUM = { id: 'medium', name: 'Середній' };
+const HIGH = { id: 'high', name: 'Високий' };
+const MAX = { id: 'max', name: 'Максимальний' };
+
+/** Shipped: today's one model at «Середній», one choice in all. */
+const ONE_CHOICE: AssistantStatus['choices'] = {
+    models: [{ id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', levels: [MEDIUM] }],
+    default: { model: 'claude-sonnet-5-5', effort: 'medium' },
+};
+
+const SEVERAL: AssistantStatus['choices'] = {
+    models: [
+        { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', levels: [MEDIUM, HIGH] },
+        { id: 'claude-fable-5-2', name: 'Fable 5.2', levels: [MEDIUM, HIGH, MAX] },
+    ],
+    default: { model: 'claude-sonnet-5-5', effort: 'medium' },
+};
+
+const READY: AssistantStatus = {
+    status: 'success',
+    configured: true,
+    can_manage: false,
+    web_search: false,
+    choices: ONE_CHOICE,
+};
 const SEARCHING = { ...READY, web_search: true };
 
 const message = (over: Partial<AssistantMessage>): AssistantMessage => ({
@@ -40,14 +66,18 @@ const message = (over: Partial<AssistantMessage>): AssistantMessage => ({
     source: null,
     sources: null,
     web_searches: 0,
+    made_with: null,
     created_at: '2026-12-10T10:00:00+02:00',
     ...over,
 });
 
-function renderScreen() {
+function renderScreen(workerPk?: number) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
+    if (workerPk !== undefined) {
+        queryClient.setQueryData(foremanKeys.session(), { status: 'success', worker_pk: workerPk });
+    }
     return render(
         <QueryClientProvider client={queryClient}>
             <MemoryRouter>
@@ -78,10 +108,9 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
 
     it('says why it is silent when there is no key', async () => {
         vi.mocked(assistantApi.status).mockResolvedValue({
-            status: 'success',
+            ...READY,
             configured: false,
             can_manage: true,
-            web_search: false,
         });
         renderScreen();
         expect(await screen.findByText(NO_KEY)).toBeInTheDocument();
@@ -391,5 +420,115 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
         expect(screen.getByText('maker.example')).toBeInTheDocument();
         expect(screen.queryByRole('link', { name: 'Script' })).toBeNull();
         expect(screen.getByText(WEB_OFF)).toBeInTheDocument();
+    });
+
+    describe('«Модель» and «Рівень роздумів» («ПМ-2e» D2)', () => {
+        const answered = (madeWith: string | null) => {
+            vi.mocked(assistantApi.ask).mockResolvedValue({
+                status: 'success',
+                thread_id: 7,
+                question: message({ id: 1, role: 'user', text: 'Що нового?' }),
+                answer: message({ id: 2, status: 'pending' }),
+            });
+            vi.mocked(assistantApi.thread).mockResolvedValue({
+                id: 7,
+                title: 'Що нового?',
+                updated_at: '2026-12-11T10:00:00+02:00',
+                messages: [
+                    message({ id: 1, role: 'user', text: 'Що нового?' }),
+                    message({ id: 2, text: 'Нічого.', made_with: madeWith }),
+                ],
+            });
+        };
+
+        beforeEach(() => {
+            window.localStorage.clear();
+        });
+
+        it('draws no picker with one choice and sends the question without a pick', async () => {
+            answered(null);
+            const user = userEvent.setup();
+            renderScreen();
+            const field = await screen.findByLabelText('Питання асистенту');
+            expect(screen.queryByLabelText('Модель')).toBeNull();
+            expect(screen.queryByLabelText('Рівень роздумів')).toBeNull();
+            expect(screen.queryByText(PICK_HINT)).toBeNull();
+            await user.type(field, 'Що нового?{Enter}');
+            await waitFor(() =>
+                expect(assistantApi.ask).toHaveBeenCalledWith('Що нового?', null, 'panel'),
+            );
+            expect(await screen.findByText('Нічого.')).toBeInTheDocument();
+        });
+
+        it('draws both pickers with several choices, levels follow the model, the pick is sent', async () => {
+            vi.mocked(assistantApi.status).mockResolvedValue({ ...READY, choices: SEVERAL });
+            answered('Fable 5.2 · максимальний');
+            const user = userEvent.setup();
+            renderScreen();
+            const model = await screen.findByLabelText('Модель');
+            const level = screen.getByLabelText('Рівень роздумів');
+            expect(screen.getByText(PICK_HINT)).toBeInTheDocument();
+            expect(model).toHaveValue('claude-sonnet-5-5');
+            expect(level).toHaveValue('medium');
+            expect(screen.queryByRole('option', { name: 'Максимальний' })).toBeNull();
+
+            await user.selectOptions(model, 'claude-fable-5-2');
+            expect(screen.getByRole('option', { name: 'Максимальний' })).toBeInTheDocument();
+            await user.selectOptions(level, 'max');
+            await user.type(screen.getByLabelText('Питання асистенту'), 'Що нового?{Enter}');
+            await waitFor(() =>
+                expect(assistantApi.ask).toHaveBeenCalledWith('Що нового?', null, 'panel', {
+                    model: 'claude-fable-5-2',
+                    effort: 'max',
+                }),
+            );
+            // The answer says the pair it was made with, under its text.
+            expect(await screen.findByText('Fable 5.2 · максимальний')).toBeInTheDocument();
+        });
+
+        it('a level the next model lacks falls back to the default', async () => {
+            vi.mocked(assistantApi.status).mockResolvedValue({ ...READY, choices: SEVERAL });
+            const user = userEvent.setup();
+            renderScreen();
+            await user.selectOptions(await screen.findByLabelText('Модель'), 'claude-fable-5-2');
+            await user.selectOptions(screen.getByLabelText('Рівень роздумів'), 'max');
+            await user.selectOptions(screen.getByLabelText('Модель'), 'claude-sonnet-5-5');
+            expect(screen.getByLabelText('Рівень роздумів')).toHaveValue('medium');
+        });
+
+        it('keeps the pick per person and drops one the card no longer allows', async () => {
+            vi.mocked(assistantApi.status).mockResolvedValue({ ...READY, choices: SEVERAL });
+            window.localStorage.setItem(
+                pickKey('7'),
+                JSON.stringify({ model: 'claude-fable-5-2', effort: 'high' }),
+            );
+            window.localStorage.setItem(
+                pickKey('8'),
+                JSON.stringify({ model: 'claude-opus-5-5', effort: 'xhigh' }),
+            );
+            const user = userEvent.setup();
+            const first = renderScreen(7);
+            expect(await screen.findByLabelText('Модель')).toHaveValue('claude-fable-5-2');
+            expect(screen.getByLabelText('Рівень роздумів')).toHaveValue('high');
+            await user.selectOptions(screen.getByLabelText('Рівень роздумів'), 'max');
+            expect(JSON.parse(window.localStorage.getItem(pickKey('7')) ?? '{}')).toEqual({
+                model: 'claude-fable-5-2',
+                effort: 'max',
+            });
+            first.unmount();
+
+            renderScreen(8);
+            expect(await screen.findByLabelText('Модель')).toHaveValue('claude-sonnet-5-5');
+            expect(screen.getByLabelText('Рівень роздумів')).toHaveValue('medium');
+        });
+
+        it('an older answer shows no pair line', async () => {
+            answered(null);
+            const user = userEvent.setup();
+            renderScreen();
+            await user.type(await screen.findByLabelText('Питання асистенту'), 'Що нового?{Enter}');
+            expect(await screen.findByText('Нічого.')).toBeInTheDocument();
+            expect(screen.queryByText(/ · /)).toBeNull();
+        });
     });
 });

@@ -18,12 +18,14 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
+from core import assistant_models
 from core.permissions import Permission
 from core.security import permissions_for
 from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
     AssistantMessage,
+    AssistantSettings,
     AssistantThread,
     AssistantUsageDay,
     BatteryCell,
@@ -68,6 +70,8 @@ class FakeClient:
     def __init__(self, *replies: Any) -> None:
         self.replies = list(replies)
         self.requests: list[dict[str, Any]] = []
+        # The HTTP timeout each `make_client` call was given («ПМ-2e»).
+        self.timeouts: list[Any] = []
         self.messages = SimpleNamespace(create=self._create)
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
 
@@ -97,7 +101,12 @@ def fake(monkeypatch, key):
     def install(*replies: Any) -> FakeClient:
         client = FakeClient(*replies)
         holder["client"] = client
-        monkeypatch.setattr(assistant, "make_client", lambda _key: client)
+
+        def make(_key: str, timeout: Any = None) -> FakeClient:
+            client.timeouts.append(timeout)
+            return client
+
+        monkeypatch.setattr(assistant, "make_client", make)
         return client
 
     return install
@@ -725,12 +734,13 @@ async def test_the_director_saves_the_card(client, make_worker, auth_cookie):
     assert status.json()["can_manage"] is True
 
 
-async def test_a_model_outside_the_pattern_is_refused(client, make_worker, auth_cookie):
+@pytest.mark.parametrize("model", ["gpt-5", "claude-haiku-5-5", "claude-sonnet-5"])
+async def test_a_model_outside_the_table_is_refused(client, make_worker, auth_cookie, model):
     admin = await make_worker("super_admin")
     response = await client.put(
         "/api/v1/assistant/settings",
         json={
-            "model": "gpt-5",
+            "model": model,
             "questions_per_day": 40,
             "monthly_token_budget": 2_000_000,
             "keep_days": 90,
@@ -738,6 +748,7 @@ async def test_a_model_outside_the_pattern_is_refused(client, make_worker, auth_
         headers=auth_cookie(admin),
     )
     assert response.status_code == 422
+    assert response.json()["detail"] == assistant_models.UNKNOWN_MODEL
 
 
 # --- engineering questions («ПМ-2a», plan P-195) ------------------------------
@@ -758,6 +769,12 @@ def test_the_instructions_answer_engineering_questions_after_one_round_of_asking
     ):
         assert word in text, word
     assert "«Відповідайте без уточнень»" in text
+    # «ПМ-2e» (P-198 D2): the person may stop after any question, so the
+    # questions that matter most come first.
+    assert (
+        "Order the questions from the most important to the least: the person may "
+        "stop answering after any of them." in " ".join(text.split())
+    )
 
 
 def test_the_instructions_keep_the_fixed_reply_about_people():
@@ -1381,3 +1398,354 @@ async def test_another_persons_pending_web_answer_is_counted_as_three(
     await _answered(client, headers, response)
     [request] = api.requests
     assert _web_tool(request)["max_uses"] == 2  # type: ignore[index]
+
+
+# --- the model and the level of thought («ПМ-2e», plan P-198 D2) ---------------------
+
+
+async def _picks(db, admin, *, models: list[str], top: str, model: str = "claude-sonnet-5-5"):
+    """The card's «Моделі для всіх» and «Найвищий рівень для всіх», saved as the card does."""
+    await assistant_settings.save(
+        db,
+        model=model,
+        questions_per_day=40,
+        monthly_token_budget=2_000_000,
+        keep_days=90,
+        price_per_million=None,
+        actor=admin,
+        public_models=models,
+        public_max_effort=top,
+    )
+    await db.flush()
+
+
+async def _ask_with(client, headers, *, model=None, effort=None, source=None):
+    body: dict[str, Any] = {"text": "Який струм заряду?", "thread_id": None}
+    if model is not None:
+        body["model"] = model
+    if effort is not None:
+        body["effort"] = effort
+    if source is not None:
+        body["source"] = source
+    return await client.post("/api/v1/assistant/questions", json=body, headers=headers)
+
+
+async def _nothing_stored(db, worker) -> None:
+    stored = await db.execute(select(AssistantThread).where(AssistantThread.worker_id == worker.id))
+    assert stored.first() is None
+
+
+async def test_an_ask_that_names_no_pair_is_todays_request_byte_for_byte(
+    client, db, make_worker, auth_cookie, fake
+):
+    lead = await make_worker("shift_lead")
+    api = fake(text_reply("Готово."))
+    headers = auth_cookie(lead)
+
+    response = await _ask(client, headers, "Що нового?")
+    assert response.status_code == 201, response.text
+    thread = await _answered(client, headers, response)
+
+    [request] = api.requests
+    # Exactly the fields of the request before «ПМ-2e»: no thinking, no new key.
+    assert set(request) == {
+        "model",
+        "max_tokens",
+        "system",
+        "tools",
+        "messages",
+        "output_config",
+        "betas",
+        "fallbacks",
+    }
+    assert request["model"] == "claude-sonnet-5-5"
+    assert request["max_tokens"] == 8000
+    assert request["output_config"] == {"effort": "medium"}
+    assert api.timeouts == [60]
+    answer = thread["messages"][1]
+    row = await db.get(AssistantMessage, answer["id"])
+    assert (row.model, row.effort) == ("claude-sonnet-5-5", "medium")
+    assert answer["made_with"] == "Sonnet 5.5 · середній"
+    assert thread["messages"][0]["made_with"] is None
+
+
+@pytest.mark.parametrize(
+    ("model", "effort", "detail"),
+    [
+        ("claude-haiku-5-5", None, assistant_models.UNKNOWN_MODEL),
+        ("gpt-5", "medium", assistant_models.UNKNOWN_MODEL),
+        (
+            "claude-opus-5-5",
+            "ultra",
+            assistant_models.UNKNOWN_LEVEL.format(name="Opus 5.5"),
+        ),
+    ],
+)
+async def test_a_pair_outside_the_table_is_refused_and_nothing_is_stored(
+    client, db, make_worker, auth_cookie, key, model, effort, detail
+):
+    admin = await make_worker("super_admin")
+    response = await _ask_with(client, auth_cookie(admin), model=model, effort=effort)
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == detail
+    await _nothing_stored(db, admin)
+
+
+async def test_a_pair_outside_the_allowance_is_refused_for_a_plain_holder(
+    client, db, make_worker, auth_cookie, key
+):
+    lead = await make_worker("shift_lead")
+    assert Permission.MANAGE_ASSISTANT not in permissions_for(lead)
+    headers = auth_cookie(lead)
+
+    stronger = await _ask_with(client, headers, model="claude-opus-5-5")
+    higher = await _ask_with(client, headers, effort="high")
+    lower = await _ask_with(client, headers, effort="low")
+
+    assert stronger.status_code == 403
+    assert stronger.json()["detail"] == assistant_models.MODEL_NOT_YOURS.format(name="Opus 5.5")
+    for response in (higher, lower):
+        assert response.status_code == 403
+        assert "для всіх відкрито «Середній»" in response.json()["detail"]
+    await _nothing_stored(db, lead)
+
+
+async def test_a_manager_picks_any_pair_and_the_request_carries_it(
+    client, db, make_worker, auth_cookie, fake
+):
+    director = await make_worker("super_admin")
+    api = fake(text_reply("Готово."))
+    headers = auth_cookie(director)
+
+    response = await _ask_with(client, headers, model="claude-fable-5-2", effort="max")
+    assert response.status_code == 201, response.text
+    thread = await _answered(client, headers, response)
+
+    [request] = api.requests
+    assert request["model"] == "claude-fable-5-2"
+    assert request["output_config"] == {"effort": "max"}
+    assert request["max_tokens"] == 16000
+    assert "thinking" not in request
+    assert request["fallbacks"] == "default"
+    assert api.timeouts == [420]
+    assert thread["messages"][1]["made_with"] == "Fable 5.2 · максимальний"
+
+
+async def test_the_card_opens_models_and_levels_to_everybody(
+    client, db, make_worker, auth_cookie, fake
+):
+    director = await make_worker("super_admin")
+    lead = await make_worker("shift_lead")
+    headers = auth_cookie(lead)
+    status = (await client.get("/api/v1/assistant/status", headers=headers)).json()
+    # Shipped: today's one model at «Середній», nothing for the composer to offer.
+    assert status["choices"] == {
+        "models": [
+            {
+                "id": "claude-sonnet-5-5",
+                "name": "Sonnet 5.5",
+                "levels": [{"id": "medium", "name": "Середній"}],
+            }
+        ],
+        "default": {"model": "claude-sonnet-5-5", "effort": "medium"},
+    }
+
+    await _picks(db, director, models=["claude-opus-5-5"], top="high")
+    status = (await client.get("/api/v1/assistant/status", headers=headers)).json()
+    offered = {
+        row["id"]: [level["id"] for level in row["levels"]] for row in status["choices"]["models"]
+    }
+    assert offered == {
+        "claude-sonnet-5-5": ["medium", "high"],
+        "claude-opus-5-5": ["medium", "high"],
+    }
+
+    api = fake(text_reply("Готово."))
+    allowed = await _ask_with(client, headers, model="claude-opus-5-5", effort="high")
+    assert allowed.status_code == 201, allowed.text
+    await _answered(client, headers, allowed)
+    assert api.requests[0]["model"] == "claude-opus-5-5"
+    assert api.timeouts == [120]
+    above = await _ask_with(client, headers, model="claude-opus-5-5", effort="xhigh")
+    assert above.status_code == 403
+    fable = await _ask_with(client, headers, model="claude-fable-5-2")
+    assert fable.status_code == 403
+
+    manager = (await client.get("/api/v1/assistant/status", headers=auth_cookie(director))).json()
+    assert [row["id"] for row in manager["choices"]["models"]] == list(assistant_models.MODEL_IDS)
+    assert all(len(row["levels"]) == 5 for row in manager["choices"]["models"])
+
+
+async def test_a_lower_ceiling_moves_the_default_down(client, db, make_worker, auth_cookie, fake):
+    director = await make_worker("super_admin")
+    lead = await make_worker("shift_lead")
+    await _picks(db, director, models=[], top="low")
+    api = fake(text_reply("Готово."))
+    headers = auth_cookie(lead)
+    status = (await client.get("/api/v1/assistant/status", headers=headers)).json()
+    assert status["choices"]["default"] == {"model": "claude-sonnet-5-5", "effort": "low"}
+    response = await _ask(client, headers, "Що нового?")
+    assert response.status_code == 201, response.text
+    await _answered(client, headers, response)
+    assert api.requests[0]["output_config"] == {"effort": "low"}
+
+
+async def test_the_card_saves_and_returns_the_two_fields_and_an_old_save_keeps_them(
+    client, db, make_worker, auth_cookie
+):
+    director = await make_worker("super_admin")
+    headers = auth_cookie(director)
+    card = (await client.get("/api/v1/assistant/settings", headers=headers)).json()["data"]
+    assert card["settings"]["public_models"] == []
+    assert card["settings"]["public_max_effort"] == "medium"
+    assert [row["id"] for row in card["table"]["models"]] == list(assistant_models.MODEL_IDS)
+    assert [row["id"] for row in card["table"]["levels"]] == list(assistant_models.LEVELS)
+
+    saved = await client.put(
+        "/api/v1/assistant/settings",
+        json={
+            **SETTINGS,
+            "public_models": ["claude-fable-5-2", "claude-opus-5-5", "claude-opus-5-5"],
+            "public_max_effort": "high",
+        },
+        headers=headers,
+    )
+    assert saved.status_code == 200, saved.text
+    data = saved.json()["data"]["settings"]
+    # Each once, in the table's order.
+    assert data["public_models"] == ["claude-opus-5-5", "claude-fable-5-2"]
+    assert data["public_max_effort"] == "high"
+    line = (
+        await db.execute(
+            select(AdminActionLog.description).where(
+                AdminActionLog.action_type == assistant_settings.JOURNAL_ACTION
+            )
+        )
+    ).scalar_one()
+    assert "моделі для всіх: - → Opus 5.5, Fable 5.2" in line
+    assert "найвищий рівень для всіх: Середній → Високий" in line
+
+    again = await client.put("/api/v1/assistant/settings", json=SETTINGS, headers=headers)
+    assert again.json()["data"]["settings"]["public_models"] == [
+        "claude-opus-5-5",
+        "claude-fable-5-2",
+    ]
+    assert again.json()["data"]["settings"]["public_max_effort"] == "high"
+
+
+@pytest.mark.parametrize(
+    ("fields", "detail"),
+    [
+        ({"public_models": ["claude-haiku-5-5"]}, assistant_models.UNKNOWN_PUBLIC_MODEL),
+        ({"public_max_effort": "ultra"}, assistant_models.UNKNOWN_TOP_LEVEL),
+    ],
+)
+async def test_the_card_refuses_a_pick_the_table_does_not_know(
+    client, make_worker, auth_cookie, fields, detail
+):
+    director = await make_worker("super_admin")
+    response = await client.put(
+        "/api/v1/assistant/settings", json={**SETTINGS, **fields}, headers=auth_cookie(director)
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == detail
+
+
+async def test_the_money_line_holds_only_while_one_model_answered(
+    client, db, make_worker, auth_cookie
+):
+    director = await make_worker("super_admin")
+    headers = auth_cookie(director)
+    await client.put(
+        "/api/v1/assistant/settings", json={**SETTINGS, "price_per_million": 2}, headers=headers
+    )
+    await assistant_settings.add_usage(db, input_tokens=500_000)
+    same = await _pending_answer(db, director, source="panel", age=timedelta(0))
+    await db.execute(
+        update(AssistantMessage)
+        .where(AssistantMessage.id == same.id)
+        .values(model="claude-sonnet-5-5", effort="high")
+    )
+    card = (await client.get("/api/v1/assistant/settings", headers=headers)).json()["data"]
+    assert card["mixed_models"] is False
+    assert card["money"] == pytest.approx(1.0)
+
+    other = await _pending_answer(db, director, source="panel", age=timedelta(0))
+    await db.execute(
+        update(AssistantMessage)
+        .where(AssistantMessage.id == other.id)
+        .values(model="claude-opus-5-5", effort="medium")
+    )
+    card = (await client.get("/api/v1/assistant/settings", headers=headers)).json()["data"]
+    assert card["mixed_models"] is True
+    assert card["money"] is None
+
+
+async def test_the_sweep_reads_each_answers_own_pair(db, make_worker):
+    admin = await make_worker("super_admin")
+
+    async def pending(model: str, effort: str, seconds: int) -> AssistantMessage:
+        row = await _pending_answer(db, admin, source="panel", age=timedelta(seconds=seconds))
+        await db.execute(
+            update(AssistantMessage)
+            .where(AssistantMessage.id == row.id)
+            .values(model=model, effort=effort)
+        )
+        return row
+
+    # Today's pair: 60 s, swept past 120. Fable at «Максимальний»: 420 s, past 840.
+    today_old = await pending("claude-sonnet-5-5", "medium", 150)
+    fable_young = await pending("claude-fable-5-2", "max", 600)
+    fable_old = await pending("claude-fable-5-2", "max", 841)
+
+    assert await assistant.sweep_stale(db) == 2
+    for row, status in ((today_old, "failed"), (fable_young, "pending"), (fable_old, "failed")):
+        await db.refresh(row)
+        assert row.status == status, row.id
+
+
+def test_every_pair_has_its_limit_and_todays_keeps_sixty_seconds():
+    assert assistant_models.limit_seconds("claude-sonnet-5-5", "medium", web=False) == 60
+    assert assistant_models.limit_seconds("claude-sonnet-5-5", "medium", web=True) == 180
+    assert assistant_models.limit_seconds(None, None, web=False) == 60
+    for model in assistant_models.MODELS:
+        assert set(model.limits) == set(assistant_models.LEVELS), model.id
+        assert "haiku" not in model.id
+        # A higher level never has less time.
+        limits = [model.limits[level] for level in assistant_models.LEVELS]
+        assert limits == sorted(limits), model.id
+    assert assistant.TIMEOUT_SECONDS == 60 and assistant.WEB_TIMEOUT_SECONDS == 180
+
+
+async def test_the_schema_holds_the_table(db, make_worker):
+    """The CHECKs are written from the table: every model and level of it is
+    accepted, anything else refused (invariant 9)."""
+    admin = await make_worker("super_admin")
+    await _picks(db, admin, models=list(assistant_models.MODEL_IDS), top="max")
+    for model_id in assistant_models.MODEL_IDS:
+        await db.execute(update(AssistantSettings).values(model=model_id))
+    answer = await _pending_answer(db, admin, source="panel", age=timedelta(0))
+    for level in assistant_models.LEVELS:
+        await db.execute(
+            update(AssistantMessage)
+            .where(AssistantMessage.id == answer.id)
+            .values(model="claude-opus-5-5", effort=level)
+        )
+    question = (
+        await db.execute(
+            select(AssistantMessage.id).where(
+                AssistantMessage.thread_id == answer.thread_id, AssistantMessage.role == "user"
+            )
+        )
+    ).scalar_one()
+    for table, row_id, values in (
+        (AssistantSettings, 1, {"model": "claude-haiku-5-5"}),
+        (AssistantSettings, 1, {"public_models": ["claude-haiku-5-5"]}),
+        (AssistantSettings, 1, {"public_max_effort": "ultra"}),
+        (AssistantMessage, answer.id, {"effort": "ultra"}),
+        (AssistantMessage, answer.id, {"model": None, "effort": "medium"}),
+        (AssistantMessage, question, {"model": "claude-opus-5-5", "effort": "medium"}),
+    ):
+        with pytest.raises(IntegrityError):
+            async with db.begin_nested():
+                await db.execute(update(table).where(table.id == row_id).values(**values))

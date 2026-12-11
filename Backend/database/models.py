@@ -30,6 +30,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 from sqlalchemy.types import Numeric
 
+from core.assistant_models import LEVELS_SQL as ASSISTANT_LEVELS_SQL
+from core.assistant_models import MODEL_IDS_SQL as ASSISTANT_MODELS_SQL
 from core.journal_policy import KEEP_FOREVER_SQL
 from core.timeutils import now_kyiv
 from database.config import Base
@@ -7743,11 +7745,8 @@ class WorkerDistinctPair(Base):
 
 
 # -- «ПМ-1a» (P-104a, 10.12.2026): the panel's assistant ----------------------
-# The model ids the setting accepts: «claude-» and lower-case letters, digits,
-# dots and hyphens. A typo still reaches the API and fails there with the
-# service-down sentence; what the CHECK keeps out is a value that is not a
-# model id at all.
-ASSISTANT_MODEL_PATTERN = "^claude-[a-z0-9.-]{1,60}$"
+# The model ids and the levels of thought come from one table in the code
+# (`core/assistant_models.py`, «ПМ-2e»); the CHECKs below are written from it.
 
 
 class AssistantThread(Base):
@@ -7842,6 +7841,10 @@ class AssistantMessage(Base):
     sources: Mapped[list[dict[str, str]] | None] = mapped_column(
         JSONB(none_as_null=True), nullable=True
     )
+    # «ПМ-2e» (P-198 D2): the level of thought an answer was made with, beside
+    # `model`, both written when the question is accepted and drawn under the
+    # answer as «Opus 5.5 · високий». An answer from before «ПМ-2e» has none.
+    effort: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
     __table_args__ = (
         CheckConstraint("role IN ('user', 'assistant')", name="ck_assistant_messages_role"),
@@ -7885,6 +7888,14 @@ class AssistantMessage(Base):
             "input_tokens >= 0 AND output_tokens >= 0 "
             "AND cache_read_tokens >= 0 AND cache_write_tokens >= 0",
             name="ck_assistant_messages_tokens",
+        ),
+        # «ПМ-2e»: the level of thought is an answer's, beside its model, and
+        # one the table knows. `model` itself stays free: an answer from
+        # before «ПМ-2e» holds whatever model the service reported.
+        CheckConstraint(
+            "effort IS NULL OR (role = 'assistant' AND model IS NOT NULL "
+            f"AND effort IN ({ASSISTANT_LEVELS_SQL}))",
+            name="ck_assistant_messages_effort",
         ),
         Index("ix_assistant_messages_thread", "thread_id", "id"),
         # The purge removes messages by age inside a thread that is still alive.
@@ -7958,6 +7969,16 @@ class AssistantSettings(Base):
     price_per_thousand_searches: Mapped[Decimal | None] = mapped_column(
         Numeric(12, 4), nullable=True
     )
+    # «ПМ-2e» (P-198 D2): «Моделі для всіх», the models everybody may pick
+    # besides the card's own (always allowed, so the default empty list means
+    # only it), and «Найвищий рівень для всіх». A holder of `manage_assistant`
+    # picks any pair of the table regardless.
+    public_models: Mapped[list[str]] = mapped_column(
+        ARRAY(String(40)), default=list, server_default="{}", nullable=False
+    )
+    public_max_effort: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default="medium"
+    )
 
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_assistant_settings_singleton"),
@@ -7968,7 +7989,15 @@ class AssistantSettings(Base):
             "price_per_thousand_searches IS NULL OR price_per_thousand_searches > 0",
             name="ck_assistant_settings_search_price",
         ),
-        CheckConstraint(f"model ~ '{ASSISTANT_MODEL_PATTERN}'", name="ck_assistant_settings_model"),
+        CheckConstraint(f"model IN ({ASSISTANT_MODELS_SQL})", name="ck_assistant_settings_model"),
+        CheckConstraint(
+            f"public_models <@ ARRAY[{ASSISTANT_MODELS_SQL}]::varchar[]",
+            name="ck_assistant_settings_public_models",
+        ),
+        CheckConstraint(
+            f"public_max_effort IN ({ASSISTANT_LEVELS_SQL})",
+            name="ck_assistant_settings_public_effort",
+        ),
         CheckConstraint(
             "questions_per_day BETWEEN 1 AND 1000", name="ck_assistant_settings_questions"
         ),
