@@ -36,9 +36,9 @@ export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
     // are typed here. OLD_CHAT: the code was right and the account's old
     // Telegram has to say «Так». BOUND: the chat was bound on the way in, and
     // the screen names it before going on.
-    const [step, setStep] = useState<
-        'INPUT' | 'WAITING' | 'BIND' | 'CODE' | 'OLD_CHAT' | 'BOUND'
-    >('INPUT');
+    const [step, setStep] = useState<'INPUT' | 'WAITING' | 'BIND' | 'CODE' | 'OLD_CHAT' | 'BOUND'>(
+        'INPUT',
+    );
     // A token for status polling ONLY. It cannot confirm a login -- that needs a
     // separate secret, which arrives over Telegram.
     const [pollToken, setPollToken] = useState<string>('');

@@ -176,8 +176,8 @@ export default function ForemanLogin({
                             </div>
                         )}
                         <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                            У Telegram натисніть кнопку внизу («Start» або «Розпочати»). Бот
-                            надішле код із чотирьох цифр: введіть його тут, до {until}.
+                            У Telegram натисніть кнопку внизу («Start» або «Розпочати»). Бот надішле
+                            код із чотирьох цифр: введіть його тут, до {until}.
                         </p>
                         <Button variant="ghost" onClick={actions.resetToInput}>
                             <ArrowLeft size={16} aria-hidden="true" />
