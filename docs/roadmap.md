@@ -216,6 +216,7 @@ The owner 07.11.2026 ≈ 14:25: «Надо будет страничку для 
 | Item | What | Status | Date |
 |---|---|---|---|
 | ПМ-1 | «ІІ-пошук» — the owner 11.11.2026 (P-104): one text field that answers how the site works in plain Ukrainian, never code; step-by-step instructions current with «Нововведення», each step a button to the exact screen and field; the instruction exported as PDF / Word / Excel; chats with history, deletable, kept as long as a setting says; roles from the group leader up, maybe everyone, each answer within the asker's own rights. Deferred by his word «после редизайна, после основных вещей»; designed on Fable then (roles, sources, cost cap, privacy) | recorded — after the redesign | 11.11.2026 |
+| ПМ-2 | The engineering assistant: the owner 11.12.2026 (P-195), after «Асистент» answered a question about lithium-ion cells with «У довідці цього немає»: it answers engineering questions, asks 5-10 clarifying questions first, and decides whether the answer is in the panel or on the internet. Today's assistant reads only the manual, by its design (ПМ-1a). Designed on Fable: scope, the question flow, web search and its monthly cap, what leaves the plant, roles | recorded - design next | 11.12.2026 |
 
 ## Batch НЛ — stickers judged on a printer by the laptop (18.11.2026)
 
