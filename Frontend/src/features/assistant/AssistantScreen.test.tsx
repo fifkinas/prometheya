@@ -188,7 +188,7 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
         });
     }
 
-    it("draws the last answer's questions as chips; sending waits for one answer", async () => {
+    it('the last answer asks one question at a time and sends the round to its thread', async () => {
         openClarifying();
         vi.mocked(assistantApi.ask).mockResolvedValue({
             status: 'success',
@@ -199,13 +199,13 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
         const user = userEvent.setup();
         renderScreen();
         await user.click(await screen.findByRole('button', { name: 'Збірка 6S3P' }));
-        const send = await screen.findByRole('button', { name: 'Надіслати відповіді' });
-        expect(send).toBeDisabled();
-        const chip = screen.getByRole('button', { name: '20 А' });
-        await user.click(chip);
-        expect(chip).toHaveAttribute('aria-pressed', 'true');
-        expect(send).toBeEnabled();
-        await user.click(send);
+        expect(await screen.findByText('Питання 1 з 2')).toBeInTheDocument();
+        expect(screen.queryByText('Яка температура в цеху?')).toBeNull();
+        await user.click(screen.getByRole('button', { name: '20 А' }));
+        expect(screen.getByText('Питання 2 з 2')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Пропустити' }));
+        expect(assistantApi.ask).not.toHaveBeenCalled();
+        await user.click(screen.getByRole('button', { name: 'Отримати відповідь' }));
         await waitFor(() =>
             expect(assistantApi.ask).toHaveBeenCalledWith(
                 [
@@ -219,42 +219,36 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
         );
     });
 
-    it('a typed answer wins over a chip, and «Відповісти без уточнень» says so', async () => {
+    it('a refused round keeps the answers and the place, and says the sentence', async () => {
         openClarifying();
         vi.mocked(assistantApi.ask).mockRejectedValue(new Error('Ліміт запитів вичерпано.'));
         const user = userEvent.setup();
         renderScreen();
         await user.click(await screen.findByRole('button', { name: 'Збірка 6S3P' }));
-        await user.type(
-            await screen.findByLabelText('Своя відповідь на питання 2'),
-            'близько 30 °C',
-        );
-        await user.click(screen.getByRole('button', { name: 'Надіслати відповіді' }));
+        await user.click(await screen.findByRole('button', { name: '20 А' }));
+        await user.click(screen.getByRole('button', { name: 'Досить питань, відповідайте' }));
         await waitFor(() =>
             expect(assistantApi.ask).toHaveBeenCalledWith(
                 [
                     'Відповіді на уточнення:',
-                    '1. Який струм розряду? не важливо',
-                    '2. Яка температура в цеху? близько 30 °C',
+                    '1. Який струм розряду? 20 А',
+                    '2. Яка температура в цеху? не важливо',
                 ].join('\n'),
                 5,
                 'panel',
             ),
         );
-        // A refused message keeps the marks and says why under the buttons.
         expect(await screen.findByText('Ліміт запитів вичерпано.')).toBeInTheDocument();
-        expect(screen.getByLabelText('Своя відповідь на питання 2')).toHaveValue('близько 30 °C');
-        await user.click(screen.getByRole('button', { name: 'Відповісти без уточнень' }));
-        await waitFor(() =>
-            expect(assistantApi.ask).toHaveBeenLastCalledWith(
-                'Відповідайте без уточнень.',
-                5,
-                'panel',
-            ),
-        );
+        expect(screen.getByText('Питання 2 з 2')).toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: 'Змінити відповідь на питання 1' }),
+        ).toBeEnabled();
+        await user.click(screen.getByRole('button', { name: 'Пропустити' }));
+        await user.click(screen.getByRole('button', { name: 'Отримати відповідь' }));
+        await waitFor(() => expect(assistantApi.ask).toHaveBeenCalledTimes(2));
     });
 
-    it("an earlier answer's questions stay plain text", async () => {
+    it("an earlier answer's questions stay plain text, not a step", async () => {
         vi.mocked(assistantApi.threads).mockResolvedValue([
             { id: 6, title: 'Стара', updated_at: '2026-12-11T10:00:00+02:00', pending: false },
         ]);
@@ -274,8 +268,11 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
         await user.click(await screen.findByRole('button', { name: 'Стара' }));
         expect(await screen.findByText('Ось збірка.')).toBeInTheDocument();
         expect(screen.getByText('Який струм розряду?')).toBeInTheDocument();
+        expect(screen.getByText('Яка температура в цеху?')).toBeInTheDocument();
         expect(screen.getByText('Варіанти: 10 А | 20 А | 30 А')).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Надіслати відповіді' })).toBeNull();
+        expect(screen.queryByText(/Питання 1 з/)).toBeNull();
+        expect(screen.queryByRole('button', { name: '20 А' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Уточнити вручну' })).toBeNull();
     });
 
     it('offers «Де шукати» only while the search is on, and sends the pick', async () => {

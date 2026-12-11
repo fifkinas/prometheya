@@ -35,8 +35,8 @@ export function asksOf(blocks: Block[]): AskBlock[] {
 }
 
 /**
- * The message «Надіслати відповіді» sends (P-195.3): a question answered with
- * its answer after it, one left alone as «не важливо».
+ * The message the clarifying round sends (P-195.3, «ПМ-2d»): a question
+ * answered with its answer after it, one left alone as «не важливо».
  */
 export function answersMessage(asks: AskBlock[], answers: (string | undefined)[]): string {
     const lines = asks.map((ask, index) => {
