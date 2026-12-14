@@ -464,6 +464,13 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
                 parts: one('orders', 'production.orders'),
             },
             {
+                key: 'shipments',
+                skeleton: 'table',
+                label: 'Відвантаження',
+                icon: Truck,
+                parts: one('orders', 'production.shipments'),
+            },
+            {
                 key: 'reconcile',
                 skeleton: 'table',
                 label: 'Звірка',

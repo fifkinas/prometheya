@@ -67,8 +67,20 @@ type View =
  * time, and thirty seconds is invisible on it. A poll that fails keeps the rows
  * it could not replace, and says so.
  */
-export default function OrdersTab({ live }: { live: boolean }) {
-    const [view, setView] = useState<View>({ kind: 'list' });
+export default function OrdersTab({
+    live,
+    openId,
+    onLeave,
+}: {
+    live: boolean;
+    /** «Відвантаження» opens one order here, and «Назад» goes back to it. */
+    openId?: number;
+    onLeave?: () => void;
+}) {
+    const [view, setView] = useState<View>(
+        openId === undefined ? { kind: 'list' } : { kind: 'order', id: openId },
+    );
+    const leave = onLeave ?? (() => setView({ kind: 'list' }));
     const [status, setStatus] = useState<ListId>('placed');
     const today = todayKyivISO();
     // The closed lists open on the last month; the search and the period
@@ -133,7 +145,7 @@ export default function OrdersTab({ live }: { live: boolean }) {
                 draft={view.draft}
                 repeat={view.repeat}
                 lastCustomer={lastCustomer ?? ''}
-                onCancel={() => setView({ kind: 'list' })}
+                onCancel={leave}
                 onSaved={(id, notes) => setView({ kind: 'order', id, notes })}
             />
         );
@@ -152,7 +164,7 @@ export default function OrdersTab({ live }: { live: boolean }) {
             <OrderPage
                 id={view.id}
                 notes={view.notes ?? []}
-                onBack={() => setView({ kind: 'list' })}
+                onBack={leave}
                 onEdit={() => setView({ kind: 'edit', id: view.id })}
                 onRepeat={(order) => setView({ kind: 'new', repeat: order })}
             />

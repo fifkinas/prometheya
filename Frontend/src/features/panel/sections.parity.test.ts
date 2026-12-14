@@ -95,7 +95,8 @@ const BEFORE: Record<
         ['production.tables', 'manage_production'],
     ],
     batteries: [['catalog.batteries'], ['catalog.colors'], ['catalog.cells'], ['catalog.import']],
-    orders: [['production.orders']],
+    // «Відвантаження» was born after the move («ЗВ-10», 14.12.2026), on the same right.
+    orders: [['production.orders'], ['production.shipments']],
     // `PrintPanel`: «Стажери» by print_trainee_labels.
     print: [
         ['print.workers'],
@@ -370,9 +371,9 @@ describe('R8: every shape opens after the move exactly what it opened before', (
         ]);
     });
 
-    it('opens nothing for a worker, and «Замовлення» alone for the order manager', () => {
+    it('opens nothing for a worker, and the two tabs of the orders for the order manager', () => {
         expect(openSections(SHAPES.worker!)).toEqual([]);
-        expect(drawn(SHAPES['order manager']!)).toEqual(['Виробництво: Замовлення']);
+        expect(drawn(SHAPES['order manager']!)).toEqual(['Виробництво: Замовлення, Відвантаження']);
     });
 });
 
@@ -380,7 +381,7 @@ describe('«ЗВ-4»: the partner reads the floor in three read-only parts, no e
     it('mounts «Сьогодні», «Зал» and «Залишки» for the partner with view_floor', () => {
         expect(drawn(SHAPES['order manager with the floor']!)).toEqual([
             'Огляд: Сьогодні, Зал',
-            'Виробництво: Замовлення',
+            'Виробництво: Замовлення, Відвантаження',
             'Склад: Залишки',
         ]);
         expect(screensAfter(SHAPES['order manager with the floor']!)).toEqual([
@@ -388,6 +389,7 @@ describe('«ЗВ-4»: the partner reads the floor in three read-only parts, no e
             'floor.stock',
             'floor.today',
             'production.orders',
+            'production.shipments',
         ]);
         // The floor adds no section of its own; the eleventh is «Асистент» («ПМ-1a»).
         expect(PANEL_SECTIONS).toHaveLength(11);

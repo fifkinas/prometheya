@@ -19,6 +19,7 @@ import BatteriesTab, {
     type BatterySectionId,
 } from '@/features/control-panel/sections/BatteriesTab';
 import OrdersTab from '@/features/control-panel/sections/OrdersTab';
+import ShipmentsTab from '@/features/control-panel/sections/ShipmentsTab';
 import QualityTab from '@/features/control-panel/sections/QualityTab';
 import PrintersTab from '@/features/control-panel/sections/PrintersTab';
 import AudioTab from '@/features/control-panel/sections/AudioTab';
@@ -533,6 +534,7 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
 
         case 'production':
             if (tab === 'orders') return <OrdersTab live={can('view_all_logs')} />;
+            if (tab === 'shipments') return <ShipmentsTab live={can('view_all_logs')} />;
             if (tab === 'charts') {
                 return (
                     <Stack>

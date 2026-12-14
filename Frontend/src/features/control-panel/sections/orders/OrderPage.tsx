@@ -39,6 +39,7 @@ import { EtaBlock, OrderProgress } from './OrderProgress';
 import OrderStockLines from './OrderStockLines';
 import { ArticleName } from './ArticleName';
 import { archivedWords, cancelledWhy } from './lists/closedWords';
+import { EditTruck } from './shipments/EditTruck';
 import { itemPacked, itemPassed, itemStages } from './stageBar';
 import {
     FILE_KIND_WORDS,
@@ -960,6 +961,7 @@ function TruckBlock({
     const [editing, setEditing] = useState(false);
     const [number, setNumber] = useState('');
     const [error, setError] = useState<string | null>(null);
+    const [correcting, setCorrecting] = useState(false);
 
     const { acts } = order;
     const mayWaybill = acts.may_waybill ?? false;
@@ -1023,15 +1025,37 @@ function TruckBlock({
     const said = error ?? notice;
     return (
         <li aria-label={`Відправка № ${truck.number}`} className="flex flex-col gap-1 py-3">
-            <p className="m-0 text-sm tnum">
-                <span className={`font-semibold ${truck.voided ? 'text-ink-muted' : 'text-ink'}`}>
-                    {title}
-                </span>
-                <span className="text-ink-muted">
-                    {' '}
-                    · {kyivDayClock(truck.sent_at)} · {truck.sent_by_name || '—'}
-                </span>
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <p className="m-0 text-sm tnum">
+                    <span
+                        className={`font-semibold ${truck.voided ? 'text-ink-muted' : 'text-ink'}`}
+                    >
+                        {title}
+                    </span>
+                    <span className="text-ink-muted">
+                        {' '}
+                        · {kyivDayClock(truck.sent_at)} · {truck.sent_by_name || '—'}
+                    </span>
+                </p>
+                {!truck.voided && acts.may_void && (
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        aria-label={`Змінити відправку № ${truck.number}`}
+                        onClick={() => setCorrecting(true)}
+                    >
+                        Змінити
+                    </Button>
+                )}
+            </div>
+            {correcting && (
+                <EditTruck
+                    orderId={order.id}
+                    truckId={truck.id}
+                    number={truck.number}
+                    onClose={() => setCorrecting(false)}
+                />
+            )}
             <ul className="m-0 list-none p-0">
                 {truck.rows.map((row) => (
                     <ShipmentRow key={row.id} order={order} row={row} inTruck />

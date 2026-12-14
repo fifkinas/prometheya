@@ -76,7 +76,7 @@ describe('the registry («Р-27d», P-105b)', () => {
             'Огляд: Сьогодні · Зал',
             'Зміна: Люди і години · Виробіток · Брак · День',
             'Люди: Список · Явка · Розподіл · Стажування · Оплати · Посади',
-            'Виробництво: Потік · Виробіток · Замовлення · Звірка · Графіки · Столи',
+            'Виробництво: Потік · Виробіток · Замовлення · Відвантаження · Звірка · Графіки · Столи',
             'Друк: Працівники · Стажери · Батареї · Коробки · Запуски друку',
             'Каталог: Батареї · Елементи · Кольори · Інструкції · Назви деталей · Імпорт',
             'Якість: Показники · Налаштування',
@@ -201,13 +201,13 @@ describe('openSections', () => {
         ]);
     });
 
-    it('gives the partner from Dnipro «Виробництво › Замовлення» alone', () => {
+    it('gives the partner from Dnipro «Замовлення» and «Відвантаження» alone', () => {
         const rights = {
             permissions: ['access_control_panel', 'manage_orders'],
             allowed: ['orders'],
             rank: 1,
         };
-        expect(shape(rights)).toEqual(['Виробництво: Замовлення']);
+        expect(shape(rights)).toEqual(['Виробництво: Замовлення, Відвантаження']);
     });
 
     it('narrows to the bundle’s list: a list of «Склад» opens «Склад» only', () => {
@@ -273,8 +273,11 @@ describe('sectionLabel', () => {
 });
 
 describe('sectionsFor', () => {
-    it('names the partner’s one tab as «Виробництво › Замовлення»', () => {
-        expect(sectionsFor(['manage_orders'], ['orders'])).toEqual(['Виробництво › Замовлення']);
+    it('names the partner’s two tabs under «Виробництво»', () => {
+        expect(sectionsFor(['manage_orders'], ['orders'])).toEqual([
+            'Виробництво › Замовлення',
+            'Виробництво › Відвантаження',
+        ]);
     });
 
     it('names every tab the rights open behind the door when the bundle is not narrowed', () => {
