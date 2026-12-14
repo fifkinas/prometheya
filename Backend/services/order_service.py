@@ -1486,3 +1486,40 @@ async def announce(
     if not chat_ids:
         return
     background_tasks.add_task(telegram_service.notify_chats, chat_ids, text)
+
+
+# ── What the correction of a truck borrows («ЗВ-11») ────────────────────────
+#
+# `services/shipment_edit.py` writes under the same lock, with the same journal
+# type, the same waybill rule and the same close and reopen as the sending and
+# the void above. Public names for those pieces, so there is one of each.
+
+
+async def lock_order(db: AsyncSession, order_id: int) -> ProductionOrder:
+    """The order under the row lock every write of its shipments takes."""
+    return await _locked_order(db, order_id)
+
+
+def write_journal(db: AsyncSession, actor: Worker, description: str) -> None:
+    """One journal row of the «Замовлення» type."""
+    _journal(db, actor, description)
+
+
+def clean_waybill(value: str | None) -> str | None:
+    """A waybill number as the truck stores it; blank is none."""
+    return _waybill(value)
+
+
+def clean_text(value: str | None, limit: int, sentence: str) -> str:
+    """Trimmed text within its limit, or the refusal in `sentence`."""
+    return _text(value, limit, sentence)
+
+
+def close_order(order: ProductionOrder, actor: Worker, stage: str) -> None:
+    """Closed the way a full sending closes it."""
+    _close(order, actor, stage)
+
+
+def reopen_order(order: ProductionOrder) -> None:
+    """Back in work the way a void puts it."""
+    _reopen(order)

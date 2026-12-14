@@ -31,12 +31,14 @@ from api.routers import (
     hik,
     home,
     instructions,
+    order_insight,
     orders,
     people,
     personnel,
     print_agent,
     production,
     production_reads,
+    shipments,
     stats,
     view_as,
     warehouse,
@@ -1506,6 +1508,11 @@ app.include_router(view_as.router)
 # «У-2»: the orders from Dnipro -- placed, corrected, shipped, with their papers.
 # Its own router under /api/v1/orders, see api/routers/orders.py.
 app.include_router(orders.router)
+# «ЗВ-10», «ЗВ-11»: «Відвантаження»: every truck of every order, and the
+# correction of one, under /api/v1/shipments.
+app.include_router(shipments.router)
+# «ЗВ-13», «ЗВ-14»: the trend and the battery page, under /api/v1/order-insight.
+app.include_router(order_insight.router)
 # «И-6»: «Розподіл персоналу», the board for rank 5 and up. Its own router
 # under /api/v1/personnel, see api/routers/personnel.py.
 app.include_router(personnel.router)
