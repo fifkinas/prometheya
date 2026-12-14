@@ -277,6 +277,7 @@ The owner 09.12.2026 15:19, after an HR account stood locked out for about two h
 | Item | What | Status | Date |
 |---|---|---|---|
 | СК-52b | The card's standing, card part (plan P-187.2): the «Права» card draws `sign_in` (the first line, the locks, the facts, the next step and whose it is), «Зняти блокування» with its refusal, the reset confirm that names a young password. The pictures approved by the owner 11.12.2026 («тут все подтверждаю»); built after «СК-54», so the card is drawn for one road | planned | 11.12.2026 |
+| СК-38b | A tablet is moved while somebody sits at its table: the person goes with it - owner 14.12.2026: «выбираем рекомендованное только на планшет должно отобразиться что стол переместили и не закрывать со временем а ждать пока человек закроет». The panel names who sits there and since when before the move; the tablet then names its new table and the message stays until the person closes it (plan P-204; the data part and a picture first, then code). | planned | 14.12.2026 |
 
 ## Batch И — infrastructure
 
