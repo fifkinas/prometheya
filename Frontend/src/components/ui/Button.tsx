@@ -52,10 +52,11 @@ export function Button({
     };
 
     // The height is a floor, not a box («Р-27v», 14.12.2026): under a fixed
-    // `h-11` a label that wrapped on a phone («Створити стіл і поставити
-    // сюди Tab 60 WiFi») ran out over both edges of the fill. `h-fit` and not
-    // the default `auto`: an auto height would stretch every button to the
-    // tallest neighbour in its row.
+    // `h-11` a label that wrapped on a phone ran out over both edges of the
+    // fill. The one the owner photographed:
+    // «Створити стіл і поставити сюди Tab 60 WiFi».
+    // `h-fit` and not the default `auto`: an auto height would stretch every
+    // button to the tallest neighbour in its row.
     const sizes = {
         // 36px is comfortable under a mouse and six short of what the
         // shop floor promises a finger, so `sm` is only small from `md`
