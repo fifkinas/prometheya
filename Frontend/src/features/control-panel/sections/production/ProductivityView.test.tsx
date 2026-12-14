@@ -93,9 +93,12 @@ describe('ProductivityView', () => {
         const soldered = screen.getByText('Паяння').closest('tr');
         expect(soldered).toHaveTextContent('Паяння824');
         expect(soldered).toHaveTextContent('1,25');
+        expect(soldered).toHaveTextContent('15');
+        expect(soldered).toHaveTextContent('4,0 хв на штуку');
         const welded = screen.getByText('Зварювання').closest('tr');
-        // One scan a day is no tempo: «—», never 0.
-        expect(within(welded as HTMLElement).getAllByText('—')).toHaveLength(1);
+        // One scan a day is no tempo: said in words, never 0 and never a dash.
+        expect(within(welded as HTMLElement).getByText('мало даних')).toBeInTheDocument();
+        expect(within(welded as HTMLElement).queryByText('—')).not.toBeInTheDocument();
     });
 
     // «M2-21a», F12: the output stays and the person is not named or opened.

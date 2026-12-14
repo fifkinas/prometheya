@@ -86,6 +86,12 @@ describe('StationPerson («Р-27»)', () => {
         expect(screen.getByText('Темп 6,0 хв/шт')).toBeInTheDocument();
     });
 
+    it('says a tempo under a minute in seconds, never as «0,3 хв/шт»', () => {
+        render(<StationPerson view={seated({ ...DAY, tempo_seconds: 18 })} />);
+
+        expect(screen.getByText('Темп 18 с/шт')).toBeInTheDocument();
+    });
+
     it('drops the norm strip: the gauge replaces «Норма дня» and «N з M шт»', () => {
         render(<StationPerson view={seated(DAY)} />);
 

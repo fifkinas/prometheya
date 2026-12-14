@@ -10,6 +10,7 @@ import { describeSessionFailure } from '@/features/auth/sessionFailure';
 import { shiftsWord, shortDay } from '@/MobileAuth/components/cabinetWords';
 import { kyivClock, kyivISODate } from '@/features/control-panel/sections/production/kyivClock';
 import { monthLabel } from '@/features/control-panel/sections/payments/payments.utils';
+import { perPack } from '@/features/production/tempo';
 import { todayKyivISO } from '@/lib/date';
 import { money } from '@/lib/money';
 
@@ -22,11 +23,6 @@ export type ProfileMode = 'drawer' | 'page' | 'self';
 interface PersonProfileProps {
     data: PersonProfileData;
     mode: ProfileMode;
-}
-
-/** «5,9» — a tempo in minutes with one decimal and the Ukrainian comma. */
-function minutes(value: number): string {
-    return value.toFixed(1).replace('.', ',');
 }
 
 /** «сьогодні 07:52» for today's line, «05.11 17:40» for an older one, Kyiv time. */
@@ -305,7 +301,7 @@ export function PersonProfile({ data, mode }: PersonProfileProps) {
                                     <>
                                         темп{' '}
                                         <b className="font-semibold text-ink">
-                                            {minutes(today.tempo_min)} хв/шт
+                                            {perPack(today.tempo_min * 60)}
                                         </b>
                                     </>
                                 )}
@@ -317,7 +313,7 @@ export function PersonProfile({ data, mode }: PersonProfileProps) {
                                 <p className="m-0 text-sm text-ink-muted tabular-nums">
                                     Темп{' '}
                                     <b className="font-semibold text-ink">
-                                        {minutes(today.tempo_min)} хв/шт
+                                        {perPack(today.tempo_min * 60)}
                                     </b>
                                 </p>
                             )}

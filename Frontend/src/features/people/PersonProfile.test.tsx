@@ -116,6 +116,13 @@ beforeEach(() => {
 });
 
 describe('PersonProfile draws what arrived and nothing else', () => {
+    it('says a tempo under a minute in seconds, never as «0,3 хв/шт»', () => {
+        const today = { ...foremanView.today!, tempo_min: 0.333 };
+        render(providers(<PersonProfile data={{ ...foremanView, today }} mode="drawer" />));
+
+        expect(screen.getByText('20 с/шт')).toBeInTheDocument();
+    });
+
     it('gives a foreman the day and the journal, and no «Ставки» at all', () => {
         render(providers(<PersonProfile data={foremanView} mode="drawer" />));
 

@@ -195,7 +195,16 @@ describe('OrderPage', () => {
         expect(await screen.findByRole('heading', { name: 'Хто робив' })).toBeInTheDocument();
         const row = screen.getByText('Коваль Іван').closest('tr');
         expect(row).toHaveTextContent('Зварювання');
-        expect(row).toHaveTextContent('4,2');
+        // «У-3b»: packs an hour of work, the time a pack takes under it.
+        expect(screen.getByRole('columnheader', { name: 'За годину роботи' })).toBeInTheDocument();
+        expect(screen.queryByText('Темп, хв/шт')).not.toBeInTheDocument();
+        const tempo = screen.getByTitle('Медіана 118 проміжків між скануваннями');
+        expect(tempo).toHaveTextContent(/^144,2 хв на штуку$/);
+        expect(
+            screen.getByText(
+                'Пакети цього замовлення за скануваннями: хто, на якому етапі, скільки за день і за годину роботи.',
+            ),
+        ).toBeInTheDocument();
         // An order's read carries no norm: a norm is a day's whole work.
         expect(screen.queryByText('Норм-днів')).not.toBeInTheDocument();
     });
