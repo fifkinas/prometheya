@@ -312,7 +312,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     const defaultPick: PickTab =
         mode === 'order' || placed.some(hasPrintLeft) ? 'orders' : 'battery';
     let pane: AssemblyPane = chosenPane ?? (freeTile ? 'scan' : defaultPick);
-    // «лише за замовленням» has no «За виробом»; a run that is gone has no list.
+    // «лише за замовленням» prints nothing without an order; a run that is gone has no list.
     if (pane === 'battery' && mode === 'order') pane = 'orders';
     if (pane === 'batch' && !hasReprints) pane = 'scan';
     const pickTab: PickTab = pane === 'orders' || pane === 'battery' ? pane : defaultPick;
@@ -790,7 +790,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                             <p className="text-st-header text-ink-muted">
                                                 {mode === 'order'
                                                     ? 'Замовлень у роботі немає — зверніться до бригадира.'
-                                                    : 'Замовлень у роботі немає. Виберіть виріб: «За виробом» унизу.'}
+                                                    : 'Замовлень у роботі немає.'}
                                             </p>
                                         ) : (
                                             <OrderPicker
@@ -800,6 +800,22 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                                     pickOrderItem(order.id, item.battery_id)
                                                 }
                                             />
+                                        )}
+                                        {/* «Р-27x»: side by side in the actions row
+                                            «За замовленням» and «За виробом» were
+                                            taken for one another, so the rare one
+                                            stands here, after the last order.
+                                            «лише за замовленням» takes it away
+                                            altogether: a button that is there and
+                                            refuses is a door painted on a wall. */}
+                                        {mode === 'both' && (
+                                            <StationButton
+                                                size="header"
+                                                className="self-start"
+                                                onClick={() => setPane('battery')}
+                                            >
+                                                Друк без замовлення
+                                            </StationButton>
                                         )}
                                     </>
                                 ) : (
@@ -811,6 +827,13 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                 )
                             ) : (
                                 <>
+                                    <StationButton
+                                        size="header"
+                                        className="self-start"
+                                        onClick={() => setPane('orders')}
+                                    >
+                                        Назад до замовлень
+                                    </StationButton>
                                     {/* «СК-19»: two offers, and a tap on one is the pick.
                                         Neither is chosen for the assembler. */}
                                     <div className="flex flex-col gap-[1vmin]">
@@ -1066,26 +1089,14 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     </div>
                 )}
                 <div className="ml-auto flex flex-wrap gap-[1.5vmin]">
-                    {/* «лише за замовленням» takes «За виробом» away
-                        altogether: a button that is there and refuses is a
-                        door painted on a wall. */}
                     {/* «ДР-2»: a table with an open run decides it first. */}
                     <StationButton
                         aria-pressed={pane === 'orders'}
                         disabled={runOpen}
                         onClick={() => toggle('orders')}
                     >
-                        За замовленням
+                        Замовлення
                     </StationButton>
-                    {mode === 'both' && (
-                        <StationButton
-                            aria-pressed={pane === 'battery'}
-                            disabled={runOpen}
-                            onClick={() => toggle('battery')}
-                        >
-                            За виробом
-                        </StationButton>
-                    )}
                     {hasReprints && (
                         <StationButton
                             aria-pressed={pane === 'batch'}

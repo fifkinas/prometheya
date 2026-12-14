@@ -1,7 +1,20 @@
-import { lazy, Suspense } from 'react';
+import {
+    lazy,
+    Suspense,
+    useCallback,
+    useLayoutEffect,
+    useRef,
+    useState,
+    type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { Maximize2 } from 'lucide-react';
 
 import { catalogMediaUrl } from '@/api/catalog.api';
 import type { BatteryCard, StationKind } from '@/api/production.api';
+import { Modal } from '@/components/ui';
+
+import { StationButton } from './StationButton';
 
 // The panel's own viewer and the same lazy chunk: three.js reaches a station
 // only when an article with a model is on screen.
@@ -26,7 +39,8 @@ interface BatteryPreviewProps {
     /**
      * The scan view's size since «СК-17»: the height of the column it sits in
      * and nothing of its own, the picture contained in it — on one screen the
-     * tile beside it decides the height, never the model.
+     * tile beside it decides the height, never the model. A press opens the
+     * picture on the whole screen («Р-27x»).
      */
     fill?: boolean;
     /**
@@ -34,6 +48,11 @@ interface BatteryPreviewProps {
      * Every station caller passes it; the panel, which has no stage, does not.
      */
     stage?: StationKind | null;
+    /**
+     * What the picture stands beside: a new value closes the whole-screen
+     * picture, so the next scan's answer is never read behind it.
+     */
+    closeOn?: unknown;
 }
 
 const WIDE_HEIGHT = 'h-[clamp(224px,45vh,420px)]';
@@ -45,6 +64,11 @@ const WIDE_HEIGHT = 'h-[clamp(224px,45vh,420px)]';
  * The model turns for its first seconds and then holds still (`autoRotate`,
  * `useModelScene`): a tablet that spun a model all shift would warm its GPU
  * for a picture nobody is looking at after the first glance.
+ *
+ * «Р-27x» (14.12.2026): beside a card the model is a picture and nothing else.
+ * On the small tablet its legend and its button wrapped to five lines and left
+ * the model a strip 20 px high; both are on the whole-screen picture now, one
+ * press away, and that is where the model is turned by hand.
  */
 export default function BatteryPreview({
     batteryId,
@@ -54,15 +78,51 @@ export default function BatteryPreview({
     wide = false,
     fill = false,
     stage = null,
+    closeOn,
 }: BatteryPreviewProps) {
     const height = fill ? 'h-full' : wide ? WIDE_HEIGHT : 'h-56';
     const model = catalogMediaUrl('battery', batteryId, 'model3d', media?.model3d);
+    const photo = catalogMediaUrl('battery', batteryId, 'photo', media?.photo);
+
+    const picture = model ?? photo;
+    if (fill && picture) {
+        return (
+            <PressToEnlarge key={picture} name={name} closeOn={closeOn}>
+                {(whole) =>
+                    model ? (
+                        <Suspense
+                            fallback={
+                                <div className="flex h-full w-full items-center justify-center rounded-lg border border-line bg-surface p-2 text-center text-base text-ink-muted">
+                                    Модель відкривається
+                                </div>
+                            }
+                        >
+                            <ModelViewer
+                                url={model}
+                                autoRotate
+                                compact
+                                fill
+                                bare={!whole}
+                                stage={stage}
+                            />
+                        </Suspense>
+                    ) : (
+                        <img
+                            src={picture}
+                            alt={`Фото: ${name}`}
+                            className="h-full w-full rounded-lg border border-line bg-surface object-contain"
+                        />
+                    )
+                }
+            </PressToEnlarge>
+        );
+    }
     if (model) {
         return (
             <Suspense
                 fallback={
                     <div
-                        className={`flex ${fill || wide ? `${height} w-full` : 'h-56'} items-center justify-center rounded-lg border border-line bg-surface text-base text-ink-muted`}
+                        className={`flex ${wide ? `${height} w-full` : 'h-56'} items-center justify-center rounded-lg border border-line bg-surface text-base text-ink-muted`}
                     >
                         Модель відкривається
                     </div>
@@ -74,13 +134,11 @@ export default function BatteryPreview({
                     autoRotate
                     compact
                     heightClass={wide ? WIDE_HEIGHT : undefined}
-                    fill={fill}
                     stage={stage}
                 />
             </Suspense>
         );
     }
-    const photo = catalogMediaUrl('battery', batteryId, 'photo', media?.photo);
     if (photo) {
         return (
             <img
@@ -93,4 +151,81 @@ export default function BatteryPreview({
     return sayWhenNone ? (
         <p className="text-lg text-ink-muted">Моделі й фото цього виробу ще немає.</p>
     ) : null;
+}
+
+interface PressToEnlargeProps {
+    name: string;
+    closeOn: unknown;
+    /** The picture; `whole` is true while it has the whole screen. */
+    children: (whole: boolean) => ReactNode;
+}
+
+/**
+ * One picture in two places: its box beside the card, and the whole screen
+ * after a press.
+ *
+ * The picture is drawn into an element of its own, and that element is moved
+ * between the two. Drawn twice, the model would hold two WebGL contexts on a
+ * tablet that has memory for one, and drawn afresh it would read and unpack
+ * the file again on every press.
+ */
+function PressToEnlarge({ name, closeOn, children }: PressToEnlargeProps) {
+    const [whole, setWhole] = useState(false);
+    const [picture] = useState(() => {
+        const element = document.createElement('div');
+        element.className = 'h-full w-full';
+        return element;
+    });
+    const box = useRef<HTMLDivElement>(null);
+    const wholeBox = useCallback(
+        (element: HTMLDivElement | null) => {
+            element?.appendChild(picture);
+        },
+        [picture],
+    );
+    useLayoutEffect(() => {
+        if (!whole) box.current?.appendChild(picture);
+    }, [whole, picture]);
+
+    const [seen, setSeen] = useState(closeOn);
+    if (seen !== closeOn) {
+        setSeen(closeOn);
+        setWhole(false);
+    }
+
+    const close = () => setWhole(false);
+    return (
+        <div className="relative h-full w-full">
+            <div ref={box} className="h-full w-full" />
+            <button
+                type="button"
+                aria-label={`Відкрити на весь екран: ${name}`}
+                className="absolute inset-0 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                onClick={() => setWhole(true)}
+            >
+                <Maximize2
+                    aria-hidden="true"
+                    className="absolute right-1.5 bottom-1.5 size-8 rounded-md border border-line bg-surface p-1.5 text-ink"
+                />
+            </button>
+            {createPortal(children(whole), picture)}
+            <Modal
+                isOpen={whole}
+                onClose={close}
+                placement="fullscreen"
+                chrome={false}
+                ariaLabel={name}
+            >
+                <div className="flex h-dvh flex-col gap-[1.5vmin] bg-surface p-[2vmin]">
+                    <div className="flex shrink-0 items-center justify-between gap-[2vmin]">
+                        <h2 className="min-w-0 break-words text-st-title font-bold text-ink">
+                            {name}
+                        </h2>
+                        <StationButton onClick={close}>Закрити</StationButton>
+                    </div>
+                    <div ref={wholeBox} className="min-h-0 flex-1" />
+                </div>
+            </Modal>
+        </div>
+    );
 }

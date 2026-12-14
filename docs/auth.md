@@ -2972,7 +2972,7 @@ the resolve test is there so the column cannot rot again.
 | `post_deletion_decided` | Рішення щодо вашого запиту про посаду | important | — | **no** | `post_requests._tell_the_asker` |
 | `model_processed` | 3D-модель оброблено | important | — | **no** | `model_worker._tell_the_uploader` (the uploader alone; nothing without a bot chat — the panel is the channel) |
 | `worker_starts_today` | Сьогодні виходять на роботу | routine | `REGISTER_WORKERS` | yes | `employment_dates.unarchive_started` |
-| `order_placed` | Нове замовлення | important | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` (never to the actor) |
+| `order_placed` | Нове замовлення | important | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` (never to the actor; only a senior's rank or an office post, whatever rights a line worker was given by hand, and no outside partner: `hears_of_orders`, 14.12.2026) |
 | `order_changed` | Замовлення змінено | important | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` (the difference in words, `order_reads.change_line`) |
 | `order_shipped` | Замовлення відвантажено | routine | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` |
 | `order_cancelled` | Замовлення скасовано | important | `MANAGE_ORDERS`, `SUBMIT_REPORTS`, `MANAGE_PRODUCTION` | yes | `order_service.announce` (with the reason) |

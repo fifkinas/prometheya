@@ -226,7 +226,7 @@ describe('AssemblyStation', () => {
                 <AssemblyStation code="asm_1" view={assemblyView()} />
             </QueryClientProvider>,
         );
-        await userEvent.click(await screen.findByRole('button', { name: 'За замовленням' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Замовлення' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
             'Сервер тимчасово не відповідає',
@@ -632,7 +632,7 @@ describe('AssemblyStation', () => {
         ).toBeInTheDocument();
 
         // Back at the pick: the notice in place of the card, no ticks, no button for the order.
-        await user.click(screen.getByRole('button', { name: 'За замовленням' }));
+        await user.click(screen.getByRole('button', { name: 'Замовлення' }));
         const notice = await screen.findByRole('status', { name: 'Друк за замовленням закрито' });
         expect(notice).toHaveTextContent('Замовлення № 41 закрито для друку');
         expect(notice).toHaveTextContent(
@@ -662,7 +662,7 @@ describe('AssemblyStation', () => {
         await tickAll(user);
         await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
         await screen.findByText(/Останні етикетки замовлення № 41/);
-        await user.click(screen.getByRole('button', { name: 'За замовленням' }));
+        await user.click(screen.getByRole('button', { name: 'Замовлення' }));
 
         // «СК-19»: nothing is picked until the tap — the button names the product.
         expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
@@ -672,10 +672,7 @@ describe('AssemblyStation', () => {
             }),
         );
 
-        expect(screen.getByRole('button', { name: 'За виробом' })).toHaveAttribute(
-            'aria-pressed',
-            'true',
-        );
+        expect(screen.getByRole('button', { name: 'Назад до замовлень' })).toBeInTheDocument();
         expect(screen.getByTestId('run-article-band')).toHaveTextContent('16S2P Scooter');
         const boxes = screen.getAllByRole('checkbox');
         expect(boxes).not.toHaveLength(0);
@@ -785,7 +782,7 @@ describe('AssemblyStation', () => {
         await tickAll(user);
         await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
         await screen.findByText(/Останні етикетки замовлення № 41/);
-        await user.click(screen.getByRole('button', { name: 'За замовленням' }));
+        await user.click(screen.getByRole('button', { name: 'Замовлення' }));
         await screen.findByRole('status', { name: 'Друк за замовленням закрито' });
 
         // A pack went to «Брак»: the next poll reads one left again.
@@ -839,10 +836,7 @@ describe('AssemblyStation', () => {
 
         await waitFor(() => expect(read).toHaveBeenCalled());
         expect(await screen.findByRole('button', { name: CURRENT_OFFER })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'За виробом' })).toHaveAttribute(
-            'aria-pressed',
-            'true',
-        );
+        expect(screen.getByRole('button', { name: 'Назад до замовлень' })).toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }),
         ).not.toBeInTheDocument();
@@ -895,7 +889,9 @@ describe('AssemblyStation', () => {
         expect(
             await screen.findByText('Замовлень у роботі немає — зверніться до бригадира.'),
         ).toBeInTheDocument();
-        expect(screen.queryByRole('tab', { name: 'За виробом' })).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Друк без замовлення' }),
+        ).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: '16S2P Scooter' })).not.toBeInTheDocument();
     });
 
@@ -1188,7 +1184,7 @@ describe('AssemblyStation «Передрукувати» from the server («ДР
         renderStation();
 
         await waitFor(() => expect(productionApi.getTableLabels).toHaveBeenCalled());
-        await screen.findByRole('button', { name: 'За замовленням' });
+        await screen.findByRole('button', { name: 'Замовлення' });
         expect(screen.queryByRole('button', { name: 'Передрукувати' })).toBeNull();
     });
 

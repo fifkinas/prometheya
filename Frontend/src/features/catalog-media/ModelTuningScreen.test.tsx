@@ -67,6 +67,7 @@ function aScene(pids: number[]): ModelScene {
         showAll: vi.fn(),
         hideAll: vi.fn(),
         goHome: vi.fn(),
+        refit: vi.fn(),
         parts: pids.map((pid) => ({ pid, layer: 'other', name: null })),
         stageViews: null,
         setPartStates,

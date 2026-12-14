@@ -327,9 +327,13 @@ export default function StationPerson({ view }: { view: StationView }) {
             className="@container flex h-full min-h-0 min-w-0 flex-col gap-[1.6vmin] overflow-hidden rounded-lg border border-line bg-surface px-[2vmin] py-[1.8vmin] landscape:-ml-[1vmin] landscape:mr-[calc(2.7*var(--text-st-body)_-_14.5px_-_2vmin)]"
         >
             <div className="flex min-w-0 shrink-0 items-center gap-[1.6vmin]">
-                <Avatar name={bound.full_name} size="lg" />
+                {/* «Р-27x»: beside an open confirm card the column is narrow;
+                    the whole name outranks its initials. */}
+                <div className="shrink-0 @max-[230px]:hidden">
+                    <Avatar name={bound.full_name} size="lg" />
+                </div>
                 <div className="min-w-0">
-                    <p className="truncate text-st-header font-semibold text-ink">
+                    <p className="truncate text-st-header font-semibold text-ink @max-[230px]:line-clamp-2 @max-[230px]:whitespace-normal">
                         {bound.full_name}
                     </p>
                     {bound.post_label && (

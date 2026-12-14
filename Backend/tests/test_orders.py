@@ -184,6 +184,24 @@ async def test_placing_numbers_the_order_and_tells_three_audiences_not_the_place
     assert any(f"№ {order['id']}" in row.description for row in journal)
 
 
+async def test_a_new_order_is_told_to_the_seniors_and_above_and_to_nobody_below(
+    client, auth_cookie, make_worker, bundle, director, sent, db
+):
+    """The owner, 14.12.2026: «тільки керівництву, старшим і вище» — a right given by hand is not enough."""
+    await make_worker("senior", tg_chat_id="4400011")
+    await make_worker("shift_lead", tg_chat_id="4400012")
+    await make_worker("worker", tg_chat_id="4400013", granted_permissions=["submit_reports"])
+    await a_partner(make_worker, bundle, "4400014", name="Інший Партнер")
+    card = await a_card(db)
+
+    answer = await place(client, auth_cookie, director, [{"battery_id": card.id, "quantity": 10}])
+
+    assert answer.status_code == 200, answer.text
+    chats, _ = sent[0]
+    assert {"4400011", "4400012"} <= chats
+    assert not {"4400013", "4400014"} & chats
+
+
 async def test_a_correction_is_a_numbered_difference_in_words(
     db, client, auth_cookie, partner, director, sent
 ):

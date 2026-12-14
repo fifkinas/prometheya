@@ -15,6 +15,7 @@ const setLayerHidden = vi.fn();
 const showAll = vi.fn();
 const hideAll = vi.fn();
 const goHome = vi.fn();
+const refit = vi.fn();
 const setPartStates = vi.fn();
 
 function aGroup(code: string, label: string, parts: number) {
@@ -46,6 +47,7 @@ function aScene(over: Partial<ModelScene> = {}): ModelScene {
         showAll,
         hideAll,
         goHome,
+        refit,
         parts: [],
         stageViews: null,
         setPartStates,
@@ -244,6 +246,29 @@ describe('the model on a station, in its stage view («Р-25g-c»)', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Вигляд зварювання' }));
         expect(lastStates().get(3)).toBe('ghost');
         expect(screen.getByRole('button', { name: 'Увесь виріб' })).toBeInTheDocument();
+    });
+
+    it('is the model alone beside a card, and framed afresh on the whole screen («Р-27x»)', async () => {
+        vi.mocked(useModelScene).mockReturnValue(aStationScene());
+        const beside = <ModelViewer url="/model" compact fill bare stage="welding" />;
+        const whole = <ModelViewer url="/model" compact fill stage="welding" />;
+        const { rerender } = render(beside);
+
+        // The table's view, without the lines that took the model's height.
+        expect(lastStates().get(3)).toBe('ghost');
+        expect(screen.queryByRole('button', { name: 'Увесь виріб' })).toBeNull();
+        expect(screen.queryByText(/Вигляд «Зварювання»/)).toBeNull();
+        expect(refit).not.toHaveBeenCalled();
+
+        rerender(whole);
+        expect(refit).toHaveBeenCalledTimes(1);
+        await userEvent.click(screen.getByRole('button', { name: 'Увесь виріб' }));
+        expect(lastStates().size).toBe(0);
+
+        // Back beside the card: the table's own view again, framed for the small box.
+        rerender(beside);
+        expect(refit).toHaveBeenCalledTimes(2);
+        expect(lastStates().get(3)).toBe('ghost');
     });
 
     it.each([

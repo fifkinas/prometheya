@@ -573,7 +573,8 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         ),
         mutable=True,
         sent_by="order_service.announce",
-        audience_note="MANAGE_ORDERS, SUBMIT_REPORTS or MANAGE_PRODUCTION holders, never the placer",
+        audience_note="MANAGE_ORDERS, SUBMIT_REPORTS or MANAGE_PRODUCTION holders of a senior's "
+        "or an office post (`order_service.hears_of_orders`), never the placer",
     ),
     NotificationKind(
         code="order_changed",

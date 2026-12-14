@@ -69,8 +69,10 @@ function hmOf(at: number): string {
     });
 }
 
+// Upright the row may grow: the printer's line with what to do is three or four
+// lines in what «Що робити?» and the break leave of 800 px, and there is height.
 const STRIP_ROW =
-    'flex h-[clamp(44px,6vmin,64px)] min-w-0 items-center gap-[2vmin] overflow-hidden whitespace-nowrap text-st-body';
+    'flex h-[clamp(44px,6vmin,64px)] portrait:h-auto portrait:min-h-[clamp(44px,6vmin,64px)] min-w-0 items-center gap-[2vmin] overflow-hidden whitespace-nowrap text-st-body';
 
 /**
  * «ПГ-5b»: which card of «Допомога за столом» a printer that will not print

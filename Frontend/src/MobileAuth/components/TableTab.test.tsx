@@ -496,7 +496,7 @@ describe('TableTab', () => {
         expect(
             await screen.findByText('Друк за замовленням — на планшеті столу'),
         ).toBeInTheDocument();
-        expect(screen.getByText(/на вкладці «За замовленням»/)).toBeInTheDocument();
+        expect(screen.getByText(/у списку «Замовлення»/)).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Друкувати/ })).toBeNull();
         expect(screen.queryByLabelText('Кількість етикеток')).toBeNull();
         expect(productionApi.getMyTableBatteries).not.toHaveBeenCalled();

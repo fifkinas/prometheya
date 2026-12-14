@@ -137,8 +137,7 @@ describe('the run card at the assembly table («ДР-2»)', () => {
         expect(within(card).getByText('друкується')).toBeInTheDocument();
         expect(within(card).getByRole('button', { name: 'Зупинити друк' })).toBeEnabled();
         // A table with an open run decides it before it starts another.
-        expect(screen.getByRole('button', { name: 'За замовленням' })).toBeDisabled();
-        expect(screen.getByRole('button', { name: 'За виробом' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Замовлення' })).toBeDisabled();
     });
 
     it('opens on the table’s unfinished run and follows it every second to done', async () => {
@@ -171,7 +170,7 @@ describe('the run card at the assembly table («ДР-2»)', () => {
             await vi.advanceTimersByTimeAsync(3_000);
         });
         expect(getLabelRun.mock.calls.length).toBe(calls);
-        expect(screen.getByRole('button', { name: 'За замовленням' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Замовлення' })).toBeEnabled();
     });
 
     it('says nothing about paper for a printer that reports every label', async () => {
@@ -311,8 +310,7 @@ describe('the run card at the assembly table («ДР-2»)', () => {
 
         await screen.findByRole('heading', { name: /^Друк зупинився на №\s6232$/ });
 
-        expect(screen.getByRole('button', { name: 'За замовленням' })).toBeDisabled();
-        expect(screen.getByRole('button', { name: 'За виробом' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Замовлення' })).toBeDisabled();
         expect(screen.queryByRole('button', { name: /^Друкувати/ })).not.toBeInTheDocument();
     });
 

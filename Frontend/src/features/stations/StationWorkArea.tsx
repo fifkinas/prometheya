@@ -17,6 +17,11 @@ import { STATION_WORK_MAIN } from './stationStyles';
  * moved the work to another parent, React mounted it afresh, and the last
  * scan's card played its sound and its red flash again: on 28.11.2026 the
  * person who sat down was greeted by the previous person's refusal.
+ *
+ * «Р-27x» (P-212, 14.12.2026): while the confirm card is open on a screen
+ * that is short of room (`st-short`), the person column gives up a third of
+ * its width. The product's picture is what the card is opened for, and on the
+ * 11" tablet it was 20 mm wide.
  */
 export default function StationWorkArea({
     view,
@@ -30,7 +35,7 @@ export default function StationWorkArea({
         <div
             className={`${STATION_WORK_MAIN} grid gap-[2vmin] ${
                 held
-                    ? 'grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] min-[1600px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] portrait:grid-cols-1 portrait:grid-rows-[minmax(0,1fr)_auto]'
+                    ? 'grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] min-[1600px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] portrait:grid-cols-1 portrait:grid-rows-[minmax(0,1fr)_auto] landscape:st-short:grid-cols-[minmax(0,2.9fr)_minmax(0,1fr)]'
                     : 'grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]'
             }`}
         >

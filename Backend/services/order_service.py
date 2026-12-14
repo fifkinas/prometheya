@@ -34,6 +34,7 @@ from sqlalchemy.orm import selectinload
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.notification_kinds import audience, kind
 from core.permissions import Permission
+from core.role_registry import get_role
 from core.route import FULL_ROUTE, Route, stage_word
 from core.security import permissions_for
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
@@ -1612,6 +1613,20 @@ async def delete_truck_file(
     await db.commit()
 
 
+def hears_of_orders(worker: Worker, code: str) -> bool:
+    """Management, the seniors and everybody above them (the owner, 14.12.2026).
+
+    A right is handed out one person at a time, so a right alone would let a
+    line worker's phone hear of every customer's order. The post decides: a
+    senior's rank or an office post. An outside partner still hears that his
+    order was shipped, but a new order is the plant's own news.
+    """
+    role = get_role(worker.system_role)
+    if role is None or (role.is_external and code == "order_placed"):
+        return False
+    return role.rank >= 1 or role.is_management
+
+
 async def announce(
     db: AsyncSession,
     code: str,
@@ -1619,14 +1634,15 @@ async def announce(
     text: str,
     background_tasks: BackgroundTasks,
 ) -> None:
-    """Everyone the kind is offered to, minus the actor and whoever muted it."""
+    """Whom the kind is offered to and `hears_of_orders`, minus the actor and whoever muted it."""
     entry = kind(code)
     if entry is None:
         raise ValueError(f"unknown notification kind {code!r}")
     audience_by_id: dict[int, Worker] = {}
     for right in audience(entry):
         for worker in await workers_with_permission(db, right, exclude_id=actor.id):
-            audience_by_id[worker.id] = worker
+            if hears_of_orders(worker, code):
+                audience_by_id[worker.id] = worker
     chat_ids = await filter_chats(db, code, audience_by_id.values())
     if not chat_ids:
         return

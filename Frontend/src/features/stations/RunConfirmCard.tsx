@@ -51,6 +51,9 @@ const BODY = [
     // From 1200 px the halves are equal there: the quantity and «Ні, інший виріб» share one line.
     'min-[1200px]:st-short:grid-cols-2',
     'st-tight:gap-x-[12px] st-tight:gap-y-[4px] st-tight:py-[4px]',
+    // «Р-27x»: in landscape the halves are equal at any width, so the quantity
+    // and «Ні, інший виріб» share one line and the picture has the height of two.
+    'landscape:st-short:grid-cols-[minmax(0,13fr)_minmax(0,12fr)]',
     // The scrollbar's 12 px gutter is taken out of the padding, not out of the rows.
     'pr-[max(0px,calc(2vmin-12px))]',
     STATION_SCROLL,
@@ -59,7 +62,7 @@ const BODY = [
 const STEP =
     'grid size-[clamp(48px,7vmin,72px)] st-tight:size-[48px] shrink-0 place-items-center rounded-full border-2 border-line-strong bg-surface text-st-header font-bold text-ink active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
 const QUANTITY =
-    'h-[clamp(48px,7vmin,72px)] st-tight:h-[48px] w-[5ch] rounded-md border-2 border-line-strong bg-surface text-center text-st-title font-bold tnum text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent aria-[invalid=true]:border-danger';
+    'h-[clamp(48px,7vmin,72px)] st-tight:h-[48px] w-[5ch] st-tight:w-[4ch] rounded-md border-2 border-line-strong bg-surface text-center text-st-title font-bold tnum text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent aria-[invalid=true]:border-danger';
 
 interface RunConfirmCardProps {
     subject: RunSubject;

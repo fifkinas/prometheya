@@ -77,6 +77,51 @@ const LIGHT = {
 const KEY_POSITION = new Vector3(3, 5, 4);
 const HOME_DIRECTION = new Vector3(1, 0.6, 1).normalize();
 
+/** How far the camera stands from a turning pack, and how far below its middle it looks. */
+export interface TurntableFit {
+    distance: number;
+    drop: number;
+}
+
+/**
+ * The closest camera that keeps every corner of a pack on the glass through a
+ * whole turn on its vertical axis.
+ *
+ * The four upper and four lower corners run along two circles. Each step of
+ * the circle is written in the camera's own axes (right, up, towards), and a
+ * point fits when the depth in front of it times the tangent of the half
+ * angle is not shorter than the point stands off the middle of the picture.
+ * The near lower corner is what runs out of room first, so the camera looks a
+ * little under the middle: that alone is a fifth of the picture's size. The
+ * 6 % over is the holder, which stands out past the cells the box was measured on.
+ */
+export function turntableFit(size: Vector3, fovV: number, fovH: number): TurntableFit {
+    const rim = Math.hypot(size.x, size.z) / 2;
+    const sin = HOME_DIRECTION.y;
+    const cos = Math.sqrt(1 - sin * sin);
+    const tanV = Math.tan(fovV / 2);
+    const tanH = Math.tan(fovH / 2);
+    let best: TurntableFit = { distance: Number.POSITIVE_INFINITY, drop: 0 };
+    for (let part = 0; part <= 8; part += 1) {
+        const drop = (size.y * part) / 20;
+        let distance = 0;
+        for (let step = 0; step < 72; step += 1) {
+            const angle = (step * Math.PI) / 36;
+            const right = Math.abs(rim * Math.sin(angle));
+            const near = rim * Math.cos(angle);
+            for (const y of [size.y / 2 + drop, drop - size.y / 2]) {
+                const up = Math.abs(y * cos - near * sin);
+                const towards = near * cos + y * sin;
+                distance = Math.max(distance, towards + right / tanH, towards + up / tanV);
+            }
+        }
+        if (distance < best.distance) best = { distance, drop };
+    }
+    return best.distance > 0
+        ? { ...best, distance: best.distance * 1.06 }
+        : { distance: 1, drop: 0 };
+}
+
 /** The card picture is square whatever shape the panel is. */
 const SNAPSHOT_SIDE = 512;
 
@@ -184,6 +229,8 @@ export interface ModelScene {
     showAll: () => void;
     hideAll: () => void;
     goHome: () => void;
+    /** The box changed for good: frame the model in it afresh, whoever turned it before. */
+    refit: () => void;
     /**
      * Every part the scene can paint one by one: its glTF node index (the
      * stamp `extras.pid`, else the loader's own record) and the layer the
@@ -228,6 +275,8 @@ interface Stage {
     frameBox: { min: number[]; max: number[] } | null;
     home: { position: Vector3; target: Vector3 } | null;
     touched: boolean;
+    /** Reads the box again and frames the model in it, unless the camera was taken. */
+    resize: (() => void) | null;
     pending: number;
     disposed: boolean;
     /**
@@ -583,6 +632,7 @@ export function useModelScene({
             frameBox: null,
             home: null,
             touched: false,
+            resize: null,
             pending: 0,
             disposed: false,
             retired: [],
@@ -639,27 +689,26 @@ export function useModelScene({
          */
         const frame = () => {
             if (!stage.model) return;
-            const centre = new Vector3();
-            let radius: number;
-            if (stage.frameBox) {
-                const sphere = new Box3(
-                    new Vector3().fromArray(stage.frameBox.min),
-                    new Vector3().fromArray(stage.frameBox.max),
-                ).getBoundingSphere(new Sphere());
-                centre.copy(sphere.center);
-                radius = sphere.radius;
-            } else {
-                const sphere = new Box3()
-                    .setFromObject(stage.model)
-                    .getBoundingSphere(new Sphere());
-                centre.copy(sphere.center);
-                radius = sphere.radius;
-            }
-            if (!(radius > 0)) radius = 1;
+            const box = stage.frameBox
+                ? new Box3(
+                      new Vector3().fromArray(stage.frameBox.min),
+                      new Vector3().fromArray(stage.frameBox.max),
+                  )
+                : new Box3().setFromObject(stage.model);
+            const sphere = box.getBoundingSphere(new Sphere());
+            const centre = sphere.center;
+            const radius = sphere.radius > 0 ? sphere.radius : 1;
 
             const fovV = MathUtils.degToRad(camera.fov);
             const fovH = 2 * Math.atan(Math.tan(fovV / 2) * camera.aspect);
-            const distance = (radius / Math.sin(Math.min(fovV, fovH) / 2)) * 1.02;
+            // «Р-27x»: at a station the pack only turns on its own axis, so
+            // the sphere's empty poles are room given away on a small glass.
+            // Asked of the prop, not of `controls`: the turn stops by itself, and a
+            // picture opened whole after that is the same picture.
+            const { distance, drop } = autoRotateRef.current
+                ? turntableFit(box.getSize(new Vector3()), fovV, fovH)
+                : { distance: (radius / Math.sin(Math.min(fovV, fovH) / 2)) * 1.02, drop: 0 };
+            centre.y -= drop;
             camera.near = distance / 100;
             camera.far = distance * 100;
             camera.updateProjectionMatrix();
@@ -689,13 +738,16 @@ export function useModelScene({
             if (stage.model && !stage.touched) frame();
             requestRender();
         };
+        stage.resize = resize;
         const observer = new ResizeObserver(resize);
         observer.observe(container);
 
         const markTouched = () => {
             stage.touched = true;
         };
-        renderer.domElement.addEventListener('pointerdown', markTouched, { once: true });
+        // Not `once`: a picture opened whole is framed afresh (`refit`), and
+        // the next hand on it takes the camera again.
+        renderer.domElement.addEventListener('pointerdown', markTouched);
 
         /**
          * A pick: a press let go within 300 ms and 6 px of where it started —
@@ -965,6 +1017,13 @@ export function useModelScene({
         stage.renderer.render(stage.scene, stage.camera);
     }, []);
 
+    const refit = useCallback(() => {
+        const stage = stageRef.current;
+        if (!stage) return;
+        stage.touched = false;
+        stage.resize?.();
+    }, []);
+
     return {
         status,
         error,
@@ -979,6 +1038,7 @@ export function useModelScene({
         showAll,
         hideAll,
         goHome,
+        refit,
         parts,
         stageViews,
         setPartStates,

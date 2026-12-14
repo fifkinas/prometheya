@@ -40,6 +40,13 @@ export interface ModelViewerProps {
      */
     fill?: boolean | undefined;
     /**
+     * The model and nothing around it: no legend, no button («Р-27x»). A
+     * station's card gives it a small box, and every line under the canvas
+     * came out of the model's own height. Turned off while the same viewer
+     * stands on the whole screen, where the model is framed afresh.
+     */
+    bare?: boolean | undefined;
+    /**
      * The table's stage («Р-25g-c»). With a stage whose view the file
      * carries, the model opens in that view, a legend names the shown layers,
      * one button toggles the whole product and a touch on a part names it.
@@ -79,6 +86,7 @@ export default function ModelViewer({
     compact = false,
     heightClass,
     fill = false,
+    bare = false,
     stage = null,
 }: ModelViewerProps) {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -96,7 +104,7 @@ export default function ModelViewer({
         onPick: stage ? onPick : undefined,
     });
     const { status, error, warning, groups, hidden, shown, total, unplaced, unknownParts } = scene;
-    const { parts, stageViews, setPartStates } = scene;
+    const { parts, stageViews, setPartStates, refit } = scene;
     const height = fill ? 'min-h-0 flex-1' : (heightClass ?? (compact ? 'h-56' : 'h-72'));
 
     // «ВТК» checks the whole pack, so it has no view to open in.
@@ -113,6 +121,25 @@ export default function ModelViewer({
         if (view === null) return;
         setPartStates(wholeProduct ? new Map() : ownFromView(parts, view));
     }, [view, wholeProduct, parts, setPartStates]);
+
+    // Between the card and the whole screen the box changes for good, so the
+    // model is framed again, even after a hand has turned it.
+    const framedBare = useRef(bare);
+    useEffect(() => {
+        if (framedBare.current === bare) return;
+        framedBare.current = bare;
+        refit();
+    }, [bare, refit]);
+    // A card's picture is the table's own view, whatever was pressed on the
+    // whole screen.
+    const [shownBare, setShownBare] = useState(bare);
+    if (shownBare !== bare) {
+        setShownBare(bare);
+        if (bare) {
+            setWholeProduct(false);
+            setPicked(null);
+        }
+    }
 
     useEffect(() => {
         if (picked === null) return;
@@ -189,7 +216,7 @@ export default function ModelViewer({
                 )}
             </div>
 
-            {view !== null && stage && isEditableStage(stage) && (
+            {view !== null && !bare && stage && isEditableStage(stage) && (
                 <div className="flex shrink-0 items-center justify-between gap-3">
                     <p className="min-w-0 text-sm text-ink-muted">
                         {wholeProduct

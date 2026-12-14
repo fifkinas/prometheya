@@ -1229,6 +1229,8 @@ const CONFIRM_VIEWPORTS = [
     { width: 1280, height: 700 },
     { width: 1280, height: 800 },
     { width: 1024, height: 600 },
+    // The 11" tablet on the plant's assembly table, with the browser's own bar («Р-27x»).
+    { width: 962, height: 601 },
     // Past the six of P-178 D4: the height the director's video shows (the
     // quantity still under the ticks, so over 700), and the floor of D1.
     { width: 1280, height: 720 },

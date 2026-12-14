@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import BatteryPreview from './BatteryPreview';
@@ -8,13 +9,20 @@ vi.mock('@/features/catalog-media/ModelViewer', () => ({
     default: ({
         url,
         heightClass,
+        bare,
         stage,
     }: {
         url: string;
         heightClass?: string;
+        bare?: boolean;
         stage?: string | null;
     }) => (
-        <div data-testid="model-viewer" data-height={heightClass ?? ''} data-stage={stage ?? ''}>
+        <div
+            data-testid="model-viewer"
+            data-height={heightClass ?? ''}
+            data-stage={stage ?? ''}
+            data-bare={String(bare ?? false)}
+        >
             {url}
         </div>
     ),
@@ -57,6 +65,52 @@ describe('BatteryPreview — the size of the article on a station («У-4c»)', 
         const photo = screen.getByRole('img', { name: 'Фото: 13S4P Ebike' });
         expect(photo).toHaveClass(WIDE, 'w-full');
         expect(photo).not.toHaveClass('h-56');
+    });
+
+    it('opens the model on the whole screen at a press, and it is the same viewer («Р-27x»)', async () => {
+        const user = userEvent.setup();
+        render(<Preview batteryId={7} name="13S4P Ebike" media={MODEL} fill stage="assembly" />);
+        const beside = await screen.findByTestId('model-viewer');
+        expect(beside).toHaveAttribute('data-bare', 'true');
+
+        await user.click(
+            screen.getByRole('button', { name: 'Відкрити на весь екран: 13S4P Ebike' }),
+        );
+        const whole = within(screen.getByRole('dialog', { name: '13S4P Ebike' }));
+        // Moved, not drawn twice: a tablet has memory for one WebGL context.
+        expect(whole.getByTestId('model-viewer')).toBe(beside);
+        expect(screen.getAllByTestId('model-viewer')).toHaveLength(1);
+        expect(beside).toHaveAttribute('data-bare', 'false');
+
+        await user.click(whole.getByRole('button', { name: 'Закрити' }));
+        expect(screen.getByTestId('model-viewer')).toBe(beside);
+        expect(beside).toHaveAttribute('data-bare', 'true');
+    });
+
+    it('opens the photograph on the whole screen when there is no model', async () => {
+        const user = userEvent.setup();
+        render(<Preview batteryId={7} name="13S4P Ebike" media={PHOTO} fill />);
+
+        await user.click(
+            screen.getByRole('button', { name: 'Відкрити на весь екран: 13S4P Ebike' }),
+        );
+        const whole = within(screen.getByRole('dialog', { name: '13S4P Ebike' }));
+        expect(whole.getByRole('img', { name: 'Фото: 13S4P Ebike' })).toBeInTheDocument();
+    });
+
+    it('closes the whole screen when the next scan answers', async () => {
+        const user = userEvent.setup();
+        const card = (scan: number) => (
+            <Preview batteryId={7} name="13S4P Ebike" media={PHOTO} fill closeOn={scan} />
+        );
+        const { rerender } = render(card(1));
+        await user.click(
+            screen.getByRole('button', { name: 'Відкрити на весь екран: 13S4P Ebike' }),
+        );
+        expect(screen.getByRole('dialog', { name: '13S4P Ebike' })).toBeInTheDocument();
+
+        rerender(card(2));
+        expect(screen.queryByRole('dialog', { name: '13S4P Ebike' })).toBeNull();
     });
 
     it('hands the table stage to the viewer, and none from the panel («Р-25g-c»)', async () => {

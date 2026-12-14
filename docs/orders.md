@@ -578,7 +578,7 @@ refusal: `GET /auth/profile/table` carries `orders_only` (true at an assembly
 table in `order` mode), and the «Стіл» tab then shows «Друк за замовленням — на
 планшеті столу» instead of the run form, because the phone's run never carries
 an order; inside «Мій кабінет» on the table's own screen the same card says to
-close the cabinet and use «За замовленням» (E1 (c), 05.10.2026).
+close the cabinet and pick in the list «Замовлення» (E1 (c), 05.10.2026).
 
 **The station's orders.** `GET /production/station/{code}/orders` (the station
 gate) — `{mode, orders}`: the placed orders, due first, each with its stock
@@ -590,8 +590,8 @@ no socket for it.
 
 **The run.** `POST /production/units` takes `order_id`; an order that is not
 `placed` is refused («Замовлення № {n} вже відвантажено або скасовано»), so is
-an article the order does not hold. The pick «За виробом» leaves `order_id`
-empty. The mint has no actor, so the order is named in the server's log line
+an article the order does not hold. The pick «Друк без замовлення» leaves
+`order_id` empty. The mint has no actor, so the order is named in the server's log line
 of the run, not in the journal.
 
 **The print by an order stops at its quantity («У-8», 16.11.2026; the owner's
@@ -646,7 +646,7 @@ and holds the button. The model turns for twelve seconds and stops.
 from the refusal `order_item_full` — one event for all three: the order's card
 closes with its ticks; after the page's own last run the printed-run pane heads
 with «Останні етикетки замовлення № {id}: «{article}» надруковано повністю —
-{q} з {q}.»; and the pick area «За замовленням» opens with a notice in place of
+{q} з {q}.»; and the pick area «Замовлення» opens with a notice in place of
 the card, until the assembler picks something. No band over the screen, no
 tone, no modal. Every article printed: «Замовлення № {id} закрито для друку» —
 ««{article}»: надруковано всі {q} шт. Більше за цим замовленням не друкуємо.
@@ -655,7 +655,7 @@ left: «Замовлення № {id}: «{article}» надруковано по
 цьому замовленні ще є що друкувати — виберіть виріб зі списку.» and the list
 under it. With the whole order printed, mode `both` and a current product in
 production, the notice carries one button «Далі — поточний виріб заводу:
-«{M}»»; the tap is the pick — the pane turns to «За виробом» and M's card opens
+«{M}»»; the tap is the pick — the pane turns to the articles and M's card opens
 with every tick empty (card В-123 ★ a, so «СК-19» stands). Mode `order`:
 «Виберіть наступне замовлення.» over the list. No current product: «Поточний
 виріб заводу не вибрано — зверніться до керівника зміни або старшого.» and no

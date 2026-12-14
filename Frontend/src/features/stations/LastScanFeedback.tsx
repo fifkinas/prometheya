@@ -617,6 +617,7 @@ export default function LastScanFeedback({
                             name={card.name}
                             media={card.media}
                             fill
+                            closeOn={feedback}
                             stage={stage}
                         />
                     </div>

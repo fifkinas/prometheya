@@ -14,15 +14,17 @@ test('assembly prints one label per unit on the MOCK printer, and a reprint keep
     await unlockStation(page, assembly.code, seed.kiosk_password);
     await expect(page.locator('header')).toContainText(assembly.label);
     // A free table's work area is its login code («СК-17»); the pick list
-    // is one press away. The seed made its battery the current article, and
+    // is behind «Замовлення». The seed made its battery the current article, and
     // since «СК-19» that is an offer, not the pick: the print stays disabled,
     // saying why, until the offer is tapped.
-    await page.getByRole('button', { name: 'За виробом' }).click();
+    await page.getByRole('button', { name: 'Замовлення', exact: true }).click();
+    await page.getByRole('button', { name: 'Друк без замовлення' }).click();
     const nothingPicked = page.getByRole('button', { name: 'Друкувати етикетки' });
     await expect(nothingPicked).toBeDisabled();
     await expect(page.getByText('Оберіть виріб — нічого не вибрано')).toBeVisible();
     await page.reload();
-    await page.getByRole('button', { name: 'За виробом' }).click();
+    await page.getByRole('button', { name: 'Замовлення', exact: true }).click();
+    await page.getByRole('button', { name: 'Друк без замовлення' }).click();
     await expect(nothingPicked).toBeDisabled();
     await page.getByRole('button', { name: `Поточний на заводі: ${seed.battery.name}` }).click();
     await expect(page.getByText('Оберіть виріб — нічого не вибрано')).toBeHidden();
