@@ -1,8 +1,8 @@
 """«Замовлення» — the orders from Dnipro («У-2», 02.10.2026).
 
 Every route here is behind MANAGE_ORDERS, the partner's one right and the
-director's; «Відвантажено», a shipment and its void («ЗВ-1») need
-APPROVE_ORDERS, the plant's acts. A truck's waybill number and scans
+director's; «Відвантажено», a shipment and its void («ЗВ-1») and the close by
+hand («ЗВ-9») need APPROVE_ORDERS, the plant's acts. A truck's waybill number and scans
 («ЗВ-6») open for either right: the director sends, the office attaches. The
 partner reaches these from the public internet by password + Telegram, the
 chain that already exists -- nothing here is LAN-bound and nothing here opens
@@ -115,6 +115,12 @@ class ShortageDraft(BaseModel):
 
 class CancelDraft(BaseModel):
     reason: str = Field(default="", max_length=1000)
+    # «ЗВ-9»: the reason off the list. An older tab sends none: «Інше».
+    kind: str = Field(default=order_service.CANCEL_OTHER, max_length=40)
+
+
+class CloseDraft(BaseModel):
+    reason: str = Field(default="", max_length=1000)
 
 
 class ShipmentLine(BaseModel):
@@ -147,14 +153,42 @@ async def _told(reason: str = "orders") -> None:
     await manager.notify_topic("production", reason)
 
 
+OrderList = Literal["placed", "shipped", "cancelled", "archived"]
+
+
 @router.get("", dependencies=[_orders_read])
 async def list_orders(
-    status: Literal["placed", "shipped", "cancelled"] = "placed",
+    status: OrderList = "placed",
+    q: str | None = Query(default=None, max_length=200),
+    date_from: date | None = None,
+    date_to: date | None = None,
+    limit: int = Query(default=order_reads.LIST_PAGE, ge=1, le=order_reads.LIST_LIMIT),
+    offset: int = Query(default=0, ge=0, le=100_000),
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_may_order),
 ) -> dict:
-    """One status at a time: in work by due date, the rest newest first."""
-    return {"status": "success", "data": await order_reads.list_orders(db, status)}
+    """One list at a time: in work by due date, the rest newest first.
+
+    «ЗВ-9»: `archived` is the archive of both closed statuses; the search, the
+    period and the page are the three closed lists', the orders in work are
+    always answered whole."""
+    return {
+        "status": "success",
+        "data": await order_reads.list_orders(
+            db, status, q=q, date_from=date_from, date_to=date_to, limit=limit, offset=offset
+        ),
+    }
+
+
+@router.get("/counts", dependencies=[_orders_read])
+async def count_orders(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """The numbers on the tabs («ЗВ-9»); `drafts` is the caller's own.
+
+    Declared before `/{order_id}`, for the reason `export.xlsx` is."""
+    return {"status": "success", "data": await order_reads.order_counts(db, current_user)}
 
 
 @router.get("/articles", dependencies=[_orders_read])
@@ -179,16 +213,25 @@ async def list_customers(
 
 @router.get("/export.xlsx", dependencies=[_orders_read])
 async def export_orders(
-    status: Literal["placed", "shipped", "cancelled"] = "placed",
+    status: OrderList = "placed",
+    q: str | None = Query(default=None, max_length=200),
+    date_from: date | None = None,
+    date_to: date | None = None,
+    limit: int = Query(default=order_reads.LIST_LIMIT, ge=1, le=order_reads.LIST_LIMIT),
+    offset: int = Query(default=0, ge=0, le=100_000),
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_may_order),
 ) -> StreamingResponse:
     """«Завантажити xlsx»: one line an order × an article, with the bar and the date («У-3»).
 
     Declared before `/{order_id}`: that path would otherwise take this one and
-    answer 422 for a number that is not one.
+    answer 422 for a number that is not one. The list's own selector («ЗВ-9»),
+    with the whole bound by default: a sheet has no second page to press for.
     """
-    headers, lines = order_reads.sheet_rows(await order_reads.list_orders(db, status))
+    orders = await order_reads.list_orders(
+        db, status, q=q, date_from=date_from, date_to=date_to, limit=limit, offset=offset
+    )
+    headers, lines = order_reads.sheet_rows(orders)
     return await excel_service.table_response("Замовлення", headers, lines, "Замовлення")
 
 
@@ -347,8 +390,57 @@ async def cancel_order(
 ) -> dict:
     """«Скасувати замовлення»: the placer while nothing is made, the plant any time."""
     order = await order_service.cancel_order(
+        db, order_id, current_user, data.reason, background_tasks, cancel_kind=data.kind
+    )
+    await _told()
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order.id, current_user),
+    }
+
+
+@router.post("/{order_id}/close", dependencies=[_orders_write])
+async def close_order(
+    order_id: int,
+    data: CloseDraft,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_ship),
+) -> dict:
+    """«Закрити замовлення»: by hand and with its reason, the rest left unsent («ЗВ-9»)."""
+    order = await order_service.close_order(
         db, order_id, current_user, data.reason, background_tasks
     )
+    await _told()
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order.id, current_user),
+    }
+
+
+@router.post("/{order_id}/archive", dependencies=[_orders_write])
+async def archive_order(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """«В архів»: a shipped or a cancelled order out of its list («ЗВ-9»)."""
+    order = await order_service.archive_order(db, order_id, current_user)
+    await _told()
+    return {
+        "status": "success",
+        "data": await order_reads.order_detail(db, order.id, current_user),
+    }
+
+
+@router.post("/{order_id}/unarchive", dependencies=[_orders_write])
+async def unarchive_order(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_order),
+) -> dict:
+    """«Повернути з архіву»: back to the list of its status («ЗВ-9»)."""
+    order = await order_service.unarchive_order(db, order_id, current_user)
     await _told()
     return {
         "status": "success",

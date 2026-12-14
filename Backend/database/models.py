@@ -934,6 +934,23 @@ class ProductionOrder(Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancelled_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     cancel_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # «ЗВ-9» (P-211): why it was cancelled, off a short list; NULL is an order
+    # cancelled before the list existed, whose `cancel_reason` says it all.
+    cancel_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # «ЗВ-9»: closed by hand with something still owed. The status is
+    # `shipped`, the quantities stay as ordered, and the reason says why.
+    closed_short: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false"), nullable=False
+    )
+    close_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # «ЗВ-9»: put away from the closed lists; only a shipped or a cancelled order.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_production_orders_archived_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+    archived_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     stock_status: Mapped[str] = mapped_column(String(8), server_default="unknown", nullable=False)
     stock_report: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     shortage_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
@@ -1001,6 +1018,64 @@ class ProductionOrder(Base):
             name="ck_production_orders_route_not_empty",
         ),
         UniqueConstraint("client_token", name="uq_production_orders_client_token"),
+        # «ЗВ-9»: a close by hand is a shipped order with its reason, and only that.
+        CheckConstraint(
+            "(NOT closed_short AND close_reason IS NULL) OR "
+            "(closed_short AND status = 'shipped' AND close_reason IS NOT NULL "
+            "AND char_length(btrim(close_reason)) >= 1)",
+            name="ck_production_orders_closed_short",
+        ),
+        CheckConstraint(
+            "cancel_kind IS NULL OR (status = 'cancelled' "
+            "AND cancel_kind IN ('mistake', 'customer', 'replaced', 'other'))",
+            name="ck_production_orders_cancel_kind",
+        ),
+        CheckConstraint(
+            "archived_at IS NULL OR status IN ('shipped', 'cancelled')",
+            name="ck_production_orders_archived",
+        ),
+    )
+
+
+class ProductionOrderDraft(Base):
+    """An order somebody began and did not place («ЗВ-8», P-211).
+
+    Scratch, not the plant's record: the form's fields as typed (`payload`, the
+    frontend's `DraftFields`), seen by its author alone and really deleted.
+    `token` is the one-press token the form minted (`production_orders.
+    client_token`), so the placement finds the draft it came from and takes it
+    away in the same transaction.
+    """
+
+    __tablename__ = "production_order_drafts"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_production_order_drafts_owner", ondelete="CASCADE"),
+        nullable=False,
+    )
+    token: Mapped[str] = mapped_column(String(36), nullable=False)
+    payload: Mapped[Any] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("owner_id", "token", name="uq_production_order_drafts_owner_token"),
+        CheckConstraint(
+            "jsonb_typeof(payload) = 'object'", name="ck_production_order_drafts_payload_object"
+        ),
+        CheckConstraint("char_length(btrim(token)) >= 1", name="ck_production_order_drafts_token"),
+        # The one list there is: a person's own, newest change first.
+        Index(
+            "ix_production_order_drafts_owner_updated",
+            "owner_id",
+            sa_text("updated_at DESC"),
+        ),
     )
 
 
@@ -1079,6 +1154,8 @@ class ProductionOrderTruck(Base):
             "waybill_number IS NULL OR char_length(btrim(waybill_number)) >= 1",
             name="ck_production_order_trucks_waybill",
         ),
+        # «ЗВ-10»: the register of every truck reads newest first by this key.
+        Index("ix_production_order_trucks_sent", sa_text("sent_at DESC"), sa_text("id DESC")),
     )
 
 

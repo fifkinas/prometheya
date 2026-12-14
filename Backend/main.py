@@ -31,6 +31,7 @@ from api.routers import (
     hik,
     home,
     instructions,
+    order_drafts,
     orders,
     people,
     personnel,
@@ -1030,6 +1031,26 @@ CONSTRAINT_MESSAGES = {
     "ck_production_orders_route_not_empty": "Позначте хоча б один етап зі сканером",
     # «У-9b»: one press, one order. The service reads the token first; this is the floor.
     "uq_production_orders_client_token": "Це замовлення вже розміщено — оновіть список",
+    # «ЗВ-9»: a close by hand, the kinds of a cancel, the archive. The acts
+    # check first; these are floors.
+    "ck_production_orders_closed_short": (
+        "Вручну закривають лише замовлення, за яким уже відправляли, і з причиною закриття"
+    ),
+    "ck_production_orders_cancel_kind": (
+        "Причина скасування: помилка, відмова клієнта, заміна або інше, і лише "
+        "у скасованого замовлення"
+    ),
+    "ck_production_orders_archived": "В архів кладуть закрите або скасоване замовлення",
+    # «ЗВ-8»: an order begun and not placed. The form saves it on its own.
+    "uq_production_order_drafts_owner_token": (
+        "Цю чернетку щойно збережено в іншому вікні. Оновіть список чернеток"
+    ),
+    "ck_production_order_drafts_payload_object": (
+        "Чернетку не збережено: оновіть сторінку і спробуйте ще раз"
+    ),
+    "ck_production_order_drafts_token": (
+        "Чернетка не має ключа: відкрийте нове замовлення ще раз і повторіть"
+    ),
     # «ЗВ-1»: shipments per article. The act checks each first; these are floors.
     "uq_production_order_items_id_order": (
         "Цей рядок замовлення вже існує — оновіть сторінку замовлення"
@@ -1232,6 +1253,12 @@ CONSTRAINT_MESSAGES = {
     # An order from the customer, its articles, its files and its corrections.
     "fk_production_orders_placed_by": (
         "Вашу картку не знайдено — увійдіть ще раз і створіть замовлення повторно"
+    ),
+    "fk_production_orders_archived_by": (
+        "Вашу картку не знайдено. Увійдіть ще раз і покладіть замовлення в архів повторно"
+    ),
+    "fk_production_order_drafts_owner": (
+        "Вашу картку не знайдено. Увійдіть ще раз і збережіть чернетку повторно"
     ),
     "fk_production_order_items_order": (
         "Замовлення, у яке записуються вироби, не знайдено — оновіть список замовлень і повторіть"
@@ -1506,6 +1533,8 @@ app.include_router(view_as.router)
 # «У-2»: the orders from Dnipro -- placed, corrected, shipped, with their papers.
 # Its own router under /api/v1/orders, see api/routers/orders.py.
 app.include_router(orders.router)
+# «ЗВ-8»: the orders begun and not placed, each person's own.
+app.include_router(order_drafts.router)
 # «И-6»: «Розподіл персоналу», the board for rank 5 and up. Its own router
 # under /api/v1/personnel, see api/routers/personnel.py.
 app.include_router(personnel.router)
