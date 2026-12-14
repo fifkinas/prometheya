@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { transfersInFlight } from '@/lib/transfers';
+import { TRANSFERS_SETTLE_MS, transfersInFlight } from '@/lib/transfers';
 
 import { ApiError, setSessionExpiredHandler } from './client';
 import { UploadCancelledError, xhrUpload } from './upload';
@@ -266,6 +266,8 @@ describe('xhrUpload', () => {
         xhr().answer(202, {});
         await done;
 
+        // «Ю-7c»: the transfers' own settle is short; a deadline left behind would outlast it.
+        vi.advanceTimersByTime(TRANSFERS_SETTLE_MS);
         expect(vi.getTimerCount()).toBe(0);
     });
 });

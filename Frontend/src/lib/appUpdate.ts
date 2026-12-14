@@ -5,7 +5,7 @@ import { isUnattendedRoute } from '@/App/unattendedRoutes';
 import { openDialogCount, subscribeDialogs } from '@/components/ui/dialogStack';
 import { bundleVersion } from '@/features/control-panel/changes/changesCodes';
 import { log } from '@/lib/log';
-import { onTransfersIdle, transfersInFlight } from '@/lib/transfers';
+import { onTransfersIdle, transfersHold } from '@/lib/transfers';
 
 /**
  * The site updates itself («Ю-7», the owner, 23.10.2026: why can the site
@@ -61,17 +61,18 @@ export interface ReloadSafety {
      */
     outboxEmpty: boolean;
     /**
-     * «Ю-7c»: file transfers in flight (`lib/transfers.ts`). A reload cuts an
-     * upload off and nothing is stored, so an open transfer holds the reload,
-     * hidden tab or not. The 3D model lost to the deploy of 14.12.2026.
+     * «Ю-7c»: a file transfer is open, or the last one ended a moment ago and
+     * the next file may follow (`lib/transfers.ts`). A reload cuts an upload
+     * off and nothing is stored, so it holds the reload, hidden tab or not.
+     * The 3D model lost to the deploy of 14.12.2026.
      */
-    transfers: number;
+    transferring: boolean;
 }
 
 /** The rule itself, pure so the table of cases can be tested on its own. */
 export function isSafeToReload(s: ReloadSafety): boolean {
     if (!s.outboxEmpty) return false;
-    if (s.transfers > 0) return false;
+    if (s.transferring) return false;
     if (s.hidden) return true;
     const idleNeeded = s.unattended ? UPDATE_IDLE_UNATTENDED_MS : UPDATE_IDLE_MS;
     return s.idleMs >= idleNeeded && s.openDialogs === 0 && s.mutating === 0 && !s.typing;
@@ -231,7 +232,7 @@ export function startAppUpdates({
             mutating: queryClient.isMutating(),
             typing: isTypingInto(document.activeElement),
             outboxEmpty: outboxRows === 0,
-            transfers: transfersInFlight(),
+            transferring: transfersHold(),
         });
         if (safe) applyNow();
     };
@@ -306,7 +307,7 @@ export function startAppUpdates({
         serverBuildSeen = null;
         outboxChanged = null;
     });
-    // «Ю-7c»: the last file transfer ending may let a waiting build in.
+    // «Ю-7c»: the transfers ending and settling may let a waiting build in.
     cleanups.push(onTransfersIdle(evaluate));
     cleanups.push(queryClient.getMutationCache().subscribe(evaluate));
     cleanups.push(subscribeDialogs(evaluate));
