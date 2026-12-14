@@ -5,6 +5,7 @@ import { Download, Plus } from 'lucide-react';
 import { ordersApi, type OrderDetail, type OrderListStatus } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
 import { orderCountsQuery, ordersListQuery } from '@/features/panel/queries/orders';
+import { trendQuery } from '@/features/panel/queries/orderInsight';
 import { Button, Card, LoadFailed, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
@@ -17,6 +18,7 @@ import OrderForm from './orders/form/OrderForm';
 import { ClosedList, type ClosedStatus } from './orders/lists/ClosedList';
 import { periodRange, type ClosedSearch } from './orders/lists/closedWords';
 import { DraftsList } from './orders/lists/DraftsList';
+import { PlantDay } from './orders/insight/PlantDay';
 import { useWaitingDrafts } from './orders/form/useDraftAutosave';
 import { useDraftOwner } from './orders/form/useOrderDraft';
 import OrderPage from './orders/OrderPage';
@@ -105,6 +107,14 @@ export default function OrdersTab({
     const list = useQuery({
         ...ordersListQuery('placed'),
         refetchInterval: 30_000,
+        refetchOnWindowFocus: true,
+        enabled: view.kind === 'list' && status === 'placed',
+    });
+    // «ЗВ-13»: beside the rows and never instead of them: a board whose
+    // comparison did not load is still the board.
+    const trend = useQuery({
+        ...trendQuery('day'),
+        refetchInterval: 60_000,
         refetchOnWindowFocus: true,
         enabled: view.kind === 'list' && status === 'placed',
     });
@@ -229,6 +239,17 @@ export default function OrdersTab({
                             orders={rows}
                             today={today}
                             onOpen={(id) => setView({ kind: 'order', id })}
+                            trend={trend.data}
+                            lead={
+                                trend.data ? (
+                                    <PlantDay day={trend.data} />
+                                ) : trend.isError ? (
+                                    <p className="m-0 text-sm text-ink-muted">
+                                        Порівняння за сьогодні не завантажилось:{' '}
+                                        {stationErrorText(trend.error)}
+                                    </p>
+                                ) : null
+                            }
                         />
                     )}
                     {rows.length >= LIST_LIMIT && (

@@ -51,9 +51,10 @@ export interface OrderProgressProps {
     /**
      * `page` — the percent large, the bar, a row per ticked stage (the order
      * page); `compact` — the percent and the bar (the list row); `thin` — the
-     * bar and the percent on one line (an article line of «Вироби»).
+     * bar and the percent on one line (an article line of «Вироби»); `cell` -
+     * the percent over the bar and nothing beside them (the board's column).
      */
-    variant?: 'page' | 'compact' | 'thin';
+    variant?: 'page' | 'compact' | 'thin' | 'cell';
     /** A cancelled order draws no bar. */
     cancelled?: boolean;
 }
@@ -221,6 +222,20 @@ function StagedProgress({
             valueText={valueText}
         />
     );
+
+    if (variant === 'cell') {
+        return (
+            <span className="flex flex-col gap-1.5">
+                <span
+                    id={labelId}
+                    className={`text-sm tnum ${empty ? 'text-ink-muted' : 'font-semibold text-ink'}`}
+                >
+                    {empty ? 'не розпочато' : percentWords(value)}
+                </span>
+                {track}
+            </span>
+        );
+    }
 
     if (variant === 'compact') {
         return (

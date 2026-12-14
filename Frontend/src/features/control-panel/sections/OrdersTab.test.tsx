@@ -7,11 +7,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import OrdersTab from './OrdersTab';
 import { ApiError } from '@/api/client';
 import { orderDraftsApi } from '@/api/orderDrafts.api';
+import { orderInsightApi } from '@/api/orderInsight.api';
 import { ordersApi } from '@/api/orders.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import { useStationChannel } from '@/hooks/useStationChannel';
 import { order, orderDetail, orderItem, stockAnswer, stockLine } from '@/test/orders';
+import { trend, trendCounts } from '@/test/orderTrend';
 import { sentence } from '@/test/text';
 
 /**
@@ -57,6 +59,10 @@ vi.mock('@/api/orderDrafts.api', async (importOriginal) => {
         orderDraftsApi: { list: vi.fn(), get: vi.fn(), save: vi.fn(), remove: vi.fn() },
     };
 });
+vi.mock('@/api/orderInsight.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/orderInsight.api')>();
+    return { ...actual, orderInsightApi: { trend: vi.fn(), battery: vi.fn() } };
+});
 vi.mock('@/hooks/useDashboardChannel', () => ({ useDashboardChannel: vi.fn(() => false) }));
 vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: vi.fn(() => false) }));
 
@@ -81,6 +87,7 @@ describe('OrdersTab', () => {
         vi.mocked(ordersApi.articles).mockResolvedValue([]);
         vi.mocked(ordersApi.closedPage).mockReset().mockResolvedValue([]);
         vi.mocked(ordersApi.archive).mockReset();
+        vi.mocked(orderInsightApi.trend).mockReset().mockResolvedValue(trend());
         vi.mocked(ordersApi.counts).mockResolvedValue({
             placed: 5,
             shipped: 2,
@@ -154,8 +161,11 @@ describe('OrdersTab', () => {
         const row = await screen.findByRole('button', { name: /DN-881/ });
         expect(row).toHaveAttribute('aria-expanded', 'false');
         expect(screen.getByText(sentence('№ 12'))).toBeInTheDocument();
-        expect(screen.getByText(/термін 15\.01\.2020 — минув/)).toHaveClass('text-danger');
-        expect(screen.getByText('≈ 08.10')).toBeInTheDocument();
+        expect(screen.getByText('15.01.2020')).toBeInTheDocument();
+        expect(screen.getByText(/^прострочено на \d+ д/)).toHaveClass('text-danger');
+        // The term is gone, so the estimate gives way; the count says it too.
+        expect(screen.queryByText(/≈ 08\.10/)).toBeNull();
+        expect(screen.getByText('прострочено')).toHaveClass('text-danger');
         expect(screen.getByText('складу вистачає')).toBeInTheDocument();
         // «Замовлено» and «Залишилось» of the row are the two articles together,
         // and «Всього» repeats the one row.
@@ -185,6 +195,7 @@ describe('OrdersTab', () => {
         const user = userEvent.setup();
         vi.mocked(ordersApi.list).mockResolvedValue([
             order({
+                due_date: '2099-12-31',
                 stock_status: 'short',
                 shortage_eta: '2026-10-15',
                 stock: stockAnswer({
@@ -210,10 +221,63 @@ describe('OrdersTab', () => {
         expect(
             screen.getByText('Термін ще не порахувати: темп зварювання ще не виміряно'),
         ).toHaveClass('text-warning');
-        // The article line under it, and the way to the order page.
-        expect(screen.getByText('PRO-3S4P-21700-EVE50E')).toBeInTheDocument();
+        // The article stands on the row and on its line; and the way to the order page.
+        expect(screen.getAllByText('PRO-3S4P-21700-EVE50E')).toHaveLength(2);
         await user.click(screen.getByRole('button', { name: 'Відкрити замовлення' }));
         expect(ordersApi.get).toHaveBeenCalledWith(12);
+    });
+
+    it('«ЗВ-13»: a row says today against the last worked day, and the sentence when opened', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.list).mockResolvedValue([
+            order({ items: [orderItem({ item_id: 4 })] }),
+            order({ id: 13, items: [orderItem({ item_id: 5, battery_id: 8, article: '8S4P' })] }),
+        ]);
+        const line = trendCounts({
+            now: 320,
+            last_worked: { date: '2026-12-12', count: 286, whole: 400 },
+        });
+        vi.mocked(orderInsightApi.trend).mockResolvedValue(
+            trend({
+                orders: [
+                    {
+                        order_id: 12,
+                        ...line,
+                        items: [{ item_id: 4, battery_id: 7, article: 'A', ...line }],
+                    },
+                    {
+                        order_id: 13,
+                        ...trendCounts({ now: 0, last_worked: null }),
+                        items: [],
+                    },
+                ],
+            }),
+        );
+        renderTab();
+        const row = (await screen.findByText('▲ 12 % до суботи, 12.12')).closest('tr')!;
+        expect(row).toHaveTextContent('+320');
+        expect(screen.getByText(sentence('№ 13')).closest('tr')).toHaveTextContent('ще не робили');
+        // The rows' own sum under the column, and the plant's number over the table.
+        expect(within(screen.getByRole('table')).getAllByText('+320')).toHaveLength(2);
+        expect(screen.getByText('+775')).toBeVisible();
+
+        await user.click(within(row).getByRole('button', { name: /№\s12/ }));
+        expect(
+            screen.getByText('Сьогодні до 14:05 зроблено 320. У суботу, 12.12, до 14:05 було 286.'),
+        ).toBeVisible();
+        // By article the same number stands on the article's row.
+        await user.click(screen.getByRole('button', { name: 'за артикулом' }));
+        expect(screen.getByText('▲ 12 % до суботи, 12.12').closest('tr')).toHaveTextContent(
+            'PRO-3S4P-21700-EVE50E',
+        );
+    });
+
+    it('«ЗВ-13»: a comparison that did not load leaves the board standing, and says so', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([order()]);
+        vi.mocked(orderInsightApi.trend).mockRejectedValue(new ApiError(502, null));
+        renderTab();
+        expect(await screen.findByText(/Порівняння за сьогодні не завантажилось/)).toBeVisible();
+        expect(screen.getByRole('button', { name: /№\s12/ })).toBeVisible();
     });
 
     const SHIPPED = order({
