@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
+import { transfersInFlight } from '@/lib/transfers';
+
 import {
     ApiError,
     MAX_UPLOAD_BYTES,
@@ -433,5 +435,103 @@ describe('uploading a file', () => {
         await expect(api.upload('/api/v1/admin/workers/7/photo', aFile())).rejects.toThrow(
             'Файл не є зображенням',
         );
+    });
+
+    describe('the transfer count that holds the self-update («Ю-7c»)', () => {
+        /**
+         * A fetch that stays open until the test answers it, or until its
+         * signal aborts, the way a browser's fetch does.
+         */
+        const openFetch = () => {
+            let settle: (value: unknown) => void = () => undefined;
+            let fail: (error: unknown) => void = () => undefined;
+            const fetchMock = vi.fn(
+                (_url: string, init: RequestInit) =>
+                    new Promise((resolve, reject) => {
+                        settle = resolve;
+                        fail = reject;
+                        init.signal?.addEventListener('abort', () =>
+                            reject(new DOMException('aborted', 'AbortError')),
+                        );
+                    }),
+            );
+            vi.stubGlobal('fetch', fetchMock);
+            return {
+                answer: (status: number, body: unknown = {}) =>
+                    settle({
+                        ok: status >= 200 && status < 300,
+                        status,
+                        json: () => Promise.resolve(body),
+                    }),
+                drop: () => fail(new TypeError('Failed to fetch')),
+            };
+        };
+        const send = (options: Parameters<typeof api.upload>[2] = {}) =>
+            api.upload('/api/v1/admin/workers/7/photo', aFile(), options).catch((e: unknown) => e);
+
+        it('is 1 while the request is open and 0 after success', async () => {
+            const request = openFetch();
+            const done = send();
+            expect(transfersInFlight()).toBe(1);
+
+            request.answer(200, { status: 'success' });
+            await done;
+            expect(transfersInFlight()).toBe(0);
+        });
+
+        it('returns to 0 after a 4xx', async () => {
+            const request = openFetch();
+            const done = send();
+            expect(transfersInFlight()).toBe(1);
+
+            request.answer(422, { detail: 'Файл не є зображенням' });
+            await expect(done).resolves.toBeInstanceOf(ApiError);
+            expect(transfersInFlight()).toBe(0);
+        });
+
+        it('returns to 0 after a network error', async () => {
+            const request = openFetch();
+            const done = send();
+            expect(transfersInFlight()).toBe(1);
+
+            request.drop();
+            await done;
+            expect(transfersInFlight()).toBe(0);
+        });
+
+        it('returns to 0 after a cancel', async () => {
+            openFetch();
+            const controller = new AbortController();
+            const done = send({ signal: controller.signal });
+            expect(transfersInFlight()).toBe(1);
+
+            controller.abort();
+            await done;
+            expect(transfersInFlight()).toBe(0);
+        });
+
+        it('returns to 0 after the deadline', async () => {
+            vi.useFakeTimers();
+            openFetch();
+            const done = send({ timeoutMs: 1_000 });
+            expect(transfersInFlight()).toBe(1);
+
+            await vi.advanceTimersByTimeAsync(1_000);
+            await done;
+            expect(transfersInFlight()).toBe(0);
+        });
+
+        it('is never raised for a file refused before the network', async () => {
+            const fetchMock = answer(200, {});
+            vi.stubGlobal('fetch', fetchMock);
+
+            const pending = api.upload(
+                '/api/v1/admin/workers/7/photo',
+                aFile(MAX_UPLOAD_BYTES + 1),
+            );
+            expect(transfersInFlight()).toBe(0);
+            await expect(pending).rejects.toThrow('до 10 МБ');
+            expect(transfersInFlight()).toBe(0);
+        });
     });
 });

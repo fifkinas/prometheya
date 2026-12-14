@@ -14,6 +14,7 @@ import {
     UPDATE_IDLE_UNATTENDED_MS,
     type ReloadSafety,
 } from './appUpdate';
+import { beginTransfer, TRANSFERS_SETTLE_MS } from './transfers';
 
 /**
  * «Ю-7»: the site updates itself at a safe moment. jsdom has no service
@@ -61,6 +62,7 @@ const BASE: ReloadSafety = {
     mutating: 0,
     typing: false,
     outboxEmpty: true,
+    transferring: false,
 };
 
 describe('isSafeToReload', () => {
@@ -80,6 +82,9 @@ describe('isSafeToReload', () => {
         // «СК-21»: scans still to deliver hold the reload, even on a hidden tab.
         ['scans held on the device', { outboxEmpty: false }, false],
         ['scans held on a hidden tab', { hidden: true, outboxEmpty: false }, false],
+        // «Ю-7c»: a reload would cut the upload off, so it holds even a hidden tab.
+        ['a file transfer in flight', { transferring: true }, false],
+        ['a file transfer in flight on a hidden tab', { hidden: true, transferring: true }, false],
     ])('%s', (_case, patch, safe) => {
         expect(isSafeToReload({ ...BASE, ...patch })).toBe(safe);
     });
@@ -301,6 +306,37 @@ describe('startAppUpdates', () => {
         expect(wb().messageSkipWaiting).not.toHaveBeenCalled();
 
         noteOutbox(0);
+        expect(wb().messageSkipWaiting).toHaveBeenCalledOnce();
+    });
+
+    it('holds a waiting build on a hidden tab while a file transfer is open, and applies it once the transfer ends («Ю-7c»)', () => {
+        start();
+        const endTransfer = beginTransfer();
+        setHidden(true);
+        wb().emit('waiting');
+
+        vi.advanceTimersByTime(UPDATE_IDLE_MS * 2);
+        expect(wb().messageSkipWaiting).not.toHaveBeenCalled();
+
+        endTransfer();
+        vi.advanceTimersByTime(TRANSFERS_SETTLE_MS);
+        expect(wb().messageSkipWaiting).toHaveBeenCalledOnce();
+    });
+
+    it('keeps holding between two files sent one after another («Ю-7c»)', () => {
+        start();
+        const first = beginTransfer();
+        setHidden(true);
+        wb().emit('waiting');
+
+        first();
+        vi.advanceTimersByTime(TRANSFERS_SETTLE_MS / 2);
+        const second = beginTransfer();
+        vi.advanceTimersByTime(UPDATE_IDLE_MS * 2);
+        expect(wb().messageSkipWaiting).not.toHaveBeenCalled();
+
+        second();
+        vi.advanceTimersByTime(TRANSFERS_SETTLE_MS);
         expect(wb().messageSkipWaiting).toHaveBeenCalledOnce();
     });
 
