@@ -1,4 +1,5 @@
 import { log } from '@/lib/log';
+import { beginTransfer } from '@/lib/transfers';
 
 // STAGE 6: take the base URL from the environment (http://localhost:8000 locally, the server IP in production)
 // Exported for `upload.ts`, the one transport that cannot be a fetch.
@@ -589,6 +590,9 @@ async function upload<T>(endpoint: string, file: File, options: UploadOptions = 
     // The transfer budget: 8 MB over factory Wi-Fi, and then a couple of
     // seconds of segmentation before the answer comes back.
     const deadline = withDeadline(timeoutMs ?? TRANSFER_TIMEOUT_MS, signal);
+    // «Ю-7c»: the self-update waits while this transfer is open. Taken after
+    // the size check, so a file refused here never raises the count.
+    const endTransfer = beginTransfer();
 
     try {
         const response = await fetch(`${API_BASE_URL}${cleanEndpoint}`, {
@@ -617,6 +621,7 @@ async function upload<T>(endpoint: string, file: File, options: UploadOptions = 
         throw networkFailure(error, deadline.expired(), 'upload');
     } finally {
         deadline.release();
+        endTransfer();
     }
 }
 

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { transfersInFlight } from '@/lib/transfers';
+
 import { ApiError, setSessionExpiredHandler } from './client';
 import { UploadCancelledError, xhrUpload } from './upload';
 
@@ -184,6 +186,78 @@ describe('xhrUpload', () => {
         xhr().onerror?.();
 
         await expect(done).rejects.toThrow("Зв'язок обірвався під час надсилання.");
+    });
+
+    describe('the transfer count that holds the self-update («Ю-7c»)', () => {
+        const send = (options: Partial<Parameters<typeof xhrUpload>[2]> = {}) =>
+            xhrUpload(ENDPOINT, BODY, { contentType: 'model/gltf-binary', ...options }).catch(
+                (e: unknown) => e,
+            );
+
+        it('is 1 while the request is open and 0 after success', async () => {
+            const done = send();
+            expect(transfersInFlight()).toBe(1);
+
+            xhr().answer(202, {});
+            await done;
+            expect(transfersInFlight()).toBe(0);
+        });
+
+        it('returns to 0 after a 4xx', async () => {
+            const done = send();
+            expect(transfersInFlight()).toBe(1);
+
+            xhr().answer(422, { detail: 'Файл не є .glb (двійковим glTF 2.0).' });
+            await done;
+            expect(transfersInFlight()).toBe(0);
+        });
+
+        it('returns to 0 after a network error', async () => {
+            const done = send();
+            expect(transfersInFlight()).toBe(1);
+
+            xhr().onerror?.();
+            await done;
+            expect(transfersInFlight()).toBe(0);
+        });
+
+        it('returns to 0 after a cancel', async () => {
+            const controller = new AbortController();
+            const done = send({ signal: controller.signal });
+            expect(transfersInFlight()).toBe(1);
+
+            controller.abort();
+            await done;
+            expect(transfersInFlight()).toBe(0);
+        });
+
+        it('returns to 0 after the deadline', async () => {
+            vi.useFakeTimers();
+            const done = send({ timeoutMs: 900_000 });
+            expect(transfersInFlight()).toBe(1);
+
+            vi.advanceTimersByTime(900_000);
+            await done;
+            expect(transfersInFlight()).toBe(0);
+        });
+
+        it('is never raised for a signal that is already aborted', async () => {
+            const controller = new AbortController();
+            controller.abort();
+
+            await send({ signal: controller.signal });
+            expect(transfersInFlight()).toBe(0);
+        });
+
+        it('returns to 0 when the request cannot even be opened', async () => {
+            vi.spyOn(FakeXhr.prototype, 'open').mockImplementationOnce(() => {
+                throw new Error('bad url');
+            });
+
+            const error = await send();
+            expect((error as Error).message).toBe('bad url');
+            expect(transfersInFlight()).toBe(0);
+        });
     });
 
     it('releases the deadline once the answer arrives', async () => {

@@ -5,6 +5,7 @@ import { isUnattendedRoute } from '@/App/unattendedRoutes';
 import { openDialogCount, subscribeDialogs } from '@/components/ui/dialogStack';
 import { bundleVersion } from '@/features/control-panel/changes/changesCodes';
 import { log } from '@/lib/log';
+import { onTransfersIdle, transfersInFlight } from '@/lib/transfers';
 
 /**
  * The site updates itself («Ю-7», the owner, 23.10.2026: why can the site
@@ -17,7 +18,8 @@ import { log } from '@/lib/log';
  * a phone or a panel nobody navigated kept the old build for days. Since
  * 31.10.2026 nothing on screen mentions an update at all — no line, no
  * banner, no button (the owner: «оставить 60 секунд»); a dialog left open
- * simply holds the build back until it is closed.
+ * simply holds the build back until it is closed. Since 14.12.2026 («Ю-7c»)
+ * a file transfer in flight holds it back too, on a hidden tab as well.
  *
  * Registered by hand with `workbox-window` instead of the plugin's
  * `virtual:pwa-register`: the plugin's client reloads every tab on
@@ -58,11 +60,18 @@ export interface ReloadSafety {
      * scans still to deliver does not reload, hidden or not.
      */
     outboxEmpty: boolean;
+    /**
+     * «Ю-7c»: file transfers in flight (`lib/transfers.ts`). A reload cuts an
+     * upload off and nothing is stored, so an open transfer holds the reload,
+     * hidden tab or not. The 3D model lost to the deploy of 14.12.2026.
+     */
+    transfers: number;
 }
 
 /** The rule itself, pure so the table of cases can be tested on its own. */
 export function isSafeToReload(s: ReloadSafety): boolean {
     if (!s.outboxEmpty) return false;
+    if (s.transfers > 0) return false;
     if (s.hidden) return true;
     const idleNeeded = s.unattended ? UPDATE_IDLE_UNATTENDED_MS : UPDATE_IDLE_MS;
     return s.idleMs >= idleNeeded && s.openDialogs === 0 && s.mutating === 0 && !s.typing;
@@ -222,6 +231,7 @@ export function startAppUpdates({
             mutating: queryClient.isMutating(),
             typing: isTypingInto(document.activeElement),
             outboxEmpty: outboxRows === 0,
+            transfers: transfersInFlight(),
         });
         if (safe) applyNow();
     };
@@ -296,6 +306,8 @@ export function startAppUpdates({
         serverBuildSeen = null;
         outboxChanged = null;
     });
+    // «Ю-7c»: the last file transfer ending may let a waiting build in.
+    cleanups.push(onTransfersIdle(evaluate));
     cleanups.push(queryClient.getMutationCache().subscribe(evaluate));
     cleanups.push(subscribeDialogs(evaluate));
 

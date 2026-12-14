@@ -1,4 +1,5 @@
 import { log } from '@/lib/log';
+import { beginTransfer } from '@/lib/transfers';
 
 import { API_BASE_URL, ApiError, noticeSessionDeath } from './client';
 
@@ -71,9 +72,10 @@ function parseBody(text: string): unknown {
  *
  * The deadline is its own `setTimeout`, not `xhr.timeout`, so vitest's fake
  * timers can drive it — the same reason `withDeadline` in client.ts is hand
- * rolled. The timer and the caller's abort listener are released on every
- * path; a settled upload holding either is a slow leak on a page nobody
- * reloads.
+ * rolled. The timer, the caller's abort listener and the transfer count
+ * («Ю-7c», `lib/transfers.ts`) are released on every path; a settled upload
+ * holding the first two is a slow leak on a page nobody reloads, and one
+ * holding the count keeps that page off every new build.
  */
 export function xhrUpload<T>(endpoint: string, body: Blob, options: XhrUploadOptions): Promise<T> {
     const {
@@ -92,6 +94,8 @@ export function xhrUpload<T>(endpoint: string, body: Blob, options: XhrUploadOpt
             return;
         }
 
+        // «Ю-7c»: the self-update waits while this transfer is open.
+        const endTransfer = beginTransfer();
         const xhr = new XMLHttpRequest();
         let expired = false;
         let cancelled = false;
@@ -109,11 +113,19 @@ export function xhrUpload<T>(endpoint: string, body: Blob, options: XhrUploadOpt
         const release = () => {
             clearTimeout(timer);
             signal?.removeEventListener('abort', relay);
+            endTransfer();
         };
 
-        xhr.open(method, `${API_BASE_URL}${cleanEndpoint}`);
-        xhr.withCredentials = true;
-        xhr.setRequestHeader('Content-Type', contentType);
+        try {
+            xhr.open(method, `${API_BASE_URL}${cleanEndpoint}`);
+            xhr.withCredentials = true;
+            xhr.setRequestHeader('Content-Type', contentType);
+        } catch (error) {
+            // A request that could not even be opened is not a transfer in flight.
+            release();
+            reject(error instanceof Error ? error : new Error(CONNECTION_LOST));
+            return;
+        }
 
         xhr.upload.onprogress = (event: ProgressEvent) => {
             onProgress?.({
@@ -159,6 +171,11 @@ export function xhrUpload<T>(endpoint: string, body: Blob, options: XhrUploadOpt
             }
         };
 
-        xhr.send(body);
+        try {
+            xhr.send(body);
+        } catch (error) {
+            release();
+            reject(error instanceof Error ? error : new Error(CONNECTION_LOST));
+        }
     });
 }
