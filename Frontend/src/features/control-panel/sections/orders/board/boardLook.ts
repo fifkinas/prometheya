@@ -58,7 +58,7 @@ const FEW: BoardLook = {
     doneFold: 'mt-1.5 block max-w-60 pl-[26px] @min-[68rem]:hidden',
     term: `${CARD_WIDE} @min-[56rem]:table-cell @min-[56rem]:py-2 @min-[56rem]:pr-1.5 @min-[56rem]:pl-3 @min-[56rem]:align-top @min-[56rem]:whitespace-nowrap`,
     termState: '@min-[56rem]:block',
-    today: `${CARD_WIDE} @min-[56rem]:table-cell @min-[56rem]:min-w-30 @min-[56rem]:py-2 @min-[56rem]:pl-1.5 @min-[56rem]:text-right @min-[56rem]:align-top`,
+    today: `${CARD_WIDE} @min-[56rem]:table-cell @min-[56rem]:min-w-33 @min-[56rem]:py-2 @min-[56rem]:pl-1.5 @min-[56rem]:text-right @min-[56rem]:align-top`,
     wide: 'col-span-2 block min-w-0 @min-[56rem]:table-cell @min-[56rem]:py-2',
 };
 const MANY: BoardLook = {
@@ -77,7 +77,7 @@ const MANY: BoardLook = {
     doneFold: 'mt-1.5 block max-w-60 pl-[26px] @min-[84rem]:hidden',
     term: `${CARD_WIDE} @min-[66rem]:table-cell @min-[66rem]:py-2 @min-[66rem]:pr-1.5 @min-[66rem]:pl-3 @min-[66rem]:align-top @min-[66rem]:whitespace-nowrap`,
     termState: '@min-[66rem]:block',
-    today: `${CARD_WIDE} @min-[66rem]:table-cell @min-[66rem]:min-w-30 @min-[66rem]:py-2 @min-[66rem]:pl-1.5 @min-[66rem]:text-right @min-[66rem]:align-top`,
+    today: `${CARD_WIDE} @min-[66rem]:table-cell @min-[66rem]:min-w-33 @min-[66rem]:py-2 @min-[66rem]:pl-1.5 @min-[66rem]:text-right @min-[66rem]:align-top`,
     wide: 'col-span-2 block min-w-0 @min-[66rem]:table-cell @min-[66rem]:py-2',
 };
 

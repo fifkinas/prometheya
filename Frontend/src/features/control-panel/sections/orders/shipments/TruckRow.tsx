@@ -118,7 +118,7 @@ export function TruckRow({
             role="row"
             className={`flex flex-col gap-2 border-b border-line py-3 text-sm last:border-b-0 @4xl:items-start ${TRUCK_COLUMNS}`}
         >
-            <span role="cell" className={`whitespace-nowrap tabular-nums ${out}`}>
+            <span role="cell" className={`tabular-nums ${out}`}>
                 <span className={truck.voided ? '' : 'font-semibold'}>
                     {truck.sent_at ? kyivDate(truck.sent_at) : 'день невідомий'}
                 </span>{' '}

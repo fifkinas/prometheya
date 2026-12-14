@@ -28,7 +28,7 @@ const REASON_MAX = 300;
 const WAYBILL_MAX = 40;
 
 const ROW =
-    'sm:grid sm:grid-cols-[minmax(0,1fr)_4.5rem_7.5rem_minmax(0,12rem)] sm:items-center sm:gap-x-4';
+    'sm:grid sm:grid-cols-[minmax(0,1fr)_3.5rem_6.5rem_minmax(0,10rem)] sm:items-center sm:gap-x-4';
 
 /** What the press does, said on it: «Виправити: 1 900 замість 1 920». */
 function pressWords({ rows, timeChanged, waybillChanged, noteChanged }: TruckChange): string {

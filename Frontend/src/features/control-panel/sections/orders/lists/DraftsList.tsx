@@ -15,7 +15,7 @@ import { pieces } from '../words';
 import { draftRows, type DraftListRow } from './draftRows';
 
 const ROW =
-    'md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_7rem_minmax(0,1fr)_auto] md:gap-x-6';
+    '@4xl:grid @4xl:grid-cols-[minmax(0,1fr)_minmax(17rem,1.6fr)_5.5rem_9.5rem_14.5rem] @4xl:gap-x-4';
 
 const NO_CUSTOMER = 'Клієнта не вказано';
 
@@ -99,7 +99,7 @@ export function DraftsList({
                         Чернетки бачите лише ви. Завод дізнається про замовлення, коли його
                         розміщено.
                     </p>
-                    <div role="table" aria-label="Чернетки">
+                    <div role="table" aria-label="Чернетки" className="@container">
                         <div
                             role="row"
                             className={`hidden border-b border-line pb-2 text-sm font-semibold text-ink-muted ${ROW}`}
@@ -147,7 +147,7 @@ export function DraftsList({
                                 </div>
                                 <div
                                     role="cell"
-                                    className="text-sm font-semibold whitespace-nowrap text-ink md:text-right"
+                                    className="text-sm font-semibold whitespace-nowrap text-ink @4xl:text-right"
                                 >
                                     {row.total > 0 && `${pieces(row.total)} шт`}
                                 </div>
@@ -163,7 +163,7 @@ export function DraftsList({
                                         </p>
                                     )}
                                 </div>
-                                <div role="cell" className="flex flex-wrap gap-2 md:justify-end">
+                                <div role="cell" className="flex flex-wrap gap-2 @4xl:justify-end">
                                     <Button
                                         variant="secondary"
                                         size="sm"

@@ -185,7 +185,7 @@ export default function OrdersTab({
     const retry = () => void list.refetch();
     return (
         <Card padding="lg" className="min-w-0">
-            <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="mb-4 flex flex-col items-start gap-3 min-[85rem]:flex-row min-[85rem]:items-center min-[85rem]:justify-between">
                 <Segmented
                     label="Список замовлень"
                     options={LISTS.map((one) => ({ ...one, count: counts.data?.[one.id] }))}

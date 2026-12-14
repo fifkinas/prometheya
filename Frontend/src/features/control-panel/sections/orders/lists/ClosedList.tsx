@@ -43,7 +43,13 @@ const EMPTY: Record<ClosedStatus, string> = {
     archived: 'За цей період в архіві нічого немає.',
 };
 
-const ROW = 'md:grid md:grid-cols-[minmax(0,1.2fr)_8rem_minmax(0,1.6fr)_auto] md:gap-x-6';
+/** From 768 px of the list's own width a row is a line of columns, narrower a card.
+    Every row is a grid of its own, so the button's column has a width, not `auto`. */
+const COLUMNS = '@3xl:grid @3xl:gap-x-6';
+const ROW: Record<'closed' | 'archived', string> = {
+    closed: `${COLUMNS} @3xl:grid-cols-[minmax(14.5rem,1.2fr)_8rem_minmax(0,1.6fr)_5.5rem]`,
+    archived: `${COLUMNS} @3xl:grid-cols-[minmax(14.5rem,1.2fr)_8rem_minmax(0,1.6fr)_11rem]`,
+};
 
 function How({ order, status }: { order: Order; status: ClosedStatus }) {
     let first: ReactNode;
@@ -114,6 +120,7 @@ export function ClosedList({
         placeholderData: keepPreviousData,
         refetchOnWindowFocus: true,
     });
+    const row = ROW[status === 'archived' ? 'archived' : 'closed'];
     const rows = list.data?.pages.flat() ?? [];
 
     const move = useMutation({
@@ -143,6 +150,7 @@ export function ClosedList({
                     />
                     <Input
                         type="search"
+                        inputSize="sm"
                         aria-label="Пошук замовлень"
                         placeholder="Номер, клієнт, артикул або причина"
                         value={search.q}
@@ -196,11 +204,12 @@ export function ClosedList({
                     ) : (
                         <div
                             role="table"
+                            className="@container"
                             aria-label={status === 'archived' ? 'Архів' : STATUS_WORDS[status]}
                         >
                             <div
                                 role="row"
-                                className={`hidden border-b border-line pb-2 text-sm font-semibold text-ink-muted ${ROW}`}
+                                className={`hidden border-b border-line pb-2 text-sm font-semibold text-ink-muted ${row}`}
                             >
                                 <span role="columnheader">Замовлення</span>
                                 <span role="columnheader" className="text-right">
@@ -215,7 +224,7 @@ export function ClosedList({
                                 <div
                                     key={order.id}
                                     role="row"
-                                    className={`flex flex-col gap-2 border-b border-line py-3 last:border-b-0 ${ROW}`}
+                                    className={`flex flex-col gap-2 border-b border-line py-3 last:border-b-0 ${row}`}
                                 >
                                     <div role="cell" className="flex min-w-0 flex-col gap-1">
                                         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -245,9 +254,9 @@ export function ClosedList({
                                     </div>
                                     <div
                                         role="cell"
-                                        className="text-sm whitespace-nowrap text-ink tabular-nums md:text-right"
+                                        className="text-sm whitespace-nowrap text-ink tabular-nums @3xl:text-right"
                                     >
-                                        <span className="text-ink-muted md:hidden">
+                                        <span className="text-ink-muted @3xl:hidden">
                                             {HEADS[status].count}:{' '}
                                         </span>
                                         {status === 'cancelled'
@@ -257,7 +266,7 @@ export function ClosedList({
                                     <div role="cell" className="min-w-0">
                                         <How order={order} status={status} />
                                     </div>
-                                    <div role="cell" className="md:justify-self-end">
+                                    <div role="cell" className="@3xl:justify-self-end">
                                         <Button
                                             variant="secondary"
                                             size="sm"

@@ -1,4 +1,4 @@
-import { useContext } from 'react';
+import { Fragment, useContext } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { ordersApi } from '@/api/orders.api';
@@ -7,9 +7,9 @@ import { orderKeys } from '@/api/queryKeys';
 import { OpenBatteryContext } from './openBattery';
 
 /**
- * An article as the lists write it: whole, in mono, on a line of its own, with
- * the card's colour mark, and cut only with «…» where the column is narrower
- * (its full text in `title`). A press opens the battery's page where the tab
+ * An article as the lists write it: in mono, with the card's colour mark, and
+ * always whole. Its end is what tells two batteries apart, so a column too
+ * narrow for it goes on to a second line after a hyphen and cuts nothing. A press opens the battery's page where the tab
  * offers one. The mark is the catalogue's, read once for every list; an
  * article no longer in it has an empty one.
  */
@@ -35,8 +35,13 @@ export function ArticleName({
     );
     const id = batteryId ?? card?.id ?? null;
     const name = (
-        <span className="min-w-0 truncate font-mono text-sm font-medium text-ink" title={article}>
-            {article}
+        <span className="min-w-0 font-mono text-sm font-medium wrap-anywhere text-ink">
+            {article.split(/(?<=-)/).map((part, at) => (
+                <Fragment key={at}>
+                    {part}
+                    <wbr />
+                </Fragment>
+            ))}
         </span>
     );
     return (

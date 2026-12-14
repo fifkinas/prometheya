@@ -49,9 +49,7 @@ beforeEach(() => {
     vi.setSystemTime(new Date(AT));
     window.localStorage.clear();
     save.mockReset().mockResolvedValue(AT);
-    vi.mocked(orderDraftsApi.remove)
-        .mockReset()
-        .mockResolvedValue(undefined);
+    vi.mocked(orderDraftsApi.remove).mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
