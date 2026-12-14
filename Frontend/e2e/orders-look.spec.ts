@@ -37,6 +37,11 @@ const OUT = process.env.ORDERS_LOOK_DIR?.trim() || path.join(HERE, '.output', 'o
 mkdirSync(OUT, { recursive: true });
 
 const NOW = '2026-12-14T14:05:00+02:00';
+/** A fixture that has to be there; a missing one fails the case by name. */
+function must<T>(value: T | undefined): T {
+    if (value === undefined) throw new Error('a fixture of orders-look is missing');
+    return value;
+}
 const envelope = (data: unknown) => ({ status: 'success', data });
 
 // A test person, not anybody on the plant's books.
@@ -71,7 +76,7 @@ const CARDS = [
     { id: 7, name: 'PRO-3S4P-21700-EVE50PL-01', bg: '#6b7280' },
     { id: 5, name: 'PRO-6S3P-21700-EVE50E-01 (стрлк)', bg: '#b45309' },
 ];
-const card = (id: number) => CARDS.find((one) => one.id === id)!;
+const card = (id: number) => must(CARDS.find((one) => one.id === id));
 
 interface Row {
     id: number;
@@ -183,13 +188,13 @@ const ORDERS: Order[] = [
 
 /** The same order with every stage ticked: the columns a fuller queue needs. */
 const FULL: Order = {
-    ...ORDERS[1]!,
+    ...must(ORDERS[1]),
     id: 6,
     external_number: 'DN-881',
     route_stages: ['assembled', 'welded', 'soldered', 'ready'],
     items: [
         {
-            ...ORDERS[1]!.items[0]!,
+            ...must(ORDERS[1]?.items[0]),
             item_id: 60,
             bar: {
                 quantity: 20500,
@@ -227,12 +232,12 @@ const trendOf = (period: TrendPeriod, orders: readonly Order[]) =>
         plant: PLANT[period],
         orders: orders.map((one) => ({
             order_id: one.id,
-            ...DAY[one.id]!,
+            ...must(DAY[one.id]),
             items: one.items.map((item) => ({
-                item_id: item.item_id!,
+                item_id: must(item.item_id),
                 battery_id: item.battery_id,
                 article: item.article,
-                ...DAY[one.id]!,
+                ...must(DAY[one.id]),
             })),
         })),
     });
@@ -380,7 +385,7 @@ const REGISTER = {
 
 const SHIPPED: Order[] = [
     {
-        ...ORDERS[3]!,
+        ...must(ORDERS[3]),
         status: 'shipped',
         closed_short: true,
         close_reason: 'Замовник прийняв 1 920 шт, решту не чекає',
@@ -427,7 +432,7 @@ const CANCELLED: Order[] = [
 ];
 const ARCHIVED: Order[] = [
     {
-        ...SHIPPED[1]!,
+        ...must(SHIPPED[1]),
         archived_at: '2026-12-13T11:00:00+02:00',
         archived_by_name: 'Керівник зміни',
     },
@@ -655,7 +660,7 @@ for (const one of CASES) {
     for (const size of SIZES) {
         test(`${one.name} at ${size.width}`, async ({ browser, baseURL }) => {
             const context = await browser.newContext({
-                baseURL: baseURL!,
+                baseURL: must(baseURL),
                 viewport: size,
                 locale: 'uk-UA',
                 timezoneId: 'Europe/Kyiv',
