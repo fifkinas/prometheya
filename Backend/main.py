@@ -32,12 +32,14 @@ from api.routers import (
     home,
     instructions,
     order_drafts,
+    order_insight,
     orders,
     people,
     personnel,
     print_agent,
     production,
     production_reads,
+    shipments,
     stats,
     view_as,
     warehouse,
@@ -1535,6 +1537,11 @@ app.include_router(view_as.router)
 app.include_router(orders.router)
 # «ЗВ-8»: the orders begun and not placed, each person's own.
 app.include_router(order_drafts.router)
+# «ЗВ-10», «ЗВ-11»: «Відвантаження»: every truck of every order, and the
+# correction of one, under /api/v1/shipments.
+app.include_router(shipments.router)
+# «ЗВ-13», «ЗВ-14»: the trend and the battery page, under /api/v1/order-insight.
+app.include_router(order_insight.router)
 # «И-6»: «Розподіл персоналу», the board for rank 5 and up. Its own router
 # under /api/v1/personnel, see api/routers/personnel.py.
 app.include_router(personnel.router)

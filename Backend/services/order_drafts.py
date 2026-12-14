@@ -30,7 +30,13 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.timeutils import now_kyiv
 from database.models import BatteryConfig, ProductionOrder, ProductionOrderDraft, Worker
 from services.order_reads import _iso, grouped
-from services.order_service import CUSTOMER_MAX, EXTERNAL_NUMBER_MAX, NOTE_MAX, _text
+from services.order_service import (
+    CUSTOMER_MAX,
+    EXTERNAL_NUMBER_MAX,
+    NOTE_MAX,
+    _text,
+    lock_drafts,
+)
 
 DRAFTS_MAX = 50
 DRAFT_LINES_MAX = 200
@@ -46,10 +52,6 @@ NO_KEY = "Чернетка не має ключа. Відкрийте нове �
 OTHER_KEY = "Чернетка збережена під іншим ключем. Відкрийте її зі списку ще раз"
 DRAFT_BAD_DUE = "Термін у чернетці записано неправильно. Оберіть дату ще раз"
 DRAFT_PLACED = "Це замовлення вже розміщено, чернетка більше не потрібна"
-
-# The first half of the advisory lock's key («ЗВ-8»); the second is the owner.
-# It only orders two new drafts of one person, so the count under it is true.
-_CAP_LOCK = 211_008
 
 
 class _Strict(BaseModel):
@@ -141,6 +143,8 @@ async def save(
     otherwise bring the draft back beside the order it became."""
     token = _key(token)
     body = _checked(token, draft)
+    # Before the look for the order: the placement takes the same lock.
+    await lock_drafts(db, owner.id)
     placed = (
         await db.execute(
             select(ProductionOrder.id).where(
@@ -150,7 +154,6 @@ async def save(
     ).scalar_one_or_none()
     if placed is not None:
         raise ConflictError(DRAFT_PLACED)
-    await db.execute(select(func.pg_advisory_xact_lock(_CAP_LOCK, owner.id)))
     if await _find(db, owner, token) is None and await count_own(db, owner) >= DRAFTS_MAX:
         raise ConflictError(DRAFTS_FULL)
     now = now_kyiv()

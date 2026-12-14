@@ -249,6 +249,18 @@ def _journal(db: AsyncSession, actor: Worker, description: str) -> None:
     )
 
 
+# The first half of the advisory lock's key («ЗВ-8»); the second is the owner.
+_DRAFTS_LOCK = 211_008
+
+
+async def lock_drafts(db: AsyncSession, owner_id: int) -> None:
+    """One writer of one person's drafts at a time, until the transaction ends.
+
+    Two things stand on it: the count under the cap is true, and a save that
+    races the placement of its own order ends on one side of it or the other."""
+    await db.execute(select(func.pg_advisory_xact_lock(_DRAFTS_LOCK, owner_id)))
+
+
 async def place_order(
     db: AsyncSession,
     actor: Worker,
@@ -361,6 +373,8 @@ async def place_order(
         f"Розмістив замовлення {order_title(order)} ({customer}): {_items_words(rows)}",
     )
     if token is not None:
+        # An autosave still in flight waits here and then finds the order placed.
+        await lock_drafts(db, actor.id)
         await db.execute(
             delete(ProductionOrderDraft).where(
                 ProductionOrderDraft.owner_id == actor.id, ProductionOrderDraft.token == token
@@ -1617,3 +1631,40 @@ async def announce(
     if not chat_ids:
         return
     background_tasks.add_task(telegram_service.notify_chats, chat_ids, text)
+
+
+# ── What the correction of a truck borrows («ЗВ-11») ────────────────────────
+#
+# `services/shipment_edit.py` writes under the same lock, with the same journal
+# type, the same waybill rule and the same close and reopen as the sending and
+# the void above. Public names for those pieces, so there is one of each.
+
+
+async def lock_order(db: AsyncSession, order_id: int) -> ProductionOrder:
+    """The order under the row lock every write of its shipments takes."""
+    return await _locked_order(db, order_id)
+
+
+def write_journal(db: AsyncSession, actor: Worker, description: str) -> None:
+    """One journal row of the «Замовлення» type."""
+    _journal(db, actor, description)
+
+
+def clean_waybill(value: str | None) -> str | None:
+    """A waybill number as the truck stores it; blank is none."""
+    return _waybill(value)
+
+
+def clean_text(value: str | None, limit: int, sentence: str) -> str:
+    """Trimmed text within its limit, or the refusal in `sentence`."""
+    return _text(value, limit, sentence)
+
+
+def close_as_shipped(order: ProductionOrder, actor: Worker, stage: str) -> None:
+    """Closed the way a full sending closes it; `close_order` is the close by hand."""
+    _close(order, actor, stage)
+
+
+def reopen_order(order: ProductionOrder) -> None:
+    """Back in work the way a void puts it."""
+    _reopen(order)

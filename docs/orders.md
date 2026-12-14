@@ -1067,7 +1067,8 @@ and its pieces are not in `total`, since the form drops that line on opening.
 **The placement.** `place_order` deletes the draft of (the placer, the token)
 in its own transaction: a refused placement leaves the draft, a placed order
 never leaves one. A save under a token already placed is refused, so an
-autosave that arrives after the press does not bring the draft back.
+autosave that arrives after the press does not bring the draft back; both take
+the owner's lock (`lock_drafts`) first, so one that arrives during it does not either.
 
 Tests: `tests/test_order_drafts.py`. The table: `docs/database.md` «Order
 drafts, the close by hand and the archive».
@@ -1118,3 +1119,133 @@ own drafts.
 sentence beside the greyed button), `may_archive` and `may_unarchive`.
 
 Tests: `tests/test_order_close_archive.py`.
+
+## «Відвантаження»: the register of every truck («ЗВ-10», P-211)
+
+`GET /api/v1/shipments?q=&date_from=&date_to=&waybill=&limit=&cursor=`
+(`services/shipment_register.py`, `MANAGE_ORDERS` or `APPROVE_ORDERS`, the
+`orders_read` budget) is every truck of every order, the newest `sent_at`
+first, 50 a page and 200 at most. Pages go by a keyset cursor over
+`(sent_at, id)`, so a truck sent while somebody scrolls neither repeats nor
+hides one.
+
+**One search box.** `q` is at most ten words and every word has to match. A
+word shaped like a date (`14.12`, `14.12.2026`, `12.2026`) is the truck's
+sending day or month in Kyiv; `14.12` is that day of any year; a shape that
+names no real day is text. Any other word is looked for, whatever its case, in
+the waybill number, the order's number and id (the id only as a whole, with or
+without «№»), the customer, the customer's own number, the articles on the
+truck, who sent it and the note. `%`, `_` and `\` are searched as themselves.
+
+**The period.** `date_from` and `date_to` are whole Kyiv days, both included.
+With neither a word nor a date asked the read covers the last 90 days and says
+so: `period_default: true` with the two dates. The waybill filter alone is not
+a period.
+
+**«без ТТН»** is the order page's own rule: a live truck with neither a number
+nor a scan. `waybill=with` is a truck with either. A voided truck owes no paper
+and is in neither filter.
+
+`summary` (`trucks`, `pieces`, `without_waybill`) counts the whole filter, not
+the page. A voided truck is listed with `voided: true`, its rows and who, when
+and why under `voided_rows`, and adds nothing to the summary.
+
+## Correcting a truck that already left («ЗВ-11», P-211)
+
+`PUT /api/v1/shipments/{truck_id}` (`services/shipment_edit.py`, the rights and
+the `orders_write` budget of the sending) takes the truck as it should be:
+`{items: [{battery_id, count}], sent_at, reason, waybill_number, note}` and
+answers the whole order as `GET /orders/{id}` does.
+
+- **The counts are targets, never increments.** An article not named in the
+  body is left as it is, `count: 0` takes it off the truck, an article of the
+  order that was not on the truck is added to it. The same body sent twice
+  writes nothing the second time.
+- **Nothing is deleted.** A changed article is its wrong row voided («Виправлення:
+  …» with the reason, the corrector and the moment) and a right row written on
+  the same truck with the truck's time, sender and note. A waybill scan stays.
+- **The caps are the sending's**, with the truck's own packs given back first
+  and only the added part checked: no more than ordered, no more than ready. A
+  lowered count always passes, even where fewer packs are ready today than left
+  that day.
+- **The order's state follows the result** (`settle_after_correction`): a
+  closed order that now owes packs is back in work, an order that now has
+  everything sent is closed. A change of the paper or the time never moves it.
+  An order closed by hand («ЗВ-9») stays closed whatever its truck is corrected
+  to: its rest was given up when it was closed. A voided truck still reopens it.
+- **`sent_at`** moves the truck and its live rows. It may not be ahead of now
+  nor before the order was placed. It is compared to the minute, because the
+  form shows minutes: sending the shown time back is no change. A time without
+  a zone is Kyiv's.
+- **A reason (at most 300 characters) is owed for a count or a time**, not for
+  the waybill number or the note. A key left out of the body is unchanged; null
+  or a blank string clears it.
+- **Refused in words:** every count at zero (that is a void, and the sentence
+  sends the person there), a battery outside the order, the same battery twice,
+  a cancelled order, a truck already voided.
+- **The trace.** A count or a time is a revision of the order
+  («Відправка № k, <артикул>: 500 → 480») with the reason as its note, one
+  journal line, and the «Замовлення» message to everyone but the corrector. The
+  paper alone is the journal line only, as `PUT …/trucks/{id}/waybill` is.
+
+The order row is locked first (`order_service.lock_order`), as every write of an
+order locks it, so a correction and a sending cannot both pass the caps.
+
+## The trend of the orders («ЗВ-13», P-211)
+
+`GET /api/v1/order-insight/trend?period=day|week|month`
+(`services/order_insight.py`, the orders' rights) answers for the plant, for
+every order in work and for each of its articles `{now, prev, prev_whole}`:
+packs made ready in the period so far, in the SAME span of the period before
+(yesterday by this minute, last week by this weekday and minute, last month by
+this day and minute) and in the whole period before. `spans` carries the bounds.
+Where the month before has no such day (31 March) its span is all of it. Counts
+only; a percent, and the word for «there was nothing to compare», are the
+screen's.
+
+**What counts as made ready.** The first scan of a pack at its order's last
+ticked stage or past it (`Route.last`; a pack of no order follows the whole
+line, so «ВТК»). First only: a second test or the packing after it is the same
+pack. A pack now spoiled, written off or thrown away is not counted, as it is
+not in «готово». `plant` counts every pack, also of closed orders and of none,
+so it is not the sum of the rows.
+
+**`last_worked`** stands beside `prev` for `period=day` only (null for the
+week and the month): `{date, count, whole}` of the latest day before today on
+which the plant made at least one pack ready, at most 14 days back, counted to
+the same clock time and whole; null when there was none. The date is ONE for the
+plant, every order and every article, so the rows stay comparable. After a
+worked yesterday it is yesterday with the numbers of `prev`; on a Monday it
+looks past an empty Sunday. The screen chooses which of the two it shows.
+
+**The column and the index.** The time is `stage_events.scanned_at`. The window
+(two months at most) is read through `ix_stage_events_stage_scanned (stage,
+scanned_at)`; «was it ready before the window» is one probe of
+`ix_stage_events_unit_scanned` per pack found. No index was added.
+
+## The battery page («ЗВ-14», P-211)
+
+`GET /api/v1/order-insight/battery/{id}` (the orders' rights; 404 for an unknown
+card) is one article on one screen. `card` is the card's own fields with its
+photo, 3D model and colour; every other block is `{data, why}`: the numbers with
+`why: null`, or `data: null` with the code of the cause, which the screen words.
+Nothing here is stored and nothing is estimated.
+
+| Block | Data | `why` |
+|---|---|---|
+| `orders` | the placed orders that carry it with stages in the order's own route, ready, sent, on the shelf and left, plus the totals | `not_ordered` |
+| `tempo` | per stage the packs an hour and the seconds over the dates' own window of 7 working days, beside the norm of the card | `no_scans`; inside a stage `no_scans`, `few_scans`, `no_norm`, `norm_hidden` |
+| `made` | today, yesterday by the same minute, the last seven days by day | none: nothing made is the number 0 |
+| `scrap` | the defects of 30 days, the packs scanned, the causes by count | `no_scrap` |
+| `stock` | the components of ONE pack against the shelf, the order check's own lines | `no_bom` |
+| `people` | who scanned it today by stage, in the plant's order of people | `no_right`, `no_scans` |
+
+A norm of 1 on soldering is the form's default, so it reads as `no_norm`, and a
+median needs the same number of intervals as everywhere (`tempo.MIN_INTERVALS`),
+below it the stage says `few_scans`. The norm comes only to a reader with
+`VIEW_ALL_LOGS` (`norm_hidden` otherwise), because the order picker already
+withholds norms from the partner. The people come only to `VIEW_PRODUCTION`, and
+a hidden person is left out below the stealth gate.
+
+Tests: `tests/test_shipment_register.py`, `tests/test_shipment_edit.py`,
+`tests/test_order_insight.py`.
