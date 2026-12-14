@@ -210,6 +210,7 @@ The owner 07.11.2026 ≈ 14:25, after the director, with the director's sketch o
 | ЗВ-12 | The look of «Замовлення»: one status control with counts, the battery's colour and the stage colours on the board, one filled button; pictures first, code after the owner's yes (P-211). | designed | 14.12.2026 |
 | ЗВ-13 | The percent against yesterday to the same hour, last week and last month, per order, article and the plant, opened with a press; words instead of a percent over zero (P-211). | designed | 14.12.2026 |
 | ЗВ-14 | The battery page from a press on an article: its orders, stages, tempo against the norm, scrap, components and people, each empty block saying why (P-211). | designed | 14.12.2026 |
+| ЗВ-15 | Batteries printed without an order are shown in «Замовлення» and assigned to an order in bulk - owner 14.12.2026: «что бы их можно было пачкой легко выбрать и присвоить к заказу». 2 310 such units on the plant that day, 757 of them fit the open orders (plan P-213; pictures first, then code). | planned | 14.12.2026 |
 | Ю-7c | A file upload in flight holds the site's self-update: the deploy of 14.12.2026 reloaded a hidden tab in the middle of a 3D model upload and the file was lost. | on dev | 14.12.2026 |
 
 ## Batch БХ — the accountant: the post and its rights, the office group «Інше», who assigns it, «Потребує уваги» (designed 07.11.2026)
