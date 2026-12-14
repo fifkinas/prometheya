@@ -51,7 +51,7 @@ beforeEach(() => {
     save.mockReset().mockResolvedValue(AT);
     vi.mocked(orderDraftsApi.remove)
         .mockReset()
-        .mockResolvedValue(undefined as never);
+        .mockResolvedValue(undefined);
 });
 
 afterEach(() => {
