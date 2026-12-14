@@ -10,6 +10,7 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 import { todayKyivISO } from '@/lib/date';
 
 import { ArticleName } from '../ArticleName';
+import { OpenBatteryContext } from '../openBattery';
 import { whenWho } from '../lists/closedWords';
 import { orderTitle, pieces } from '../words';
 import {
@@ -377,7 +378,10 @@ export function EditTruck({
             {refusal !== null ? (
                 <p className="m-0 text-sm text-ink">{refusal}</p>
             ) : order && truck ? (
-                <EditTruckForm key={truck.id} order={order} truck={truck} onClose={onClose} />
+                // An article leads nowhere from here: a press would throw the counts away.
+                <OpenBatteryContext value={null}>
+                    <EditTruckForm key={truck.id} order={order} truck={truck} onClose={onClose} />
+                </OpenBatteryContext>
             ) : detail.isError ? (
                 <LoadFailed
                     text={`Відправка не завантажилась: ${stationErrorText(detail.error)}`}

@@ -20,6 +20,7 @@ import BatteriesTab, {
 } from '@/features/control-panel/sections/BatteriesTab';
 import OrdersTab from '@/features/control-panel/sections/OrdersTab';
 import ShipmentsTab from '@/features/control-panel/sections/ShipmentsTab';
+import { BatteryPages } from '@/features/control-panel/sections/orders/battery/BatteryPages';
 import QualityTab from '@/features/control-panel/sections/QualityTab';
 import PrintersTab from '@/features/control-panel/sections/PrintersTab';
 import AudioTab from '@/features/control-panel/sections/AudioTab';
@@ -533,8 +534,22 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
             }
 
         case 'production':
-            if (tab === 'orders') return <OrdersTab live={can('view_all_logs')} />;
-            if (tab === 'shipments') return <ShipmentsTab live={can('view_all_logs')} />;
+            if (tab === 'orders' || tab === 'shipments') {
+                const live = can('view_all_logs');
+                return (
+                    <BatteryPages
+                        backLabel={tab === 'orders' ? 'До замовлень' : 'До відвантажень'}
+                        order={(id, leave) => <OrdersTab live={live} openId={id} onLeave={leave} />}
+                        onCatalog={ctx.opens('batteries') ? () => ctx.goTo('batteries') : undefined}
+                    >
+                        {tab === 'orders' ? (
+                            <OrdersTab live={live} />
+                        ) : (
+                            <ShipmentsTab live={live} />
+                        )}
+                    </BatteryPages>
+                );
+            }
             if (tab === 'charts') {
                 return (
                     <Stack>

@@ -269,7 +269,10 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     // entry, nothing drawn anew. A person asked for on it is still handed over.
     const goToPath = (path: string, worker?: number) => {
         setFocusWorkerId(worker ?? null);
-        if (path === activePath) return;
+        // «ЗВ-14»: over «Замовлення» may stand a battery's page (`?battery=`);
+        // its own tab pressed again goes back to the list.
+        const over = new URLSearchParams(location.search).has('battery');
+        if (path === activePath && !over) return;
         void navigate(path);
     };
     const goTo = (id: SourceId, worker?: number) => goToPath(sourcePath(id), worker);

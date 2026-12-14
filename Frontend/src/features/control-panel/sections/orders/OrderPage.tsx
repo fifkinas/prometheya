@@ -164,9 +164,10 @@ function ItemsTable({ order }: { order: OrderDetail }) {
                         {order.items.map((item) => (
                             <tr key={item.battery_id} className="border-b border-line">
                                 <th scope="row" className="py-2 pr-4 text-left font-normal">
-                                    <span className="block font-mono font-semibold text-ink">
-                                        {item.article}
-                                    </span>
+                                    <ArticleName
+                                        batteryId={item.battery_id}
+                                        article={item.article}
+                                    />
                                     {item.display_name && (
                                         <span className="block text-ink-muted">
                                             {item.display_name}
