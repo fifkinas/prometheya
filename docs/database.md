@@ -3413,6 +3413,19 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 - **Proof.** `scripts/check_migration_repairs.py` [89/90]: the CHECK bites at head; down, the column is gone and the hash stays; a hand-made column without a zone holding a date beside no password and one beside a password; up clears and counts the first, keeps the second at its Kyiv minute, and the CHECK bites again.
 - **The rule in the code.** `tests/test_password_stamp.py` walks every source under `Backend/` (not `tests/`, not `alembic/`) and refuses a write of `password_hash` outside `core/passwords.py`; `services/kiosk_service.py` is allowed by name, since it writes `kiosk_settings.password_hash`, another table's column.
 
+## Order drafts, the close by hand and the archive (`production_order_drafts`, `a9c4e7b2d815`)
+
+«ЗВ-8» and «ЗВ-9», 14.12.2026 (plan P-211). One migration after `f5b9d2c8a417`, the only one of its batch. The rules: `docs/orders.md`.
+
+- **`production_order_drafts`**: `owner_id` → `workers.id` (`fk_production_order_drafts_owner`, CASCADE: a draft is its author's scratch and goes with the card), `token` VARCHAR(36), the one-press token of `b4e8a2d6c915`, not blank (`ck_production_order_drafts_token`), `payload` JSONB holding an object (`ck_production_order_drafts_payload_object`), `created_at`, `updated_at`. One row per person and token (`uq_production_order_drafts_owner_token`), which the upsert conflicts on. The list reads `ix_production_order_drafts_owner_updated (owner_id, updated_at DESC)`. In a merge the drafts move to the kept card (`MOVE_KEEP_KEPT`).
+- **`production_orders.closed_short`** (NOT NULL, default false) and **`close_reason`** VARCHAR(300): `ck_production_orders_closed_short` lets a reason stand only beside the mark, and the mark only on a shipped order with a reason that is not blank.
+- **`production_orders.cancel_kind`** VARCHAR(16): `ck_production_orders_cancel_kind`, one of `mistake`, `customer`, `replaced`, `other`, and only on a cancelled order. NULL is an order cancelled before the list existed; nothing is guessed from the old texts.
+- **`production_orders.archived_at`**, `archived_by_id` (`fk_production_orders_archived_by`, SET NULL), `archived_by_name`: `ck_production_orders_archived`, a shipped or a cancelled order only.
+- **`ix_production_order_trucks_sent (sent_at DESC, id DESC)`**: the register of every truck («ЗВ-10») reads newest first by it.
+- **Repair, then constrain (invariant 10).** The order's columns are adopted where somebody added them by hand: a mark that is NULL, on an order not shipped or with no reason is taken off; a reason with no mark, a kind off the list or on an order not cancelled, an archive mark on an order in work and an archiver who is no card are cleared. Each is counted in the deploy log. The drafts' table is new and is not adopted.
+- **Down** counts the drafts, the closes by hand, the kinds and the archive marks it forgets. An order closed by hand stays `shipped`.
+- **Proof.** `scripts/check_migration_repairs.py` [92/93]: every CHECK and key bites at head; down; the order's columns made by hand with one of each wrong thing; up repairs and counts each, the one honest close stays, and all of it bites again.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

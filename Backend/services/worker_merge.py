@@ -265,9 +265,14 @@ MERGE_RULES: dict[str, Rule] = {
     ),
     "print_logs.printed_by_id": _r("друк (хто друкував)"),
     "print_logs.worker_id": _r("надрукований виробіток"),
+    # «ЗВ-8»: unplaced orders of one person follow the card that stays.
+    "production_order_drafts.owner_id": Rule(
+        Kind.MOVE_KEEP_KEPT, "чернетки замовлень", ("uq_production_order_drafts_owner_token",)
+    ),
     "production_order_revisions.changed_by_id": _r("зміни замовлень"),
     "production_order_shipments.shipped_by_id": _r("відвантаження (хто відвантажив)"),
     "production_order_shipments.voided_by_id": _r("відвантаження (хто скасував)"),
+    "production_orders.archived_by_id": _r("замовлення (хто поклав в архів)"),
     "production_orders.placed_by_id": _r("замовлення (хто оформив)"),
     "quality_alerts.worker_id": _r("сигнали якості"),
     "retention_windows.changed_by_id": _r("терміни зберігання (хто змінив)"),

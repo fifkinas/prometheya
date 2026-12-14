@@ -16,14 +16,14 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.strategy_options import _AbstractLoad
 
 from core import eta, tempo
 from core.battery_colors import color_of
-from core.errors import NotFoundError
+from core.errors import NotFoundError, ValidationError
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
 from core.route import FULL_ROUTE, KINDS, Route, stage_word
@@ -36,6 +36,7 @@ from database.models import (
     BatteryUnit,
     CellManufacturer,
     ProductionOrder,
+    ProductionOrderDraft,
     ProductionOrderFile,
     ProductionOrderItem,
     ProductionOrderRevision,
@@ -59,6 +60,8 @@ from services.production_reads import masked_people
 logger = logging.getLogger(f"prometheya.{__name__}")
 
 STATUSES = ("placed", "shipped", "cancelled")
+# «ЗВ-9»: the fourth list and not a status: the shipped and the cancelled put away.
+ARCHIVED = "archived"
 
 # The list is bounded (invariant 20): an order a working day for a year is
 # well under it, and the shipped tab is newest first.
@@ -250,6 +253,18 @@ def _order_view(
         "cancelled_at": _iso(order.cancelled_at),
         "cancelled_by_name": order.cancelled_by_name,
         "cancel_reason": order.cancel_reason,
+        # «ЗВ-9»: NULL is an order cancelled before the list of kinds.
+        "cancel_kind": order.cancel_kind,
+        "closed_short": order.closed_short,
+        "close_reason": order.close_reason,
+        # What a close by hand left behind, per article; empty for any other order.
+        "unsent": [
+            {"item_id": i["item_id"], "article": i["article"], "quantity": i["remaining"]}
+            for i in items
+            if order.closed_short and i["remaining"] > 0
+        ],
+        "archived_at": _iso(order.archived_at),
+        "archived_by_name": order.archived_by_name,
         "stock_status": order.stock_status,
         "shortage_note": order.shortage_note,
         "shortage_eta": _iso(order.shortage_eta),
@@ -305,20 +320,99 @@ async def load_order(db: AsyncSession, order_id: int) -> ProductionOrder:
     return order
 
 
-async def list_orders(db: AsyncSession, status: str = "placed") -> list[dict[str, Any]]:
-    """One status at a time: the orders in work by due date, the rest newest first."""
-    query = select(ProductionOrder).where(ProductionOrder.status == status).options(_with_items())
-    if status == "placed":
-        query = query.order_by(
-            ProductionOrder.due_date.asc().nulls_last(),
-            ProductionOrder.placed_at,
-            ProductionOrder.id,
+# «ЗВ-9»: the page a closed list is drawn by; `LIST_LIMIT` is the most one read takes.
+LIST_PAGE = 100
+BAD_PERIOD = "Початок періоду пізніше за кінець. Поміняйте дати місцями"
+
+
+def _closed_orders(
+    status: str, q: str | None, date_from: date | None, date_to: date | None
+) -> Select[tuple[ProductionOrder]]:
+    """One of the three closed lists («ЗВ-9»): shipped, cancelled, or the archive of both.
+
+    Every word of `q` must be somewhere on the order: its number, the
+    customer, the customer's number, an article, or the reason it was closed
+    or cancelled for. The period is read off the day the order ended."""
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise ValidationError(BAD_PERIOD)
+    # An order ends once: a continue clears `shipped_at`, so one of the two is set.
+    ended: Any = {
+        "shipped": ProductionOrder.shipped_at,
+        "cancelled": ProductionOrder.cancelled_at,
+    }.get(status, func.coalesce(ProductionOrder.shipped_at, ProductionOrder.cancelled_at))
+    query = select(ProductionOrder)
+    if status == ARCHIVED:
+        query = query.where(ProductionOrder.archived_at.is_not(None)).order_by(
+            ProductionOrder.archived_at.desc(), ProductionOrder.id.desc()
         )
-    elif status == "shipped":
-        query = query.order_by(ProductionOrder.shipped_at.desc(), ProductionOrder.id.desc())
     else:
-        query = query.order_by(ProductionOrder.cancelled_at.desc(), ProductionOrder.id.desc())
-    orders = list((await db.execute(query.limit(LIST_LIMIT))).scalars().all())
+        query = query.where(
+            ProductionOrder.status == status, ProductionOrder.archived_at.is_(None)
+        ).order_by(ended.desc(), ProductionOrder.id.desc())
+    if date_from is not None:
+        query = query.where(ended >= start_of_day_kyiv(date_from))
+    if date_to is not None and date_to < date.max:
+        query = query.where(ended < start_of_day_kyiv(date_to + timedelta(days=1)))
+    # «№ 12» is how people call an order; the stored number is `ORD-00012`.
+    for word in (q or "").replace("№", " ").split():
+        named = (
+            select(ProductionOrderItem.id)
+            .join(BatteryConfig, BatteryConfig.id == ProductionOrderItem.battery_id)
+            .where(
+                ProductionOrderItem.order_id == ProductionOrder.id,
+                or_(
+                    BatteryConfig.name.icontains(word, autoescape=True),
+                    BatteryConfig.display_name.icontains(word, autoescape=True),
+                ),
+            )
+        )
+        query = query.where(
+            or_(
+                ProductionOrder.order_number.icontains(word, autoescape=True),
+                ProductionOrder.customer.icontains(word, autoescape=True),
+                ProductionOrder.external_number.icontains(word, autoescape=True),
+                ProductionOrder.cancel_reason.icontains(word, autoescape=True),
+                ProductionOrder.close_reason.icontains(word, autoescape=True),
+                named.exists(),
+            )
+        )
+    return query
+
+
+async def list_orders(
+    db: AsyncSession,
+    status: str = "placed",
+    *,
+    q: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    limit: int = LIST_LIMIT,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    """One list at a time: the orders in work by due date, the rest newest first.
+
+    `archived` («ЗВ-9») is the archive of both closed statuses, and the two
+    closed lists no longer show what lies in it. The orders in work are always
+    read whole: their list is the queue the estimate walks, and a page or a
+    filter of it would move every date."""
+    if status == "placed":
+        query = (
+            select(ProductionOrder)
+            .where(ProductionOrder.status == status)
+            .order_by(
+                ProductionOrder.due_date.asc().nulls_last(),
+                ProductionOrder.placed_at,
+                ProductionOrder.id,
+            )
+            .limit(LIST_LIMIT)
+        )
+    else:
+        query = (
+            _closed_orders(status, q, date_from, date_to)
+            .limit(min(limit, LIST_LIMIT))
+            .offset(offset)
+        )
+    orders = list((await db.execute(query.options(_with_items()))).scalars().all())
     counts = await stage_counts(db, [o.id for o in orders])
     sent = await shipped_counts(db, [o.id for o in orders])
     revisions = await _last_revisions(db, [o.id for o in orders])
@@ -336,6 +430,25 @@ async def list_orders(db: AsyncSession, status: str = "placed") -> list[dict[str
         row["eta"] = estimates.get(order.id)
         rows.append(row)
     return rows
+
+
+async def order_counts(db: AsyncSession, viewer: Worker) -> dict[str, int]:
+    """The numbers on the tabs («ЗВ-9»); `drafts` is the viewer's own («ЗВ-8»)."""
+    away = ProductionOrder.archived_at.is_not(None)
+    rows = await db.execute(
+        select(ProductionOrder.status, away, func.count()).group_by(ProductionOrder.status, away)
+    )
+    counts = {**dict.fromkeys(STATUSES, 0), ARCHIVED: 0}
+    for status, archived, n in rows:
+        counts[ARCHIVED if archived else status] += n
+    counts["drafts"] = (
+        await db.execute(
+            select(func.count())
+            .select_from(ProductionOrderDraft)
+            .where(ProductionOrderDraft.owner_id == viewer.id)
+        )
+    ).scalar_one()
+    return counts
 
 
 async def _last_revisions(db: AsyncSession, order_ids: list[int]) -> dict[int, dict[str, Any]]:
@@ -405,6 +518,11 @@ def acts(order: ProductionOrder, view: dict[str, Any], viewer: Worker) -> dict[s
     send_refusal = None
     if placed and approver and not sendable:
         send_refusal = nothing_to_send(view.get("ready_stage", "ready"))
+    # «ЗВ-9»: a close by hand needs a truck that went and stands.
+    close_refusal = None
+    if placed and approver and view["shipped"] == 0:
+        close_refusal = CLOSE_NOTHING_SENT
+    shelvable = Permission.MANAGE_ORDERS in rights and not placed
     return {
         "may_edit": placed,
         "may_cancel": placed and (approver or (is_placer and view["made"] == 0)),
@@ -421,7 +539,15 @@ def acts(order: ProductionOrder, view: dict[str, Any], viewer: Worker) -> dict[s
         # «ЗВ-7» (P-183 C1): a shipped order goes on under its number by a
         # correction that leaves something owed -- the correction's own right.
         "may_continue": order.status == "shipped" and Permission.MANAGE_ORDERS in rights,
+        "may_close": placed and approver and close_refusal is None,
+        "close_refusal": close_refusal,
+        "may_archive": shelvable and order.archived_at is None,
+        "may_unarchive": shelvable and order.archived_at is not None,
     }
+
+
+# «ЗВ-9»: beside a greyed «Закрити замовлення», and the refusal of the press itself.
+CLOSE_NOTHING_SENT = "Нічого не відправлено. Таке замовлення скасовують, а не закривають."
 
 
 def scan_first(ready_stage: str) -> str:

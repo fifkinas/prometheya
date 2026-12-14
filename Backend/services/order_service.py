@@ -26,7 +26,7 @@ from datetime import date, datetime
 from typing import Any, Literal
 
 from fastapi import BackgroundTasks
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -41,6 +41,7 @@ from database.models import (
     AdminActionLog,
     BatteryConfig,
     ProductionOrder,
+    ProductionOrderDraft,
     ProductionOrderFile,
     ProductionOrderItem,
     ProductionOrderRevision,
@@ -52,6 +53,7 @@ from services import order_stock
 from services.notification_prefs import filter_chats
 from services.order_made import live_units, stage_counts
 from services.order_reads import (
+    CLOSE_NOTHING_SENT,
     article,
     change_line,
     day_words,
@@ -277,6 +279,9 @@ async def place_order(
     a token another placer holds is refused. The row goes in by `INSERT … ON
     CONFLICT DO NOTHING` on `uq_production_orders_client_token` and the read
     after it, so two presses racing each other are one order too.
+
+    «ЗВ-8»: the draft kept under that token goes in this same transaction, so
+    a refused placement leaves it where it was.
     """
     token = (client_token or "").strip() or None
     if token is not None:
@@ -355,6 +360,12 @@ async def place_order(
         actor,
         f"Розмістив замовлення {order_title(order)} ({customer}): {_items_words(rows)}",
     )
+    if token is not None:
+        await db.execute(
+            delete(ProductionOrderDraft).where(
+                ProductionOrderDraft.owner_id == actor.id, ProductionOrderDraft.token == token
+            )
+        )
     await db.commit()
 
     total = sum(row.quantity for row in rows)
@@ -745,15 +756,35 @@ async def recheck_short(
     return [order.id for order, _ in turned]
 
 
+# «ЗВ-9»: the kinds of a cancel off the list, with the words stored as the
+# reason when nobody typed more. «Інше» has no phrase: it needs the text.
+CANCEL_OTHER = "other"
+CANCEL_PHRASES = {
+    "mistake": "Помилка при введенні",
+    "customer": "Клієнт відмовився",
+    "replaced": "Замінено іншим замовленням",
+}
+
+
 async def cancel_order(
     db: AsyncSession,
     order_id: int,
     actor: Worker,
     reason: str,
     background_tasks: BackgroundTasks,
+    *,
+    cancel_kind: str = CANCEL_OTHER,
 ) -> ProductionOrder:
-    """The placer cancels while nothing is made; the plant (APPROVE_ORDERS) at any time."""
+    """The placer cancels while nothing is made; the plant (APPROVE_ORDERS) at any time.
+
+    `cancel_kind` («ЗВ-9») is the reason picked off the list; a listed one may
+    come without a text, and its phrase is then the reason stored and said.
+    An older tab sends none and is «Інше», which asks for the text as before.
+    """
+    if cancel_kind != CANCEL_OTHER and cancel_kind not in CANCEL_PHRASES:
+        raise ValidationError("Оберіть причину скасування зі списку")
     text = _text(reason, REASON_MAX, f"Причина — до {REASON_MAX} символів")
+    text = text or CANCEL_PHRASES.get(cancel_kind, "")
     if not text:
         raise ValidationError("Вкажіть причину скасування")
     order = await _locked_order(db, order_id)
@@ -775,6 +806,7 @@ async def cancel_order(
     order.cancelled_at = now_kyiv()
     order.cancelled_by_name = actor.full_name
     order.cancel_reason = text
+    order.cancel_kind = cancel_kind
     _journal(db, actor, f"Скасував замовлення {order_title(order)} ({order.customer}): {text}")
     await db.commit()
 
@@ -873,11 +905,108 @@ def _close(order: ProductionOrder, actor: Worker, stage: str, at: datetime | Non
 
 
 def _reopen(order: ProductionOrder) -> None:
-    """Back in work: a void that leaves something owed, or a continue («ЗВ-7», P-183 C2)."""
+    """Back in work: a void that leaves something owed, or a continue («ЗВ-7», P-183 C2).
+
+    «ЗВ-9»: the mark of a close by hand and the archive's go with the close:
+    an order in work carries neither, and the schema says the same."""
     order.status = "placed"
     order.shipped_at = None
     order.shipped_by_name = None
     order.shipped_stage = None
+    order.closed_short = False
+    order.close_reason = None
+    _out_of_archive(order)
+
+
+# ── The close by hand and the archive («ЗВ-9», P-211) ───────────────────────
+#
+# An order whose rest is not going to leave used to be closed by a correction
+# that cut the quantities down to what was sent, and the number ordered was
+# lost. Now it is closed as it is: the quantities stay, and the order says by
+# whom, why and how much did not go.
+
+CLOSED_ALREADY = "Замовлення вже закрите"
+CLOSED_BY_HAND_SEND = "Замовлення закрито вручну. Щоб відправити ще, продовжіть його"
+
+
+async def close_order(
+    db: AsyncSession,
+    order_id: int,
+    actor: Worker,
+    reason: str,
+    background_tasks: BackgroundTasks,
+) -> ProductionOrder:
+    """«Закрити замовлення»: shipped by this act with something still owed, and why.
+
+    Only an order in work from which a truck went and stands: with nothing
+    sent it is a cancel. The quantities are not touched, so what did not go is
+    read from them for ever; a continue («ЗВ-7») takes the mark off. Everybody
+    a truck is said to hears this too, by the same kind (`order_shipped`).
+    """
+    text = _text(reason, REASON_MAX, f"Причина закриття: до {REASON_MAX} символів")
+    if not text:
+        raise ValidationError("Вкажіть причину закриття")
+    order = await _locked_order(db, order_id)
+    if order.status == "shipped":
+        raise ConflictError(CLOSED_ALREADY)
+    _assert_placed(order)
+    sent = (await shipped_counts(db, [order.id])).get(order.id, {})
+    if not any(sent.values()):
+        raise ConflictError(CLOSE_NOTHING_SENT)
+    _close(order, actor, order_route(order).last)
+    order.closed_short = True
+    order.close_reason = text
+    unsent = ", ".join(
+        f"{article(item)} × {grouped(item.quantity - sent.get(item.id, 0))}"
+        for item in order.items
+        if item.quantity > sent.get(item.id, 0)
+    )
+    head = f"Замовлення {order_title(order)} закрито вручну"
+    rest = f": {actor.full_name}. Причина: {text.rstrip('.')}."
+    if unsent:
+        rest += f" Не відвантажено: {unsent}"
+    _journal(db, actor, head + rest)
+    await db.commit()
+
+    await announce(
+        db, "order_shipped", actor, f"<b>{head}</b>{html.escape(rest)}", background_tasks
+    )
+    return order
+
+
+def _out_of_archive(order: ProductionOrder) -> None:
+    order.archived_at = None
+    order.archived_by_id = None
+    order.archived_by_name = None
+
+
+async def archive_order(db: AsyncSession, order_id: int, actor: Worker) -> ProductionOrder:
+    """«В архів»: a finished order leaves the closed lists; nobody is written to."""
+    order = await _locked_order(db, order_id)
+    if order.status == "placed":
+        raise ConflictError("В архів кладуть закрите або скасоване замовлення")
+    if order.archived_at is not None:
+        when = to_kyiv(order.archived_at).strftime("%d.%m.%Y о %H:%M")
+        raise ConflictError(
+            f"Замовлення вже в архіві: {order.archived_by_name or 'хтось інший'}, {when}"
+        )
+    order.archived_at = now_kyiv()
+    order.archived_by_id = actor.id
+    order.archived_by_name = actor.full_name
+    _journal(db, actor, f"Поклав в архів замовлення {order_title(order)} ({order.customer})")
+    await db.commit()
+    return order
+
+
+async def unarchive_order(db: AsyncSession, order_id: int, actor: Worker) -> ProductionOrder:
+    """«Повернути з архіву»: back among the shipped or the cancelled, as it was."""
+    order = await _locked_order(db, order_id)
+    if order.archived_at is None:
+        raise ConflictError("Замовлення не в архіві. Оновіть список")
+    _out_of_archive(order)
+    _journal(db, actor, f"Повернув з архіву замовлення {order_title(order)} ({order.customer})")
+    await db.commit()
+    return order
 
 
 # «ЗВ-7» (P-183 C1, C3): the refusals of a continue and the words it writes.
@@ -976,6 +1105,8 @@ async def _items_with_shipments(db: AsyncSession, order_id: int) -> set[int]:
 
 
 def _assert_sendable(order: ProductionOrder) -> None:
+    if order.closed_short:
+        raise ConflictError(CLOSED_BY_HAND_SEND)
     if order.status == "shipped":
         raise ConflictError("Замовлення вже відправлено повністю — відправляти більше нічого")
     if order.status == "cancelled":

@@ -1030,3 +1030,91 @@ read already carries every number the board draws (`bar`, `packed`, `shipped`,
 bounded by 200, so no second read was added.
 
 `GET /foreman/orders/active` reads the placed orders, due first.
+
+### The drafts on the server («ЗВ-8», 14.12.2026, plan P-211)
+
+An order begun and not placed lives in `production_order_drafts`, one row per
+person and per the form's one-press token. The browser's own copy kept one
+draft on one computer, and a second order begun wrote over the first.
+
+**Whose.** A draft is its author's alone. Every query of
+`services/order_drafts.py` carries `owner_id`, and another person's token
+answers 404 in the same words as one that never existed. The right is the
+placement's, `MANAGE_ORDERS`. A draft is scratch and not the plant's record:
+`DELETE` really deletes it, and neither the journal nor Telegram hears of it.
+
+| Route | What it does |
+|---|---|
+| `GET /order-drafts` | own drafts, the newest change first: `token`, `updated_at`, `customer`, `items` (one line), `total`, `due` |
+| `GET /order-drafts/{token}` | the payload as stored |
+| `PUT /order-drafts/{token}` | saves it: a new row or the same one written over, answers `token` and `updated_at` |
+| `DELETE /order-drafts/{token}` | removes it; the second press is 404 |
+
+**What is stored.** The form's `DraftFields` as typed
+(`form/useOrderDraft.ts`), an empty customer and a quantity not filled in
+included. `DraftPayload` refuses an unknown key; `save` refuses, in a
+sentence, a text over the order's own limit, a term that is not a date, more
+than 200 lines, more than 64 KB, and a payload whose `token` is not the one in
+the address. The browser copy's `saved_at` is accepted and kept. A 51st draft
+of one person is refused («Чернеток уже 50…»); writing over an old one never
+is. The count is taken under an advisory lock on the owner, so two tabs cannot
+both be the fiftieth.
+
+**The list's line.** Articles are named by the card as it is today. A card no
+longer ordered reads «{артикул} більше не замовляється», the form's own words,
+and its pieces are not in `total`, since the form drops that line on opening.
+
+**The placement.** `place_order` deletes the draft of (the placer, the token)
+in its own transaction: a refused placement leaves the draft, a placed order
+never leaves one. A save under a token already placed is refused, so an
+autosave that arrives after the press does not bring the draft back.
+
+Tests: `tests/test_order_drafts.py`. The table: `docs/database.md` «Order
+drafts, the close by hand and the archive».
+
+### The close by hand, the kinds of a cancel and the archive («ЗВ-9», 14.12.2026, plan P-211)
+
+**Closing with something still owed.** `POST /orders/{id}/close` `{reason}`,
+the plant's act (`APPROVE_ORDERS`). The order becomes `shipped` at the stage
+its route ends on, with `closed_short` and `close_reason` (1 to 300
+characters). **The quantities are not changed**: closing by a correction
+(«ЗВ-1») cut them down to what was sent and the number ordered was lost. What
+did not go is read from them, per article, as `unsent`. With no live shipment
+the act is refused: «Нічого не відправлено. Таке замовлення скасовують, а не
+закривають.» The journal line and the word to everyone (kind `order_shipped`)
+are one sentence: «Замовлення № N закрито вручну: {хто}. Причина: … Не
+відвантажено: {артикул} × k, …».
+
+The mark goes with the close. A continue («ЗВ-7») and a void that leaves
+something owed both pass through `_reopen`, which clears `closed_short`,
+`close_reason` and the archive mark. Since a closed order still owes its rest,
+a continue with the same quantities is enough to reopen it, and any voided
+truck of it reopens it too. Until then nothing is sent from it.
+
+**Why it was cancelled.** `POST /orders/{id}/cancel` takes `kind`: `mistake`,
+`customer`, `replaced`, or `other`, which is the default and needs its text as
+before. A listed kind may come without a text, and its phrase is then stored
+as `cancel_reason` («Помилка при введенні», «Клієнт відмовився», «Замінено
+іншим замовленням»), so every reader of the reason goes on reading one field.
+An order cancelled before 14.12.2026 keeps `cancel_kind` NULL.
+
+**The archive.** `POST /orders/{id}/archive` and `/unarchive`
+(`MANAGE_ORDERS`), for a shipped or a cancelled order only; archiving twice is
+refused with who did it and when. Each is a journal line and no Telegram word.
+
+**The lists.** `GET /orders?status=shipped` and `=cancelled` answer what is not
+archived; `=archived` answers both statuses, the newest archived first. These
+three take `q` (every word must be in the order's number, the customer, the
+customer's number, an article or one of the reasons; «№» is ignored and «%» is
+a percent sign), `date_from` and `date_to` (Kyiv days of `shipped_at` or
+`cancelled_at`, both ends in), `limit` (100 by default, at most 200) and
+`offset`. The orders in work are always answered whole, because their list is
+the queue the estimate walks. `GET /orders/export.xlsx` takes the same
+selector, with 200 as its default `limit`. `GET /orders/counts` answers
+`{placed, shipped, cancelled, archived, drafts}`, the last being the caller's
+own drafts.
+
+**What the page may do.** `acts` gained `may_close` with `close_refusal` (the
+sentence beside the greyed button), `may_archive` and `may_unarchive`.
+
+Tests: `tests/test_order_close_archive.py`.
