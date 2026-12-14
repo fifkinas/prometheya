@@ -216,6 +216,17 @@ check passes; started before the address exists it exits 2; started after it lis
 the server's address, AAAA answers empty (NOERROR), other names are forwarded, a PTR for a
 `192.168.0.x` address answers NXDOMAIN, and the resolvconf step is skipped.
 
+**The name is never asked outside (14.12.2026).** The rehearsal above read «AAAA answers empty» with
+a live upstream, and that empty answer came from the upstream: since dnsmasq 2.86 an `address=` line
+with an IPv4 address answers A only, and AAAA and HTTPS are forwarded. On 14.12.2026 the plant was
+without internet from 14:26:31 to 14:40:02 (NetworkManager, `CONNECTED_SITE` to `CONNECTED_GLOBAL`),
+so every lookup of `svarog.net.ua` waited 5 s for the AAAA. The print agent opens a connection per
+request, two per sticker: runs 647 (table 1_1) and 648 (table 1_0), 50 stickers each, took 6 min 57 s
+and 6 min 33 s, 10.2 s a sticker against 0.2 s; every page on the floor was slower the same way.
+`local=/svarog.net.ua/` keeps the whole name on the server. Proved with the server's own dnsmasq 2.91
+and a dead upstream: AAAA and HTTPS no answer in 5 s without the line, 0.1 ms with it. The check:
+`dig @192.168.0.109 svarog.net.ua AAAA` carries the `aa` flag.
+
 **The steps.** The two files are copied to the server's `/tmp` over SSH (no password). The owner
 then types, on the server — the order matters: the files go in first, so the package's own first
 start already uses them:
