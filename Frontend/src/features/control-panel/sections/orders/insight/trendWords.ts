@@ -28,6 +28,8 @@ export interface TrendView {
     against: DayAgainst;
     /** The plant's day, YYYY-MM-DD. */
     today: string;
+    /** The weekday without its date, for a cell under a line that names the date. */
+    brief?: boolean;
 }
 
 /** The count before, and how the sentence names the time it belongs to. */
@@ -68,7 +70,7 @@ const ON_WEEKDAY = [
 /** The weekday of a calendar day, whatever the device's own zone is. */
 const weekday = (iso: string): number => new Date(`${iso}T12:00:00Z`).getUTCDay();
 
-function before(counts: TrendCounts, { period, against, today }: TrendView): Before | null {
+function before(counts: TrendCounts, { period, against, today, brief }: TrendView): Before | null {
     if (period === 'day' && against === 'last_worked') {
         const last = counts.last_worked;
         if (last === null) return null;
@@ -78,9 +80,9 @@ function before(counts: TrendCounts, { period, against, today }: TrendView): Bef
             return {
                 count: last.count,
                 whole: last.whole,
-                to: `${TO_WEEKDAY[at] ?? ''}, ${day}`,
-                when: `${ON_WEEKDAY[at] ?? ''}, ${day}`,
-                dated: true,
+                to: brief ? (TO_WEEKDAY[at] ?? '') : `${TO_WEEKDAY[at] ?? ''}, ${day}`,
+                when: brief ? (ON_WEEKDAY[at] ?? '') : `${ON_WEEKDAY[at] ?? ''}, ${day}`,
+                dated: !brief,
             };
         }
         return { count: last.count, whole: last.whole, to: 'вчора', when: 'вчора', dated: false };

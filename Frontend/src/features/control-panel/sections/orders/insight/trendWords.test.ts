@@ -109,6 +109,16 @@ describe('The cell «Сьогодні» against the last day worked', () => {
         });
     });
 
+    it('names the weekday alone in a cell under the line that names the date', () => {
+        const brief = (over: Partial<TrendCounts>) =>
+            plain(trendWords(counts(over), { ...WORKED, brief: true })).sub;
+        expect(brief({ last_worked: saturday })).toBe('▲ 12 % до суботи');
+        expect(brief({ now: 0, last_worked: saturday })).toBe('у суботу було 286');
+        expect(brief({ now: 45, last_worked: { ...saturday, count: 0, whole: 0 } })).toBe(
+            'у суботу не робили',
+        );
+    });
+
     it('says so when the plant has not worked for two weeks', () => {
         expect(words({ last_worked: null })).toMatchObject({
             main: '+320',

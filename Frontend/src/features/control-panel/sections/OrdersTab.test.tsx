@@ -254,8 +254,10 @@ describe('OrdersTab', () => {
             }),
         );
         renderTab();
-        const row = (await screen.findByText('▲ 12 % до суботи, 12.12')).closest('tr')!;
+        const row = (await screen.findByText('▲ 12 % до суботи')).closest('tr')!;
         expect(row).toHaveTextContent('+320');
+        // The cell names the weekday; the date stands in its sentence and over the table.
+        expect(row).toHaveTextContent('Зроблено 320, на 12 % більше, ніж у суботу, 12.12');
         expect(screen.getByText(sentence('№ 13')).closest('tr')).toHaveTextContent('ще не робили');
         // The rows' own sum under the column, and the plant's number over the table.
         expect(within(screen.getByRole('table')).getAllByText('+320')).toHaveLength(2);
@@ -267,7 +269,7 @@ describe('OrdersTab', () => {
         ).toBeVisible();
         // By article the same number stands on the article's row.
         await user.click(screen.getByRole('button', { name: 'за артикулом' }));
-        expect(screen.getByText('▲ 12 % до суботи, 12.12').closest('tr')).toHaveTextContent(
+        expect(screen.getByText('▲ 12 % до суботи').closest('tr')).toHaveTextContent(
             'PRO-3S4P-21700-EVE50E',
         );
     });

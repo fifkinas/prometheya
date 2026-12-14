@@ -10,11 +10,10 @@ import { trendWords } from './trendWords';
  * «менше» in it; a row nobody has touched draws no box at all.
  */
 export function TrendCell({ counts, day }: { counts: TrendCounts; day: string }) {
-    const { main, sub, direction, spoken } = trendWords(counts, {
-        period: 'day',
-        against: DAY_AGAINST,
-        today: day,
-    });
+    const view = { period: 'day', against: DAY_AGAINST, today: day } as const;
+    // The date stands once, over the table; the cell names the weekday alone.
+    const { main, sub, direction } = trendWords(counts, { ...view, brief: true });
+    const { spoken } = trendWords(counts, view);
     const tint = TREND_TINT[direction];
     return (
         <span
@@ -22,7 +21,7 @@ export function TrendCell({ counts, day }: { counts: TrendCounts; day: string })
             className={
                 sub === null
                     ? 'text-sm text-ink-muted'
-                    : `inline-flex flex-col rounded-md px-2 py-1 text-left tabular-nums ${tint.box}`
+                    : `inline-flex flex-col rounded-md px-2 py-1 tabular-nums ${tint.box}`
             }
         >
             <span className="sr-only">{spoken}</span>

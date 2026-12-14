@@ -19,6 +19,8 @@ export interface BoardLook {
     row: string;
     first: string;
     cell: string;
+    /** «Залишилось»: a line of its own in a card, with its words beside the number. */
+    owed: string;
     /** A cell with nothing in it: no line of the card, an empty cell of the table. */
     emptyCell: string;
     /** The column's name inside a card. */
@@ -48,6 +50,7 @@ const FEW: BoardLook = {
     row: `${CARD_ROW} @min-[56rem]:table-row`,
     first: `${CARD_FIRST} @min-[56rem]:table-cell @min-[56rem]:w-full @min-[56rem]:max-w-0 @min-[56rem]:py-2 @min-[56rem]:pr-3 @min-[56rem]:align-top`,
     cell: `${CARD_CELL} @min-[56rem]:table-cell @min-[56rem]:px-1.5 @min-[56rem]:py-2 @min-[56rem]:text-right @min-[56rem]:align-top`,
+    owed: `${CARD_WIDE} @min-[56rem]:table-cell @min-[56rem]:px-1.5 @min-[56rem]:py-2 @min-[56rem]:text-right @min-[56rem]:align-top`,
     emptyCell: 'hidden @min-[56rem]:table-cell',
     cellLabel: 'text-ink-muted @min-[56rem]:hidden',
     done: 'hidden @min-[68rem]:table-cell @min-[68rem]:min-w-28 @min-[68rem]:py-2 @min-[68rem]:pr-3 @min-[68rem]:align-top',
@@ -66,6 +69,7 @@ const MANY: BoardLook = {
     row: `${CARD_ROW} @min-[66rem]:table-row`,
     first: `${CARD_FIRST} @min-[66rem]:table-cell @min-[66rem]:w-full @min-[66rem]:max-w-0 @min-[66rem]:py-2 @min-[66rem]:pr-3 @min-[66rem]:align-top`,
     cell: `${CARD_CELL} @min-[66rem]:table-cell @min-[66rem]:px-1.5 @min-[66rem]:py-2 @min-[66rem]:text-right @min-[66rem]:align-top`,
+    owed: `${CARD_WIDE} @min-[66rem]:table-cell @min-[66rem]:px-1.5 @min-[66rem]:py-2 @min-[66rem]:text-right @min-[66rem]:align-top`,
     emptyCell: 'hidden @min-[66rem]:table-cell',
     cellLabel: 'text-ink-muted @min-[66rem]:hidden',
     done: 'hidden @min-[84rem]:table-cell @min-[84rem]:min-w-28 @min-[84rem]:py-2 @min-[84rem]:pr-3 @min-[84rem]:align-top',

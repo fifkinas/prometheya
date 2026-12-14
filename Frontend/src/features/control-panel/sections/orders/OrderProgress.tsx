@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 
 import type { ArticleTimes, OrderBar, OrderEta, OrderItem } from '@/api/orders.api';
 import { StageKey } from '@/features/production/StageKey';
-import { ETA_STAGE, STAGE_LOOK } from '@/features/production/stageColors';
+import { ETA_STAGE, STAGE_LOOK, isBarStage } from '@/features/production/stageColors';
 
 import {
     PASSED_WORDS,
@@ -187,7 +187,8 @@ function StagedProgress({
     const labelId = useId();
     const empty = notStarted(bar);
     const value = Math.min(100, Math.max(0, percent ?? 0));
-    const segments = barSegments(bar);
+    const last = variant === 'cell' ? routeStages?.filter(isBarStage).at(-1) : undefined;
+    const segments = barSegments(bar, last);
     const heading = empty ? 'Ще не розпочато' : `Виконано ${percentWords(value)}`;
     const valueText = empty ? 'ще не розпочато' : `${heading}: ${segmentsText(segments)}`;
     const spoiledLine = spoiledWords(spoiled);

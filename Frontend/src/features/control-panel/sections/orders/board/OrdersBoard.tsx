@@ -21,6 +21,7 @@ import {
     articleRows,
     boardColumns,
     orderRows,
+    orderStages,
     stockShort,
     sumCells,
     type ArticleLine,
@@ -86,7 +87,7 @@ function CountCells({
                 const tone = owed && left ? TONE_TEXT[left.tone] : '';
                 const ink = column.muted || value === 0 ? 'text-ink-muted' : 'text-ink';
                 return (
-                    <td key={column.key} className={look.cell}>
+                    <td key={column.key} className={owed ? look.owed : look.cell}>
                         <span className={look.cellLabel}>{column.header}</span>
                         <span
                             className={`tabular-nums ${tone || ink} ${strong || owed ? 'font-semibold' : ''}`}
@@ -148,9 +149,9 @@ function Toggle({
             type="button"
             aria-expanded={open}
             onClick={onToggle}
-            className="flex min-h-11 w-full items-start gap-2 text-left hover:text-accent-text focus-visible:text-accent-text md:min-h-0"
+            className="flex min-h-11 w-full items-center gap-2 text-left hover:text-accent-text focus-visible:text-accent-text md:min-h-0 md:items-start"
         >
-            <Icon size={18} aria-hidden="true" className="mt-0.5 shrink-0 text-ink-muted" />
+            <Icon size={18} aria-hidden="true" className="shrink-0 text-ink-muted md:mt-0.5" />
             <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 {children}
             </span>
@@ -164,12 +165,15 @@ const progressOf = (one: {
     total: number;
     passed?: OrderProgressProps['passed'];
     bar?: OrderProgressProps['bar'];
+    /** The order's own line: its last stage colours the finished part. */
+    stages: readonly string[];
 }): OrderProgressProps => ({
     percent: one.percent,
     ready: one.ready,
     total: one.total,
     passed: one.passed,
     bar: one.bar,
+    routeStages: one.stages,
 });
 
 /** One article line, and the packs behind it once asked for. */
@@ -207,7 +211,11 @@ function LineRows({
                 {board.byOrder && (
                     <DoneCell
                         look={look}
-                        progress={progressOf({ ...line.item, total: line.item.quantity })}
+                        progress={progressOf({
+                            ...line.item,
+                            total: line.item.quantity,
+                            stages: orderStages(line.order),
+                        })}
                     />
                 )}
                 <CountCells board={board} cells={line.cells} />
@@ -437,6 +445,10 @@ export function OrdersBoard({
                             ? byOrder.map(({ key, order, cells, lines }) => {
                                   const term = termWords(order, today);
                                   const counts = orderTrend(trend, order.id);
+                                  const progress = progressOf({
+                                      ...order,
+                                      stages: orderStages(order),
+                                  });
                                   return (
                                       <Fragment key={key}>
                                           <tr className={look.row}>
@@ -449,13 +461,10 @@ export function OrdersBoard({
                                                   </Toggle>
                                                   <OrderBelow order={order} />
                                                   <span className={look.doneFold}>
-                                                      <OrderProgress
-                                                          {...progressOf(order)}
-                                                          variant="cell"
-                                                      />
+                                                      <OrderProgress {...progress} variant="cell" />
                                                   </span>
                                               </th>
-                                              <DoneCell look={look} progress={progressOf(order)} />
+                                              <DoneCell look={look} progress={progress} />
                                               <CountCells
                                                   board={board}
                                                   cells={cells}
