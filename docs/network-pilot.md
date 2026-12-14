@@ -224,8 +224,10 @@ so every lookup of `svarog.net.ua` waited 5 s for the AAAA. The print agent open
 request, two per sticker: runs 647 (table 1_1) and 648 (table 1_0), 50 stickers each, took 6 min 57 s
 and 6 min 33 s, 10.2 s a sticker against 0.2 s; every page on the floor was slower the same way.
 `local=/svarog.net.ua/` keeps the whole name on the server. Proved with the server's own dnsmasq 2.91
-and a dead upstream: AAAA and HTTPS no answer in 5 s without the line, 0.1 ms with it. The check:
-`dig @192.168.0.109 svarog.net.ua AAAA` carries the `aa` flag.
+and a dead upstream: AAAA and HTTPS no answer in 5 s without the line, 0.1 ms with it. Installed on
+the server at 14:54 the same day. The check: the AAAA of a subdomain nobody has asked for
+(`dig @192.168.0.109 t123456.svarog.net.ua AAAA`) answers in under 1 ms; a name that goes outside
+takes 10 ms and more.
 
 **The steps.** The two files are copied to the server's `/tmp` over SSH (no password). The owner
 then types, on the server — the order matters: the files go in first, so the package's own first
