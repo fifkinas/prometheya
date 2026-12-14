@@ -121,7 +121,7 @@ export default function PlaceBar({
     warning: TermWarning | null;
     /** A refusal that names no field: it stands above the press. */
     refusal: string | null;
-    /** The second button: «До списку — чернетка збережеться» only while the draft is really kept. */
+    /** The second button: «До списку, чернетка залишиться» only while something keeps it. */
     backLabel: string;
     changeNote: string;
     onChangeNote: (text: string) => void;

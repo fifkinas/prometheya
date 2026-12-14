@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 
 import type { ArticleTimes, OrderBar, OrderEta, OrderItem } from '@/api/orders.api';
 import { StageKey } from '@/features/production/StageKey';
-import { ETA_STAGE, STAGE_LOOK } from '@/features/production/stageColors';
+import { ETA_STAGE, STAGE_LOOK, isBarStage } from '@/features/production/stageColors';
 
 import {
     PASSED_WORDS,
@@ -51,9 +51,10 @@ export interface OrderProgressProps {
     /**
      * `page` — the percent large, the bar, a row per ticked stage (the order
      * page); `compact` — the percent and the bar (the list row); `thin` — the
-     * bar and the percent on one line (an article line of «Вироби»).
+     * bar and the percent on one line (an article line of «Вироби»); `cell` -
+     * the percent over the bar and nothing beside them (the board's column).
      */
-    variant?: 'page' | 'compact' | 'thin';
+    variant?: 'page' | 'compact' | 'thin' | 'cell';
     /** A cancelled order draws no bar. */
     cancelled?: boolean;
 }
@@ -186,7 +187,8 @@ function StagedProgress({
     const labelId = useId();
     const empty = notStarted(bar);
     const value = Math.min(100, Math.max(0, percent ?? 0));
-    const segments = barSegments(bar);
+    const last = variant === 'cell' ? routeStages?.filter(isBarStage).at(-1) : undefined;
+    const segments = barSegments(bar, last);
     const heading = empty ? 'Ще не розпочато' : `Виконано ${percentWords(value)}`;
     const valueText = empty ? 'ще не розпочато' : `${heading}: ${segmentsText(segments)}`;
     const spoiledLine = spoiledWords(spoiled);
@@ -221,6 +223,20 @@ function StagedProgress({
             valueText={valueText}
         />
     );
+
+    if (variant === 'cell') {
+        return (
+            <span className="flex flex-col gap-1.5">
+                <span
+                    id={labelId}
+                    className={`text-sm tnum ${empty ? 'text-ink-muted' : 'font-semibold text-ink'}`}
+                >
+                    {empty ? 'не розпочато' : percentWords(value)}
+                </span>
+                {track}
+            </span>
+        );
+    }
 
     if (variant === 'compact') {
         return (

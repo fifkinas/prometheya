@@ -22,6 +22,35 @@ export const OrderStatusSchema = z.enum(['placed', 'shipped', 'cancelled']);
 export type OrderStatus = z.infer<typeof OrderStatusSchema>;
 
 /**
+ * What `GET /orders?status=` selects by («ЗВ-9»): the three statuses, and the
+ * archive of both closed ones. An archived order keeps its own `status`.
+ */
+export type OrderListStatus = OrderStatus | 'archived';
+
+/** «Чому скасовано» («ЗВ-9»); `other` is the one that needs words of its own. */
+export const CancelKindSchema = z.enum(['mistake', 'customer', 'replaced', 'other']);
+export type CancelKind = z.infer<typeof CancelKindSchema>;
+
+/** What narrows a closed list and its xlsx; «У роботі» is never narrowed. */
+export interface OrderFilter {
+    /** A number, a customer, an article or words of the reason, up to 200 characters. */
+    q?: string;
+    /** YYYY-MM-DD, both days counted. */
+    date_from?: string;
+    date_to?: string;
+}
+
+export const OrderCountsSchema = z.object({
+    placed: z.number().int(),
+    shipped: z.number().int(),
+    cancelled: z.number().int(),
+    archived: z.number().int(),
+    /** The caller's own drafts («ЗВ-8»). */
+    drafts: z.number().int(),
+});
+export type OrderCounts = z.infer<typeof OrderCountsSchema>;
+
+/**
  * The bar by stage («ЗВ-2a», `core/eta.StageBar.view`): packs per ticked stage,
  * capped per article at the quantity. `done` + the `waiting` segments + `idle`
  * sum exactly to `quantity`; the screen draws them and adds nothing up.
@@ -305,6 +334,23 @@ export const OrderSchema = z.object({
     shipped: z.number().int().optional(),
     on_shelf: z.number().int().optional(),
     remaining: z.number().int().optional(),
+    /** «ЗВ-9»: null on an order in work and on one cancelled before the kinds.
+        This and the five below are absent from an older server. */
+    cancel_kind: CancelKindSchema.nullable().optional(),
+    /** Closed by hand with something not sent: the reason, and what stayed. */
+    closed_short: z.boolean().optional(),
+    close_reason: z.string().nullable().optional(),
+    unsent: z
+        .array(
+            z.object({
+                item_id: z.number().int(),
+                article: z.string(),
+                quantity: z.number().int(),
+            }),
+        )
+        .optional(),
+    archived_at: z.string().nullable().optional(),
+    archived_by_name: z.string().nullable().optional(),
 });
 export type Order = z.infer<typeof OrderSchema>;
 
@@ -360,6 +406,12 @@ export const OrderActsSchema = z.object({
     may_delete_waybill_file: z.boolean().optional(),
     /** «ЗВ-7»: «Продовжити замовлення» on a shipped order — `MANAGE_ORDERS`. */
     may_continue: z.boolean().optional(),
+    /** «ЗВ-9»: «Закрити замовлення», and the server's sentence while nothing has been sent. */
+    may_close: z.boolean().optional(),
+    close_refusal: z.string().nullable().optional(),
+    /** «В архів» and «Повернути з архіву»: one of the two, on a closed order only. */
+    may_archive: z.boolean().optional(),
+    may_unarchive: z.boolean().optional(),
 });
 export type OrderActs = z.infer<typeof OrderActsSchema>;
 
@@ -519,10 +571,45 @@ const SentTruckSchema = z.object({ id: z.number().int(), number: z.number().int(
 
 const BASE = '/api/v1/orders';
 
+/** Only what was filled in: an empty search is the whole list, not a search for nothing. */
+function filterParams(filter: OrderFilter): Record<string, string> {
+    const q = filter.q?.trim();
+    return {
+        ...(q ? { q } : {}),
+        ...(filter.date_from ? { date_from: filter.date_from } : {}),
+        ...(filter.date_to ? { date_to: filter.date_to } : {}),
+    };
+}
+
 export const ordersApi = {
     list: async (status: OrderStatus): Promise<Order[]> => {
         const res = await api.get<Envelope>(`${BASE}?status=${status}`);
         return validateList(OrderSchema, res.data ?? [], 'orders');
+    },
+
+    /**
+     * A page of a closed list («ЗВ-9»), narrowed by the words and the period.
+     * The answer carries no total: a full page is followed by another one.
+     */
+    closedPage: async (
+        status: Exclude<OrderListStatus, 'placed'>,
+        query: OrderFilter & { limit: number; offset: number },
+    ): Promise<Order[]> => {
+        const res = await api.get<Envelope>(BASE, {
+            params: {
+                status,
+                ...filterParams(query),
+                limit: query.limit,
+                offset: query.offset,
+            },
+        });
+        return validateList(OrderSchema, res.data ?? [], 'orders/closed');
+    },
+
+    /** The numbers on the list's switch, every one of them in one read («ЗВ-9»). */
+    counts: async (): Promise<OrderCounts> => {
+        const res = await api.get<Envelope>(`${BASE}/counts`);
+        return validate(OrderCountsSchema, res.data, 'orders/counts');
     },
 
     get: async (id: number): Promise<OrderDetail> => {
@@ -601,9 +688,34 @@ export const ordersApi = {
         return validate(OrderDetailSchema, res.data, 'orders/correct');
     },
 
-    cancel: async (id: number, reason: string): Promise<OrderDetail> => {
-        const res = await api.post<Envelope>(`${BASE}/${id}/cancel`, { reason });
+    /**
+     * Without `kind` the server takes «Інше», which is what every cancellation
+     * was before the kinds («ЗВ-9»). A listed kind may come with no words: its
+     * phrase is then the reason.
+     */
+    cancel: async (id: number, reason: string, kind?: CancelKind): Promise<OrderDetail> => {
+        const res = await api.post<Envelope>(`${BASE}/${id}/cancel`, {
+            reason,
+            ...(kind ? { kind } : {}),
+        });
         return validate(OrderDetailSchema, res.data, 'orders/cancel');
+    },
+
+    /** «Закрити замовлення» («ЗВ-9»): closed with something not sent, the reason required. */
+    close: async (id: number, reason: string): Promise<OrderDetail> => {
+        const res = await api.post<Envelope>(`${BASE}/${id}/close`, { reason });
+        return validate(OrderDetailSchema, res.data, 'orders/close');
+    },
+
+    /** «В архів»: a closed order leaves the two lists and stays whole in the third. */
+    archive: async (id: number): Promise<OrderDetail> => {
+        const res = await api.post<Envelope>(`${BASE}/${id}/archive`);
+        return validate(OrderDetailSchema, res.data, 'orders/archive');
+    },
+
+    unarchive: async (id: number): Promise<OrderDetail> => {
+        const res = await api.post<Envelope>(`${BASE}/${id}/unarchive`);
+        return validate(OrderDetailSchema, res.data, 'orders/unarchive');
     },
 
     ship: async (id: number): Promise<OrderDetail> => {
@@ -674,7 +786,10 @@ export const ordersApi = {
 
     removeFile: (id: number, fileId: number) => api.delete(`${BASE}/${id}/files/${fileId}`),
 
-    /** «Завантажити xlsx»: a line an order × an article, with the bar and the date. */
-    exportList: (status: OrderStatus) =>
-        api.download(`${BASE}/export.xlsx`, 'Замовлення.xlsx', { params: { status } }),
+    /** «Завантажити xlsx»: a line an order × an article, with the bar and the date, over the
+        same filter as the list it was pressed on («ЗВ-9»). */
+    exportList: (status: OrderListStatus, filter: OrderFilter = {}) =>
+        api.download(`${BASE}/export.xlsx`, 'Замовлення.xlsx', {
+            params: { status, ...filterParams(filter) },
+        }),
 };

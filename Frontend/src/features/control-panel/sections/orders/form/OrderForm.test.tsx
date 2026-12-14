@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import OrderForm from './OrderForm';
 import { CHECK_DELAY_MS } from './press';
 import { ApiError, NetworkError } from '@/api/client';
+import { orderDraftsApi, type DraftPayload } from '@/api/orderDrafts.api';
 import { FULL_LINE, ordersApi, type OrderArticle, type OrderCheck } from '@/api/orders.api';
 import { foremanKeys } from '@/api/queryKeys';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
@@ -43,6 +44,18 @@ vi.mock('@/api/orders.api', async (importOriginal) => {
             removeFile: vi.fn(),
         },
     };
+});
+
+vi.mock('@/api/orderDrafts.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/orderDrafts.api')>();
+    return {
+        ...actual,
+        orderDraftsApi: { list: vi.fn(), get: vi.fn(), save: vi.fn(), remove: vi.fn() },
+    };
+});
+beforeEach(() => {
+    vi.mocked(orderDraftsApi.save).mockReset().mockResolvedValue('2026-12-14T11:40:00+00:00');
+    vi.mocked(orderDraftsApi.get).mockReset();
 });
 
 /** The articles of the owner's picture A2, by the repository's real names. */
@@ -438,13 +451,10 @@ describe('OrderForm', () => {
         await waitFor(() => expect(ordersApi.place).toHaveBeenCalledTimes(1));
         await user.click(await press());
         await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-        await user.click(await press());
-        await waitFor(() => expect(ordersApi.place).toHaveBeenCalledTimes(3));
 
         const tokens = vi.mocked(ordersApi.place).mock.calls.map(([draft]) => draft.client_token);
         expect(tokens[0]).toMatch(/^[0-9a-f-]{36}$/);
         expect(tokens[1]).toBe(tokens[0]);
-        expect(tokens[2]).not.toBe(tokens[0]);
     });
 
     it('a refusal with `where` stands at its line and the page goes there, never smoothly', async () => {
@@ -540,55 +550,44 @@ describe('OrderForm', () => {
     });
 });
 
-const DRAFT_KEY = 'orders:draft:7';
-const storedDraft = () =>
-    JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? 'null') as {
-        lines: { battery_id: number; quantity: string }[];
-        note: string;
-        token: string;
-        files: number;
-    } | null;
+const TOKEN = '11111111-2222-4333-8444-555555555555';
+/** What this browser holds of the drafts of person 7. */
+const heldHere = () =>
+    Array.from(
+        { length: window.localStorage.length },
+        (_, at) => window.localStorage.key(at) ?? '',
+    ).filter((key) => key.startsWith('orders:draft:7:'));
+/** The last text the server was given. */
+const savedLast = () => vi.mocked(orderDraftsApi.save).mock.calls.at(-1)?.[0];
 
-/** A draft as the form writes it, `daysAgo` days old. */
-function seedDraft(overrides: Record<string, unknown> = {}, daysAgo = 0) {
-    window.localStorage.setItem(
-        DRAFT_KEY,
-        JSON.stringify({
-            customer: 'Замовник А',
-            external_number: '4471-К',
-            due: '2026-12-12',
-            note: '',
-            lines: [
-                {
-                    battery_id: 3,
-                    article: 'PRO-3S4P-21700-EVE50PL-C01',
-                    display_name: 'Акумулятор 3S4P',
-                    color: null,
-                    media: null,
-                    quantity: '400',
-                    made: 0,
-                },
-            ],
-            token: '11111111-2222-4333-8444-555555555555',
-            files: 0,
-            saved_at: new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString(),
-            ...overrides,
-        }),
-    );
+function storedPayload(overrides: Partial<DraftPayload> = {}): DraftPayload {
+    return {
+        customer: 'Замовник А',
+        external_number: '4471-К',
+        due: '2026-12-12',
+        note: '',
+        lines: [
+            {
+                battery_id: 3,
+                article: 'PRO-3S4P-21700-EVE50PL-C01',
+                display_name: 'Акумулятор 3S4P',
+                color: null,
+                media: null,
+                quantity: '400',
+                made: 0,
+            },
+        ],
+        token: TOKEN,
+        files: 0,
+        route: FULL_LINE,
+        saved_at: '2026-12-14T11:05:00+00:00',
+        ...overrides,
+    };
 }
 
-/** The draft's row: «Чернетка від …» and «Почати з чистого» in one `DotRow`. */
-const draftLine = async () => {
-    const when = await screen.findByText(/^Чернетка від \d{2}\.\d{2} \d{2}:\d{2}$/);
-    const row = when.closest('.dot-row');
-    expect(row).not.toBeNull();
-    return row as HTMLElement;
-};
-
-describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
+describe('OrderForm: nothing typed is lost (D6, D8, D14, «ЗВ-8»)', () => {
     beforeEach(() => {
         window.localStorage.clear();
-        vi.restoreAllMocks();
         vi.mocked(ordersApi.articles).mockResolvedValue(ARTICLES);
         vi.mocked(ordersApi.customers).mockResolvedValue(['Замовник А']);
         vi.mocked(ordersApi.place).mockReset();
@@ -597,36 +596,30 @@ describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
         vi.mocked(ordersApi.checkStock).mockResolvedValue(answer());
     });
 
-    afterEach(() => {
-        vi.restoreAllMocks();
-    });
-
-    it('writes every change, restores it after a reload and places it with the first token', async () => {
+    it('saves itself to the server, says when, and places with the token of its draft', async () => {
         const user = userEvent.setup();
         vi.mocked(ordersApi.place).mockResolvedValue(orderDetail({ id: 45 }));
-        const first = renderForm({ lastCustomer: 'Замовник А' });
-        await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
-        await user.type(screen.getByLabelText('Примітка'), 'Доставка на склад');
-        const written = storedDraft();
-        expect(written?.lines).toEqual([
-            expect.objectContaining({ battery_id: 3, quantity: expect.stringMatching(/^2\s700$/) }),
-        ]);
-        expect(written?.note).toBe('Доставка на склад');
-        expect(written?.token).toMatch(/^[0-9a-f-]{36}$/);
-
-        first.unmount();
         const { onSaved } = renderForm({ lastCustomer: 'Замовник А' });
-        expect(await draftLine()).toHaveTextContent('Почати з чистого');
-        expect(quantityOf('PRO-3S4P-21700-EVE50PL-C01')).toHaveValue(written?.lines[0]?.quantity);
-        expect(screen.getByLabelText('Примітка')).toHaveValue('Доставка на склад');
+        // Nothing typed yet: nothing to save and nothing promised.
+        await search();
+        expect(screen.getAllByRole('button', { name: 'До списку' })[0]).toBeVisible();
+        await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
+        expect(screen.getByText('Зберігаємо чернетку')).toBeVisible();
+        expect(heldHere()).toHaveLength(1);
+        expect(await screen.findByText(/^Чернетку збережено/, {}, { timeout: 4000 })).toBeVisible();
+        expect(savedLast()).toMatchObject({ lines: [{ battery_id: 3 }], customer: 'Замовник А' });
+        expect(heldHere()).toEqual([]);
+        expect(
+            screen.getAllByRole('button', { name: 'До списку, чернетка залишиться' })[0],
+        ).toBeVisible();
 
         await user.click(await screen.findByRole('button', { name: /^Розмістити замовлення: / }));
         await waitFor(() => expect(onSaved).toHaveBeenCalledWith(45, []));
-        expect(vi.mocked(ordersApi.place).mock.calls[0]?.[0].client_token).toBe(written?.token);
-        expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+        expect(vi.mocked(ordersApi.place).mock.calls[0]?.[0].client_token).toBe(savedLast()?.token);
+        expect(screen.queryByText(/^Чернетку збережено/)).toBeNull();
     });
 
-    it('keeps the draft after a refusal', async () => {
+    it('a refusal keeps the draft saving, and a form left early is sent at once', async () => {
         const user = userEvent.setup();
         vi.mocked(ordersApi.place).mockRejectedValue(
             new ApiError(422, {
@@ -634,34 +627,49 @@ describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
                 where: { field: 'customer' },
             }),
         );
-        renderForm({ lastCustomer: 'Замовник А' });
+        const { unmount } = renderForm({ lastCustomer: 'Замовник А' });
         await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
         await user.click(await screen.findByRole('button', { name: /^Розмістити замовлення: / }));
         expect(await screen.findByText('Замовник — обов’язкове поле')).toBeInTheDocument();
-        expect(storedDraft()?.lines).toHaveLength(1);
+        await user.type(screen.getByLabelText('Примітка'), 'Ще одна');
+        unmount();
+        expect(savedLast()).toMatchObject({ note: 'Ще одна' });
     });
 
-    it('«Почати з чистого» clears the draft and starts over with a new token', async () => {
+    it('«Продовжити» opens the fields the server holds and saves nothing until a change', async () => {
         const user = userEvent.setup();
-        seedDraft();
+        vi.mocked(orderDraftsApi.get).mockResolvedValue(storedPayload({ files: 2 }));
         vi.mocked(ordersApi.place).mockResolvedValue(orderDetail({ id: 46 }));
-        renderForm({ lastCustomer: 'Замовник А' });
-        await draftLine();
-        expect(screen.getByLabelText('Термін')).toHaveValue('12.12.2026');
-        await user.click(screen.getByRole('button', { name: 'Почати з чистого' }));
+        renderForm({ draft: TOKEN, lastCustomer: 'Замовник Б' });
+        expect(await screen.findByLabelText('Термін')).toHaveValue('12.12.2026');
+        expect(screen.getByLabelText('Замовник')).toHaveValue('Замовник А');
+        expect(quantityOf('PRO-3S4P-21700-EVE50PL-C01')).toHaveValue('400');
+        expect(screen.getByText('Файли доведеться вибрати знову')).toBeInTheDocument();
+        expect(screen.getByText(/^Чернетку збережено .*13:05$/)).toBeVisible();
+        expect(orderDraftsApi.save).not.toHaveBeenCalled();
 
-        expect(screen.queryByText(/^Чернетка від/)).toBeNull();
-        expect(screen.getByLabelText('Термін')).toHaveValue('');
-        expect(screen.getByLabelText('Номер замовлення у замовника')).toHaveValue('');
-        expect(screen.queryByRole('textbox', { name: /^Кількість, шт/ })).toBeNull();
-        expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
-
-        await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '100');
         await user.click(await screen.findByRole('button', { name: /^Розмістити замовлення: / }));
         await waitFor(() => expect(ordersApi.place).toHaveBeenCalledTimes(1));
-        expect(vi.mocked(ordersApi.place).mock.calls[0]?.[0].client_token).not.toBe(
-            '11111111-2222-4333-8444-555555555555',
+        expect(vi.mocked(ordersApi.place).mock.calls[0]?.[0].client_token).toBe(TOKEN);
+    });
+
+    it('a later text this browser holds wins, and a draft nobody holds says so', async () => {
+        const gone = new ApiError(404, { detail: 'Чернетки вже немає.' });
+        vi.mocked(orderDraftsApi.get).mockRejectedValue(gone);
+        const first = renderForm({ draft: TOKEN });
+        expect(await screen.findByRole('alert')).toHaveTextContent('Чернетки вже немає.');
+        first.unmount();
+
+        window.localStorage.setItem(
+            `orders:draft:7:${TOKEN}`,
+            JSON.stringify({
+                payload: storedPayload({ note: 'з цього браузера' }),
+                state: 'waiting',
+                reason: null,
+            }),
         );
+        renderForm({ draft: TOKEN });
+        expect(await screen.findByLabelText('Примітка')).toHaveValue('з цього браузера');
     });
 
     it('a last customer that arrives after the form opened fills the field and saves no draft', async () => {
@@ -676,60 +684,33 @@ describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
         await act(async () => {
             await Promise.resolve();
         });
-        expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+        expect(heldHere()).toEqual([]);
         expect(screen.getByLabelText('Замовник')).toHaveValue('Замовник А');
 
         // What the person types is theirs, and a later default leaves it be.
         await user.clear(screen.getByLabelText('Замовник'));
         await user.type(screen.getByLabelText('Замовник'), 'Замовник Б');
-        await waitFor(() =>
-            expect(JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? 'null')).toMatchObject({
-                customer: 'Замовник Б',
-            }),
-        );
+        await waitFor(() => expect(heldHere()).toHaveLength(1));
         rerender({ lastCustomer: 'Замовник В' });
         expect(screen.getByLabelText('Замовник')).toHaveValue('Замовник Б');
     });
 
-    it('says the files must be chosen again when the lost draft had some', async () => {
-        seedDraft({ files: 2 });
-        renderForm({ lastCustomer: 'Замовник А' });
-        expect(await screen.findByText('Файли доведеться вибрати знову')).toBeInTheDocument();
-    });
-
-    it('drops a draft older than 14 days on read', async () => {
-        seedDraft({}, 15);
-        renderForm({ lastCustomer: 'Замовник А' });
-        await search();
-        expect(screen.queryByText(/^Чернетка від/)).toBeNull();
-        expect(screen.queryByRole('textbox', { name: /^Кількість, шт/ })).toBeNull();
-        expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
-    });
-
     it('skips a line whose card is no longer active, and names it', async () => {
-        seedDraft({
-            lines: [
-                {
-                    battery_id: 99,
-                    article: 'PRO-3S2P-18650-OLD-01',
-                    display_name: null,
-                    color: null,
-                    media: null,
-                    quantity: '50',
-                    made: 0,
-                },
-                {
-                    battery_id: 3,
-                    article: 'PRO-3S4P-21700-EVE50PL-C01',
-                    display_name: null,
-                    color: null,
-                    media: null,
-                    quantity: '400',
-                    made: 0,
-                },
-            ],
-        });
-        renderForm({ lastCustomer: 'Замовник А' });
+        const [line] = storedPayload().lines;
+        vi.mocked(orderDraftsApi.get).mockResolvedValue(
+            storedPayload({
+                lines: [
+                    {
+                        ...line!,
+                        battery_id: 99,
+                        article: 'PRO-3S2P-18650-OLD-01',
+                        quantity: '50',
+                    },
+                    line!,
+                ],
+            }),
+        );
+        renderForm({ draft: TOKEN });
         expect(
             await screen.findByText(
                 'PRO-3S2P-18650-OLD-01 більше не замовляється — рядок пропущено',
@@ -744,26 +725,6 @@ describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
         );
     });
 
-    it('a store that refuses: the form still places, and says the draft is not kept', async () => {
-        const user = userEvent.setup();
-        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-            throw new DOMException('denied', 'SecurityError');
-        });
-        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-            throw new DOMException('full', 'QuotaExceededError');
-        });
-        vi.mocked(ordersApi.place).mockResolvedValue(orderDetail({ id: 47 }));
-        const { onSaved } = renderForm({ lastCustomer: 'Замовник А' });
-        await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
-        expect(
-            await screen.findByText(
-                'Браузер не дає зберегти чернетку: якщо закрити сторінку, набране зникне.',
-            ),
-        ).toBeInTheDocument();
-        await user.click(await screen.findByRole('button', { name: /^Розмістити замовлення: / }));
-        await waitFor(() => expect(onSaved).toHaveBeenCalledWith(47, []));
-    });
-
     it('«Виправити» keeps no draft', async () => {
         const user = userEvent.setup();
         vi.mocked(ordersApi.get).mockResolvedValue(
@@ -774,11 +735,11 @@ describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
         );
         renderForm({ orderId: 12 });
         await user.type(await screen.findByLabelText('Примітка'), ' ще');
-        expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+        expect(heldHere()).toEqual([]);
+        expect(screen.queryByText('Зберігаємо чернетку')).toBeNull();
     });
 
     it('«Повторити» brings the customer and the lines, empties the three fields and skips a retired card', async () => {
-        seedDraft({ note: 'стара чернетка' });
         renderForm({
             lastCustomer: 'Замовник А',
             repeat: orderDetail({
@@ -807,10 +768,8 @@ describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
         expect(screen.getByLabelText('Термін')).toHaveValue('');
         expect(screen.getByLabelText('Примітка')).toHaveValue('');
         expect(quantityOf('PRO-3S4P-21700-EVE50PL-C01')).toHaveValue('400');
-        expect(screen.queryByText(/^Чернетка від/)).toBeNull();
-        // «Замінити її цим замовленням»: the kept draft is this order now.
-        await waitFor(() => expect(storedDraft()?.note).toBe(''));
-        expect(storedDraft()?.lines).toEqual([expect.objectContaining({ battery_id: 3 })]);
+        // A repeat is a draft of its own from the start.
+        await waitFor(() => expect(heldHere()).toHaveLength(1));
     });
 
     it('every chosen file is a row with its own kind: the first PDF is the invoice, the rest other', async () => {
@@ -833,7 +792,6 @@ describe('OrderForm — nothing typed is lost (D7, D8, D6, D14)', () => {
         await user.selectOptions(kind('Фото-палети.jpg'), 'invoice');
         expect(kind('Фото-палети.jpg')).toHaveValue('invoice');
         expect(kind('Накладна-4471-К.pdf')).toHaveValue('invoice');
-        expect(storedDraft()?.files).toBe(3);
     });
 
     it('a press with an unreadable term places nothing and focuses «Термін»', async () => {
@@ -987,15 +945,13 @@ describe('OrderForm — the scan stages of the order («ЗВ-5»)', () => {
         ).toBeInTheDocument();
     });
 
-    it('the draft keeps the ticks across a reload', async () => {
+    it('the draft carries the ticks', async () => {
         const user = userEvent.setup();
         const first = renderForm({ lastCustomer: 'ТОВ «Дніпро-Енерго»' });
+        await user.type(await screen.findByLabelText('Примітка'), 'ще');
         await user.click(await screen.findByRole('checkbox', { name: 'Зварювання' }));
         first.unmount();
-
-        renderForm({ lastCustomer: 'ТОВ «Дніпро-Енерго»' });
-        expect(await screen.findByRole('checkbox', { name: 'Зварювання' })).not.toBeChecked();
-        expect(tick('Паяння')).toBeChecked();
+        expect(savedLast()?.route).toMatchObject({ welding: false, soldering: true });
     });
 });
 

@@ -34,9 +34,12 @@ import { kyivDayClock } from '../production/kyivClock';
 import ProductivityTable from '../production/ProductivityTable';
 import { amount } from './amount';
 import { OrderNo } from './OrderNo';
-import { draftWhen, readDraft, useDraftOwner, type StoredDraft } from './form/useOrderDraft';
+import { OrderActs } from './OrderActs';
 import { EtaBlock, OrderProgress } from './OrderProgress';
 import OrderStockLines from './OrderStockLines';
+import { ArticleName } from './ArticleName';
+import { archivedWords, cancelledWhy } from './lists/closedWords';
+import { EditTruck } from './shipments/EditTruck';
 import { itemPacked, itemPassed, itemStages } from './stageBar';
 import {
     FILE_KIND_WORDS,
@@ -46,7 +49,6 @@ import {
     STATUS_WORDS,
     fileSize,
     isOverdue,
-    orderTitle,
     pieces,
 } from './words';
 
@@ -162,9 +164,10 @@ function ItemsTable({ order }: { order: OrderDetail }) {
                         {order.items.map((item) => (
                             <tr key={item.battery_id} className="border-b border-line">
                                 <th scope="row" className="py-2 pr-4 text-left font-normal">
-                                    <span className="block font-mono font-semibold text-ink">
-                                        {item.article}
-                                    </span>
+                                    <ArticleName
+                                        batteryId={item.battery_id}
+                                        article={item.article}
+                                    />
                                     {item.display_name && (
                                         <span className="block text-ink-muted">
                                             {item.display_name}
@@ -959,6 +962,7 @@ function TruckBlock({
     const [editing, setEditing] = useState(false);
     const [number, setNumber] = useState('');
     const [error, setError] = useState<string | null>(null);
+    const [correcting, setCorrecting] = useState(false);
 
     const { acts } = order;
     const mayWaybill = acts.may_waybill ?? false;
@@ -1022,15 +1026,37 @@ function TruckBlock({
     const said = error ?? notice;
     return (
         <li aria-label={`Відправка № ${truck.number}`} className="flex flex-col gap-1 py-3">
-            <p className="m-0 text-sm tnum">
-                <span className={`font-semibold ${truck.voided ? 'text-ink-muted' : 'text-ink'}`}>
-                    {title}
-                </span>
-                <span className="text-ink-muted">
-                    {' '}
-                    · {kyivDayClock(truck.sent_at)} · {truck.sent_by_name || '—'}
-                </span>
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <p className="m-0 text-sm tnum">
+                    <span
+                        className={`font-semibold ${truck.voided ? 'text-ink-muted' : 'text-ink'}`}
+                    >
+                        {title}
+                    </span>
+                    <span className="text-ink-muted">
+                        {' '}
+                        · {kyivDayClock(truck.sent_at)} · {truck.sent_by_name || '—'}
+                    </span>
+                </p>
+                {!truck.voided && acts.may_void && (
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        aria-label={`Змінити відправку № ${truck.number}`}
+                        onClick={() => setCorrecting(true)}
+                    >
+                        Змінити
+                    </Button>
+                )}
+            </div>
+            {correcting && (
+                <EditTruck
+                    orderId={order.id}
+                    truckId={truck.id}
+                    number={truck.number}
+                    onClose={() => setCorrecting(false)}
+                />
+            )}
             <ul className="m-0 list-none p-0">
                 {truck.rows.map((row) => (
                     <ShipmentRow key={row.id} order={order} row={row} inTruck />
@@ -1257,167 +1283,6 @@ function Shipments({ order }: { order: OrderDetail }) {
     );
 }
 
-/** «Виправити», «Скасувати», «Відвантажено» — as the server's `acts` allow, nothing else.
-    «ЗВ-1»: a server that sends `may_send` ships through «Відправки»; the old
-    whole-order button stays only for an older server.
-    «Повторити замовлення» (P-167 D8) stands on every order, any status, for
-    whoever reaches this page — the same as «Нове замовлення» on the list,
-    which reads no right of its own either: the server's `POST /orders` does.
-    With a draft already kept it asks in place, not in a dialog. */
-function Acts({
-    order,
-    onEdit,
-    onRepeat,
-    onOpenDraft,
-}: {
-    order: OrderDetail;
-    onEdit: () => void;
-    onRepeat: (order: OrderDetail) => void;
-    onOpenDraft: () => void;
-}) {
-    const owner = useDraftOwner();
-    const [kept, setKept] = useState<StoredDraft | null>(null);
-    const queryClient = useQueryClient();
-    const confirm = useConfirm();
-    const [cancelling, setCancelling] = useState(false);
-    const [reason, setReason] = useState('');
-    const [error, setError] = useState<string | null>(null);
-
-    const settled = (detail: OrderDetail) => {
-        queryClient.setQueryData(orderKeys.one(detail.id), detail);
-        void queryClient.invalidateQueries({ queryKey: orderKeys.all });
-    };
-
-    const cancel = useMutation({
-        mutationFn: () => ordersApi.cancel(order.id, reason),
-        onSuccess: (detail) => {
-            setCancelling(false);
-            settled(detail);
-        },
-        onError: (e) => setError(stationErrorText(e)),
-    });
-    const ship = useMutation({
-        mutationFn: () => ordersApi.ship(order.id),
-        onSuccess: settled,
-        onError: (e) => setError(stationErrorText(e)),
-    });
-
-    const { acts } = order;
-    const oldShip = acts.may_send === undefined && (acts.may_ship || Boolean(acts.ship_refusal));
-
-    const askRepeat = () => {
-        const draft = readDraft(owner);
-        if (draft) setKept(draft);
-        else onRepeat(order);
-    };
-
-    const askShip = async () => {
-        setError(null);
-        const yes = await confirm({
-            title: `Відвантажити замовлення ${orderTitle(order)}?`,
-            message:
-                'Замовлення закриється: змінити чи скасувати його вже не можна буде. Замовник і завод отримають повідомлення.',
-            confirmLabel: 'Відвантажено',
-        });
-        if (yes) ship.mutate();
-    };
-
-    const askCancel = async () => {
-        setError(null);
-        const yes = await confirm({
-            title: `Скасувати замовлення ${orderTitle(order)}?`,
-            message:
-                'Скасоване замовлення не повертається — щоб продовжити, оформлюють нове. Замовник і завод отримають повідомлення з причиною.',
-            confirmLabel: 'Скасувати замовлення',
-            danger: true,
-        });
-        if (yes) cancel.mutate();
-    };
-
-    return (
-        <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-                {acts.may_edit && (
-                    <Button variant="outline" onClick={onEdit}>
-                        Виправити
-                    </Button>
-                )}
-                <Button variant="outline" onClick={askRepeat} aria-expanded={kept !== null}>
-                    Повторити замовлення
-                </Button>
-                {oldShip && (
-                    <Button
-                        variant="success"
-                        disabled={!acts.may_ship}
-                        isLoading={ship.isPending}
-                        onClick={() => void askShip()}
-                    >
-                        Відвантажено
-                    </Button>
-                )}
-                {acts.may_cancel && !cancelling && (
-                    <Button
-                        variant="ghost"
-                        onClick={() => {
-                            setError(null);
-                            setCancelling(true);
-                        }}
-                    >
-                        Скасувати замовлення
-                    </Button>
-                )}
-            </div>
-            {kept && (
-                <div
-                    role="group"
-                    aria-label="Чернетка нового замовлення"
-                    className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-line bg-surface-raised px-4 py-3"
-                >
-                    <span className="text-sm text-ink">
-                        Є чернетка від {draftWhen(kept.saved_at)}
-                    </span>
-                    <Button size="sm" variant="outline" onClick={() => onRepeat(order)}>
-                        Замінити її цим замовленням
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={onOpenDraft}>
-                        Відкрити чернетку
-                    </Button>
-                </div>
-            )}
-            {oldShip && acts.ship_refusal && (
-                <p className="m-0 text-sm text-ink-muted">{acts.ship_refusal}</p>
-            )}
-            {cancelling && (
-                <div className="flex flex-wrap items-end gap-3">
-                    <div className="min-w-0 flex-1 basis-64">
-                        <Input
-                            label="Причина скасування"
-                            value={reason}
-                            onChange={(e) => setReason(e.target.value)}
-                            hint="Її прочитають замовник і завод."
-                        />
-                    </div>
-                    <Button
-                        variant="danger"
-                        isLoading={cancel.isPending}
-                        onClick={() => void askCancel()}
-                    >
-                        Скасувати замовлення
-                    </Button>
-                    <Button variant="ghost" onClick={() => setCancelling(false)}>
-                        Не скасовувати
-                    </Button>
-                </div>
-            )}
-            {error && (
-                <p role="alert" className="m-0 text-sm font-semibold text-danger">
-                    {error}
-                </p>
-            )}
-        </div>
-    );
-}
-
 /**
  * One order: what is ordered, how far each article has gone, who changed what,
  * the papers, and the acts this viewer has («У-2», 02.10.2026).
@@ -1432,14 +1297,12 @@ export default function OrderPage({
     onBack,
     onEdit,
     onRepeat,
-    onOpenDraft,
 }: {
     id: number;
     notes: string[];
     onBack: () => void;
     onEdit: () => void;
     onRepeat: (order: OrderDetail) => void;
-    onOpenDraft: () => void;
 }) {
     const detail = useQuery({
         queryKey: orderKeys.one(id),
@@ -1470,6 +1333,8 @@ export default function OrderPage({
     const order = detail.data;
     const overdue = isOverdue(order, todayKyivISO());
     const counted = readiness(order);
+    const unsent = (order.unsent ?? []).reduce((sum, line) => sum + line.quantity, 0);
+    const why = cancelledWhy(order);
     return (
         <div className="flex flex-col gap-5">
             <Card padding="lg" className="min-w-0">
@@ -1484,10 +1349,24 @@ export default function OrderPage({
                             </Badge>
                         </span>
                     }
-                    subtitle={order.customer}
                     action={back}
                 />
                 <dl className="m-0 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">
+                    <dt className="text-ink-muted">Клієнт</dt>
+                    <dd className="m-0 text-ink">{order.customer}</dd>
+                    <dt className="text-ink-muted">
+                        {order.items.length > 1 ? 'Вироби' : 'Виріб'}
+                    </dt>
+                    <dd className="m-0 flex min-w-0 flex-col gap-1">
+                        {order.items.map((item) => (
+                            <ArticleName
+                                key={item.item_id ?? item.battery_id}
+                                batteryId={item.battery_id}
+                                article={item.article}
+                                quantity={pieces(item.quantity)}
+                            />
+                        ))}
+                    </dd>
                     {order.external_number && (
                         <>
                             <dt className="text-ink-muted">Номер у замовника</dt>
@@ -1504,6 +1383,22 @@ export default function OrderPage({
                             ? `${formatFullDate(order.due_date)}${overdue ? ' — минув' : ''}`
                             : 'не вказано'}
                     </dd>
+                    {order.shipped !== undefined && (
+                        <>
+                            <dt className="text-ink-muted">Відправлено</dt>
+                            <dd className="m-0 text-ink">
+                                {pieces(order.shipped)} з {pieces(order.total)}
+                                {(order.remaining ?? 0) > 0 &&
+                                    `, залишилось ${pieces(order.remaining ?? 0)}`}
+                            </dd>
+                        </>
+                    )}
+                    {order.archived_at && (
+                        <>
+                            <dt className="text-ink-muted">Архів</dt>
+                            <dd className="m-0 text-ink">{archivedWords(order)}</dd>
+                        </>
+                    )}
                     {order.note && (
                         <>
                             <dt className="text-ink-muted">Примітка</dt>
@@ -1515,13 +1410,32 @@ export default function OrderPage({
                 {order.status === 'cancelled' && (
                     <p className="mt-4 mb-0 rounded-md border border-line bg-surface-hover px-4 py-3 text-sm text-ink">
                         Скасовано {kyivDayClock(order.cancelled_at)} · {order.cancelled_by_name}
-                        {order.cancel_reason ? `: ${order.cancel_reason}` : ''}
+                        {why.kind && `: ${why.kind}`}
+                        {why.reason && `: ${why.reason}`}
                     </p>
                 )}
                 {order.status === 'shipped' && (
                     <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border border-success/30 bg-success/10 px-4 py-3 text-sm text-ink">
                         <p className="m-0 min-w-0 flex-1 basis-64">
-                            Відвантажено {kyivDayClock(order.shipped_at)} · {order.shipped_by_name}
+                            {order.closed_short ? (
+                                <>
+                                    <strong className="font-semibold">
+                                        Закрито вручну {kyivDayClock(order.shipped_at)},{' '}
+                                        {order.shipped_by_name}:
+                                    </strong>{' '}
+                                    {order.close_reason}.{' '}
+                                    {unsent > 0 && (
+                                        <strong className="font-semibold text-warning">
+                                            Не відвантажено {pieces(unsent)}.
+                                        </strong>
+                                    )}
+                                </>
+                            ) : (
+                                <>
+                                    Відвантажено {kyivDayClock(order.shipped_at)} ·{' '}
+                                    {order.shipped_by_name}
+                                </>
+                            )}
                             {counted.shippedStage !== null && counted.shippedStage !== 'ready' && (
                                 <>
                                     <br />
@@ -1529,12 +1443,6 @@ export default function OrderPage({
                                 </>
                             )}
                         </p>
-                        {/* «ЗВ-7»: the same order goes on — the correction form, under its number. */}
-                        {order.acts.may_continue && (
-                            <Button size="sm" variant="outline" onClick={onEdit}>
-                                Продовжити замовлення
-                            </Button>
-                        )}
                     </div>
                 )}
                 {notes.length > 0 && (
@@ -1555,12 +1463,7 @@ export default function OrderPage({
                 )}
 
                 <div className="mt-5">
-                    <Acts
-                        order={order}
-                        onEdit={onEdit}
-                        onRepeat={onRepeat}
-                        onOpenDraft={onOpenDraft}
-                    />
+                    <OrderActs order={order} onEdit={onEdit} onRepeat={onRepeat} />
                 </div>
             </Card>
 

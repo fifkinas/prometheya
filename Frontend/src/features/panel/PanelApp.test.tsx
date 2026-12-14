@@ -550,9 +550,8 @@ describe('The panel for an outside partner', () => {
 
         expect(useDirectorData).toHaveBeenCalledWith('028', expect.any(String), rights, false);
         expect(sidebar()).toEqual(['Виробництво']);
-        // R6: one tab, so no row, and the title is the tab's name.
-        expect(itemTabs()).toEqual([]);
-        expect(screen.getAllByRole('heading', { level: 1, name: 'Замовлення' })).toHaveLength(2);
+        // «ЗВ-10»: two tabs, so the row stands and the title is the section's.
+        expect(itemTabs()).toEqual(['Замовлення', 'Відвантаження']);
     });
 
     it('names him from the session', () => {

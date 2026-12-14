@@ -6,6 +6,7 @@ import { devicesQuery } from './queries/devices';
 import { actionLogsQuery, batteriesQuery, cellsQuery } from './queries/director';
 import { instructionsListQuery } from './queries/instructions';
 import { ordersListQuery } from './queries/orders';
+import { shipmentsQuery } from './queries/shipments';
 import { postDictionaryQuery, printersQuery } from './queries/staff';
 import type { OpenTab } from './sections';
 
@@ -47,6 +48,7 @@ const NEEDS: Readonly<Record<string, TabNeeds>> = {
     'people/board': { chunk: loadPersonnelBoard },
     'people/posts': { read: (client) => client.prefetchQuery(postDictionaryQuery()) },
     'production/orders': { read: (client) => client.prefetchQuery(ordersListQuery('placed')) },
+    'production/shipments': { read: (client) => client.prefetchInfiniteQuery(shipmentsQuery()) },
     'catalog/batteries': { read: (client) => client.prefetchQuery(batteriesQuery()) },
     'catalog/cells': { read: (client) => client.prefetchQuery(cellsQuery()) },
     'catalog/instructions': { read: (client) => client.prefetchQuery(instructionsListQuery()) },

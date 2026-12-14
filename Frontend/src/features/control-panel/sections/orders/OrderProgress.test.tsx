@@ -439,6 +439,14 @@ describe('the sent packs on the bar («ЗВ-1», P-99 §6)', () => {
         );
         expect(barSegments(SAMPLE_BAR)[0]).toMatchObject({ key: 'done', words: 'готово' });
     });
+
+    it('draws the finished part in the last stage of the order where the board asks', () => {
+        expect(barSegments(SAMPLE_BAR)[0]).toMatchObject({ key: 'done', stage: 'ready' });
+        expect(barSegments(SAMPLE_BAR, 'assembled')[0]).toMatchObject({
+            key: 'done',
+            stage: 'assembled',
+        });
+    });
 });
 
 describe('the order answer («ЗВ-1»)', () => {

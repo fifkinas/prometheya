@@ -1,5 +1,5 @@
 import type { BadgeTone } from '@/components/ui';
-import type { Order, OrderItem, OrderStatus } from '@/api/orders.api';
+import type { CancelKind, Order, OrderItem, OrderStatus } from '@/api/orders.api';
 
 /**
  * The words of «Замовлення» («У-2», 02.10.2026) that the screens share.
@@ -23,6 +23,19 @@ export const STATUS_TONES: Record<OrderStatus, BadgeTone> = {
 
 /** The chips of the list, in the order the plant reads them. */
 export const STATUS_ORDER: OrderStatus[] = ['placed', 'shipped', 'cancelled'];
+
+/**
+ * Why an order is cancelled («ЗВ-9»), in the order the question offers them.
+ * The first three are the server's own sentences, which it writes as the
+ * reason when the person adds nothing; «Інше» is refused without a reason.
+ */
+export const CANCEL_KIND_WORDS: Record<CancelKind, string> = {
+    mistake: 'Помилка при введенні',
+    customer: 'Клієнт відмовився',
+    replaced: 'Замінено іншим замовленням',
+    other: 'Інше',
+};
+export const CANCEL_KINDS: CancelKind[] = ['mistake', 'customer', 'replaced', 'other'];
 
 export const orderTitle = (order: Pick<Order, 'id'>): string => `№ ${order.id}`;
 

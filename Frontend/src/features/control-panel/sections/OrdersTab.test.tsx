@@ -6,11 +6,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import OrdersTab from './OrdersTab';
 import { ApiError } from '@/api/client';
+import { orderDraftsApi } from '@/api/orderDrafts.api';
+import { orderInsightApi } from '@/api/orderInsight.api';
 import { ordersApi } from '@/api/orders.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import { useStationChannel } from '@/hooks/useStationChannel';
 import { order, orderDetail, orderItem, stockAnswer, stockLine } from '@/test/orders';
+import { trend, trendCounts } from '@/test/orderTrend';
 import { sentence } from '@/test/text';
 
 /**
@@ -29,6 +32,11 @@ vi.mock('@/api/orders.api', async (importOriginal) => {
         ...actual,
         ordersApi: {
             list: vi.fn(),
+            closedPage: vi.fn(),
+            counts: vi.fn(),
+            close: vi.fn(),
+            archive: vi.fn(),
+            unarchive: vi.fn(),
             get: vi.fn(),
             units: vi.fn(),
             articles: vi.fn(),
@@ -44,6 +52,17 @@ vi.mock('@/api/orders.api', async (importOriginal) => {
     };
 });
 
+vi.mock('@/api/orderDrafts.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/orderDrafts.api')>();
+    return {
+        ...actual,
+        orderDraftsApi: { list: vi.fn(), get: vi.fn(), save: vi.fn(), remove: vi.fn() },
+    };
+});
+vi.mock('@/api/orderInsight.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/orderInsight.api')>();
+    return { ...actual, orderInsightApi: { trend: vi.fn(), battery: vi.fn() } };
+});
 vi.mock('@/hooks/useDashboardChannel', () => ({ useDashboardChannel: vi.fn(() => false) }));
 vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: vi.fn(() => false) }));
 
@@ -66,6 +85,16 @@ describe('OrdersTab', () => {
         vi.mocked(ordersApi.list).mockReset();
         vi.mocked(ordersApi.get).mockReset();
         vi.mocked(ordersApi.articles).mockResolvedValue([]);
+        vi.mocked(ordersApi.closedPage).mockReset().mockResolvedValue([]);
+        vi.mocked(ordersApi.archive).mockReset();
+        vi.mocked(orderInsightApi.trend).mockReset().mockResolvedValue(trend());
+        vi.mocked(ordersApi.counts).mockResolvedValue({
+            placed: 5,
+            shipped: 2,
+            cancelled: 0,
+            archived: 1,
+            drafts: 2,
+        });
         vi.mocked(useDashboardChannel).mockClear();
         vi.mocked(useStationChannel).mockClear();
     });
@@ -132,8 +161,11 @@ describe('OrdersTab', () => {
         const row = await screen.findByRole('button', { name: /DN-881/ });
         expect(row).toHaveAttribute('aria-expanded', 'false');
         expect(screen.getByText(sentence('№ 12'))).toBeInTheDocument();
-        expect(screen.getByText(/термін 15\.01\.2020 — минув/)).toHaveClass('text-danger');
-        expect(screen.getByText('≈ 08.10')).toBeInTheDocument();
+        expect(screen.getByText('15.01.2020')).toBeInTheDocument();
+        expect(screen.getByText(/^прострочено на \d+ д/)).toHaveClass('text-danger');
+        // The term is gone, so the estimate gives way; the count says it too.
+        expect(screen.queryByText(/≈ 08\.10/)).toBeNull();
+        expect(screen.getByText('прострочено')).toHaveClass('text-danger');
         expect(screen.getByText('складу вистачає')).toBeInTheDocument();
         // «Замовлено» and «Залишилось» of the row are the two articles together,
         // and «Всього» repeats the one row.
@@ -163,6 +195,7 @@ describe('OrdersTab', () => {
         const user = userEvent.setup();
         vi.mocked(ordersApi.list).mockResolvedValue([
             order({
+                due_date: '2099-12-31',
                 stock_status: 'short',
                 shortage_eta: '2026-10-15',
                 stock: stockAnswer({
@@ -188,105 +221,161 @@ describe('OrdersTab', () => {
         expect(
             screen.getByText('Термін ще не порахувати: темп зварювання ще не виміряно'),
         ).toHaveClass('text-warning');
-        // The article line under it, and the way to the order page.
-        expect(screen.getByText('PRO-3S4P-21700-EVE50E')).toBeInTheDocument();
+        // The article stands on the row and on its line; and the way to the order page.
+        expect(screen.getAllByText('PRO-3S4P-21700-EVE50E')).toHaveLength(2);
         await user.click(screen.getByRole('button', { name: 'Відкрити замовлення' }));
         expect(ordersApi.get).toHaveBeenCalledWith(12);
     });
 
-    it('«ЗВ-1»: a shipped order says what went out and what is left', async () => {
+    it('«ЗВ-13»: a row says today against the last worked day, and the sentence when opened', async () => {
         const user = userEvent.setup();
-        vi.mocked(ordersApi.list).mockImplementation((status) =>
-            Promise.resolve(
-                status === 'shipped'
-                    ? [
-                          order({ id: 12, status: 'shipped', shipped: 300, remaining: 1200 }),
-                          order({ id: 13, status: 'shipped', order_number: 'ORD-00013' }),
-                      ]
-                    : [],
-            ),
+        vi.mocked(ordersApi.list).mockResolvedValue([
+            order({ items: [orderItem({ item_id: 4 })] }),
+            order({ id: 13, items: [orderItem({ item_id: 5, battery_id: 8, article: '8S4P' })] }),
+        ]);
+        const line = trendCounts({
+            now: 320,
+            last_worked: { date: '2026-12-12', count: 286, whole: 400 },
+        });
+        vi.mocked(orderInsightApi.trend).mockResolvedValue(
+            trend({
+                orders: [
+                    {
+                        order_id: 12,
+                        ...line,
+                        items: [{ item_id: 4, battery_id: 7, article: 'A', ...line }],
+                    },
+                    {
+                        order_id: 13,
+                        ...trendCounts({ now: 0, last_worked: null }),
+                        items: [],
+                    },
+                ],
+            }),
         );
         renderTab();
-        await screen.findByText(/Замовлень у роботі немає/);
-        await user.click(screen.getByRole('button', { name: 'Відвантажено' }));
+        const row = (await screen.findByText('▲ 12 % до суботи')).closest('tr')!;
+        expect(row).toHaveTextContent('+320');
+        // The cell names the weekday; the date stands in its sentence and over the table.
+        expect(row).toHaveTextContent('Зроблено 320, на 12 % більше, ніж у суботу, 12.12');
+        expect(screen.getByText(sentence('№ 13')).closest('tr')).toHaveTextContent('ще не робили');
+        // The rows' own sum under the column, and the plant's number over the table.
+        expect(within(screen.getByRole('table')).getAllByText('+320')).toHaveLength(2);
+        expect(screen.getByText('+775')).toBeVisible();
 
-        expect(await screen.findByText('Відправлено 300 · Залишилось 1 200')).toBeInTheDocument();
-        // Nothing sent yet, or an older server: no line at all.
-        expect(screen.getAllByText(/^Відправлено /)).toHaveLength(1);
+        await user.click(within(row).getByRole('button', { name: /№\s12/ }));
+        expect(
+            screen.getByText('Сьогодні до 14:05 зроблено 320. У суботу, 12.12, до 14:05 було 286.'),
+        ).toBeVisible();
+        // By article the same number stands on the article's row.
+        await user.click(screen.getByRole('button', { name: 'за артикулом' }));
+        expect(screen.getByText('▲ 12 % до суботи').closest('tr')).toHaveTextContent(
+            'PRO-3S4P-21700-EVE50E',
+        );
     });
 
-    it('«ЗВ-3»: a shipped order says how many were packed once one was', async () => {
-        const user = userEvent.setup();
-        vi.mocked(ordersApi.list).mockImplementation((status) =>
-            Promise.resolve(
-                status === 'shipped'
-                    ? [
-                          order({ id: 12, status: 'shipped', packed: 40 }),
-                          order({ id: 13, status: 'shipped', order_number: 'ORD-00013' }),
-                      ]
-                    : [],
-            ),
-        );
+    it('«ЗВ-13»: a comparison that did not load leaves the board standing, and says so', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([order()]);
+        vi.mocked(orderInsightApi.trend).mockRejectedValue(new ApiError(502, null));
         renderTab();
-        await screen.findByText(/Замовлень у роботі немає/);
-        await user.click(screen.getByRole('button', { name: 'Відвантажено' }));
-
-        expect(await screen.findByText(/^Упаковано 40 з /)).toBeInTheDocument();
-        expect(screen.getAllByText(/^Упаковано /)).toHaveLength(1);
+        expect(await screen.findByText(/Порівняння за сьогодні не завантажилось/)).toBeVisible();
+        expect(screen.getByRole('button', { name: /№\s12/ })).toBeVisible();
     });
 
-    it('shows the last correction in words under a shipped row', async () => {
-        const user = userEvent.setup();
-        vi.mocked(ordersApi.list).mockImplementation((status) =>
-            Promise.resolve(
-                status === 'shipped'
-                    ? [
-                          order({
-                              status: 'shipped',
-                              last_revision: {
-                                  revision: 2,
-                                  changed_by_name: 'Мельник Олег',
-                                  changed_at: '2026-10-02T11:30:00+03:00',
-                                  lines: ['PRO-3S4P-21700-EVE50E: 1000 → 1500 шт'],
-                                  note: null,
-                              },
-                          }),
-                      ]
-                    : [],
+    const SHIPPED = order({
+        id: 4,
+        status: 'shipped',
+        total: 2010,
+        items: [orderItem({ quantity: 2010, shipped: 1920 })],
+        closed_short: true,
+        close_reason: 'решту не чекає',
+        unsent: [{ item_id: 4, article: 'PRO-3S4P-21700-EVE50E', quantity: 90 }],
+        shipped_at: '2026-12-14T12:20:00+00:00',
+        shipped_by_name: 'Мельник Олег',
+    });
+    const status = (name: RegExp) =>
+        within(screen.getByRole('group', { name: 'Список замовлень' })).getByRole('button', {
+            name,
+        });
+
+    it('«ЗВ-9»: the switch counts every list, and a closed one says how it ended', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([order()]);
+        vi.mocked(ordersApi.closedPage).mockResolvedValue([SHIPPED]);
+        vi.mocked(ordersApi.get).mockResolvedValue(orderDetail({ id: 4, status: 'shipped' }));
+        renderTab();
+        expect(await screen.findByRole('button', { name: 'Відвантажено 2' })).toBeVisible();
+        await userEvent.click(status(/Відвантажено/));
+
+        const row = (await screen.findAllByRole('row'))[1]!;
+        expect(row).toHaveTextContent('1 920 з 2 010');
+        expect(row).toHaveTextContent('закрито вручну: решту не чекає · не відвантажено 90');
+        expect(row).toHaveTextContent('14.12.2026 о 14:20, Мельник Олег');
+        // Opened on the last month, and the words go as they are typed.
+        await userEvent.type(screen.getByRole('searchbox'), 'ВІМСАП');
+        await waitFor(() =>
+            expect(ordersApi.closedPage).toHaveBeenLastCalledWith(
+                'shipped',
+                expect.objectContaining({ q: 'ВІМСАП', date_from: expect.any(String), offset: 0 }),
             ),
         );
-        renderTab();
-        await screen.findByText(/Замовлень у роботі немає/);
-        await user.click(screen.getByRole('button', { name: 'Відвантажено' }));
+        await userEvent.click(within(row).getByRole('button', { name: /^№\s4$/ }));
+        expect(ordersApi.get).toHaveBeenCalledWith(4);
+    });
 
+    it('«ЗВ-9»: «В архів» is the server’s to refuse, and its words are shown', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([]);
+        vi.mocked(ordersApi.closedPage).mockResolvedValue([SHIPPED]);
+        vi.mocked(ordersApi.archive).mockRejectedValueOnce(
+            new ApiError(409, { detail: 'Замовлення вже в архіві: Мельник Олег' }),
+        );
+        renderTab();
+        await userEvent.click(status(/Відвантажено/));
+        const act = await screen.findByRole('button', { name: 'В архів: № 4' });
+        await userEvent.click(act);
+        expect(await screen.findByText('Замовлення вже в архіві: Мельник Олег')).toBeVisible();
+
+        vi.mocked(ordersApi.archive).mockResolvedValueOnce(
+            orderDetail({ id: 4, status: 'shipped' }),
+        );
+        await userEvent.click(act);
+        expect(await screen.findByText('№ 4 перенесено в архів')).toBeVisible();
+    });
+
+    it('«ЗВ-8»: the drafts are listed, opened, and deleted after one question', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([]);
+        vi.mocked(orderDraftsApi.list).mockResolvedValue([
+            {
+                token: 'kept',
+                updated_at: '2026-12-14T11:40:00+00:00',
+                customer: 'ВІМСАП',
+                items: 'PRO-8S4P-21700-EVE50E-01 × 1 500, PRO-6S3P-21700-50S-01 × 800',
+                total: 2300,
+                due: '2027-01-31',
+            },
+        ]);
+        vi.mocked(orderDraftsApi.remove).mockResolvedValue(undefined);
+        renderTab();
+        await userEvent.click(status(/Чернетки/));
+        const row = (await screen.findAllByRole('row'))[1]!;
+        expect(row).toHaveTextContent('термін 31.01.2027');
+        expect(within(row).getByText('PRO-6S3P-21700-50S-01')).toBeVisible();
+        expect(row).toHaveTextContent('2 300 шт');
+        expect(row).toHaveTextContent('змінено 14.12 о 13:40');
+        // A draft is not a list of orders: there is no workbook of it.
+        expect(screen.queryByRole('button', { name: 'Завантажити xlsx' })).toBeNull();
+
+        await userEvent.click(within(row).getByRole('button', { name: 'Видалити: ВІМСАП' }));
+        const asked = await screen.findByRole('dialog');
+        expect(asked).toHaveTextContent('ВІМСАП: PRO-8S4P-21700-EVE50E-01 × 1 500');
+        vi.mocked(orderDraftsApi.list).mockResolvedValue([]);
+        await userEvent.click(within(asked).getByRole('button', { name: 'Видалити чернетку' }));
+        expect(await screen.findByText('Чернетку видалено')).toBeVisible();
+        expect(orderDraftsApi.remove).toHaveBeenCalledWith('kept');
         expect(
             await screen.findByText(
-                /Зміна 2 · Мельник Олег · .*: PRO-3S4P-21700-EVE50E: 1000 → 1500 шт/,
+                'Чернеток немає. Незавершене нове замовлення зберігається тут саме.',
             ),
-        ).toBeInTheDocument();
-    });
-
-    it('switches status by the chips and opens an order on a tap', async () => {
-        const user = userEvent.setup();
-        vi.mocked(ordersApi.list).mockImplementation((status) =>
-            Promise.resolve(status === 'shipped' ? [order({ id: 31, status: 'shipped' })] : []),
-        );
-        vi.mocked(ordersApi.get).mockResolvedValue(
-            orderDetail({ id: 31, status: 'shipped', acts: noActs() }),
-        );
-        renderTab();
-
-        await screen.findByText(/Замовлень у роботі немає/);
-        await user.click(screen.getByRole('button', { name: 'Відвантажено' }));
-        expect(screen.getByRole('button', { name: 'Відвантажено' })).toHaveAttribute(
-            'aria-pressed',
-            'true',
-        );
-        await user.click(await screen.findByRole('button', { name: /№\s31/ }));
-
-        // «№ 31» is an `OrderNo` inside the title: the sign in the sans face, the digits in mono.
-        expect(await screen.findByText(sentence('Замовлення № 31'))).toBeInTheDocument();
-        expect(ordersApi.get).toHaveBeenCalledWith(31);
+        ).toBeVisible();
     });
 
     it('the partner, with no socket, still polls the board every 30 s', async () => {
@@ -304,6 +393,8 @@ describe('OrdersTab', () => {
                 [
                     ['orders', 'list', 'placed'],
                     ['orders', 'units'],
+                    ['orders', 'trend'],
+                    ['orders', 'battery'],
                 ],
                 false,
                 undefined,
@@ -333,9 +424,15 @@ describe('OrdersTab', () => {
         vi.mocked(ordersApi.exportList).mockResolvedValue(undefined);
         renderTab();
         await screen.findByText(/Замовлень у роботі немає/);
-        await user.click(screen.getByRole('button', { name: 'Відвантажено' }));
         await user.click(screen.getByRole('button', { name: 'Завантажити xlsx' }));
-        expect(ordersApi.exportList).toHaveBeenCalledWith('shipped');
+        expect(ordersApi.exportList).toHaveBeenLastCalledWith('placed', {});
+        await user.click(status(/Відвантажено/));
+        await user.click(screen.getByRole('button', { name: 'Завантажити xlsx' }));
+        // The workbook is the list on screen: the same search and the same period.
+        expect(ordersApi.exportList).toHaveBeenLastCalledWith(
+            'shipped',
+            expect.objectContaining({ date_from: expect.any(String) }),
+        );
     });
 
     it('asks for the plant socket only for a viewer who holds it', async () => {
@@ -359,7 +456,3 @@ describe('OrdersTab', () => {
         );
     });
 });
-
-function noActs() {
-    return { may_edit: false, may_cancel: false, may_ship: false, ship_refusal: null };
-}

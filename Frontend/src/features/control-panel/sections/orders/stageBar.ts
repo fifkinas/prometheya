@@ -75,8 +75,11 @@ export interface Segment {
  * Seven parts at most: sent, packed, done, three boundaries, idle with packing
  * unticked; sent, packed, four boundaries, idle with it ticked (done is then
  * all packed, so its green part is empty).
+ *
+ * `doneStage` is the colour of the rest of done: the board («ЗВ-9») draws it in
+ * the order's own last stage, because its key under the table names stages.
  */
-export function barSegments(bar: OrderBar): Segment[] {
+export function barSegments(bar: OrderBar, doneStage: BarStage = 'ready'): Segment[] {
     // A route that grew after a shipment leaves fewer packs done than sent
     // (P-106a): the sent part is then all of done, never more.
     const shipped = Math.min(Math.max(0, bar.shipped ?? 0), bar.done);
@@ -103,7 +106,7 @@ export function barSegments(bar: OrderBar): Segment[] {
     }
     out.push({
         key: 'done',
-        stage: 'ready',
+        stage: doneStage,
         packs: bar.done - shipped - packed,
         words: `готово${shelf}`,
     });
