@@ -39,6 +39,9 @@ vi.mock('@/api/orders.api', async (importOriginal) => {
             place: vi.fn(),
             correct: vi.fn(),
             cancel: vi.fn(),
+            close: vi.fn(),
+            archive: vi.fn(),
+            unarchive: vi.fn(),
             ship: vi.fn(),
             sendShipment: vi.fn(),
             voidShipment: vi.fn(),
@@ -70,7 +73,6 @@ function renderPage(detail: OrderDetail, notes: string[] = []) {
     const onEdit = vi.fn();
     const onBack = vi.fn();
     const onRepeat = vi.fn();
-    const onOpenDraft = vi.fn();
     render(
         <OrderPage
             id={detail.id}
@@ -78,71 +80,22 @@ function renderPage(detail: OrderDetail, notes: string[] = []) {
             onBack={onBack}
             onEdit={onEdit}
             onRepeat={onRepeat}
-            onOpenDraft={onOpenDraft}
         />,
         { wrapper },
     );
-    return { onEdit, onBack, onRepeat, onOpenDraft };
-}
-
-/** A draft of a new order kept by the test person 7, written at 14:05 Kyiv. */
-function keepDraft() {
-    window.localStorage.setItem(
-        'orders:draft:7',
-        JSON.stringify({
-            customer: 'Замовник Б',
-            external_number: '',
-            due: '',
-            note: '',
-            lines: [],
-            token: 'kept-token',
-            files: 0,
-            saved_at: new Date(Date.now() - 60_000).toISOString(),
-        }),
-    );
+    return { onEdit, onBack, onRepeat };
 }
 
 const SHIP_REFUSAL =
     'PRO-3S4P-21700-EVE50E: готово 312 з 1500 — відвантажити можна після ВТК решти';
 
 describe('OrderPage', () => {
-    describe('«Повторити замовлення» (P-167 D8)', () => {
-        beforeEach(() => window.localStorage.clear());
-
-        it('stands on an order of any status and opens the new form at once with no draft', async () => {
-            const user = userEvent.setup();
-            const detail = orderDetail({ status: 'shipped' });
-            const { onRepeat } = renderPage(detail);
-            await user.click(await screen.findByRole('button', { name: 'Повторити замовлення' }));
-            expect(onRepeat).toHaveBeenCalledWith(detail);
-        });
-
-        it('with a draft kept asks in place: replace it with this order', async () => {
-            keepDraft();
-            const user = userEvent.setup();
-            const detail = orderDetail();
-            const { onRepeat, onOpenDraft } = renderPage(detail);
-            await user.click(await screen.findByRole('button', { name: 'Повторити замовлення' }));
-            const asked = screen.getByRole('group', { name: 'Чернетка нового замовлення' });
-            expect(asked).toHaveTextContent(/^Є чернетка від \d{2}\.\d{2} \d{2}:\d{2}/);
-            expect(onRepeat).not.toHaveBeenCalled();
-            expect(screen.queryByRole('dialog')).toBeNull();
-            await user.click(
-                within(asked).getByRole('button', { name: 'Замінити її цим замовленням' }),
-            );
-            expect(onRepeat).toHaveBeenCalledWith(detail);
-            expect(onOpenDraft).not.toHaveBeenCalled();
-        });
-
-        it('with a draft kept asks in place: open the draft instead', async () => {
-            keepDraft();
-            const user = userEvent.setup();
-            const { onRepeat, onOpenDraft } = renderPage(orderDetail({ status: 'cancelled' }));
-            await user.click(await screen.findByRole('button', { name: 'Повторити замовлення' }));
-            await user.click(screen.getByRole('button', { name: 'Відкрити чернетку' }));
-            expect(onOpenDraft).toHaveBeenCalledTimes(1);
-            expect(onRepeat).not.toHaveBeenCalled();
-        });
+    it('«Повторити замовлення» stands on an order of any status and asks nothing', async () => {
+        const user = userEvent.setup();
+        const detail = orderDetail({ status: 'shipped' });
+        const { onRepeat } = renderPage(detail);
+        await user.click(await screen.findByRole('button', { name: 'Повторити замовлення' }));
+        expect(onRepeat).toHaveBeenCalledWith(detail);
     });
 
     beforeEach(() => {
@@ -257,24 +210,122 @@ describe('OrderPage', () => {
         expect(await screen.findByText(/Відвантажено .* · Директор Заводу/)).toBeInTheDocument();
     });
 
-    it('cancels with the reason typed in place, behind a confirm', async () => {
+    it('«ЗВ-9»: cancels with one of four reasons, and only «Інше» needs words', async () => {
         const user = userEvent.setup();
-        vi.mocked(ordersApi.cancel).mockRejectedValue(
-            new ApiError(409, {
-                detail: 'За замовленням уже виготовлено 3 шт — скасувати його тепер можуть лише керівник зміни, директор і програміст',
+        const REFUSED = 'За замовленням уже виготовлено 3 шт';
+        vi.mocked(ordersApi.cancel).mockRejectedValueOnce(new ApiError(409, { detail: REFUSED }));
+        renderPage(orderDetail({ total: 2010, shipped: 1920, remaining: 90 }));
+        await user.click(await screen.findByRole('button', { name: 'Скасувати замовлення' }));
+        const asked = screen.getByRole('region', { name: 'Скасувати замовлення № 12' });
+        expect(asked).toHaveTextContent(/1\s920 шт уже відправлено/);
+        expect(asked).toHaveTextContent('решту 90 шт завод не робитиме');
+        const press = within(asked).getByRole('button', { name: 'Скасувати замовлення № 12' });
+
+        // Nothing chosen, then «Інше» without its words: each said where it is missing.
+        await user.click(press);
+        expect(within(asked).getByRole('alert')).toHaveTextContent('Виберіть причину скасування');
+        await user.click(within(asked).getByRole('radio', { name: 'Інше' }));
+        await user.click(press);
+        expect(within(asked).getByText('Напишіть, що сталося')).toBeVisible();
+        expect(ordersApi.cancel).not.toHaveBeenCalled();
+
+        await user.type(within(asked).getByLabelText('Що сталося'), 'перенесли на рік');
+        await user.click(press);
+        await waitFor(() =>
+            expect(ordersApi.cancel).toHaveBeenCalledWith(12, 'перенесли на рік', 'other'),
+        );
+        // Refused: the server's words, and what was typed is still there.
+        expect(await within(asked).findByRole('alert')).toHaveTextContent(REFUSED);
+        expect(within(asked).getByLabelText('Що сталося')).toHaveValue('перенесли на рік');
+
+        vi.mocked(ordersApi.cancel).mockResolvedValueOnce(
+            orderDetail({
+                status: 'cancelled',
+                cancel_kind: 'mistake',
+                cancel_reason: 'Помилка при введенні',
+                cancelled_at: '2026-12-14T10:12:00+02:00',
+                cancelled_by_name: 'Мельник Олег',
             }),
         );
-        renderPage(orderDetail());
-        await user.click(await screen.findByRole('button', { name: 'Скасувати замовлення' }));
-        await user.type(screen.getByLabelText('Причина скасування'), 'Клієнт відмовився');
-        await user.click(screen.getByRole('button', { name: 'Скасувати замовлення' }));
-        const dialog = await screen.findByRole('dialog');
-        await user.click(within(dialog).getByRole('button', { name: 'Скасувати замовлення' }));
+        await user.clear(within(asked).getByLabelText('Що сталося'));
+        await user.click(within(asked).getByRole('radio', { name: 'Помилка при введенні' }));
+        await user.click(press);
+        await waitFor(() => expect(ordersApi.cancel).toHaveBeenLastCalledWith(12, '', 'mistake'));
+        await waitFor(() => expect(asked).not.toBeInTheDocument());
+    });
 
-        await waitFor(() => expect(ordersApi.cancel).toHaveBeenCalledWith(12, 'Клієнт відмовився'));
-        expect(await screen.findByRole('alert')).toHaveTextContent(
-            'За замовленням уже виготовлено 3 шт — скасувати його тепер можуть лише керівник зміни, директор і програміст',
+    const acts = (over: Partial<OrderDetail['acts']>): OrderDetail['acts'] => ({
+        may_edit: false,
+        may_cancel: false,
+        may_ship: false,
+        ship_refusal: null,
+        ...over,
+    });
+
+    it('«ЗВ-9»: closes with a reason, and names what does not leave', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.close).mockResolvedValue(
+            orderDetail({
+                status: 'shipped',
+                total: 2010,
+                shipped: 1920,
+                remaining: 90,
+                closed_short: true,
+                close_reason: 'решту не чекає',
+                unsent: [{ item_id: 1, article: 'PRO-3S4P', quantity: 90 }],
+                shipped_at: '2026-12-14T14:20:00+02:00',
+                shipped_by_name: 'Мельник Олег',
+                acts: acts({ may_archive: true }),
+            }),
         );
+        renderPage(
+            orderDetail({
+                total: 2010,
+                shipped: 1920,
+                remaining: 90,
+                acts: acts({ may_close: true, close_refusal: null }),
+            }),
+        );
+        await user.click(await screen.findByRole('button', { name: 'Закрити замовлення' }));
+        const press = screen.getByRole('button', { name: 'Закрити, не відвантаживши 90 шт' });
+        await user.click(press);
+        expect(screen.getByText('Вкажіть причину закриття')).toBeVisible();
+        expect(ordersApi.close).not.toHaveBeenCalled();
+        vi.mocked(ordersApi.get).mockResolvedValue(
+            await vi.mocked(ordersApi.close).getMockImplementation()!(12, ''),
+        );
+        await user.type(screen.getByLabelText('Причина закриття'), ' решту не чекає ');
+        await user.click(press);
+        await waitFor(() => expect(ordersApi.close).toHaveBeenCalledWith(12, 'решту не чекає'));
+        expect(
+            await screen.findByText(/Закрито вручну 14\.12 о 14:20, Мельник Олег:/),
+        ).toBeVisible();
+        expect(screen.getByText('Не відвантажено 90.')).toBeVisible();
+        expect(screen.getByRole('button', { name: 'В архів' })).toBeEnabled();
+    });
+
+    it('«ЗВ-9»: a closing the server refuses stands greyed with its reason', async () => {
+        const why = 'Нічого не відправлено. Таке замовлення скасовують, а не закривають.';
+        renderPage(orderDetail({ acts: acts({ may_close: false, close_refusal: why }) }));
+        expect(await screen.findByRole('button', { name: 'Закрити замовлення' })).toBeDisabled();
+        expect(screen.getByText(`Закрити не можна. ${why}`)).toBeVisible();
+    });
+
+    it('«ЗВ-9»: an archived order comes back from the archive', async () => {
+        const user = userEvent.setup();
+        vi.mocked(ordersApi.unarchive).mockResolvedValue(orderDetail({ status: 'shipped' }));
+        renderPage(
+            orderDetail({
+                status: 'shipped',
+                archived_at: '2026-12-14T14:22:00+02:00',
+                archived_by_name: 'Мельник Олег',
+                acts: acts({ may_unarchive: true }),
+            }),
+        );
+        expect(await screen.findByText('в архіві з 14.12.2026, Мельник Олег')).toBeVisible();
+        await user.click(screen.getByRole('button', { name: 'Повернути з архіву' }));
+        await waitFor(() => expect(ordersApi.unarchive).toHaveBeenCalledWith(12));
+        expect(await screen.findByText('№ 12 повернуто з архіву')).toBeVisible();
     });
 
     it('says who cancelled and why, with no acts left', async () => {
@@ -1239,7 +1290,7 @@ describe('OrderPage — a shipped order goes on («ЗВ-7»)', () => {
         shipped_stage: 'ready',
     };
 
-    it('the banner offers «Продовжити замовлення» to the right and opens the correction', async () => {
+    it('«Продовжити замовлення» stands among the acts and opens the correction', async () => {
         const user = userEvent.setup();
         const { onEdit } = renderPage(
             orderDetail({
@@ -1258,7 +1309,7 @@ describe('OrderPage — a shipped order goes on («ЗВ-7»)', () => {
         expect(screen.queryByRole('button', { name: 'Виправити' })).not.toBeInTheDocument();
     });
 
-    it('without the right, or from an older server, the banner has no button', async () => {
+    it('without the right, or from an older server, there is no such button', async () => {
         renderPage(
             orderDetail({
                 ...shipped,

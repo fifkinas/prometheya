@@ -91,13 +91,13 @@ describe('The archive', () => {
 describe('The period', () => {
     const none = { from: null, to: null };
     it('ends today and counts whole days', () => {
-        expect(periodRange('week', '2026-12-14', none)).toEqual({
+        expect(periodRange({ period: 'week', ...none }, '2026-12-14')).toEqual({
             date_from: '2026-12-08',
             date_to: '2026-12-14',
         });
-        expect(periodRange('all', '2026-12-14', none)).toEqual({});
-        expect(periodRange('custom', '2026-12-14', { from: '2026-12-01', to: null })).toEqual({
-            date_from: '2026-12-01',
-        });
+        expect(periodRange({ period: 'all', ...none }, '2026-12-14')).toEqual({});
+        expect(
+            periodRange({ period: 'custom', from: '2026-12-01', to: null }, '2026-12-14'),
+        ).toEqual({ date_from: '2026-12-01' });
     });
 });

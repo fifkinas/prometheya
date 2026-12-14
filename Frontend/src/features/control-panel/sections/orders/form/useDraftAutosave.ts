@@ -14,8 +14,7 @@ import type { DraftFields } from './useOrderDraft';
  * Joins the form to its `DraftSaver` («ЗВ-8»).
  *
  * One mounted form is one token: a form that takes another one is mounted
- * anew, `key={token}`. That is «Почати з чистого», and «Продовжити» pressed on
- * another draft.
+ * anew, `key={token}`. That is «Продовжити» pressed on another draft.
  *
  * The placement reads: `await draft.settle()`, then `POST /orders`, then
  * `draft.placed()` or `draft.resume()`. Both answers belong in the mutation's
@@ -28,6 +27,7 @@ export function useDraftAutosave({
     defaultCustomer,
     stored,
     opened,
+    enabled = true,
 }: {
     owner: string | null;
     fields: DraftFields;
@@ -36,6 +36,8 @@ export function useDraftAutosave({
     stored?: { fields: DraftFields; at: string };
     /** The form was opened on a draft, from the server or from this browser. */
     opened?: boolean;
+    /** False on «Виправити»: a stale copy laid over a changed order is the danger there. */
+    enabled?: boolean;
 }): {
     status: DraftStatus;
     settle: () => Promise<void>;
@@ -63,7 +65,7 @@ export function useDraftAutosave({
     const status = useSyncExternalStore(saver.subscribe, saver.getStatus);
 
     const snapshot = JSON.stringify(fields);
-    const worth = isWorthKeeping(fields, defaultCustomer);
+    const worth = enabled && isWorthKeeping(fields, defaultCustomer);
     useEffect(() => {
         saver.change(JSON.parse(snapshot) as DraftFields, worth);
     }, [saver, snapshot, worth]);

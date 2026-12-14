@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import {
     keepPreviousData,
     useInfiniteQuery,
@@ -24,16 +24,12 @@ import {
     endedWords,
     madeWords,
     PERIOD_OPTIONS,
-    periodRange,
     sentWords,
     whenWho,
-    type ClosedPeriod,
+    type ClosedSearch,
 } from './closedWords';
 
 export type ClosedStatus = 'shipped' | 'cancelled' | 'archived';
-
-/** Words typed are sent after this pause, not a request a letter. */
-const SEARCH_DELAY_MS = 300;
 
 const HEADS: Record<ClosedStatus, { count: string; how: string }> = {
     shipped: { count: 'Відправлено', how: 'Як закрито' },
@@ -99,32 +95,20 @@ export function ClosedList({
     status,
     today,
     filter,
-    onFilter,
+    search,
+    onSearch,
     onOpen,
 }: {
     status: ClosedStatus;
     today: string;
+    /** The search as it is asked: its words settled, its period as days. */
     filter: OrderFilter;
-    onFilter: (next: OrderFilter) => void;
+    search: ClosedSearch;
+    onSearch: (next: ClosedSearch) => void;
     onOpen: (id: number) => void;
 }) {
     const queryClient = useQueryClient();
     const toast = useToast();
-    const [typed, setTyped] = useState(filter.q ?? '');
-    const [period, setPeriod] = useState<ClosedPeriod>('month');
-    const [custom, setCustom] = useState<{ from: string | null; to: string | null }>({
-        from: null,
-        to: null,
-    });
-
-    useEffect(() => {
-        const timer = setTimeout(
-            () => onFilter({ q: typed.trim(), ...periodRange(period, today, custom) }),
-            SEARCH_DELAY_MS,
-        );
-        return () => clearTimeout(timer);
-    }, [typed, period, custom, today, onFilter]);
-
     const list = useInfiniteQuery({
         ...closedOrdersQuery(status, filter),
         placeholderData: keepPreviousData,
@@ -161,8 +145,8 @@ export function ClosedList({
                         type="search"
                         aria-label="Пошук замовлень"
                         placeholder="Номер, клієнт, артикул або причина"
-                        value={typed}
-                        onChange={(event) => setTyped(event.target.value)}
+                        value={search.q}
+                        onChange={(event) => onSearch({ ...search, q: event.target.value })}
                         className="pl-10"
                     />
                 </div>
@@ -170,25 +154,25 @@ export function ClosedList({
                     <Segmented
                         label="Період"
                         options={PERIOD_OPTIONS}
-                        value={period}
-                        onChange={setPeriod}
+                        value={search.period}
+                        onChange={(period) => onSearch({ ...search, period })}
                         className="border-0 bg-transparent p-0"
                     />
-                    {period === 'custom' && (
+                    {search.period === 'custom' && (
                         <div className="flex flex-wrap items-center gap-2">
                             <DateField
                                 aria-label="Від дня"
-                                value={custom.from}
-                                max={custom.to ?? today}
-                                onChange={(from) => setCustom((was) => ({ ...was, from }))}
+                                value={search.from}
+                                max={search.to ?? today}
+                                onChange={(from) => onSearch({ ...search, from })}
                             />
                             <span className="text-sm text-ink-muted">до</span>
                             <DateField
                                 aria-label="До дня"
-                                value={custom.to}
-                                min={custom.from ?? undefined}
+                                value={search.to}
+                                min={search.from ?? undefined}
                                 max={today}
-                                onChange={(to) => setCustom((was) => ({ ...was, to }))}
+                                onChange={(to) => onSearch({ ...search, to })}
                             />
                         </div>
                     )}
@@ -275,7 +259,7 @@ export function ClosedList({
                                     </div>
                                     <div role="cell" className="md:justify-self-end">
                                         <Button
-                                            variant="outline"
+                                            variant="secondary"
                                             size="sm"
                                             isLoading={
                                                 move.isPending && move.variables.id === order.id

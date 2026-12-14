@@ -1,24 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 
 import type { SessionCheck } from '@/api/foreman.api';
-import { FULL_LINE, OrderRouteSchema, type OrderRoute } from '@/api/orders.api';
+import { OrderRouteSchema, type OrderRoute } from '@/api/orders.api';
 import { foremanKeys } from '@/api/queryKeys';
 
 import type { Line } from './entry';
 
 /**
- * Nothing typed is lost («У-9a» wave 2, P-167 D7): the NEW-order form is
- * written to `localStorage` under `orders:draft:{worker_pk}` on every change —
- * the fields, the lines, the one-press token and the time.
+ * The NEW-order form's fields, and the one copy of them a browser kept before
+ * «ЗВ-8» («У-9a» wave 2, P-167 D7), under `orders:draft:{worker_pk}`.
  *
- * Every access sits in try/catch: a private window, a full or a refused store
- * leaves the form working, only without the draft — and the form then stops
- * promising one. A draft older than 14 days is dropped on read. «Виправити»
- * keeps none: a stale local copy laid over a changed order is the danger
- * there. Cleared after the placement and by «Почати з чистого», never after a
- * refusal (invariant 29: the order was not placed, the typing must survive).
+ * Nothing writes that copy any more: `draftStore.ts` reads it once, makes it a
+ * draft of its own and takes it to the server. A copy older than 14 days is
+ * dropped on read.
  */
 
 export const DRAFT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
@@ -91,86 +87,4 @@ export function readDraft(owner: string | null, now: number = Date.now()): Store
     } catch {
         return null;
     }
-}
-
-export function clearDraft(owner: string | null): void {
-    if (owner === null) return;
-    try {
-        window.localStorage.removeItem(draftKey(owner));
-    } catch {
-        // A store that refuses holds nothing to clear.
-    }
-}
-
-/** Whether the form holds anything a person typed (the prefilled customer alone is not a draft). */
-export function hasContent(fields: DraftFields, defaultCustomer: string): boolean {
-    return (
-        fields.lines.length > 0 ||
-        fields.external_number.trim() !== '' ||
-        fields.due !== '' ||
-        fields.note.trim() !== '' ||
-        fields.files > 0 ||
-        fields.customer !== defaultCustomer ||
-        (fields.route !== undefined &&
-            (Object.keys(FULL_LINE) as (keyof OrderRoute)[]).some(
-                (kind) => fields.route?.[kind] !== FULL_LINE[kind],
-            ))
-    );
-}
-
-const DAY = new Intl.DateTimeFormat('uk-UA', {
-    timeZone: 'Europe/Kyiv',
-    day: '2-digit',
-    month: '2-digit',
-});
-const TIME = new Intl.DateTimeFormat('uk-UA', {
-    timeZone: 'Europe/Kyiv',
-    hour: '2-digit',
-    minute: '2-digit',
-});
-
-/** «25.11 14:05» — when the draft was last written, in the plant's time. */
-export function draftWhen(savedAt: string): string {
-    const at = new Date(savedAt);
-    return Number.isNaN(at.getTime()) ? savedAt : `${DAY.format(at)} ${TIME.format(at)}`;
-}
-
-/**
- * Writes the form on every change while `owner` is known. Returns whether the
- * last write held (`null` before any) and `stop()`, which ends the writing
- * once the order is placed — the page is leaving and the draft is spent.
- */
-export function useOrderDraft(
-    owner: string | null,
-    fields: DraftFields,
-    defaultCustomer: string,
-): { stored: boolean | null; stop: () => void } {
-    const [stored, setStored] = useState<boolean | null>(null);
-    const stopped = useRef(false);
-    const snapshot = JSON.stringify(fields);
-    const content = hasContent(fields, defaultCustomer);
-
-    useEffect(() => {
-        if (owner === null || stopped.current) return;
-        try {
-            if (content) {
-                const draft = { ...(JSON.parse(snapshot) as DraftFields), saved_at: '' };
-                draft.saved_at = new Date().toISOString();
-                window.localStorage.setItem(draftKey(owner), JSON.stringify(draft));
-            } else {
-                window.localStorage.removeItem(draftKey(owner));
-            }
-        } catch {
-            // The store refused (blocked site data, a full quota): an event from
-            // outside React, said on the next tick, never a silent loss.
-            queueMicrotask(() => setStored(false));
-        }
-    }, [owner, snapshot, content]);
-
-    return {
-        stored,
-        stop: () => {
-            stopped.current = true;
-        },
-    };
 }

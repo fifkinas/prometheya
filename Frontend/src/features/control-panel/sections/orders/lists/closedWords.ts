@@ -22,18 +22,23 @@ export const PERIOD_OPTIONS: readonly { id: ClosedPeriod; label: string }[] = [
 
 const DAYS: Record<'week' | 'month' | 'year', number> = { week: 7, month: 30, year: 365 };
 
+/** What the closed lists are searched by; kept by the tab while an order is open. */
+export interface ClosedSearch {
+    q: string;
+    period: ClosedPeriod;
+    /** Of «Свій період», YYYY-MM-DD; an end left empty is open. */
+    from: string | null;
+    to: string | null;
+}
+
 /** The period's days, today the last of them; a custom one is whatever was typed. */
 export function periodRange(
-    period: ClosedPeriod,
+    { period, from, to }: Pick<ClosedSearch, 'period' | 'from' | 'to'>,
     today: string,
-    custom: { from: string | null; to: string | null },
 ): Pick<OrderFilter, 'date_from' | 'date_to'> {
     if (period === 'all') return {};
     if (period === 'custom') {
-        return {
-            ...(custom.from ? { date_from: custom.from } : {}),
-            ...(custom.to ? { date_to: custom.to } : {}),
-        };
+        return { ...(from ? { date_from: from } : {}), ...(to ? { date_to: to } : {}) };
     }
     return { date_from: daysBeforeISO(today, DAYS[period] - 1), date_to: today };
 }

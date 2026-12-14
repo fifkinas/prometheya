@@ -2,24 +2,23 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Download, Plus } from 'lucide-react';
 
-import {
-    ordersApi,
-    type OrderDetail,
-    type OrderFilter,
-    type OrderListStatus,
-} from '@/api/orders.api';
+import { ordersApi, type OrderDetail, type OrderListStatus } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
 import { orderCountsQuery, ordersListQuery } from '@/features/panel/queries/orders';
 import { Button, Card, LoadFailed, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
+import { useIdleValue } from '@/hooks/useIdleValue';
 import { useStationChannel } from '@/hooks/useStationChannel';
 import { todayKyivISO } from '@/lib/date';
 
 import { OrdersBoard } from './orders/board/OrdersBoard';
 import OrderForm from './orders/form/OrderForm';
 import { ClosedList, type ClosedStatus } from './orders/lists/ClosedList';
-import { periodRange } from './orders/lists/closedWords';
+import { periodRange, type ClosedSearch } from './orders/lists/closedWords';
+import { DraftsList } from './orders/lists/DraftsList';
+import { useWaitingDrafts } from './orders/form/useDraftAutosave';
+import { useDraftOwner } from './orders/form/useOrderDraft';
 import OrderPage from './orders/OrderPage';
 import { Segmented } from './orders/Segmented';
 import { STATUS_WORDS } from './orders/words';
@@ -30,19 +29,24 @@ const LIST_LIMIT = 200;
 /** The board's floor on refetches driven by scans. */
 const BOARD_REFETCH_MS = 5_000;
 
+/** Words typed into the closed lists' search are sent after this pause, not a request a letter. */
+const SEARCH_DELAY_MS = 300;
+
 const NOTHING_PLACED = 'Замовлень у роботі немає. «Нове замовлення» відкриває форму.';
 
 /** The head's one switch («ЗВ-9», variant A): the lists, each with its number. */
-const LISTS: readonly { id: OrderListStatus; label: string }[] = [
+type ListId = OrderListStatus | 'drafts';
+const LISTS: readonly { id: ListId; label: string }[] = [
     { id: 'placed', label: STATUS_WORDS.placed },
     { id: 'shipped', label: STATUS_WORDS.shipped },
     { id: 'cancelled', label: STATUS_WORDS.cancelled },
     { id: 'archived', label: 'Архів' },
+    { id: 'drafts', label: 'Чернетки' },
 ];
 
 type View =
     | { kind: 'list' }
-    | { kind: 'new'; repeat?: OrderDetail }
+    | { kind: 'new'; repeat?: OrderDetail; draft?: string }
     | { kind: 'order'; id: number; notes?: string[] }
     | { kind: 'edit'; id: number };
 
@@ -65,13 +69,20 @@ type View =
  */
 export default function OrdersTab({ live }: { live: boolean }) {
     const [view, setView] = useState<View>({ kind: 'list' });
-    const [status, setStatus] = useState<OrderListStatus>('placed');
+    const [status, setStatus] = useState<ListId>('placed');
     const today = todayKyivISO();
     // The closed lists open on the last month; the search and the period
     // stay when one closed list gives way to another.
-    const [filter, setFilter] = useState<OrderFilter>(() =>
-        periodRange('month', today, { from: null, to: null }),
-    );
+    const [search, setSearch] = useState<ClosedSearch>({
+        q: '',
+        period: 'month',
+        from: null,
+        to: null,
+    });
+    const q = useIdleValue(search.q, SEARCH_DELAY_MS).trim();
+    const filter = { ...(q ? { q } : {}), ...periodRange(search, today) };
+    const owner = useDraftOwner();
+    useWaitingDrafts(owner);
     const counts = useQuery({
         ...orderCountsQuery(),
         refetchInterval: 30_000,
@@ -103,7 +114,8 @@ export default function OrdersTab({ live }: { live: boolean }) {
     );
     const toast = useToast();
     const exportList = useMutation({
-        mutationFn: () => ordersApi.exportList(status, status === 'placed' ? {} : filter),
+        mutationFn: (one: OrderListStatus) =>
+            ordersApi.exportList(one, one === 'placed' ? {} : filter),
         onError: (error: Error) =>
             toast.error(
                 error.message || 'Таблицю замовлень не вивантажено — спробуйте ще раз',
@@ -118,6 +130,7 @@ export default function OrdersTab({ live }: { live: boolean }) {
         )[0]?.customer;
         return (
             <OrderForm
+                draft={view.draft}
                 repeat={view.repeat}
                 lastCustomer={lastCustomer ?? ''}
                 onCancel={() => setView({ kind: 'list' })}
@@ -142,7 +155,6 @@ export default function OrdersTab({ live }: { live: boolean }) {
                 onBack={() => setView({ kind: 'list' })}
                 onEdit={() => setView({ kind: 'edit', id: view.id })}
                 onRepeat={(order) => setView({ kind: 'new', repeat: order })}
-                onOpenDraft={() => setView({ kind: 'new' })}
             />
         );
     }
@@ -159,26 +171,34 @@ export default function OrdersTab({ live }: { live: boolean }) {
                     onChange={setStatus}
                 />
                 <span className="flex flex-wrap gap-2">
-                    <Button
-                        variant="outline"
-                        isLoading={exportList.isPending}
-                        onClick={() => exportList.mutate()}
-                    >
-                        <Download size={16} aria-hidden="true" />
-                        Завантажити xlsx
-                    </Button>
+                    {status !== 'drafts' && (
+                        <Button
+                            variant="secondary"
+                            isLoading={exportList.isPending}
+                            onClick={() => exportList.mutate(status)}
+                        >
+                            <Download size={16} aria-hidden="true" />
+                            Завантажити xlsx
+                        </Button>
+                    )}
                     <Button onClick={() => setView({ kind: 'new' })}>
                         <Plus size={16} aria-hidden="true" />
                         Нове замовлення
                     </Button>
                 </span>
             </div>
-            {status !== 'placed' ? (
+            {status === 'drafts' ? (
+                <DraftsList
+                    owner={owner}
+                    onOpen={(token) => setView({ kind: 'new', draft: token })}
+                />
+            ) : status !== 'placed' ? (
                 <ClosedList
                     status={status satisfies ClosedStatus}
                     today={today}
                     filter={filter}
-                    onFilter={setFilter}
+                    search={search}
+                    onSearch={setSearch}
                     onOpen={(id) => setView({ kind: 'order', id })}
                 />
             ) : list.data ? (

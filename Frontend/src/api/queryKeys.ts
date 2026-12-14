@@ -840,6 +840,8 @@ export const orderKeys = {
      * takes its draft away, and the `orders` word is how this one hears it.
      */
     drafts: () => ['orders', 'drafts'] as const,
+    /** The copies this browser holds of them; the word that refreshes the list refreshes these. */
+    localDrafts: (owner: string | null) => ['orders', 'drafts', 'local', owner] as const,
     /** «Відвантаження» («ЗВ-10»): a sending, a void and a correction all say `orders`. */
     shipments: (filter: {
         q: string;

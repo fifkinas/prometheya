@@ -1,57 +1,66 @@
 import { useContext } from 'react';
+import { useQuery } from '@tanstack/react-query';
 
-import type { BatteryColor } from '@/lib/batteryColor';
+import { ordersApi } from '@/api/orders.api';
+import { orderKeys } from '@/api/queryKeys';
 
 import { OpenBatteryContext } from './openBattery';
 
 /**
- * An article as the lists write it: whole, in mono, on a line of its own, and
- * cut only with «…» where the column is narrower (its full text in `title`).
- * A press opens the battery's page where the tab offers one.
+ * An article as the lists write it: whole, in mono, on a line of its own, with
+ * the card's colour mark, and cut only with «…» where the column is narrower
+ * (its full text in `title`). A press opens the battery's page where the tab
+ * offers one. The mark is the catalogue's, read once for every list; an
+ * article no longer in it has an empty one.
  */
 export function ArticleName({
     batteryId,
     article,
-    color,
-    suffix,
+    quantity,
 }: {
-    batteryId: number;
+    /** Null where the list carries only the words (a draft's row). */
+    batteryId: number | null;
     article: string;
-    color?: BatteryColor | null | undefined;
-    suffix?: string | undefined;
+    /** «× 1 500», beside the article and never cut. */
+    quantity?: string | undefined;
 }) {
     const open = useContext(OpenBatteryContext);
-    const text = suffix ? `${article} ${suffix}` : article;
-    const body = (
-        <>
-            {color && (
-                <span
-                    aria-hidden="true"
-                    className="inline-block h-4 w-2 shrink-0 rounded-xs border border-line-strong"
-                    style={{ background: color.bg }}
-                />
-            )}
-            <span className="min-w-0 truncate font-mono text-sm text-ink">{text}</span>
-        </>
+    const articles = useQuery({
+        queryKey: orderKeys.articles(),
+        queryFn: ordersApi.articles,
+        staleTime: 5 * 60_000,
+    });
+    const card = articles.data?.find((one) =>
+        batteryId === null ? one.name === article : one.id === batteryId,
     );
-    if (open === null) {
-        return (
-            <span className="flex min-w-0 items-center gap-2" title={text}>
-                {body}
-            </span>
-        );
-    }
+    const id = batteryId ?? card?.id ?? null;
+    const name = (
+        <span className="min-w-0 truncate font-mono text-sm font-medium text-ink" title={article}>
+            {article}
+        </span>
+    );
     return (
-        <button
-            type="button"
-            title={text}
-            onClick={(event) => {
-                event.stopPropagation();
-                open(batteryId);
-            }}
-            className="flex min-h-8 max-w-full min-w-0 items-center gap-2 text-left underline decoration-line-strong underline-offset-4 hover:decoration-ink"
-        >
-            {body}
-        </button>
+        <span className="flex min-w-0 items-center gap-2 text-sm">
+            <span
+                aria-hidden="true"
+                className="inline-block h-4 w-2 shrink-0 rounded-xs border border-line-strong"
+                style={card?.color ? { background: card.color.bg } : undefined}
+            />
+            {open === null || id === null ? (
+                name
+            ) : (
+                <button
+                    type="button"
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        open(id);
+                    }}
+                    className="inline-flex min-h-8 min-w-0 items-center text-left underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+                >
+                    {name}
+                </button>
+            )}
+            {quantity && <span className="shrink-0 whitespace-nowrap text-ink">× {quantity}</span>}
+        </span>
     );
 }

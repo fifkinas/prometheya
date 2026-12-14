@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import OrdersTab from './OrdersTab';
 import { ApiError } from '@/api/client';
+import { orderDraftsApi } from '@/api/orderDrafts.api';
 import { ordersApi } from '@/api/orders.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
@@ -49,6 +50,13 @@ vi.mock('@/api/orders.api', async (importOriginal) => {
     };
 });
 
+vi.mock('@/api/orderDrafts.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/orderDrafts.api')>();
+    return {
+        ...actual,
+        orderDraftsApi: { list: vi.fn(), get: vi.fn(), save: vi.fn(), remove: vi.fn() },
+    };
+});
 vi.mock('@/hooks/useDashboardChannel', () => ({ useDashboardChannel: vi.fn(() => false) }));
 vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: vi.fn(() => false) }));
 
@@ -265,6 +273,43 @@ describe('OrdersTab', () => {
         );
         await userEvent.click(act);
         expect(await screen.findByText('№ 4 перенесено в архів')).toBeVisible();
+    });
+
+    it('«ЗВ-8»: the drafts are listed, opened, and deleted after one question', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([]);
+        vi.mocked(orderDraftsApi.list).mockResolvedValue([
+            {
+                token: 'kept',
+                updated_at: '2026-12-14T11:40:00+00:00',
+                customer: 'ВІМСАП',
+                items: 'PRO-8S4P-21700-EVE50E-01 × 1 500, PRO-6S3P-21700-50S-01 × 800',
+                total: 2300,
+                due: '2027-01-31',
+            },
+        ]);
+        vi.mocked(orderDraftsApi.remove).mockResolvedValue(undefined);
+        renderTab();
+        await userEvent.click(status(/Чернетки/));
+        const row = (await screen.findAllByRole('row'))[1]!;
+        expect(row).toHaveTextContent('термін 31.01.2027');
+        expect(within(row).getByText('PRO-6S3P-21700-50S-01')).toBeVisible();
+        expect(row).toHaveTextContent('2 300 шт');
+        expect(row).toHaveTextContent('змінено 14.12 о 13:40');
+        // A draft is not a list of orders: there is no workbook of it.
+        expect(screen.queryByRole('button', { name: 'Завантажити xlsx' })).toBeNull();
+
+        await userEvent.click(within(row).getByRole('button', { name: 'Видалити: ВІМСАП' }));
+        const asked = await screen.findByRole('dialog');
+        expect(asked).toHaveTextContent('ВІМСАП: PRO-8S4P-21700-EVE50E-01 × 1 500');
+        vi.mocked(orderDraftsApi.list).mockResolvedValue([]);
+        await userEvent.click(within(asked).getByRole('button', { name: 'Видалити чернетку' }));
+        expect(await screen.findByText('Чернетку видалено')).toBeVisible();
+        expect(orderDraftsApi.remove).toHaveBeenCalledWith('kept');
+        expect(
+            await screen.findByText(
+                'Чернеток немає. Незавершене нове замовлення зберігається тут саме.',
+            ),
+        ).toBeVisible();
     });
 
     it('the partner, with no socket, still polls the board every 30 s', async () => {

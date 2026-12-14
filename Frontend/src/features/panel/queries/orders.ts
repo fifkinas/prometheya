@@ -24,7 +24,7 @@ export const ordersListQuery = (status: OrderStatus) =>
     queryOptions({ queryKey: orderKeys.list(status), queryFn: () => ordersApi.list(status) });
 
 /** Orders a page of a closed list asks for; the server takes up to 200. */
-export const CLOSED_PAGE = 50;
+export const CLOSED_PAGE = 100;
 
 /**
  * «Відвантажено», «Скасовано» and «Архів» («ЗВ-9»): page after page under one
