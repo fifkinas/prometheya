@@ -1,12 +1,22 @@
 import type { ProductivityPerson } from '@/api/productivity.api';
 
-import { STAGE_TITLES, decimal, tempoWords } from './productivityWords';
+import { tempoText } from '@/features/production/tempo';
+
+import {
+    NO_TEMPO,
+    NO_TEMPO_TITLE,
+    PER_HOUR_HEADER,
+    STAGE_TITLES,
+    perHourWords,
+    plainNumber,
+} from './productivityWords';
 
 /**
  * A person × a stage, as `services/productivity.py` reads the scan log over a
  * range («У-3», «У-3b», 02.10.2026). One table for «Люди → За період» and for
  * «Хто робив» on an order: a person who welded and then soldered is two rows
- * under one name, because people change trades.
+ * under one name, because people change trades. The tempo reads as packs an
+ * hour of work («200»), the time a pack takes under it («18 с на штуку»).
  */
 
 interface ProductivityTableProps {
@@ -41,9 +51,9 @@ export default function ProductivityTable({ rows, withNorm, onOpen }: Productivi
                         <th
                             scope="col"
                             className="px-2 py-2 text-right font-semibold"
-                            title="Медіана проміжків між скануваннями, перерви не враховано"
+                            title="Штук за годину від медіани проміжків між скануваннями, перерви не враховано"
                         >
-                            Темп, хв/шт
+                            {PER_HOUR_HEADER}
                         </th>
                         {withNorm && (
                             <th
@@ -95,20 +105,31 @@ export default function ProductivityTable({ rows, withNorm, onOpen }: Productivi
                                     </th>
                                 )}
                                 <td className="px-2 py-2 text-ink">{STAGE_TITLES[stage.stage]}</td>
-                                <td className="px-2 py-2 text-right text-ink">{stage.packs}</td>
+                                <td className="px-2 py-2 text-right text-ink">
+                                    {plainNumber(stage.packs)}
+                                </td>
                                 <td className="px-2 py-2 text-right text-ink">{stage.days}</td>
                                 <td className="px-2 py-2 text-right text-ink">
-                                    {decimal(stage.packs_a_day)}
+                                    {plainNumber(stage.packs_a_day)}
                                 </td>
                                 <td
                                     className="px-2 py-2 text-right text-ink"
                                     title={
                                         stage.tempo === null
-                                            ? 'Менше двох сканувань поспіль — темп не виміряно'
+                                            ? NO_TEMPO_TITLE
                                             : `Медіана ${stage.tempo.n} проміжків між скануваннями`
                                     }
                                 >
-                                    {tempoWords(stage)}
+                                    {stage.tempo === null ? (
+                                        <span className="text-ink-muted">{NO_TEMPO}</span>
+                                    ) : (
+                                        <>
+                                            {perHourWords(stage)}
+                                            <span className="block text-xs text-ink-muted">
+                                                {tempoText(stage.tempo.median_seconds)} на штуку
+                                            </span>
+                                        </>
+                                    )}
                                 </td>
                                 {withNorm && (
                                     <td className="px-2 py-2 text-right text-ink">

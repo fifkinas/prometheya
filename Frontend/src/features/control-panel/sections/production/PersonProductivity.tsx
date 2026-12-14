@@ -10,9 +10,13 @@ import { formatFullDate } from '@/lib/date';
 
 import PersonNormBalance from './PersonNormBalance';
 import ProductivityTable from './ProductivityTable';
-import { STAGE_TITLES } from './productivityWords';
+import { STAGE_TITLES, plainNumber } from './productivityWords';
 
 const DAY_STAGES = ['assembled', 'welded', 'soldered', 'testing'] as const;
+
+/** A day's count in the table's own number words; a stage not worked that day is empty. */
+const dayPacks = (packs: number | undefined): string =>
+    packs === undefined ? '—' : plainNumber(packs);
 
 interface PersonProductivityProps {
     workerId: number;
@@ -129,7 +133,7 @@ export default function PersonProductivity({
                                                 key={stage}
                                                 className="px-2 py-2 text-right text-ink"
                                             >
-                                                {day.packs[stage] ?? '—'}
+                                                {dayPacks(day.packs[stage])}
                                             </td>
                                         ))}
                                     </tr>

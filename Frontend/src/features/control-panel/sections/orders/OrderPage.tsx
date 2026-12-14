@@ -1605,7 +1605,7 @@ export default function OrderPage({
                 <Card padding="lg" className="min-w-0">
                     <CardHeader
                         title="Хто робив"
-                        subtitle="Пакети цього замовлення за скануваннями — хто, на якому етапі, з яким темпом."
+                        subtitle="Пакети цього замовлення за скануваннями: хто, на якому етапі, скільки за день і за годину роботи."
                     />
                     {order.people.length === 0 ? (
                         <p className="m-0 text-sm text-ink-muted">

@@ -281,6 +281,16 @@ async def person(db: AsyncSession, worker_id: int, start: date, end: date) -> di
     }
 
 
+def per_hour(median_seconds: float) -> float | int:
+    """Packs an hour of work at the median, as the panel prints it («У-3b»).
+
+    Whole from ten up, one decimal below ten: «200», «7.5». A median under a
+    second counts as one, so two scans in the same second never divide by zero.
+    """
+    value = 3600 / max(median_seconds, 1)
+    return round(value) if value >= 10 else round(value, 1)
+
+
 def sheet_rows(rows: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:
     """The «За період» table as a sheet: one line a person × a stage."""
     headers = [
@@ -290,7 +300,7 @@ def sheet_rows(rows: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:
         "Виробів",
         "Днів",
         "Виробів на день",
-        "Темп, хв/шт",
+        "За годину роботи, шт",
         "Норм-днів",
     ]
     lines: list[list[Any]] = []
@@ -305,7 +315,7 @@ def sheet_rows(rows: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:
                     stage["packs"],
                     stage["days"],
                     stage["packs_a_day"],
-                    "" if tempo_of is None else round(tempo_of["median_seconds"] / 60, 1),
+                    "" if tempo_of is None else per_hour(tempo_of["median_seconds"]),
                     "" if stage["norm_days"] is None else stage["norm_days"],
                 ]
             )

@@ -9,9 +9,27 @@ export const STAGE_TITLES: Record<WorkStage, string> = {
     testing: 'ВТК',
 };
 
-export const decimal = (n: number): string =>
-    n.toLocaleString('uk-UA', { maximumFractionDigits: 1 });
+/**
+ * A figure a person reads at a glance («У-3b», P-202): whole from ten up, one
+ * decimal below ten, grouped by `uk-UA` («564», «7,5», «3 385»). A count of
+ * packs is whole anyway, so the same helper groups it.
+ */
+export const plainNumber = (n: number): string =>
+    n.toLocaleString('uk-UA', { maximumFractionDigits: Math.abs(n) >= 10 ? 0 : 1 });
 
-/** «4,2» minutes a pack, or «—» under two intervals. */
-export const tempoWords = (stage: ProductivityStage): string =>
-    stage.tempo === null ? '—' : decimal(stage.tempo.median_seconds / 60);
+/** Packs an hour of work at the median, or null under two intervals. */
+export const packsAnHour = (stage: ProductivityStage): number | null =>
+    stage.tempo === null ? null : 3600 / Math.max(stage.tempo.median_seconds, 1);
+
+/** «200», or null when there is no tempo to say. */
+export const perHourWords = (stage: ProductivityStage): string | null => {
+    const perHour = packsAnHour(stage);
+    return perHour === null ? null : plainNumber(perHour);
+};
+
+/** The cell's words with no tempo: no dash glyph, and the reason on hover. */
+export const NO_TEMPO = 'мало даних';
+export const NO_TEMPO_TITLE = 'Темп рахується від двох сканувань підряд';
+
+/** The column's header, the same on both screens and in the sheet's words. */
+export const PER_HOUR_HEADER = 'За годину роботи';

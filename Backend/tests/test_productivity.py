@@ -20,6 +20,7 @@ from sqlalchemy import text
 from core.serials import mint_serial
 from core.timeutils import start_of_day_kyiv, today_kyiv
 from database.models import BatteryConfig, BatteryUnit, StageEvent
+from services.productivity import per_hour
 
 pytestmark = pytest.mark.db
 
@@ -153,8 +154,15 @@ async def test_both_reads_come_as_a_workbook(db, client, auth_cookie, make_worke
     assert table.status_code == 200
     book = openpyxl.load_workbook(io.BytesIO(table.content))
     assert book.sheetnames == ["Продуктивність"]
-    names = [row[0].value for row in book["Продуктивність"].iter_rows(min_row=2)]
-    assert "Аркуш Перевірка" in names
+    sheet_of_all = book["Продуктивність"]
+    headers = [c.value for c in sheet_of_all[1]]
+    # «У-3b», P-202: the tempo is packs an hour of work, not minutes a pack.
+    assert "За годину роботи, шт" in headers
+    assert "Темп, хв/шт" not in headers
+    rows = {row[0].value: row for row in sheet_of_all.iter_rows(min_row=2)}
+    assert "Аркуш Перевірка" in rows
+    # Three scans four minutes apart: a 240 s median, fifteen an hour.
+    assert rows["Аркуш Перевірка"][headers.index("За годину роботи, шт")].value == 15
 
     one = await client.get(
         f"{PEOPLE}/{hands.id}/productivity",
@@ -165,3 +173,12 @@ async def test_both_reads_come_as_a_workbook(db, client, auth_cookie, make_worke
     sheet = openpyxl.load_workbook(io.BytesIO(one.content))["Дні"]
     assert [c.value for c in sheet[1]] == ["Дата", "Збирання", "Зварювання", "Паяння", "ВТК"]
     assert sheet[2][2].value == 3
+
+
+def test_per_hour_is_whole_from_ten_up_and_one_decimal_below():
+    """The sheet says what the panel prints («У-3b», P-202)."""
+    assert per_hour(18) == 200
+    assert per_hour(480) == 7.5
+    assert per_hour(252) == 14
+    # A median under a second counts as one: no division by zero.
+    assert per_hour(0) == 3600
