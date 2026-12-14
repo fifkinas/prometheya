@@ -158,6 +158,11 @@ async def test_placing_numbers_the_order_and_tells_three_audiences_not_the_place
         "may_delete_waybill_file": True,
         # «ЗВ-7»: only a shipped order is continued.
         "may_continue": False,
+        # «ЗВ-9»: the close by hand is the plant's, and only a closed order is archived.
+        "may_close": False,
+        "close_refusal": None,
+        "may_archive": False,
+        "may_unarchive": False,
     }
     assert order["shipments"] == []
     assert (order["shipped"], order["remaining"]) == (0, 1500)
