@@ -13,8 +13,9 @@ import type { DraftFields } from './useOrderDraft';
 /**
  * Joins the form to its `DraftSaver` («ЗВ-8»).
  *
- * One mounted form is one token: a form that takes another token («Почати з
- * чистого», «Продовжити» on another draft) is mounted anew, `key={token}`.
+ * One mounted form is one token: a form that takes another one is mounted
+ * anew, `key={token}`. That is «Почати з чистого», and «Продовжити» pressed on
+ * another draft.
  *
  * The placement reads: `await draft.settle()`, then `POST /orders`, then
  * `draft.placed()` or `draft.resume()`. Both answers belong in the mutation's
