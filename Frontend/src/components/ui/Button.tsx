@@ -51,15 +51,20 @@ export function Button({
         ghost: 'bg-transparent text-ink hover:bg-ink/8 disabled:text-ink-subtle disabled:hover:bg-transparent',
     };
 
+    // The height is a floor, not a box («Р-27v», 14.12.2026): under a fixed
+    // `h-11` a label that wrapped on a phone («Створити стіл і поставити
+    // сюди Tab 60 WiFi») ran out over both edges of the fill. `h-fit` and not
+    // the default `auto`: an auto height would stretch every button to the
+    // tallest neighbour in its row.
     const sizes = {
         // 36px is comfortable under a mouse and six short of what the
         // shop floor promises a finger, so `sm` is only small from `md`
         // up. Every phone-width management screen picks this up at once.
-        sm: 'px-4 h-11 md:h-9 rounded-md',
-        md: 'px-6 h-11 rounded-md',
-        lg: 'px-8 h-14 rounded-lg w-full',
+        sm: 'px-4 py-1.5 h-fit min-h-11 md:min-h-9 rounded-md',
+        md: 'px-6 py-1.5 h-fit min-h-11 rounded-md',
+        lg: 'px-8 py-2 h-fit min-h-14 rounded-lg w-full',
         // Kiosk buttons: a gloved finger has to hit them without aiming.
-        xl: 'px-10 h-[72px] rounded-lg w-full',
+        xl: 'px-10 py-2 h-fit min-h-[72px] rounded-lg w-full',
         icon: 'w-11 h-11 rounded-full',
     };
 

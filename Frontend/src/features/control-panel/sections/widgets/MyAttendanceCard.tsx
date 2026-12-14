@@ -205,7 +205,7 @@ export default function MyAttendanceCard() {
                     {!readOnly && (
                         <Button
                             size="sm"
-                            className="h-11"
+                            className="md:min-h-11"
                             disabled={save.isPending || Boolean(hoursProblem)}
                             onClick={() => save.mutate()}
                         >

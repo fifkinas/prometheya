@@ -122,7 +122,7 @@ export default function BatteryPicker({
                             key={b.id}
                             variant={selectedId === b.id ? 'primary' : 'secondary'}
                             onClick={() => onSelect(b.id)}
-                            className="h-auto py-3 text-sm leading-tight"
+                            className="h-auto! py-3 text-sm leading-tight"
                         >
                             {/* «Ж-8»: the card's colour, so EVE and Samsung are told
                                 apart before the name is read. */}

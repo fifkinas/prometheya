@@ -304,7 +304,7 @@ export default function WorkLogsTab() {
                             onClick={handleAdd}
                             disabled={addWorkLogMut.isPending || !readyToAdd}
                             isLoading={addWorkLogMut.isPending}
-                            className="w-full sm:w-[200px] text-xl h-[64px] rounded-lg"
+                            className="w-full sm:w-[200px] text-xl min-h-[64px] rounded-lg"
                         >
                             Додати
                         </Button>

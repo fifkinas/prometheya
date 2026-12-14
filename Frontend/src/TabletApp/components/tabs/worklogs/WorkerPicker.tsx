@@ -153,7 +153,7 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
                                 key={w.id}
                                 variant={selectedId === w.id ? 'success' : 'secondary'}
                                 onClick={() => onSelect(w)}
-                                className="h-auto flex-row items-center justify-between gap-2 py-3 text-left text-sm leading-tight"
+                                className="h-auto! flex-row items-center justify-between gap-2 py-3 text-left text-sm leading-tight"
                             >
                                 {/* The number the label in his hand is printed
                                     with, first and never wrapped. `opacity` and

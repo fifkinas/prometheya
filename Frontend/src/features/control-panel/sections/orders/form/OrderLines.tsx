@@ -207,7 +207,7 @@ export default function OrderLines({
                                 type="button"
                                 size="sm"
                                 variant="ghost"
-                                className="min-w-11 self-start border border-line md:h-11"
+                                className="min-w-11 self-start border border-line md:min-h-11"
                                 onClick={() => onRemove(line.battery_id)}
                                 aria-label={`Прибрати ${line.article}`}
                             >
