@@ -828,6 +828,34 @@ export const statsKeys = {
 export const orderKeys = {
     all: ['orders'] as const,
     list: (status: string) => ['orders', 'list', status] as const,
+    /** «ЗВ-9»: a closed list, page by page, under its search and its period. */
+    closed: (
+        status: string,
+        filter: { q: string; date_from: string | null; date_to: string | null },
+    ) => ['orders', 'list', status, 'pages', filter] as const,
+    /** The numbers on the list's switch, the caller's drafts among them. */
+    counts: () => ['orders', 'counts'] as const,
+    /**
+     * «Чернетки» («ЗВ-8»). Under `orders`: a placement on the other computer
+     * takes its draft away, and the `orders` word is how this one hears it.
+     */
+    drafts: () => ['orders', 'drafts'] as const,
+    /** «Відвантаження» («ЗВ-10»): a sending, a void and a correction all say `orders`. */
+    shipments: (filter: {
+        q: string;
+        date_from: string | null;
+        date_to: string | null;
+        waybill: string;
+    }) => ['orders', 'shipments', filter] as const,
+    /**
+     * «Сьогодні» beside every order («ЗВ-13») and the battery's page
+     * («ЗВ-14»). Both count scans, so beside the `orders` word each has a
+     * prefix of its own for the `production` topic, as `unitsAll` has.
+     */
+    trendAll: () => ['orders', 'trend'] as const,
+    trend: (period: string) => ['orders', 'trend', period] as const,
+    batteryAll: () => ['orders', 'battery'] as const,
+    battery: (batteryId: number) => ['orders', 'battery', batteryId] as const,
     one: (id: number) => ['orders', 'one', id] as const,
     /**
      * «ЗВ-2»: the packs behind one article line of the board, one page of one
@@ -854,6 +882,17 @@ export const orderKeys = {
     }) => ['orders', 'check', question] as const,
     /** The warehouse's «До замовлення» list — under `orders` so an order change refreshes it. */
     arrivals: () => ['orders', 'arrivals'] as const,
+};
+
+/**
+ * One stored draft, read when the form opens on it («ЗВ-8»).
+ *
+ * Outside the `orders` prefix on purpose: the open form is then the newest
+ * copy there is. Every `orders` word would otherwise read the draft again
+ * under somebody's typing, and answer 404 the moment the order is placed.
+ */
+export const orderDraftKeys = {
+    one: (token: string) => ['order-draft', token] as const,
 };
 
 /**

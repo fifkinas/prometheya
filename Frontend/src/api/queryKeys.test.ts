@@ -7,6 +7,8 @@ import {
     audioKeys,
     directorKeys,
     foremanKeys,
+    orderDraftKeys,
+    orderKeys,
     overviewKeys,
     staffKeys,
     statsKeys,
@@ -100,6 +102,8 @@ describe('namespaces do not overlap', () => {
             overviewKeys.productionToday()[0],
             statsKeys.worker('001', '2026-09-03')[0],
             audioKeys.all[0],
+            orderKeys.all[0],
+            orderDraftKeys.one('f47ac10b')[0],
         ];
         expect(new Set(roots).size).toBe(roots.length);
     });
@@ -139,6 +143,50 @@ describe('directorKeys payments', () => {
         expect(
             invalidates(directorKeys.allPayments, directorKeys.dashboard('2026-08-01', false)),
         ).toBe(false);
+    });
+});
+
+describe('orderKeys', () => {
+    const period = { q: '', date_from: null, date_to: null };
+
+    it('the socket word `orders` refreshes everything an order can change', () => {
+        // `OrdersTab` invalidates `orderKeys.all` on the word. A truck, a close,
+        // an archive or a placement on the other computer moves every one of
+        // these: the counts on the switch, the closed lists, the register, the
+        // drafts (the placement takes one away) and the trend's own orders.
+        for (const key of [
+            orderKeys.closed('shipped', period),
+            orderKeys.counts(),
+            orderKeys.drafts(),
+            orderKeys.shipments({ ...period, waybill: 'any' }),
+            orderKeys.trend('day'),
+            orderKeys.battery(9),
+        ]) {
+            expect(invalidates(orderKeys.all, key)).toBe(true);
+        }
+    });
+
+    it('a status refreshes its pages under every search', () => {
+        expect(
+            invalidates(
+                orderKeys.list('shipped'),
+                orderKeys.closed('shipped', { ...period, q: '4' }),
+            ),
+        ).toBe(true);
+        expect(invalidates(orderKeys.list('shipped'), orderKeys.closed('cancelled', period))).toBe(
+            false,
+        );
+    });
+
+    it('a scan reaches every period of the trend and every battery open', () => {
+        expect(invalidates(orderKeys.trendAll(), orderKeys.trend('month'))).toBe(true);
+        expect(invalidates(orderKeys.batteryAll(), orderKeys.battery(9))).toBe(true);
+    });
+
+    it('the word never reads a stored draft again under an open form', () => {
+        // It would answer 404 the moment the order is placed, and before that
+        // put the server's older text over what is being typed.
+        expect(invalidates(orderKeys.all, orderDraftKeys.one('f47ac10b'))).toBe(false);
     });
 });
 

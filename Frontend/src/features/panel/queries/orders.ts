@@ -1,6 +1,11 @@
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
-import { ordersApi, type OrderStatus } from '@/api/orders.api';
+import {
+    ordersApi,
+    type OrderFilter,
+    type OrderListStatus,
+    type OrderStatus,
+} from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
 
 /**
@@ -17,3 +22,32 @@ import { orderKeys } from '@/api/queryKeys';
 /** «Виробництво › Замовлення»: the list under one status filter. */
 export const ordersListQuery = (status: OrderStatus) =>
     queryOptions({ queryKey: orderKeys.list(status), queryFn: () => ordersApi.list(status) });
+
+/** Orders a page of a closed list asks for; the server takes up to 200. */
+export const CLOSED_PAGE = 50;
+
+/**
+ * «Відвантажено», «Скасовано» and «Архів» («ЗВ-9»): page after page under one
+ * search and one period. The answer names no total, so a full page is followed
+ * by another and a short one is the last.
+ */
+export const closedOrdersQuery = (
+    status: Exclude<OrderListStatus, 'placed'>,
+    filter: OrderFilter = {},
+) =>
+    infiniteQueryOptions({
+        queryKey: orderKeys.closed(status, {
+            q: filter.q?.trim() ?? '',
+            date_from: filter.date_from || null,
+            date_to: filter.date_to || null,
+        }),
+        queryFn: ({ pageParam }) =>
+            ordersApi.closedPage(status, { ...filter, limit: CLOSED_PAGE, offset: pageParam }),
+        initialPageParam: 0,
+        getNextPageParam: (last, pages) =>
+            last.length < CLOSED_PAGE ? undefined : pages.length * CLOSED_PAGE,
+    });
+
+/** The numbers on the list's switch («ЗВ-9»). */
+export const orderCountsQuery = () =>
+    queryOptions({ queryKey: orderKeys.counts(), queryFn: () => ordersApi.counts() });
