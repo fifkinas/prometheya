@@ -9,6 +9,12 @@ two networks compared side by side, is the page «Закупка на 100 мес
 the link); when the two disagree, the page is the one the buyers read and this file is the one the code
 follows.
 
+**Amended 14.12.2026 (the owner, plan P-201; roadmap И-15): the hall's Wi-Fi stays on Deco for the hundred
+tablets, and the Omada set is not bought this year.** His words: «у нас будет 100 планшетов максимум в этом
+году… пока решили не ставить новую проводную систему, остаемся на деко». Where this file marks Omada (B)
+with the ★, or says it is bought, read «from place 101». What is bought instead, and the rules that make
+Deco hold a hundred, are in `docs/network-100.md`, «The hall on Deco».
+
 What it supersedes: «P-34» of 29.10.2026 — a fanless mini-PC + a PCAP touch monitor per table, kept below
 as the rejected alternative — and, through it, the Ф-W1/W2/W3 purchase waves of `docs/roadmap.md`. What it
 builds on: the Batch Т tablet workstation of 27.09–03.10.2026 (`docs/stations.md`, «The tablet
@@ -146,7 +152,7 @@ and the server's uplink, which is Wi-Fi today and therefore the bottleneck.
 | D3 | A PD pass-through hub (≥ 60 W) + a 25–30 W PD charger | An OTG adapter without power: the tablet dies before the shift ends. |
 | D4 | The wired XB-D30 class on a stand, 100 + 10 | Radio scanners: they sleep and lose pairing (16.10), invisible to the device inventory. |
 | D5 | Godex G500 **UES** over TCP 9100 per assembly pair, bought in Ukraine (₴12 370, Hottorg, 01.11), 7 + 1 | The G500 U (USB-only) needs a PC at the table — there is none; Alibaba shows no G500 with Ethernet confirmed. Other printer families: the queue speaks EZPL and nothing else. |
-| D6 | Omada (B) for the hall's Wi-Fi | Four more Decos (A): ₴46–76k cheaper and good for exactly 100; past that the line ends and the Wi-Fi is bought again. |
+| D6 | ~~Omada (B) for the hall's Wi-Fi~~ - withdrawn for this year by the owner, 14.12.2026: six Deco X50 on Ethernet backhaul for the hundred tablets, Omada from place 101 (plan P-201) | Four more Decos (A): ₴46–76k cheaper and good for exactly 100; past that the line ends and the Wi-Fi is bought again. |
 | D7 | The server on a cable, /22, DHCP reservations, НГ-1 before the order | Leaving the server on Wi-Fi: it is the bottleneck of every design above. |
 | D8 | Device Owner + Fully Kiosk PLUS (8,90 € once per tablet; a volume licence for 10+), an MDM past ≈ 20 tablets — ★ Headwind MDM Community (free, self-hosted) | Samsung Knox Manage: ≈ $24–32 per device per year from resellers → ₴120–178k a year for 110; chosen only if Headwind fails the pilot. |
 | D9 | Spares: tablets 10, enclosures 5, arms 5, hubs 10, chargers 10, glass 20, scanners 10, printer 1, AP 1 | A larger electronics spare share buys nothing in year one. |
@@ -328,7 +334,7 @@ quote); badges (Ц, deferred); the workers' phones (their own); the server for 2
 
 ## What the owner owes
 
-1. ~~The network: B Omada (★) or A four more Decos — card В-54.~~ **Answered 31.10.2026 «a»: Omada**, with «собери полную архитектуру… протести» and four Decos to place — the Decos stay the office, warehouse and transition network (P-42 addendum 2); the test is on the first batch's sample. Omada is bought in Ukraine, not in China: TP-Link's Chinese line (TL-XAP…) runs Chinese firmware and cloud and is not the global EAP/OC SKU — card В-81.
+1. **Re-answered 14.12.2026: Deco for the hundred tablets, no Omada this year (plan P-201, roadmap И-15).** Before the 2-pack is bought the owner reads the «Ver» on the four units he has. The earlier answer, kept for the day place 101 comes: ~~The network: B Omada (★) or A four more Decos — card В-54.~~ Answered 31.10.2026 «a»: Omada, with «собери полную архитектуру… протести» and four Decos to place — the Decos stay the office, warehouse and transition network (P-42 addendum 2); the test is on the first batch's sample. Omada is bought in Ukraine, not in China: TP-Link's Chinese line (TL-XAP…) runs Chinese firmware and cloud and is not the global EAP/OC SKU — card В-81.
 2. The tablet tier: Galaxy Tab A11+ 6/128 (★) or Redmi Pad 2 4/128 — card В-55.
 3. The samples above before the main order; the enclosure's path (MOQ 300 abroad, or a local metal shop).
 4. The monthly label use, for line H.

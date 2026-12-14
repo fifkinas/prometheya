@@ -38,6 +38,40 @@ Debian client running the «М» print agent (`scripts/station-agent`), so that 
 print host — and every «beside the server» placement above (the core, the UPS, the standby) is re-read on
 the day the server moves. The day is the owner's.
 
+## The hall on Deco (P-201, 14.12.2026; roadmap И-15)
+
+The owner's decision of 14.12.2026: a hundred tablets at most this year, so the hall stays on Deco and the
+Omada set is not bought. He has four X50; one 2-pack makes six.
+
+```
+AX53 (router: DHCP, reservations, the 80/443 forwards)
+ |- the server, on a LAN port of the router itself
+ |- one unmanaged 8-port gigabit switch
+     |- six Deco X50 in AP mode, one cable each, a 220 V socket at each
+```
+
+- **Six nodes, about seventeen tablets each**, against the rule of thirty. Until the hall is scanned: two in
+  soldering, two in welding, one in assembly, one in the second hall.
+- **The switch.** The router has four LAN ports, and the server and six nodes need seven. One switch for the
+  hall, seven of its eight ports used; a larger one would stand empty, and Omada would replace it with a PoE
+  switch. The TL-SG108 is the unmanaged model TP-Link names; the TL-SG1008D belongs to its «most switches».
+  **Never a D-Link**: TP-Link's FAQ 1794 names it as the usual cause of a broken Deco backhaul. If the mesh
+  turns unstable behind the switch, cable the nodes one to the next, which AP mode allows; then a dead node
+  takes the ones behind it with it.
+- **Order of work:** every node is added in the Deco app first and cabled after.
+- **The Deco name carries the tablets and nothing else**, on 5 GHz, Fast Roaming off. The printers, the 3D
+  printers and the office go to the AX53's own 2,4 GHz radio under another name; its 5 GHz radio stays off,
+  because all the nodes share one 5 GHz channel. The line is built for about a hundred devices, so place 101
+  is the day Omada is bought.
+- **The split is by name, not by address.** A Deco in router mode would hide a hundred tablets behind one
+  address, and the per-address rate limits (`core/ratelimit.py`) and the tablets' register read that address.
+- **Before buying:** the hardware version («Ver») on the label of the four units, and the same one asked of
+  the shop. The AX53's DHCP pool holds at least 150 addresses.
+- **The proof before the hundred:** at most thirty clients on every node over a shift, read in the Deco app,
+  and at least -65 dBm at every table on a walk with a tablet.
+
+The topology below is the drop-per-table plan of 18.09.2026, kept as the upper bound.
+
 ## Topology
 
 ```
