@@ -525,7 +525,10 @@ describe('uploading a file', () => {
             const fetchMock = answer(200, {});
             vi.stubGlobal('fetch', fetchMock);
 
-            const pending = api.upload('/api/v1/admin/workers/7/photo', aFile(MAX_UPLOAD_BYTES + 1));
+            const pending = api.upload(
+                '/api/v1/admin/workers/7/photo',
+                aFile(MAX_UPLOAD_BYTES + 1),
+            );
             expect(transfersInFlight()).toBe(0);
             await expect(pending).rejects.toThrow('до 10 МБ');
             expect(transfersInFlight()).toBe(0);
