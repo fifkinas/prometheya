@@ -14,6 +14,7 @@
     "production/flow": "Виробництво › Потік",
     "production/output": "Виробництво › Виробіток",
     "production/orders": "Виробництво › Замовлення",
+    "production/shipments": "Виробництво › Відвантаження",
     "production/reconcile": "Виробництво › Звірка",
     "production/charts": "Виробництво › Графіки",
     "production/tables": "Виробництво › Столи",

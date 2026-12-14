@@ -328,10 +328,10 @@ function Picture({ card }: { card: BatteryInsight['card'] }) {
                     alt={`Батарея ${card.article}`}
                     width={132}
                     height={88}
-                    className="h-[88px] w-[132px] rounded-md border border-line object-contain"
+                    className="h-22 w-33 rounded-md border border-line object-contain"
                 />
             ) : (
-                <span className="flex h-[88px] w-[132px] items-center justify-center rounded-md border border-dashed border-line-strong px-5 text-center text-xs text-ink-muted">
+                <span className="flex h-22 w-33 items-center justify-center rounded-md border border-dashed border-line-strong px-5 text-center text-xs text-ink-muted">
                     Фото ще не додано
                 </span>
             )}
