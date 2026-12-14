@@ -274,7 +274,9 @@ def _today(row: dict[str, Any], norm_day: Mapping[str, Any] | None, now: datetim
         "unit_word": TASK_WORDS.get(task, task),
         "done": done,
         "norm": int(norm) if norm is not None else None,
-        "tempo_min": round(float(tempo_seconds) / 60, 1) if tempo_seconds else None,
+        # Three decimals: a pack in 20 s is 0.333 min, and one decimal would
+        # send the screen 18 s («У-3b»).
+        "tempo_min": round(float(tempo_seconds) / 60, 3) if tempo_seconds else None,
         "forecast": (
             {"at_tempo": fc["at_tempo"], "with_evening": fc["with_evening"]} if fc else None
         ),

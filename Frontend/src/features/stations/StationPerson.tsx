@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { StationDay, StationView } from '@/api/production.api';
 import { Avatar } from '@/components/ui';
 import { stationKindLabel } from '@/features/production/stageLabels';
+import { perPack } from '@/features/production/tempo';
 
 import { decimalUk, overNormPieces, segmentFill, tableDayText } from './stationDayText';
 import { STATION_SCROLL } from './stationStyles';
@@ -14,11 +15,6 @@ function hmKyiv(iso: string): string {
         hour: '2-digit',
         minute: '2-digit',
     });
-}
-
-/** «6,0 хв/шт» from the person's median seconds between scans. */
-function tempoText(seconds: number): string {
-    return `${(seconds / 60).toFixed(1).replace('.', ',')} хв/шт`;
 }
 
 /**
@@ -347,7 +343,7 @@ export default function StationPerson({ view }: { view: StationView }) {
 
             {day && <DayHero day={day} />}
             {tempo !== null && (
-                <p className="shrink-0 text-st-body tnum text-ink-muted">{`Темп ${tempoText(tempo)}`}</p>
+                <p className="shrink-0 text-st-body tnum text-ink-muted">{`Темп ${perPack(tempo)}`}</p>
             )}
             {day && (
                 <Runs
