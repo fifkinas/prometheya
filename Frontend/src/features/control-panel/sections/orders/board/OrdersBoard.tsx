@@ -25,8 +25,8 @@ import {
 type Grouping = 'orders' | 'articles';
 
 const GROUPINGS: { id: Grouping; label: string }[] = [
-    { id: 'orders', label: 'Усі замовлення' },
-    { id: 'articles', label: 'За артикулом' },
+    { id: 'orders', label: 'за замовленням' },
+    { id: 'articles', label: 'за артикулом' },
 ];
 
 /** The count cells of one row; an empty cell where the stage is not on that order's route. */
@@ -237,10 +237,13 @@ export function OrdersBoard({
     orders,
     today,
     onOpen,
+    lead,
 }: {
     orders: readonly Order[];
     today: string;
     onOpen: (id: number) => void;
+    /** Beside «Рядки»: the plant's day («ЗВ-13»). */
+    lead?: ReactNode;
 }) {
     const [grouping, setGrouping] = useState<Grouping>('orders');
     const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
@@ -264,18 +267,26 @@ export function OrdersBoard({
 
     return (
         <div className="flex flex-col gap-3">
-            <div role="group" aria-label="Групування" className="flex flex-wrap gap-2">
-                {GROUPINGS.map(({ id, label }) => (
-                    <Button
-                        key={id}
-                        size="sm"
-                        variant={id === grouping ? 'primary' : 'outline'}
-                        aria-pressed={id === grouping}
-                        onClick={() => setGrouping(id)}
-                    >
-                        {label}
-                    </Button>
-                ))}
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                <div className="min-w-0">{lead}</div>
+                <div role="group" aria-label="Рядки" className="flex items-center gap-4 text-sm">
+                    <span className="text-ink-subtle">Рядки:</span>
+                    {GROUPINGS.map(({ id, label }) => (
+                        <button
+                            key={id}
+                            type="button"
+                            aria-pressed={id === grouping}
+                            onClick={() => setGrouping(id)}
+                            className={`min-h-11 border-b-2 md:min-h-8 ${
+                                id === grouping
+                                    ? 'border-ink-muted font-semibold text-ink'
+                                    : 'border-transparent text-ink-muted hover:text-ink'
+                            }`}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
             </div>
             <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-sm">

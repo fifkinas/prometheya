@@ -1,25 +1,28 @@
 import { useState } from 'react';
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Download, Plus } from 'lucide-react';
 
-import { ordersApi, type Order, type OrderDetail, type OrderStatus } from '@/api/orders.api';
+import {
+    ordersApi,
+    type OrderDetail,
+    type OrderFilter,
+    type OrderListStatus,
+} from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
-import { ordersListQuery } from '@/features/panel/queries/orders';
-import { Button, Card, CardHeader, LoadFailed, Skeleton, useToast } from '@/components/ui';
+import { orderCountsQuery, ordersListQuery } from '@/features/panel/queries/orders';
+import { Button, Card, LoadFailed, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import { useStationChannel } from '@/hooks/useStationChannel';
-import { formatFullDate, todayKyivISO } from '@/lib/date';
+import { todayKyivISO } from '@/lib/date';
 
-import { kyivDayClock } from './production/kyivClock';
 import { OrdersBoard } from './orders/board/OrdersBoard';
 import OrderForm from './orders/form/OrderForm';
-import { OrderNo } from './orders/OrderNo';
+import { ClosedList, type ClosedStatus } from './orders/lists/ClosedList';
+import { periodRange } from './orders/lists/closedWords';
 import OrderPage from './orders/OrderPage';
-import { etaSentence } from './orders/etaWords';
-import { OrderProgress } from './orders/OrderProgress';
-import { StockWord } from './orders/StockWord';
-import { STATUS_ORDER, STATUS_WORDS, isOverdue, itemsLine, pieces } from './orders/words';
+import { Segmented } from './orders/Segmented';
+import { STATUS_WORDS } from './orders/words';
 
 /** The server's cap on one list; past it the oldest are not shown. */
 const LIST_LIMIT = 200;
@@ -27,95 +30,21 @@ const LIST_LIMIT = 200;
 /** The board's floor on refetches driven by scans. */
 const BOARD_REFETCH_MS = 5_000;
 
-const ZERO: Record<OrderStatus, string> = {
-    placed: 'Замовлень у роботі немає. «Нове замовлення» відкриває форму.',
-    shipped: 'Відвантажених замовлень ще немає.',
-    cancelled: 'Скасованих замовлень немає.',
-};
+const NOTHING_PLACED = 'Замовлень у роботі немає. «Нове замовлення» відкриває форму.';
+
+/** The head's one switch («ЗВ-9», variant A): the lists, each with its number. */
+const LISTS: readonly { id: OrderListStatus; label: string }[] = [
+    { id: 'placed', label: STATUS_WORDS.placed },
+    { id: 'shipped', label: STATUS_WORDS.shipped },
+    { id: 'cancelled', label: STATUS_WORDS.cancelled },
+    { id: 'archived', label: 'Архів' },
+];
 
 type View =
     | { kind: 'list' }
     | { kind: 'new'; repeat?: OrderDetail }
     | { kind: 'order'; id: number; notes?: string[] }
     | { kind: 'edit'; id: number };
-
-function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpen: () => void }) {
-    const overdue = isOverdue(order, today);
-    const change = order.last_revision;
-    return (
-        <li>
-            <button
-                type="button"
-                onClick={onOpen}
-                className="flex w-full flex-col gap-1 py-3 text-left hover:bg-surface-hover focus-visible:bg-surface-hover"
-            >
-                <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                    <span className="text-base font-semibold text-ink">
-                        <OrderNo id={order.id} />
-                    </span>
-                    <span className="text-base text-ink">{order.customer}</span>
-                    {order.external_number && (
-                        <span className="text-sm text-ink-muted">
-                            їхній номер {order.external_number}
-                        </span>
-                    )}
-                </span>
-                <span className="font-mono text-sm text-ink">{itemsLine(order.items)}</span>
-                <span className="flex flex-wrap gap-x-4 gap-y-0.5 text-sm text-ink-muted">
-                    <span>
-                        розміщено {kyivDayClock(order.placed_at)} · {order.placed_by_name}
-                    </span>
-                    {order.due_date && (
-                        <span className={overdue ? 'font-semibold text-danger' : undefined}>
-                            термін {formatFullDate(order.due_date)}
-                            {overdue ? ' — минув' : ''}
-                        </span>
-                    )}
-                </span>
-                {order.status !== 'cancelled' && (
-                    <span className="block max-w-xl">
-                        <OrderProgress
-                            variant="compact"
-                            percent={order.percent}
-                            ready={order.ready}
-                            total={order.total}
-                            passed={order.passed}
-                            spoiled={order.spoiled}
-                            bar={order.bar}
-                        />
-                    </span>
-                )}
-                {/* «ЗВ-3»: once a pack is packed, ticked or not; an older server sends none. */}
-                {order.status !== 'cancelled' && (order.packed ?? 0) > 0 && (
-                    <span className="text-sm text-ink tnum">
-                        Упаковано {pieces(order.packed ?? 0)} з {pieces(order.total)}
-                    </span>
-                )}
-                {/* «ЗВ-1»: once a truck has left; an older server sends neither number. */}
-                {order.status !== 'cancelled' && (order.shipped ?? 0) > 0 && (
-                    <span className="text-sm text-ink tnum">
-                        Відправлено {pieces(order.shipped ?? 0)} · Залишилось{' '}
-                        {pieces(order.remaining ?? 0)}
-                    </span>
-                )}
-                {order.eta && (
-                    <span
-                        className={`text-sm ${order.eta.state === 'unknown' ? 'text-warning' : 'text-ink'}`}
-                    >
-                        {etaSentence(order.eta)}
-                    </span>
-                )}
-                {order.stock && <StockWord order={order} stock={order.stock} />}
-                {change && change.lines.length > 0 && (
-                    <span className="text-sm text-ink-muted">
-                        Зміна {change.revision} · {change.changed_by_name} ·{' '}
-                        {kyivDayClock(change.changed_at)}: {change.lines.join('; ')}
-                    </span>
-                )}
-            </button>
-        </li>
-    );
-}
 
 /**
  * «Замовлення» — the orders from Dnipro («У-2», 02.10.2026).
@@ -136,17 +65,25 @@ function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpe
  */
 export default function OrdersTab({ live }: { live: boolean }) {
     const [view, setView] = useState<View>({ kind: 'list' });
-    const [status, setStatus] = useState<OrderStatus>('placed');
+    const [status, setStatus] = useState<OrderListStatus>('placed');
     const today = todayKyivISO();
-
-    const list = useQuery({
-        ...ordersListQuery(status),
-        // «Р-27i»: another status keeps the rows of the last one on screen,
-        // dimmed, until its own land — the list does not blank for a second.
-        placeholderData: keepPreviousData,
+    // The closed lists open on the last month; the search and the period
+    // stay when one closed list gives way to another.
+    const [filter, setFilter] = useState<OrderFilter>(() =>
+        periodRange('month', today, { from: null, to: null }),
+    );
+    const counts = useQuery({
+        ...orderCountsQuery(),
         refetchInterval: 30_000,
         refetchOnWindowFocus: true,
         enabled: view.kind === 'list',
+    });
+
+    const list = useQuery({
+        ...ordersListQuery('placed'),
+        refetchInterval: 30_000,
+        refetchOnWindowFocus: true,
+        enabled: view.kind === 'list' && status === 'placed',
     });
     useDashboardChannel(orderKeys.all, live, 'orders');
     // «ЗВ-2»: a scan moves the board's counts, and scans speak on `production`,
@@ -154,14 +91,19 @@ export default function OrdersTab({ live }: { live: boolean }) {
     // read dates the whole queue, and a busy floor scans every second.
     useStationChannel(
         'production',
-        [orderKeys.list('placed'), orderKeys.unitsAll()],
+        [
+            orderKeys.list('placed'),
+            orderKeys.unitsAll(),
+            orderKeys.trendAll(),
+            orderKeys.batteryAll(),
+        ],
         live && view.kind === 'list' && status === 'placed',
         undefined,
         { minIntervalMs: BOARD_REFETCH_MS },
     );
     const toast = useToast();
     const exportList = useMutation({
-        mutationFn: () => ordersApi.exportList(status),
+        mutationFn: () => ordersApi.exportList(status, status === 'placed' ? {} : filter),
         onError: (error: Error) =>
             toast.error(
                 error.message || 'Таблицю замовлень не вивантажено — спробуйте ще раз',
@@ -206,56 +148,41 @@ export default function OrdersTab({ live }: { live: boolean }) {
     }
 
     const rows = list.data ?? [];
-    // The rows on screen belong to the previous status while this one loads.
-    // An empty previous answer is not shown for the new status: its «nothing
-    // here» sentence would name a status nobody has read yet.
-    const stale = list.isPlaceholderData;
     const retry = () => void list.refetch();
     return (
         <Card padding="lg" className="min-w-0">
-            <CardHeader
-                title="Замовлення"
-                subtitle="Що замовлено, на коли і скільки вже готово. Кожна зміна приходить у Telegram заводу і тому, хто розміщує."
-                action={
-                    <span className="flex flex-wrap gap-2">
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            isLoading={exportList.isPending}
-                            onClick={() => exportList.mutate()}
-                        >
-                            <Download size={16} aria-hidden="true" />
-                            Завантажити xlsx
-                        </Button>
-                        <Button
-                            variant="success"
-                            size="sm"
-                            onClick={() => setView({ kind: 'new' })}
-                        >
-                            <Plus size={16} aria-hidden="true" />
-                            Нове замовлення
-                        </Button>
-                    </span>
-                }
-            />
-            <div role="group" aria-label="Стан замовлень" className="mb-3 flex flex-wrap gap-2">
-                {STATUS_ORDER.map((code) => (
+            <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <Segmented
+                    label="Список замовлень"
+                    options={LISTS.map((one) => ({ ...one, count: counts.data?.[one.id] }))}
+                    value={status}
+                    onChange={setStatus}
+                />
+                <span className="flex flex-wrap gap-2">
                     <Button
-                        key={code}
-                        size="sm"
-                        variant={code === status ? 'primary' : 'outline'}
-                        aria-pressed={code === status}
-                        onClick={() => setStatus(code)}
+                        variant="outline"
+                        isLoading={exportList.isPending}
+                        onClick={() => exportList.mutate()}
                     >
-                        {STATUS_WORDS[code]}
+                        <Download size={16} aria-hidden="true" />
+                        Завантажити xlsx
                     </Button>
-                ))}
+                    <Button onClick={() => setView({ kind: 'new' })}>
+                        <Plus size={16} aria-hidden="true" />
+                        Нове замовлення
+                    </Button>
+                </span>
             </div>
-            {list.data && !(stale && rows.length === 0) ? (
-                <div
-                    className={`flex flex-col gap-3 ${stale ? 'is-stale' : ''}`}
-                    aria-busy={stale || undefined}
-                >
+            {status !== 'placed' ? (
+                <ClosedList
+                    status={status satisfies ClosedStatus}
+                    today={today}
+                    filter={filter}
+                    onFilter={setFilter}
+                    onOpen={(id) => setView({ kind: 'order', id })}
+                />
+            ) : list.data ? (
+                <div className="flex flex-col gap-3">
                     {list.isError && (
                         <LoadFailed
                             text={`Список замовлень не оновився, показано останній: ${stationErrorText(list.error)}`}
@@ -264,40 +191,18 @@ export default function OrdersTab({ live }: { live: boolean }) {
                         />
                     )}
                     {rows.length === 0 ? (
-                        <p className="m-0 text-sm text-ink-muted">{ZERO[status]}</p>
-                    ) : status === 'placed' && !stale ? (
-                        <div>
-                            <OrdersBoard
-                                orders={rows}
-                                today={today}
-                                onOpen={(id) => setView({ kind: 'order', id })}
-                            />
-                            {rows.length >= LIST_LIMIT && (
-                                <p className="mt-3 text-sm text-ink-muted">
-                                    Показано {LIST_LIMIT} замовлень — старіші в цьому списку не
-                                    вміщаються.
-                                </p>
-                            )}
-                        </div>
+                        <p className="m-0 text-sm text-ink-muted">{NOTHING_PLACED}</p>
                     ) : (
-                        <div>
-                            <ul className="m-0 list-none divide-y divide-line p-0">
-                                {rows.map((order) => (
-                                    <OrderRow
-                                        key={order.id}
-                                        order={order}
-                                        today={today}
-                                        onOpen={() => setView({ kind: 'order', id: order.id })}
-                                    />
-                                ))}
-                            </ul>
-                            {rows.length >= LIST_LIMIT && (
-                                <p className="mt-3 text-sm text-ink-muted">
-                                    Показано {LIST_LIMIT} замовлень — старіші в цьому списку не
-                                    вміщаються.
-                                </p>
-                            )}
-                        </div>
+                        <OrdersBoard
+                            orders={rows}
+                            today={today}
+                            onOpen={(id) => setView({ kind: 'order', id })}
+                        />
+                    )}
+                    {rows.length >= LIST_LIMIT && (
+                        <p className="m-0 text-sm text-ink-muted">
+                            Показано {LIST_LIMIT} замовлень, старіші в цьому списку не вміщаються.
+                        </p>
                     )}
                 </div>
             ) : list.isError ? (
