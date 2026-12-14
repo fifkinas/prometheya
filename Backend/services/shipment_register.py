@@ -32,7 +32,19 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, String, and_, cast, exists, func, not_, or_, select, tuple_
+from sqlalchemy import (
+    ColumnElement,
+    String,
+    and_,
+    cast,
+    exists,
+    func,
+    literal,
+    not_,
+    or_,
+    select,
+    tuple_,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ValidationError
@@ -343,9 +355,10 @@ async def register(
         .order_by(ProductionOrderTruck.sent_at.desc(), ProductionOrderTruck.id.desc())
     )
     if cursor:
+        last_at, last_id = decode_cursor(cursor)
         page = page.where(
             tuple_(ProductionOrderTruck.sent_at, ProductionOrderTruck.id)
-            < tuple_(*decode_cursor(cursor))
+            < tuple_(literal(last_at), literal(last_id))
         )
     size = min(max(1, limit), PAGE_MAX)
     # One more than the page: its presence is the next page.

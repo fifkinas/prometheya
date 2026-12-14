@@ -223,7 +223,8 @@ async def test_every_text_on_a_truck_is_searched_and_every_word_must_match(db, p
     second = await plant.truck(other, at - timedelta(minutes=1), 5, by="Ігор Вантажний")
 
     for word in (
-        "0812345",  # the waybill
+        "0812345",  # a piece of the waybill
+        "20450812345678",  # all of it: longer than any order's id
         str(order.id),  # the id
         f"№{order.id}",  # as it is written by hand
         order.order_number,

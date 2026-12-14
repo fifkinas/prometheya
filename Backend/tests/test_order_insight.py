@@ -127,6 +127,8 @@ class Floor:
             battery_id=card.id,
             current_stage=stage,
             order_id=order.id if order is not None else None,
+            discarded_at=NOW if stage == "discarded" else None,
+            discarded_by_name="Павло Старший" if stage == "discarded" else None,
         )
         self.db.add(unit)
         await self.db.flush()

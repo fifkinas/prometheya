@@ -384,7 +384,7 @@ async def _orders(db: AsyncSession, card: BatteryConfig) -> dict[str, Any]:
     ids = [order.id for order in orders]
     counts = await stage_counts(db, ids)
     sent = await shipped_counts(db, ids)
-    rows = []
+    rows: list[dict[str, Any]] = []
     for order in orders:
         item = next(i for i in order.items if i.battery_id == card.id)
         route = order_route(order)
@@ -417,7 +417,7 @@ async def _orders(db: AsyncSession, card: BatteryConfig) -> dict[str, Any]:
             }
         )
     totals = {
-        key: sum(int(row[key]) for row in rows)
+        key: sum(row[key] for row in rows)
         for key in ("ordered", "ready", "sent", "on_shelf", "left")
     }
     return _block({"orders": rows, "totals": totals})
