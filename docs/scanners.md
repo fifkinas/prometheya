@@ -168,6 +168,9 @@ When the scanner beeps and the station neither sounds nor changes, go in this or
    label `0000000000` answers «Сканер працює» on a neutral card for four seconds at any table, seated
    or free, at any stage — it records nothing and counts no refusal («Р-27p»). If that card comes and
    a real label is refused, the scanner is fine and the sentence on the red card says why.
+   The same check is open to anyone without a login at `/skaner/` («P-206», 15.12.2026): one
+   static page, `Frontend/public/skaner/index.html`, that prints to one A4 sheet; the code, what
+   the tablet must show, and five colour-named failures a worker can tell the foreman.
 8. **What the office sees («СК-26b»).** Nobody at the table may notice that nothing is being recorded.
    «Пристрої» names it from the other side: under the PC's page line, «сканів немає N хв» in the
    warning colour once a seated table whose page beats has had no scan — accepted or refused — for

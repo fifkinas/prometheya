@@ -95,7 +95,13 @@ export default defineConfig({
                 // behind the same nginx, and is a different application: a
                 // phone that has this worker installed would otherwise get the
                 // ERP's index.html for every visit to the vault.
-                navigateFallbackDenylist: [/^\/api\//, /^\/vault(?:\/|\?|$)/],
+                // The open scanner check (/skaner/, «P-206») is a static page of
+                // nginx too; the worker would answer it with the ERP.
+                navigateFallbackDenylist: [
+                    /^\/api\//,
+                    /^\/vault(?:\/|\?|$)/,
+                    /^\/skaner(?:\/|\?|$)/,
+                ],
                 // NetworkOnly, and no cache name: /api used to be NetworkFirst
                 // with a 7-day cache, which kept payroll numbers and rosters
                 // readable in DevTools on the shared plant tablets long after
