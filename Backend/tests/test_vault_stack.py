@@ -387,5 +387,6 @@ def test_the_clear_text_port_never_serves_the_vault():
 
 def test_the_service_worker_never_answers_the_vaults_pages():
     vite = VITE.read_text(encoding="utf-8")
-    denylist = re.search(r"navigateFallbackDenylist: \[(.*?)\]", vite)
+    # Prettier may break the list over lines once it grows, hence DOTALL.
+    denylist = re.search(r"navigateFallbackDenylist: \[(.*?)\]", vite, re.S)
     assert denylist and r"/^\/vault(?:\/|\?|$)/" in denylist.group(1)

@@ -5,3 +5,6 @@ node_modules
 # index.css is the Tailwind v4 @theme + token layer — hand-structured, and
 # the theme tests parse its exact block layout. Prettier must not reflow it.
 *.css
+# The open scanner check («P-206») is a finished static page with its images
+# inline; reflowing it could change what prints on the A4 sheet.
+public/skaner/
