@@ -70,7 +70,9 @@ export default function MyAttendanceBlock({
                     fullSrc={workerPhotoUrl(me.id, 'full', me.photo_version)}
                     size="md"
                 />
-                <div className="min-w-0 flex-1">
+                {/* A basis lets the hours and the switch drop to a second line
+                    on a phone instead of cutting the name to three letters. */}
+                <div className="min-w-0 grow basis-40">
                     <p
                         className={`mb-0 flex items-center gap-2 text-sm font-semibold ${
                             isMarked ? 'text-ink' : 'text-warning'
@@ -86,7 +88,7 @@ export default function MyAttendanceBlock({
                     </p>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="ml-auto flex shrink-0 items-center gap-2">
                     {isPresent && (
                         <>
                             <div className="w-16">
@@ -136,7 +138,7 @@ export default function MyAttendanceBlock({
 
             {isLocked && (
                 <p className="mt-2 mb-0 text-xs text-warning">
-                    Вашу явку закріпив керівник — змінити її може лише він.
+                    Вашу явку закріпив керівник: змінити її може лише він.
                 </p>
             )}
 

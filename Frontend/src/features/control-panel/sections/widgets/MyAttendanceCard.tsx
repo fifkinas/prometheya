@@ -250,7 +250,7 @@ export default function MyAttendanceCard() {
             {data.locked && (
                 <p className="mt-3 mb-0 flex items-center gap-2 text-xs text-warning">
                     <Lock size={14} aria-hidden="true" className="shrink-0" />
-                    Вашу явку закріпив керівник — змінити її може лише він.
+                    Вашу явку закріпив керівник: змінити її може лише він.
                 </p>
             )}
 

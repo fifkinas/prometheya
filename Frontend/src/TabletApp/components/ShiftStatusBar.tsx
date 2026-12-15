@@ -145,7 +145,9 @@ export function ShiftStatusBar({
             className="flex flex-wrap items-start gap-3 rounded-lg border border-line bg-surface px-4 py-3"
             role="status"
         >
-            <div className="min-w-0 flex-1">
+            {/* A basis, not flex-1: with a zero basis the button never wrapped
+                and squeezed the text to a word a line on a phone. */}
+            <div className="min-w-0 grow basis-64">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <h2 className="m-0 text-lg leading-tight font-bold text-ink">
                         Зміна<span className="sr-only">: </span>
