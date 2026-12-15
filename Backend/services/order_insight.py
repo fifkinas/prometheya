@@ -413,7 +413,8 @@ async def _orders(db: AsyncSession, card: BatteryConfig) -> dict[str, Any]:
                 "ready": ready,
                 "sent": derived["shipped"],
                 "on_shelf": derived["on_shelf"],
-                "left": derived["remaining"],
+                # Still to make (owner, 15.12.2026), not «still to send».
+                "left": max(0, derived["remaining"] - derived["on_shelf"]),
             }
         )
     totals = {

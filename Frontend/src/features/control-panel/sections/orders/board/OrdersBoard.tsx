@@ -470,7 +470,7 @@ export function OrdersBoard({
                                                   cells={cells}
                                                   left={leftWords(
                                                       order,
-                                                      cells.remaining ?? 0,
+                                                      (cells.remaining ?? 0) + (cells.shelf ?? 0),
                                                       cells.shelf ?? 0,
                                                       today,
                                                   )}

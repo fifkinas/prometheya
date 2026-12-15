@@ -54,10 +54,13 @@ export function termWords(
     };
 }
 
-/** Under «Залишилось»: what is owed stands on the shelf already, or its term is gone. */
-export function leftWords(order: Order, left: number, shelf: number, today: string): Said | null {
-    if (left <= 0) return null;
-    if (shelf >= left) return { text: 'готово, можна везти', tone: 'success' };
+/**
+ * Under «Залишилось»: what is owed (still to make plus the shelf, i.e. not yet
+ * sent) stands on the shelf already, or its term is gone.
+ */
+export function leftWords(order: Order, owed: number, shelf: number, today: string): Said | null {
+    if (owed <= 0) return null;
+    if (shelf >= owed) return { text: 'готово, можна везти', tone: 'success' };
     return isOverdue(order, today) ? { text: 'прострочено', tone: 'danger' } : null;
 }
 

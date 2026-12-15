@@ -54,7 +54,7 @@ describe('the board «В роботі»', () => {
         expect(run).toEqual([15, 11, 8, 6, 1]);
         for (let i = 1; i < run.length; i += 1) expect(run[i]).toBeLessThanOrEqual(run[i - 1]!);
         expect(cells.ordered).toBe(20);
-        expect(cells.remaining).toBe(20);
+        expect(cells.remaining).toBe(14);
     });
 
     it('a three-stage route has three stage columns and no cell for the stage it skips', () => {
@@ -171,7 +171,7 @@ describe('the board «В роботі»', () => {
         const cells = lineCells(old, old.items[0]!);
         expect(cells.shipped).toBe(0);
         expect(cells.shelf).toBe(4);
-        expect(cells.remaining).toBe(1500);
+        expect(cells.remaining).toBe(1496);
     });
 
     it('names an order by the customer’s number, the date in two words, a pack in the bar’s word', () => {

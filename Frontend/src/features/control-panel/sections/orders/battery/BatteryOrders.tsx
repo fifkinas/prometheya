@@ -67,7 +67,10 @@ export function BatteryOrders({
             </thead>
             <tbody className="block @3xl:table-row-group">
                 {data.orders.map((one) => {
-                    const late = one.due_date !== null && one.due_date < today && one.left > 0;
+                    const late =
+                        one.due_date !== null &&
+                        one.due_date < today &&
+                        one.left + one.on_shelf > 0;
                     return (
                         <tr
                             key={one.item_id}

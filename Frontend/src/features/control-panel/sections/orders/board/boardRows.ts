@@ -115,7 +115,10 @@ export function lineCells(order: Order, item: OrderItem): Cells {
     cells.shipped = shipped;
     // An older server without «ЗВ-1» sent nothing: nothing was shipped, the shelf is the ready.
     cells.shelf = item.on_shelf ?? item.ready;
-    cells.remaining = item.remaining ?? Math.max(0, item.quantity - shipped);
+    // «Залишилось» is what is still to make (owner, 15.12.2026): the order less what
+    // is ready, so it falls as the floor works, not only when a truck leaves.
+    const owed = item.remaining ?? Math.max(0, item.quantity - shipped);
+    cells.remaining = Math.max(0, owed - cells.shelf);
     for (const stage of SPOILED_STAGES) cells[stage] = item.counts[stage] ?? 0;
     return cells;
 }

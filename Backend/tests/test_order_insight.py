@@ -474,15 +474,15 @@ async def test_the_orders_block_reads_the_order_pages_own_numbers(db, lead, floo
         ("soldered", 3),
         ("ready", 3),
     ]
-    assert (a["ordered"], a["ready"], a["sent"], a["on_shelf"], a["left"]) == (10, 3, 2, 1, 8)
-    assert (b["order_id"], b["ready"], b["left"]) == (second.id, 1, 4)
+    assert (a["ordered"], a["ready"], a["sent"], a["on_shelf"], a["left"]) == (10, 3, 2, 1, 7)
+    assert (b["order_id"], b["ready"], b["left"]) == (second.id, 1, 3)
     assert [s["stage"] for s in b["stages"]] == ["assembled", "soldered", "ready", "packed"]
     assert block["data"]["totals"] == {
         "ordered": 14,
         "ready": 4,
         "sent": 2,
         "on_shelf": 2,
-        "left": 12,
+        "left": 10,
     }
 
 
