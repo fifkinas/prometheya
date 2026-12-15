@@ -23,6 +23,19 @@ describe('a button grows with a label that wraps', () => {
         expect(classes.filter((name) => /^(?:md:)?h-(?:\d|\[)/.test(name))).toEqual([]);
     });
 
+    it('keeps the icon beside the label while it is busy', () => {
+        render(
+            <Button isLoading>
+                <svg data-testid="icon" />
+                Змінити фото
+            </Button>,
+        );
+
+        // The icon's wrapper is a row, not an inline span: an svg is a block,
+        // and inside an inline span it went above the words (15.12.2026).
+        expect(screen.getByTestId('icon').parentElement).toHaveClass('inline-flex', 'items-center');
+    });
+
     it('keeps the round icon button a fixed square', () => {
         render(<Button size="icon" aria-label="Закрити" />);
 

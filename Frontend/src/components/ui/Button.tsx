@@ -89,7 +89,12 @@ export function Button({
             {isLoading ? (
                 <>
                     <Spinner size="sm" label="Виконується" />
-                    <span>{children}</span>
+                    {/* A row of its own, like the button. A plain span is
+                        inline, and an icon inside it is a block svg (the
+                        preflight), so a busy «Змінити фото» put its camera
+                        above the words and grew over the hint below it
+                        (15.12.2026). */}
+                    <span className="inline-flex items-center gap-2">{children}</span>
                 </>
             ) : (
                 children
