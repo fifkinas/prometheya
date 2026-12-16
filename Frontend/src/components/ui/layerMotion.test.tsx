@@ -132,7 +132,8 @@ describe('Modal — the closing state', () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
         expect(openDialogCount()).toBe(0);
         expect(root.hasAttribute('inert')).toBe(false);
-        expect(document.body.style.overflow).toBe('');
+        expect(document.documentElement).not.toHaveClass('dialog-open');
+        expect(document.body.getAttribute('style') ?? '').toBe('');
         expect(document.activeElement).toBe(opener);
 
         // Tab and Escape belong to the page again: the trap's listener is gone,

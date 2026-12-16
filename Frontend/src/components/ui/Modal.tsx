@@ -70,6 +70,9 @@ const sizes = {
 
 // The open dialogs live in `dialogStack.ts` — the rule for their order is there.
 
+/** On <html> while any dialog is open; `html.dialog-open` in index.css locks the page. */
+const PAGE_LOCK = 'dialog-open';
+
 /**
  * What a closing dialog shows: the content of its last open render, held.
  *
@@ -223,19 +226,29 @@ export const Modal: React.FC<ModalProps> = ({
 
         previouslyFocused.current = document.activeElement as HTMLElement;
 
-        // The page under the dialog must not scroll along with it.
-        const prevOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
-
-        // And must not be usable either. `inert` takes the whole app root out
-        // of the tab order, out of the accessibility tree and out of hit
-        // testing in one attribute — a screen reader used to read the fifty
+        // The page under the dialog must not scroll along with it: the first
+        // dialog puts `PAGE_LOCK` on <html>, the last one takes it off (the
+        // rule is in index.css). Never an overflow on <body>: the page scrolls
+        // on <html>, so a hidden <body> becomes a scroll container that never
+        // scrolls, every sticky bar inside resolves against it, and on a
+        // scrolled page the panel's header and side menu flew up and away
+        // (the owner, 16.12.2026). And one class for the whole stack, not a
+        // value saved and restored per dialog: a parent unmounted before its
+        // child restored first, and the child then put its saved «hidden» back
+        // for good.
+        //
+        // And the page must not be usable either. `inert` takes the whole app
+        // root out of the tab order, out of the accessibility tree and out of
+        // hit testing in one attribute: a screen reader used to read the fifty
         // cards behind the dossier as though they were part of it, and the
         // browser kept hit-testing every one of them. The dialog itself is
         // portalled into <body>, beside this element rather than inside it, so
         // nothing of the dialog is frozen with the page.
         const background = document.getElementById('root');
-        if (dialogStack.size === 0) background?.setAttribute('inert', '');
+        if (dialogStack.size === 0) {
+            background?.setAttribute('inert', '');
+            document.documentElement.classList.add(PAGE_LOCK);
+        }
         const token = Symbol('modal');
         stackToken.current = token;
         dialogStack.push(token);
@@ -254,12 +267,14 @@ export const Modal: React.FC<ModalProps> = ({
         return () => {
             cancelAnimationFrame(raf);
             document.removeEventListener('keydown', onKeyDown, true);
-            document.body.style.overflow = prevOverflow;
             // Out of order is fine: a parent may unmount with its child
             // confirm still open.
             dialogStack.remove(token);
             stackToken.current = null;
-            if (dialogStack.size === 0) background?.removeAttribute('inert');
+            if (dialogStack.size === 0) {
+                background?.removeAttribute('inert');
+                document.documentElement.classList.remove(PAGE_LOCK);
+            }
             // Return focus where it was taken from. After the page is live
             // again: focus lands nowhere on an inert element.
             previouslyFocused.current?.focus?.();

@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -53,6 +53,49 @@ describe('the page scrolls in one place', () => {
     it('html keeps the scrollbar gutter, so a longer page does not shift the layout', () => {
         const declarations = blocksTargeting(css, 'html').join('\n');
         expect(declarations).toMatch(/overflow-y\s*:\s*scroll/);
+        // And keeps its room while a dialog takes the scrollbar away.
+        expect(declarations).toMatch(/scrollbar-gutter\s*:\s*stable/);
+    });
+
+    it('a dialog locks the page on <html>, for the screen only', () => {
+        // Modal.tsx adds the class with the first dialog and takes it off with
+        // the last. The lock is `overflow`, so it lives where the scroll lives:
+        // on <body> it made <body> a scroll container that never scrolls, and
+        // the panel's header and side menu rode away with a scrolled page
+        // (the owner, 16.12.2026).
+        const lock = blocksTargeting(css, 'html.dialog-open').join('\n');
+        expect(lock).toMatch(/overflow-y\s*:\s*hidden/);
+        // Inside `@media screen`: a page printed with a dialog open prints whole.
+        const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
+        expect(source).toMatch(/@media\s+screen\s*\{\s*html\.dialog-open\s*\{/);
+    });
+
+    it('no source file writes an overflow on <body>', () => {
+        // The stylesheet is half of the rule; an inline style written by a
+        // component is the other half, and the one that shipped.
+        const SRC = resolve(process.cwd(), 'src');
+        const offenders: string[] = [];
+        const walk = (dir: string) => {
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+                const full = join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    if (entry.name !== 'test') walk(full);
+                } else if (
+                    /\.(ts|tsx)$/.test(entry.name) &&
+                    !/\.test\.(ts|tsx)$/.test(entry.name)
+                ) {
+                    if (
+                        /body\.style\.overflow|body\.style\.setProperty\(\s*['"]overflow/.test(
+                            readFileSync(full, 'utf8'),
+                        )
+                    ) {
+                        offenders.push(full);
+                    }
+                }
+            }
+        };
+        walk(SRC);
+        expect(offenders).toEqual([]);
     });
 
     it('the kiosk screens are the one exception, and it lives on <html> («СК-17»)', () => {
@@ -64,6 +107,9 @@ describe('the page scrolls in one place', () => {
         expect(kiosk).toMatch(/overflow\s*:\s*hidden/);
         expect(kiosk).toMatch(/touch-action\s*:\s*none/);
         expect(kiosk).toMatch(/overscroll-behavior\s*:\s*none/);
+        // The kiosk never had a scrollbar; `html`'s gutter would carve one
+        // out of a screen measured to the pixel.
+        expect(kiosk).toMatch(/scrollbar-gutter\s*:\s*auto/);
         // A dialog's own scroll box must still move under a finger.
         const dialog = blocksTargeting(css, "html.kiosk [role='dialog']").join('\n');
         expect(dialog).toMatch(/touch-action\s*:\s*pan-y/);
