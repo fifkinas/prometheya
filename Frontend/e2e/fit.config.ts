@@ -32,6 +32,7 @@ export default defineConfig({
         'p27-profile.spec.ts',
         'order-form-fit.spec.ts',
         'orders-look.spec.ts',
+        'dialog-lock.spec.ts',
     ],
     outputDir: '.output/fit-results',
     globalSetup: './fit-warmup.ts',

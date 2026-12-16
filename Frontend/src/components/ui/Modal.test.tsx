@@ -134,15 +134,73 @@ describe('Modal', () => {
         expect(onClose).toHaveBeenCalledTimes(1);
     });
 
-    it('locks page scrolling underneath and restores it on close', async () => {
+    it('locks page scrolling on <html> and leaves <body> alone', async () => {
         const user = userEvent.setup();
         render(<Harness />);
+        const html = document.documentElement;
 
         await user.click(screen.getByText('Відкрити'));
-        expect(document.body.style.overflow).toBe('hidden');
+        expect(html).toHaveClass('dialog-open');
+        // An overflow on <body> made it a scroll container that never scrolls,
+        // and every sticky bar of the page rode away with it (16.12.2026).
+        expect(document.body.getAttribute('style') ?? '').toBe('');
 
         await user.keyboard('{Escape}');
-        expect(document.body.style.overflow).not.toBe('hidden');
+        expect(html).not.toHaveClass('dialog-open');
+        expect(document.body.getAttribute('style') ?? '').toBe('');
+    });
+
+    it('keeps the lock until the last of two dialogs closes, whichever closes first', () => {
+        function Two({ first, second }: { first: boolean; second: boolean }) {
+            return (
+                <>
+                    <Modal isOpen={first} onClose={() => {}} title="Досьє">
+                        вміст
+                    </Modal>
+                    <Modal isOpen={second} onClose={() => {}} title="Підтвердження">
+                        вміст
+                    </Modal>
+                </>
+            );
+        }
+        const html = document.documentElement;
+        const { rerender } = render(<Two first second={false} />);
+        rerender(<Two first second />);
+        expect(html).toHaveClass('dialog-open');
+
+        // The one opened first closes first: the other still stands over the page.
+        rerender(<Two first={false} second />);
+        expect(html).toHaveClass('dialog-open');
+
+        rerender(<Two first={false} second={false} />);
+        expect(html).not.toHaveClass('dialog-open');
+        expect(document.body.getAttribute('style') ?? '').toBe('');
+    });
+
+    it('a parent unmounted with its child still open leaves the page unlocked', () => {
+        // The child opens after its parent, as a confirm over the dossier does;
+        // the parent's cleanup then runs before the child's. A save-and-restore
+        // per dialog left the child's saved «hidden» on the page for good.
+        function Nested({ shown, child }: { shown: boolean; child: boolean }) {
+            if (!shown) return null;
+            return (
+                <Modal isOpen onClose={() => {}} title="Досьє">
+                    <Modal isOpen={child} onClose={() => {}} title="Підтвердження">
+                        вміст
+                    </Modal>
+                </Modal>
+            );
+        }
+        const html = document.documentElement;
+        const { rerender } = render(<Nested shown child={false} />);
+        rerender(<Nested shown child />);
+        expect(screen.getAllByRole('dialog')).toHaveLength(2);
+        expect(html).toHaveClass('dialog-open');
+
+        rerender(<Nested shown={false} child />);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(html).not.toHaveClass('dialog-open');
+        expect(document.body.getAttribute('style') ?? '').toBe('');
     });
 
     it('chrome={false} drops the header but keeps the dialog role', () => {

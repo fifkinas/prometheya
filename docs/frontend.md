@@ -725,6 +725,7 @@ them was the dialog's own content.
   confirm closing over the dossier must not hand the page back. That is a
   correctness fix as much as a speed one: the fifty cards behind the dossier
   were in the accessibility tree and a screen reader read them as part of it.
+- **The page beneath an open dialog is locked by `html.dialog-open`, never by an overflow on `<body>`.** `Modal` adds the class with the first dialog and removes it with the last, beside `inert`; the rule (`overflow-y: hidden`, inside `@media screen` so a page printed with a dialog open prints whole) sits on `<html>`, where the page scrolls, and `html { scrollbar-gutter: stable }` keeps the scrollbar's room so nothing shifts sideways (`html.kiosk` keeps no gutter). Until 16.12.2026 every dialog wrote `body.style.overflow = 'hidden'`: `<body>` became a scroll container that never scrolls, every sticky bar resolved against it, and on a scrolled page the panel's header and side menu flew off the screen while the page under the dialog still moved with the wheel. `src/test/scroll-container.test.ts` refuses the inline style anywhere in `src/`; `e2e/dialog-lock.spec.ts` (`npm run e2e:fit`) measures it in a browser.
 - **`BlockingOverlay` is the curtain for a gap between two valid states**, not a
   loading spinner — `Spinner`, `Skeleton` and `FullScreenLoader` cover waiting.
   It sits above the modal layer (`z-[1000001]`) because it is normally raised

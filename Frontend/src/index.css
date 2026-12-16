@@ -501,25 +501,34 @@
    БАЗА
    ========================================= */
 @layer base {
-  /* Прокрутка живе на <html> і більше ніде. Ці два рядки колись стояли на
-     всій трійці, і #root ставав контейнером прокрутки: він ніколи не
-     прокручується сам (висота за вмістом, гортається вікно), тож будь-який
-     `position: sticky` усередині прилипав до того, що стоїть на місці, —
-     тобто не прилипав нікуди. Так зникав закріплений низ бічної панелі
-     (власник, 21.08.2026). Не повертайте overflow на body чи #root. */
+  /* The page scrolls on <html> and nowhere else. These two lines once stood
+     on all three of html, body and #root, and #root became a scroll
+     container: it never scrolls itself (its height follows its content, the
+     window scrolls), so every `position: sticky` inside stuck to something
+     that stays put, that is, to nothing. That is how the pinned foot of the
+     sidebar vanished (the owner, 21.08.2026). Never put an overflow back on
+     body or #root, not in this sheet and not as an inline style: a dialog's
+     `body.style.overflow = 'hidden'` did exactly that until 16.12.2026, and
+     the panel's header and side menu flew off a scrolled page. */
   html {
-    /* Смуга прокрутки завжди на місці: інакше вміст стрибає вбік щоразу,
-       коли сторінка стає трохи довшою за екран. */
+    /* The scrollbar is always there: otherwise the content jumps sideways
+       every time the page grows a little longer than the screen. */
     overflow-y: scroll;
     overflow-x: hidden;
+    /* And its room stays while a dialog takes the scrollbar away
+       (`html.dialog-open` below), so the page does not shift sideways. */
+    scrollbar-gutter: stable;
   }
 
   /* The ONE exception to the rule above («СК-17», the owner, 29.10.2026):
      the kiosk screen, /station*, is laid out to exactly the viewport and must
      never scroll or zoom (the wall kiosk /tablet was the second until
      «СК-9b», 11.11.2026). kioskViewport.ts adds this class on that route and
-     removes it on leave, so the rule above still holds for every other page. The overflow sits on <html> again, never on body or
-     #root, so nothing becomes a scroll container that does not scroll.
+     removes it on leave, so the rule above still holds for every other page.
+     The overflow sits on <html> again, never on body or #root, so nothing
+     becomes a scroll container that does not scroll. No gutter: the kiosk
+     never had a scrollbar, and `html`'s gutter would carve one out of a
+     screen measured to the pixel, with or without a dialog open.
      touch-action: none is the second of the three no-zoom layers (the meta
      tag is the first, overscroll-behavior the third); every box that does
      scroll inside the kiosk takes pan-y back (touch-pan-y), and a dialog
@@ -528,6 +537,18 @@
     overflow: hidden;
     overscroll-behavior: none;
     touch-action: none;
+    scrollbar-gutter: auto;
+  }
+
+  /* A dialog is open: Modal.tsx puts the class on with the first dialog and
+     takes it off with the last. The page under it keeps its place and does
+     not move under the wheel; the dialog's own box still scrolls. On <html>
+     because that is where the page scrolls (see above), and for the screen
+     only: a page printed with a dialog open prints whole. */
+  @media screen {
+    html.dialog-open {
+      overflow-y: hidden;
+    }
   }
 
   html.kiosk [role='dialog'] {
