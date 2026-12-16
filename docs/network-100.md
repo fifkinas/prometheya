@@ -43,6 +43,10 @@ the day the server moves. The day is the owner's.
 The owner's decision of 14.12.2026: a hundred tablets at most this year, so the hall stays on Deco and the
 Omada set is not bought. He has four X50; one 2-pack makes six.
 
+**16.12.2026 (plan P-227): the first lot is 64 tablets, and the 2-pack waits.** Four nodes carry sixteen tablets
+each against the rule of thirty. The extra pair is bought only if the walk with a tablet finds a table under
+-65 dBm or a node over thirty clients. The switch, a cable to every node and the two network names stay.
+
 ```
 AX53 (router: DHCP, reservations, the 80/443 forwards)
  |- the server, on a LAN port of the router itself

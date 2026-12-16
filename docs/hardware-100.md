@@ -15,6 +15,13 @@ tablets, and the Omada set is not bought this year.** His words: «у нас б�
 with the ★, or says it is bought, read «from place 101». What is bought instead, and the rules that make
 Deco hold a hundred, are in `docs/network-100.md`, «The hall on Deco».
 
+**Bought 16.12.2026 (the owner; plan P-227): the first lot is 64 tables.** Paid: 70 Syble XB-D30 scanners with
+their stands (six are spares). Reserved, not paid: 64 Samsung tablets; one test unit is ordered. The lot is
+paid only after that exact model passes the bench: the shell by its provisioning QR with no account on the
+tablet, charging and the scanner at once in both plug orders, a warning left open for ten minutes, the 80 %
+battery limit, the table's page without scrolling, a whole shift on the charger. The counts of 77, 100 and 110
+places below are the design's, not the order's.
+
 What it supersedes: «P-34» of 29.10.2026 — a fanless mini-PC + a PCAP touch monitor per table, kept below
 as the rejected alternative — and, through it, the Ф-W1/W2/W3 purchase waves of `docs/roadmap.md`. What it
 builds on: the Batch Т tablet workstation of 27.09–03.10.2026 (`docs/stations.md`, «The tablet
