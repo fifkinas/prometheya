@@ -7,6 +7,7 @@ import { orderKeys } from '@/api/queryKeys';
 import { Button, Input, useConfirm, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
+import { refreshAfterOrderMove } from './orderMoves';
 import { CANCEL_KIND_WORDS, CANCEL_KINDS, orderTitle, pieces } from './words';
 
 /** The server's cap on either reason; the field stops there. */
@@ -242,7 +243,8 @@ export function OrderActs({
     const settled = (detail: OrderDetail) => {
         setAsking(null);
         queryClient.setQueryData(orderKeys.one(detail.id), detail);
-        void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+        // A close by hand and the old whole-order ship move the floor too (P-221).
+        refreshAfterOrderMove(queryClient);
     };
 
     const ship = useMutation({ mutationFn: () => ordersApi.ship(order.id), onSuccess: settled });

@@ -171,6 +171,9 @@ both read revision N and both write N + 1.
 The plant ships an order in parts: a truck takes what is on the shelf, the next
 one the rest. Approved by the owner on the pictures of 12.11.2026.
 
+What a truck takes leaves «Зараз на ділянках» by a presumption, since no pack is
+named on it (P-221): `docs/stations.md` «Without what left on a truck».
+
 `production_order_shipments` (`c7e2a9f4b318`) — one row per article per truck:
 `item_id`, `quantity` 1…100 000, `shipped_at`, `shipped_by_*`, `note` (≤ 300),
 and a void — `voided_at`, `voided_by_*`, `void_reason` (≤ 300, required with the

@@ -12,6 +12,7 @@ import { todayKyivISO } from '@/lib/date';
 import { ArticleName } from '../ArticleName';
 import { OpenBatteryContext } from '../openBattery';
 import { whenWho } from '../lists/closedWords';
+import { refreshAfterOrderMove } from '../orderMoves';
 import { orderTitle, pieces } from '../words';
 import {
     truckArticles,
@@ -99,7 +100,7 @@ function EditTruckForm({
         mutationFn: (correction: TruckCorrection) => shipmentsApi.correct(truck.id, correction),
         onSuccess: (detail) => {
             queryClient.setQueryData(orderKeys.one(detail.id), detail);
-            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+            refreshAfterOrderMove(queryClient);
             const turned =
                 detail.status === order.status
                     ? ''

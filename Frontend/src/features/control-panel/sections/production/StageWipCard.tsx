@@ -87,7 +87,8 @@ function Cell({
  * NOT scoped to the day on screen: `wip` is every unit by its current stage,
  * because a pack assembled yesterday and welded today is on the soldering
  * table's queue either way. The subtitle says so, or a director picking last
- * Tuesday would take this for Tuesday's figures.
+ * Tuesday would take this for Tuesday's figures. Packs presumed gone on a
+ * truck are left out by the server (P-221), and the subtitle says that too.
  */
 export default function StageWipCard({ rows }: StageWipCardProps) {
     const [rack, setRack] = useState<RackChoice | null>(null);
@@ -105,7 +106,7 @@ export default function StageWipCard({ rows }: StageWipCardProps) {
                         Зараз на ділянках
                     </span>
                 }
-                subtitle="Де вироби стоять зараз, незалежно від обраного дня. Число на стелажі відкриває список виробів, найстаріші — зверху."
+                subtitle="Де вироби стоять зараз, незалежно від обраного дня. Без відвантажених. Число на стелажі відкриває список виробів, найстаріші зверху."
             />
 
             {rows.length === 0 ? (

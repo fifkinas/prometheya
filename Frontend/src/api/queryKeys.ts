@@ -684,8 +684,12 @@ export const productionKeys = {
     /** What the phone shows at `/w/:code` before any button. */
     phoneWorkplace: (code: string) => ['production', 'phone-workplace', code] as const,
     dashboard: (date: string) => ['production', 'dashboard', date] as const,
+    /** Every day's board: a truck moves «Зараз на ділянках» whatever day is open (P-221). */
+    dashboardAll: () => ['production', 'dashboard'] as const,
     /** One rack of one article («П-2»); under `production`, so a scan moves it. */
     rack: (stage: string, batteryId: number) => ['production', 'rack', stage, batteryId] as const,
+    /** Every rack list: a truck takes packs off them (P-221). */
+    rackAll: () => ['production', 'rack'] as const,
     /** One pack's history («Знайти виріб»). */
     unitTimeline: (serial: string) => ['production', 'unit-timeline', serial] as const,
     /** «Відмови за період» («КЯ-2»): the period and every filter, so two questions are two answers. */
