@@ -215,6 +215,14 @@ shift opens with).
 - **A server default would be wrong here, so there is none.** There is no one
   post to default to, and `ON CONFLICT DO UPDATE` would not apply it anyway
   (see `marked_at` above) — every writer names the column.
+- **The post is the one held on the shift's date, not today's** («Х-12»,
+  16.12.2026). Every writer asks `services/day_post.posts_on`: today, the live
+  post; a past day, the stamp already on that date (the one the pay merge takes
+  the day's identity from), else the last stamped mark before it, unless the
+  card's internship began or ended between that mark and the day, in which case
+  the first stamped mark after the day, else the live post. Stamping the live
+  post re-priced an old day at a post reached later the moment a director
+  corrected its hours.
 
 ## A photograph keeps its source frame (`worker_photos.original`, `a1c4e7b92d50`)
 

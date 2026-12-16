@@ -74,6 +74,7 @@ from services import (
     worker_journal,
 )
 from services.auth_service import PERSON_CHANGED_THE_PASSWORD, tell_the_keepers_of_a_password
+from services.day_post import posts_on
 from services.director_common import mark_source_label
 from services.employment_dates import on_the_staff
 from services.notification_prefs import filter_chat_ids, filter_workers
@@ -1035,9 +1036,7 @@ async def _ensure_self_attendance(db: AsyncSession, shift: Shift) -> None:
     # one remaining path that leaked his surname into the exports. His crew's
     # marks still flow — exports walk shifts by date, not by who submitted.
     foreman_row = (
-        await db.execute(
-            select(Worker.is_hidden, Worker.specialization).where(Worker.id == shift.foreman_id)
-        )
+        await db.execute(select(Worker.is_hidden).where(Worker.id == shift.foreman_id))
     ).one_or_none()
     if foreman_row is None or foreman_row.is_hidden:
         return
@@ -1049,12 +1048,15 @@ async def _ensure_self_attendance(db: AsyncSession, shift: Shift) -> None:
     # an automatic row here would be a second row of him on the date.
     if await management_row(db, shift.foreman_id, shift.date) is not None:
         return
+    # The post held on the shift's date, not today's: a draft of yesterday
+    # handed in today is yesterday's day («Х-12»).
+    post = (await posts_on(db, [shift.foreman_id], shift.date))[shift.foreman_id]
     await db.execute(
         pg_insert(Attendance)
         .values(
             shift_id=shift.id,
             worker_id=shift.foreman_id,
-            spec_code=foreman_row.specialization,
+            spec_code=post,
             is_present=True,
             hours=9,
             minutes=0,
@@ -1999,9 +2001,8 @@ async def _own_entry_into_management(
     hand-in ends with exactly one row of the holder on the date. No commit.
     """
     if held.shift.status == "closed" and held.row.locked_at is None:
-        spec = (
-            await db.execute(select(Worker.specialization).where(Worker.id == foreman.id))
-        ).scalar_one_or_none()
+        # The post held on the date of the book, not today's («Х-12»).
+        spec = (await posts_on(db, [foreman.id], held.shift.date))[foreman.id]
         await db.execute(
             update(Attendance)
             .where(Attendance.id == held.row.id, Attendance.locked_at.is_(None))
@@ -2141,13 +2142,10 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
         if not by_worker:
             # In a draft the caller's own drop removes the prefills and counts them.
             return 0 if shift.status == "draft" else len(undecided)
-    # The posts as they stand NOW, which for a replay is the closest honest
-    # answer there is: the payload never carried one, and a queue drained a
-    # day late is already stamping marked_at with its own clock (H-2).
-    spec_rows = await db.execute(
-        select(Worker.id, Worker.specialization).where(Worker.id.in_(by_worker))
-    )
-    spec_by_worker: dict[int, str | None] = {row.id: row.specialization for row in spec_rows}
+    # The posts held on the shift's date, for the whole book at once: the
+    # payload never carried one, and a queue drained a day late, or a draft of
+    # yesterday handed in today, is about yesterday («Х-12», H-2).
+    spec_by_worker = await posts_on(db, by_worker, shift.date)
     rows = [
         {
             "shift_id": shift.id,
@@ -2657,6 +2655,13 @@ async def mark_everybody_present(db: AsyncSession, shift_id: int, actor: Worker)
         .scalars()
         .all()
     )
+    shift_date = (
+        await db.execute(select(Shift.date).where(Shift.id == shift_id))
+    ).scalar_one_or_none()
+    # The posts of the whole list in one read, not one per person («Х-12»).
+    posts = await posts_on(
+        db, [w.id for w in roster if w.id not in locked], shift_date or today_kyiv()
+    )
     written = 0
     for worker in roster:
         if worker.id in locked:
@@ -2670,12 +2675,10 @@ async def mark_everybody_present(db: AsyncSession, shift_id: int, actor: Worker)
             worker.id,
             SimpleNamespace(is_present=True, hours=9, minutes=0, absence_reason=None),
             edited_by_id=actor.id,
+            posts=posts,
         )
         written += 1
 
-    shift_date = (
-        await db.execute(select(Shift.date).where(Shift.id == shift_id))
-    ).scalar_one_or_none()
     day = shift_date.strftime("%d.%m.%Y") if shift_date else "?"
     db.add(
         AdminActionLog(
@@ -2769,7 +2772,13 @@ async def clear_attendance(db: AsyncSession, shift_id: int, worker_id: int, acto
 
 
 async def write_attendance_row(
-    db: AsyncSession, shift_id: int, worker_id: int, data, *, edited_by_id: int | None = None
+    db: AsyncSession,
+    shift_id: int,
+    worker_id: int,
+    data,
+    *,
+    edited_by_id: int | None = None,
+    posts: dict[int, str | None] | None = None,
 ) -> None:
     """One worker's mark for one shift, written but not committed.
 
@@ -2782,6 +2791,9 @@ async def write_attendance_row(
     `edited_by_id` names whoever decided, when that is worth recording: the
     foreman panel leaves it alone (the shift already says whose list this is),
     and the self-mark sets it to the person themselves.
+
+    `posts` is `day_post.posts_on` for the shift's date, when the caller
+    writes a whole list and has read it once; otherwise it is read here.
 
     No commit and no activity stamp: the caller owns the transaction, and one
     of them writes a journal line in it (services/self_attendance.py).
@@ -2803,14 +2815,16 @@ async def write_attendance_row(
     final_minutes = data.minutes if data.is_present else 0
     final_reason = data.absence_reason if not data.is_present else None
 
+    # The post held on the shift's date, priced as such by payroll even if the
+    # person is promoted before the report is run (H-2) or before somebody
+    # marks yesterday's shift («Х-12»). A caller writing a whole list asks for
+    # all of it at once and passes it in.
+    if posts is None or worker_id not in posts:
+        posts = await posts_on(db, [worker_id], shift_date or today_kyiv())
     values = {
         "shift_id": shift_id,
         "worker_id": worker_id,
-        # The post held at the moment of the mark, priced as such by payroll
-        # even if the person is promoted before the report is run (H-2).
-        "spec_code": (
-            await db.execute(select(Worker.specialization).where(Worker.id == worker_id))
-        ).scalar_one_or_none(),
+        "spec_code": posts[worker_id],
         "is_present": data.is_present,
         "hours": final_hours,
         "minutes": final_minutes,

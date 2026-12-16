@@ -217,9 +217,14 @@ these is recorded (audit H-2):
   it: the foreman's live PUT, the offline replay, the auto-self row a submit
   writes, the default rows a shift opens with, and the director's override —
   and `_sum_worker_hours` keys hours by `(worker, post)` so each stretch is
-  priced at its own rate. A period containing a change prints both in the cells
-  that already exist («Стажер паяльщик → Паяльщик», «150 → 180») on **one row
-  per person**: a second row under one name is how a bookkeeper pays somebody
+  priced at its own rate. Since «Х-12» (16.12.2026) the stamp is the post held
+  on the shift's date (`services/day_post.posts_on`), not the live one: a
+  corrected old day, a late replay and a draft of yesterday handed in today
+  keep the post the day was worked under, and the confirmation on a shipped
+  day prices «before» and «after» by that same post. A period containing a
+  change prints both in the cells that already exist («Стажер паяльщик →
+  Паяльщик», «150 → 180») on **one row per person**: a second row under one
+  name is how a bookkeeper pays somebody
   twice. The column is nullable and the report falls back to the live post when
   it is NULL, so a row written by a path this missed prices the old way rather
   than dropping out of payroll. Migration `e5c9d7a2b148` backfilled history

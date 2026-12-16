@@ -46,6 +46,7 @@ from database.models import (
     VoidedAttendance,
     Worker,
 )
+from services.day_post import posts_on
 from services.exported_day import pass_exported_day
 from services.own_shift import target_shift_for
 from services.worked_days import CLOSED
@@ -369,9 +370,10 @@ async def override_day_attendance(
 
     row_template = {
         "worker_id": worker_id,
-        # The post held today, stamped on the mark — payroll prices the day by
-        # it, not by whatever the dictionary says at report time (H-2).
-        "spec_code": worker.specialization,
+        # The post held ON THE DATE, stamped on the mark: payroll prices the
+        # day by it (H-2). Not the live post: correcting the hours of an old
+        # day must not re-price it at a post the person reached later («Х-12»).
+        "spec_code": (await posts_on(db, [worker_id], work_date))[worker_id],
         "is_present": data.is_present,
         "hours": new_hours,
         "minutes": new_minutes,
