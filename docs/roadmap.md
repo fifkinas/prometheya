@@ -150,6 +150,12 @@ The owner's ask of 03.10.2026: what a badge is and what it is for, what one work
 | Ф-9 | The network by purchase wave — the owner's three waves of 03.10.2026, priced on opened pages in the doc «Сеть по волнам: шлюз и цена каждой» (https://claude.ai/code/artifact/cb98f950-4c49-4ff0-94b8-389ac357e488): wave 1 the pilot as it stands (≈ ₴26k new); wave 2, 25 places, on the plant's Archer AX53 + one TL-SG108 (₴1,189) — ≈ ₴459k new / ≈ ₴420k at the Shostka tablet price; wave 3, a hundred places, the RB5009 gateway (₴9,675, moved from wave 2 on 03.10.2026 ≈ 15:00) + the CRS326 core — ≈ ₴1,057k / ≈ ₴974k; all three ≈ ₴1,54 M / ≈ ₴1,42 M, unchanged by the move. WireGuard on the AX53 switched on by the owner on 03.10.2026; the laptop client and the check from outside are his clicks; `docs/network-pilot.md` «Remote access from home — WireGuard on the AX53» | decided | 03.10.2026 |
 | Ф-10 | The mini-PCs: are they needed at all beside the tablets, and the system that configures the ones that stay (an image + `bootstrap.sh`, a config pushed from the server, or the agent updating itself) — a Fable pass after the pilot's six numbers and the first UES printer on `1_1` (plan D11) | planned | 03.10.2026 |
 
+## Batch Х - «Керівник зміни» as the director one rung down, the promotion that keeps the session, the rosters by trade (07.10.2026)
+
+| # | What | Status | Date |
+|---|---|---|---|
+| Х-12 | A corrected past day keeps the post it was worked under (P-228 D5): every attendance writer stamps `services/day_post.posts_on` for the shift's date instead of the live `workers.specialization` - the director's override, the foreman's live mark and «Скинути явку», the replay, the hand-in's own entry and its auto row; the confirmation on a shipped day prices «before» and «after» by the same post. A past day takes its own stamp, else the last stamped mark before it, an internship move between the two sending it to the first mark after; one list costs at most four queries. Checked on the plant 16.12.2026: three days marked late, none of a person whose post had changed, so no repair | on dev | 16.12.2026 |
+
 ## Batch Ц — the entrance by badge and the day plan (10.10.2026)
 
 | Item | What | Status | Date |

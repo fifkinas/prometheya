@@ -131,8 +131,14 @@ async def merged_mark(db: AsyncSession, worker_id: int, work_date: date) -> Mark
     return None
 
 
-async def _pay(db: AsyncSession, worker: Worker, work_date: date, mark: Mark | None) -> Any:
+async def _pay(
+    db: AsyncSession, worker: Worker, work_date: date, mark: Mark | None, post: str | None
+) -> Any:
     """One day's price for a mark, by the payroll's own day function.
+
+    `post` is the one the write will stamp (`day_post.posts_on`), so «before»
+    and «after» are priced as the payments read prices the day once it is
+    written («Х-12»), not at a post the person reached later.
 
     None when the plant has no amount for the person's rate (`amount_of`
     refuses), so the screen leaves the money line out rather than show zero.
@@ -147,7 +153,7 @@ async def _pay(db: AsyncSession, worker: Worker, work_date: date, mark: Mark | N
         worker_id=worker.id,
         work_date=work_date,
         hours=mark.decimal_hours,
-        spec_code=worker.specialization or "",
+        spec_code=post or "",
         spec_label="",
         worker_name=worker.full_name,
     )
@@ -200,9 +206,12 @@ async def consequences(
         facts["before"] = before.view() if before else None
         facts["after"] = after.view() if after else None
     if subject is not None and include_pay:
+        from services.day_post import posts_on
+
+        post = (await posts_on(db, [subject.id], work_date))[subject.id]
         try:
-            pay_before = await _pay(db, subject, work_date, before)
-            pay_after = await _pay(db, subject, work_date, after)
+            pay_before = await _pay(db, subject, work_date, before, post)
+            pay_after = await _pay(db, subject, work_date, after, post)
         except ConflictError:
             pass
         else:
