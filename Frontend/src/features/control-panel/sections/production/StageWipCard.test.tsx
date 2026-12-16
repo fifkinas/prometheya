@@ -161,4 +161,10 @@ describe('StageWipCard', () => {
             screen.getByText(/Де вироби стоять зараз, незалежно від обраного дня\./),
         ).toBeInTheDocument();
     });
+
+    it('says the shipped packs are not counted (P-221)', () => {
+        render(<StageWipCard rows={[row({ welded: 1 })]} />);
+
+        expect(screen.getByText(/Без відвантажених\./)).toBeInTheDocument();
+    });
 });

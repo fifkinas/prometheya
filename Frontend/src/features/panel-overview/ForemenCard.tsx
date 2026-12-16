@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 
+import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar, Badge, ChipSwap, type BadgeTone } from '@/components/ui';
 import { useEnteringRows } from '@/hooks/useEnteringRows';
 
@@ -26,7 +27,14 @@ export const EXPORT_HOUR = '17:40';
  * (11.12.2026, the owner's screenshot: four orders beside a short people card
  * left one row of three visible), and the page scrolls instead.
  */
-export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
+export default function ForemenCard({
+    rows,
+    onOpen,
+}: {
+    rows: readonly ForemanRow[];
+    /** Open the person (P-222); absent, the rows are text only. */
+    onOpen?: ((workerId: number) => void) | undefined;
+}) {
     const listRef = useTightList(
         rows.map((row) => `${String(row.id)}:${row.detail ?? ''}`).join('|'),
     );
@@ -59,31 +67,80 @@ export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
                             key={row.id}
                             className={`${entering.has(row.id) ? 'row-enter ' : ''}flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0 [@media(max-height:820px)]:py-1`}
                         >
-                            <Avatar
-                                name={row.name}
-                                size="sm"
-                                className="group-data-[tight]:h-6 group-data-[tight]:w-6"
-                            />
-                            <div className="flex min-w-0 flex-1 flex-col">
-                                <b className="text-[14px] font-semibold leading-snug text-ink [overflow-wrap:anywhere]">
-                                    {row.name}
-                                </b>
-                                {row.detail && (
-                                    <span className="truncate text-[12.5px] text-ink-muted tabular-nums group-data-[tight]:hidden lg:max-xl:hidden">
-                                        {row.detail}
-                                    </span>
-                                )}
-                            </div>
-                            <span className="shrink-0">
-                                <ChipSwap swapKey={`${row.tone}:${row.chip}`}>
-                                    <Badge tone={TONES[row.tone]}>{row.chip}</Badge>
-                                </ChipSwap>
-                            </span>
+                            <ForemanRowBody row={row} onOpen={onOpen} />
                         </li>
                     ))}
                 </ul>
             )}
         </OverviewCard>
+    );
+}
+
+/**
+ * One foreman's row (P-222). The face is the roster's thumbnail and opens the
+ * full photograph; the rest of the row is the button that opens the person.
+ * Two sibling buttons, never one inside the other. Without a photograph the
+ * initials have nothing to enlarge, so they ride inside the row's button. A
+ * foreman the viewer's roster does not carry keeps the initials and the plain
+ * text, as before: there is no card of his this viewer could open.
+ */
+function ForemanRowBody({
+    row,
+    onOpen,
+}: {
+    row: ForemanRow;
+    onOpen: ((workerId: number) => void) | undefined;
+}) {
+    const thumb = workerPhotoUrl(row.id, 'thumb', row.photoVersion);
+    const face = (
+        <Avatar
+            name={row.name}
+            src={thumb}
+            fullSrc={workerPhotoUrl(row.id, 'full', row.photoVersion)}
+            size="sm"
+            className="group-data-[tight]:h-6 group-data-[tight]:w-6"
+        />
+    );
+    const text = (
+        <>
+            <div className="flex min-w-0 flex-1 flex-col">
+                <b className="text-[14px] font-semibold leading-snug text-ink [overflow-wrap:anywhere]">
+                    {row.name}
+                </b>
+                {row.detail && (
+                    <span className="truncate text-[12.5px] text-ink-muted tabular-nums group-data-[tight]:hidden lg:max-xl:hidden">
+                        {row.detail}
+                    </span>
+                )}
+            </div>
+            <span className="shrink-0">
+                <ChipSwap swapKey={`${row.tone}:${row.chip}`}>
+                    <Badge tone={TONES[row.tone]}>{row.chip}</Badge>
+                </ChipSwap>
+            </span>
+        </>
+    );
+    if (!onOpen || !row.inRoster) {
+        return (
+            <>
+                {face}
+                {text}
+            </>
+        );
+    }
+    return (
+        <>
+            {thumb && face}
+            <button
+                type="button"
+                title={`Відкрити картку: ${row.name}`}
+                onClick={() => onOpen(row.id)}
+                className="-my-1 flex min-w-0 flex-1 items-center gap-3 rounded-md py-1 text-left hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+                {!thumb && face}
+                {text}
+            </button>
+        </>
     );
 }
 

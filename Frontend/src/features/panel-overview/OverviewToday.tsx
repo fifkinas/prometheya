@@ -32,6 +32,8 @@ export interface OverviewTodayProps {
     onOpenChanges?: (() => void) | undefined;
     /** «Усі замовлення» → the «Замовлення» section; absent, the link is not drawn. */
     onOpenOrders?: (() => void) | undefined;
+    /** A foreman's row of «Зміни бригадирів» → the one person card (P-222). */
+    onOpenPerson?: ((workerId: number) => void) | undefined;
 }
 
 /** Below this the rows would be slivers; the screen then scrolls rather than lies. */
@@ -53,6 +55,7 @@ export default function OverviewToday({
     onOpenHall,
     onOpenChanges,
     onOpenOrders,
+    onOpenPerson,
 }: OverviewTodayProps) {
     const today = todayKyivISO();
     const rights = useViewerRights();
@@ -120,7 +123,7 @@ export default function OverviewToday({
 
             <div className={row}>
                 <CardBoundary name="Зміни бригадирів">
-                    <ForemenCard rows={foremen} />
+                    <ForemenCard rows={foremen} onOpen={onOpenPerson} />
                 </CardBoundary>
                 <CardBoundary name="Люди сьогодні">
                     <PeopleTodayCard

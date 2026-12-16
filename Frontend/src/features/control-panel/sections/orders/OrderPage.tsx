@@ -40,6 +40,7 @@ import OrderStockLines from './OrderStockLines';
 import { ArticleName } from './ArticleName';
 import { archivedWords, cancelledWhy } from './lists/closedWords';
 import { EditTruck } from './shipments/EditTruck';
+import { refreshAfterOrderMove } from './orderMoves';
 import { itemPacked, itemPassed, itemStages } from './stageBar';
 import {
     FILE_KIND_WORDS,
@@ -646,7 +647,7 @@ function ShipmentForm({
         },
         onSuccess: ({ order: detail, truck, fileRefusal }) => {
             queryClient.setQueryData(orderKeys.one(detail.id), detail);
-            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+            refreshAfterOrderMove(queryClient);
             onSent(truck.id, fileRefusal);
             onClose();
         },
@@ -843,7 +844,7 @@ function ShipmentRow({
         mutationFn: () => ordersApi.voidShipment(order.id, row.id, reason.trim()),
         onSuccess: (detail) => {
             queryClient.setQueryData(orderKeys.one(detail.id), detail);
-            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+            refreshAfterOrderMove(queryClient);
             setVoiding(false);
             setReason('');
         },

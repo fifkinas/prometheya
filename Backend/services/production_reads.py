@@ -7,7 +7,8 @@ change independently and neither can make the other write.
 
 A «day» is the Kyiv calendar day (`norms_service.day_bounds`, converted to UTC
 once), and «on the day» means `scanned_at` inside it. Units are counted by
-where they stand NOW (`current_stage`, a cache of the last accepted scan);
+where they stand NOW (`current_stage`, a cache of the last accepted scan;
+the floor's racks less the packs presumed gone on trucks, P-221);
 events are counted by when they happened. The two answer different questions
 and neither is derived from the other.
 
@@ -42,7 +43,7 @@ from datetime import date, datetime, time, timedelta
 from statistics import median
 from typing import Any
 
-from sqlalchemy import Date, and_, cast, func, or_, select
+from sqlalchemy import Date, Integer, String, and_, cast, column, func, or_, select, tuple_, values
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -61,6 +62,7 @@ from core.security import permissions_for
 # NOT_A_SERIAL is re-exported: the router and the tests read it from here.
 from core.serials import NOT_A_SERIAL as NOT_A_SERIAL
 from core.serials import pad_serial, serial_for_people
+from core.shipped_presumption import NOTHING_SHIPPED, Group, Presumed, presume
 from core.stealth import NO_MASK, StealthMask, stealth_mask
 from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import (
@@ -71,6 +73,9 @@ from database.models import (
     LabelRun,
     LabelRunItem,
     PresenceDay,
+    ProductionOrder,
+    ProductionOrderItem,
+    ProductionOrderShipment,
     ProductionSettings,
     Shift,
     StageEvent,
@@ -82,7 +87,7 @@ from database.models import (
     Workplace,
     WorkplaceBinding,
 )
-from services import credit_reads, norms_service, presence
+from services import credit_reads, norms_service, order_made, presence
 from services.norms_service import (
     BOOK_STAGE_TASK,
     BOOK_TASKS,
@@ -93,6 +98,7 @@ from services.norms_service import (
     day_percent,
     foreman_net,
 )
+from services.order_route import ROUTE_COLUMNS, route_of_flags
 from services.spec_order import name_sort_key, spec_priority_map, worker_sort_key
 
 # Every stage a scan records. `assembled` joined them with «П-1»
@@ -440,6 +446,19 @@ async def dashboard(db: AsyncSession, day: date, scope: set[int] | None = None) 
         )
         row[stage] = int(count)
 
+    # What left on a truck is not on the floor (P-221): the presumption takes
+    # the shipped packs off the counts, and an article left with nothing
+    # standing leaves the board.
+    shipped = await presumed_shipped(db)
+    for (battery_id, stage), gone in shipped.by_stage.items():
+        if battery_id in wip and stage in WIP_STAGES:
+            wip[battery_id][stage] = max(0, wip[battery_id][stage] - gone)
+    wip = {
+        battery_id: row
+        for battery_id, row in wip.items()
+        if any(row[stage] for stage in WIP_STAGES)
+    }
+
     ready_today = [
         {"battery_id": battery_id, "battery_name": name, "count": int(count)}
         for battery_id, name, count in (
@@ -476,7 +495,7 @@ async def dashboard(db: AsyncSession, day: date, scope: set[int] | None = None) 
 
     # How long the oldest pack has stood on each rack («П-2»). A fact about
     # NOW, like the counts beside it, whatever day the board is opened on.
-    ages = await rack_ages(db)
+    ages = await rack_ages(db, shipped=shipped)
     for row in wip.values():
         row["ages"] = {
             stage: ages.get((row["battery_id"], stage), {"oldest_at": None, "over_week": 0})
@@ -2340,33 +2359,150 @@ RACK_LIST_LIMIT = 500
 UNIT_NOT_FOUND = "Виріб {serial} не знайдено — перевірте цифри на етикетці."
 
 
-def _since() -> ColumnElement[datetime]:
+def _since(unit: Any = BatteryUnit) -> ColumnElement[datetime]:
     """When a unit got where it stands: its latest event, else the print moment.
 
     Every accepted scan writes an event, so the latest one is the move onto the
     current stage. A rework puts a pack back to `assembled` without an event of
     its own — the pack is not re-assembled — so its age then runs from the
     defect verdict that sent it back, which is when it came off the line.
+
+    `unit` is the table or an alias of it: the presumption of what left
+    (`_still_here`) ranks an alias inside a read of the table itself.
     """
     latest = (
         select(func.max(StageEvent.scanned_at))
-        .where(StageEvent.unit_id == BatteryUnit.id, StageEvent.stage != "reprint")
-        .correlate(BatteryUnit)
+        .where(StageEvent.unit_id == unit.id, StageEvent.stage != "reprint")
+        .correlate(unit)
         .scalar_subquery()
     )
-    return func.coalesce(latest, BatteryUnit.created_at)
+    return func.coalesce(latest, unit.created_at)
+
+
+async def presumed_shipped(db: AsyncSession) -> Presumed:
+    """The packs presumed gone on trucks (P-221, `core.shipped_presumption`).
+
+    Every (order, article) with live shipments: the sum of their quantities,
+    the order's own route and its packs by stage. A voided row is not summed,
+    so its packs stand on the floor again with no write.
+    """
+    sums = (
+        await db.execute(
+            select(
+                ProductionOrderShipment.order_id,
+                ProductionOrderItem.battery_id,
+                func.sum(ProductionOrderShipment.quantity),
+            )
+            .join(
+                ProductionOrderItem,
+                and_(
+                    ProductionOrderItem.id == ProductionOrderShipment.item_id,
+                    ProductionOrderItem.order_id == ProductionOrderShipment.order_id,
+                ),
+            )
+            .where(ProductionOrderShipment.voided_at.is_(None))
+            .group_by(ProductionOrderShipment.order_id, ProductionOrderItem.battery_id)
+        )
+    ).all()
+    if not sums:
+        return NOTHING_SHIPPED
+    order_ids = sorted({int(order_id) for order_id, _, _ in sums})
+    routes = {
+        int(order_id): route_of_flags(dict(zip(ROUTE_COLUMNS, ticks, strict=True)))
+        for order_id, *ticks in (
+            await db.execute(
+                select(
+                    ProductionOrder.id,
+                    *(getattr(ProductionOrder, name) for name in ROUTE_COLUMNS.values()),
+                ).where(ProductionOrder.id.in_(order_ids))
+            )
+        ).all()
+    }
+    counts = await order_made.stage_counts(db, order_ids)
+    return presume(
+        Group(
+            order_id=int(order_id),
+            battery_id=int(battery_id),
+            route=routes[int(order_id)],
+            shipped=int(quantity or 0),
+            counts=counts.get(int(order_id), {}).get(int(battery_id), {}),
+        )
+        for order_id, battery_id, quantity in sums
+        if int(order_id) in routes
+    )
+
+
+def _still_here(shipped: Presumed) -> list[ColumnElement[bool]]:
+    """WHERE clauses on `BatteryUnit` that leave out the packs presumed gone.
+
+    A group whose every done pack left is dropped by its (order, article,
+    stage) with no ranking. Only a partly shipped group is ranked, oldest
+    first by `_since`, over an alias, so the subquery never correlates with
+    the read it sits in. A pack without an order is always kept.
+    """
+    clauses: list[ColumnElement[bool]] = []
+    if shipped.whole:
+        clauses.append(
+            or_(
+                BatteryUnit.order_id.is_(None),
+                tuple_(
+                    BatteryUnit.order_id, BatteryUnit.battery_id, BatteryUnit.current_stage
+                ).not_in(list(shipped.whole)),
+            )
+        )
+    if shipped.oldest:
+        limits = values(
+            column("order_id", Integer),
+            column("battery_id", Integer),
+            column("stage", String),
+            column("gone", Integer),
+            name="presumed_gone",
+        ).data(list(shipped.oldest))
+        unit = aliased(BatteryUnit)
+        ranked = (
+            select(
+                unit.id.label("id"),
+                limits.c.gone,
+                func.row_number()
+                .over(
+                    partition_by=(unit.order_id, unit.battery_id, unit.current_stage),
+                    order_by=(_since(unit), unit.id),
+                )
+                .label("place"),
+            )
+            .select_from(unit)
+            .join(
+                limits,
+                and_(
+                    unit.order_id == limits.c.order_id,
+                    unit.battery_id == limits.c.battery_id,
+                    unit.current_stage == limits.c.stage,
+                ),
+            )
+            .subquery()
+        )
+        clauses.append(
+            BatteryUnit.id.not_in(select(ranked.c.id).where(ranked.c.place <= ranked.c.gone))
+        )
+    return clauses
 
 
 async def rack_ages(
-    db: AsyncSession, now: datetime | None = None
+    db: AsyncSession, now: datetime | None = None, shipped: Presumed | None = None
 ) -> dict[tuple[int, str], dict[str, Any]]:
-    """The oldest pack on each rack, per article, and how many stood past a week."""
+    """The oldest pack on each rack, per article, and how many stood past a week.
+
+    Without the packs presumed gone on trucks (P-221); `shipped` is the
+    caller's presumption when it has one, so the board's counts and ages are
+    read off the same answer.
+    """
     moment = now or now_kyiv()
     warn_before = moment - timedelta(days=RACK_AGE_WARN_DAYS)
+    gone = shipped if shipped is not None else await presumed_shipped(db)
     since = _since().label("since")
     per_unit = (
         select(BatteryUnit.battery_id, BatteryUnit.current_stage, since)
-        .where(BatteryUnit.current_stage.in_(RACK_STAGES))
+        .where(BatteryUnit.current_stage.in_(RACK_STAGES), *_still_here(gone))
         .subquery()
     )
     ages: dict[tuple[int, str], dict[str, Any]] = {}
@@ -2385,9 +2521,17 @@ async def rack_ages(
 
 
 async def rack_units(db: AsyncSession, stage: str, battery_id: int) -> dict[str, Any]:
-    """The packs on one rack of one article, oldest first, each with who moved it there."""
+    """The packs on one rack of one article, oldest first, each with who moved it there.
+
+    Without the packs presumed gone on trucks (P-221), so `total` is the
+    number in the board's cell.
+    """
     since = _since().label("since")
-    where = (BatteryUnit.current_stage == stage, BatteryUnit.battery_id == battery_id)
+    where = (
+        BatteryUnit.current_stage == stage,
+        BatteryUnit.battery_id == battery_id,
+        *_still_here(await presumed_shipped(db)),
+    )
     total = int(
         (await db.execute(select(func.count()).select_from(BatteryUnit).where(*where))).scalar_one()
     )

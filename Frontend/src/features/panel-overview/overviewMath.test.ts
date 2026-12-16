@@ -52,6 +52,18 @@ describe('foremanRows', () => {
     it('draws nothing for an empty board', () => {
         expect(foremanRows([], [], fx.staff())).toEqual([]);
     });
+
+    it('carries the roster photograph, and nothing for a foreman off the viewer’s roster', () => {
+        const staff = fx
+            .staff()
+            .filter((member) => member.id !== 4)
+            .map((member) => (member.id === 2 ? { ...member, photo_version: 7 } : member));
+        const rows = foremanRows(fx.liveShifts(), fx.liveAttendance(DAY), staff);
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        expect(byId.get(2)).toMatchObject({ photoVersion: 7, inRoster: true });
+        expect(byId.get(3)).toMatchObject({ photoVersion: null, inRoster: true });
+        expect(byId.get(4)).toMatchObject({ photoVersion: null, inRoster: false });
+    });
 });
 
 describe('computeHall', () => {

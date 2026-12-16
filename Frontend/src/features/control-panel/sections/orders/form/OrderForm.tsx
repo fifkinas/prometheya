@@ -20,6 +20,7 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
 
 import { OrderNo } from '../OrderNo';
+import { refreshAfterOrderMove } from '../orderMoves';
 import OrderFiles, { type PendingFile } from './OrderFiles';
 import OrderHeaderFields from './OrderHeaderFields';
 import { focusSoon, qtyId, SEARCH_ID, type Line } from './entry';
@@ -334,7 +335,9 @@ function OrderFormBody({ start, lastCustomer, owner, onCancel, onSaved }: BodyPr
             if (result === null) return;
             // The server took the draft with the order; a refusal keeps it.
             if (!editing) draftSaver.placed();
-            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+            // A continued order (or a corrected route) moves what the floor
+            // presumes shipped (P-221).
+            refreshAfterOrderMove(queryClient);
             onSaved(result.id, result.notes);
         },
         // The words are the server's; where it names a field the sentence
