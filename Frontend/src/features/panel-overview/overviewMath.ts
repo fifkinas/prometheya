@@ -98,6 +98,14 @@ export interface ForemanRow {
     tone: Tone;
     /** «здано 12:05 · 7 людей», «збережено 12:31»; null when there is nothing to say. */
     detail: string | null;
+    /**
+     * The roster's `photo_version` (P-222): null without a photograph, and
+     * null for a foreman the viewer's roster does not carry, who then keeps
+     * the initials.
+     */
+    photoVersion: number | null;
+    /** The viewer's roster carries this foreman, so the row may open the person. */
+    inRoster: boolean;
 }
 
 const people = (n: number) => `${String(n)} ${plural(n, 'людина', 'людини', 'людей')}`;
@@ -121,6 +129,13 @@ export function foremanRows(
     return [...listOf(shifts)]
         .sort((a, b) => compareWorkers(sortable(a), sortable(b)))
         .map((shift) => {
+            const member = byId.get(shift.foreman_id);
+            const who = {
+                id: shift.foreman_id,
+                name: shift.foreman_name,
+                photoVersion: member?.photo_version ?? null,
+                inRoster: member !== undefined,
+            };
             const marked = listOf(attendance).filter((row) =>
                 listOf(row.marks).some((m) => m.foreman === shift.foreman_name),
             ).length;
@@ -129,8 +144,7 @@ export function foremanRows(
             switch (shift.status) {
                 case 'exported':
                     return {
-                        id: shift.foreman_id,
-                        name: shift.foreman_name,
+                        ...who,
                         chip: 'Вивантажена',
                         tone: 'ok' as const,
                         detail: handed
@@ -139,8 +153,7 @@ export function foremanRows(
                     };
                 case 'closed':
                     return {
-                        id: shift.foreman_id,
-                        name: shift.foreman_name,
+                        ...who,
                         chip: 'Закрита',
                         tone: 'ok' as const,
                         detail: handed
@@ -149,8 +162,7 @@ export function foremanRows(
                     };
                 case 'draft':
                     return {
-                        id: shift.foreman_id,
-                        name: shift.foreman_name,
+                        ...who,
                         chip: 'Чернетка',
                         tone: 'warn' as const,
                         detail:
@@ -160,8 +172,7 @@ export function foremanRows(
                     };
                 default:
                     return {
-                        id: shift.foreman_id,
-                        name: shift.foreman_name,
+                        ...who,
                         chip: 'Не відкривав',
                         tone: 'muted' as const,
                         detail: null,

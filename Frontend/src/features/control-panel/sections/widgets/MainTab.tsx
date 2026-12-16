@@ -313,6 +313,8 @@ export default function MainTab({
                     onOpenHall={() => setSection('hall')}
                     onOpenChanges={goToChanges}
                     onOpenOrders={goToOrders}
+                    // The one person card (R4), as «Хто де сидить» opens it.
+                    onOpenPerson={openPerson}
                 />
             </TabPanel>
 

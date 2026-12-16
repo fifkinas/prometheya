@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ForemenCard from './ForemenCard';
@@ -82,5 +83,65 @@ describe('ForemenCard', () => {
         expect(
             screen.getByText('Сьогодні жоден бригадир ще не відкривав відомість.'),
         ).toBeInTheDocument();
+    });
+
+    describe('faces and a press (P-222)', () => {
+        // Foreman 2 has a photograph, foreman 3 has none, and foreman 4
+        // is not on this viewer's roster at all.
+        const staff = () =>
+            fx
+                .staff()
+                .filter((member) => member.id !== 4)
+                .map((member) => (member.id === 2 ? { ...member, photo_version: 7 } : member));
+        const rowsWithFaces = () => foremanRows(fx.liveShifts(), fx.liveAttendance(DAY), staff());
+
+        it('draws the roster photograph and opens it full screen from the face', async () => {
+            const user = userEvent.setup();
+            const onOpen = vi.fn();
+            render(<ForemenCard rows={rowsWithFaces()} onOpen={onOpen} />);
+            const face = screen.getByRole('button', { name: 'Фото: Бондар Василь Іванович' });
+            expect(face.querySelector('img')).toHaveAttribute(
+                'src',
+                '/api/v1/workers/2/photo?size=thumb&v=7',
+            );
+            await user.click(face);
+            const dialog = await screen.findByRole('dialog');
+            expect(within(dialog).getByRole('img')).toHaveAttribute(
+                'src',
+                '/api/v1/workers/2/photo?size=full&v=7',
+            );
+            expect(onOpen).not.toHaveBeenCalled();
+        });
+
+        it('opens the person from the rest of the row', async () => {
+            const user = userEvent.setup();
+            const onOpen = vi.fn();
+            render(<ForemenCard rows={rowsWithFaces()} onOpen={onOpen} />);
+            await user.click(screen.getByRole('button', { name: /^Бондар Василь Іванович/ }));
+            expect(onOpen).toHaveBeenCalledWith(2);
+            // Without a photograph the initials are part of the row's button.
+            await user.click(screen.getByRole('button', { name: /^Мельник/ }));
+            expect(onOpen).toHaveBeenLastCalledWith(3);
+        });
+
+        it('never puts a button inside a button', () => {
+            render(<ForemenCard rows={rowsWithFaces()} onOpen={vi.fn()} />);
+            expect(document.querySelector('button button')).toBeNull();
+        });
+
+        it('a foreman the viewer’s roster does not carry keeps the initials and opens nothing', () => {
+            render(<ForemenCard rows={rowsWithFaces()} onOpen={vi.fn()} />);
+            const row = screen.getByText(fx.liveShifts()[2]!.foreman_name).closest('li')!;
+            expect(within(row).queryByRole('button')).toBeNull();
+            expect(row.querySelector('img')).toBeNull();
+        });
+
+        it('without an opener the rows stay text', () => {
+            render(<ForemenCard rows={rowsWithFaces()} />);
+            expect(screen.queryByRole('button', { name: /^Мельник/ })).toBeNull();
+            expect(
+                screen.getByRole('button', { name: 'Фото: Бондар Василь Іванович' }),
+            ).toBeInTheDocument();
+        });
     });
 });
