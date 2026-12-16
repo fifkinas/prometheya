@@ -40,7 +40,7 @@ export default function ShipmentsTab({ live }: { live: boolean }) {
     const today = todayKyivISO();
     const [search, setSearch] = useState<RegisterSearch>({
         q: '',
-        period: 'all',
+        period: 'recent',
         from: null,
         to: null,
     });

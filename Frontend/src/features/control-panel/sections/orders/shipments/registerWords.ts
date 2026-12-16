@@ -8,7 +8,15 @@ import { truckArticles, voidedWhy, type TruckArticle } from './truckEdit';
 
 /** «Відвантаження» in words («ЗВ-10»): the periods, the summary, what was crossed out. */
 
-export type RegisterPeriod = 'today' | 'week' | 'month' | 'all' | 'custom';
+/**
+ * `recent` is how the register opens: no chip is lit and no day is asked, so
+ * the server answers its own last days and says which. It is not a chip:
+ * «Весь час» once lit by default here while only 90 days showed (17.12.2026).
+ */
+export type RegisterPeriod = 'recent' | 'today' | 'week' | 'month' | 'all' | 'custom';
+
+/** The first day the server takes: «Весь час» asks from it, so it is every truck. */
+export const ALL_TIME_FROM = '2000-01-01';
 
 export const REGISTER_PERIODS: readonly { id: RegisterPeriod; label: string }[] = [
     { id: 'today', label: 'Сьогодні' },
@@ -36,6 +44,8 @@ export function registerRange(
     { period, from, to }: Pick<RegisterSearch, 'period' | 'from' | 'to'>,
     today: string,
 ): { date_from?: string; date_to?: string } {
+    if (period === 'recent') return {};
+    if (period === 'all') return { date_from: ALL_TIME_FROM };
     if (period === 'today') return { date_from: today, date_to: today };
     return periodRange({ period, from, to }, today);
 }

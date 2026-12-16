@@ -34,13 +34,16 @@ const truck = (over: Partial<RegisterTruck>): RegisterTruck => ({
 });
 
 describe('The register in words («ЗВ-10»)', () => {
-    it('reads the periods, and «Весь час» asks for no day at all', () => {
+    it('reads the periods: the first look asks no day, «Весь час» asks from the first day', () => {
         const none = { from: null, to: null };
         expect(registerRange({ period: 'today', ...none }, '2026-12-14')).toEqual({
             date_from: '2026-12-14',
             date_to: '2026-12-14',
         });
-        expect(registerRange({ period: 'all', ...none }, '2026-12-14')).toEqual({});
+        expect(registerRange({ period: 'recent', ...none }, '2026-12-14')).toEqual({});
+        expect(registerRange({ period: 'all', ...none }, '2026-12-14')).toEqual({
+            date_from: '2000-01-01',
+        });
         expect(
             defaultPeriodWords({ period_default: false, date_from: '2026-12-01' }, '2026-12-14'),
         ).toBeNull();

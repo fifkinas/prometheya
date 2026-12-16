@@ -218,6 +218,22 @@ describe('«Відвантаження» («ЗВ-10»)', () => {
             ),
         ).toBeVisible();
         expect(asked()).toEqual({ waybill: 'any' });
+        // No chip says «Весь час» over a list of 90 days (17.12.2026).
+        const period = screen.getByRole('group', { name: 'Період' });
+        for (const chip of within(period).getAllByRole('button')) {
+            expect(chip).toHaveAttribute('aria-pressed', 'false');
+        }
+    });
+
+    it('«Весь час» asks for every truck there was, not the last days', async () => {
+        renderTab();
+        await screen.findAllByRole('row');
+        await userEvent.click(screen.getByRole('button', { name: 'Весь час' }));
+        await waitFor(() => expect(asked()).toEqual({ date_from: '2000-01-01', waybill: 'any' }));
+        expect(screen.getByRole('button', { name: 'Весь час' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
     });
 
     it('sends the words, the day and the paper, and the next page by its cursor', async () => {
