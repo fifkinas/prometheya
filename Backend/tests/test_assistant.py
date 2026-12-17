@@ -136,7 +136,7 @@ def fake(monkeypatch, key):
 
 
 async def _ask(client, headers, text: str, thread_id: int | None = None, source: str | None = None):
-    body: dict[str, Any] = {"text": text, "thread_id": thread_id}
+    body: dict[str, Any] = {"text": text, "thread_id": thread_id, "preset": "everyday"}
     if source is not None:
         body["source"] = source
     return await client.post("/api/v1/assistant/questions", json=body, headers=headers)
@@ -1460,14 +1460,12 @@ async def _move_family(db, family: str, model_id: str, name: str) -> None:
     await db.flush()
 
 
-async def test_a_question_without_a_preset_is_the_everyday_one(
-    client, db, make_worker, auth_cookie, fake
-):
+async def test_the_everyday_preset_asks_sonnet_at_high(client, db, make_worker, auth_cookie, fake):
     lead = await make_worker("shift_lead")
     api = fake(reply_from("claude-sonnet-5-5"))
     headers = auth_cookie(lead)
 
-    response = await _ask_preset(client, headers, None)
+    response = await _ask_preset(client, headers, "everyday")
     assert response.status_code == 201, response.text
     thread = await _answered(client, headers, response)
 
@@ -1485,6 +1483,62 @@ async def test_a_question_without_a_preset_is_the_everyday_one(
     assert answer["preset_name"] == "Повсякденні задачі"
     assert answer["cost_usd"] == pytest.approx(0.004)
     assert answer["seconds"] is not None and answer["made_with"] is None
+
+
+@pytest.mark.parametrize("preset", [None, "", "ultra", "Everyday", "engineering ", "max"])
+async def test_a_missing_or_unknown_preset_is_refused_with_a_sentence(
+    client, db, make_worker, auth_cookie, fake, preset
+):
+    """Never taken for another preset, never a 500; nothing is stored or sent."""
+    admin = await make_worker("super_admin")
+    api = fake()
+    response = await _ask_preset(client, auth_cookie(admin), preset)
+    assert response.status_code == 422
+    assert response.json()["detail"] == assistant_models.UNKNOWN_PRESET
+    assert api.requests == []
+    await _nothing_stored(db, admin)
+
+
+async def test_a_model_or_level_in_the_body_is_never_used(
+    client, db, make_worker, auth_cookie, fake
+):
+    """The client names the preset only; the model and the level are the server's."""
+    lead = await make_worker("shift_lead")
+    api = fake(reply_from("claude-sonnet-5-5"))
+    headers = auth_cookie(lead)
+    body = {
+        "text": "Який струм заряду?",
+        "preset": "everyday",
+        "model": "claude-fable-5-2",
+        "effort": "max",
+    }
+    response = await client.post("/api/v1/assistant/questions", json=body, headers=headers)
+    assert response.status_code == 201, response.text
+    thread = await _answered(client, headers, response)
+
+    [request] = api.requests
+    assert request["model"] == "claude-sonnet-5-5"
+    assert request["output_config"] == {"effort": "high"}
+    row = await db.get(AssistantMessage, thread["messages"][1]["id"])
+    assert (row.preset, row.model, row.effort) == ("everyday", "claude-sonnet-5-5", "high")
+
+
+async def test_every_holder_of_the_assistant_may_ask_with_any_preset(
+    client, make_worker, auth_cookie, fake
+):
+    """P-214, 15.12.2026: no per-person allowance; a foreman handed the assistant
+    alone asks «Найскладніші задачі» like the director."""
+    foreman = await make_worker("sub_admin", granted_permissions=["use_assistant"])
+    api = fake(reply_from("claude-fable-5-2"))
+    headers = auth_cookie(foreman)
+    await _answered(client, headers, await _ask_preset(client, headers, "hardest"))
+    assert api.requests[0]["model"] == "claude-fable-5-2"
+
+
+async def test_the_daily_caps_default_to_40_questions_and_10_hardest(db):
+    settings = await assistant_settings.load(db)
+    assert (settings.questions_per_day, settings.hardest_per_day) == (40, 10)
+    assert settings.monthly_usd_limit == Decimal("60")
 
 
 @pytest.mark.parametrize(
@@ -1528,15 +1582,6 @@ async def test_a_preset_follows_its_family_to_the_new_current_model(
     assert row.model == "claude-opus-6"
     # Priced at the new row's own prices: 1 000 at $3 and 200 at $15.
     assert row.cost_usd == Decimal("0.006")
-
-
-async def test_an_unknown_preset_is_refused_and_nothing_is_stored(
-    client, db, make_worker, auth_cookie, key
-):
-    admin = await make_worker("super_admin")
-    response = await _ask_preset(client, auth_cookie(admin), "ultra")
-    assert response.status_code == 422
-    await _nothing_stored(db, admin)
 
 
 async def test_a_family_without_a_current_model_refuses_its_preset(
@@ -1716,9 +1761,15 @@ async def test_the_months_money_warns_at_80_stops_two_at_100_and_all_at_120(
 async def test_the_hardest_preset_has_its_own_count_a_day(
     client, db, make_worker, auth_cookie, fake
 ):
+    """Counted from the person's stored answers of the preset, not from the client."""
     admin = await make_worker("super_admin")
+    colleague = await make_worker("super_admin")
     await assistant_settings.save(db, hardest_per_day=1, actor=admin)
-    fake(reply_from("claude-fable-5-2"), reply_from("claude-opus-5-5"))
+    fake(
+        reply_from("claude-fable-5-2"),
+        reply_from("claude-opus-5-5"),
+        reply_from("claude-fable-5-2"),
+    )
     headers = auth_cookie(admin)
 
     await _answered(client, headers, await _ask_preset(client, headers, "hardest"))
@@ -1729,6 +1780,10 @@ async def test_the_hardest_preset_has_its_own_count_a_day(
     other = await _ask_preset(client, headers, "engineering")
     assert other.status_code == 201, other.text
     await assistant.wait(other.json()["answer"]["id"])
+    # Nor is another person.
+    theirs = await _ask_preset(client, auth_cookie(colleague), "hardest")
+    assert theirs.status_code == 201, theirs.text
+    await assistant.wait(theirs.json()["answer"]["id"])
 
 
 async def _done_answer(db, admin, preset: str, cost: str, seconds: int) -> None:

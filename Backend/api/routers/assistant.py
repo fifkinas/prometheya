@@ -12,7 +12,9 @@
 * `POST /questions` -- store a question (in a new thread, or `thread_id`'s)
   and answer at once; the answer is made in the background and the page
   polls the thread. `source` is «Де шукати»: "panel" (the default) or "web";
-  `preset` the composer's choice, «Повсякденні задачі» when absent («ПМ-3»).
+  `preset` the composer's choice, required («ПМ-3»): an unknown or missing
+  one is refused with a sentence, and a `model` or `effort` sent beside it
+  is ignored.
 * `DELETE /threads/{id}` -- «Видалити розмову».
 * `GET /settings`, `PUT /settings` -- the «Система» card, MANAGE_ASSISTANT.
 
@@ -31,7 +33,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core import assistant_models
@@ -68,15 +70,19 @@ _ask_rate = Depends(RateLimit("assistant_ask", limit=120, window=600))
 
 
 _SOURCE_PATTERN = "^(" + "|".join(assistant_tools.SOURCES) + ")$"
-_PRESET_PATTERN = "^(" + "|".join(assistant_models.PRESET_IDS) + ")$"
 
 
 class Question(BaseModel):
+    # A `model` or an `effort` in the body (a tab opened before «ПМ-3») is
+    # dropped here and never reaches the service: the preset alone decides.
+    model_config = ConfigDict(extra="ignore")
+
     text: str = Field(min_length=1, max_length=assistant.MAX_QUESTION)
     thread_id: int | None = None
     source: str = Field(default=assistant_tools.SOURCE_PANEL, pattern=_SOURCE_PATTERN)
-    # «ПМ-3»: the composer's preset; absent, «Повсякденні задачі».
-    preset: str = Field(default=assistant_models.DEFAULT_PRESET, pattern=_PRESET_PATTERN)
+    # «ПМ-3»: the composer's preset, required. Checked by the service, which
+    # refuses an unknown or missing one with its own sentence.
+    preset: str | None = None
 
 
 class SettingsIn(BaseModel):

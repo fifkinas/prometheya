@@ -538,7 +538,7 @@ async def ask(
     text: str,
     thread_id: int | None,
     source: str = assistant_tools.SOURCE_PANEL,
-    preset: str = assistant_models.DEFAULT_PRESET,
+    preset: str | None = None,
 ) -> tuple[AssistantThread, AssistantMessage, AssistantMessage, int]:
     """Check, then store the question and its empty answer. No commit -- the route commits.
 
@@ -547,13 +547,20 @@ async def ask(
     before anything is stored, while the switch is off or the plant has no
     search left for it today (P-195.4, P-197 D3).
 
-    `preset` is the composer's choice («ПМ-3» A1): its family is resolved to
-    the current model here, and the preset, the model id and the level are
-    written on the answer row. The month's money stops the two dearer presets
-    at the limit and the first at 120 % of it; «Найскладніші задачі» also have
-    their own count a day per person (A5).
+    `preset` is the composer's choice («ПМ-3» A1), the only thing the client
+    names: the model and the level come from the preset and the table, never
+    from the request. An unknown or missing preset is refused before anything
+    is read or sent, never taken for another. The family is resolved to the
+    current model here, and the preset, the model id and the level are written
+    on the answer row. The month's money stops the two dearer presets at the
+    limit and the first at 120 % of it; «Найскладніші задачі» also have their
+    own count a day per person (A5), both counted from the stored rows.
     """
-    chosen = assistant_models.BY_PRESET.get(preset)
+    # Every holder of `use_assistant` may ask with any of the three presets:
+    # the owner's decision (P-214, answer 1 b of 15.12.2026), so there is no
+    # per-person allowance here. The guard is the month's dollar limit and
+    # the daily caps below, all enforced on the server.
+    chosen = assistant_models.BY_PRESET.get(preset) if preset else None
     if chosen is None:
         raise ValidationError(assistant_models.UNKNOWN_PRESET, code="preset")
     question = text.strip()
