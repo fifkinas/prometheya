@@ -132,7 +132,7 @@ def page_of(rows: list[FeedRow], before: datetime | None, limit: int) -> tuple[l
     A page never ends inside a group of rows sharing one moment: the next
     page asks for rows older than the last one shown, and a tie split there
     would be lost. The group moves to the next page whole, unless it alone
-    is the page -- then it is shown whole, a row or two over the limit.
+    is the page; then it is shown whole, a row or two over the limit.
     """
     older = sorted((row for row in rows if before is None or row.at < before), key=_sort_key)
     if len(older) <= limit:

@@ -5153,7 +5153,7 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     day = station_day.day_block(norm_day) if norm_day is not None else None
     if day is not None:
         # «Р-27w-1» (P-217 W7): the big figure of the assembly table's person
-        # column -- the seated person's «Зібрано» today at every table, the
+        # column: the seated person's «Зібрано» today at every table, the
         # people board's own count. Null when nobody is seated.
         day["assembled"] = (
             await production_reads.assembled_on(db, binding.worker_id, today_kyiv())

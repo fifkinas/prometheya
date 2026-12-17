@@ -362,7 +362,7 @@ def station_path_subject(request: Request) -> str:
 
 
 # «Мій день» («Р-27w-1», P-217 W8): read on opening, on every «Раніше» or
-# «Пізніше», and again while the pane stays open -- tens of reads in ten
+# «Пізніше», and again while the pane stays open: tens of reads in ten
 # minutes at one table. The neighbouring «Передрукувати» read's room, per table,
 # with the same loose address ceiling under it.
 _station_day_rate = Depends(
