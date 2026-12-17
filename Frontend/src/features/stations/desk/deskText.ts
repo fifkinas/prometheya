@@ -39,7 +39,7 @@ function digits(serial: string): string {
 export const NOTHING_YET = 'Сьогодні ще нічого не зроблено';
 
 /**
- * W7: the day block's big figure — the packs the person assembled today,
+ * W7: the day block's big figure - the packs the person assembled today,
  * with the words every other screen counts them by. `null` when the server
  * does not send it (an older server): the block then draws no figure.
  */
@@ -60,11 +60,13 @@ export function dayFigure(
 export function normLines(
     day: StationDay | null | undefined,
 ): { percent: number; text: string; left: string | null } | null {
-    if (!day || day.percent === null) return null;
+    const percent = day?.percent ?? null;
+    if (percent === null) return null;
+    const remaining = day?.remaining ?? null;
     return {
-        percent: day.percent,
-        text: `${decimalUk(day.percent)} % норми`,
-        left: day.remaining ? `До норми ${count(day.remaining.count)} шт` : null,
+        percent,
+        text: `${decimalUk(percent)} % норми`,
+        left: remaining ? `До норми ${count(remaining.count)} шт` : null,
     };
 }
 
@@ -89,7 +91,7 @@ export function lastAction(
     return print ?? scan;
 }
 
-/** «Замовлення № 2, ВІМСАП» — the order as its rows and lines name it. */
+/** «Замовлення № 2, ВІМСАП» - the order as its rows and lines name it. */
 function orderName(order: StationOrder): string {
     const customer = order.customer.trim();
     return customer ? `Замовлення № ${order.id}, ${customer}` : `Замовлення № ${order.id}`;

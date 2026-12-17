@@ -927,8 +927,9 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
             setDeskPane(pickTab === 'battery' ? 'products' : null);
         };
         // The run this screen followed, once it is over: what the batch came from.
-        // (`isOpenRun` is a type guard, so `run` itself reads as never here.)
-        const doneRun: LabelRunView | null = runOpen ? null : (run as LabelRunView | null);
+        // Read from `runCtl`: `isOpenRun` is a type guard, and `run` past it
+        // narrows to never.
+        const doneRun: LabelRunView | null = runOpen ? null : runCtl.run;
         const followedOrder = doneRun?.order_id
             ? placed.find((o) => o.id === doneRun.order_id)
             : undefined;

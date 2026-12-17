@@ -5,7 +5,7 @@ import { printerLine } from '@/features/production/printerLine';
 import { useStationHelp } from '@/features/guide/stationHelp';
 import { WhatToDo } from '@/features/guide/WhatToDo';
 
-import { printerHelp } from '../StationHeader';
+import { printerHelp } from '../printerHelp';
 import { breakText } from '../stationDayText';
 import { useChrome } from '../stationChrome';
 import { signedInText } from '../stationLogin';

@@ -1,5 +1,5 @@
 /**
- * «Р-27w-1» (P-217 W5): what the desk's body shows — the first that holds.
+ * «Р-27w-1» (P-217 W5): what the desk's body shows - the first that holds.
  *
  * 1. an open print run (the run card, today's component, or «Вийшли не всі»);
  * 2. a refused scan's card (today's, for 8 s or until a touch, P-163);

@@ -1,22 +1,18 @@
 import type { ReactNode } from 'react';
 
-import type { StationView, TablePlan, TablePrinter } from '@/api/production.api';
+import type { StationView, TablePlan } from '@/api/production.api';
 import { Avatar } from '@/components/ui';
 import { printerLine } from '@/features/production/printerLine';
 import { stationKindLabel } from '@/features/production/stageLabels';
-import { guideCard, type GuideCardRef } from '@/features/guide/guide';
 import { WhatToDo } from '@/features/guide/WhatToDo';
 import type { StationLoginQr } from '@/hooks/useStationLoginQr';
 
+import { printerHelp } from './printerHelp';
 import { StationButton } from './StationButton';
 import { breakText, lastPrintText } from './stationDayText';
 import { kioskIdText } from './kioskIdentity';
-import {
-    StationChromeLayer,
-    useChrome,
-    useStationChrome,
-    type StationChrome,
-} from './stationChrome';
+import { useChrome, useStationChrome, type StationChrome } from './stationChrome';
+import { StationChromeLayer } from './StationChromeLayer';
 import { signedInText } from './stationLogin';
 import { STATION_TOP } from './stationStyles';
 
@@ -71,20 +67,6 @@ function hmOf(at: number): string {
 // lines in what «Що робити?» and the break leave of 800 px, and there is height.
 const STRIP_ROW =
     'flex h-[clamp(44px,6vmin,64px)] portrait:h-auto portrait:min-h-[clamp(44px,6vmin,64px)] min-w-0 items-center gap-[2vmin] overflow-hidden whitespace-nowrap text-st-body';
-
-/**
- * «ПГ-5b»: which card of «Допомога за столом» a printer that will not print
- * opens. A silent or never-heard PC is the button on the PC; a PC that does
- * not see its printer is the cable; everything else is not mended at the table.
- */
-export function printerHelp(printer: TablePrinter): GuideCardRef {
-    if (printer.state === 'agent_no_device') return guideCard('printer-unseen');
-    // A PC removed from the system is also `agent_offline`; only its line tells.
-    if (printer.state === 'agent_offline' && !(printer.short ?? '').includes('прибрано')) {
-        return guideCard('printer-pc-off');
-    }
-    return guideCard('printer-setup');
-}
 
 /**
  * The table, and whoever is standing at it, in one line («СК-17»).

@@ -52,7 +52,7 @@ interface DeskPersonProps {
 
 /**
  * «Р-27w-1» (P-217 W7): the person column of the assembly desk, top to
- * bottom — the clock and the tablet's charge, the whole name on two lines,
+ * bottom - the clock and the tablet's charge, the whole name on two lines,
  * the post, the day block (one press, it opens «Мій день»), «Брак»,
  * «Мій кабінет», «Змінити людину».
  *

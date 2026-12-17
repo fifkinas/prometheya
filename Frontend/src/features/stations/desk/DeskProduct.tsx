@@ -29,8 +29,8 @@ interface DeskProductProps {
 /**
  * «Р-27w-1» (P-217 W6, pictures 03 and 03b): the product the person picked.
  * The article on its colour, the order under it, the picture (a press opens
- * it on the whole screen, «Р-27x») beside today's ticks — still a condition
- * of the print — and the bottom row: «Інший виріб», the count, the print.
+ * it on the whole screen, «Р-27x») beside today's ticks - still a condition
+ * of the print - and the bottom row: «Інший виріб», the count, the print.
  *
  * Mounted afresh for every pick (keyed by the caller), so ticks never carry
  * over from the article before. By order the count stops at what the order

@@ -49,7 +49,7 @@ function row(over: Partial<StationDayRow>): StationDayRow {
     };
 }
 
-const LONG_DASH = /[–—]/;
+const LONG_DASH = new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`);
 
 describe('the desk day block (P-217 W0, W7)', () => {
     it('says the zero state in words, never «0»', () => {

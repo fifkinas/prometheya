@@ -52,13 +52,12 @@ export default function DeskDay({ code, view, onClose }: DeskDayProps) {
         queryFn: () => productionApi.getStationDay(code, before, limit),
         // The last page stays up while the next loads, but only the same
         // person's: one person's day is never shown to the next.
-        placeholderData: (previous) =>
-            previous && previous.person_id === personId ? previous : undefined,
+        placeholderData: (previous) => (previous?.person_id === personId ? previous : undefined),
         staleTime: 30_000,
         enabled: personId !== null,
     });
     // An answer about anybody but the person seated now is not drawn.
-    const ours = feed.data !== undefined && feed.data.person_id === personId;
+    const ours = feed.data?.person_id === personId;
     const rows = ours ? (feed.data?.rows ?? []) : [];
     const figure = dayFigure(view.day);
     const norm = normLines(view.day);

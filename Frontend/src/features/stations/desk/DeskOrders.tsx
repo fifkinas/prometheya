@@ -22,7 +22,7 @@ interface OrderRow {
 /**
  * «Р-27w-1» (P-217 W6, pictures 01 and 02): the orders in work, one row per
  * article with something left, in the article's colour. As many rows as the
- * measured box holds — tall while all of them fit, compact when they do not,
+ * measured box holds - tall while all of them fit, compact when they do not,
  * and then «Ще N замовлення» turns the page; nothing scrolls. The orders
  * printed in full fold into one quiet line under the list.
  */

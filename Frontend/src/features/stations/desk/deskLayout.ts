@@ -36,7 +36,7 @@ export function useLandscape(): boolean {
 /**
  * W1: the desk is an ASSEMBLY table's frame while somebody HOLDS it, on a
  * screen lying on its side, at every size. A free table, a table switched
- * off, a portrait screen and every other kind keep today's frame — one table
+ * off, a portrait screen and every other kind keep today's frame - one table
  * never has two faces on two screens of the same shape.
  */
 export function deskApplies(view: StationView, landscape: boolean): boolean {
