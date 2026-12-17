@@ -262,13 +262,11 @@ async def test_newest_first_and_paged_by_before_and_limit(client, db, make_worke
     table = await make_table(db)
     battery = await make_battery(db)
     serials = await mint(db, table, battery, 5)
-    units = dict(
-        (
-            await db.execute(
-                select(BatteryUnit.serial, BatteryUnit.id).where(BatteryUnit.serial.in_(serials))
-            )
-        ).tuples()
+    found = await db.execute(
+        select(BatteryUnit.serial, BatteryUnit.id).where(BatteryUnit.serial.in_(serials))
     )
+    # `dict(result)` would read the result as a mapping through its `keys()`.
+    units = dict(list(found.tuples()))
     morning = start_of_day_kyiv()
     db.add(
         WorkplaceBinding(
@@ -361,9 +359,7 @@ async def test_an_unreadable_before_is_refused_in_words(client, db, make_worker)
     table = await make_table(db)
     await production.bind_worker(db, person, table.code)
 
-    answer = await client.get(
-        day_url(table), params={"before": "учора"}, headers=station(table)
-    )
+    answer = await client.get(day_url(table), params={"before": "учора"}, headers=station(table))
 
     assert answer.status_code == 422
     assert answer.json()["detail"] == station_day_feed.BEFORE_UNREADABLE

@@ -126,9 +126,7 @@ def _sort_key(row: FeedRow) -> tuple[float, int, int]:
     return (-row.at.timestamp(), _TIE_ORDER[row.kind], row.workplace_id or 0)
 
 
-def page_of(
-    rows: list[FeedRow], before: datetime | None, limit: int
-) -> tuple[list[FeedRow], bool]:
+def page_of(rows: list[FeedRow], before: datetime | None, limit: int) -> tuple[list[FeedRow], bool]:
     """The page strictly older than `before`, and whether older rows remain.
 
     A page never ends inside a group of rows sharing one moment: the next
@@ -189,7 +187,9 @@ async def _runs(db: AsyncSession, worker_id: int, start: datetime, end: datetime
             )
         ).tuples()
     }
-    ends = [(run_id, position) for run_id, (_, low, high) in spans.items() for position in (low, high)]
+    ends = [
+        (run_id, position) for run_id, (_, low, high) in spans.items() for position in (low, high)
+    ]
     serials: dict[tuple[int, int], str] = {}
     if ends:
         for run_id, position, serial in (
