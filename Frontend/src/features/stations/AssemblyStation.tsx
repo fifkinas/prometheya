@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '@/api/client';
@@ -56,6 +56,20 @@ import { useReprintPick } from './useReprintPick';
 import { diagnosticFeedback, queuedFeedback, useOutbox, useOutboxAnswers } from './useOutbox';
 import { useTableLabels } from './useTableLabels';
 import { useWedgeScanner } from './useWedgeScanner';
+import { useChrome } from './stationChrome';
+import DeskAfterPrint from './desk/DeskAfterPrint';
+import { DeskButton } from './desk/DeskButton';
+import DeskDay from './desk/DeskDay';
+import DeskDefect from './desk/DeskDefect';
+import DeskOrders from './desk/DeskOrders';
+import DeskPerson from './desk/DeskPerson';
+import DeskPersonPane from './desk/DeskPersonPane';
+import DeskProduct from './desk/DeskProduct';
+import DeskProducts from './desk/DeskProducts';
+import StationDesk from './desk/StationDesk';
+import { deskBody, type DeskPane } from './desk/deskBody';
+import { orderLeftLine } from './desk/deskText';
+import { useRefusalHold } from './desk/useRefusalHold';
 
 interface ReprintState {
     ok: boolean;
@@ -100,7 +114,15 @@ interface OrderFull {
 interface AssemblyStationProps {
     code: string;
     view: StationView;
+    /**
+     * «Р-27w-1» (P-217 W1): draw the assembly desk instead of today's work
+     * area. The logic below is the same for both; only the drawing differs.
+     */
+    desk?: boolean;
 }
+
+/** The desk's panes the person opens; «Брак» is `useFloorDefect`'s own. */
+type DeskOwnPane = Exclude<DeskPane, 'defect'>;
 
 /**
  * The assembly table: mint serials, print a label each, scan the holders.
@@ -173,7 +195,7 @@ interface AssemblyStationProps {
  * run is printing or stopped the card is the whole work area and the pick
  * waits: a table decides its stopped run before it starts another.
  */
-export default function AssemblyStation({ code, view }: AssemblyStationProps) {
+export default function AssemblyStation({ code, view, desk = false }: AssemblyStationProps) {
     const queryClient = useQueryClient();
     /** The pane the assembler chose; null until he taps one, and then the table decides. */
     const [chosenPane, setPane] = useState<AssemblyPane | null>(null);
@@ -205,10 +227,21 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
      * the order notices are the table's and stay.
      */
     const { sitting, feedback, setFeedback, isCurrent } = usePersonFeedback(view);
+    /** «Р-27w-1»: the desk's pane, its product card, and «До замовлень» on the batch. */
+    const [deskPane, setDeskPane] = useState<DeskOwnPane | null>(null);
+    const [productShown, setProductShown] = useState(false);
+    const [restOnOrders, setRestOnOrders] = useState(false);
+    /** Which list the desk's product was picked from: «Інший виріб» goes back to it. */
+    const [deskTab, setDeskTab] = useState<PickTab>('orders');
+    const chrome = useChrome();
     useSittingReset(sitting, () => {
         setPane(null);
         setOrderPick(null);
         setBatteryPick('');
+        // W9: a seat change closes any pane.
+        setDeskPane(null);
+        setProductShown(false);
+        setRestOnOrders(false);
     });
     const lastScan = scanOfSitting(view);
     /** The scan sent last, and the one whose answer is on screen. */
@@ -299,7 +332,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     const labels = useTableLabels(
         labelsWhere,
         (history) => productionApi.getTableLabels(code, history),
-        chosenPane === 'batch',
+        chosenPane === 'batch' || (desk && deskPane === 'reprint'),
     );
     const invalidateLabels = () =>
         void queryClient.invalidateQueries({
@@ -315,7 +348,15 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     // «лише за замовленням» prints nothing without an order; a run that is gone has no list.
     if (pane === 'battery' && mode === 'order') pane = 'orders';
     if (pane === 'batch' && !hasReprints) pane = 'scan';
-    const pickTab: PickTab = pane === 'orders' || pane === 'battery' ? pane : defaultPick;
+    // «Р-27w-1»: the desk keeps the list its product came from, whatever a
+    // scan or a print did to the pane of today's frame.
+    const pickTab: PickTab = desk
+        ? mode === 'order'
+            ? 'orders'
+            : deskTab
+        : pane === 'orders' || pane === 'battery'
+          ? pane
+          : defaultPick;
 
     let subject: RunSubject | null = null;
     if (pickTab === 'orders') {
@@ -482,7 +523,15 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             // own business: the homing and seat hooks read the same burst,
             // and passing this one on would come back as the server's
             // malformed-serial refusal over a table that is working.
-            if (isStationGesture(serial)) return;
+            if (isStationGesture(serial)) {
+                // «Р-27w-1» W9: a badge or a sticker closes the desk's panes.
+                if (desk) {
+                    setDeskPane(null);
+                    setProductShown(false);
+                    if (defect.isOpen) defect.close();
+                }
+                return;
+            }
             // «КЯ-1»: while «Брак» is open a scan names the pack in the
             // form; recording a stage on it would be the opposite of what
             // the person is doing.
@@ -496,11 +545,18 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             // «Так, ціла» — the card takes it, as «Брак» takes its pack.
             if (runCtl.takeScan(serial)) return;
             if (runId !== null && !runOpen) setFoldedRun(runId);
+            // «Р-27w-1» W9: a scan closes the desk's panes and its product
+            // card, and ends «До замовлень» on the batch.
+            setDeskPane(null);
+            setProductShown(false);
+            setRestOnOrders(false);
             lastSent.current += 1;
             setPane('scan');
             scan.mutate({ serial, seq: lastSent.current, sitting });
         },
     });
+    // «Р-27w-1» W5: the refused scan's card is the desk's body for 8 s or until a touch.
+    const refusalHeld = useRefusalHold(feedback, notice);
 
     const create = useMutation({
         mutationFn: (vars: {
@@ -535,6 +591,10 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             setNote(result.detail);
             firstPending.current = new Set(result.units.map(({ serial }) => serial));
             setRunCount((n) => n + 1);
+            // «Р-27w-1»: the print ends the desk's product card and its panes.
+            setProductShown(false);
+            setDeskPane(null);
+            setRestOnOrders(false);
             if (result.run) {
                 // «ДР-2»: the card takes the run from here; the list of its
                 // serials stays behind «Передрукувати» for a creased label.
@@ -701,6 +761,419 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             </section>
         ) : null;
 
+    /** Today's scan card: one element, mounted in whichever frame is up. */
+    const scanFeedback = (
+        <LastScanFeedback
+            feedback={feedback}
+            lastScan={lastScan}
+            notice={notice}
+            sitting={sitting}
+            counters={
+                view.binding
+                    ? []
+                    : [
+                          {
+                              label: `${eventStageLabel('assembled')} на цьому столі сьогодні`,
+                              value: view.today.assembled,
+                          },
+                      ]
+            }
+            idle={pane === 'scan' && freeTile ? <LoginQrTile /> : undefined}
+            foundAt="assembly"
+            stage={view.effective_kind ?? view.workplace.station_kind}
+        />
+    );
+
+    /** «Передрукувати» as today: the table's labels, the last run's rows, the remainder. */
+    const reprintSection = (
+        <section
+            aria-label="Надруковані етикетки"
+            className="flex h-full min-h-0 flex-1 flex-col gap-[1.5vmin] rounded-lg border border-line bg-surface px-[2.5vmin] py-[2vmin]"
+        >
+            {batch && (
+                <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-[3vmin] gap-y-[0.5vmin]">
+                    <span className="overline">{`Надіслано на друк: ${batch.printer_label}`}</span>
+                    <p className="text-st-body text-ink-muted">{batch.battery.name}</p>
+                </div>
+            )}
+            {batchFull && (
+                <p className="shrink-0 text-st-body font-semibold text-ink">
+                    {`Останні етикетки замовлення № ${batchFull.orderId}: «${batchFull.article}» надруковано повністю — ${count(batchFull.quantity)} з ${count(batchFull.quantity)}.`}
+                </p>
+            )}
+
+            {/* The whole sentence the server built: how many of how
+                    many, what stopped, and what to do about it. */}
+            {note && (
+                <p role="status" className="shrink-0 text-st-body font-semibold text-warning">
+                    {note}
+                </p>
+            )}
+            {batch && owed.length > 0 && (
+                <StationButton
+                    className="shrink-0 self-start"
+                    isLoading={finish.isPending}
+                    onClick={() => finish.mutate(batch.run_id)}
+                >
+                    Надрукувати решту
+                </StationButton>
+            )}
+
+            {/* «ДР-6»: the table's labels from the server. F7: a
+                    server without them leaves this page's last run,
+                    the list of before. */}
+            <TableLabelsPane
+                variant="station"
+                labels={labels}
+                search={(digits) => productionApi.searchTableLabels(code, digits)}
+                reprint={(serial) => productionApi.reprint(serial, code)}
+                onReprinted={invalidateStation}
+                onPickRun={
+                    runOpen
+                        ? undefined
+                        : (runId) => {
+                              pick.show(runId);
+                              setFoldedRun(null);
+                              setFollowedId(runId);
+                              setPane('scan');
+                          }
+                }
+                isHeld={(serial) => outbox.rows.some((held) => held.serial === serial)}
+                fieldKeyDown={fieldKeyDown}
+                fallback={
+                    batch ? (
+                        <ul className="flex flex-col divide-y divide-line">
+                            {batch.units.map(({ serial }) => {
+                                const state = reprints[serial];
+                                const busy = reprint.isPending && reprint.variables === serial;
+                                const row = outbox.rows.some((held) => held.serial === serial)
+                                    ? HELD_ROW
+                                    : unitRow(serial, unitStates.data);
+                                return (
+                                    <li
+                                        key={serial}
+                                        className="flex flex-wrap items-center justify-between gap-x-[3vmin] gap-y-[0.5vmin] py-[1vmin]"
+                                    >
+                                        <span className="text-st-header font-semibold tnum text-ink">
+                                            {serialForPeople(serial)}
+                                        </span>
+                                        {row.text && (
+                                            <span
+                                                className={`text-st-body ${UNIT_ROW_TONE[row.tone]}`}
+                                            >
+                                                {row.text}
+                                            </span>
+                                        )}
+                                        {row.reprintable && (
+                                            <StationButton
+                                                size="header"
+                                                aria-label={`Передрукувати ${serialForPeople(serial)}`}
+                                                isLoading={busy}
+                                                onClick={() => reprint.mutate(serial)}
+                                            >
+                                                Передрукувати
+                                            </StationButton>
+                                        )}
+                                        {state && (
+                                            <p
+                                                role={state.ok ? 'status' : 'alert'}
+                                                className={`basis-full text-st-body ${state.ok ? 'text-success' : 'font-semibold text-danger'}`}
+                                            >
+                                                {state.text}
+                                            </p>
+                                        )}
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    ) : null
+                }
+            />
+        </section>
+    );
+
+    if (desk) {
+        const stageKind = view.effective_kind ?? view.workplace.station_kind;
+        const ownPane: DeskPane | null = defect.isOpen ? 'defect' : deskPane;
+        const body = deskBody({
+            runOpen: runBig,
+            refusalHeld,
+            product: productShown && subject !== null,
+            pane: ownPane,
+            batchWaiting: (view.batch?.waiting ?? 0) > 0,
+            restOnOrders,
+        });
+        /** A pane the person opens; pressed again, it closes. */
+        const openPane = (target: DeskOwnPane) => {
+            if (defect.isOpen) defect.close();
+            setProductShown(false);
+            setDeskPane((prev) => (prev === target ? null : target));
+        };
+        const closePane = () => setDeskPane(null);
+        const showProduct = () => {
+            setDeskPane(null);
+            setRestOnOrders(false);
+            setProductShown(true);
+        };
+        const otherProduct = () => {
+            create.reset();
+            setProductShown(false);
+            setDeskPane(pickTab === 'battery' ? 'products' : null);
+        };
+        const followedOrder = run?.order_id ? placed.find((o) => o.id === run.order_id) : undefined;
+        const followedItem = followedOrder?.items.find((i) => i.battery_id === run?.battery_id);
+        const printedId = run?.battery_id ?? tableLast?.id ?? null;
+        const printedCard =
+            printedId === null
+                ? undefined
+                : batteries.data?.find((b) => b.id === String(printedId));
+        const ordersMessage = orders.isPending
+            ? 'Завантаження замовлень…'
+            : !orders.data
+              ? stationErrorText(orders.error)
+              : placed.some(hasPrintLeft)
+                ? null
+                : mode === 'order'
+                  ? 'Замовлень у роботі немає. Зверніться до бригадира.'
+                  : 'Замовлень у роботі немає.';
+
+        let content: ReactNode = null;
+        let lead: ReactNode = null;
+        switch (body) {
+            case 'run':
+                content = run ? (
+                    <div className="flex min-h-0 flex-1 flex-col">
+                        <LabelRunCard
+                            control={{ ...runCtl, run }}
+                            variant="station"
+                            reprint={{ pick, canScan: true }}
+                        />
+                    </div>
+                ) : null;
+                break;
+            case 'refusal':
+                break;
+            case 'product':
+                content = subject ? (
+                    <DeskProduct
+                        key={`${subject.key}#${runCount}`}
+                        subject={subject}
+                        orderLine={
+                            subject.order && pickedOrder && pickedItem
+                                ? orderLeftLine(pickedOrder, pickedItem)
+                                : null
+                        }
+                        cellsFrom={view.cells_from}
+                        printing={create.isPending}
+                        error={runError(
+                            create.isError ? stationErrorText(create.error) : null,
+                            view.printer,
+                        )}
+                        onPrint={(quantity) =>
+                            create.mutate({
+                                batteryId: subject.batteryId,
+                                quantity,
+                                order:
+                                    subject.order && pickedItem
+                                        ? {
+                                              id: subject.order.id,
+                                              quantity: pickedItem.quantity,
+                                              article: subject.name,
+                                          }
+                                        : null,
+                            })
+                        }
+                        onOther={otherProduct}
+                        fieldKeyDown={fieldKeyDown}
+                        stage={stageKind}
+                        defaultRun={orders.data?.label_run_default_quantity}
+                    />
+                ) : null;
+                break;
+            case 'products':
+                lead = (
+                    <>
+                        <DeskButton size="small" onClick={closePane}>
+                            До замовлень
+                        </DeskButton>
+                        <h2 className="min-w-0 truncate text-dk-head font-semibold text-ink">
+                            Оберіть виріб
+                        </h2>
+                    </>
+                );
+                content = (
+                    <DeskProducts
+                        batteries={batteries.data ?? []}
+                        message={
+                            batteries.isPending
+                                ? 'Завантаження списку батарей…'
+                                : !batteries.data
+                                  ? stationErrorText(batteries.error)
+                                  : batteries.data.length === 0
+                                    ? 'Батарей у виробництві немає.'
+                                    : null
+                        }
+                        currentId={current ? String(current.id) : null}
+                        lastId={lastOffer ? String(lastOffer.id) : null}
+                        onPick={(id) => {
+                            setDeskTab('battery');
+                            pickBattery(id);
+                            showProduct();
+                        }}
+                    />
+                );
+                break;
+            case 'reprint':
+                content = (
+                    <div className="flex min-h-0 flex-1 flex-col gap-[1.33vmin]">
+                        <div className="flex h-dk-target shrink-0 items-center justify-between">
+                            <h2 className="text-dk-title font-bold text-ink">Передрукувати</h2>
+                            <DeskButton size="small" onClick={closePane}>
+                                Закрити
+                            </DeskButton>
+                        </div>
+                        {reprintSection}
+                    </div>
+                );
+                break;
+            case 'defect':
+                content = (
+                    <DeskDefect
+                        serial={defect.serial}
+                        setSerial={defect.setSerial}
+                        lastSerial={lastSerialOf(feedback, lastScan)}
+                        isPending={defect.isPending}
+                        error={defect.error}
+                        onSubmit={defect.submit}
+                        onCancel={defect.close}
+                        fieldKeyDown={fieldKeyDown}
+                    />
+                );
+                break;
+            case 'day':
+                content = <DeskDay code={code} view={view} onClose={closePane} />;
+                break;
+            case 'person':
+                content = chrome ? (
+                    <DeskPersonPane view={view} chrome={chrome} onClose={closePane} />
+                ) : null;
+                break;
+            case 'after-print':
+                content = view.batch ? (
+                    <div className="flex min-h-0 flex-1 flex-col gap-[1.66vmin]">
+                        <DeskAfterPrint
+                            batch={view.batch}
+                            asked={
+                                run && !runOpen
+                                    ? { requested: run.requested, printed: run.printed }
+                                    : null
+                            }
+                            article={run?.battery_name ?? tableLast?.name ?? null}
+                            color={printedCard?.color ?? null}
+                            orderLine={
+                                followedOrder && followedItem
+                                    ? orderLeftLine(followedOrder, followedItem)
+                                    : null
+                            }
+                        />
+                        <div className="flex shrink-0 items-stretch gap-[1.66vmin]">
+                            <DeskButton onClick={() => setRestOnOrders(true)}>
+                                До замовлень
+                            </DeskButton>
+                            {run && !runOpen && (
+                                <DeskButton
+                                    onClick={() => {
+                                        pick.show(run.run_id);
+                                        setFoldedRun(null);
+                                    }}
+                                >
+                                    Вийшли не всі
+                                </DeskButton>
+                            )}
+                            {subject && (
+                                <DeskButton tone="go" onClick={showProduct}>
+                                    Друкувати ще
+                                </DeskButton>
+                            )}
+                        </div>
+                    </div>
+                ) : null;
+                break;
+            case 'orders':
+                content = (
+                    <div className="flex min-h-0 flex-1 flex-col gap-[1.66vmin]">
+                        {orderFull && !subject && (
+                            <p
+                                role="status"
+                                className="shrink-0 text-dk-body font-semibold text-ink"
+                            >
+                                {wholeOrderPrinted
+                                    ? `Замовлення № ${orderFull.orderId} закрито для друку: «${orderFull.article}», надруковано всі ${count(orderFull.quantity)} шт. Потрібно ще: зверніться до керівника зміни або старшого.`
+                                    : `Замовлення № ${orderFull.orderId}: «${orderFull.article}» надруковано повністю. Виберіть інший виріб цього замовлення.`}
+                            </p>
+                        )}
+                        <DeskOrders
+                            orders={placed}
+                            message={ordersMessage}
+                            onPick={(order, item) => {
+                                setDeskTab('orders');
+                                pickOrderItem(order.id, item.battery_id);
+                                showProduct();
+                            }}
+                        />
+                        {(hasReprints || mode === 'both') && (
+                            <div className="flex shrink-0 items-stretch gap-[1.66vmin]">
+                                {hasReprints && (
+                                    <DeskButton onClick={() => openPane('reprint')}>
+                                        Передрукувати
+                                    </DeskButton>
+                                )}
+                                <span className="flex-1" />
+                                {mode === 'both' && (
+                                    <DeskButton onClick={() => openPane('products')}>
+                                        За виробом
+                                    </DeskButton>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                );
+                break;
+        }
+
+        return (
+            <StationDesk
+                view={view}
+                lead={lead}
+                body={content}
+                feedback={scanFeedback}
+                feedbackShown={body === 'refusal'}
+                person={
+                    <DeskPerson
+                        view={view}
+                        lastScan={lastScan}
+                        clock={chrome?.clock ?? ''}
+                        pane={
+                            defect.isOpen
+                                ? 'defect'
+                                : deskPane === 'day' || deskPane === 'person'
+                                  ? deskPane
+                                  : null
+                        }
+                        onDefect={() => {
+                            setDeskPane(null);
+                            setProductShown(false);
+                            defect.open();
+                        }}
+                        onDay={() => openPane('day')}
+                        onCabinet={() => chrome?.openCabinet()}
+                        onPerson={() => openPane('person')}
+                    />
+                }
+            />
+        );
+    }
+
     return (
         <>
             <StationWorkArea view={view}>
@@ -730,25 +1203,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                         </div>
                     )}
                     <div className={runBig ? 'hidden' : 'h-full min-h-0 flex-1'}>
-                        <LastScanFeedback
-                            feedback={feedback}
-                            lastScan={lastScan}
-                            notice={notice}
-                            sitting={sitting}
-                            counters={
-                                view.binding
-                                    ? []
-                                    : [
-                                          {
-                                              label: `${eventStageLabel('assembled')} на цьому столі сьогодні`,
-                                              value: view.today.assembled,
-                                          },
-                                      ]
-                            }
-                            idle={pane === 'scan' && freeTile ? <LoginQrTile /> : undefined}
-                            foundAt="assembly"
-                            stage={view.effective_kind ?? view.workplace.station_kind}
-                        />
+                        {scanFeedback}
                     </div>
                 </div>
 
@@ -942,120 +1397,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                     </div>
                 )}
 
-                {!runOpen && pane === 'batch' && (
-                    <section
-                        aria-label="Надруковані етикетки"
-                        className="flex h-full min-h-0 flex-1 flex-col gap-[1.5vmin] rounded-lg border border-line bg-surface px-[2.5vmin] py-[2vmin]"
-                    >
-                        {batch && (
-                            <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-[3vmin] gap-y-[0.5vmin]">
-                                <span className="overline">
-                                    {`Надіслано на друк: ${batch.printer_label}`}
-                                </span>
-                                <p className="text-st-body text-ink-muted">{batch.battery.name}</p>
-                            </div>
-                        )}
-                        {batchFull && (
-                            <p className="shrink-0 text-st-body font-semibold text-ink">
-                                {`Останні етикетки замовлення № ${batchFull.orderId}: «${batchFull.article}» надруковано повністю — ${count(batchFull.quantity)} з ${count(batchFull.quantity)}.`}
-                            </p>
-                        )}
-
-                        {/* The whole sentence the server built: how many of how
-                            many, what stopped, and what to do about it. */}
-                        {note && (
-                            <p
-                                role="status"
-                                className="shrink-0 text-st-body font-semibold text-warning"
-                            >
-                                {note}
-                            </p>
-                        )}
-                        {batch && owed.length > 0 && (
-                            <StationButton
-                                className="shrink-0 self-start"
-                                isLoading={finish.isPending}
-                                onClick={() => finish.mutate(batch.run_id)}
-                            >
-                                Надрукувати решту
-                            </StationButton>
-                        )}
-
-                        {/* «ДР-6»: the table's labels from the server. F7: a
-                            server without them leaves this page's last run,
-                            the list of before. */}
-                        <TableLabelsPane
-                            variant="station"
-                            labels={labels}
-                            search={(digits) => productionApi.searchTableLabels(code, digits)}
-                            reprint={(serial) => productionApi.reprint(serial, code)}
-                            onReprinted={invalidateStation}
-                            onPickRun={
-                                runOpen
-                                    ? undefined
-                                    : (runId) => {
-                                          pick.show(runId);
-                                          setFoldedRun(null);
-                                          setFollowedId(runId);
-                                          setPane('scan');
-                                      }
-                            }
-                            isHeld={(serial) => outbox.rows.some((held) => held.serial === serial)}
-                            fieldKeyDown={fieldKeyDown}
-                            fallback={
-                                batch ? (
-                                    <ul className="flex flex-col divide-y divide-line">
-                                        {batch.units.map(({ serial }) => {
-                                            const state = reprints[serial];
-                                            const busy =
-                                                reprint.isPending && reprint.variables === serial;
-                                            const row = outbox.rows.some(
-                                                (held) => held.serial === serial,
-                                            )
-                                                ? HELD_ROW
-                                                : unitRow(serial, unitStates.data);
-                                            return (
-                                                <li
-                                                    key={serial}
-                                                    className="flex flex-wrap items-center justify-between gap-x-[3vmin] gap-y-[0.5vmin] py-[1vmin]"
-                                                >
-                                                    <span className="text-st-header font-semibold tnum text-ink">
-                                                        {serialForPeople(serial)}
-                                                    </span>
-                                                    {row.text && (
-                                                        <span
-                                                            className={`text-st-body ${UNIT_ROW_TONE[row.tone]}`}
-                                                        >
-                                                            {row.text}
-                                                        </span>
-                                                    )}
-                                                    {row.reprintable && (
-                                                        <StationButton
-                                                            size="header"
-                                                            aria-label={`Передрукувати ${serialForPeople(serial)}`}
-                                                            isLoading={busy}
-                                                            onClick={() => reprint.mutate(serial)}
-                                                        >
-                                                            Передрукувати
-                                                        </StationButton>
-                                                    )}
-                                                    {state && (
-                                                        <p
-                                                            role={state.ok ? 'status' : 'alert'}
-                                                            className={`basis-full text-st-body ${state.ok ? 'text-success' : 'font-semibold text-danger'}`}
-                                                        >
-                                                            {state.text}
-                                                        </p>
-                                                    )}
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
-                                ) : null
-                            }
-                        />
-                    </section>
-                )}
+                {!runOpen && pane === 'batch' && reprintSection}
 
                 {/* «Р-27»: the table's last print job under whatever the
                     work area shows, while somebody holds the table. */}

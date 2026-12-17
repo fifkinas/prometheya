@@ -24,6 +24,8 @@ import { classifyScan } from './scans';
 import { sittingKey, useSittingReset } from './sitting';
 import { noEnterScanText, quotedScan, stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
+import { StationChromeContext, StationChromeLayer, useStationChrome } from './stationChrome';
+import { deskApplies, useLandscape } from './desk/deskLayout';
 import { forgetHomedCode, readHomedCode, readMovedOff, tableCodeFromScan } from './stationHoming';
 import StationInstructions from './StationInstructions';
 import { StationHelpProvider } from '@/features/guide/stationHelp';
@@ -526,27 +528,50 @@ function StationScreen({ code, view, isError, updatedAt, homing }: StationScreen
         () => ({ qr: loginQr, tableLabel, code, plan, posts, setTileShown }),
         [loginQr, tableLabel, code, plan, posts],
     );
+    // «Р-27w-1» (P-217 W2): the badge, the beat, the outbox and the windows,
+    // mounted once here whichever frame draws the screen.
+    const chrome = useStationChrome({
+        code,
+        view,
+        isLive,
+        isError,
+        updatedAt,
+        loginQr,
+        qrTileShown,
+        homing,
+    });
+    // W1: the assembly desk while somebody holds an assembly table, on a
+    // screen lying on its side; today's frame everywhere else.
+    const desk = deskApplies(view, useLandscape());
 
     return (
         <StationLoginContext.Provider value={login}>
-            {/* «ПГ-5b»: one sheet state for the header, the work and the
-                sheet, so «Що робити?» anywhere opens the sheet at a card. */}
-            <StationHelpProvider>
-                <StationHeader
-                    code={code}
-                    view={view}
-                    isLive={isLive}
-                    isError={isError}
-                    updatedAt={updatedAt}
-                    loginQr={loginQr}
-                    qrTileShown={qrTileShown}
-                    homing={homing}
-                />
-                <StationWork code={code} view={view} />
-                {/* «З-11»: the instructions for the current article and this
-                table's trade, as a sheet over the right edge. */}
-                <StationInstructions view={view} />
-            </StationHelpProvider>
+            <StationChromeContext.Provider value={chrome}>
+                {/* «ПГ-5b»: one sheet state for the header, the work and the
+                    sheet, so «Що робити?» anywhere opens the sheet at a card. */}
+                <StationHelpProvider>
+                    {/* The slot stays when the desk takes the screen, so the
+                        work below keeps its place and its state. */}
+                    {!desk && (
+                        <StationHeader
+                            code={code}
+                            view={view}
+                            isLive={isLive}
+                            isError={isError}
+                            updatedAt={updatedAt}
+                            loginQr={loginQr}
+                            qrTileShown={qrTileShown}
+                            homing={homing}
+                        />
+                    )}
+                    <StationWork code={code} view={view} desk={desk} />
+                    {/* «З-11»: the instructions for the current article and this
+                        table's trade, as a sheet over the right edge; the desk
+                        opens it from its own header. */}
+                    <StationInstructions view={view} edge={!desk} />
+                    <StationChromeLayer chrome={chrome} view={view} />
+                </StationHelpProvider>
+            </StationChromeContext.Provider>
         </StationLoginContext.Provider>
     );
 }
@@ -578,7 +603,15 @@ function HomingNotice({ homing }: { homing: StationHoming }) {
 }
 
 /** The table's own screen, chosen by what the table is for. */
-function StationWork({ code, view }: { code: string; view: StationView }) {
+function StationWork({
+    code,
+    view,
+    desk = false,
+}: {
+    code: string;
+    view: StationView;
+    desk?: boolean;
+}) {
     const { workplace } = view;
 
     if (!workplace.is_active) {
@@ -604,7 +637,7 @@ function StationWork({ code, view }: { code: string; view: StationView }) {
     // into the solderer who takes it next.
     switch (view.effective_kind) {
         case 'assembly':
-            return <AssemblyStation key="assembly" code={code} view={view} />;
+            return <AssemblyStation key="assembly" code={code} view={view} desk={desk} />;
         case 'welding':
         case 'soldering':
             return (
