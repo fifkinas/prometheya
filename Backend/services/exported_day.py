@@ -157,17 +157,17 @@ async def shipped_days(db: AsyncSession, dates: Iterable[date]) -> dict[date, di
         latest.setdefault(row.work_date, row)
     facts: dict[date, dict[str, Any]] = {}
     for day in sorted(exported):
-        row = latest.get(day)
+        last = latest.get(day)
         facts[day] = {
             "exported_at": (
-                to_kyiv(row.created_at).isoformat()
-                if row is not None and row.created_at is not None
+                to_kyiv(last.created_at).isoformat()
+                if last is not None and last.created_at is not None
                 else None
             ),
-            "triggered_by_name": row.triggered_by_name if row is not None else None,
-            "revision": row.revision if row is not None else None,
-            "next_revision": (row.revision + 1) if row is not None else 1,
-            "file_name": row.file_name if row is not None else None,
+            "triggered_by_name": last.triggered_by_name if last is not None else None,
+            "revision": last.revision if last is not None else None,
+            "next_revision": (last.revision + 1) if last is not None else 1,
+            "file_name": last.file_name if last is not None else None,
         }
     return facts
 
