@@ -12,9 +12,10 @@
         { "id": "work", "title": "Під час роботи" }
     ],
     "afterShift": {
-        "text": "Після зміни натисніть «Звільнити стіл» і відскануйте свій бейдж.",
+        "text": "Після зміни натисніть «Звільнити стіл» і відскануйте свій бейдж. На столі збирання ця кнопка в «Змінити людину».",
         "quotes": [
-            { "text": "Звільнити стіл", "file": "Frontend/src/features/stations/StationHeader.tsx" }
+            { "text": "Звільнити стіл", "file": "Frontend/src/features/stations/StationHeader.tsx" },
+            { "text": "Змінити людину", "file": "Frontend/src/features/stations/desk/DeskPerson.tsx" }
         ]
     },
     "home": {

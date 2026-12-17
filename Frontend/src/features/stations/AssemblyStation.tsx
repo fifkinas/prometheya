@@ -939,6 +939,24 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
             printedId === null
                 ? undefined
                 : batteries.data?.find((b) => b.id === String(printedId));
+        // Picture 05's «Друкувати ще»: the product in hand, or, on a screen
+        // opened after the print, the batch's own: its order line while it
+        // has labels left, else its article where the table may pick by one.
+        const printAgain: (() => void) | null = subject
+            ? showProduct
+            : followedOrder && followedItem && followedItem.remaining > 0
+              ? () => {
+                    setDeskTab('orders');
+                    pickOrderItem(followedOrder.id, followedItem.battery_id);
+                    showProduct();
+                }
+              : printedCard && mode !== 'order'
+                ? () => {
+                      setDeskTab('battery');
+                      pickBattery(printedCard.id);
+                      showProduct();
+                  }
+                : null;
         const ordersMessage = orders.isPending
             ? 'Завантаження замовлень…'
             : !orders.data
@@ -1109,8 +1127,8 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                                     Вийшли не всі
                                 </DeskButton>
                             )}
-                            {subject && (
-                                <DeskButton tone="go" onClick={showProduct}>
+                            {printAgain && (
+                                <DeskButton tone="go" onClick={printAgain}>
                                     Друкувати ще
                                 </DeskButton>
                             )}

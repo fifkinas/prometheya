@@ -39,6 +39,10 @@ function useBatteryReading(): { level: number; plugged: boolean | null } | null 
     return reading;
 }
 
+/** Letters of the longest word that still sit beside the initials. */
+const NAME_BESIDE_INITIALS = 9;
+/** Letters of the longest word drawn at the column's head size. */
+const NAME_AT_HEAD = 14;
 interface DeskPersonProps {
     view: StationView;
     lastScan: ScanEvent | null;
@@ -73,6 +77,12 @@ export default function DeskPerson({
     const person = view.binding;
     if (!person) return null;
     const [surname, ...given] = person.full_name.trim().split(/\s+/);
+    // W7: the name on two lines beside the initials. A word longer than the
+    // place beside them takes the column's whole width instead, and a very
+    // long one a step smaller; a double name breaks after its hyphen.
+    const longest = Math.max(...person.full_name.split(/[\s-]+/).map((word) => word.length));
+    const besideInitials = longest <= NAME_BESIDE_INITIALS;
+    const nameSize = longest <= NAME_AT_HEAD ? 'text-dk-head' : 'text-dk-body';
     const figure = dayFigure(view.day);
     const norm = normLines(view.day);
     const last = lastAction(view, lastScan);
@@ -99,17 +109,19 @@ export default function DeskPerson({
             </div>
 
             <div className="mt-[1.5vmin] flex shrink-0 items-start gap-[2vmin]">
-                <AvatarInitials
-                    name={person.full_name}
-                    className="size-dk-target shrink-0 rounded-full text-dk-body"
-                />
+                {besideInitials && (
+                    <AvatarInitials
+                        name={person.full_name}
+                        className="size-dk-target shrink-0 rounded-full text-dk-body"
+                    />
+                )}
                 <div className="min-w-0 flex-1">
-                    <p className="text-dk-head font-semibold text-ink [overflow-wrap:anywhere]">
+                    <p className={`${nameSize} font-semibold text-ink [overflow-wrap:break-word]`}>
                         <span className="block">{surname}</span>
                         {given.length > 0 && <span className="block">{given.join(' ')}</span>}
                     </p>
                     {person.post_label && (
-                        <p className="text-dk-body text-ink-muted [overflow-wrap:anywhere]">
+                        <p className="text-dk-body text-ink-muted [overflow-wrap:break-word]">
                             {person.post_label}
                         </p>
                     )}

@@ -19,33 +19,42 @@ interface DeskDayProps {
 /** Rows asked for before the list is measured, and wherever nothing measures. */
 const FIRST_LIMIT = 6;
 
+/** One press of «Раніше»: the server page it reads, where in it, and how many came before. */
+interface Step {
+    before: string | null;
+    within: number;
+    offset: number;
+}
+const FIRST_STEP: Step = { before: null, within: 0, offset: 0 };
+
 /**
  * «Р-27w-1» (P-217 W8, picture 13): «Мій день», the person's whole day at
  * every table, newest first. Prints with their numbers, what was assembled,
  * defects with the reason, breaks, sitting down and leaving. No money and no
  * refusals: the station shows a person their work, not their pay.
  *
- * As many rows as the box holds; «Раніше» asks the server for the rows before
- * the oldest one on screen, «Пізніше» goes back. Nothing scrolls.
+ * As many rows as the box holds; «Раніше» shows the next rows of the page in
+ * hand, and past its end asks the server for the rows before its oldest one;
+ * «Пізніше» goes back step by step. The server never splits rows of one
+ * moment across pages, so a page can be longer than asked: its rest is shown
+ * from the page, never asked again. Nothing scrolls.
  */
 export default function DeskDay({ code, view, onClose }: DeskDayProps) {
     const [boxRef, height] = useBoxHeight();
     const personId = view.binding?.worker_id ?? null;
-    // The `before` of every page turned so far; the last one is on screen.
-    const [cursors, setCursors] = useState<string[]>([]);
-    const [offsets, setOffsets] = useState<number[]>([]);
+    // Every press of «Раніше» so far; the last one is on screen.
+    const [steps, setSteps] = useState<Step[]>([]);
     // A table is shared: another person sitting down starts the list over
-    // (React's «information from previous renders» pattern, no effect).
+    // (state adjusted while rendering, no effect).
     const [pagesOf, setPagesOf] = useState(personId);
     if (pagesOf !== personId) {
         setPagesOf(personId);
-        setCursors([]);
-        setOffsets([]);
+        setSteps([]);
     }
     const row = vminPx(7.33, 44, 72);
-    const limit = Math.min(20, rowsThatFit(height, row, 0) ?? FIRST_LIMIT);
-    const before = cursors.at(-1) ?? null;
-    const offset = offsets.at(-1) ?? 0;
+    const fit = Math.max(1, rowsThatFit(height, row, 0) ?? FIRST_LIMIT);
+    const limit = Math.min(20, fit);
+    const { before, within, offset } = steps.at(-1) ?? FIRST_STEP;
 
     const feed = useQuery({
         queryKey: productionKeys.stationDay(code, personId, before, limit),
@@ -58,21 +67,22 @@ export default function DeskDay({ code, view, onClose }: DeskDayProps) {
     });
     // An answer about anybody but the person seated now is not drawn.
     const ours = feed.data?.person_id === personId;
-    const rows = ours ? (feed.data?.rows ?? []) : [];
+    const page = ours ? (feed.data?.rows ?? []) : [];
+    const rows = page.slice(within, within + fit);
+    const restOfPage = within + fit < page.length;
     const figure = dayFigure(view.day);
     const norm = normLines(view.day);
     const since = view.binding ? hm(view.binding.bound_at) : null;
 
     const earlier = () => {
-        const oldest = rows.at(-1);
+        const oldest = page.at(-1);
         if (!oldest) return;
-        setCursors((prev) => [...prev, oldest.at]);
-        setOffsets((prev) => [...prev, offset + rows.length]);
+        const next: Step = restOfPage
+            ? { before, within: within + fit, offset: offset + rows.length }
+            : { before: oldest.at, within: 0, offset: offset + rows.length };
+        setSteps((prev) => [...prev, next]);
     };
-    const later = () => {
-        setCursors((prev) => prev.slice(0, -1));
-        setOffsets((prev) => prev.slice(0, -1));
-    };
+    const later = () => setSteps((prev) => prev.slice(0, -1));
 
     return (
         <div className="flex min-h-0 flex-1 flex-col gap-[1.66vmin]">
@@ -158,14 +168,20 @@ export default function DeskDay({ code, view, onClose }: DeskDayProps) {
                             : 'Сьогодні ще нічого не зроблено'}
                     </p>
                 ) : (
-                    <ol aria-label="Мій день" className="flex flex-col">
+                    // One grid for every row (each row a subgrid), so the time,
+                    // the action and the amount take their own width in every
+                    // row alike and what is left goes to the article.
+                    <ol
+                        aria-label="Мій день"
+                        className="grid grid-cols-[auto_auto_minmax(0,1fr)_auto] gap-x-[2.66vmin]"
+                    >
                         {rows.map((entry, index) => {
                             const words = dayRowWords(entry);
                             return (
                                 <li
                                     key={`${entry.at}:${entry.kind}:${index}`}
                                     style={{ height: `${row}px` }}
-                                    className="grid grid-cols-[minmax(0,5em)_minmax(0,1.3fr)_minmax(0,1.6fr)_minmax(0,1fr)] items-center gap-x-[2vmin] border-b border-line text-dk-body"
+                                    className="col-span-4 grid grid-cols-subgrid items-center border-b border-line text-dk-body"
                                 >
                                     <span className="tnum text-ink-muted">{words.time}</span>
                                     <span className="truncate font-semibold text-ink">
@@ -182,12 +198,12 @@ export default function DeskDay({ code, view, onClose }: DeskDayProps) {
                 )}
             </div>
             <div className="flex min-h-dk-target shrink-0 items-center justify-end gap-[1.66vmin]">
-                {cursors.length > 0 && (
+                {steps.length > 0 && (
                     <DeskButton size="small" onClick={later}>
                         Пізніше
                     </DeskButton>
                 )}
-                {ours && feed.data?.has_more && (
+                {ours && (restOfPage || feed.data?.has_more) && (
                     <DeskButton size="small" onClick={earlier}>
                         Раніше
                     </DeskButton>
