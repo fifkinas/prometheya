@@ -411,8 +411,8 @@ describe("the person's rate", () => {
 
         // The block's current line is unchanged by a future entry.
         expect(await screen.findByText('Особиста: 200 ₴/год з 01.10.2026')).toBeInTheDocument();
-        const line = screen.getByText(/з 01\.11\.2099 —/);
-        expect(line).toHaveTextContent('з 01.11.2099 — 200 ₴/год · ще не діє');
+        const line = screen.getByText(/з 01\.11\.2099 -/);
+        expect(line).toHaveTextContent('з 01.11.2099 - 200 ₴/год · ще не діє');
         const buttons = screen.getAllByRole('button', { name: 'Скасувати запис' });
         expect(buttons).toHaveLength(1);
         await userEvent.click(buttons[0]!);

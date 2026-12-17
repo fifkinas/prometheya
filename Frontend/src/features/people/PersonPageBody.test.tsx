@@ -598,7 +598,7 @@ describe('the person page post change resets rights', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         expect(
-            await screen.findByText(/Це ваш власний профіль — ваша сесія завершиться/),
+            await screen.findByText(/Це ваш власний профіль - ваша сесія завершиться/),
         ).toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Скасувати' }));
         expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
@@ -1195,7 +1195,7 @@ describe('the person page self-marking switch', () => {
  * save — and travel with the save that follows.
  */
 describe('the person page stealth paperwork', () => {
-    const levelThree = 'Стелс 3 — повний стелс (табелі, рейтинг, розсилки)';
+    const levelThree = 'Стелс 3 - повний стелс (табелі, рейтинг, розсилки)';
 
     it('asks for a reason as soon as a level is picked', async () => {
         renderDossier({ canManageSystem: true });
