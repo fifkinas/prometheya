@@ -1287,10 +1287,11 @@ class ProductionOrderFile(Base):
 
     In the database like `catalog_media`, so the nightly dump carries it and
     there is no second thing to back up. 5 MiB a file, ten an order (the
-    second is the service's count). The type is read from the bytes when the
-    file arrives, never from its name; `data` is deferred so the order page's
-    list of files loads no bytes. A truck's waybill scan is a file of kind
-    `waybill` with its `truck_id` («ЗВ-6»): three a truck, outside the ten.
+    second is the service's count); 10 MiB since «ЗВ-16». The type is read
+    from the bytes when the file arrives, never from its name; `data` is
+    deferred so the order page's list of files loads no bytes. A truck's
+    waybill scan is a file of kind `waybill` with its `truck_id` («ЗВ-6»):
+    three live a truck, outside the ten.
     """
 
     __tablename__ = "production_order_files"
@@ -1314,6 +1315,12 @@ class ProductionOrderFile(Base):
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # «ЗВ-16»: a waybill scan taken off with its reason. A status, never a
+    # delete («Ш»): the bytes stay, the file stays listed struck through, and
+    # it leaves the three a truck holds and the register's clip.
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    void_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
 
     __table_args__ = (
         CheckConstraint(
@@ -1324,7 +1331,14 @@ class ProductionOrderFile(Base):
             "(kind = 'waybill') = (truck_id IS NOT NULL)",
             name="ck_production_order_files_waybill_truck",
         ),
-        CheckConstraint("size_bytes BETWEEN 1 AND 5242880", name="ck_production_order_files_size"),
+        CheckConstraint("size_bytes BETWEEN 1 AND 10485760", name="ck_production_order_files_size"),
+        # Only a truck's scan is taken off, and it says why; a live file says nothing.
+        CheckConstraint(
+            "(voided_at IS NULL AND void_reason IS NULL) OR "
+            "(voided_at IS NOT NULL AND truck_id IS NOT NULL AND void_reason IS NOT NULL "
+            "AND char_length(btrim(void_reason)) >= 1)",
+            name="ck_production_order_files_void",
+        ),
         ForeignKeyConstraint(
             ["truck_id", "order_id"],
             ["production_order_trucks.id", "production_order_trucks.order_id"],

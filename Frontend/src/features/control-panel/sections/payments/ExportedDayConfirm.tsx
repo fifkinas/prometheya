@@ -6,7 +6,7 @@ import { hours } from '@/features/control-panel/sections/payments/payments.utils
 import { money } from '@/lib/money';
 
 /** The server's floor for the reason (services/exported_day.py, MIN_REASON). */
-const MIN_REASON = 5;
+export const MIN_REASON = 5;
 
 const TEXTAREA =
     'w-full resize-y rounded-md border border-line bg-surface-raised/50 px-4 py-3 text-base text-ink outline-none transition-colors focus:border-accent';
@@ -36,8 +36,17 @@ function markText(mark: DayExported['before']): string {
 
 interface ExportedDayConfirmProps {
     facts: DayExported;
-    pending: boolean;
-    onConfirm: (reason: string) => void;
+    pending?: boolean;
+    /** The block's own button. Left out, the block has none («Р-27y»). */
+    onConfirm?: (reason: string) => void;
+    /**
+     * «Р-27y» (P-228 D3): the reason held by the window that owns the press.
+     * Given, the block is a part of that window's form: no button of its own
+     * (the window's «Зберегти …» is the one press), and no alert role, since
+     * it stands open before anything was refused.
+     */
+    reason?: string;
+    onReasonChange?: (reason: string) => void;
 }
 
 /**
@@ -51,8 +60,17 @@ interface ExportedDayConfirmProps {
  * it: this block IS the confirmation, and a second dialog would ask the same
  * question twice.
  */
-export default function ExportedDayConfirm({ facts, pending, onConfirm }: ExportedDayConfirmProps) {
-    const [reason, setReason] = useState('');
+export default function ExportedDayConfirm({
+    facts,
+    pending = false,
+    onConfirm,
+    reason: heldReason,
+    onReasonChange,
+}: ExportedDayConfirmProps) {
+    const [ownReason, setOwnReason] = useState('');
+    const inline = onReasonChange !== undefined;
+    const reason = inline ? (heldReason ?? '') : ownReason;
+    const setReason = inline ? onReasonChange : setOwnReason;
     const reasonId = useId();
     const file = facts.files.find((f) => f.name)?.name;
     const who = facts.triggered_by_name ?? 'автоматично';
@@ -64,7 +82,7 @@ export default function ExportedDayConfirm({ facts, pending, onConfirm }: Export
 
     return (
         <div
-            role="alert"
+            role={inline ? undefined : 'alert'}
             className="flex flex-col gap-3 rounded-lg border border-danger/40 bg-danger/5 p-4"
         >
             <p className="text-sm font-semibold text-ink">
@@ -106,14 +124,16 @@ export default function ExportedDayConfirm({ facts, pending, onConfirm }: Export
                 />
             </div>
 
-            <Button
-                variant="danger"
-                disabled={!ready}
-                isLoading={pending}
-                onClick={() => onConfirm(reason.trim())}
-            >
-                Перезаписати і сформувати корекцію №{facts.next_revision}
-            </Button>
+            {onConfirm && (
+                <Button
+                    variant="danger"
+                    disabled={!ready}
+                    isLoading={pending}
+                    onClick={() => onConfirm(reason.trim())}
+                >
+                    Перезаписати і сформувати корекцію №{facts.next_revision}
+                </Button>
+            )}
         </div>
     );
 }

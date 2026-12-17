@@ -542,10 +542,12 @@ async def test_files_are_typed_by_their_bytes_capped_and_served_as_attachments(
 
     too_big = await client.post(
         url,
-        files={"file": ("big.pdf", b"%PDF-" + b"0" * (5 * 1024 * 1024), "application/pdf")},
+        files={"file": ("big.pdf", b"%PDF-" + b"0" * (10 * 1024 * 1024), "application/pdf")},
         headers=headers,
     )
     assert too_big.status_code == 413
+    # An order's own paper is no waybill to photograph («ЗВ-16»).
+    assert too_big.json()["detail"] == "Файл більший за 10 МБ. Зменшіть його або зробіть PDF."
 
     file_id = invoice.json()["data"]["id"]
     download = await client.get(f"{url}/{file_id}", headers=headers)

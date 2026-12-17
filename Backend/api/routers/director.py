@@ -2669,9 +2669,13 @@ async def payments_worker(
     Archived people answer this route exactly like anybody else. Settling
     somebody who has left is the main thing it is for.
     """
-    data = await payments.worker_payments(db, worker_id, month)
+    data = await payments.worker_payments(db, worker_id, month, shipped_facts=True)
     # «M2-21a»: the panel draws no control the routes below would refuse.
     data["worker"]["own_hours_locked"] = own_hours_locked(current_user, worker_id)
+    # «Р-27y»: whether a shipped day's window offers the reason and the press,
+    # or says who may change it. A read of the reader's right; the write's gate
+    # (`exported_day.pass_exported_day`) is unchanged.
+    data["may_correct_exported"] = exported_day.may_correct(current_user)
     return {"status": "success", "data": data}
 
 

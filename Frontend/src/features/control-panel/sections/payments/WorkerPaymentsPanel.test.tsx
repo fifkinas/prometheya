@@ -587,9 +587,7 @@ describe('a day opened from the calendar', () => {
         const hoursField = screen.getByLabelText('Годин:');
         await userEvent.clear(hoursField);
         await userEvent.type(hoursField, '6');
-        await userEvent.click(
-            screen.getByRole('button', { name: 'Перезаписати явку в усіх бригадирів' }),
-        );
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти 6\u00A0год' }));
 
         await waitFor(() =>
             expect(directorApi.overrideDayAttendance).toHaveBeenCalledWith(7, '2026-08-04', {
@@ -636,7 +634,7 @@ describe('a day opened from the calendar', () => {
             await screen.findByRole('button', { name: 'Змінити день 04.08.2026' }),
         );
 
-        expect(screen.getByText(/Хто відмітив — не записано/)).toBeInTheDocument();
+        expect(screen.getByText(/Хто відмітив, не записано/)).toBeInTheDocument();
     });
 
     it("relays the server's refusal in its own words", async () => {
@@ -648,9 +646,7 @@ describe('a day opened from the calendar', () => {
         await userEvent.click(
             await screen.findByRole('button', { name: 'Відкрити день 20.08.2026' }),
         );
-        await userEvent.click(
-            screen.getByRole('button', { name: 'Перезаписати явку в усіх бригадирів' }),
-        );
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти 9\u00A0год' }));
 
         expect(await screen.findByText('Немає змін за цю дату')).toBeInTheDocument();
     });
@@ -792,8 +788,8 @@ describe('the calendar is the picker («Щ-7»)', () => {
         // The tick in the corner: the pick is never carried by colour alone.
         expect(within(cell('03.08.2026')).getByTestId('cell-tick')).toBeInTheDocument();
         expect(screen.getAllByRole('checkbox')[0]).toBeChecked();
-        // The press picked; it did not open the day's correction.
-        expect(screen.queryByRole('button', { name: /Перезаписати явку/ })).toBeNull();
+        // The press picked; it did not open the day's window.
+        expect(screen.queryByRole('dialog')).toBeNull();
 
         await pick('03.08.2026');
         expect(cell('03.08.2026')).toHaveAttribute('aria-pressed', 'false');
@@ -815,9 +811,83 @@ describe('the calendar is the picker («Щ-7»)', () => {
             await screen.findByRole('button', { name: 'Відкрити день 04.08.2026' }),
         );
         expect(screen.getByText(/Оплачено:/)).toBeInTheDocument();
-        expect(screen.getByText(/Чек №9: 3 дн\. — 01\.08, 02\.08, 04\.08\.2026/)).toHaveTextContent(
+        expect(screen.getByText(/Чек №9: 3 дн\. · 01\.08, 02\.08, 04\.08\.2026/)).toHaveTextContent(
             '4 320',
         );
+    });
+
+    it('says the last pressed day under the calendar, also when the press took the tick away', async () => {
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({
+                ...gapped(),
+                days: gapped().days.map((one) =>
+                    one.date === '2026-08-03' ? { ...one, marked_by: 'Шпак Жанна' } : one,
+                ),
+            }),
+        );
+        renderPanel(true, true);
+        await screen.findByText(/Не оплачено/);
+        expect(screen.queryByTestId('pressed-day')).toBeNull();
+
+        await pick('03.08.2026');
+        const line = screen.getByTestId('pressed-day');
+        expect(line).toHaveTextContent(
+            'понеділок, 3 серпня · 8 год × 180 ₴ = 1 440 ₴ · Явка: Шпак Жанна',
+        );
+        await pick('06.08.2026');
+        expect(screen.getByTestId('pressed-day')).toHaveTextContent(
+            /^четвер, 6 серпня · 8 год × 180 ₴ = 1 000 ₴/,
+        );
+        // The press that takes the tick away still moves the line to its day.
+        await pick('03.08.2026');
+        expect(cell('03.08.2026')).toHaveAttribute('aria-pressed', 'false');
+        expect(screen.getByTestId('pressed-day')).toHaveTextContent(/^понеділок, 3 серпня/);
+
+        await userEvent.click(
+            within(screen.getByTestId('pressed-day')).getByRole('button', {
+                name: 'Змінити години',
+            }),
+        );
+        const dialog = await screen.findByRole('dialog', { name: 'Понеділок, 3 серпня' });
+        expect(within(dialog).getByLabelText('Годин:')).toHaveValue(8);
+        expect(within(dialog).getByTestId('pay-day-change')).toHaveTextContent(
+            'Було 8 год, 1 440 ₴. Стане 8 год × 180 ₴ = 1 440 ₴.',
+        );
+    });
+
+    it('a shipped day opened from the line asks its reason in the same window', async () => {
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({
+                ...gapped(),
+                days: gapped().days.map((one) =>
+                    one.date === '2026-08-03' ? { ...one, exported: true } : one,
+                ),
+                shipped_days: {
+                    '2026-08-03': {
+                        exported_at: '2026-08-03T17:40:00+03:00',
+                        triggered_by_name: null,
+                        revision: 1,
+                        next_revision: 2,
+                        file_name: 'Табель_03.08.2026.xlsx',
+                    },
+                },
+                may_correct_exported: true,
+            }),
+        );
+        renderPanel(true, true);
+        await pick('03.08.2026');
+        await userEvent.click(screen.getByRole('button', { name: 'Змінити години' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Понеділок, 3 серпня' });
+        expect(within(dialog).getByText(/Табель за 03\.08\.2026 зведено/)).toBeVisible();
+        expect(within(dialog).getByLabelText('Причина')).toBeVisible();
+        expect(within(dialog).getByRole('button', { name: 'Зберегти 8\u00A0год' })).toBeDisabled();
+    });
+
+    it('a reader sees the pressed day without «Змінити години»', async () => {
+        renderPanel();
+        await pick('05.08.2026');
+        expect(screen.getByTestId('pressed-day')).toHaveTextContent(/^середа, 5 серпня/);
+        expect(screen.queryByRole('button', { name: 'Змінити години' })).toBeNull();
     });
 
     it('picks the two owed days of a drag over owed, paid, owed — and opens nothing', async () => {
@@ -912,7 +982,7 @@ describe('the calendar is the picker («Щ-7»)', () => {
 
         const dialog = await screen.findByRole('dialog');
         expect(
-            within(dialog).getByText('Іваненко Іван Іванович: 2 дн. — 03.08, 06.08.2026'),
+            within(dialog).getByText('Іваненко Іван Іванович: 2 дн., 03.08, 06.08.2026'),
         ).toBeInTheDocument();
         expect(within(dialog).getByText(/До оплати: 2\s440\s₴\./)).toBeInTheDocument();
         expect(within(dialog).queryByText(/лише обрані дні/)).toBeNull();
@@ -926,7 +996,7 @@ describe('the calendar is the picker («Щ-7»)', () => {
             ),
         );
         expect(
-            await screen.findByText(/Оплачено 2 дн\. за 03\.08, 06\.08\.2026 — 2\s440\s₴/),
+            await screen.findByText(/Оплачено 2 дн\. за 03\.08, 06\.08\.2026: 2\s440\s₴/),
         ).toBeInTheDocument();
     });
 });
@@ -951,14 +1021,14 @@ describe('WorkerPaymentsPanel and the date payouts are recorded from', () => {
         const { container } = renderPanel();
 
         expect(
-            await screen.findByText('Виплати в системі не ведуться — борг не рахується.'),
+            await screen.findByText('Виплати в системі не ведуться - борг не рахується.'),
         ).toBeInTheDocument();
         expect(screen.queryByText('Усі відпрацьовані дні оплачені')).toBeNull();
         expect(container).not.toHaveTextContent(/не оплачено/i);
         expect(screen.getByText(/до обліку виплат/)).toBeInTheDocument();
         await userEvent.click(
             screen.getByRole('button', {
-                name: 'Обрати день 04.08.2026 до оплати — до обліку виплат',
+                name: 'Обрати день 04.08.2026 до оплати, до обліку виплат',
             }),
         );
         expect(payBar(1)).toBeEnabled();

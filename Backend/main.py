@@ -1009,7 +1009,10 @@ CONSTRAINT_MESSAGES = {
     ),
     "ck_production_order_revisions_revision": "Номер зміни замовлення не буває від'ємним",
     "ck_production_order_files_kind": "Файл замовлення — накладна, ТТН або інший",
-    "ck_production_order_files_size": "Файл до 5 МБ",
+    "ck_production_order_files_size": "Файл більший за 10 МБ. Зменшіть його й завантажте знову.",
+    "ck_production_order_files_void": (
+        "Прибрати можна лише файл ТТН відправки, і лише з причиною. Вкажіть причину й повторіть"
+    ),
     # «ЗВ-6»: a truck is a row and carries its waybill. The acts check first; these are floors.
     "ck_production_order_files_waybill_truck": (
         "Файл ТТН належить відправці, інші файли — замовленню"

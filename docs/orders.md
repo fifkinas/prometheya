@@ -19,6 +19,7 @@ this file describes what is built and grows with each item.
 | У-7 | the write-off by the assembly scan, behind a «Склад» switch (off until the owner switches it on after a stocktake) | deployed 03.10.2026 |
 | ЗВ-1 | shipments by the truck: a count per article capped by the shelf, the order closes itself, a void reopens it (migration `c7e2a9f4b318`) | on dev 15.11.2026 |
 | ЗВ-6 | a truck is a row: its number in the order, its waybill number and up to three scans (migration `f2b7d9c4a518`) | on dev 07.12.2026 |
+| ЗВ-16 | the register's «Додати ТТН» takes the number, files or both in one form; 10 MiB a file; a scan is taken off with its reason, never deleted (migration `c3e8f1a6b924`) | on dev 17.12.2026 |
 | У-9b | the server side of the new order form (P-167): the draft's date, place and pushed-late orders on the check, the clean term, one press one order (migration `b4e8a2d6c915`), the customers, a refusal's field | on dev 25.11.2026 |
 | У-2c | money on the order — a price per item and a total | not built: the owner's word; needs a new migration after `b7e3d9a2c614` (`e5b8c2f7a931` is on the plant, so it cannot be amended in place) |
 
@@ -114,7 +115,7 @@ adds one with `changes` (`[{field, battery_id?, old, new}]`) and an optional
 are composed on the server (`order_reads.change_line`) and shared by the panel
 and Telegram, so the two cannot say it differently.
 
-`production_order_files` — `invoice` or `other`, ≤ 5 MiB, ≤ 10 an order, kept
+`production_order_files`: `invoice` or `other`, ≤ 10 MiB (5 until «ЗВ-16»), ≤ 10 an order, kept
 as bytea like `catalog_media` (the nightly dump carries them; the weight is in
 `docs/backups.md`).
 
@@ -127,7 +128,7 @@ as bytea like `catalog_media` (the nightly dump carries them; the weight is in
 | correct | `MANAGE_ORDERS` | cancelled; a quantity below what was sent («ЗВ-1») or what is made; removing an article that has made packs or any shipment row; nothing changed. On a shipped order it is the continue («ЗВ-7»): refused when nothing more is owed or a past term is kept |
 | cancel | the placer while nothing is made; `APPROVE_ORDERS` any time | no reason; shipped or cancelled |
 | ship («Відвантажено», kept for an old tab since «ЗВ-1») | `APPROVE_ORDERS` | any article with `ready < quantity` — the sentence names the article and the count; on a short route — the order's own («ЗВ-5») — it names the stage, «… — відвантажити можна після етапу «{stage}» решти». The shipment stores `shipped_stage` (CHECK `ck_production_orders_shipped_stage`) and its journal line adds «, готовність за етапом «{stage}»» when it is not ВТК |
-| attach a file | `MANAGE_ORDERS` | cancelled; over 5 MiB; empty; not PDF / PNG / JPEG / xlsx / docx by its bytes; the eleventh |
+| attach a file | `MANAGE_ORDERS` | cancelled; over 10 MiB («Файл більший за 10 МБ. Зменшіть його або зробіть PDF.»); empty; not PDF / PNG / JPEG / xlsx / docx by its bytes; the eleventh |
 | delete a file | `MANAGE_ORDERS` | the order is not in work — a shipped order keeps its papers |
 
 Every refusal is a Ukrainian sentence from `order_service`; the panel draws it
@@ -304,18 +305,27 @@ is no debt.
 gains `waybill`, and CHECK `ck_production_order_files_waybill_truck` holds
 `(kind = 'waybill') = (truck_id IS NOT NULL)`. At most three a truck
 (`TRUCK_FILES_MAX`, «До однієї відправки можна додати не більше трьох файлів
-ТТН»), 5 MiB each, the same `sniff` allowlist; they do not count in the order's
+ТТН»), 10 MiB each since «ЗВ-16», the same `sniff` allowlist; they do not count in the order's
 ten and never appear in the order's own «Файли» (`order_detail.files` holds
 only `truck_id IS NULL`; the order-file routes cannot reach a scan by its id).
 Attached at sending or any time later while the order is not cancelled;
-deleted only while the order is in work — a shipped order keeps its papers.
+taken off only while the order is in work, a shipped order keeps its papers.
+Since «ЗВ-16» a scan taken off is never deleted (below); only live scans count
+in the three, in «без ТТН» and in the register. A scan taken off keeps its
+bytes, so a truck carries twelve scans in all, the ones taken off included
+(`TRUCK_FILES_EVER_MAX`, ≈ 120 MiB), else upload, take off and upload again
+would grow the database without end; the thirteenth is refused with
+`TRUCK_FILES_SPENT`, and the number is still typed. Both counts run under the
+order's and the truck's row locks (`test_concurrency.py` races two uploads at
+the eleventh). The order's own papers need no such bound: their delete is real
+and their ten count every row.
 
 | act | who | refused when |
 |---|---|---|
 | the number (`PUT /orders/{id}/trucks/{tid}/waybill`, `{number}`; null or blank clears) | `APPROVE_ORDERS` or `MANAGE_ORDERS` | over 40; the order is cancelled («Замовлення скасовано — ТТН до нього не додаються»); the truck is not of this order (404, «Відправку не знайдено в цьому замовленні»). The same value again changes nothing and writes nothing |
-| a scan (`POST /orders/{id}/trucks/{tid}/files`) | either right | empty, over 5 MiB (413), not an allowed type; cancelled; not of this order; a fourth scan (409) |
+| a scan (`POST /orders/{id}/trucks/{tid}/files`) | either right | empty, over 10 MiB (413, «Файл більший за 10 МБ. Зменшіть його або сфотографуйте ТТН.»), not an allowed type; cancelled; not of this order; a fourth live scan (409) |
 | read a scan (`GET …/files/{fid}`) | either right | the file is not of this truck of this order (404) |
-| delete a scan (`DELETE …/files/{fid}`) | either right | the order is not in work (409); not of this truck (404) |
+| take a scan off (`POST …/files/{fid}/void`, `{reason}`; «ЗВ-16», it replaced the `DELETE` of «ЗВ-6», which now answers 405) | either right | no reason (422); over 300; the order is not in work (409); already taken off (409, who and when); not of this truck (404) |
 
 **Two requests, one press** (T4). The form sends the truck (JSON, with the
 number); the answer names it (`truck: {id, number}` beside `data`), and the
@@ -331,17 +341,51 @@ name it: «Замовлення № N (customer), відправка № k: ві
 (customer), відправка № k: …». A number or a scan added later writes the journal
 only: «Замовлення № N (customer), відправка № k: ТТН № «X»», «…: ТТН: «X» → «Y»»
 («→ —» when cleared), «…: додано файл ТТН «name»», «…: видалено файл ТТН «name»».
+Since «ЗВ-16» the last one reads «…: прибрано файл ТТН «name»: {причина}».
 
 **What a viewer may press.** `acts.may_waybill` — either right and the order not
-cancelled; `acts.may_delete_waybill_file` — either right and the order in work.
+cancelled; `acts.may_delete_waybill_file`: either right and the order in work
+(since «ЗВ-16» it means «may take a scan off»; the key kept its name so an
+older panel still reads it).
 
 **The page** (T6). «Відправки» is drawn by truck, newest first (`order.trucks`):
 «Відправка № k · {дата о час} · {хто}», its article rows (a void stays per row,
 «Скасувати» as before), the note, then «ТТН № {номер}» with the scans by name, or
 «ТТН не додано»; for `may_waybill`: «Додати ТТН» / «Змінити номер» (in place,
-«Зберегти номер»), «Додати файл»; «Видалити файл» asks first. A truck whose every
+«Зберегти номер»), «Додати файл»; «Прибрати» takes its reason in place and the
+scan stays, struck through, with «Прибрано {коли} · {хто}: {причина}», still
+opening («ЗВ-16»). A truck whose every
 row is voided reads «Відправку № k скасовано» and keeps its waybill; it offers
 no new scan. A server without `trucks` keeps the flat list of rows.
+
+### The waybill in the register: number, files or both («ЗВ-16», 17.12.2026)
+
+Plan P-215 («DESIGN 16.12.2026»). «Додати ТТН» on a register row
+(`orders/shipments/TruckRow.tsx`, `WaybillAdd`) is one form: «Номер ТТН,
+відправка № k замовлення № N» («До 40 символів.»), «Файли ТТН» with «Додати
+файли» (several at once, PDF or a photo; `accept` names `image/*`, so a phone
+offers its camera), the hint «PDF або фото, до 10 МБ кожен. Можна номер, файл
+або обидва.», and one «Зберегти» beside «Не зараз». A number, a file or both;
+neither says «Впишіть номер ТТН або додайте файл.» and sends nothing.
+
+- **Each file is its own line with its own state** (`shipments/waybillFiles.ts`):
+  the name; «1,2 МБ, PDF» or «фото, зменшено до 2 560 px, 0,9 МБ»; «Прийнято»
+  before the press, then «Збережено» or «Не прийнято» with the reason, the
+  browser's («Файл більший за 10 МБ. Зменшіть його або сфотографуйте ТТН.»,
+  «Файл має бути PDF або фото.», the fourth live scan) or the server's; and
+  «Прибрати» before saving. Every file is sent on its own after the number, so
+  one refused file never hides the others.
+- **A phone photo is scaled in the browser** to 2 560 px on its long side, as a
+  JPEG at 0.85 (`shrinkPhoto`); a photo already that small, or one the browser
+  cannot draw, goes as picked and the server reads its bytes.
+- **The form closes only when everything it was given is on the server**
+  (invariant 29): a refused number or file keeps it open with each line saying
+  what happened, «Номер збережено.» under a number that went.
+- **The row shows a clip with the live scans' count** («2 файли»); the
+  register's read carries them by name (`scan_files`: id, filename, size), a
+  press on one file opens it, on several lists them to open each. «є скан» is
+  gone; a row with a number and scans shows both.
+
 
 **Not in this row:** a sheet of trucks in the xlsx export.
 
@@ -459,7 +503,8 @@ listing has `[Content_Types].xml` plus `xl/` (xlsx) or `word/` (docx). Only the
 listing is read, never a member, so a zip bomb costs a directory read. The
 stored name is the basename with unsafe characters replaced and the extension
 forced to match the bytes — «рахунок.exe» that is a PDF is stored and served as
-«рахунок.exe.pdf». The route reads at most 5 MiB + 1 bytes of the body. Download
+«рахунок.exe.pdf». The route reads at most 10 MiB + 1 bytes of the body (nginx
+lets 15m through on `/api/`, both `nginx.conf` and `nginx-ssl.conf`). Download
 is always `Content-Disposition: attachment` with `Cache-Control: private,
 no-store`; `nosniff` is global.
 

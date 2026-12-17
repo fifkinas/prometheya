@@ -735,7 +735,12 @@ export default function PersonPageBody({
 
             {canSeePay && (
                 <TabPanel id="pay" active={activeTab}>
-                    <Card padding="md" className="min-w-0">
+                    {/* «Р-27y»: below 640 px the frame goes, so the calendar's
+                        cells reach ≈ 45 px on a phone. */}
+                    <Card
+                        padding="md"
+                        className="min-w-0 max-sm:border-0 max-sm:bg-transparent max-sm:p-0"
+                    >
                         <WorkerPaymentsPanel
                             workerId={d.worker.id}
                             day={attDate}
