@@ -228,10 +228,10 @@ async def test_a_correction_number_is_taken_once_and_never_negative(db):
     [
         ("pdf", 1, "ck_production_order_files_kind"),
         ("invoice", 0, "ck_production_order_files_size"),
-        ("invoice", 5 * 1024 * 1024 + 1, "ck_production_order_files_size"),
+        ("invoice", 10 * 1024 * 1024 + 1, "ck_production_order_files_size"),
     ],
 )
-async def test_a_file_is_an_invoice_or_another_and_never_past_five_mib(db, kind, size, constraint):
+async def test_a_file_is_an_invoice_or_another_and_never_past_ten_mib(db, kind, size, constraint):
     order = await _order(db, "ORD-T0007")
     refused = await _refusal(
         db,
