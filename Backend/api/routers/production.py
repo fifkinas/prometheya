@@ -74,6 +74,7 @@ from services import (
     production_reads,
     scan_refusals,
     scan_replay,
+    station_day_feed,
     station_pages,
     station_tablets,
     station_touches,
@@ -348,6 +349,26 @@ _table_labels_addr_rate = Depends(RateLimit("table_labels_addr", limit=3000, win
 _my_table_labels_rate = Depends(
     RateLimit("my_table_labels", limit=240, window=600, key_by=cookie_session_subject)
 )
+
+
+def station_path_subject(request: Request) -> str:
+    """Count a station read per TABLE named in its path, as «ДР-6» counts per table.
+
+    The hall reaches the server through one NAT, so an address key would be
+    one bucket for every screen. Normalised as the table lookup normalises.
+    """
+    code = str(request.path_params.get("code") or "").strip().lower()
+    return f"wp:{code}" if code else client_ip(request)
+
+
+# «Мій день» («Р-27w-1», P-217 W8): read on opening, on every «Раніше» or
+# «Пізніше», and again while the pane stays open -- tens of reads in ten
+# minutes at one table. The neighbouring «Передрукувати» read's room, per table,
+# with the same loose address ceiling under it.
+_station_day_rate = Depends(
+    RateLimit("station_day", limit=600, window=600, key_by=station_path_subject)
+)
+_station_day_addr_rate = Depends(RateLimit("station_day_addr", limit=3000, window=600))
 _labels_panel_rate = Depends(RateLimit("labels_panel", limit=60, window=600))
 # Five an hour. Erasing is the one act here nobody can undo, and nobody has
 # a reason to empty six bins in an hour — a sixth attempt is a mistake or a
@@ -1040,6 +1061,32 @@ async def _answer_tablet_command(db: AsyncSession, command_id: str, data: Tablet
     ):
         raise HTTPException(status_code=404, detail="Такої команди для цього планшета немає")
     return _ok(None)
+
+
+_BEFORE = Query(None, max_length=64)
+
+
+@router.get(
+    "/station/{code}/day", dependencies=[_station, _station_day_rate, _station_day_addr_rate]
+)
+async def get_station_day(
+    code: str,
+    before: str | None = _BEFORE,
+    limit: int = station_day_feed.FEED_LIMIT_DEFAULT,
+    db: AsyncSession = Depends(get_db),
+    kiosk_token: str | None = Cookie(None),
+) -> dict:
+    """«Мій день»: the day of the person seated at this table now («Р-27w-1», P-217 W8).
+
+    Newest first, `limit` rows (1..20, clamped) strictly older than `before`.
+    Only a kiosk cookie bound to THIS table may ask, as for the person's photo;
+    nobody seated is `person_id: null` and no rows. Read-only.
+    """
+    return _ok(
+        await station_day_feed.day_feed(
+            db, code, bound_table=kiosk_table(kiosk_token), before=before, limit=limit
+        )
+    )
 
 
 @router.get("/station/{code}/orders", dependencies=[_station])
