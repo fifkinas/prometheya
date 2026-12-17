@@ -172,7 +172,17 @@ function SheetBody({ view, help }: { view: StationView; help: StationHelp }) {
  * station's precached code; only the markdown renderer and the 3D viewer are
  * fetched when first opened, and each falls back to words if it cannot be.
  */
-export default function StationInstructions({ view }: { view: StationView }) {
+export default function StationInstructions({
+    view,
+    edge = true,
+}: {
+    view: StationView;
+    /**
+     * «Р-27w-1» (P-217 W4): the assembly desk names «Інструкції» in its own
+     * header (marked `data-help-toggle`), so the tab on the edge is not drawn.
+     */
+    edge?: boolean;
+}) {
     const help = useSheetState();
     const { open, setOpen } = help;
     const sheet = useRef<HTMLElement>(null);
@@ -186,6 +196,8 @@ export default function StationInstructions({ view }: { view: StationView }) {
             const target = event.target as Node | null;
             if (!target) return;
             if (sheet.current?.contains(target) || tab.current?.contains(target)) return;
+            // The desk's own «Інструкції» toggles the sheet by itself.
+            if (target instanceof Element && target.closest('[data-help-toggle]')) return;
             setOpen(false);
         };
         document.addEventListener('pointerdown', onDown);
@@ -194,16 +206,18 @@ export default function StationInstructions({ view }: { view: StationView }) {
 
     return (
         <>
-            <button
-                ref={tab}
-                type="button"
-                aria-expanded={open}
-                aria-controls="station-instructions"
-                onClick={() => setOpen(!open)}
-                className="fixed right-0 top-1/2 z-30 min-w-11 -translate-y-1/2 rounded-l-md border border-r-0 border-line-strong bg-surface px-2 py-[2.5vmin] text-st-body font-semibold text-ink [writing-mode:vertical-rl] hover:bg-surface-hover"
-            >
-                Інструкції
-            </button>
+            {edge && (
+                <button
+                    ref={tab}
+                    type="button"
+                    aria-expanded={open}
+                    aria-controls="station-instructions"
+                    onClick={() => setOpen(!open)}
+                    className="fixed right-0 top-1/2 z-30 min-w-11 -translate-y-1/2 rounded-l-md border border-r-0 border-line-strong bg-surface px-2 py-[2.5vmin] text-st-body font-semibold text-ink [writing-mode:vertical-rl] hover:bg-surface-hover"
+                >
+                    Інструкції
+                </button>
+            )}
             {open && (
                 <aside
                     id="station-instructions"

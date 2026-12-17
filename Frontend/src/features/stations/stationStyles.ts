@@ -24,10 +24,11 @@ export { KIOSK_INPUT as QUANTITY_INPUT, ROUND_BUTTON as STEPPER_BUTTON } from '.
  * `touch-none` here and `touch-pan-y` on each inner scroll box is the second
  * of the three no-zoom layers (`kioskViewport.ts`). `station-screen` is what
  * the `st-short` variant hangs on (index.css, «Р-27t»), `group/station` what a
- * part reads to know that another part is on the screen.
+ * part reads to know that another part is on the screen. The assembly desk
+ * («Р-27w-1», `desk/StationDesk`) is one row: the root gives it the height.
  */
 export const STATION_ROOT =
-    'station-screen group/station grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] gap-[1.5vmin] st-tight:has-data-[run-confirm]:gap-[6px] overflow-hidden overscroll-none touch-none bg-canvas px-[2vmin] py-[1.5vmin] text-ink';
+    'station-screen group/station grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] gap-[1.5vmin] st-tight:has-data-[run-confirm]:gap-[6px] overflow-hidden overscroll-none touch-none bg-canvas px-[2vmin] py-[1.5vmin] text-ink has-data-[station-desk]:grid-rows-[minmax(0,1fr)] has-data-[station-desk]:px-[2.66vmin] has-data-[station-desk]:py-[2.33vmin]';
 export const STATION_TOP = 'row-start-1 min-w-0';
 export const STATION_MAIN = 'row-start-2 min-h-0 min-w-0';
 /**

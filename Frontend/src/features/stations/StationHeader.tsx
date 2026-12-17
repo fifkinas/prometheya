@@ -1,26 +1,20 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
-import type { StationView, TablePlan, TablePrinter } from '@/api/production.api';
-import { Avatar, Modal } from '@/components/ui';
-import { WHERE_THE_TABLE_PASSWORD_IS_SET } from '@/features/auth/signInWords';
+import type { StationView, TablePlan } from '@/api/production.api';
+import { Avatar } from '@/components/ui';
 import { printerLine } from '@/features/production/printerLine';
 import { stationKindLabel } from '@/features/production/stageLabels';
-import { guideCard, type GuideCardRef } from '@/features/guide/guide';
 import { WhatToDo } from '@/features/guide/WhatToDo';
-import { StationLoginModal } from '@/features/workplace/StationLoginModal';
-import { StationOccupiedModal } from '@/features/workplace/StationOccupiedModal';
 import type { StationLoginQr } from '@/hooks/useStationLoginQr';
 
+import { printerHelp } from './printerHelp';
 import { StationButton } from './StationButton';
 import { breakText, lastPrintText } from './stationDayText';
-import { StationCabinet } from './StationCabinet';
 import { kioskIdText } from './kioskIdentity';
-import StationLoginQrCard from './StationLoginQrCard';
+import { useChrome, useStationChrome, type StationChrome } from './stationChrome';
+import { StationChromeLayer } from './StationChromeLayer';
 import { signedInText } from './stationLogin';
 import { STATION_TOP } from './stationStyles';
-import { useBadgeSeat } from './useBadgeSeat';
-import { useOutbox } from './useOutbox';
-import { stationBeatKind, useStationBeat } from './useStationBeat';
 
 interface StationHeaderProps {
     code: string;
@@ -75,36 +69,6 @@ const STRIP_ROW =
     'flex h-[clamp(44px,6vmin,64px)] portrait:h-auto portrait:min-h-[clamp(44px,6vmin,64px)] min-w-0 items-center gap-[2vmin] overflow-hidden whitespace-nowrap text-st-body';
 
 /**
- * «ПГ-5b»: which card of «Допомога за столом» a printer that will not print
- * opens. A silent or never-heard PC is the button on the PC; a PC that does
- * not see its printer is the cable; everything else is not mended at the table.
- */
-function printerHelp(printer: TablePrinter): GuideCardRef {
-    if (printer.state === 'agent_no_device') return guideCard('printer-unseen');
-    // A PC removed from the system is also `agent_offline`; only its line tells.
-    if (printer.state === 'agent_offline' && !(printer.short ?? '').includes('прибрано')) {
-        return guideCard('printer-pc-off');
-    }
-    return guideCard('printer-setup');
-}
-
-/** The wall clock in the header's corner, to the minute. */
-function useMinuteClock(): string {
-    const read = () =>
-        new Date().toLocaleTimeString('uk-UA', {
-            timeZone: 'Europe/Kyiv',
-            hour: '2-digit',
-            minute: '2-digit',
-        });
-    const [now, setNow] = useState(read);
-    useEffect(() => {
-        const timer = setInterval(() => setNow(read()), 15_000);
-        return () => clearInterval(timer);
-    }, []);
-    return now;
-}
-
-/**
  * The table, and whoever is standing at it, in one line («СК-17»).
  *
  * The person is the header's subject, not the table: every scan below is
@@ -131,53 +95,35 @@ function useMinuteClock(): string {
  * worker, and a station holds nothing but the kiosk cookie: every face would
  * be a 401 and then the initials anyway, one failed request per repaint.
  */
-export default function StationHeader({
-    code,
-    view,
-    isLive,
-    isError,
-    updatedAt,
-    loginQr,
-    qrTileShown = false,
-    homing = null,
-}: StationHeaderProps) {
+export default function StationHeader(props: StationHeaderProps) {
+    // «Р-27w-1» (W2): under a station screen the behaviour is the screen's,
+    // mounted once whichever frame is up; alone (a test, a preview) the header
+    // mounts its own.
+    const shared = useChrome();
+    if (shared) return <HeaderFrame chrome={shared} view={props.view} />;
+    return <OwnChromeHeader {...props} />;
+}
+
+function OwnChromeHeader(props: StationHeaderProps) {
+    const chrome = useStationChrome(props);
+    return (
+        <>
+            <HeaderFrame chrome={chrome} view={props.view} />
+            <StationChromeLayer chrome={chrome} view={props.view} />
+        </>
+    );
+}
+
+function HeaderFrame({ chrome, view }: { chrome: StationChrome; view: StationView }) {
+    const { code, badge, outbox, clock, isLive, isError, updatedAt, loginQr, qrTileShown } = chrome;
+    const homing = chrome.homing ?? null;
     const kind = stationKindLabel(view.workplace.station_kind);
     const bound = view.binding;
-    // «З-5b»: the way in for a person whose phone is in a locker. Offered
-    // whoever holds the table — an occupied table is the login's own question.
-    const [loginOpen, setLoginOpen] = useState(false);
-    const [qrOpen, setQrOpen] = useState(false);
-    // «Т-2a»: whose cabinet is open. Held as the person's id, not a flag, so a
-    // seat change closes it by itself — the next person never inherits the
-    // previous one's panel.
-    const [cabinetFor, setCabinetFor] = useState<number | null>(null);
-    const cabinetOpen = bound !== null && cabinetFor === bound.worker_id;
-    // «Т-1»: a badge on this table's scanner seats its person and opens
-    // their cabinet; the same badge again only reopens it.
-    const badge = useBadgeSeat({ code, onSeated: setCabinetFor });
-    // «Т-2b»: on a tablet, the page is also the tablet's row on «Пристрої»;
-    // «О-4b»: on a PC, it is the PC's table there, and «Перенести» lands here.
-    // «СК-29»: the identity the beat came under, for the corner below.
-    const kioskId = useStationBeat(
-        stationBeatKind(),
-        code,
-        view.tablet_command_waiting,
-        view.tablet_screen_mark ?? null,
-    );
-    const kiosk = kioskIdText(kioskId);
-    // «СК-20»: the scans this device still holds, and since when the server
-    // has not answered — said beside the connection dot, never as a toast.
-    const outbox = useOutbox();
-    const clock = useMinuteClock();
+    const kiosk = kioskIdText(chrome.kioskId);
 
     const printer = view.printer;
     const printerOk = printer === null || printer.state === 'ok';
-    const offerQr = !qrTileShown && !(loginQr?.locked ?? false);
-
-    const openPassword = () => {
-        setQrOpen(false);
-        setLoginOpen(true);
-    };
+    const offerQr = chrome.offerQr;
 
     // The strip row: the one thing that matters now (see the doc above).
     let strip: ReactNode = null;
@@ -313,7 +259,7 @@ export default function StationHeader({
                 </div>
 
                 {bound && (
-                    <StationButton size="header" onClick={() => setCabinetFor(bound.worker_id)}>
+                    <StationButton size="header" onClick={chrome.openCabinet}>
                         Мій кабінет
                     </StationButton>
                 )}
@@ -325,12 +271,12 @@ export default function StationHeader({
                     </StationButton>
                 )}
                 {!bound && (
-                    <StationButton size="header" onClick={() => setLoginOpen(true)}>
+                    <StationButton size="header" onClick={chrome.openLogin}>
                         Увійти паролем
                     </StationButton>
                 )}
                 {offerQr && (
-                    <StationButton size="header" onClick={() => setQrOpen(true)}>
+                    <StationButton size="header" onClick={chrome.openQr}>
                         QR входу
                     </StationButton>
                 )}
@@ -427,63 +373,6 @@ export default function StationHeader({
                     <p className="shrink-0 font-mono tnum text-ink-subtle">{`${code} · ${kiosk}`}</p>
                 )}
             </div>
-
-            {cabinetOpen && (
-                <StationCabinet
-                    code={code}
-                    view={view}
-                    onClose={() => setCabinetFor(null)}
-                    onAskPin={() => setLoginOpen(true)}
-                />
-            )}
-
-            {badge.occupant && (
-                <StationOccupiedModal
-                    isOpen
-                    tableLabel={view.workplace.label_uk}
-                    occupant={badge.occupant}
-                    occupantChanged={badge.occupantChanged}
-                    pending={badge.pending}
-                    onCancel={badge.cancel}
-                    onDisplace={badge.displace}
-                />
-            )}
-
-            <Modal
-                isOpen={qrOpen}
-                onClose={() => setQrOpen(false)}
-                title={`Вхід за стіл «${view.workplace.label_uk}»`}
-                size="md"
-                footer={
-                    <div className="flex flex-wrap justify-end gap-3">
-                        <StationButton size="header" onClick={openPassword}>
-                            Увійти паролем
-                        </StationButton>
-                        <StationButton size="header" onClick={() => setQrOpen(false)}>
-                            Закрити
-                        </StationButton>
-                    </div>
-                }
-            >
-                {loginQr ? (
-                    <StationLoginQrCard qr={loginQr} />
-                ) : (
-                    <p className="text-st-body text-ink-muted">
-                        Код входу з телефону ще не надійшов. Увійдіть паролем.
-                    </p>
-                )}
-                {/* «СК-55», E10: right above «Увійти паролем» in the footer. */}
-                <p className="mt-4 text-st-body text-ink-muted">
-                    {WHERE_THE_TABLE_PASSWORD_IS_SET}
-                </p>
-            </Modal>
-
-            <StationLoginModal
-                isOpen={loginOpen}
-                onClose={() => setLoginOpen(false)}
-                code={code}
-                tableLabel={view.workplace.label_uk}
-            />
         </header>
     );
 }
