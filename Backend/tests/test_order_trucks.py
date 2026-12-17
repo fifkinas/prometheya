@@ -6,6 +6,8 @@ typed at sending (journal and Telegram) or added, changed and cleared later
 order's ten, reached only through the truck -- the refusals in their sentences,
 the old whole-order act making a truck too, a fully voided truck keeping its
 waybill, «без ТТН» counting only live trucks with no paper, and the two rights.
+«ЗВ-16»: a scan up to 10 MiB, one byte more refused in words, and a scan taken
+off with its reason: kept, listed struck through, out of the three and the clip.
 """
 
 import os
@@ -272,9 +274,16 @@ async def test_waybill_scans_hang_on_the_truck_three_at_most_outside_the_ten(
     assert not_a_file.status_code == 422
     assert not_a_file.json()["detail"] == "Файл має бути PDF, зображенням або документом Office"
 
+    # «ЗВ-16»: the delete is gone; «Прибрати» is a status with its reason.
     gone = await client.delete(f"{files}/{scan['id']}", headers=headers)
-    assert gone.status_code == 200, gone.text
-    assert (await journal(db, "Офіс Накладних"))[-1] == f"{head}: видалено файл ТТН «ттн.pdf»"
+    assert gone.status_code == 405
+    off = await client.post(
+        f"{files}/{scan['id']}/void", json={"reason": "Не та накладна"}, headers=headers
+    )
+    assert off.status_code == 200, off.text
+    assert (await journal(db, "Офіс Накладних"))[-1] == (
+        f"{head}: прибрано файл ТТН «ттн.pdf»: Не та накладна"
+    )
 
 
 async def test_another_orders_truck_and_a_cancelled_order_are_refused(
@@ -338,7 +347,11 @@ async def test_a_shipped_order_takes_a_waybill_but_keeps_its_scans(
         headers=auth_cookie(lead),
     )
     assert number.status_code == 200
-    kept = await client.delete(f"{files}/{scan.json()['data']['id']}", headers=auth_cookie(lead))
+    kept = await client.post(
+        f"{files}/{scan.json()['data']['id']}/void",
+        json={"reason": "Помилково"},
+        headers=auth_cookie(lead),
+    )
     assert kept.status_code == 409
     assert kept.json()["detail"] == "Замовлення вже відвантажено — зміни неможливі, оформіть нове"
 
@@ -407,3 +420,122 @@ async def test_the_waybill_opens_for_either_order_right_and_no_one_else(
     page = (await client.get(f"{ORDERS}/{order['id']}", headers=auth_cookie(partner))).json()
     assert page["data"]["acts"]["may_waybill"] is True
     assert page["data"]["acts"]["may_send"] is False
+
+
+async def test_a_waybill_scan_of_ten_mib_is_taken_and_one_byte_more_is_refused(
+    db, client, auth_cookie, partner, lead
+):
+    """«ЗВ-16»: a phone photo of the paper or a PDF of several sheets fits."""
+    order, _, item = await an_order(db, client, auth_cookie, partner)
+    truck = (await send(client, auth_cookie, lead, order["id"], item, 2)).json()["truck"]
+    files = f"{ORDERS}/{order['id']}/trucks/{truck['id']}/files"
+    limit = 10 * 1024 * 1024
+    whole = PDF_BYTES + b"0" * (limit - len(PDF_BYTES))
+
+    taken = await client.post(
+        files, files={"file": ("ттн.pdf", whole, "application/pdf")}, headers=auth_cookie(partner)
+    )
+    assert taken.status_code == 200, taken.text[:300]
+    assert taken.json()["data"]["size_bytes"] == limit
+
+    over = await client.post(
+        files,
+        files={"file": ("ттн-2.pdf", whole + b"0", "application/pdf")},
+        headers=auth_cookie(partner),
+    )
+    assert over.status_code == 413
+    assert over.json()["detail"] == "Файл більший за 10 МБ. Зменшіть його або сфотографуйте ТТН."
+
+    # The type is read from the bytes, not from the name a phone gave it.
+    renamed = await client.post(
+        files,
+        files={"file": ("фото.jpg", b"MZ\x90\x00 not a photo", "image/jpeg")},
+        headers=auth_cookie(partner),
+    )
+    assert renamed.status_code == 422
+    assert renamed.json()["detail"] == "Файл має бути PDF, зображенням або документом Office"
+
+
+async def test_a_waybill_scan_is_taken_off_with_its_reason_and_never_deleted(
+    db, client, auth_cookie, partner, lead
+):
+    """«ЗВ-16»: the bytes stay, the file stays listed, the three and the clip forget it."""
+    from database.models import ProductionOrderFile
+
+    order, _, item = await an_order(db, client, auth_cookie, partner)
+    truck = (await send(client, auth_cookie, lead, order["id"], item, 2)).json()["truck"]
+    files = f"{ORDERS}/{order['id']}/trucks/{truck['id']}/files"
+    headers = auth_cookie(partner)
+    ids = []
+    for name in ("1.pdf", "2.pdf", "3.pdf"):
+        added = await client.post(
+            files, files={"file": (name, PDF_BYTES, "application/pdf")}, headers=headers
+        )
+        assert added.status_code == 200, added.text
+        ids.append(added.json()["data"]["id"])
+
+    blank = await client.post(f"{files}/{ids[0]}/void", json={"reason": "  "}, headers=headers)
+    assert blank.status_code == 422
+    assert blank.json()["detail"] == "Вкажіть, чому прибираєте файл ТТН"
+
+    off = await client.post(
+        f"{files}/{ids[0]}/void", json={"reason": "Фото розмите"}, headers=headers
+    )
+    assert off.status_code == 200, off.text
+    view = off.json()["data"]
+    assert (view["void_reason"], view["voided_by_name"]) == ("Фото розмите", "Офіс Накладних")
+    assert view["voided_at"] is not None
+
+    again = await client.post(f"{files}/{ids[0]}/void", json={"reason": "ще раз"}, headers=headers)
+    assert again.status_code == 409
+    assert again.json()["detail"].startswith("Цей файл уже прибрано: Офіс Накладних, ")
+
+    row = (
+        await db.execute(select(ProductionOrderFile).where(ProductionOrderFile.id == ids[0]))
+    ).scalar_one()
+    await db.refresh(row)
+    assert row.voided_at is not None and row.size_bytes == len(PDF_BYTES)
+
+    # Listed struck through on the order page; the bytes still open.
+    page = (await client.get(f"{ORDERS}/{order['id']}", headers=headers)).json()["data"]
+    listed = {f["id"]: f["void_reason"] for f in page["trucks"][0]["files"]}
+    assert listed == {ids[0]: "Фото розмите", ids[1]: None, ids[2]: None}
+    opened = await client.get(f"{files}/{ids[0]}", headers=headers)
+    assert opened.status_code == 200 and opened.content == PDF_BYTES
+
+    # Out of the three: a fourth live scan now fits.
+    fourth = await client.post(
+        files, files={"file": ("4.pdf", PDF_BYTES, "application/pdf")}, headers=headers
+    )
+    assert fourth.status_code == 200, fourth.text
+
+    # Out of the register's clip: three live, each named so the clip opens it.
+    register = await client.get(
+        "/api/v1/shipments", params={"q": order["order_number"]}, headers=auth_cookie(lead)
+    )
+    assert register.status_code == 200, register.text
+    mine = next(t for t in register.json()["data"]["trucks"] if t["id"] == truck["id"])
+    assert mine["scans"] == 3
+    assert [f["filename"] for f in mine["scan_files"]] == ["2.pdf", "3.pdf", "4.pdf"]
+
+
+async def test_a_truck_whose_only_scan_was_taken_off_owes_its_paper_again(
+    db, client, auth_cookie, partner, lead
+):
+    order, _, item = await an_order(db, client, auth_cookie, partner)
+    truck = (await send(client, auth_cookie, lead, order["id"], item, 2)).json()["truck"]
+    files = f"{ORDERS}/{order['id']}/trucks/{truck['id']}/files"
+    added = await client.post(
+        files, files={"file": ("ттн.pdf", PDF_BYTES, "application/pdf")}, headers=auth_cookie(lead)
+    )
+    page = (await client.get(f"{ORDERS}/{order['id']}", headers=auth_cookie(lead))).json()["data"]
+    assert page["without_waybill"] == 0
+
+    off = await client.post(
+        f"{files}/{added.json()['data']['id']}/void",
+        json={"reason": "Не та відправка"},
+        headers=auth_cookie(lead),
+    )
+    assert off.status_code == 200, off.text
+    page = (await client.get(f"{ORDERS}/{order['id']}", headers=auth_cookie(lead))).json()["data"]
+    assert page["without_waybill"] == 1

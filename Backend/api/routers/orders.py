@@ -532,7 +532,7 @@ async def attach_file(
     limit = order_service.ORDER_FILE_MAX_BYTES
     raw = await file.read(limit + 1)
     if len(raw) > limit:
-        raise HTTPException(status_code=413, detail="Файл до 5 МБ — зменште його або зробіть PDF")
+        raise HTTPException(status_code=413, detail=order_service.PAPER_TOO_BIG)
     row = await order_service.add_file(
         db,
         order_id,
@@ -601,7 +601,7 @@ async def attach_truck_file(
     limit = order_service.ORDER_FILE_MAX_BYTES
     raw = await file.read(limit + 1)
     if len(raw) > limit:
-        raise HTTPException(status_code=413, detail="Файл до 5 МБ — зменште його або зробіть PDF")
+        raise HTTPException(status_code=413, detail=order_service.FILE_TOO_BIG)
     row = await order_service.add_truck_file(
         db, order_id, truck_id, current_user, filename=file.filename, data=raw
     )
@@ -624,15 +624,23 @@ async def download_truck_file(
     return Response(content=row.data, media_type=row.content_type, headers=headers)
 
 
-@router.delete("/{order_id}/trucks/{truck_id}/files/{file_id}", dependencies=[_orders_write])
-async def delete_truck_file(
+@router.post(
+    "/{order_id}/trucks/{truck_id}/files/{file_id}/void", dependencies=[_orders_write]
+)
+async def void_truck_file(
     order_id: int,
     truck_id: int,
     file_id: int,
+    data: VoidDraft,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_may_waybill),
 ) -> dict:
-    """«Видалити файл»: while the order is in work; a shipped order keeps its papers."""
-    await order_service.delete_truck_file(db, order_id, truck_id, file_id, current_user)
+    """«Прибрати» with its reason («ЗВ-16»): the file stays, struck through, never deleted.
+
+    It replaces the delete of «ЗВ-6»; the same rights, while the order is in work.
+    """
+    row = await order_service.void_truck_file(
+        db, order_id, truck_id, file_id, current_user, data.reason
+    )
     await _told()
-    return {"status": "success"}
+    return {"status": "success", "data": file_view(row)}

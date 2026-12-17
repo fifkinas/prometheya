@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Banknote, Check, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { Banknote, Check, ChevronLeft, ChevronRight, Loader2, Pencil } from 'lucide-react';
 
 import { directorApi, type PayDay } from '@/api/director.api';
 import { debtCounted, payStateOf } from '@/api/payments.schema';
@@ -30,6 +30,7 @@ import {
     monthStart,
     monthWeeks,
     shiftMonth,
+    weekdayDate,
 } from '@/features/control-panel/sections/payments/payments.utils';
 import { money, PER_HOUR, perHour } from '@/lib/money';
 import { formatFullDate, todayLocalISO } from '@/lib/date';
@@ -92,7 +93,15 @@ function dayRate(day: PayDay): string {
     return `${hours(day.hours)} × ${perHour(day.rate.amount)} (${day.rate.label})`;
 }
 
-/** The line under «Інша сума для цих днів» when what is typed is not a price. */
+/**
+ * «9 год × 150 ₴ = 1 350 ₴» («Р-27y» D1): the pressed day's hours, its rate and
+ * its sum, as the server priced it; a day without a rate says hours and sum.
+ */
+function focusLine(day: PayDay): string {
+    if (!day.rate) return `${hours(day.hours)} · ${money(day.amount)}`;
+    return `${hours(day.hours)} × ${money(day.rate.amount)} = ${money(day.amount)}`;
+}
+
 /**
  * A day's sum inside its calendar cell. On a 375 px phone the cell is ≈ 32 px
  * of text and «1 620 ₴» needs 39 (the browser look, 17.10.2026): below `sm`
@@ -186,8 +195,16 @@ export default function WorkerPaymentsPanel({
     // The «з…по…» pair for adding a stretch of days in one move.
     const [rangeFrom, setRangeFrom] = useState('');
     const [rangeTo, setRangeTo] = useState('');
-    /** The calendar cell opened for correction, as an ISO date. */
-    const [editingDate, setEditingDate] = useState<string | null>(null);
+    /**
+     * The day opened in its window, as an ISO date; `form` when it was opened
+     * to change the hours («Змінити години», a row's «Змінити»), so a paid day
+     * shows its form at once instead of behind its receipt.
+     */
+    const [opened, setOpened] = useState<{ date: string; form: boolean } | null>(null);
+    // «Р-27y» (P-228 D1): the last day pressed on the calendar. Its line under
+    // the calendar says the day's hours and money and offers «Змінити години»;
+    // it follows the press, also when the press took the tick away.
+    const [focusDate, setFocusDate] = useState<string | null>(null);
     // «Інша сума для цих днів, ₴/год»: empty — each day at its own rate.
     const [override, setOverride] = useState('');
     const confirm = useConfirm();
@@ -237,7 +254,7 @@ export default function WorkerPaymentsPanel({
         onSuccess: (result) => {
             // The days as they are («Щ-7» D4); `period` from an older server.
             toast.success(
-                `Оплачено ${result.days} дн. за ${result.days_phrase ?? result.period} — ${money(result.total_amount)} (${result.rates})`,
+                `Оплачено ${result.days} дн. за ${result.days_phrase ?? result.period}: ${money(result.total_amount)} (${result.rates})`,
             );
             // Only on success (invariant 29): a refused payment leaves the
             // ticks standing, because the days are still owed.
@@ -286,6 +303,11 @@ export default function WorkerPaymentsPanel({
     const counted = debtCounted(data.payouts_from);
     const byDate = new Map<string, PayDay>(data.days.map((day) => [day.date, day]));
     const byAbsence = new Map<string, string>(data.absences.map((a) => [a.date, a.reason]));
+    // An unpaid day from another month is opened from its row; the month's
+    // days do not hold it, the unpaid list does.
+    const dayOf = (iso: string): PayDay | undefined =>
+        byDate.get(iso) ?? data.unpaid.find((owed) => owed.date === iso);
+    const focusDay = focusDate ? byDate.get(focusDate) : undefined;
 
     // The ticks intersected with what is owed RIGHT NOW: a day somebody else
     // settled between the tick and the click simply falls out, and what the
@@ -330,6 +352,7 @@ export default function WorkerPaymentsPanel({
         const cell = event.currentTarget;
         if (cell.hasPointerCapture?.(event.pointerId)) cell.releasePointerCapture(event.pointerId);
         pressed.current = iso;
+        setFocusDate(iso);
         const from = anchor.current;
         if (event.shiftKey && from && from !== iso) {
             // Every owed day between the two takes the state the last pressed one has.
@@ -361,6 +384,7 @@ export default function WorkerPaymentsPanel({
         if (counted) return;
         toggleSelected(iso);
         anchor.current = iso;
+        setFocusDate(iso);
     };
 
     // What the reckoning reads: the picked days, or the whole debt when none
@@ -393,13 +417,13 @@ export default function WorkerPaymentsPanel({
                 <span className="flex flex-col gap-2">
                     {/* «Щ-7» D4/D6: the exact days and the sum, never first–last. */}
                     <b className="text-ink">
-                        {data.worker.full_name}: {dates.length} дн. — {daysPhrase(dates)}
+                        {data.worker.full_name}: {dates.length} дн., {daysPhrase(dates)}
                     </b>
                     <span>До оплати: {selectedSum}.</span>
                     <span>
                         {typedOverride !== null
                             ? `Сума, введена вручну: ${perHour(typedOverride)} за кожну годину.`
-                            : 'Кожен день — за ставкою, що діяла того дня.'}{' '}
+                            : 'Кожен день за ставкою, що діяла того дня.'}{' '}
                         Суму порахує сервер.
                     </span>
                 </span>
@@ -489,9 +513,12 @@ export default function WorkerPaymentsPanel({
                                             <span
                                                 aria-hidden="true"
                                                 data-testid="cell-tick"
-                                                className="absolute top-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-on-accent"
+                                                // «Р-27y»: on a phone the cell is ≈ 45 px and a
+                                                // tick inside it covered the day's number, so
+                                                // below `sm` it sits on the corner.
+                                                className="absolute -top-1 -right-1 z-10 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-accent text-on-accent sm:top-0.5 sm:right-0.5 sm:h-4 sm:w-4"
                                             >
-                                                <Check size={11} strokeWidth={3} />
+                                                <Check size={10} strokeWidth={3} />
                                             </span>
                                         )}
                                         <div className="text-xs font-semibold">{cell.day}</div>
@@ -525,7 +552,7 @@ export default function WorkerPaymentsPanel({
                                             className={classes}
                                             title={untracked ? 'до обліку виплат' : undefined}
                                             aria-label={`Обрати день ${formatFullDate(iso)} до оплати${
-                                                untracked ? ' — до обліку виплат' : ''
+                                                untracked ? ', до обліку виплат' : ''
                                             }`}
                                             aria-pressed={picked}
                                             aria-current={panelDay ? 'date' : undefined}
@@ -554,7 +581,10 @@ export default function WorkerPaymentsPanel({
                                             title={reason ? REASON_LABELS[reason] : undefined}
                                             aria-label={`Відкрити день ${formatFullDate(iso)}`}
                                             aria-current={panelDay ? 'date' : undefined}
-                                            onClick={() => setEditingDate(iso)}
+                                            onClick={() => {
+                                                setFocusDate(iso);
+                                                setOpened({ date: iso, form: false });
+                                            }}
                                         >
                                             {body}
                                         </button>
@@ -575,6 +605,33 @@ export default function WorkerPaymentsPanel({
                     ))}
                 </div>
             </div>
+
+            {/* THE PRESSED DAY («Р-27y» D1): the press keeps picking; this
+                line is where the day's hours are changed */}
+            {focusDay && focusDate && (
+                <div
+                    className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+                    data-testid="pressed-day"
+                >
+                    <span className="text-sm">
+                        <b>{weekdayDate(focusDate)}</b> · {focusLine(focusDay)}
+                        {focusDay.marked_by && (
+                            <span className="text-ink-muted"> · Явка: {focusDay.marked_by}</span>
+                        )}
+                    </span>
+                    {canOverride && (
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            className="w-full sm:w-auto"
+                            onClick={() => setOpened({ date: focusDate, form: true })}
+                        >
+                            <Pencil size={14} aria-hidden="true" />
+                            Змінити години
+                        </Button>
+                    )}
+                </div>
+            )}
 
             {/* THE BAR («Щ-7» D3): what the press will pay, named before it is pressed */}
             {canPay && data.unpaid.length > 0 && (
@@ -614,7 +671,7 @@ export default function WorkerPaymentsPanel({
                         nothing is owed; with no date the screen claims nothing. */}
                     {!counted && (
                         <div className="text-sm text-ink-muted">
-                            Виплати в системі не ведуться — борг не рахується.
+                            Виплати в системі не ведуться - борг не рахується.
                         </div>
                     )}
                     {counted && data.debt.days === 0 && (
@@ -670,7 +727,7 @@ export default function WorkerPaymentsPanel({
                             {typedOverride !== null && selectedDays.length > 0 && (
                                 <div className="text-xs text-ink-muted">
                                     Попередньо: {hours(selectedHours)} × {perHour(typedOverride)} ={' '}
-                                    {money(selectedHours * typedOverride)} — сервер перерахує
+                                    {money(selectedHours * typedOverride)}, сервер перерахує
                                 </div>
                             )}
                         </div>
@@ -780,7 +837,9 @@ export default function WorkerPaymentsPanel({
                                                 type="button"
                                                 className="font-semibold text-accent-text hover:underline"
                                                 aria-label={`Змінити день ${formatFullDate(owed.date)}`}
-                                                onClick={() => setEditingDate(owed.date)}
+                                                onClick={() =>
+                                                    setOpened({ date: owed.date, form: true })
+                                                }
                                             >
                                                 Змінити
                                             </button>
@@ -807,16 +866,21 @@ export default function WorkerPaymentsPanel({
             )}
 
             {/* ONE DAY, OPENED */}
-            {editingDate && (
+            {opened && (
                 <PayDayModal
+                    // A new day is a new form: nothing typed for one day carries over.
+                    key={opened.date}
                     workerId={workerId}
                     workerName={data.worker.full_name}
-                    date={editingDate}
-                    day={byDate.get(editingDate)}
-                    absenceReason={byAbsence.get(editingDate)}
+                    date={opened.date}
+                    day={dayOf(opened.date)}
+                    absenceReason={byAbsence.get(opened.date)}
                     canOverride={canOverride}
                     canPay={canPay}
-                    onClose={() => setEditingDate(null)}
+                    shipped={data.shipped_days?.[opened.date]}
+                    mayCorrectShipped={data.may_correct_exported}
+                    startEditing={opened.form}
+                    onClose={() => setOpened(null)}
                 />
             )}
         </div>

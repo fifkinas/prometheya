@@ -3,8 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 
 import {
+    FILE_TOO_LARGE,
     ORDER_FILE_MAX_BYTES,
     ordersApi,
+    PAPER_TOO_LARGE,
     type OrderDetail,
     type OrderFile,
     type OrderFileKind,
@@ -296,7 +298,7 @@ function Files({ order }: { order: OrderDetail }) {
         if (fileInput.current) fileInput.current.value = '';
         if (!file) return;
         if (file.size > ORDER_FILE_MAX_BYTES) {
-            setError(`${file.name}: файл до 5 МБ — зменште його або зробіть PDF.`);
+            setError(`${file.name}: ${PAPER_TOO_LARGE}`);
             return;
         }
         attach.mutate(file);
@@ -579,11 +581,123 @@ const TRUCK_FILES_MAX = 3;
 /** «причина.» — the refusal's own closing stop dropped, so the sentence ends once. */
 const clause = (text: string) => text.replace(/[.\s]+$/, '');
 
-/** A file picked for a waybill: refused here when over 5 MB, so a truck never waits on it. */
+/** A file picked for a waybill: refused here when over 10 MB, so a truck never waits on it. */
 function tooBig(file: File): string | null {
-    return file.size > ORDER_FILE_MAX_BYTES
-        ? `${file.name}: файл до 5 МБ — зменште його або зробіть PDF.`
-        : null;
+    return file.size > ORDER_FILE_MAX_BYTES ? `${file.name}: ${FILE_TOO_LARGE}` : null;
+}
+
+/**
+ * One scan of a truck's waybill («ЗВ-16»). «Прибрати» takes its reason in
+ * place; the file is never deleted: it stays listed, struck through, with
+ * who took it off and why, and still opens.
+ */
+function WaybillFileLine({
+    order,
+    truck,
+    file,
+    onError,
+}: {
+    order: OrderDetail;
+    truck: OrderTruck;
+    file: OrderFile;
+    onError: (text: string | null) => void;
+}) {
+    const queryClient = useQueryClient();
+    const [taking, setTaking] = useState(false);
+    const [reason, setReason] = useState('');
+    const takeOff = useMutation({
+        mutationFn: () => ordersApi.voidWaybill(order.id, truck.id, file.id, reason.trim()),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+            setTaking(false);
+            setReason('');
+        },
+        onError: (e) => onError(stationErrorText(e)),
+    });
+    const download = useMutation({
+        mutationFn: () => ordersApi.downloadWaybill(order.id, truck.id, file),
+        onError: (e) => onError(stationErrorText(e)),
+    });
+    const off = Boolean(file.voided_at);
+    return (
+        <li className="flex flex-col gap-2 py-1">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span
+                    className={`min-w-0 flex-1 basis-48 truncate text-sm ${
+                        off ? 'text-ink-muted line-through' : 'text-ink'
+                    }`}
+                >
+                    {file.filename}
+                </span>
+                <span className="text-xs text-ink-subtle">
+                    {fileSize(file.size_bytes)} · {file.uploaded_by_name} ·{' '}
+                    {kyivDayClock(file.uploaded_at)}
+                </span>
+                <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => download.mutate()}
+                    aria-label={`Завантажити ${file.filename}`}
+                >
+                    Завантажити
+                </Button>
+                {!off && order.acts.may_delete_waybill_file && !taking && (
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                            onError(null);
+                            setReason('');
+                            setTaking(true);
+                        }}
+                        aria-label={`Прибрати файл ${file.filename}`}
+                    >
+                        Прибрати
+                    </Button>
+                )}
+            </span>
+            {off && (
+                <span className="text-xs text-ink-muted">
+                    Прибрано {kyivDayClock(file.voided_at ?? null)} ·{' '}
+                    {file.voided_by_name || 'не записано'}: {file.void_reason}
+                </span>
+            )}
+            {taking && (
+                <div className="flex flex-wrap items-end gap-3">
+                    <div className="min-w-0 flex-1 basis-64">
+                        <Input
+                            label={`Чому прибираєте «${file.filename}»`}
+                            inputSize="sm"
+                            maxLength={300}
+                            value={reason}
+                            onChange={(e) => setReason(e.target.value)}
+                            hint="Файл лишиться в списку закресленим. Причину прочитають у журналі."
+                        />
+                    </div>
+                    <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={reason.trim() === ''}
+                        isLoading={takeOff.isPending}
+                        onClick={() => {
+                            onError(null);
+                            takeOff.mutate();
+                        }}
+                    >
+                        Прибрати файл
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={takeOff.isPending}
+                        onClick={() => setTaking(false)}
+                    >
+                        Не прибирати
+                    </Button>
+                </div>
+            )}
+        </li>
+    );
 }
 
 /**
@@ -781,7 +895,7 @@ function ShipmentForm({
                         )}
                     </div>
                     <p id={fileHintId} className="m-0 pl-2 text-xs text-ink-subtle">
-                        PDF або фото, до 5 МБ
+                        PDF або фото, до 10 МБ
                     </p>
                 </div>
             </div>
@@ -941,7 +1055,8 @@ function ShipmentRow({
  * article rows, the note, then its waybill — the number with the scans by
  * name, or «ТТН не додано» while it owes both. The holders of either right
  * (`acts.may_waybill`) add or change the number and add a scan; a scan is
- * deleted only while the order is in work. A truck whose every row is voided
+ * taken off with its reason only while the order is in work, and stays
+ * listed, struck through («ЗВ-16»). A truck whose every row is voided
  * reads «Відправку № k скасовано» and keeps its waybill. `notice` is the send
  * form's sentence about a file the server refused — said here, beside the
  * button that offers the file again.
@@ -958,7 +1073,6 @@ function TruckBlock({
     onFiled: () => void;
 }) {
     const queryClient = useQueryClient();
-    const confirm = useConfirm();
     const fileInput = useRef<HTMLInputElement>(null);
     const [editing, setEditing] = useState(false);
     const [number, setNumber] = useState('');
@@ -967,7 +1081,9 @@ function TruckBlock({
 
     const { acts } = order;
     const mayWaybill = acts.may_waybill ?? false;
-    const owes = !truck.waybill_number && truck.files.length === 0;
+    // «ЗВ-16»: a scan taken off is still listed, but it is no paper.
+    const live = truck.files.filter((file) => !file.voided_at);
+    const owes = !truck.waybill_number && live.length === 0;
     const title = truck.voided
         ? `Відправку № ${truck.number} скасовано`
         : `Відправка № ${truck.number}`;
@@ -990,16 +1106,6 @@ function TruckBlock({
         },
         onError: (e) => setError(stationErrorText(e)),
     });
-    const remove = useMutation({
-        mutationFn: (file: OrderFile) => ordersApi.removeWaybill(order.id, truck.id, file.id),
-        onSuccess: () => void queryClient.invalidateQueries({ queryKey: orderKeys.all }),
-        onError: (e) => setError(stationErrorText(e)),
-    });
-    const download = useMutation({
-        mutationFn: (file: OrderFile) => ordersApi.downloadWaybill(order.id, truck.id, file),
-        onError: (e) => setError(stationErrorText(e)),
-    });
-
     const pick = (picked: FileList | null) => {
         setError(null);
         const file = picked?.[0];
@@ -1011,17 +1117,6 @@ function TruckBlock({
             return;
         }
         attach.mutate(file);
-    };
-
-    const askRemove = async (file: OrderFile) => {
-        setError(null);
-        const yes = await confirm({
-            title: `Видалити файл ТТН «${file.filename}»?`,
-            message: `Файл зникне з відправки № ${truck.number} для всіх. Повернути його можна, лише додавши знову.`,
-            confirmLabel: 'Видалити файл',
-            danger: true,
-        });
-        if (yes) remove.mutate(file);
     };
 
     const said = error ?? notice;
@@ -1085,36 +1180,13 @@ function TruckBlock({
                         className="m-0 list-none p-0"
                     >
                         {truck.files.map((file) => (
-                            <li
+                            <WaybillFileLine
                                 key={file.id}
-                                className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1"
-                            >
-                                <span className="min-w-0 flex-1 basis-48 truncate text-sm text-ink">
-                                    {file.filename}
-                                </span>
-                                <span className="text-xs text-ink-subtle">
-                                    {fileSize(file.size_bytes)} · {file.uploaded_by_name} ·{' '}
-                                    {kyivDayClock(file.uploaded_at)}
-                                </span>
-                                <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => download.mutate(file)}
-                                    aria-label={`Завантажити ${file.filename}`}
-                                >
-                                    Завантажити
-                                </Button>
-                                {acts.may_delete_waybill_file && (
-                                    <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        onClick={() => void askRemove(file)}
-                                        aria-label={`Видалити файл ${file.filename}`}
-                                    >
-                                        Видалити файл
-                                    </Button>
-                                )}
-                            </li>
+                                order={order}
+                                truck={truck}
+                                file={file}
+                                onError={setError}
+                            />
                         ))}
                     </ul>
                 )}
@@ -1171,7 +1243,7 @@ function TruckBlock({
                                     {truck.waybill_number ? 'Змінити номер' : 'Додати ТТН'}
                                 </Button>
                             )}
-                            {!truck.voided && truck.files.length < TRUCK_FILES_MAX && (
+                            {!truck.voided && live.length < TRUCK_FILES_MAX && (
                                 <>
                                     <input
                                         ref={fileInput}

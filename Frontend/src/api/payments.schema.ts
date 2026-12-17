@@ -130,6 +130,12 @@ export const PayDaySchema = z.object({
             }),
         )
         .optional(),
+    /**
+     * «Р-27y» (P-228 D3): the day is on Drive now, so a change of its hours
+     * asks for the reason in the same window. Absent from an older server: the
+     * window then learns it from the refused press, as before.
+     */
+    exported: z.boolean().optional(),
 });
 export type PayDay = z.infer<typeof PayDaySchema>;
 export type VoidedReceipt = NonNullable<PayDay['voided_receipts']>[number];

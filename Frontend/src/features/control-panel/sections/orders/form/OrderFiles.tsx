@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 
-import { ORDER_FILE_MAX_BYTES, type OrderFileKind } from '@/api/orders.api';
+import { ORDER_FILE_MAX_BYTES, PAPER_TOO_LARGE, type OrderFileKind } from '@/api/orders.api';
 import { Button, Select } from '@/components/ui';
 
 import { fileSize } from '../words';
@@ -56,7 +56,7 @@ export default function OrderFiles({
                 break;
             }
             if (file.size > ORDER_FILE_MAX_BYTES) {
-                setFileError(`${file.name}: файл до 5 МБ — зменште його або зробіть PDF.`);
+                setFileError(`${file.name}: ${PAPER_TOO_LARGE}`);
                 continue;
             }
             const invoiceTaken = next.some((pending) => pending.kind === 'invoice');
@@ -73,7 +73,7 @@ export default function OrderFiles({
         <section aria-label="Файли" className="flex flex-col gap-3">
             <h3 className="m-0 text-base font-semibold text-ink">Файли</h3>
             <p className="m-0 text-sm text-ink-muted">
-                Накладна чи інший документ: PDF, зображення, Excel або Word, до 5 МБ кожен, до{' '}
+                Накладна чи інший документ: PDF, зображення, Excel або Word, до 10 МБ кожен, до{' '}
                 {FILES_MAX} на замовлення. Прикріпляться одразу після розміщення.
             </p>
             {files.length > 0 && (

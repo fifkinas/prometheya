@@ -610,11 +610,13 @@ def truck_view(
 
 
 def without_waybill(trucks: list[dict[str, Any]]) -> int:
-    """The trucks still owing their paper: live, with neither a number nor a scan."""
+    """The trucks still owing their paper: live, with neither a number nor a live scan."""
     return sum(
         1
         for truck in trucks
-        if not truck["voided"] and not truck["waybill_number"] and not truck["files"]
+        if not truck["voided"]
+        and not truck["waybill_number"]
+        and not any(f["voided_at"] is None for f in truck["files"])
     )
 
 
@@ -1050,6 +1052,10 @@ def file_view(row: ProductionOrderFile) -> dict[str, Any]:
         "size_bytes": row.size_bytes,
         "uploaded_by_name": row.uploaded_by_name,
         "uploaded_at": _iso(row.uploaded_at),
+        # «ЗВ-16»: a waybill scan taken off stays listed, struck through.
+        "voided_at": _iso(row.voided_at),
+        "voided_by_name": row.voided_by_name,
+        "void_reason": row.void_reason,
     }
 
 

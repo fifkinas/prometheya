@@ -1640,6 +1640,33 @@ shift («Х-10») is named by `markAuthor` — «корекція керівни
 never shortened like a foreman's name. `PayDayModal.test.tsx`,
 `MyAttendanceCard.test.tsx`.
 
+**The pay calendar's hours: the sum before the press («Р-27y», P-228,
+17.12.2026).** A press on a calendar day keeps picking it (D1), and the last
+pressed day gets one line right under the calendar, between it and the bar:
+«середа, 2 грудня · 9 год × 150 ₴ = 1 350 ₴ · Явка: {ПІБ}» and, for
+`override_attendance`, «Змінити години» on the right (`data-testid
+pressed-day`). The line follows the last press, also the press that took the
+tick away; a paid day's press opens its receipt and moves the line too.
+`PayDayModal` (D2): title «Середа, 2 грудня» (`payments.utils.weekdayDate`),
+the name under it, «Паяльщик · 9 год, 1 350 ₴», the box «Присутній /
+Відсутній» with «Годин:» and «Хвилин:», then «Було 9 год, 1 350 ₴. Стане 8 год
+× 150 ₴ = 1 200 ₴.» (hours × the rate the day's row already carries; a day
+without a row says «Стане 9 год.» and no money until saved) and a button that
+names the act, «Зберегти 8 год» or «Зберегти: відсутній», with the quiet line
+«Відмітки бригадирів за цей день буде замінено.» under it. «Корекція явки (всі
+бригадири)» and «Перезаписати явку в усіх бригадирів» are gone from this
+window (the dossier's «Явка» keeps its own). A day on Drive (D3): the pay read
+says so per day (`exported`) and names the facts (`shipped_days`, with
+`may_correct_exported` for the reader), so `ExportedDayConfirm` stands open
+inline from the start with «Причина», and the one press, red, writes and starts
+the correction; without the right the window says who may instead. A paid day
+(D4) opens its receipt as before, with «Змінити години» inside it, and the form
+says «Цей день уже оплачено чеком №…: чек не зміниться, різниця 150 ₴
+залишиться видимою.» (the accounting's answer P-223 may change it). No
+multi-day act (D6). On a phone the person's card drops its frame below 640 px
+so the cells reach about 45 px, and the tick sits on the cell's corner, off
+the day's number. Tests: `PayDayModal.test.tsx`, `WorkerPaymentsPanel.test.tsx`.
+
 ## «Огляд» is five sections, not a page with a cellar
 
 Everything below the roster used to live in a `Collapsible` footer — «Виробіток»,
