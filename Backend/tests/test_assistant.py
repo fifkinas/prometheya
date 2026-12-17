@@ -1877,7 +1877,10 @@ async def test_the_schema_holds_the_presets_and_prices(db, make_worker):
     """The CHECKs: a preset and a price belong to an answer; a model id is any
     of the service's, so a new one needs no migration (invariant 9)."""
     admin = await make_worker("super_admin")
-    await db.execute(update(AssistantSettings).values(model="claude-opus-6"))
+    # The settings row is written by the first save; a fresh database has none.
+    await assistant_settings.save(db, questions_per_day=39, actor=admin)
+    changed = await db.execute(update(AssistantSettings).values(model="claude-opus-6"))
+    assert changed.rowcount == 1
     answer = await _pending_answer(db, admin, source="panel", age=timedelta(0))
     for preset in assistant_models.PRESET_IDS:
         await db.execute(
