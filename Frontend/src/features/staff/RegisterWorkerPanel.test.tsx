@@ -629,9 +629,11 @@ describe('RegisterWorkerPanel and how the plant employs somebody', () => {
         await typeName(user, 'Петренко Іван');
 
         await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalled());
-        expect(vi.mocked(staffApi.createWorker).mock.calls[0]?.[0]).toMatchObject({
-            employment_kind: null,
-        });
+        const payload = vi.mocked(staffApi.createWorker).mock.calls[0]?.[0];
+        expect(payload).toMatchObject({ employment_kind: null });
+        // «Ж-11»: and no date. The server answers a foreman's kind or date
+        // with the card's 403, so the tablet must send neither.
+        expect(payload).not.toHaveProperty('employment_kind_since');
     });
 
     it('refuses to submit the office form until the question is answered', async () => {

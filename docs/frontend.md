@@ -2203,7 +2203,11 @@ and its `delete_workers` reading left every host.
   = `admin_people.KIND_SINCE_AHEAD`). The worklist's key
   `employment_kind_since` («дата оформлення»: a kind without its date, office
   only) rings the field on the card. «Працює з» on the card is «Перший
-  робочий день»; the list sentence «Працює з 01.04.2019» stays.
+  робочий день»; the list sentence «Працює з 01.04.2019» stays. The server
+  answers a non-null kind or date at registration from a caller without
+  `export_salary` with the card's own 403 (`EMPLOYMENT_KIND_REFUSAL`), asked
+  before any lock or number; the foreman's tablet sends `employment_kind:
+  null` and no date.
 
 ## A month is for reading; the debt is not a month
 

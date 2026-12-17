@@ -354,8 +354,23 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     postless person still gets a payroll number, and `default_role_for_specialization`
     already answers «Працівник» for no post at all.
     """
+    # The office's two columns are the office's at this door too. The card
+    # refuses «Оформлення» and its date to a caller without EXPORT_SALARY;
+    # registration is gated by REGISTER_WORKERS alone, which the foreman
+    # holds, and the form only hides the field from him, so without this a
+    # foreman could file a person's kind, and since «Ж-11» backdate it,
+    # through the API (security review of «Ж-11», 17.12.2026). Asked first,
+    # before anything is read, locked or numbered; the same sentence as the
+    # card's. A null is no write: the tablet sends `employment_kind: null`.
+    if (
+        getattr(data, "employment_kind", None) is not None
+        or getattr(data, "employment_kind_since", None) is not None
+    ) and Permission.EXPORT_SALARY not in permissions_for(current_user):
+        raise ForbiddenError(EMPLOYMENT_KIND_REFUSAL)
     full_name = normalized_full_name(data.full_name)
-    # «Ж-11»: checked first, before the name's lock and the number's.
+    # «Ж-11»: checked before the name's lock and the number's. No earlier
+    # bound: the card has none for this date either (only the previous run,
+    # and a new card has no run before this one).
     kind_since = asked_kind_since(data)
 
     # Empty string and None are the same intention — «без посади» — and the
@@ -512,11 +527,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         )
         # «Ж-11»: a date typed from the paper is a fact the journal keeps; the
         # default one (today, the first day) says nothing new.
-        + (
-            f" з {kind_since:%d.%m.%Y}"
-            if worker.employment_kind and kind_since is not None
-            else ""
-        )
+        + (f" з {kind_since:%d.%m.%Y}" if worker.employment_kind and kind_since is not None else "")
     )
     db.add(
         AdminActionLog(

@@ -184,6 +184,8 @@ class WorkerCreate(BaseModel):
     # «Ж-11» (P-233 D4): since when that kind counts, from the order or the
     # contract. Not later than today; omitted is the old rule, the planned
     # first day or today. Read only beside a kind (`create_worker_manually`).
+    # Either of the two, non-null, needs EXPORT_SALARY, as on the card: a
+    # foreman's registration sends both null or a 403 comes back.
     employment_kind_since: date | None = None
     # The first working day, when it is already known — a rehire, or somebody
     # entered a week late. Omitted is the ordinary case: `employed_since` is

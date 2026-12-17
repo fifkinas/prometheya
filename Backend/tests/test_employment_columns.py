@@ -25,7 +25,11 @@ from database.models import AdminActionLog, Attendance, Worker, WorkerEmployment
 from services import employment_dates
 from services.admin_incomplete import finished_paper_trainees, list_incomplete_workers
 from services.admin_leaderboard import get_leaderboard_data
-from services.admin_people import KIND_SINCE_AHEAD, kind_since_before_start
+from services.admin_people import (
+    EMPLOYMENT_KIND_REFUSAL,
+    KIND_SINCE_AHEAD,
+    kind_since_before_start,
+)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -303,9 +307,7 @@ class TestTheKindsDateAtRegistration:
         assert res.status_code == 422
         assert res.json()["detail"] == kind_since_before_start(monday)
 
-    async def test_a_date_without_a_kind_dates_nothing(
-        self, client, db, make_worker, auth_cookie
-    ):
+    async def test_a_date_without_a_kind_dates_nothing(self, client, db, make_worker, auth_cookie):
         hr = await make_worker(role="hr")
         await db.commit()
 
@@ -323,6 +325,94 @@ class TestTheKindsDateAtRegistration:
         person = await rows_of(db, "5014")
         assert (person.employment_kind, person.employment_kind_since) == (None, None)
         assert await self.dated_rows(db, person.id) == []
+
+
+class TestTheOfficeColumnsAtRegistration:
+    """The kind and its date at registration are the office's, as on the card.
+
+    Security review of «Ж-11» (17.12.2026): the route is gated by
+    REGISTER_WORKERS alone, which a foreman holds, and the form only hides
+    the field from him. The card answers EMPLOYMENT_KIND_REFUSAL without
+    EXPORT_SALARY; this door answers the same, before a number is taken. The
+    office registering with both is
+    `TestTheKindsDateAtRegistration.test_the_typed_date_is_the_card_s_and_the_row_s`.
+    """
+
+    async def register(self, client, foreman, auth_cookie, code: str, **office):
+        return await client.post(
+            REGISTER,
+            json={"full_name": "Петренко Іван", "unique_code": code, **office},
+            headers=auth_cookie(foreman),
+        )
+
+    async def test_a_foreman_may_not_file_a_kind(self, client, db, make_worker, auth_cookie):
+        foreman = await make_worker(role="sub_admin")
+        await db.commit()
+
+        res = await self.register(client, foreman, auth_cookie, "5015", employment_kind="official")
+
+        assert res.status_code == 403
+        assert res.json()["detail"] == EMPLOYMENT_KIND_REFUSAL
+        assert (
+            await db.execute(select(Worker).where(Worker.unique_code == "5015"))
+        ).scalar_one_or_none() is None
+
+    async def test_nor_a_date_alone(self, client, db, make_worker, auth_cookie):
+        foreman = await make_worker(role="sub_admin")
+        await db.commit()
+
+        res = await self.register(
+            client,
+            foreman,
+            auth_cookie,
+            "5016",
+            employment_kind=None,
+            employment_kind_since=(today_kyiv() - timedelta(days=30)).isoformat(),
+        )
+
+        assert res.status_code == 403
+        assert res.json()["detail"] == EMPLOYMENT_KIND_REFUSAL
+        assert (
+            await db.execute(select(Worker).where(Worker.unique_code == "5016"))
+        ).scalar_one_or_none() is None
+
+    async def test_but_registers_with_both_null(self, client, db, make_worker, auth_cookie):
+        # What the tablet sends: `employment_kind: null` and no date.
+        foreman = await make_worker(role="sub_admin")
+        await db.commit()
+
+        res = await self.register(
+            client,
+            foreman,
+            auth_cookie,
+            "5017",
+            employment_kind=None,
+            employment_kind_since=None,
+        )
+
+        assert res.status_code == 201, res.text
+        person = await rows_of(db, "5017")
+        assert (person.employment_kind, person.employment_kind_since) == (None, None)
+
+    async def test_the_office_still_files_the_kind_with_its_date(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        await db.commit()
+        order_day = today_kyiv() - timedelta(days=3)
+
+        res = await self.register(
+            client,
+            hr,
+            auth_cookie,
+            "5018",
+            employment_kind="trainee",
+            employment_kind_since=order_day.isoformat(),
+        )
+
+        assert res.status_code == 201, res.text
+        person = await rows_of(db, "5018")
+        assert (person.employment_kind, person.employment_kind_since) == ("trainee", order_day)
 
 
 class TestAHireEnteredForNextWeek:
@@ -773,7 +863,6 @@ class TestTheWorklist:
 
         assert "5057" not in {r["unique_code"] for r in rows}
 
-
     async def test_a_kind_without_its_date_is_asked_of_the_office(
         self, client, db, make_worker, auth_cookie
     ):
@@ -832,6 +921,7 @@ class TestTheWorklist:
         row = next(r for r in rows if r["unique_code"] == "5070")
         assert "employment_kind" in row["missing"]
         assert "employment_kind_since" not in row["missing"]
+
 
 class TestTheTraineePaperworkReminder:
     """«Стажування закінчено — змініть оформлення» (D2, the owner 29.08.2026).
