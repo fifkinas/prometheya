@@ -1299,12 +1299,19 @@ WAYBILL_VOID_REFUSED_AT_HEAD = (
     ),
 )
 # Below a9c4e7b2d815's head the columns are made by hand, one wrong thing each.
+# The 7 MiB scan is left alone: under the NOT VALID 5 MiB CHECK an UPDATE of
+# that row is checked again and refused, so the reason without a mark is a
+# fourth, small scan planted below.
 WAYBILL_VOID_BELOW = """
 ALTER TABLE production_order_files ADD COLUMN voided_at TIMESTAMPTZ,
     ADD COLUMN voided_by_name VARCHAR(120), ADD COLUMN void_reason VARCHAR(300);
 UPDATE production_order_files SET voided_at = now(), void_reason = 'Не те' WHERE id = 94932;
 UPDATE production_order_files SET voided_at = now(), voided_by_name = 'Хтось' WHERE id = 94931;
-UPDATE production_order_files SET void_reason = 'Без позначки' WHERE id = 94930;
+INSERT INTO production_order_files
+    (id, order_id, kind, truck_id, filename, content_type, size_bytes, sha256, data,
+     void_reason) VALUES
+    (94933, 94910, 'waybill', 94920, 'ттн-3.pdf', 'application/pdf', 1024,
+     repeat('d', 64), decode('25504446', 'hex'), 'Без позначки');
 """
 FORGET_WAYBILL_VOID = """
 DELETE FROM production_orders WHERE id = 94910;
@@ -10905,8 +10912,8 @@ def verify_waybill_void(backend, env, scratch_url: str) -> bool:
     At head both CHECKs bite. Down to a9c4e7b2d815: the scan taken off comes
     back live and is counted, the 7 MiB scan keeps its bytes under the old
     5 MiB CHECK made NOT VALID, and the invoice stays. Below, the columns made
-    by hand hold a mark on the invoice, a mark without a reason and a reason
-    without a mark. Up: each is repaired and counted, the 7 MiB scan passes the
+    by hand hold a mark on the invoice, a mark without a reason and a fourth
+    scan with a reason and no mark. Up: each is repaired and counted, the 7 MiB scan passes the
     new CHECK, and everything bites again. The planted rows are removed so
     [94/94]'s long way down meets the database it knew. False when alembic
     itself fails.
@@ -10979,11 +10986,11 @@ def verify_waybill_void(backend, env, scratch_url: str) -> bool:
     with psycopg.connect(scratch_url, autocommit=True) as conn:
         rows = conn.execute(
             "SELECT id, voided_at IS NULL, voided_by_name, void_reason "
-            "FROM production_order_files WHERE id BETWEEN 94930 AND 94932 ORDER BY id"
+            "FROM production_order_files WHERE id BETWEEN 94930 AND 94933 ORDER BY id"
         ).fetchall()
         check(
             rows == [(94930, True, None, None), (94931, True, None, None),
-                     (94932, True, None, None)],
+                     (94932, True, None, None), (94933, True, None, None)],
             f"up: every file is live again, got {rows}",
         )
         check(
@@ -11013,7 +11020,7 @@ def verify_waybill_void(backend, env, scratch_url: str) -> bool:
         check(
             one_of(
                 conn,
-                "SELECT count(*) FROM production_order_files WHERE id BETWEEN 94930 AND 94932",
+                "SELECT count(*) FROM production_order_files WHERE id BETWEEN 94930 AND 94933",
             )
             == 0,
             "up: the planted order goes with its files",

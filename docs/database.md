@@ -3445,7 +3445,7 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 - **`voided_at`** TIMESTAMPTZ, **`voided_by_name`** VARCHAR(120), **`void_reason`** VARCHAR(300): «Прибрати» on a truck's scan is a status, never a delete («Ш»). `ck_production_order_files_void`: a live file carries no mark and no reason; a mark stands only on a truck's file (`truck_id IS NOT NULL`) and carries a reason that is not blank. The order's own papers keep their `DELETE` (a dictionary row by «Ш»), so the mark is refused on them.
 - **Repair, then constrain (invariant 10).** The columns are adopted `IF NOT EXISTS`; a mark on a file with no truck, a mark without a reason and a reason without a mark are taken off (the file stays live, as the code before read it), each counted in the deploy log; the size CHECK is dropped and made again.
 - **Down** counts the scans taken off that come back live and drops the columns. The 5 MiB CHECK comes back `NOT VALID` when a file above 5 MiB is stored, so no bytes are lost and the count is in the log; every new row meets it.
-- **Proof.** `scripts/check_migration_repairs.py` [93/94]: both CHECKs bite at head; down, the scan comes back live and the 7 MiB one stays under the NOT VALID CHECK; below, the columns made by hand with one wrong thing each; up repairs and counts each, and both CHECKs bite again.
+- **Proof.** `scripts/check_migration_repairs.py` [93/94]: both CHECKs bite at head; down, the scan comes back live and the 7 MiB one stays under the NOT VALID CHECK (an UPDATE of that row is checked again, so nothing below touches it); below, the columns made by hand with one wrong thing each; up repairs and counts each, and both CHECKs bite again.
 
 ## Indexes and performance
 
