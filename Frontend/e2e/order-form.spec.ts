@@ -47,7 +47,7 @@ const CHECK = '/api/v1/orders/check';
 const ALREADY_PLACED = 'Це замовлення вже розміщено — оновіть список';
 const NO_COMPONENTS =
     'не заповнено комплектуючі (Батареї → картка → Комплектуючі) — перевірку не виконано';
-const UNREADABLE = 'Дата — день.місяць.рік, наприклад 12.12.2026';
+const UNREADABLE = 'Дата - день.місяць.рік, наприклад 12.12.2026';
 const DRAFT_LINE = /^Чернетка від \d{2}\.\d{2} \d{2}:\d{2}/;
 
 interface Failure {
@@ -130,7 +130,7 @@ const plant = () => page.getByRole('region', { name: 'Завод відпові�
 const dueField = () => page.locator('#order-form-due_date');
 const customerField = () => page.getByLabel('Замовник', { exact: true });
 const qtyField = (article: string) =>
-    page.getByLabel(`Кількість, шт — ${article}`, { exact: true });
+    page.getByLabel(`Кількість, шт - ${article}`, { exact: true });
 const draftBand = () => page.getByText(DRAFT_LINE);
 const pressButton = () => page.getByRole('button', { name: /^Розмістити замовлення:/ });
 
@@ -189,7 +189,7 @@ async function answered(trigger: () => Promise<void>, due?: string): Promise<voi
     await trigger();
     const response = await asked;
     expect(response.status(), await response.text()).toBe(200);
-    await expect(plant().getByText('Очікуйте — рахуємо комплектуючі')).toBeHidden();
+    await expect(plant().getByText('Очікуйте - рахуємо комплектуючі')).toBeHidden();
     await expect(plant().getByRole('button', { name: 'Запитати ще раз' })).toHaveCount(0);
 }
 

@@ -21,13 +21,13 @@ test('assembly prints one label per unit on the MOCK printer, and a reprint keep
     await page.getByRole('button', { name: 'Друк без замовлення' }).click();
     const nothingPicked = page.getByRole('button', { name: 'Друкувати етикетки' });
     await expect(nothingPicked).toBeDisabled();
-    await expect(page.getByText('Оберіть виріб — нічого не вибрано')).toBeVisible();
+    await expect(page.getByText('Оберіть виріб - нічого не вибрано')).toBeVisible();
     await page.reload();
     await page.getByRole('button', { name: 'Замовлення', exact: true }).click();
     await page.getByRole('button', { name: 'Друк без замовлення' }).click();
     await expect(nothingPicked).toBeDisabled();
     await page.getByRole('button', { name: `Поточний на заводі: ${seed.battery.name}` }).click();
-    await expect(page.getByText('Оберіть виріб — нічого не вибрано')).toBeHidden();
+    await expect(page.getByText('Оберіть виріб - нічого не вибрано')).toBeHidden();
 
     await page.getByLabel('Кількість етикеток').fill(String(QUANTITY));
     // Since «У-4a» the run prints only after every fact on the card is ticked.

@@ -28,7 +28,7 @@ test('the hall plan fills from the workbook, and a table made on it becomes a ro
     await admin.getByRole('dialog').getByRole('button', { name: 'Заповнити схему' }).click();
     await expect(admin.locator('[data-hall-item]')).toHaveCount(140);
     await expect(admin.getByTestId('seed-note')).toHaveText(
-        'Схему заповнено: 100 столів — 100 у списку столів (створено вимкненими 100), 0 заготовок.',
+        'Схему заповнено: 100 столів - 100 у списку столів (створено вимкненими 100), 0 заготовок.',
     );
     await expect(admin.getByText(/версія 2/)).toBeVisible();
     await admin.screenshot({ path: 'e2e/.output/hall-plan-seeded.png' });

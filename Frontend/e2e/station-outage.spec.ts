@@ -78,7 +78,7 @@ test('five scans beeped while the backend is down are kept amber, then sent and 
         for (const serial of serials) {
             await expect(
                 // «№ 17», the sign's space a non-breaking one («З-12»).
-                page.getByText(new RegExp(`^№\\s${shortSerial(serial)} · \\d{2}:\\d{2} — очікує$`)),
+                page.getByText(new RegExp(`^№\\s${shortSerial(serial)} · \\d{2}:\\d{2} - очікує$`)),
             ).toBeVisible();
         }
         await expect(header).toContainText('Черга: 5');
