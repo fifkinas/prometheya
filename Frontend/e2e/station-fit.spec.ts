@@ -1736,13 +1736,20 @@ async function measureDesk(page: Page): Promise<DeskMeasure> {
                 out.scrolls.push(label(element));
             }
             // Text that ends in «…»: one line wider than its box, or more
-            // lines than its clamp. (A one-line box is measured across only:
-            // a descender under its line box is drawn, not cut.)
+            // lines than its clamp. (A one-line box is measured across only,
+            // and a clamp by whole lines: a descender or an accent past the
+            // line box is drawn, not cut.)
             if (style.textOverflow === 'ellipsis' && html.scrollWidth > html.clientWidth + 1) {
                 out.cut.push(`${label(element)} ellipsis`);
             }
-            if (style.webkitLineClamp !== 'none' && html.scrollHeight > html.clientHeight + 1) {
-                out.cut.push(`${label(element)} clamped`);
+            const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
+            if (
+                style.webkitLineClamp !== 'none' &&
+                html.scrollHeight > html.clientHeight + line / 2
+            ) {
+                out.cut.push(
+                    `${label(element)} clamped by ${html.scrollHeight - html.clientHeight}px`,
+                );
             }
             for (
                 let parent = element.parentElement;

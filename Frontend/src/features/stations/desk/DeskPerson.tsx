@@ -77,9 +77,11 @@ export default function DeskPerson({
     const person = view.binding;
     if (!person) return null;
     const [surname, ...given] = person.full_name.trim().split(/\s+/);
-    // W7: the name on two lines beside the initials. A word longer than the
-    // place beside them takes the column's whole width instead, and a very
-    // long one a step smaller; a double name breaks after its hyphen.
+    // W7: the name on two lines beside the initials. A long word drops the
+    // initials and takes the column's whole width, a very long one a step
+    // smaller; a double name breaks after its hyphen. Where a shorter word
+    // still does not fit beside them (a narrow column), the name goes under
+    // the initials whole: a word is never broken while it fits the column.
     const longest = Math.max(...person.full_name.split(/[\s-]+/).map((word) => word.length));
     const besideInitials = longest <= NAME_BESIDE_INITIALS;
     const nameSize = longest <= NAME_AT_HEAD ? 'text-dk-head' : 'text-dk-body';
@@ -108,14 +110,14 @@ export default function DeskPerson({
                 )}
             </div>
 
-            <div className="mt-[1.5vmin] flex shrink-0 items-start gap-[2vmin]">
+            <div className="mt-[1.5vmin] flex shrink-0 flex-wrap items-start gap-[2vmin]">
                 {besideInitials && (
                     <AvatarInitials
                         name={person.full_name}
-                        className="size-dk-target shrink-0 rounded-full text-dk-body"
+                        className="size-[clamp(40px,6.66vmin,64px)] shrink-0 rounded-full text-dk-body"
                     />
                 )}
-                <div className="min-w-0 flex-1">
+                <div className="max-w-full flex-1">
                     <p className={`${nameSize} font-semibold text-ink [overflow-wrap:break-word]`}>
                         <span className="block">{surname}</span>
                         {given.length > 0 && <span className="block">{given.join(' ')}</span>}

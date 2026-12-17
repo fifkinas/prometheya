@@ -19,6 +19,9 @@ interface DeskDayProps {
 /** Rows asked for before the list is measured, and wherever nothing measures. */
 const FIRST_LIMIT = 6;
 
+/** The article's line height in a row: two lines of it fit the row. */
+const DETAIL_LEADING = 1.15;
+
 /** One press of «Раніше»: the server page it reads, where in it, and how many came before. */
 interface Step {
     before: string | null;
@@ -51,7 +54,12 @@ export default function DeskDay({ code, view, onClose }: DeskDayProps) {
         setPagesOf(personId);
         setSteps([]);
     }
-    const row = vminPx(7.33, 44, 72);
+    // A row holds two lines of the article where one does not (another
+    // table's article and its name, on a squarer screen): never less.
+    const row = Math.max(
+        vminPx(7.33, 44, 72),
+        Math.ceil(2 * DETAIL_LEADING * vminPx(3, 18, 28)) + 2,
+    );
     const fit = Math.max(1, rowsThatFit(height, row, 0) ?? FIRST_LIMIT);
     const limit = Math.min(20, fit);
     const { before, within, offset } = steps.at(-1) ?? FIRST_STEP;
@@ -187,7 +195,9 @@ export default function DeskDay({ code, view, onClose }: DeskDayProps) {
                                     <span className="truncate font-semibold text-ink">
                                         {words.what}
                                     </span>
-                                    <span className="truncate text-ink-muted">{words.detail}</span>
+                                    <span className="line-clamp-2 leading-[1.15] text-ink-muted">
+                                        {words.detail}
+                                    </span>
                                     <span className="truncate text-right tnum text-ink">
                                         {words.amount}
                                     </span>

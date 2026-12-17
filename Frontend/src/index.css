@@ -232,27 +232,30 @@
    past it: text never under 18 px, the main action 64 px, any target 48 px.
    Not `inline`: `.station-desk` below hands the same values to the station
    components it shows unchanged (the run card, the refusal), by var(). The
-   other stations' `st` scale above does not move. */
+   other stations' `st` scale above does not move. Text and the person
+   column grow with the short side only as far as a 16:10 screen of the same
+   width would let them (min(.., vw)): a squarer screen (4:3, 1024x768) draws
+   a line at the size its width holds, as the picture does at 962x601. */
 @theme {
-  --text-dk-body: clamp(18px, 3vmin, 28px);
+  --text-dk-body: clamp(18px, min(3vmin, 1.875vw), 28px);
   --text-dk-body--line-height: 1.3;
-  --text-dk-label: clamp(20px, 3.33vmin, 30px);
+  --text-dk-label: clamp(20px, min(3.33vmin, 2.08vw), 30px);
   --text-dk-label--line-height: 1.2;
-  --text-dk-head: clamp(22px, 3.66vmin, 34px);
+  --text-dk-head: clamp(22px, min(3.66vmin, 2.29vw), 34px);
   --text-dk-head--line-height: 1.2;
-  --text-dk-row: clamp(24px, 4vmin, 38px);
+  --text-dk-row: clamp(24px, min(4vmin, 2.5vw), 38px);
   --text-dk-row--line-height: 1.2;
-  --text-dk-title: clamp(28px, 4.66vmin, 44px);
+  --text-dk-title: clamp(28px, min(4.66vmin, 2.91vw), 44px);
   --text-dk-title--line-height: 1.2;
-  --text-dk-figure: clamp(32px, 6.66vmin, 64px);
+  --text-dk-figure: clamp(32px, min(6.66vmin, 4.16vw), 64px);
   --text-dk-figure--line-height: 1.2;
-  --text-dk-band: clamp(28px, 6.3vmin, 60px);
+  --text-dk-band: clamp(28px, min(6.3vmin, 3.94vw), 60px);
   --text-dk-band--line-height: 1.1;
   --spacing-dk-action: clamp(64px, 10.65vmin, 104px);
   --spacing-dk-target: clamp(48px, 8vmin, 80px);
   --spacing-dk-row: clamp(56px, 9.3vmin, 88px);
   --spacing-dk-check: clamp(48px, 10.65vmin, 96px);
-  --spacing-dk-col: clamp(184px, 30.6vmin, 300px);
+  --spacing-dk-col: clamp(184px, min(30.6vmin, 19.1vw), 300px);
   --spacing-dk-gap: clamp(8px, 1.66vmin, 16px);
   --spacing-dk-pad: clamp(14px, 2.33vmin, 22px);
 }
