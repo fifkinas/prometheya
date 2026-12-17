@@ -2593,7 +2593,7 @@ describe('PersonPageBody and the date of the kind', () => {
         ['trainee', 'Стажується з'],
     ] as const)('names the date of «%s» «%s» («Ж-11»)', async (kind, label) => {
         renderDossier({
-            worker: { ...filed, employment_kind: kind } as StaffMember,
+            worker: { ...filed, employment_kind: kind },
             canEditContacts: true,
         });
 
