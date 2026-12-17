@@ -441,6 +441,12 @@ export const StationDaySchema = z.object({
     done: z.number().int().nullable().default(null),
     article: z.string().nullable().default(null),
     tempo_seconds: z.number().nullable().default(null),
+    /**
+     * «Р-27w-1» (P-217 W7): what the seated person assembled today, i.e. their
+     * «Зібрано» scans at every table, the people board's own count. Null when
+     * nobody is seated; absent from a server older than this field.
+     */
+    assembled: z.number().int().nullable().optional(),
 });
 export type StationDay = z.infer<typeof StationDaySchema>;
 
