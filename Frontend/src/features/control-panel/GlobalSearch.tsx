@@ -1,14 +1,17 @@
 import { useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 
 import type { StaffMember } from '@/api/admin.api';
+import { assistantApi } from '@/api/assistant.api';
 import { devicesApi } from '@/api/devices.api';
 import { directorApi, type Material } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
-import { directorKeys, staffKeys } from '@/api/queryKeys';
+import { assistantKeys, directorKeys, staffKeys } from '@/api/queryKeys';
 import { EmptyState, Input, Modal } from '@/components/ui';
 import { compareWorkers } from '@/lib/roles';
+import SearchAnswer from '@/features/assistant/SearchAnswer';
+import { EVERYDAY } from '@/features/assistant/presets';
 import { QUESTION_LIMIT } from '@/features/assistant/useHandedQuestion';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
@@ -49,16 +52,17 @@ interface GlobalSearchProps {
     /**
      * «ПМ-2f» (plan P-199 D2): given only to a session whose «Асистент» is
      * open and configured. Without it there is no row and no sentence about
-     * the assistant, never a disabled row.
+     * the assistant, never a disabled row. «ПМ-3» A7: the row asks here and
+     * the answer is drawn in this window; this opens its conversation in
+     * «Асистент» («Продовжити в «Асистенті»»).
      */
-    onAsk?: (text: string) => void;
+    onContinue?: (threadId: number) => void;
 }
 
 /** The start of the row that hands the query to the assistant (D3). */
 export const ASK_ROW = 'Запитати асистента';
-/** The row's second line: the question is placed, not sent (D1). */
-export const ASK_HINT =
-    "Питання з'явиться в полі асистента. Перевірте його і натисніть «Запитати».";
+/** The row's second line (A7): asked with the first preset, only by a press on the row. */
+export const ASK_HINT = "Відповідь «Повсякденних задач» з'явиться тут, у вікні пошуку.";
 /** Added to the opening state for a session that may ask (D3). */
 export const ASK_INVITE = 'Питання словами можна передати асистенту.';
 const OPENING =
@@ -106,10 +110,16 @@ export default function GlobalSearch({
     permissions,
     sections,
     onGo,
-    onAsk,
+    onContinue,
 }: GlobalSearchProps) {
     const [query, setQuery] = useState('');
     const [cursor, setCursor] = useState(0);
+    // «ПМ-3» A7: the row is reached by the arrows, never by a stray Enter. The
+    // cursor may stand on it only after an arrow put it there; Enter in the
+    // field otherwise sends nothing, because surnames are typed there.
+    const [armed, setArmed] = useState(false);
+    const [answered, setAnswered] = useState<number | null>(null);
+    const queryClient = useQueryClient();
     const listRef = useRef<HTMLDivElement>(null);
 
     const opens = (section: TabId) => !sections || sections.includes(section);
@@ -311,8 +321,17 @@ export default function GlobalSearch({
     // the cursor walks, after every hit: with hits the cursor still starts on
     // the first of them, and with none it starts on this row.
     const question = query.trim();
-    const asking = onAsk !== undefined && question.length >= ASK_MIN;
+    const asking = onContinue !== undefined && question.length >= ASK_MIN;
     const rowCount = flat.length + (asking ? 1 : 0);
+    const onAskRow = asking && armed && cursor === flat.length;
+
+    const askAssistant = useMutation({
+        mutationFn: (text: string) => assistantApi.ask(text, null, 'panel', EVERYDAY),
+        onSuccess: (answer) => {
+            setAnswered(answer.thread_id);
+            void queryClient.invalidateQueries({ queryKey: assistantKeys.threads() });
+        },
+    });
 
     // A palette that remembers last time's query is a palette that opens
     // showing yesterday's answer. Cleared on the way out rather than from an
@@ -320,6 +339,9 @@ export default function GlobalSearch({
     const close = () => {
         setQuery('');
         setCursor(0);
+        setArmed(false);
+        setAnswered(null);
+        askAssistant.reset();
         onClose();
     };
 
@@ -329,6 +351,7 @@ export default function GlobalSearch({
     const retype = (value: string) => {
         setQuery(value);
         setCursor(0);
+        setArmed(false);
     };
 
     // Keeps the highlighted row in view while the arrows walk past the fold —
@@ -361,10 +384,17 @@ export default function GlobalSearch({
         close();
     };
 
-    // The panel opens «Асистент» with the text in its field; nothing is sent
-    // from here (D1). The whole query goes, cut to what the field holds.
+    // «ПМ-3» A7: asked here, with «Повсякденні задачі», only on a press on
+    // the row; the answer is drawn under the hits. The whole query goes, cut
+    // to what the assistant's field holds.
     const ask = () => {
-        onAsk?.(question.slice(0, QUESTION_LIMIT));
+        if (askAssistant.isPending) return;
+        setAnswered(null);
+        askAssistant.mutate(question.slice(0, QUESTION_LIMIT));
+    };
+
+    const continueThere = (threadId: number) => {
+        onContinue?.(threadId);
         close();
     };
 
@@ -372,15 +402,19 @@ export default function GlobalSearch({
         if (rowCount === 0) return;
         if (event.key === 'ArrowDown') {
             event.preventDefault();
-            moveCursor((cursor + 1) % rowCount);
+            // From an unarmed row the first arrow lands on the first row:
+            // with no hits, that is the assistant's row, now armed.
+            setArmed(true);
+            moveCursor(armed || flat.length > 0 ? (cursor + 1) % rowCount : 0);
         } else if (event.key === 'ArrowUp') {
             event.preventDefault();
+            setArmed(true);
             moveCursor((cursor - 1 + rowCount) % rowCount);
         } else if (event.key === 'Enter') {
             event.preventDefault();
             const hit = flat[cursor];
             if (hit) go(hit);
-            else if (asking && cursor === flat.length) ask();
+            else if (onAskRow) ask();
         }
     };
 
@@ -414,7 +448,7 @@ export default function GlobalSearch({
                     {query.trim() === '' && (
                         <EmptyState
                             title="Що шукаємо?"
-                            description={onAsk ? `${OPENING} ${ASK_INVITE}` : OPENING}
+                            description={onContinue ? `${OPENING} ${ASK_INVITE}` : OPENING}
                         />
                     )}
 
@@ -476,9 +510,9 @@ export default function GlobalSearch({
                             <button
                                 type="button"
                                 data-hit
-                                onMouseEnter={() => setCursor(flat.length)}
                                 onClick={ask}
-                                className={rowClass(cursor === flat.length)}
+                                disabled={askAssistant.isPending}
+                                className={rowClass(onAskRow)}
                             >
                                 <span className="flex min-w-0 flex-col">
                                     <span className="truncate text-sm font-semibold text-ink">
@@ -487,7 +521,21 @@ export default function GlobalSearch({
                                     <span className="text-xs text-ink-muted">{ASK_HINT}</span>
                                 </span>
                             </button>
+                            {askAssistant.isError && (
+                                <p role="alert" className="m-0 mt-2 text-sm text-danger">
+                                    {askAssistant.error.message ||
+                                        'Сервер не прийняв питання. Спробуйте ще раз.'}
+                                </p>
+                            )}
                         </section>
+                    )}
+
+                    {answered !== null && (
+                        <SearchAnswer
+                            threadId={answered}
+                            onContinue={continueThere}
+                            onLeave={close}
+                        />
                     )}
                 </div>
             </div>

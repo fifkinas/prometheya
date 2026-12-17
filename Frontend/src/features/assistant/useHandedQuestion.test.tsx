@@ -26,22 +26,26 @@ vi.mock('@/api/assistant.api', () => ({
     },
 }));
 
-// «ПМ-2e» added `choices`: today's one model at «Середній», so no picker is drawn.
+// «ПМ-3»: the status carries the presets; one is enough here.
 const READY = {
     status: 'success',
     configured: true,
     can_manage: false,
     web_search: false,
-    choices: {
-        models: [
-            {
-                id: 'claude-sonnet-5-5',
-                name: 'Sonnet 5.5',
-                levels: [{ id: 'medium', name: 'Середній' }],
-            },
-        ],
-        default: { model: 'claude-sonnet-5-5', effort: 'medium' },
-    },
+    presets: [
+        {
+            id: 'everyday',
+            name: 'Повсякденні задачі',
+            model: 'Sonnet 5.5',
+            answers: 0,
+            median_usd: null,
+            median_seconds: null,
+            times: null,
+            limit_seconds: 90,
+            stopped: false,
+        },
+    ],
+    default_preset: 'everyday',
 };
 
 const message = (over: Partial<AssistantMessage>): AssistantMessage => ({
@@ -55,6 +59,10 @@ const message = (over: Partial<AssistantMessage>): AssistantMessage => ({
     sources: null,
     web_searches: 0,
     made_with: null,
+    preset: null,
+    preset_name: null,
+    cost_usd: null,
+    seconds: null,
     created_at: '2026-12-11T10:00:00+02:00',
     ...over,
 });
