@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { ApiError } from '@/api/client';
+import { todayLocalISO } from '@/lib/date';
+import { enterDay, typedDay } from '@/test/dateField';
 import RegisterWorkerPanel from './RegisterWorkerPanel';
 import { adminApi } from '@/api/admin.api';
 import {
@@ -40,7 +42,7 @@ vi.mock('@/api/admin.api', async (importOriginal) => {
     };
 });
 
-const NAME_FIELD = 'Прізвище та ім’я';
+const NAME_FIELD = 'Прізвище, ім’я, по батькові';
 const SUBMIT = 'Додати до штату';
 
 const created: CreatedWorker = {
@@ -627,9 +629,11 @@ describe('RegisterWorkerPanel and how the plant employs somebody', () => {
         await typeName(user, 'Петренко Іван');
 
         await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalled());
-        expect(vi.mocked(staffApi.createWorker).mock.calls[0]?.[0]).toMatchObject({
-            employment_kind: null,
-        });
+        const payload = vi.mocked(staffApi.createWorker).mock.calls[0]?.[0];
+        expect(payload).toMatchObject({ employment_kind: null });
+        // «Ж-11»: and no date. The server answers a foreman's kind or date
+        // with the card's 403, so the tablet must send neither.
+        expect(payload).not.toHaveProperty('employment_kind_since');
     });
 
     it('refuses to submit the office form until the question is answered', async () => {
@@ -670,6 +674,120 @@ describe('RegisterWorkerPanel and how the plant employs somebody', () => {
         expect(vi.mocked(staffApi.createWorker).mock.calls[0]?.[0]).toMatchObject({
             employment_kind: 'trainee',
         });
+    });
+});
+
+/**
+ * «Ж-11» (P-233 D4): the date the kind counts from, asked at registration.
+ * Today unless somebody types the order's day; sent only when typed, so an
+ * untouched field leaves the server its own rule (today, or the first day).
+ */
+describe('RegisterWorkerPanel and the date of the kind', () => {
+    const shift = (days: number): string => {
+        const day = new Date();
+        day.setDate(day.getDate() + days);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+    };
+
+    beforeEach(() => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'solderer', label: 'Паяльщик' }],
+        });
+        vi.mocked(staffApi.createWorker).mockReset();
+        vi.mocked(staffApi.createWorker).mockResolvedValue(created);
+    });
+
+    it('draws the date once a kind is picked, named by that kind', async () => {
+        const user = userEvent.setup();
+        renderPanel(true);
+
+        await screen.findByLabelText(NAME_FIELD);
+        expect(screen.queryByLabelText('Офіційно з')).not.toBeInTheDocument();
+
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'official');
+        expect(screen.getByLabelText('Офіційно з')).toHaveValue(typedDay(todayLocalISO()));
+        expect(
+            screen.getByText('Дата з наказу чи договору. Не пізніше сьогодні'),
+        ).toBeInTheDocument();
+
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'trainee');
+        expect(screen.getByLabelText('Стажується з')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Офіційно з')).not.toBeInTheDocument();
+    });
+
+    it('sends no date when nobody touched it', async () => {
+        const user = userEvent.setup();
+        renderPanel(true);
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'unofficial');
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+
+        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalled());
+        const payload = vi.mocked(staffApi.createWorker).mock.calls[0]?.[0];
+        expect(payload).toMatchObject({ employment_kind: 'unofficial' });
+        expect(payload).not.toHaveProperty('employment_kind_since');
+    });
+
+    it('sends the day somebody typed from the order', async () => {
+        const user = userEvent.setup();
+        renderPanel(true);
+        const orderDay = shift(-10);
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'official');
+        enterDay(screen.getByLabelText('Офіційно з'), orderDay);
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+
+        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalled());
+        expect(vi.mocked(staffApi.createWorker).mock.calls[0]?.[0]).toMatchObject({
+            employment_kind: 'official',
+            employment_kind_since: orderDay,
+        });
+    });
+
+    it('hides the date and sends none with a first day ahead', async () => {
+        const user = userEvent.setup();
+        renderPanel(true);
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'official');
+        enterDay(screen.getByLabelText('Офіційно з'), shift(-3));
+        enterDay(screen.getByLabelText('Дата виходу (необов’язково)'), shift(4));
+
+        expect(screen.queryByLabelText('Офіційно з')).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+
+        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalled());
+        const payload = vi.mocked(staffApi.createWorker).mock.calls[0]?.[0];
+        expect(payload).toMatchObject({ employment_kind: 'official', starts_on: shift(4) });
+        expect(payload).not.toHaveProperty('employment_kind_since');
+    });
+
+    it('refuses a later day under the field, in the server words', async () => {
+        const user = userEvent.setup();
+        renderPanel(true);
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'official');
+        enterDay(screen.getByLabelText('Офіційно з'), shift(2));
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+
+        expect(
+            await screen.findByText(
+                'Дата оформлення не може бути пізніше за сьогодні. Вкажіть дату з наказу чи договору, а майбутній перший день - у полі «Дата виходу».',
+            ),
+        ).toBeInTheDocument();
+        expect(staffApi.createWorker).not.toHaveBeenCalled();
+    });
+
+    it('never draws it for somebody who may not set the kind', async () => {
+        renderPanel();
+
+        await screen.findByLabelText(NAME_FIELD);
+        expect(screen.queryByLabelText('Офіційно з')).not.toBeInTheDocument();
+        expect(screen.getByText('По батькові - якщо є')).toBeInTheDocument();
     });
 });
 

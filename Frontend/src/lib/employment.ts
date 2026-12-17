@@ -24,6 +24,28 @@ export const EMPLOYMENT_LABELS: Record<EmploymentKind, string> = {
 };
 
 /**
+ * «Ж-11» (P-233 D1): the date beside «Оформлення» is named by the kind it
+ * dates. «Діє з» said nothing about what starts, so the official date the
+ * office asked for was there and nobody read it as such. One map, so the card
+ * and the registration form cannot name it two ways.
+ */
+export const EMPLOYMENT_SINCE_LABELS: Record<EmploymentKind, string> = {
+    official: 'Офіційно з',
+    unofficial: 'Неофіційно з',
+    trainee: 'Стажується з',
+};
+
+/** The hint under that date, on the card and on the registration form. */
+export const EMPLOYMENT_SINCE_HINT = 'Дата з наказу чи договору. Не пізніше сьогодні';
+
+/**
+ * The registration form's refusal of a later day, word for word the server's
+ * (`admin_people.KIND_SINCE_AHEAD`): the cause, then the two ways out.
+ */
+export const EMPLOYMENT_SINCE_AHEAD =
+    'Дата оформлення не може бути пізніше за сьогодні. Вкажіть дату з наказу чи договору, а майбутній перший день - у полі «Дата виходу».';
+
+/**
  * The employment wash behind a person's card — «офіційно» green,
  * «неофіційно» red, «стажер» amber.
  *

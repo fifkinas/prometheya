@@ -140,7 +140,8 @@ class SpecUpdate(BaseModel):
     # posts-only form must not clear either of them by omission.
     employment_kind: EmploymentKind | None = None
     employed_since: date | None = None
-    # «Ж-9b»: «Діє з» — the day the kind counts from. Sent beside a changed
+    # «Ж-9b»: the day the kind counts from, named by the kind on the card
+    # since «Ж-11» («Офіційно з» and its two siblings). Sent beside a changed
     # kind (omitted = today), or alone to correct the current kind's date;
     # the rules are `admin_people._employment_change`.
     employment_kind_since: date | None = None
@@ -180,6 +181,12 @@ class WorkerCreate(BaseModel):
     # hands of the person least likely to have it. HR sees the blank on the
     # «До заповнення» worklist the same evening.
     employment_kind: EmploymentKind | None = None
+    # «Ж-11» (P-233 D4): since when that kind counts, from the order or the
+    # contract. Not later than today; omitted is the old rule, the planned
+    # first day or today. Read only beside a kind (`create_worker_manually`).
+    # Either of the two, non-null, needs EXPORT_SALARY, as on the card: a
+    # foreman's registration sends both null or a 403 comes back.
+    employment_kind_since: date | None = None
     # The first working day, when it is already known — a rehire, or somebody
     # entered a week late. Omitted is the ordinary case: `employed_since` is
     # then stamped by the first attendance mark, which is the evidence rather
