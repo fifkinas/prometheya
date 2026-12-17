@@ -235,7 +235,7 @@ export default function WarehouseTab({
 
             {warehousesQuery.isError && (
                 <p role="alert" className="m-0 text-sm text-danger">
-                    Склади не завантажилися: {warehousesQuery.error.message}. Залишки нижче — лише
+                    Склади не завантажилися: {warehousesQuery.error.message}. Залишки нижче - лише
                     разом, без розбивки по складах.
                 </p>
             )}

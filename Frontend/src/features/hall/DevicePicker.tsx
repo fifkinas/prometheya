@@ -20,7 +20,7 @@ interface DeviceOffer {
     move: (code: string) => Promise<unknown>;
 }
 
-const PC_NOT_SEEN = 'Сторінку цього ПК не бачили понад 3 хв — поставити його нікуди.';
+const PC_NOT_SEEN = 'Сторінку цього ПК не бачили понад 3 хв - поставити його нікуди.';
 
 /** Every tablet and PC page «Пристрої» knows, as rows of the picker. */
 function offersOf(page: DevicesPage, tableCode: string): DeviceOffer[] {
@@ -38,7 +38,7 @@ function offersOf(page: DevicesPage, tableCode: string): DeviceOffer[] {
                 ? 'Планшет уже стоїть за цим столом.'
                 : tablet.state === 'online'
                   ? null
-                  : `Планшет ${tabletStateLine(tablet)} — переносять лише той, що на зв'язку.`,
+                  : `Планшет ${tabletStateLine(tablet)} - переносять лише той, що на зв'язку.`,
             move: (code) => devicesApi.moveTablet(tablet.id, code, tablet.kiosk_id ?? null),
         });
     }
@@ -162,7 +162,7 @@ export default function DevicePicker({
             inactiveReason={(offer) => offer.reason}
             placeholder="Назва планшета або ПК"
             empty={read.isPending ? 'Читаємо пристрої…' : 'Такого пристрою немає.'}
-            footer="↑ ↓ — вибір · Enter — поставити · Esc — закрити"
+            footer="↑ ↓ - вибір · Enter - поставити · Esc - закрити"
             renderOption={(offer) => (
                 <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                     <span className="text-ink">{offer.name}</span>

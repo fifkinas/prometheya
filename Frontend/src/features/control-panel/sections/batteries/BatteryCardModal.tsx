@@ -158,14 +158,14 @@ function listUk(items: string[]): string {
  */
 function derivedReason(parts: ArticleParts | null, cell: BatteryCell | null): string | undefined {
     if (parts === null || cell === null) {
-        return 'Артикул не розібрано на частини — рядки нема з чого порахувати';
+        return 'Артикул не розібрано на частини - рядки нема з чого порахувати';
     }
     const missing: string[] = [];
     if (cell.capacity_mah === null) missing.push('ємність');
     if (cell.nominal_voltage_mv === null) missing.push('напругу');
     if (cell.max_discharge_ma === null) missing.push('струмовіддачу');
     if (missing.length === 0) return undefined;
-    return `Для ${cell.code} у довіднику не вказано ${listUk(missing)} — заповніть їх у розділі «Елементи»`;
+    return `Для ${cell.code} у довіднику не вказано ${listUk(missing)} - заповніть їх у розділі «Елементи»`;
 }
 
 /**
@@ -488,7 +488,7 @@ export default function BatteryCardModal({
             message:
                 `Зникне картка${goes.length ? `, ${goes.join(', ')}` : ''}. ` +
                 'Видалити можна лише картку, за якою не записано виробітку. ' +
-                'Якщо потрібно лише сховати модель від бригадирів — оберіть «В архів».',
+                'Якщо потрібно лише сховати модель від бригадирів - оберіть «В архів».',
             confirmLabel: 'Видалити назавжди',
             danger: true,
         });
@@ -652,7 +652,7 @@ export default function BatteryCardModal({
                             </>
                         ) : (
                             <span className="text-sm text-ink-muted">
-                                Перегляд без змін — редагування картки відкриває право «Керування
+                                Перегляд без змін - редагування картки відкриває право «Керування
                                 системою»
                             </span>
                         )}
@@ -673,12 +673,12 @@ export default function BatteryCardModal({
                                     <span className="text-sm text-warning">
                                         Частини не задано
                                         {reparsable &&
-                                            ' — наступне збереження розбере артикул на частини'}
+                                            ' - наступне збереження розбере артикул на частини'}
                                     </span>
                                 )}
                                 {card?.by_scheme === false && (
                                     <span className="text-sm text-ink-muted">
-                                        Не за схемою — дозволено
+                                        Не за схемою - дозволено
                                     </span>
                                 )}
                                 {problem ? (
@@ -753,7 +753,7 @@ export default function BatteryCardModal({
                     <div className="flex min-w-0 flex-col gap-5 md:col-start-2 md:row-span-2 md:self-start md:sticky md:top-0">
                         <LabelPreview
                             request={previewRequest}
-                            placeholder="Оберіть елемент — і артикул складеться сам"
+                            placeholder="Оберіть елемент - і артикул складеться сам"
                             caption="Малюється тим самим кодом, що й наклейка на принтері."
                         />
                         {article.name.trim() && !problem && (
@@ -786,7 +786,7 @@ export default function BatteryCardModal({
                                 }
                                 tuningBlockedReason={
                                     cardDirty
-                                        ? 'Спершу збережіть зміни картки — інакше вони загубляться'
+                                        ? 'Спершу збережіть зміни картки - інакше вони загубляться'
                                         : null
                                 }
                             />
@@ -811,7 +811,7 @@ export default function BatteryCardModal({
                                     }
                                     error={
                                         normValue === null
-                                            ? 'Вкажіть норму — більше за нуль'
+                                            ? 'Вкажіть норму - більше за нуль'
                                             : undefined
                                     }
                                 />
@@ -837,7 +837,7 @@ export default function BatteryCardModal({
                                             norm_weld: e.target.value.replace(/\D/g, ''),
                                         })
                                     }
-                                    hint="Можна лишити порожнім — тоді «не задана»"
+                                    hint="Можна лишити порожнім - тоді «не задана»"
                                 />
                                 <NormSince
                                     {...sinceProps(
@@ -935,7 +935,7 @@ export default function BatteryCardModal({
                                     units_per_box: e.target.value.replace(/\D/g, ''),
                                 })
                             }
-                            hint="Можна лишити порожнім — тоді форма друку запитає"
+                            hint="Можна лишити порожнім - тоді форма друку запитає"
                         />
 
                         <Collapsible
@@ -1099,10 +1099,10 @@ export default function BatteryCardModal({
                                 })
                             }
                             options={[
-                                { value: '', label: 'Не задано — обирати при друку' },
+                                { value: '', label: 'Не задано - обирати при друку' },
                                 ...BATTERY_LABEL_SIZES.map((size) => ({
                                     value: size.kind,
-                                    label: `${size.label} — ${size.carries}`,
+                                    label: `${size.label} - ${size.carries}`,
                                 })),
                             ]}
                             hint="Цей розмір вкладка «Друк → Батареї» пропонує першим"

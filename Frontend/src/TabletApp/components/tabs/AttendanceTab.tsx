@@ -198,7 +198,7 @@ function ArchiveFromCard({
                     fullName={worker.full_name}
                     message={
                         `Зникне зі списку явки. Табельний номер ${worker.unique_code} ` +
-                        'лишається закріпленим за карткою назавжди — нікому іншому його не ' +
+                        'лишається закріпленим за карткою назавжди - нікому іншому його не ' +
                         'видати. Явка, виробіток і журнал друку залишаються у звітах. ' +
                         'Повернути може «Директор».'
                     }
@@ -479,7 +479,7 @@ export default function AttendanceTab({
                         />
                     ) : (
                         <p className="text-sm text-ink-muted font-semibold">
-                            Спочатку відмітьте працівника — коментар додається до відмітки.
+                            Спочатку відмітьте працівника - коментар додається до відмітки.
                         </p>
                     )}
                     {(othersByWorker[commentWorker.id] ?? []).length > 0 && (
@@ -700,7 +700,7 @@ export default function AttendanceTab({
                         ) : rosterTotal === 0 ? (
                             <EmptyState
                                 title="Бригади ще немає"
-                                description="Жодного працівника не зареєстровано. Відкрийте вкладку «Штат» і додайте першого — він одразу з’явиться тут."
+                                description="Жодного працівника не зареєстровано. Відкрийте вкладку «Штат» і додайте першого - він одразу з’явиться тут."
                             />
                         ) : (
                             <EmptyState
@@ -1043,7 +1043,7 @@ export default function AttendanceTab({
                                             className="flex w-full items-center"
                                         >
                                             <span className="grid h-11 min-w-12 place-items-center rounded-sm border border-dashed border-line-strong px-2 text-ink-subtle">
-                                                —
+                                                -
                                             </span>
                                         </span>
                                     )}

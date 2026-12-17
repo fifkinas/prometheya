@@ -363,7 +363,7 @@ function UnhomedScreen({ homing, reason }: { homing: StationHoming; reason?: str
             )}
             <p className={STATE_TITLE}>Цей ПК ще не знає, за яким столом стоїть.</p>
             <p className={STATE_TEXT}>
-                Відскануйте наклейку столу сканером цього ПК — і екран відкриє цей стіл.
+                Відскануйте наклейку столу сканером цього ПК - і екран відкриє цей стіл.
             </p>
             <p className={STATE_TEXT}>
                 Або попросіть керівника: «Пристрої» → цей ПК → «Перенести на стіл…»

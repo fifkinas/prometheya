@@ -64,14 +64,14 @@ export function trialLine(progress: TrialProgress, startedOn?: string | null): s
     const count = trialCount(progress.days, progress.required);
     if (progress.waiting) {
         return startedOn
-            ? `Стажування: з ${formatFullDate(startedOn)}, закінчилось (${count}) — чекає на рішення`
-            : `Стажування закінчилось (${count}) — чекає на рішення`;
+            ? `Стажування: з ${formatFullDate(startedOn)}, закінчилось (${count}) - чекає на рішення`
+            : `Стажування закінчилось (${count}) - чекає на рішення`;
     }
     const lead = startedOn ? `Стажування: з ${formatFullDate(startedOn)}, ` : 'Стажування: ';
     const head =
         progress.days === 0
-            ? `${lead}0 з ${progress.required} — жодного відміченого дня`
-            : `${lead}день ${count} — відмічені ${progress.dates.map(dayAndMonth).join(', ')}`;
+            ? `${lead}0 з ${progress.required} - жодного відміченого дня`
+            : `${lead}день ${count} - відмічені ${progress.dates.map(dayAndMonth).join(', ')}`;
     return head + extensionNote(progress);
 }
 
@@ -99,18 +99,18 @@ export function readExtension(
     if (!Number.isInteger(days) || days < EXTENSION_MIN_DAYS || days > EXTENSION_MAX_DAYS) {
         return {
             extension: null,
-            problem: `Кількість днів — ціле число від ${EXTENSION_MIN_DAYS} до ${EXTENSION_MAX_DAYS}.`,
+            problem: `Кількість днів - ціле число від ${EXTENSION_MIN_DAYS} до ${EXTENSION_MAX_DAYS}.`,
         };
     }
     const text = reason.trim();
     if (!text) {
         return {
             extension: null,
-            problem: 'Вкажіть причину — вона піде в журнал і в повідомлення.',
+            problem: 'Вкажіть причину - вона піде в журнал і в повідомлення.',
         };
     }
     if (text.length > REASON_MAX_LENGTH) {
-        return { extension: null, problem: `Причина — не довше ${REASON_MAX_LENGTH} символів.` };
+        return { extension: null, problem: `Причина - не довше ${REASON_MAX_LENGTH} символів.` };
     }
     return { extension: { days, reason: text }, problem: null };
 }

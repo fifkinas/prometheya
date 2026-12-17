@@ -59,11 +59,11 @@ export const WAKE_HOLD_MS = 30 * 60_000;
 export const BRIDGE_TIMEOUT_MS = 5_000;
 
 export const BROWSER_CANNOT_REBOOT =
-    'Сторінка відкрита у звичайному браузері — перезавантажити планшет звідси неможливо.';
+    'Сторінка відкрита у звичайному браузері - перезавантажити планшет звідси неможливо.';
 export const REBOOT_TOO_SOON =
-    'Планшет перезавантажувався менше ніж 10 хвилин тому — спробуйте пізніше.';
+    'Планшет перезавантажувався менше ніж 10 хвилин тому - спробуйте пізніше.';
 export const NOT_DEVICE_OWNER =
-    'Оболонка «Прометея» не має прав власника пристрою — перезавантажити планшет вона не може.';
+    'Оболонка «Прометея» не має прав власника пристрою - перезавантажити планшет вона не може.';
 /** When the page last asked our shell to reboot: the shell's own ten-minute floor (D2.5). */
 export const LAST_REBOOT_KEY = 'prometheya.tablet.last_reboot';
 export const REBOOT_FLOOR_MS = 10 * 60_000;
@@ -72,16 +72,16 @@ export const REBOOT_FLOOR_MS = 10 * 60_000;
 const SHELL_REFUSALS: Record<string, string> = {
     too_soon: REBOOT_TOO_SOON,
     not_device_owner: NOT_DEVICE_OWNER,
-    unsupported: 'Ця версія оболонки «Прометея» такого не вміє — оновіть оболонку.',
-    unknown_call: 'Ця версія оболонки «Прометея» такого не вміє — оновіть оболонку.',
+    unsupported: 'Ця версія оболонки «Прометея» такого не вміє - оновіть оболонку.',
+    unknown_call: 'Ця версія оболонки «Прометея» такого не вміє - оновіть оболонку.',
     bad_args: 'Оболонка «Прометея» не зрозуміла команду - перезапустіть сторінку столу.',
     malformed: 'Оболонка «Прометея» не зрозуміла команду - перезапустіть сторінку столу.',
-    failed: 'Оболонка «Прометея» не відповіла — спробуйте ще раз за хвилину.',
+    failed: 'Оболонка «Прометея» не відповіла - спробуйте ще раз за хвилину.',
 };
 
 /** The bridge's refusal code as a sentence; a code this page does not know is never shown raw. */
 export function shellRefusal(code: string): string {
-    return SHELL_REFUSALS[code] ?? 'Оболонка «Прометея» відмовила — спробуйте ще раз за хвилину.';
+    return SHELL_REFUSALS[code] ?? 'Оболонка «Прометея» відмовила - спробуйте ще раз за хвилину.';
 }
 
 /** Our shell did not answer `info` and has never named the tablet: this beat is skipped. */

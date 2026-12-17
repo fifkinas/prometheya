@@ -27,7 +27,7 @@ import {
 import { daysBeforeISO, todayKyivISO } from '@/lib/date';
 import { UAH } from '@/lib/money';
 
-const VOID_REASON_SHORT = 'Напишіть причину анулювання — щонайменше 3 символи';
+const VOID_REASON_SHORT = 'Напишіть причину анулювання - щонайменше 3 символи';
 
 interface PremiumPersonProps {
     workerId: number;
@@ -193,7 +193,7 @@ export default function PremiumPerson({ workerId }: PremiumPersonProps) {
             <div className="flex flex-wrap items-end justify-between gap-3">
                 <p className="m-0 text-sm text-ink-muted">
                     {period.start
-                        ? `Період з ${dayMonth(period.start)} — після останньої премії, дати «Премія діє з» або скидання балансу`
+                        ? `Період з ${dayMonth(period.start)} - після останньої премії, дати «Премія діє з» або скидання балансу`
                         : settings.off_text}
                 </p>
                 <DateField
@@ -244,13 +244,13 @@ export default function PremiumPerson({ workerId }: PremiumPersonProps) {
                                         {dayPercentText(day)}
                                     </td>
                                     <td className="px-3 py-1.5 text-right whitespace-nowrap">
-                                        {day.hours === null ? '—' : hours(Number(day.hours))}
+                                        {day.hours === null ? '-' : hours(Number(day.hours))}
                                     </td>
                                     <td className="px-3 py-1.5 text-right whitespace-nowrap">
-                                        {day.rate === null ? '—' : moneyOf(day.rate)}
+                                        {day.rate === null ? '-' : moneyOf(day.rate)}
                                     </td>
                                     <td className="px-3 py-1.5 text-right font-semibold whitespace-nowrap">
-                                        {day.delta === null ? '—' : signedOf(day.delta)}
+                                        {day.delta === null ? '-' : signedOf(day.delta)}
                                     </td>
                                     <td className="px-3 py-1.5 text-xs text-ink-muted">
                                         {day.note ?? ''}

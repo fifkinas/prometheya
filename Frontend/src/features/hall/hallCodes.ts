@@ -67,7 +67,7 @@ export const LETTER_WORDS: Readonly<Record<string, string>> = {
 };
 
 /** The rule the server checks a table code against, word for word. */
-export const CODE_RULE = 'Код столу — латиниця, цифри й підкреслення, до 16 символів';
+export const CODE_RULE = 'Код столу - латиниця, цифри й підкреслення, до 16 символів';
 const CODE_RE = /^[0-9a-z_]{1,16}$/;
 export const codeIsValid = (code: string): boolean => CODE_RE.test(code);
 
@@ -404,7 +404,7 @@ export const TABLE_NEEDS_A_ZONE =
     'Клацніть на схемі всередині зони, куди ставите стіл: код столу підказує літера зони.';
 
 /** «Я-19»: the server places a new table in a zone of the SAVED scheme. */
-export const ZONE_NOT_SAVED = 'Спершу збережіть схему з цією зоною — тоді додайте в неї стіл.';
+export const ZONE_NOT_SAVED = 'Спершу збережіть схему з цією зоною - тоді додайте в неї стіл.';
 
 /**
  * A new item where the person last clicked. Never a table since «Я-19»: a

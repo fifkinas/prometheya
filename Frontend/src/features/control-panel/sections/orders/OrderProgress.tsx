@@ -323,8 +323,8 @@ function StagedProgress({
             {unscanned && <span className="text-sm text-ink-muted">не скануємо: {unscanned}</span>}
             {explain && (
                 <span className="text-sm text-ink-muted">
-                    Кожен етап — чверть пакета: зібраний — 25 %, зварений — 50 %, спаяний — 75 %,
-                    після ВТК — 100 %. Брак і списане у відсоток не входять.
+                    Кожен етап - чверть пакета: зібраний - 25 %, зварений - 50 %, спаяний - 75 %,
+                    після ВТК - 100 %. Брак і списане у відсоток не входять.
                 </span>
             )}
         </div>
@@ -395,8 +395,8 @@ function SingleProgress({
             {line && <span className="text-sm text-ink-muted tnum">{line}</span>}
             {explain && (
                 <span className="text-sm text-ink-muted">
-                    Кожен етап — чверть пакета: зібраний — 25 %, зварений — 50 %, спаяний — 75 %,
-                    після ВТК — 100 %. Брак і списане у відсоток не входять.
+                    Кожен етап - чверть пакета: зібраний - 25 %, зварений - 50 %, спаяний - 75 %,
+                    після ВТК - 100 %. Брак і списане у відсоток не входять.
                 </span>
             )}
         </span>
@@ -415,7 +415,7 @@ function ArticleTimesTable({ articles, items }: { articles: ArticleTimes[]; item
             <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-sm tabular-nums">
                     <caption className="pb-1 text-left text-sm font-semibold text-ink">
-                        Хвилин на один пакет — медіани тижня
+                        Хвилин на один пакет - медіани тижня
                     </caption>
                     <thead>
                         <tr className="border-b border-line text-left text-ink-muted">
@@ -444,7 +444,7 @@ function ArticleTimesTable({ articles, items }: { articles: ArticleTimes[]; item
                                     return (
                                         <td key={stage} className="px-2 py-2 text-right text-ink">
                                             {t == null
-                                                ? '—'
+                                                ? '-'
                                                 : `${t.minutes.toLocaleString('uk-UA')} хв${t.measured ? '' : '*'}`}
                                         </td>
                                     );
@@ -455,8 +455,8 @@ function ArticleTimesTable({ articles, items }: { articles: ArticleTimes[]; item
                 </table>
             </div>
             <span className="text-sm text-ink-muted">
-                «—» — цей етап ще ніхто не сканував.
-                {borrowed && ' * — для цього виробу менше 20 вимірів, взято середнє по дільниці.'}
+                «-» - цей етап ще ніхто не сканував.
+                {borrowed && ' * - для цього виробу менше 20 вимірів, взято середнє по дільниці.'}
             </span>
         </div>
     );
@@ -489,9 +489,9 @@ export function EtaBlock({ eta, items }: { eta: OrderEta; items: OrderItem[] }) 
                 </summary>
                 <div className="mt-3 flex flex-col gap-4">
                     <p className="m-0 text-ink-muted">
-                        Темп кожного етапу — медіана проміжків між скануваннями за останні 7 робочих
+                        Темп кожного етапу - медіана проміжків між скануваннями за останні 7 робочих
                         днів, перерви не враховано. Замовлення в роботі стоять у черзі за терміном,
-                        без терміну — останніми; їхня робота рахується першою.
+                        без терміну - останніми; їхня робота рахується першою.
                     </p>
                     {queue && <p className="m-0">{queue}</p>}
                     {eta.state === 'estimate' && (

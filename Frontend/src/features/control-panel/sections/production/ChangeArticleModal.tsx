@@ -286,7 +286,7 @@ export default function ChangeArticleModal({ items, onClose, onChanged }: Change
                             {cards.length === 0 ? (
                                 <p className="m-0 text-sm text-ink-muted">
                                     {options.data.batteries.length === 0
-                                        ? 'Немає жодної картки у виробництві — їх додають у «Батареї».'
+                                        ? 'Немає жодної картки у виробництві - їх додають у «Батареї».'
                                         : `Нічого не знайдено за «${search.trim()}».`}
                                 </p>
                             ) : (
@@ -368,7 +368,7 @@ export default function ChangeArticleModal({ items, onClose, onChanged }: Change
                                     />
                                     {words.trim() !== '' && !reasonOk && (
                                         <p className="m-0 text-xs text-danger">
-                                            Причина зміни виробу — від {CHANGE_REASON_MIN} до{' '}
+                                            Причина зміни виробу - від {CHANGE_REASON_MIN} до{' '}
                                             {CHANGE_REASON_MAX} символів.
                                         </p>
                                     )}
@@ -381,7 +381,7 @@ export default function ChangeArticleModal({ items, onClose, onChanged }: Change
                 {preview && (
                     <p className="m-0 text-sm text-ink">
                         {passing === 0
-                            ? 'Жоден виріб змінити не можна — причини під кожним номером.'
+                            ? 'Жоден виріб змінити не можна - причини під кожним номером.'
                             : `Буде змінено ${passing} з ${items.length} на «${preview.to_battery_name}». Запис піде в журнал і в історію кожного виробу.`}
                     </p>
                 )}

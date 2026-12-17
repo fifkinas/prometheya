@@ -118,7 +118,7 @@ export default function BoardItemView({
                         )}
                         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <p className="m-0 truncate text-[11px] font-semibold">
-                                {surnameOf(name) || '—'}
+                                {surnameOf(name) || '-'}
                             </p>
                             <p className="m-0 truncate text-[9px] text-ink-muted">
                                 {gone ? 'немає в списку працівників' : post}
@@ -218,13 +218,13 @@ export default function BoardItemView({
                 // the hall draws it — the code, who is planned there, «зараз».
                 const reserved = !empty || (p.posts ?? []).length > 0;
                 const words = stub
-                    ? `${label ?? stub.code} — ще немає в книзі залу`
+                    ? `${label ?? stub.code} - ще немає в книзі залу`
                     : gone
                       ? 'Столу немає в списку столів'
-                      : `${label ?? ''}${off ? ' — вимкнено' : ''}`;
+                      : `${label ?? ''}${off ? ' - вимкнено' : ''}`;
                 return (
                     <TableFace
-                        code={code ?? (gone ? '—' : '…')}
+                        code={code ?? (gone ? '-' : '…')}
                         label={label}
                         state={stub ? 'stub' : gone ? 'gone' : off ? 'off' : 'on'}
                         monitor={Boolean(table?.station_kind)}

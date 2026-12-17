@@ -60,7 +60,7 @@ export default function BatterySpecPrintForm({ battery }: { battery: PrintableBa
     const submit = (e: React.SyntheticEvent) => {
         e.preventDefault();
         if (kept.length === 0) {
-            toast.error('Не залишилось жодного рядка — друкувати нічого');
+            toast.error('Не залишилось жодного рядка - друкувати нічого');
             return;
         }
         printMut.mutate();
@@ -71,7 +71,7 @@ export default function BatterySpecPrintForm({ battery }: { battery: PrintableBa
             {printable.length === 0 && (
                 <p className="text-sm text-warning">
                     У картці цієї батареї не заповнено жодного рядка. Заповніть їх у розділі
-                    «Батареї» — порожні рядки не друкуються.
+                    «Батареї» - порожні рядки не друкуються.
                 </p>
             )}
 
@@ -109,7 +109,7 @@ export default function BatterySpecPrintForm({ battery }: { battery: PrintableBa
                 value={amount}
                 onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
                 onBlur={() => setAmount(String(clampAmount(amount)))}
-                hint="1–1000"
+                hint="1-1000"
             />
 
             <FitWarning text={battery.fit_warnings?.battery_spec} />

@@ -65,7 +65,7 @@ function ChatWentWithPhone({ onOpenProfile }: { onOpenProfile: () => void }) {
     return (
         <div className="flex flex-col items-start gap-3 rounded-md border border-warning/40 bg-warning/10 p-3">
             <p className="m-0 text-sm font-semibold text-ink">
-                Telegram відв'язано разом із телефоном — підключіть знову
+                Telegram відв'язано разом із телефоном - підключіть знову
             </p>
             <Button variant="secondary" size="sm" onClick={onOpenProfile}>
                 Відкрити «Мій профіль»
@@ -138,7 +138,7 @@ const trendBadge = (value: number | null | undefined) =>
 
 /** The backend substitutes the string "-" for a zero count — render it as a dash. */
 const displayCount = (value: number | string | undefined): number | string =>
-    value === undefined || value === '-' ? '—' : value;
+    value === undefined || value === '-' ? '-' : value;
 
 // Lazy: react-markdown and the viewer arrive the first time the instructions
 // are opened, not with the cabinet every worker loads to print a label. The
@@ -290,7 +290,7 @@ export function Dashboard({
                     <p role="alert" className="text-lg leading-relaxed font-semibold text-ink">
                         {refusalText(
                             table.error,
-                            'Спочатку відскануйте код зі столу — так завод бачить, що ви тут',
+                            'Спочатку відскануйте код зі столу - так завод бачить, що ви тут',
                         )}
                     </p>
                     <Button

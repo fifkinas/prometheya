@@ -81,7 +81,7 @@ export default function NewPhoneRequests({ requests, answerFn, queryKey }: NewPh
                         className="flex flex-col gap-3 rounded-md border border-warning/40 bg-warning/10 p-3"
                     >
                         <p className="m-0 min-w-0 text-sm font-semibold break-words text-ink">
-                            Нові телефони: {request.worker_name} — {phoneWhere(request)}
+                            Нові телефони: {request.worker_name} - {phoneWhere(request)}
                         </p>
                         {vouching === request.request_id ? (
                             <>

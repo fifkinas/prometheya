@@ -29,7 +29,7 @@ export default function EnrollmentPanel({
             <span className="font-mono text-2xl font-bold tracking-widest text-ink">
                 {code.enrollment_code}
             </span>
-            <span className="text-sm text-ink-muted">Новий ПК — встановлення одним рядком:</span>
+            <span className="text-sm text-ink-muted">Новий ПК - встановлення одним рядком:</span>
             <code className="overflow-x-auto rounded bg-surface-raised px-2 py-1 font-mono text-xs text-ink">
                 sudo bash /tmp/prometheya-agent-install/bootstrap.sh {code.enrollment_code}
             </code>

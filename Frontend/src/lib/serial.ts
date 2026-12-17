@@ -24,7 +24,7 @@ const ALL_ZERO = '0'.repeat(SERIAL_DIGITS);
 const TYPED_RE = /^[0-9]{1,10}$/;
 
 /** The server's sentence for typed text that is not a number (`NOT_A_SERIAL`). */
-export const NOT_A_SERIAL = 'Серійний номер — це десять цифр з етикетки виробу.';
+export const NOT_A_SERIAL = 'Серійний номер - це десять цифр з етикетки виробу.';
 
 /** The server's sentence for a wrong check digit (`BAD_CHECK_DIGIT`). */
 export function badCheckDigit(typed: string): string {

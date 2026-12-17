@@ -55,7 +55,7 @@ export default function ConflictBand({ liveAttendance, onSelect }: ConflictBandP
                 day is settled by arithmetic instead of by somebody who knows. */}
             <p className="mb-3 text-xs font-semibold text-ink-muted">
                 Бригадири відмітили цих людей по-різному. До вивантаження о 17:40 залишиться менша
-                цифра — відкрийте картку й запишіть правильну.
+                цифра - відкрийте картку й запишіть правильну.
             </p>
             <ul className="flex flex-col gap-1">
                 {conflicts.map(({ record, kind }) => (

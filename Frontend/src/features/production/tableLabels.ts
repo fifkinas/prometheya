@@ -69,7 +69,7 @@ export function isUncertainLabel(run: TableLabelRun, serial: string): boolean {
 
 /** «Показано 200 з 340 — найновіші», or null while every open label is shown. */
 export function capLine(open: NonNullable<TableLabels['open']>): string | null {
-    return open.total > open.shown ? `Показано ${open.shown} з ${open.total} — найновіші` : null;
+    return open.total > open.shown ? `Показано ${open.shown} з ${open.total} - найновіші` : null;
 }
 
 /**

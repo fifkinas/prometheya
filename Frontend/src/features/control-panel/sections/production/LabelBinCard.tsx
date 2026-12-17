@@ -69,12 +69,12 @@ function residueLines(scanned: number, owed: number): string[] {
     const lines: string[] = [];
     if (scanned > 0) {
         lines.push(
-            `${scanned} ${labelsAcc(scanned)} у цьому проміжку сканували — ${staysWord(scanned)} у «Викинутих».`,
+            `${scanned} ${labelsAcc(scanned)} у цьому проміжку сканували - ${staysWord(scanned)} у «Викинутих».`,
         );
     }
     if (owed > 0) {
         lines.push(
-            `${owed} ${labelsAcc(owed)} ${plural(owed, 'чекає', 'чекають', 'чекають')} на недодрукований запуск — спершу додрукуйте його кнопкою «Надрукувати решту».`,
+            `${owed} ${labelsAcc(owed)} ${plural(owed, 'чекає', 'чекають', 'чекають')} на недодрукований запуск - спершу додрукуйте його кнопкою «Надрукувати решту».`,
         );
     }
     return lines;
@@ -222,10 +222,10 @@ export default function LabelBinCard({ canErase }: LabelBinCardProps) {
         const confirmed = await confirm({
             title: `Стерти назавжди ${n} ${labelsAcc(n)}?`,
             message: [
-                `Це етикетки, які викинули ${formatFullDate(dry.start)}–${formatFullDate(dry.end)} ` +
+                `Це етикетки, які викинули ${formatFullDate(dry.start)}-${formatFullDate(dry.end)} ` +
                     'і жодного разу не сканували. Їхні рядки зникнуть з бази: «Повернути» для них ' +
                     'більше не працюватиме, номери не відновлюються. У списку «Стерті» залишиться ' +
-                    'запис про кожну — номер, виріб, день друку, хто викинув і хто стер, — тому ' +
+                    'запис про кожну - номер, виріб, день друку, хто викинув і хто стер, - тому ' +
                     '«надруковано» за ті дні не зміниться.',
                 ...residueLines(dry.blocked_scanned, dry.blocked_owed),
             ].join(' '),
@@ -266,7 +266,7 @@ export default function LabelBinCard({ canErase }: LabelBinCardProps) {
                             onChange={(iso) => setEdge('start', iso ?? '')}
                         />
                     </div>
-                    <span className="text-ink-muted">—</span>
+                    <span className="text-ink-muted">-</span>
                     <div className="w-40">
                         <DateField
                             inputSize="sm"
@@ -332,10 +332,10 @@ export default function LabelBinCard({ canErase }: LabelBinCardProps) {
                         </div>
 
                         <p className="text-sm text-ink-muted">
-                            <span className="font-semibold text-ink">Викинути</span> — номер
+                            <span className="font-semibold text-ink">Викинути</span> - номер
                             лишається в базі з позначкою «викинуто», з датою та ім&apos;ям того, хто
                             викинув. Такий номер не приймає жоден стіл. Повернути номер у роботу
-                            можна будь-коли кнопкою «Повернути» — доки його не стерли назавжди.
+                            можна будь-коли кнопкою «Повернути» - доки його не стерли назавжди.
                         </p>
 
                         {bin.isPending ? (
@@ -382,7 +382,7 @@ export default function LabelBinCard({ canErase }: LabelBinCardProps) {
                         </div>
 
                         <p className="text-sm text-ink-muted">
-                            <span className="font-semibold text-ink">Стерти назавжди</span> — рядок
+                            <span className="font-semibold text-ink">Стерти назавжди</span> - рядок
                             етикетки видаляють з бази. Номер не повертається ніколи. Стерти можна
                             лише те, що викинули понад 7 днів тому і жодного разу не сканували;
                             решта лишається у «Викинутих».
@@ -408,7 +408,7 @@ export default function LabelBinCard({ canErase }: LabelBinCardProps) {
                         ) : (
                             <p className="text-sm text-ink-muted">
                                 Стирати назавжди можуть керівник зміни, директор і програміст.
-                                Попросіть їх, або залиште етикетки у «Викинутих» — вони нікому не
+                                Попросіть їх, або залиште етикетки у «Викинутих» - вони нікому не
                                 заважають.
                             </p>
                         )}

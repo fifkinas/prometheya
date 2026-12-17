@@ -607,7 +607,7 @@ export default function HRTab({
                     day that has not been submitted yet is legitimately empty. */}
                 {showDrafts && (
                     <p className="mb-5 text-sm text-accent-text">
-                        Показано разом із чернетками — бригади ще можуть змінити ці відмітки.
+                        Показано разом із чернетками - бригади ще можуть змінити ці відмітки.
                     </p>
                 )}
 
@@ -639,7 +639,7 @@ export default function HRTab({
                                 }
                                 description={
                                     stats.listed === 0
-                                        ? 'Штат порожній — додайте працівників у «Штат».'
+                                        ? 'Штат порожній - додайте працівників у «Штат».'
                                         : 'Спробуйте «Всі» або очистіть пошук.'
                                 }
                             />

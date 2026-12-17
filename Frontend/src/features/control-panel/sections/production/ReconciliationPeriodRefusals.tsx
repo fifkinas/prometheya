@@ -36,7 +36,7 @@ function personOptions(
     const offer = (id: number | null, name: string | null) => {
         if (id === null || seen.has(id)) return;
         seen.add(id);
-        options.push({ value: id, label: name ?? '—' });
+        options.push({ value: id, label: name ?? '-' });
     };
     for (const person of board ?? []) offer(person.worker_id, person.full_name);
     for (const person of data?.by_person ?? []) offer(person.worker_id, person.worker_name);
@@ -47,7 +47,7 @@ function tableOptions(data: PeriodRefusals | undefined): SelectOption[] {
     const tables = (data?.by_table ?? []).flatMap((t) =>
         t.workplace_id === null
             ? []
-            : [{ value: t.workplace_id, label: t.label_uk ?? t.workplace_code ?? '—' }],
+            : [{ value: t.workplace_id, label: t.label_uk ?? t.workplace_code ?? '-' }],
     );
     return [ALL, ...tables];
 }
@@ -118,7 +118,7 @@ export default function ReconciliationPeriodRefusals({
     const download = useMutation({
         mutationFn: () => productionApi.downloadRefusals(query),
         onError: (error: Error) =>
-            toast.error(error.message || 'Таблицю не вивантажено — спробуйте ще раз', 6000),
+            toast.error(error.message || 'Таблицю не вивантажено - спробуйте ще раз', 6000),
     });
 
     let body;
@@ -182,7 +182,7 @@ export default function ReconciliationPeriodRefusals({
                                         {kyivDayClock(row.at)}
                                     </td>
                                     <td className="py-1 pr-3 text-ink">
-                                        {row.workplace_label ?? row.workplace_code ?? '—'}
+                                        {row.workplace_label ?? row.workplace_code ?? '-'}
                                     </td>
                                     <td className="py-1 pr-3 text-ink">
                                         {row.worker_name ?? FREE_TABLE}
@@ -190,7 +190,7 @@ export default function ReconciliationPeriodRefusals({
                                     <td className="py-1 pr-3 font-mono text-ink">
                                         {row.serial
                                             ? serialForPeople(row.serial)
-                                            : (row.scanned_text ?? '—')}
+                                            : (row.scanned_text ?? '-')}
                                     </td>
                                     <td className="py-1 pr-3 text-ink">
                                         {refusalWord(row.reason)}
@@ -204,7 +204,7 @@ export default function ReconciliationPeriodRefusals({
                 {data.capped && (
                     <p className="m-0 text-sm text-ink-muted">
                         Показано {data.rows.length} найновіших з {data.rows_total ?? data.total}.
-                        Усі рядки — у файлі Excel.
+                        Усі рядки - у файлі Excel.
                     </p>
                 )}
             </div>

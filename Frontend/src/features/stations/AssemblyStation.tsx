@@ -700,8 +700,8 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
 
     const pickHint =
         pickTab === 'orders'
-            ? 'Виберіть позицію замовлення — тут відкриється картка з моделлю.'
-            : 'Виберіть батарею зі списку — тут відкриється картка з моделлю.';
+            ? 'Виберіть позицію замовлення - тут відкриється картка з моделлю.'
+            : 'Виберіть батарею зі списку - тут відкриється картка з моделлю.';
 
     /** A toggle in the actions row: pressed shows its view, pressed again goes back to the scan. */
     const toggle = (target: AssemblyPane) => setPane(pane === target ? 'scan' : target);
@@ -732,13 +732,13 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                             {`Замовлення № ${orderFull.orderId} закрито для друку`}
                         </h2>
                         <p className="text-st-body text-ink">
-                            {`«${orderFull.article}»: надруковано всі ${count(orderFull.quantity)} шт. Більше за цим замовленням не друкуємо. Потрібно ще — зверніться до керівника зміни або старшого.`}
+                            {`«${orderFull.article}»: надруковано всі ${count(orderFull.quantity)} шт. Більше за цим замовленням не друкуємо. Потрібно ще - зверніться до керівника зміни або старшого.`}
                         </p>
                         {mode === 'order' ? (
                             <p className="text-st-body text-ink">Виберіть наступне замовлення.</p>
                         ) : !current ? (
                             <p className="text-st-body text-ink">
-                                Поточний виріб заводу не вибрано — зверніться до керівника зміни або
+                                Поточний виріб заводу не вибрано - зверніться до керівника зміни або
                                 старшого.
                             </p>
                         ) : nextProduct ? (
@@ -750,7 +750,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                                     pickBattery(String(nextProduct.id));
                                 }}
                             >
-                                {`Далі — поточний виріб заводу: «${nextProduct.name}»`}
+                                {`Далі - поточний виріб заводу: «${nextProduct.name}»`}
                             </StationButton>
                         ) : null}
                     </>
@@ -760,7 +760,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                             {`Замовлення № ${orderFull.orderId}: «${orderFull.article}» надруковано повністю`}
                         </h2>
                         <p className="text-st-body text-ink">
-                            {`${count(orderFull.quantity)} з ${count(orderFull.quantity)}. У цьому замовленні ще є що друкувати — виберіть виріб зі списку.`}
+                            {`${count(orderFull.quantity)} з ${count(orderFull.quantity)}. У цьому замовленні ще є що друкувати - виберіть виріб зі списку.`}
                         </p>
                     </>
                 )}
@@ -804,7 +804,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
             )}
             {batchFull && (
                 <p className="shrink-0 text-st-body font-semibold text-ink">
-                    {`Останні етикетки замовлення № ${batchFull.orderId}: «${batchFull.article}» надруковано повністю — ${count(batchFull.quantity)} з ${count(batchFull.quantity)}.`}
+                    {`Останні етикетки замовлення № ${batchFull.orderId}: «${batchFull.article}» надруковано повністю - ${count(batchFull.quantity)} з ${count(batchFull.quantity)}.`}
                 </p>
             )}
 
@@ -1281,7 +1281,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                                         {placed.length === 0 ? (
                                             <p className="text-st-header text-ink-muted">
                                                 {mode === 'order'
-                                                    ? 'Замовлень у роботі немає — зверніться до бригадира.'
+                                                    ? 'Замовлень у роботі немає - зверніться до бригадира.'
                                                     : 'Замовлень у роботі немає.'}
                                             </p>
                                         ) : (
@@ -1463,7 +1463,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                             Друкувати етикетки
                         </StationButton>
                         <p id="station-print-reason" className="text-st-body text-ink-muted">
-                            Оберіть виріб — нічого не вибрано
+                            Оберіть виріб - нічого не вибрано
                         </p>
                     </div>
                 )}

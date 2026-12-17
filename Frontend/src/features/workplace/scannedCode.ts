@@ -27,7 +27,7 @@ export const SCANNED_A_UNIT = 'Це етикетка виробу, а не ст�
 export const SCANNED_A_LOGIN = 'Це код з екрана столу, а не етикетка виробу.';
 export const SCANNED_NOTHING = 'Це не наклейка столу.';
 /** The server's own sentence for a malformed code (`WORKPLACE_CODE_RULE`). */
-export const CODE_RULE = 'Код столу — латиниця, цифри й підкреслення, до 16 символів';
+export const CODE_RULE = 'Код столу - латиниця, цифри й підкреслення, до 16 символів';
 
 export type ScannedTable = { code: string } | { session: string } | { refusal: string };
 
@@ -90,7 +90,7 @@ export function readTableCode(raw: string, typed = false): ScannedTable {
 }
 
 export const SCANNED_A_TABLE = 'Це наклейка столу, а не етикетка виробу.';
-export const SERIAL_RULE = 'Серійний номер — це десять цифр з етикетки виробу.';
+export const SERIAL_RULE = 'Серійний номер - це десять цифр з етикетки виробу.';
 
 export type ScannedSerial = { serial: string } | { refusal: string };
 

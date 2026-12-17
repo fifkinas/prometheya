@@ -252,13 +252,13 @@ export default function SalaryRatesPanel({
                         Ставки зарплати
                     </span>
                 }
-                subtitle="Кожна посада платиться за своєю ставкою зі списку; кожен день — за сумою, що діяла того дня"
+                subtitle="Кожна посада платиться за своєю ставкою зі списку; кожен день - за сумою, що діяла того дня"
             />
             {isLoading ? (
                 <Skeleton lines={3} className="h-24" />
             ) : isError || !data ? (
                 <p className="text-sm text-danger">
-                    Ставки не завантажено — немає зв'язку із сервером.{' '}
+                    Ставки не завантажено - немає зв'язку із сервером.{' '}
                     <button type="button" className="underline" onClick={() => void refetch()}>
                         Спробувати ще раз
                     </button>
@@ -270,7 +270,7 @@ export default function SalaryRatesPanel({
                     )}
                     {live.length === 0 ? (
                         <p className="text-sm text-ink-muted">
-                            У списку немає жодної діючої ставки — додайте першу нижче.
+                            У списку немає жодної діючої ставки - додайте першу нижче.
                         </p>
                     ) : (
                         // A card per rate on a phone, a table's columns from
@@ -307,12 +307,12 @@ export default function SalaryRatesPanel({
                                                 </span>
                                                 <span className="font-semibold">
                                                     {row.amount_now === null
-                                                        ? '—'
+                                                        ? '-'
                                                         : perHour(row.amount_now)}
                                                 </span>
                                                 {row.next && (
                                                     <span className="block text-xs text-ink">
-                                                        з {formatFullDate(row.next.valid_from)} —{' '}
+                                                        з {formatFullDate(row.next.valid_from)} -{' '}
                                                         {perHour(row.next.amount)}{' '}
                                                         <button
                                                             type="button"
@@ -339,7 +339,7 @@ export default function SalaryRatesPanel({
                                                 <span className="whitespace-nowrap">
                                                     {row.valid_from_now
                                                         ? formatFullDate(row.valid_from_now)
-                                                        : '—'}
+                                                        : '-'}
                                                 </span>
                                             </div>
                                             <div className="min-w-0">
@@ -349,7 +349,7 @@ export default function SalaryRatesPanel({
                                                 <span className="break-words">
                                                     {row.posts.length > 0
                                                         ? row.posts.map((p) => p.label).join(', ')
-                                                        : '—'}
+                                                        : '-'}
                                                 </span>
                                             </div>
                                             <div className="md:text-right">
@@ -510,7 +510,7 @@ export default function SalaryRatesPanel({
                                         <span>
                                             {row.label}
                                             {row.amount_now !== null
-                                                ? ` — ${perHour(row.amount_now)}`
+                                                ? ` - ${perHour(row.amount_now)}`
                                                 : ''}
                                         </span>
                                         <Button
@@ -539,7 +539,7 @@ export default function SalaryRatesPanel({
                         <span className="overline">Особисті ставки зараз</span>
                         {personal.length === 0 ? (
                             <p className="mt-2 text-sm text-ink-muted">
-                                Ні в кого немає особистої ставки — усі платяться за ставкою посади.
+                                Ні в кого немає особистої ставки - усі платяться за ставкою посади.
                                 Особисту задають на картці людини, вкладка «Оплати».
                             </p>
                         ) : (

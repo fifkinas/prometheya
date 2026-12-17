@@ -71,7 +71,7 @@ function offRosterLine(off: NonNullable<PersonProfileData['off_roster']>): strin
         case 'hidden':
             return 'Прихована у списках';
         case 'not_started':
-            return off.since ? `Перший день — ${dayMonthYear(off.since)}` : 'Перший день попереду';
+            return off.since ? `Перший день - ${dayMonthYear(off.since)}` : 'Перший день попереду';
         case 'partner':
             return 'Партнер, не у штаті';
     }
@@ -258,7 +258,7 @@ export function PersonProfile({ data, mode }: PersonProfileProps) {
                         onClick={() => setBadgeOpen(true)}
                     >
                         <QrCode size={16} aria-hidden="true" />
-                        Бейдж — показати код
+                        Бейдж - показати код
                     </Button>
                 ))}
 

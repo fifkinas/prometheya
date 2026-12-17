@@ -102,7 +102,7 @@ export default function OrderHeaderFields({
             <Field
                 field="customer"
                 label="Замовник"
-                hint="Від кого це замовлення — фірма або людина."
+                hint="Від кого це замовлення - фірма або людина."
                 error={errors.customer}
                 value={customer}
                 onChange={(e) => onCustomer(e.target.value)}
@@ -127,7 +127,7 @@ export default function OrderHeaderFields({
             <DateField
                 id={refusalAnchor('due_date')}
                 label="Термін"
-                hint="Раніший термін — раніше в чергу. Без терміну — в кінець черги."
+                hint="Раніший термін - раніше в чергу. Без терміну - в кінець черги."
                 error={errors.due_date}
                 value={due || null}
                 min={todayKyivISO()}

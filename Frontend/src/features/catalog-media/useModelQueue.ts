@@ -12,7 +12,7 @@ const POLL_WHILE_WORKING_MS = 5_000;
 
 /** «14:20» for today, «03.10 о 14:20» for a job that has waited since another day. */
 export function sinceWords(iso: string | null): string {
-    if (!iso) return '—';
+    if (!iso) return '-';
     return kyivDate(iso) === kyivDate(new Date().toISOString())
         ? kyivClock(iso)
         : kyivDayClock(iso);

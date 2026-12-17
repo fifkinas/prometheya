@@ -79,7 +79,7 @@ export default function PasswordCard() {
                 <h3 className="m-0 text-sm font-semibold text-ink">Пароль для входу</h3>
                 <p className="m-0 mt-0.5 text-xs text-ink-muted">
                     Той, який ви вводите разом із табельним номером. Після зміни всі інші пристрої
-                    вийдуть із системи — цей залишиться.
+                    вийдуть із системи - цей залишиться.
                 </p>
             </div>
             <form

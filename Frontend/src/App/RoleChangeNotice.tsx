@@ -114,7 +114,7 @@ export function RoleChangeNotice() {
                     <span>{notice.to_label}</span>
                 </div>
                 <p className="text-sm leading-relaxed text-ink-muted">
-                    Права оновлено — набір екранів, доступних вам, міг змінитися. Якщо чогось не
+                    Права оновлено - набір екранів, доступних вам, міг змінитися. Якщо чогось не
                     вистачає для роботи, зверніться до керівника.
                 </p>
                 <Button onClick={() => ack.mutate()} isLoading={ack.isPending}>

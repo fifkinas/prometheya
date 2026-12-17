@@ -188,17 +188,17 @@ export default function LabelRunCard({ control, variant, reprint }: LabelRunCard
                 {bar}
                 {run.state === RUN_CLOSED && run.dropped > 0 && (
                     <p className={`${t.body} text-ink`}>
-                        {`Не надруковано ${run.dropped} — ці номери видалено.`}
+                        {`Не надруковано ${run.dropped} - ці номери видалено.`}
                     </p>
                 )}
                 {unanswered && (
                     <p className={`${t.body} text-warning`}>
-                        {`Невідомо, чи вийшла наклейка ${serialForPeople(unanswered.serial)}, — номер залишено.`}
+                        {`Невідомо, чи вийшла наклейка ${serialForPeople(unanswered.serial)}, - номер залишено.`}
                     </p>
                 )}
                 {run.confirm_mode !== 'printer' && (
                     <p className={`${t.body} text-ink-muted`}>
-                        Цей принтер не повідомляє про папір — перелічіть наклейки на столі.
+                        Цей принтер не повідомляє про папір - перелічіть наклейки на столі.
                     </p>
                 )}
                 {pick && canReprintFrom(run) && (
@@ -304,8 +304,8 @@ function Stopped({ control, variant, bigCounter, bar }: StoppedProps) {
                         className={`${t.header} font-semibold ${answer ? 'text-success' : 'text-warning'}`}
                     >
                         {answer
-                            ? `Наклейка ${uncertain} ціла — її буде зараховано.`
-                            : `Наклейка ${uncertain} не вийшла — її не буде зараховано.`}
+                            ? `Наклейка ${uncertain} ціла - її буде зараховано.`
+                            : `Наклейка ${uncertain} не вийшла - її не буде зараховано.`}
                     </p>
                     <button
                         type="button"
@@ -385,7 +385,7 @@ function Stopped({ control, variant, bigCounter, bar }: StoppedProps) {
                     </div>
                     {station && (
                         <p className={`${t.body} text-ink-muted`}>
-                            Можна відсканувати цю наклейку — це теж відповідь «Так, ціла».
+                            Можна відсканувати цю наклейку - це теж відповідь «Так, ціла».
                         </p>
                     )}
                 </div>

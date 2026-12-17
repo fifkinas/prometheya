@@ -8,7 +8,7 @@
  */
 
 /** What `DateField` says when it cannot read the text. */
-export const UNREADABLE_DAY = 'Дата — день.місяць.рік, наприклад 12.12.2026';
+export const UNREADABLE_DAY = 'Дата - день.місяць.рік, наприклад 12.12.2026';
 
 /** «2026-12-12» → «12.12.2026»; null or an unreadable value → empty. */
 export function dayText(iso: string | null): string {

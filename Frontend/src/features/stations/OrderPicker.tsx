@@ -116,7 +116,7 @@ function OrderItemRow({
                 <span className="min-w-0 flex-1 break-words">{item.article}</span>
                 <span className="flex shrink-0 items-center gap-2 text-lg tnum">
                     <Check aria-hidden="true" className="h-5 w-5 text-success" strokeWidth={3} />
-                    {`надруковано все — ${count(item.quantity)} з ${count(item.quantity)}`}
+                    {`надруковано все - ${count(item.quantity)} з ${count(item.quantity)}`}
                 </span>
             </div>
         );

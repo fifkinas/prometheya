@@ -34,7 +34,7 @@ function UploadBar({
     return (
         <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
             <p className="text-sm text-ink">
-                {name}: {megabytes(total)} МБ — модель стиснеться на сервері (кілька хвилин), потім
+                {name}: {megabytes(total)} МБ - модель стиснеться на сервері (кілька хвилин), потім
                 ви її підтвердите
             </p>
             <span className="text-sm text-ink-muted tnum">{words}</span>
@@ -280,7 +280,7 @@ function JobLines({
                 {job.notice && <p className="text-sm text-ink-muted">{job.notice}</p>}
                 {!workerAlive && (
                     <p role="alert" className="text-sm text-warning">
-                        Обробник моделей не на зв'язку — завдання чекає; скажіть програмісту
+                        Обробник моделей не на зв'язку - завдання чекає; скажіть програмісту
                     </p>
                 )}
                 <div>
@@ -296,7 +296,7 @@ function JobLines({
         const progress = job.report?.progress;
         const minutes = minutesWords(job.started_at);
         const line = progress
-            ? `Стискається: крок ${progress.step} з ${progress.of} — ${progress.label}, ${minutes}`
+            ? `Стискається: крок ${progress.step} з ${progress.of} - ${progress.label}, ${minutes}`
             : `Стискається, ${minutes}`;
         return (
             <div className="flex flex-col gap-2">
@@ -361,7 +361,7 @@ function JobLines({
                         isLoading={acting === 'confirm'}
                         onClick={onConfirm}
                     >
-                        Підтвердити — показувати на столах
+                        Підтвердити - показувати на столах
                     </Button>
                     <Button variant="ghost" size="sm" disabled={busy} onClick={onDeleteReady}>
                         Видалити

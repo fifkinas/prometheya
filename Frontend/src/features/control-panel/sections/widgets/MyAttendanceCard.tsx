@@ -31,9 +31,9 @@ function crewSentence(count: number): string {
 function draftOthersSentence(count: number): string {
     const marks = plural(count, 'відмітка', 'відмітки', 'відміток');
     return (
-        `У вашій чернетці «Зміна › Години» — ${count} ${marks} інших людей. ` +
+        `У вашій чернетці «Зміна › Години» - ${count} ${marks} інших людей. ` +
         'Вони не зараховані, доки ви не натиснете там «Зберегти зміну». ' +
-        'Одну людину можна зарахувати й без здачі — з її картки, блок «Явка».'
+        'Одну людину можна зарахувати й без здачі - з її картки, блок «Явка».'
     );
 }
 
@@ -156,7 +156,7 @@ export default function MyAttendanceCard() {
                     <p className="mt-1 mb-0 text-xs text-ink-muted">
                         {data.marked
                             ? 'Ваш робочий день у табелі. Змініть години, якщо вони інші.'
-                            : 'Ваш день ще не в табелі — скільки годин ви сьогодні на заводі?'}
+                            : 'Ваш день ще не в табелі - скільки годин ви сьогодні на заводі?'}
                     </p>
                 </div>
 
@@ -237,7 +237,7 @@ export default function MyAttendanceCard() {
                 one more save moves it. */}
             {neverWaits && data.marked && data.shift_status === 'draft' && (
                 <p className="mt-3 mb-0 text-xs text-warning">
-                    Ваша явка збережена в чернетці й ще не зарахована — натисніть «Зберегти» ще раз.
+                    Ваша явка збережена в чернетці й ще не зарахована - натисніть «Зберегти» ще раз.
                 </p>
             )}
 
@@ -256,7 +256,7 @@ export default function MyAttendanceCard() {
 
             {!data.allowed && !data.locked && (
                 <p className="mt-3 mb-0 text-xs text-ink-muted">
-                    Відмічати себе вам не дозволено — день записав хтось інший.
+                    Відмічати себе вам не дозволено - день записав хтось інший.
                 </p>
             )}
         </Card>

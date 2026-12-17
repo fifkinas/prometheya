@@ -241,7 +241,7 @@ export function MediaPanel({
         const what = kind === 'photo' ? 'фото' : '3D-модель';
         const agreed = await confirm({
             title: `Видалити ${what}?`,
-            message: `${what[0]?.toUpperCase()}${what.slice(1)} картки «${label}» буде видалено. Файл не зберігається ніде більше — щоб повернути його, доведеться завантажити експорт наново.`,
+            message: `${what[0]?.toUpperCase()}${what.slice(1)} картки «${label}» буде видалено. Файл не зберігається ніде більше - щоб повернути його, доведеться завантажити експорт наново.`,
             confirmLabel: 'Видалити',
             danger: true,
         });

@@ -72,7 +72,7 @@ export function MediaStrip({ instructionId, media }: MediaStripProps) {
         event.target.value = '';
         if (!file) return;
         if (file.size > MAX_MEDIA_BYTES) {
-            setError(`${MEDIA_TOO_LARGE} Цей файл — ${formatMediaSize(file.size)}.`);
+            setError(`${MEDIA_TOO_LARGE} Цей файл - ${formatMediaSize(file.size)}.`);
             return;
         }
         setError(null);

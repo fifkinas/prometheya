@@ -70,12 +70,12 @@ const GROUPS: readonly { code: string; title: string; note: string }[] = [
     {
         code: 'technical',
         title: 'Технічні записи',
-        note: 'Технічні записи — сеанси й пристрої; вікно за замовчуванням 30 днів, «Назавжди» можна вибрати й тут.',
+        note: 'Технічні записи - сеанси й пристрої; вікно за замовчуванням 30 днів, «Назавжди» можна вибрати й тут.',
     },
 ];
 const OTHER_GROUP = 'Інше';
 
-const VERSION_SENTENCE = 'Картка отримала відповідь іншої версії сайту — перезавантажте сторінку';
+const VERSION_SENTENCE = 'Картка отримала відповідь іншої версії сайту - перезавантажте сторінку';
 
 /** What the person has picked for one kind and not saved yet. */
 interface Draft {
@@ -100,7 +100,7 @@ const daysOf = (draft: Draft): number | null => {
 
 const outOfBounds = (kind: RetentionKind, days: number | null): string | undefined =>
     days !== null && !(days >= kind.floor && days <= kind.ceiling)
-        ? `„${kind.label}“ — від ${kind.floor} до ${kind.ceiling} днів або назавжди`
+        ? `„${kind.label}“ - від ${kind.floor} до ${kind.ceiling} днів або назавжди`
         : undefined;
 
 /** Does `next` delete something `kind.days` kept? */
@@ -132,9 +132,9 @@ const stamp = (iso: string): string => {
 
 const stateLine = (kind: RetentionKind): string => {
     const now = `Зараз: ${daysWords(kind.days)}`;
-    if (!kind.changed_at) return `${now} — ніхто не змінював`;
-    if (!kind.changed_by) return `${now} — з міграції ${stamp(kind.changed_at)}`;
-    return `${now} — встановив ${kind.changed_by} ${stamp(kind.changed_at)}`;
+    if (!kind.changed_at) return `${now} - ніхто не змінював`;
+    if (!kind.changed_by) return `${now} - з міграції ${stamp(kind.changed_at)}`;
+    return `${now} - встановив ${kind.changed_by} ${stamp(kind.changed_at)}`;
 };
 
 const tonightLine = (kind: RetentionKind, nightAt: string): string | null => {
@@ -301,7 +301,7 @@ export default function RetentionPanel() {
                 const single = hits.length === 1 ? hits[0] : undefined;
                 const ok = await confirm({
                     title: single
-                        ? `Видалити назавжди ${line(single)} — цієї ночі о ${data.night_at}?`
+                        ? `Видалити назавжди ${line(single)} - цієї ночі о ${data.night_at}?`
                         : `Видалити назавжди записи цієї ночі о ${data.night_at}?`,
                     message: single ? (
                         'Повернути їх зможе лише відновлення з копії.'
@@ -325,7 +325,7 @@ export default function RetentionPanel() {
             toast.error(
                 failure instanceof Error && failure.message
                     ? failure.message
-                    : 'Не вдалося порахувати записи під нове вікно — спробуйте ще раз',
+                    : 'Не вдалося порахувати записи під нове вікно - спробуйте ще раз',
                 6000,
             );
         } finally {

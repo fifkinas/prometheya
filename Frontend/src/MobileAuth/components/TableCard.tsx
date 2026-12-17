@@ -149,7 +149,7 @@ export function TableCard({
                 <p role="alert" className="m-0 text-[15px] leading-relaxed font-semibold text-ink">
                     {refusalText(
                         table.error,
-                        'Спочатку відскануйте код зі столу — так завод бачить, що ви тут',
+                        'Спочатку відскануйте код зі столу - так завод бачить, що ви тут',
                     )}
                 </p>
                 <div>

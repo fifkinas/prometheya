@@ -75,10 +75,10 @@ function MarkChip({ group }: { group: TuningGroup }) {
     if (group.mark === null) return null;
     const words =
         group.mark === 'unnamed'
-            ? 'Без назви — назвіть деталь'
+            ? 'Без назви - назвіть деталь'
             : group.mark === 'unrecognised'
-              ? 'Не розпізнано — оберіть шар'
-              : `Шар вгадано за словом «${group.guessed_word ?? ''}» — перевірте`;
+              ? 'Не розпізнано - оберіть шар'
+              : `Шар вгадано за словом «${group.guessed_word ?? ''}» - перевірте`;
     const tone = isDanger(group.mark)
         ? 'border-danger/40 bg-danger/10 text-danger'
         : 'border-warning/40 bg-warning/15 text-warning';
@@ -217,7 +217,7 @@ function PartEditor({
             setError(
                 failure instanceof ApiError
                     ? failure.message
-                    : 'Немає звʼязку з сервером — назву не збережено. Спробуйте ще раз.',
+                    : 'Немає звʼязку з сервером - назву не збережено. Спробуйте ще раз.',
             );
         } finally {
             setBusy(false);
@@ -540,7 +540,7 @@ function GroupRow({
                         aria-label={`Виділити «${group.name_uk}» у моделі`}
                         className="self-start truncate text-left font-mono text-xs text-ink-muted hover:text-ink"
                     >
-                        {group.cad_name || '—'}
+                        {group.cad_name || '-'}
                     </button>
                 </div>
                 <button

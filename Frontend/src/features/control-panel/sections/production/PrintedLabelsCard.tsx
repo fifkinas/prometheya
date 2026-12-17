@@ -179,7 +179,7 @@ export default function PrintedLabelsCard() {
                         Надруковано етикеток
                     </span>
                 }
-                subtitle="Скільки наклейок з QR зійшло з принтерів. Надрукована наклейка — ще не зібраний виріб: виріб порахується, коли його відсканують на столі."
+                subtitle="Скільки наклейок з QR зійшло з принтерів. Надрукована наклейка - ще не зібраний виріб: виріб порахується, коли його відсканують на столі."
             />
 
             <div className="mb-4 flex flex-col gap-3 border-b border-line pb-4 lg:flex-row lg:items-center lg:justify-between">
@@ -192,7 +192,7 @@ export default function PrintedLabelsCard() {
                             onChange={(iso) => setEdge('start', iso ?? '')}
                         />
                     </div>
-                    <span className="text-ink-muted">—</span>
+                    <span className="text-ink-muted">-</span>
                     <div className="w-40">
                         <DateField
                             inputSize="sm"
@@ -354,7 +354,7 @@ function PrintedBody({ data }: { data: PrintedLabels }) {
                                                 {run.worker_name ?? 'нікому не зараховано'}
                                             </td>
                                             <td className="px-3 py-2 text-ink-muted">
-                                                {run.workplace_code ?? '—'} · {run.printer_code} ·{' '}
+                                                {run.workplace_code ?? '-'} · {run.printer_code} ·{' '}
                                                 {SOURCE_LABELS[run.source] ?? run.source}
                                             </td>
                                             <td className="tnum px-3 py-2 text-right text-ink">

@@ -57,7 +57,7 @@ function commandConfirm(
     if (kind === 'reload_page') {
         return {
             title: `Перезапустити сторінку на планшеті «${tablet.name}»?`,
-            message: `Сторінка відкриється заново — ${table} не відповідатиме близько десяти секунд. Хто сидить за столом, той і сидить.`,
+            message: `Сторінка відкриється заново - ${table} не відповідатиме близько десяти секунд. Хто сидить за столом, той і сидить.`,
         };
     }
     if (kind === 'open_tablet') {
@@ -78,8 +78,8 @@ function commandConfirm(
         title: `Перезавантажити планшет «${tablet.name}»?`,
         message:
             carrierOf(tablet) === 'shell'
-                ? `Планшет вимкнеться і ввімкнеться знову — ${table} не скануватиме близько двох хвилин. Оболонка відмовить, якщо планшет перезавантажувався менше ніж 10 хвилин тому.`
-                : `Планшет вимкнеться і ввімкнеться знову — ${table} не скануватиме близько двох хвилин. Без прав Device Owner у Fully Kiosk планшет команду проігнорує і залишиться на зв'язку.`,
+                ? `Планшет вимкнеться і ввімкнеться знову - ${table} не скануватиме близько двох хвилин. Оболонка відмовить, якщо планшет перезавантажувався менше ніж 10 хвилин тому.`
+                : `Планшет вимкнеться і ввімкнеться знову - ${table} не скануватиме близько двох хвилин. Без прав Device Owner у Fully Kiosk планшет команду проігнорує і залишиться на зв'язку.`,
     };
 }
 
@@ -111,7 +111,7 @@ function TabletMove({
                 fallback={tables}
                 canCreate={canCreate}
                 disabled={disabled}
-                disabledReason="Команду надіслано — дочекайтеся відповіді планшета."
+                disabledReason="Команду надіслано - дочекайтеся відповіді планшета."
                 onPut={(toCode) =>
                     devicesApi.moveTablet(tablet.id, toCode, tablet.kiosk_id ?? null)
                 }
@@ -264,7 +264,7 @@ function TabletRow({
                         className="mt-1 flex flex-col gap-0.5 border-t border-line pt-2"
                     >
                         <span className="text-xs font-semibold text-ink-subtle">
-                            Замір пілоту — сьогодні
+                            Замір пілоту - сьогодні
                         </span>
                         {pilot.map((line) => (
                             <span

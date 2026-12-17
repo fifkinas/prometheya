@@ -96,7 +96,7 @@ function GroupRow({ group, canManage }: { group: ColorGroup; canManage: boolean 
         onSuccess: (gone) => {
             toast.success(
                 gone.cards > 0
-                    ? `Групу «${gone.name}» видалено — ${cardsWord(gone.cards)} тепер без кольору`
+                    ? `Групу «${gone.name}» видалено - ${cardsWord(gone.cards)} тепер без кольору`
                     : `Групу «${gone.name}» видалено`,
             );
             refreshBatteryColors(queryClient);
@@ -167,7 +167,7 @@ function GroupRow({ group, canManage }: { group: ColorGroup; canManage: boolean 
             </div>
             {group.cards.length === 0 ? (
                 <p className="m-0 text-sm text-ink-muted">
-                    Жодна картка ще не в цій групі — групу вибирають у картці батареї.
+                    Жодна картка ще не в цій групі - групу вибирають у картці батареї.
                 </p>
             ) : (
                 <ul className="m-0 flex list-none flex-wrap gap-2 p-0" aria-label="Картки групи">
@@ -241,7 +241,7 @@ export default function ColorsPanel({ canManage }: ColorsPanelProps) {
                         Кольори батарей
                     </span>
                 }
-                subtitle="Цим кольором батарея позначена всюди, де її вибирають: на столі збирання, у книзі бригадира, у замовленнях. Ревізії 02, 03, 04 однієї моделі — на відтінок темніші."
+                subtitle="Цим кольором батарея позначена всюди, де її вибирають: на столі збирання, у книзі бригадира, у замовленнях. Ревізії 02, 03, 04 однієї моделі - на відтінок темніші."
             />
 
             {canManage && (

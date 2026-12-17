@@ -54,8 +54,8 @@ export default function KioskPasswordCard({ canEmergencyReset }: { canEmergencyR
         onSuccess: () =>
             afterSaved(
                 status?.configured
-                    ? 'Пароль планшетів змінено — кожен планшет попросить новий пароль'
-                    : 'Пароль встановлено — QR-екран тепер лише за паролем',
+                    ? 'Пароль планшетів змінено - кожен планшет попросить новий пароль'
+                    : 'Пароль встановлено - QR-екран тепер лише за паролем',
             ),
         onError: (error: Error) => toast.error(error.message || 'Не вдалося змінити пароль', 6000),
     });
@@ -63,7 +63,7 @@ export default function KioskPasswordCard({ canEmergencyReset }: { canEmergencyR
     const resetMutation = useMutation({
         mutationFn: () => staffApi.resetKioskPassword(newPassword),
         onSuccess: () =>
-            afterSaved('Пароль планшетів скинуто — кожен планшет попросить новий пароль'),
+            afterSaved('Пароль планшетів скинуто - кожен планшет попросить новий пароль'),
         onError: (error: Error) => toast.error(error.message || 'Не вдалося скинути пароль', 6000),
     });
 
@@ -94,7 +94,7 @@ export default function KioskPasswordCard({ canEmergencyReset }: { canEmergencyR
                               ? `, востаннє змінювався ${formatFullDate(status.updated_at.slice(0, 10))}`
                               : ''
                       }. Планшет питає його один раз і тримає рік.`
-                    : 'Пароль не встановлено — усі планшети і столи заблоковано, доки його не встановлять.'}
+                    : 'Пароль не встановлено - усі планшети і столи заблоковано, доки його не встановлять.'}
             </p>
 
             <div className="flex max-w-sm flex-col gap-3">

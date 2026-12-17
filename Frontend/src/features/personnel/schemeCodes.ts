@@ -190,7 +190,7 @@ export function offSchemeLine(
     labelOf: (item: PersonnelItem) => string,
 ): string | null {
     if (off.length === 0) return null;
-    return `Поза схемою: ${off.length} — ${off.map(labelOf).join(', ')}`;
+    return `Поза схемою: ${off.length} - ${off.map(labelOf).join(', ')}`;
 }
 
 // =============================================================================
@@ -220,7 +220,7 @@ export function keepScheme(draft: KeptScheme | null): void {
 }
 
 /** Said when a kept draft was drawn over an older scheme and is not given back. */
-export const DRAFT_DROPPED = 'Схему змінили після вашої чернетки — чернетку не відновлено';
+export const DRAFT_DROPPED = 'Схему змінили після вашої чернетки - чернетку не відновлено';
 
 /**
  * A kept draft is given back only over the scheme it was drawn on (the design's
@@ -255,7 +255,7 @@ export function seededLine(seeded: HallSeed, refill: boolean): string {
     ].filter(Boolean);
     const stubs = plural(seeded.planned, 'заготовка', 'заготовки', 'заготовок');
     return (
-        `${refill ? 'Схему перезаповнено' : 'Схему заповнено'}: ${total} ${tables} — ` +
+        `${refill ? 'Схему перезаповнено' : 'Схему заповнено'}: ${total} ${tables} - ` +
         `${seeded.tables} у списку столів${made.length > 0 ? ` (${made.join(', ')})` : ''}, ` +
         `${seeded.planned} ${stubs}.`
     );

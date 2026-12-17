@@ -52,7 +52,7 @@ function shown(value: unknown): string {
     if (typeof value === 'boolean') return value ? 'так' : 'ні';
     if (typeof value === 'string') return value;
     if (typeof value === 'number') return String(value);
-    return '—';
+    return '-';
 }
 
 interface ImportPanelProps {
@@ -129,9 +129,9 @@ export default function ImportPanel({ canManage }: ImportPanelProps) {
             title: 'Застосувати імпорт?',
             message:
                 `Буде створено ${totals.create} ${plural(totals.create, 'картку', 'картки', 'карток')}, ` +
-                `оновлено ${totals.update}. Рядків без змін — ${totals.skip}, ` +
-                `з помилками — ${totals.error}: вони не імпортуються.` +
-                ' Скасувати імпорт після цього не можна — виправляти доведеться в картках.',
+                `оновлено ${totals.update}. Рядків без змін - ${totals.skip}, ` +
+                `з помилками - ${totals.error}: вони не імпортуються.` +
+                ' Скасувати імпорт після цього не можна - виправляти доведеться в картках.',
             requireText: 'ЗАСТОСУВАТИ',
             confirmLabel: 'Застосувати',
             danger: true,
@@ -201,7 +201,7 @@ export default function ImportPanel({ canManage }: ImportPanelProps) {
                 {report === null && !busy && (
                     <EmptyState
                         title="Книгу не вибрано"
-                        description="Оберіть .xlsx — жоден рядок не запишеться, доки ви не натиснете «Застосувати»."
+                        description="Оберіть .xlsx - жоден рядок не запишеться, доки ви не натиснете «Застосувати»."
                     />
                 )}
 
@@ -233,14 +233,14 @@ export default function ImportPanel({ canManage }: ImportPanelProps) {
                                 <div className="flex flex-col gap-2 text-sm">
                                     {report.ignored_columns.map((column) => (
                                         <p key={column.header}>
-                                            <span className="font-semibold">{column.header}</span> —{' '}
+                                            <span className="font-semibold">{column.header}</span> -{' '}
                                             {column.reason}
                                         </p>
                                     ))}
                                     {report.unknown_columns.length > 0 && (
                                         <p>
                                             <span className="font-semibold">Невідомі колонки:</span>{' '}
-                                            {report.unknown_columns.join(', ')} — імпортер їх не
+                                            {report.unknown_columns.join(', ')} - імпортер їх не
                                             розпізнав і нічого з них не записує.
                                         </p>
                                     )}
@@ -249,7 +249,7 @@ export default function ImportPanel({ canManage }: ImportPanelProps) {
                                             <span className="font-semibold">
                                                 Немає в довіднику елементів:
                                             </span>{' '}
-                                            {report.unresolved_cells.join(', ')} — картку буде
+                                            {report.unresolved_cells.join(', ')} - картку буде
                                             створено, але конструктор залишиться незаповненим.
                                             Додайте елемент у вкладці «Елементи» й повторіть імпорт.
                                         </p>
@@ -283,7 +283,7 @@ export default function ImportPanel({ canManage }: ImportPanelProps) {
                                                 {row.row}
                                             </td>
                                             <td className="px-3 py-2 align-top font-mono text-xs">
-                                                {row.article || '—'}
+                                                {row.article || '-'}
                                             </td>
                                             <td className="px-3 py-2 align-top">
                                                 <Badge tone={ACTION_TONES[row.action]} size="sm">
@@ -294,7 +294,7 @@ export default function ImportPanel({ canManage }: ImportPanelProps) {
                                                 {row.error !== null ? (
                                                     <span className="text-danger">{row.error}</span>
                                                 ) : row.changes.length === 0 ? (
-                                                    <span className="text-ink-muted">—</span>
+                                                    <span className="text-ink-muted">-</span>
                                                 ) : (
                                                     <ul className="flex flex-col gap-0.5">
                                                         {row.changes.map((change) => (
@@ -311,7 +311,7 @@ export default function ImportPanel({ canManage }: ImportPanelProps) {
                                             </td>
                                             <td className="px-3 py-2 align-top text-ink-muted">
                                                 {row.warnings.length === 0
-                                                    ? '—'
+                                                    ? '-'
                                                     : row.warnings.join('; ')}
                                             </td>
                                         </tr>
@@ -334,7 +334,7 @@ export default function ImportPanel({ canManage }: ImportPanelProps) {
                                 </Button>
                                 {report.totals.create + report.totals.update === 0 && (
                                     <span className="text-sm text-ink-muted">
-                                        Ця книга нічого не змінює — застосовувати нічого.
+                                        Ця книга нічого не змінює - застосовувати нічого.
                                     </span>
                                 )}
                             </div>

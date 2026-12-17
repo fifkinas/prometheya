@@ -20,7 +20,7 @@ const RATE_LIMIT_RETRIES = 3;
 const RATE_LIMIT_RETRY_MS = 20_000;
 
 const RATE_LIMIT_TOAST =
-    'Сервер просить зачекати: забагато запитів з цього пристрою. Сторінка лишається відкритою — спробуйте за хвилину.';
+    'Сервер просить зачекати: забагато запитів з цього пристрою. Сторінка лишається відкритою - спробуйте за хвилину.';
 
 /**
  * The last good answer the rate-limit toast was shown under (`dataUpdatedAt`).

@@ -115,10 +115,10 @@ export default function TestUnitDelete({ serial }: { serial: string }) {
                         Зникне виріб «{unit.battery_name}» (етап «
                         {unitStageLabel(unit.current_stage)}») і{' '}
                         {events === 0
-                            ? 'жодної події сканування — його ще ніде не сканували'
+                            ? 'жодної події сканування - його ще ніде не сканували'
                             : `${events} ${eventsWord(events)} сканування`}
                         {corrections > 0 &&
-                            `, а з ними ${corrections} ${correctionsWord(corrections)} зарахування — це теж тестові дані`}
+                            `, а з ними ${corrections} ${correctionsWord(corrections)} зарахування - це теж тестові дані`}
                         {articleChanges > 0 &&
                             `, і ${articleChanges} ${correctionsWord(articleChanges)} артикула`}
                         . Повернути це не можна.
@@ -143,7 +143,7 @@ export default function TestUnitDelete({ serial }: { serial: string }) {
                     </label>
                     {typed.trim() !== '' && SERIAL_DIGITS.test(typed.trim()) && !matches && (
                         <p className="m-0 text-danger">
-                            Введіть номер виробу ще раз — цифри не збігаються.
+                            Введіть номер виробу ще раз - цифри не збігаються.
                         </p>
                     )}
                     {remove.isError && (

@@ -112,7 +112,7 @@ export default function TableAccessDialog({
 
             {options.length === 0 ? (
                 <p className="mt-3 text-sm text-ink-muted">
-                    Довідник посад порожній — звужувати стіл нема до кого.
+                    Довідник посад порожній - звужувати стіл нема до кого.
                 </p>
             ) : (
                 <div className="mt-3 max-h-72 overflow-y-auto rounded-md border border-line p-2">

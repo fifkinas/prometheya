@@ -523,7 +523,7 @@ export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
  * sentence naming the wrong medium is worse than a vague one — hence
  * `tooLarge` below, which every other kind of upload passes.
  */
-const TOO_LARGE = 'Файл завеликий — оберіть фото до 10 МБ';
+const TOO_LARGE = 'Файл завеликий - оберіть фото до 10 МБ';
 
 export type UploadOptions = FetchOptions & {
     /** The multipart field name the route reads. */

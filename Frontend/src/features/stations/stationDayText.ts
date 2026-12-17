@@ -53,7 +53,7 @@ export function tableDayText(view: StationView): string {
         case 'testing':
             return `${t.tested_ok} готово · ${t.tested_defect} брак`;
         default:
-            return '—';
+            return '-';
     }
 }
 
@@ -83,7 +83,7 @@ export function lastPrintText(batch: StationBatch): string {
         sorted.length === 0
             ? ''
             : sorted.length === 1
-              ? ` — № ${sorted[0]}`
-              : ` — № ${sorted[0]}–${sorted[sorted.length - 1]}`;
+              ? ` - № ${sorted[0]}`
+              : ` - № ${sorted[0]}-${sorted[sorted.length - 1]}`;
     return `Останній друк ${batch.printed_at}${range}, ${batch.printed} ${plural(batch.printed, 'етикетка', 'етикетки', 'етикеток')}`;
 }

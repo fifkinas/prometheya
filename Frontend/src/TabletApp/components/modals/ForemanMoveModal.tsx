@@ -27,7 +27,7 @@ const KINDS: Record<ForemanMoveKind, { title: string; action: string; outgoing: 
 const MAX_PLACES = 4;
 /** The server's limit on the note, enforced by the field so it is never hit. */
 const MAX_NOTE = 500;
-const NO_CONNECTION = "Немає зв'язку — перевірте «Мої рухи», перш ніж повторити";
+const NO_CONNECTION = "Немає зв'язку - перевірте «Мої рухи», перш ніж повторити";
 
 /** The picker in the order a Ukrainian reader expects, not in the server's id order. */
 function byName(materials: ForemanMaterial[]): ForemanMaterial[] {
@@ -85,15 +85,15 @@ export default function ForemanMoveModal({ kind, onClose }: ForemanMoveModalProp
     const reason = materials.isPending
         ? 'Завантажуємо список матеріалів…'
         : materials.isError
-          ? `Матеріали не завантажилися (${stationErrorText(materials.error).replace(/\.$/, '')}) — закрийте вікно й відкрийте знову`
+          ? `Матеріали не завантажилися (${stationErrorText(materials.error).replace(/\.$/, '')}) - закрийте вікно й відкрийте знову`
           : options.length === 0
-            ? 'На складі ще немає жодного матеріалу — їх додає комірник'
+            ? 'На складі ще немає жодного матеріалу - їх додає комірник'
             : material === null
               ? 'Оберіть матеріал'
               : quantity === null
                 ? 'Вкажіть кількість, більшу за нуль'
                 : placesOf(quantityText) > MAX_PLACES
-                  ? 'Кількість — не більше чотирьох знаків після коми'
+                  ? 'Кількість - не більше чотирьох знаків після коми'
                   : null;
 
     const submit = () => {
@@ -211,7 +211,7 @@ export default function ForemanMoveModal({ kind, onClose }: ForemanMoveModalProp
                 )}
                 {warehouses.isError && (
                     <p className="m-0 text-sm text-ink-muted">
-                        Список складів не завантажився — запис піде на основний склад.
+                        Список складів не завантажився - запис піде на основний склад.
                     </p>
                 )}
 

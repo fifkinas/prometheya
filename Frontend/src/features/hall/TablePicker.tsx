@@ -203,8 +203,8 @@ export default function TablePicker({
             optionKey={(table) => table.code}
             inactiveReason={reason}
             placeholder="Код або назва столу"
-            empty="Такого столу немає — створіть його нижче."
-            footer="↑ ↓ — вибір · Enter — поставити · Esc — закрити"
+            empty="Такого столу немає - створіть його нижче."
+            footer="↑ ↓ - вибір · Enter - поставити · Esc - закрити"
             renderOption={(table) => {
                 const other = swapWith(table);
                 return (

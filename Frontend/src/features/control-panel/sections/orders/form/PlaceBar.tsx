@@ -87,7 +87,7 @@ const TELEGRAM_NEW =
     'Після розміщення завод отримає замовлення в Telegram і побачить його в цьому розділі.';
 const TELEGRAM_EDIT =
     'Після збереження кожен, хто отримує замовлення, побачить у Telegram, що саме змінилося.';
-const NOTHING_TO_PLACE = 'Додайте виріб — тоді замовлення можна розмістити.';
+const NOTHING_TO_PLACE = 'Додайте виріб - тоді замовлення можна розмістити.';
 
 export default function PlaceBar({
     editing,

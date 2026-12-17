@@ -38,7 +38,7 @@ function planText(plan: TablePlan): string | null {
         plan.people.length > 0
             ? `Сьогодні за цим столом: ${plan.people.map((p) => p.full_name).join(', ')}`
             : plan.posts.length > 0
-              ? `Сьогодні цей стіл — для: ${plan.posts.join(', ')}`
+              ? `Сьогодні цей стіл - для: ${plan.posts.join(', ')}`
               : null;
     if (!who) return plan.note;
     return plan.note ? `${who}. ${plan.note}` : who;
@@ -331,7 +331,7 @@ function HeaderFrame({ chrome, view }: { chrome: StationChrome; view: StationVie
                                           hour: '2-digit',
                                           minute: '2-digit',
                                       })
-                                    : '—'}
+                                    : '-'}
                             </span>
                         </>
                     )}

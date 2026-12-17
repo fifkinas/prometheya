@@ -95,7 +95,7 @@ function BalanceCell({ balance }: { balance: NormBalanceSummary | undefined }) {
                 className="tnum px-3 py-2 text-right"
                 title="За неоплачені дні місяця немає днів з нормою"
             >
-                <span className="text-ink-subtle">—</span>
+                <span className="text-ink-subtle">-</span>
             </td>
         );
     }
@@ -235,7 +235,7 @@ export default function PeopleBoard({
                                                 {value > 0 ? (
                                                     value
                                                 ) : (
-                                                    <span className="text-ink-subtle">—</span>
+                                                    <span className="text-ink-subtle">-</span>
                                                 )}
                                             </td>
                                         );
@@ -253,12 +253,12 @@ export default function PeopleBoard({
                                             person.credit.debits > 0 ? (
                                                 signed(creditTotal(person.credit))
                                             ) : (
-                                                <span className="text-ink-subtle">—</span>
+                                                <span className="text-ink-subtle">-</span>
                                             )}
                                         </td>
                                     ) : (
                                         <td className="px-3 py-2 text-right">
-                                            <span className="text-ink-subtle">—</span>
+                                            <span className="text-ink-subtle">-</span>
                                         </td>
                                     )}
                                     {/* «П-6»: the median, never a mean — a lunch
@@ -280,7 +280,7 @@ export default function PeopleBoard({
                                         {person.tempo ? (
                                             perPack(person.tempo.median_seconds)
                                         ) : (
-                                            <span className="text-ink-subtle">—</span>
+                                            <span className="text-ink-subtle">-</span>
                                         )}
                                     </td>
                                     <td className="px-3 py-2">
@@ -344,7 +344,7 @@ export default function PeopleBoard({
             ) : (
                 unattributed > 0 && (
                     <p className="text-sm text-warning">
-                        Не зараховано нікому: {unattributed} — на столі ніхто не був закріплений.
+                        Не зараховано нікому: {unattributed} - на столі ніхто не був закріплений.
                     </p>
                 )
             )}
@@ -354,7 +354,7 @@ export default function PeopleBoard({
                 with no name on it, and the column above cannot hold it. */}
             {defectsUnattributed > 0 && (
                 <p className="text-sm text-warning">
-                    {`Брак без винуватця: ${defectsUnattributed} — етап не вказано або стіл не був закріплений.`}
+                    {`Брак без винуватця: ${defectsUnattributed} - етап не вказано або стіл не був закріплений.`}
                 </p>
             )}
 

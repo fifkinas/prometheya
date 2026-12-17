@@ -186,7 +186,7 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
         dateFrom === '' || dateTo === ''
             ? 'Оберіть період'
             : badPeriod
-              ? 'Початок періоду пізніше за кінець — виправте одну з дат.'
+              ? 'Початок періоду пізніше за кінець - виправте одну з дат.'
               : drafted
                 ? 'Натисніть «Застосувати»'
                 : null;
@@ -347,7 +347,7 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
                 {total !== null && (
                     <p className="m-0 text-sm text-ink-muted">
                         Показано {whole(logs.length)} з {whole(total)} за період
-                        {total > logs.length && ' — звузьте період або завантажте Excel'}
+                        {total > logs.length && ' - звузьте період або завантажте Excel'}
                     </p>
                 )}
             </fieldset>
@@ -408,7 +408,7 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
                     <>
                         {visible.length > PAGE_SIZE && (
                             <p className="mb-2 text-xs font-semibold text-ink-muted">
-                                Показано {from + 1}–{from + rows.length} з {visible.length}
+                                Показано {from + 1}-{from + rows.length} з {visible.length}
                             </p>
                         )}
                         {/* «Р-27f»: plain rows under one divider, as every other

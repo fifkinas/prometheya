@@ -89,7 +89,7 @@ export function HomeRoadCard({ workerNumber, onOpen }: HomeRoadCardProps) {
             className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-line bg-surface px-4 py-3.5"
         >
             <h2 className="m-0 text-[15px] leading-snug font-bold text-ink">
-                Зарплата й виробіток з дому — два кроки
+                Зарплата й виробіток з дому - два кроки
             </h2>
             <ol className="m-0 flex list-none flex-col gap-2 p-0">
                 {steps.map(({ step, label, done }, index) =>
@@ -131,7 +131,7 @@ export function HomeRoadCard({ workerNumber, onOpen }: HomeRoadCardProps) {
             </ol>
             {beltAt && (
                 <p role="status" className="m-0 text-sm font-semibold text-ink">
-                    {`Можна буде о ${formatKyivMoment(beltAt)} — цей телефон щойно прив'язано`}
+                    {`Можна буде о ${formatKyivMoment(beltAt)} - цей телефон щойно прив'язано`}
                 </p>
             )}
             <Button

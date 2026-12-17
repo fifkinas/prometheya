@@ -70,7 +70,7 @@ export default function PersonDayTimeline({
                 </div>
                 {days.isError && (
                     <p className="text-xs text-ink-muted">
-                        {`Дні зі скануваннями не завантажилися (${stationErrorText(days.error)}) — стрілки вимкнено, день можна вибрати в полі дати.`}
+                        {`Дні зі скануваннями не завантажилися (${stationErrorText(days.error)}) - стрілки вимкнено, день можна вибрати в полі дати.`}
                     </p>
                 )}
                 {scans.isPending ? (

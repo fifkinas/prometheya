@@ -108,7 +108,7 @@ export const MAX_MODEL_BYTES = 6 * 1024 * 1024;
 export const MODEL_TOO_LARGE =
     'Файл більший за 6 МБ. Пропустіть модель через конвеєр: resize 512 → webp → weld → quantize';
 
-export const PHOTO_TOO_LARGE = 'Файл завеликий — оберіть фото до 10 МБ';
+export const PHOTO_TOO_LARGE = 'Файл завеликий - оберіть фото до 10 МБ';
 
 /**
  * The code beside the instant door's refusal of a model over 500 000 triangles
@@ -138,14 +138,14 @@ export function megabytes(byteCount: number): string {
 /** The server's `upload_too_large_refusal`, word for word. */
 export function modelUploadTooLarge(byteCount: number): string {
     return (
-        `Файл ${megabytes(byteCount)} МБ — більше за 500 МБ. Експортуйте модель без зайвих ` +
+        `Файл ${megabytes(byteCount)} МБ - більше за 500 МБ. Експортуйте модель без зайвих ` +
         'вузлів або стисніть на ПК (scripts/model-pipeline).'
     );
 }
 
 /** The server's `NOT_A_GLB_REFUSAL`, so a file refused here reads as it would there. */
 export const NOT_A_GLB =
-    'Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj';
+    'Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb - не .gltf з папкою і не .obj';
 
 /**
  * Whether the first twelve bytes are a binary glTF 2.0 header — the magic

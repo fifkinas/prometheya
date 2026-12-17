@@ -70,7 +70,7 @@ export default function FindUnitCard({
                         Знайти виріб
                     </span>
                 }
-                subtitle="Хто зібрав, зварив, спаяв і перевірив пакет — за номером з етикетки."
+                subtitle="Хто зібрав, зварив, спаяв і перевірив пакет - за номером з етикетки."
             />
             <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
                 <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm text-ink">

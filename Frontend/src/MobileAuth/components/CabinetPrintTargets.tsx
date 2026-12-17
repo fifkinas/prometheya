@@ -94,7 +94,7 @@ export function CabinetPrintTargets({
         mutationFn: ({ id, code }: { id: number; code: string; name: string; label: string }) =>
             adminApi.updateWorkerProfile(id, { specialization: code }),
         onSuccess: (_res, { name, label }) => {
-            setPostNotice(`${name} — тепер «${label}».`);
+            setPostNotice(`${name} - тепер «${label}».`);
             // The roster is what the next person to open this screen reads,
             // and the post travels on it.
             void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
@@ -209,7 +209,7 @@ export function CabinetPrintTargets({
                             }))}
                             placeholder={
                                 picked
-                                    ? `Зараз — «${getRoleLabel(pickedPost)}»`
+                                    ? `Зараз - «${getRoleLabel(pickedPost)}»`
                                     : 'Спершу оберіть працівника'
                             }
                             hint="Ви призначаєте лише посади своєї ділянки. Решту картки редагує бригадир або відділ кадрів."
@@ -240,7 +240,7 @@ export function CabinetPrintTargets({
                     value={amount}
                     onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
                     onBlur={() => setAmount(String(clampAmount(amount)))}
-                    hint="1–1000"
+                    hint="1-1000"
                 />
 
                 {startOpen ? (
@@ -271,7 +271,7 @@ export function CabinetPrintTargets({
 
                 <div className="flex flex-col gap-2 border-t border-line pt-4">
                     <p className="m-0 text-sm text-ink-muted">
-                        Бейдж — наклейка з QR, якою людина сідає за стіл сканером, без телефона й
+                        Бейдж - наклейка з QR, якою людина сідає за стіл сканером, без телефона й
                         без PIN.
                     </p>
                     <Button

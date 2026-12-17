@@ -76,7 +76,7 @@ export function readFailure(
     if (!query.isError) return { stale: null, failed: null };
     if (query.data !== undefined && query.dataUpdatedAt > 0) {
         const at = kyivClock(new Date(query.dataUpdatedAt).toISOString());
-        return { stale: `Сервер не відповів — показано дані на ${at}`, failed: null };
+        return { stale: `Сервер не відповів - показано дані на ${at}`, failed: null };
     }
     return { stale: null, failed: `Сервер не відповів: ${what} не прочитано.` };
 }

@@ -19,7 +19,7 @@ const WORDS: Record<ForemanMove['tx_type'], string> = {
  * covers the last three months at most.
  */
 function when(iso: string | null): string {
-    if (!iso) return '—';
+    if (!iso) return '-';
     return new Date(iso).toLocaleString('uk-UA', {
         timeZone: 'Europe/Kyiv',
         day: '2-digit',

@@ -48,7 +48,7 @@ export default function ProductivityView({
     const download = useMutation({
         mutationFn: () => productivityApi.downloadPeople(start, end),
         onError: (error: Error) =>
-            toast.error(error.message || 'Таблицю не вивантажено — спробуйте ще раз', 6000),
+            toast.error(error.message || 'Таблицю не вивантажено - спробуйте ще раз', 6000),
     });
 
     const rows = (people.data ?? []).filter((person) => matches(person, query));

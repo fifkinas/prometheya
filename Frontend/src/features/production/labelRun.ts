@@ -217,7 +217,7 @@ export function fateWord(
     if (label.scanned) {
         const at = kyivClock(label.scanned_at);
         return {
-            text: at ? `відскановано о ${at} — наклейка є` : 'відскановано — наклейка є',
+            text: at ? `відскановано о ${at} - наклейка є` : 'відскановано - наклейка є',
             tone: 'muted',
         };
     }
@@ -268,7 +268,7 @@ export function rangeAfter(
     if (!whole) {
         return {
             range: null,
-            problem: `Наклейки ${serialForPeople(serial)} немає в цьому запуску — відскануйте наклейку з його списку.`,
+            problem: `Наклейки ${serialForPeople(serial)} немає в цьому запуску - відскануйте наклейку з його списку.`,
         };
     }
     const after = run.labels
@@ -291,7 +291,7 @@ export function rangeLine(run: LabelRunView, range: ReprintRange | null): string
     const first = chosen[0];
     const last = chosen[chosen.length - 1];
     if (!first || !last) return null;
-    if (first === last) return `${serialForPeople(first.serial)} — 1 наклейка`;
+    if (first === last) return `${serialForPeople(first.serial)} - 1 наклейка`;
     const word = plural(chosen.length, 'наклейка', 'наклейки', 'наклейок');
-    return `З ${serialForPeople(first.serial)} по ${serialForPeople(last.serial)} — ${chosen.length} ${word}`;
+    return `З ${serialForPeople(first.serial)} по ${serialForPeople(last.serial)} - ${chosen.length} ${word}`;
 }

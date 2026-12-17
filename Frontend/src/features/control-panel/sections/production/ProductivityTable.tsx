@@ -59,7 +59,7 @@ export default function ProductivityTable({ rows, withNorm, onOpen }: Productivi
                             <th
                                 scope="col"
                                 className="px-2 py-2 text-right font-semibold"
-                                title="Сума часток денної норми за дні періоду — лише там, де норму задано"
+                                title="Сума часток денної норми за дні періоду - лише там, де норму задано"
                             >
                                 Норм-днів
                             </th>
@@ -134,7 +134,7 @@ export default function ProductivityTable({ rows, withNorm, onOpen }: Productivi
                                 {withNorm && (
                                     <td className="px-2 py-2 text-right text-ink">
                                         {stage.norm_days === null
-                                            ? '—'
+                                            ? '-'
                                             : stage.norm_days.toLocaleString('uk-UA', {
                                                   maximumFractionDigits: 2,
                                               })}

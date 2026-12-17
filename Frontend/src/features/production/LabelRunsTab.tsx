@@ -127,24 +127,24 @@ export default function LabelRunsTab() {
                                                         >
                                                             {row.created_at
                                                                 ? formatKyivMoment(row.created_at)
-                                                                : '—'}
+                                                                : '-'}
                                                         </button>
                                                     </td>
                                                     <td className="py-3 pr-4 text-ink">
                                                         {row.workplace_label ??
                                                             row.workplace_code ??
-                                                            '—'}
+                                                            '-'}
                                                     </td>
                                                     <td className="py-3 pr-4 text-ink">
                                                         {row.printer_label}
                                                     </td>
                                                     <td className="py-3 pr-4 font-semibold text-ink">
-                                                        {row.battery_name ?? '—'}
+                                                        {row.battery_name ?? '-'}
                                                     </td>
                                                     <td className="py-3 pr-4 text-ink">
                                                         {row.order_id !== null
                                                             ? `№ ${row.order_id}`
-                                                            : '—'}
+                                                            : '-'}
                                                     </td>
                                                     <td className="py-3 pr-4 text-right tnum text-ink">
                                                         {`${doneOf(row)} із ${row.requested}`}

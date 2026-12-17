@@ -71,7 +71,7 @@ function ScreensPlanForm({ saved }: { saved: TabletScreensPlan }) {
                 description={
                     draft.by_schedule
                         ? 'Екрани вмикаються і гаснуть самі в робочі дні.'
-                        : 'Екрани не гаснуть за годинником — лише кнопкою.'
+                        : 'Екрани не гаснуть за годинником - лише кнопкою.'
                 }
                 className="max-w-md"
             />
@@ -218,7 +218,7 @@ export default function TabletScreensBlock() {
                     <p className="m-0 text-base text-ink">{data.line}</p>
                     {data.updated_by_name && data.updated_at && (
                         <p className="m-0 text-xs text-ink-subtle">
-                            Розклад змінено {kyivDayClock(data.updated_at)} — {data.updated_by_name}
+                            Розклад змінено {kyivDayClock(data.updated_at)} - {data.updated_by_name}
                         </p>
                     )}
                     <div className="flex flex-wrap gap-2">

@@ -9,7 +9,7 @@ import { useConfirm, type ConfirmOptions } from '@/components/ui';
 
 const DEFAULT_PROMPT: ConfirmOptions = {
     title: 'Вийти з профілю?',
-    message: 'Доступ до панелі буде закрито — щоб повернутися, треба увійти знову.',
+    message: 'Доступ до панелі буде закрито - щоб повернутися, треба увійти знову.',
     confirmLabel: 'Вийти',
     danger: true,
 };

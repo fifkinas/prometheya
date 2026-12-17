@@ -83,7 +83,7 @@ export default function KioskUnlockScreen({ onUnlock }: KioskUnlockScreenProps) 
                 </form>
 
                 <p className="mt-6 text-center text-sm text-ink-subtle">
-                    Пароль знає керівництво. Вводиться один раз — далі планшет памʼятає його.
+                    Пароль знає керівництво. Вводиться один раз - далі планшет памʼятає його.
                 </p>
             </Card>
         </div>

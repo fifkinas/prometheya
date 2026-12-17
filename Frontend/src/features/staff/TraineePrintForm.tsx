@@ -132,7 +132,7 @@ export default function TraineePrintForm({ onPrinted }: { onPrinted?: () => void
                         setNumber(n);
                         setCustom(String(n));
                     }}
-                    hint="1–999"
+                    hint="1-999"
                 />
             )}
 
@@ -144,7 +144,7 @@ export default function TraineePrintForm({ onPrinted }: { onPrinted?: () => void
                     value={amount}
                     onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
                     onBlur={() => setAmount(String(clamp(amount, MAX_AMOUNT)))}
-                    hint="1–1000"
+                    hint="1-1000"
                 />
                 <Input
                     label="Почати з №"
@@ -172,7 +172,7 @@ export default function TraineePrintForm({ onPrinted }: { onPrinted?: () => void
                 caption={
                     sheetCount === 1
                         ? `Одна наліпка, № ${startNumber}.`
-                        : `Показано першу з ${sheetCount}. Номери ${startNumber}–${startNumber + sheetCount - 1}.`
+                        : `Показано першу з ${sheetCount}. Номери ${startNumber}-${startNumber + sheetCount - 1}.`
                 }
             />
 

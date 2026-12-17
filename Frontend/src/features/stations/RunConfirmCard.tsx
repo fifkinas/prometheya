@@ -345,7 +345,7 @@ export default function RunConfirmCard({
                                 className="text-st-body font-semibold text-danger"
                             >
                                 {overOrder && subject.order
-                                    ? `Замовленню потрібно ще ${count(subject.order.remaining)} — більше за ним не друкуємо.`
+                                    ? `Замовленню потрібно ще ${count(subject.order.remaining)} - більше за ним не друкуємо.`
                                     : `Не більше ${MAX_UNITS} етикеток за раз.`}
                             </p>
                         )}

@@ -95,7 +95,7 @@ export default function ForemanConfirm() {
 
                         <div className="flex flex-col gap-3">
                             <Button variant="success" size="lg" onClick={handleConfirm}>
-                                Так, це я — дозволити
+                                Так, це я - дозволити
                             </Button>
                             <Button variant="danger" size="lg" onClick={handleDeny}>
                                 Ні, заблокувати
@@ -145,7 +145,7 @@ export default function ForemanConfirm() {
                             <br />
                             <br />
                             <span className="font-semibold text-ink">
-                                Якщо це були не ви — змініть пароль.
+                                Якщо це були не ви - змініть пароль.
                             </span>
                         </p>
                     </div>

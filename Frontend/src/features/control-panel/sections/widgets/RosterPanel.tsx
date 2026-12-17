@@ -739,7 +739,7 @@ export default function RosterPanel({
                                             stays on the «Статуси бригадирів» board. */}
                                         {w.show_in_status_when_hidden && (
                                             <span className="w-fit rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent-text">
-                                                Стелс 2 — видимий у статусах
+                                                Стелс 2 - видимий у статусах
                                             </span>
                                         )}
                                         {/* Why, by whom and until when. A hidden
@@ -754,7 +754,7 @@ export default function RosterPanel({
                                         {(w.stealth_set_by_id || w.stealth_until) && (
                                             <span className="text-xs text-ink-subtle">
                                                 {w.stealth_set_by_id
-                                                    ? `Приховав: ${shortenName(nameById.get(w.stealth_set_by_id) ?? '—')}`
+                                                    ? `Приховав: ${shortenName(nameById.get(w.stealth_set_by_id) ?? '-')}`
                                                     : ''}
                                                 {w.stealth_set_by_id && w.stealth_until
                                                     ? ' · '

@@ -337,8 +337,8 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
                             <span className="overline">Друк етикеток</span>
                             <p className="text-lg font-semibold text-ink">
                                 {atStation
-                                    ? 'Друк — лише за замовленням'
-                                    : 'Друк за замовленням — на планшеті столу'}
+                                    ? 'Друк - лише за замовленням'
+                                    : 'Друк за замовленням - на планшеті столу'}
                             </p>
                             <p className="text-sm text-ink-muted">
                                 {atStation
@@ -530,7 +530,7 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
                                 the bench makes packs, and the rows above only move
                                 once the scanner has read them. */}
                             <p className="text-sm text-ink-muted">
-                                Пакети сканують сканером на столі збирання — тут лише друк етикеток.
+                                Пакети сканують сканером на столі збирання - тут лише друк етикеток.
                             </p>
                         </Card>
                     )}

@@ -265,7 +265,7 @@ export function RequestComposer({
                                     }`}
                                 >
                                     <span className="text-sm font-semibold text-ink">
-                                        {titleOf(p, picked)} — {uploadWords(upload)}
+                                        {titleOf(p, picked)} - {uploadWords(upload)}
                                     </span>
                                     <span className="text-xs text-ink-muted tnum">
                                         {megabytes(p.file.size)}

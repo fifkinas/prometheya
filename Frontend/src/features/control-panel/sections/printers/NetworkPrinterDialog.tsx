@@ -83,7 +83,7 @@ export default function NetworkPrinterDialog({
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
                     placeholder="Принтер столу «Збирання 2»"
-                    hint="Порожня — назвемо за адресою."
+                    hint="Порожня - назвемо за адресою."
                 />
                 <Input
                     label="Адреса в мережі"

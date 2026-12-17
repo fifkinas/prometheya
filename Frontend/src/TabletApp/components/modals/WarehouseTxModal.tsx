@@ -33,7 +33,7 @@ function arrivalOptions(orders: ArrivalOrder[], material: Material) {
                 value: String(order.id),
                 label:
                     missing > 0
-                        ? `${head} — не вистачає ${quantityWords(missing, material.unit)}`
+                        ? `${head} - не вистачає ${quantityWords(missing, material.unit)}`
                         : head,
             };
         }),
@@ -114,7 +114,7 @@ export default function WarehouseTxModal({
     const peopleFailed =
         peopleError === null
             ? null
-            : `Список людей не завантажився (${peopleError.replace(/\.$/, '')}) — закрийте вікно й відкрийте знову`;
+            : `Список людей не завантажився (${peopleError.replace(/\.$/, '')}) - закрийте вікно й відкрийте знову`;
     // Said under the form while the button is greyed — never a button that
     // does nothing when pressed.
     const reason =
@@ -251,7 +251,7 @@ export default function WarehouseTxModal({
                 )}
                 {isReceipt && orders.isError && (
                     <p className="m-0 text-sm text-ink-muted">
-                        Замовлення не завантажилися ({stationErrorText(orders.error)}) — прихід
+                        Замовлення не завантажилися ({stationErrorText(orders.error)}) - прихід
                         можна оприбуткувати без замовлення.
                     </p>
                 )}

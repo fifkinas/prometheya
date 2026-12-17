@@ -25,7 +25,7 @@ import { titleWords, useTitleFit } from '@/features/control-panel/sections/batte
 type Mode = 'auto' | 'break' | 'font';
 
 const AMBER =
-    'Артикул друкується у два рядки — оберіть, після якого слова переносити, або дрібніший шрифт';
+    'Артикул друкується у два рядки - оберіть, після якого слова переносити, або дрібніший шрифт';
 
 export default function TitleSettingField({
     name,
@@ -91,7 +91,7 @@ export default function TitleSettingField({
             </label>
             {single && (
                 <span className="pl-6 text-xs text-ink-subtle">
-                    В артикулі одне слово — переносити нічого
+                    В артикулі одне слово - переносити нічого
                 </span>
             )}
             {mode === 'break' && !single && (
@@ -120,7 +120,7 @@ export default function TitleSettingField({
             )}
             {breakStale && (
                 <span className="pl-6 text-xs text-ink-subtle">
-                    Слова, після якого переносили, в артикулі вже немає — друкується автоматично
+                    Слова, після якого переносили, в артикулі вже немає - друкується автоматично
                 </span>
             )}
             <label className="flex min-h-11 items-center gap-2 text-sm text-ink md:min-h-8">

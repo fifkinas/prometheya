@@ -251,7 +251,7 @@ export default function CellFormModal({ cell, prefill, onClose, onSaved }: CellF
                                 hint={
                                     cell
                                         ? 'Код не змінюється: він є частиною артикулів'
-                                        : 'До 7 великих латинських літер і цифр — довший не вміститься на наклейку'
+                                        : 'До 7 великих латинських літер і цифр - довший не вміститься на наклейку'
                                 }
                             />
                         </div>
@@ -261,7 +261,7 @@ export default function CellFormModal({ cell, prefill, onClose, onSaved }: CellF
                                 value={form.form_factor}
                                 maxLength={8}
                                 onChange={(e) => set({ form_factor: upperCode(e.target.value) })}
-                                hint="3–8 великих латинських літер і цифр, наприклад «21700» або «SHP320»"
+                                hint="3-8 великих латинських літер і цифр, наприклад «21700» або «SHP320»"
                             />
                         </div>
                     </div>

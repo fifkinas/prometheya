@@ -31,7 +31,7 @@ export default function BroadcastPanel() {
             setBroadcastText('');
         },
         onError: (error: Error) =>
-            toast.error(error.message || 'Збій мережі — повідомлення не надіслано', 6000),
+            toast.error(error.message || 'Збій мережі - повідомлення не надіслано', 6000),
     });
     const isBroadcasting = broadcastMutation.isPending;
 
@@ -59,7 +59,7 @@ export default function BroadcastPanel() {
                         Разове оголошення
                     </span>
                 }
-                subtitle="Сказати цеху щось просто зараз — один раз, без розкладу"
+                subtitle="Сказати цеху щось просто зараз - один раз, без розкладу"
             />
             <div className="flex flex-col lg:flex-row gap-5 items-stretch lg:items-center">
                 <textarea

@@ -189,7 +189,7 @@ export default function ChangesTab() {
                 </div>
                 {badPeriod && (
                     <p role="alert" className="m-0 mt-3 text-sm text-danger">
-                        Початок періоду пізніше за кінець — виправте одну з дат.
+                        Початок періоду пізніше за кінець - виправте одну з дат.
                     </p>
                 )}
                 {!badPeriod && (

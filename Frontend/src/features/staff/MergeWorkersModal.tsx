@@ -170,14 +170,14 @@ export default function MergeWorkersModal({
                 {plan && (
                     <>
                         <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-[1fr_auto_1fr]">
-                            <CardColumn title={`Залишається — № ${kept}`} card={plan.kept} />
+                            <CardColumn title={`Залишається - № ${kept}`} card={plan.kept} />
                             <div className="flex items-center justify-center">
                                 <Button variant="outline" size="sm" onClick={swap}>
                                     <ArrowLeftRight size={16} aria-hidden="true" />
                                     Поміняти місцями
                                 </Button>
                             </div>
-                            <CardColumn title={`Видаляється — № ${dup}`} card={plan.removed} />
+                            <CardColumn title={`Видаляється - № ${dup}`} card={plan.removed} />
                         </div>
 
                         {plan.gain_lines.length > 0 && (

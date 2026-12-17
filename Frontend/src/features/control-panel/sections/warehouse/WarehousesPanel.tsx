@@ -228,7 +228,7 @@ export default function WarehousesPanel({ warehouses, canWrite }: WarehousesPane
                                                 />
                                             </div>
                                         ) : (
-                                            (row.keeper_name ?? '—')
+                                            (row.keeper_name ?? '-')
                                         )}
                                     </td>
                                     <td className="px-3 py-2">
@@ -297,7 +297,7 @@ export default function WarehousesPanel({ warehouses, canWrite }: WarehousesPane
 
             <p className="m-0 text-sm text-ink-muted">
                 Основний склад відкривається першим у кожній формі, і з нього списують сканування на
-                збиранні та книга бригадира. Вимкнути можна лише порожній склад, а основний —
+                збиранні та книга бригадира. Вимкнути можна лише порожній склад, а основний -
                 ніколи: спершу зробіть основним інший.
             </p>
         </div>

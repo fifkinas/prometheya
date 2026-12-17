@@ -154,7 +154,7 @@ export default function PrintTargetList({
                             className="-my-2 min-w-0 flex-1 rounded-md py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                         >
                             <span className="block truncate text-base font-semibold text-ink">
-                                Я — {self.fullName}
+                                Я - {self.fullName}
                             </span>
                             <span className="tnum block text-sm text-ink-muted">№ {self.code}</span>
                         </button>

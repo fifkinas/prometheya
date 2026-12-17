@@ -143,7 +143,7 @@ export default function DossierAttendance({
                                 />
                                 <span>
                                     {marked
-                                        ? 'Бригадири не згодні. У звіт піде позначений варіант — так вирішує правило злиття явки.'
+                                        ? 'Бригадири не згодні. У звіт піде позначений варіант - так вирішує правило злиття явки.'
                                         : 'Бригадири не згодні. У звіт піде варіант за правилом злиття явки.'}
                                     {canOverride
                                         ? ' Якщо це не те, що потрібно, закріпіть інший варіант кнопкою в його рядку або перезапишіть явку нижче.'
@@ -250,7 +250,7 @@ export default function DossierAttendance({
                                                     className="mt-2"
                                                     onClick={() => onPickVariant(draftFromMark(m))}
                                                     disabled={isSubmitting}
-                                                    aria-label={`Закріпити варіант «${b.text}» — ${group.marks
+                                                    aria-label={`Закріпити варіант «${b.text}» - ${group.marks
                                                         .map((mark) => markAuthor(mark))
                                                         .join(', ')}`}
                                                 >
@@ -358,8 +358,8 @@ export default function DossierAttendance({
                         the screen the reader is looking at. */}
                     <p className="mt-3 text-xs text-ink-subtle">
                         {historyByDay
-                            ? 'Показано всі зміни явки за цей день — решта в «Журналі» цієї людини.'
-                            : 'Показано зміни за останню добу — давніші лишаються в «Журналі» цієї людини.'}
+                            ? 'Показано всі зміни явки за цей день - решта в «Журналі» цієї людини.'
+                            : 'Показано зміни за останню добу - давніші лишаються в «Журналі» цієї людини.'}
                     </p>
                 </div>
             )}

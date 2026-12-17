@@ -115,7 +115,7 @@ function PostRightsForm({
                 title: 'Забрати права?',
                 message:
                     `Посада «${specLabel}» втрачає права: ${removed.map(labelOf).join(', ')}. ` +
-                    `Осіб із цими правами: ${rights.holders} — їхні активні сесії буде завершено, ` +
+                    `Осіб із цими правами: ${rights.holders} - їхні активні сесії буде завершено, ` +
                     'увійти доведеться заново.',
                 confirmLabel: 'Забрати права',
                 danger: true,
@@ -184,7 +184,7 @@ function PostRightsForm({
                 <h4 className="mb-1 text-sm font-semibold text-ink">Права</h4>
                 <p className="mb-3 text-xs text-ink-muted">
                     {editable
-                        ? 'Видати право, якого немає у вас, не можна — такі рядки неактивні.'
+                        ? 'Видати право, якого немає у вас, не можна - такі рядки неактивні.'
                         : 'Усе, що може кожен, хто обіймає цю посаду.'}
                 </p>
                 <PermissionMatrix

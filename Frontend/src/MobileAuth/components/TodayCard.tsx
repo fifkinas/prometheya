@@ -151,7 +151,7 @@ function TodayBody({ production }: { production: UseQueryResult<MyProduction> })
             <div className="flex gap-2">
                 <Count value={String(done)} label={DONE_WORDS[task]} />
                 <Count value={String(data.defects_made?.length ?? 0)} label="брак" />
-                <Count value={first ? kyivClock(first) : '—'} label="перший скан" />
+                <Count value={first ? kyivClock(first) : '-'} label="перший скан" />
             </div>
         </>
     );

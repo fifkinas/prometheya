@@ -117,7 +117,7 @@ export default function FloorDefectDialog({
                     className="tnum"
                     value={serial}
                     onChange={(e) => onSerialChange(e.target.value)}
-                    hint="Можна відсканувати етикетку — номер стане сюди."
+                    hint="Можна відсканувати етикетку - номер стане сюди."
                 />
 
                 <fieldset className="flex flex-col gap-3">

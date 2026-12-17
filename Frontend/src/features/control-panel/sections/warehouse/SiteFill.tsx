@@ -36,7 +36,7 @@ export function SiteFill({ fill }: SiteFillProps) {
                         fill.read();
                     }
                 }}
-                hint="Назва й фото підтягнуться зі сторінки магазину. Ціна — ні."
+                hint="Назва й фото підтягнуться зі сторінки магазину. Ціна - ні."
             />
             <Button
                 variant="secondary"
@@ -57,8 +57,8 @@ export function SiteFill({ fill }: SiteFillProps) {
                 <div className="flex flex-col gap-3 rounded-md border border-line bg-surface-raised p-3">
                     <p className="m-0 text-xs text-ink-muted">
                         {info.title
-                            ? `Назву взято зі сторінки ${info.source} — її можна виправити нижче.`
-                            : `На сторінці ${info.source} немає назви — впишіть її нижче.`}
+                            ? `Назву взято зі сторінки ${info.source} - її можна виправити нижче.`
+                            : `На сторінці ${info.source} немає назви - впишіть її нижче.`}
                     </p>
 
                     {info.description && (

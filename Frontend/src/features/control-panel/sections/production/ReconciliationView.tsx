@@ -92,7 +92,7 @@ export default function ReconciliationView({ attDate, people }: ReconciliationVi
     return (
         <div className="flex flex-col gap-4">
             <p className="text-sm font-semibold text-ink">
-                Дві книги ведуться паралельно. Поки не зійдуться — платить табель бригадира.
+                Дві книги ведуться паралельно. Поки не зійдуться - платить табель бригадира.
             </p>
 
             <ReconciliationExit />
@@ -211,7 +211,7 @@ export default function ReconciliationView({ attDate, people }: ReconciliationVi
                     {/* Null on a day without scans: «0 %» would say nobody
                         bound, which is a different and alarming fact. */}
                     <dd className="font-semibold text-ink">
-                        {totals.bind_rate === null ? '—' : `${Math.round(totals.bind_rate * 100)}%`}
+                        {totals.bind_rate === null ? '-' : `${Math.round(totals.bind_rate * 100)}%`}
                     </dd>
                 </div>
             </dl>

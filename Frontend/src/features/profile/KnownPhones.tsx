@@ -36,7 +36,7 @@ const REFRESH_MS = 30_000;
 
 /** Before a press that takes the person's chat with the phone it stands on («СК-39»). */
 const WILL_UNBIND =
-    "Разом із ним відв'яжеться Telegram — підключити знову можна з телефону, якому система довіряє.";
+    "Разом із ним відв'яжеться Telegram - підключити знову можна з телефону, якому система довіряє.";
 const UNBOUND = "Telegram відв'язано разом із ним.";
 
 function PhoneRow({
@@ -167,7 +167,7 @@ function PhoneWaiting({ request, canAnswerAt }: { request: PhoneRequest; canAnsw
                 <p className="m-0 text-xs text-ink-muted">Запит: {whenLabel(request.asked_at)}</p>
             </div>
             <p className="m-0 text-sm text-ink">
-                Відповісти з цього телефону можна {whenLabel(canAnswerAt)}. Раніше — через
+                Відповісти з цього телефону можна {whenLabel(canAnswerAt)}. Раніше - через
                 керівника.
             </p>
         </li>
@@ -204,7 +204,7 @@ export default function KnownPhones() {
             // The cookie went in this same response: there is no list left to read.
             if (result.ended_self) {
                 leave(
-                    `Цей телефон забуто — його сеанси завершено.${result.chat_gone ? ` ${UNBOUND}` : ''}`,
+                    `Цей телефон забуто - його сеанси завершено.${result.chat_gone ? ` ${UNBOUND}` : ''}`,
                 );
                 return;
             }
@@ -228,7 +228,7 @@ export default function KnownPhones() {
         onSuccess: (result) => {
             if (result.ended_self) {
                 leave(
-                    `Телефон замінено — цей телефон вийшов з акаунта.${result.chat_gone ? ` ${UNBOUND}` : ''}`,
+                    `Телефон замінено - цей телефон вийшов з акаунта.${result.chat_gone ? ` ${UNBOUND}` : ''}`,
                 );
                 return;
             }

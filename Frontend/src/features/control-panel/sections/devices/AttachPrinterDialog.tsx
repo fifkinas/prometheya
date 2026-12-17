@@ -84,7 +84,7 @@ export default function AttachPrinterDialog({
             .filter((table) => table.printer_id !== null)
             .map((table) => ({
                 value: String(table.id),
-                label: `${table.label_uk} (${table.code}) — зараз «${table.printer_label ?? 'принтер'}»`,
+                label: `${table.label_uk} (${table.code}) - зараз «${table.printer_label ?? 'принтер'}»`,
             })),
     ];
 
@@ -101,7 +101,7 @@ export default function AttachPrinterDialog({
             <div className="flex flex-col gap-4">
                 <p className="m-0 text-sm text-ink-muted">
                     {device?.name ?? 'Принтер'}
-                    {serial}. Серійний номер ПК повідомив сам — вводити нічого не треба.
+                    {serial}. Серійний номер ПК повідомив сам - вводити нічого не треба.
                 </p>
 
                 {tables.isPending ? (

@@ -325,7 +325,7 @@ function ExpectedCard({
                         {doorFailed ? 'Прохідна не відповіла' : 'Прохідна не підключена'}
                     </p>
                     <p className="m-0 px-4 pb-2 text-[12.5px] text-ink-muted">
-                        Хто пройшов, а хто ні, не видно — нижче всі, кого чекають за планом.
+                        Хто пройшов, а хто ні, не видно - нижче всі, кого чекають за планом.
                     </p>
                     <ul className="m-0 list-none p-0">
                         {expected.map((p) => (
@@ -482,7 +482,7 @@ export default function WhoSitsWhere({
     const asOf =
         tables.dataUpdatedAt > 0 ? kyivClock(new Date(tables.dataUpdatedAt).toISOString()) : null;
     const staleTables = tables.isError
-        ? `Сервер не відповів — показано дані на ${asOf ?? '—'}`
+        ? `Сервер не відповів - показано дані на ${asOf ?? '-'}`
         : null;
     const figure = 'whitespace-nowrap text-[14px] text-ink-muted';
     const big = 'mr-1.5 text-[24px] font-extrabold tracking-tight tabular-nums lg:text-[26px]';
@@ -551,7 +551,7 @@ export default function WhoSitsWhere({
                 >
                     {live.zones.length === 0 ? (
                         <CardNote>
-                            У залі ще немає столів — їх додають у конструкторі залу.
+                            У залі ще немає столів - їх додають у конструкторі залу.
                         </CardNote>
                     ) : (
                         <div
@@ -594,7 +594,7 @@ export default function WhoSitsWhere({
                             </div>
                         ) : items.length === 0 ? (
                             <div className="grid h-full place-items-center px-4 text-center text-[14px] text-ink-muted">
-                                Зал не намальований — відкрийте конструктор залу.
+                                Зал не намальований - відкрийте конструктор залу.
                             </div>
                         ) : (
                             <HallCanvas

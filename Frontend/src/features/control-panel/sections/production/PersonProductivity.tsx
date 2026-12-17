@@ -16,7 +16,7 @@ const DAY_STAGES = ['assembled', 'welded', 'soldered', 'testing'] as const;
 
 /** A day's count in the table's own number words; a stage not worked that day is empty. */
 const dayPacks = (packs: number | undefined): string =>
-    packs === undefined ? '—' : plainNumber(packs);
+    packs === undefined ? '-' : plainNumber(packs);
 
 interface PersonProductivityProps {
     workerId: number;
@@ -54,7 +54,7 @@ export default function PersonProductivity({
     const download = useMutation({
         mutationFn: () => productivityApi.downloadPerson(workerId, name, start, end),
         onError: (error: Error) =>
-            toast.error(error.message || 'Таблицю людини не вивантажено — спробуйте ще раз', 6000),
+            toast.error(error.message || 'Таблицю людини не вивантажено - спробуйте ще раз', 6000),
     });
 
     const data = card.data;
@@ -64,7 +64,7 @@ export default function PersonProductivity({
             onClose={onClose}
             size="lg"
             title={name}
-            description={`${data?.post_label ? `${data.post_label} · ` : ''}${formatFullDate(start)} — ${formatFullDate(end)}`}
+            description={`${data?.post_label ? `${data.post_label} · ` : ''}${formatFullDate(start)} - ${formatFullDate(end)}`}
             footer={
                 <Button
                     variant="outline"
@@ -104,7 +104,7 @@ export default function PersonProductivity({
                     <div className="overflow-x-auto">
                         <table className="w-full border-collapse text-sm tabular-nums">
                             <caption className="pb-1 text-left text-sm font-semibold text-ink">
-                                По днях — дні без сканувань не показано
+                                По днях - дні без сканувань не показано
                             </caption>
                             <thead>
                                 <tr className="border-b border-line text-left text-ink-muted">

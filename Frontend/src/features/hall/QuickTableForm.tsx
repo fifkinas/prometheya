@@ -118,7 +118,7 @@ export default function QuickTableForm({
                 />
             ) : (
                 <p className="m-0 text-sm text-ink-muted">
-                    На схемі залу ще немає зон — стіл буде створено поза схемою.
+                    На схемі залу ще немає зон - стіл буде створено поза схемою.
                 </p>
             )}
             <Input

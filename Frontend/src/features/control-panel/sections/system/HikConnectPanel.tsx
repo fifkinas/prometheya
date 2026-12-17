@@ -57,7 +57,7 @@ import { compareWorkers, getRoleLabel } from '@/lib/roles';
  * Parsed with `validateStrict`, the «Система» rule since «Ш-5».
  */
 
-const VERSION_SENTENCE = 'Картка отримала відповідь іншої версії сайту — перезавантажте сторінку';
+const VERSION_SENTENCE = 'Картка отримала відповідь іншої версії сайту - перезавантажте сторінку';
 const ARCHIVE_HINT = 'потрібен, якщо портал не має терміну дії особи';
 const NO_KEYS_CAUSE = 'ключі HIK_APP_KEY / HIK_SECRET_KEY не задані';
 const OFF_CAUSE = 'синхронізацію вимкнено';
@@ -84,13 +84,13 @@ const ACT_GROUPS: readonly { op: string; title: string }[] = [
     { op: 'revoke', title: 'Зняти доступ' },
     // Revokes this run will not perform, each under its own heading: counting
     // them under «Зняти доступ» would promise doors that stay open.
-    { op: 'revoke_waiting', title: 'Доступ ще не знято — спосіб визначить проба' },
+    { op: 'revoke_waiting', title: 'Доступ ще не знято - спосіб визначить проба' },
     {
         op: 'revoke_no_way',
         title: 'Немає способу зняти доступ: потрібен підрозділ «Архів» або термін дії особи',
     },
     { op: 'revoke_refused', title: 'Портал відмовив зняти доступ' },
-    { op: 'reopened', title: 'Портал знову відкрив доступ — зняти' },
+    { op: 'reopened', title: 'Портал знову відкрив доступ - зняти' },
     { op: 'foreign', title: 'Невідомі в порталі' },
     { op: 'absent', title: 'Зникли з порталу' },
 ];
@@ -127,12 +127,12 @@ function reportLine(report: HikReport | null): { text: string; tone: string } {
     const when = report.finished_at ?? report.started_at;
     const prefix = `Остання звірка${when ? `: ${stamp(when)}` : ''}`;
     if (report.state === OK_STATE) {
-        return { text: `${prefix} — ${report.message || 'змін немає'}`, tone: 'text-ink' };
+        return { text: `${prefix} - ${report.message || 'змін немає'}`, tone: 'text-ink' };
     }
     if (FAULT_STATES.has(report.state)) {
-        return { text: `${prefix} — помилка: ${report.message}`, tone: 'text-danger' };
+        return { text: `${prefix} - помилка: ${report.message}`, tone: 'text-danger' };
     }
-    return { text: `${prefix} — ${report.message}`, tone: 'text-warning' };
+    return { text: `${prefix} - ${report.message}`, tone: 'text-warning' };
 }
 
 /** What a finished run says in the toast: the act named, or the reason it stopped. */
@@ -154,7 +154,7 @@ const runBlocked = (state: HikState | undefined): string | null =>
 
 /** The run's own «no level» sentence with the department's name in it. */
 const noLevelLine = (state: HikState, name: string | null): string =>
-    state.no_level_line.replace('{name}', name ?? '—');
+    state.no_level_line.replace('{name}', name ?? '-');
 
 /** The department's level as the card words it: read, never picked (amendment I). */
 function levelWords(state: HikState): { text: string; warn: boolean } {
@@ -290,7 +290,7 @@ function SettingsModal({ state, onClose, onSaved }: SettingsModalProps) {
             isOpen
             onClose={onClose}
             title="Налаштування Hik-Connect"
-            description="Підрозділи — список з порталу. Сайт їх не створює і не змінює, а рівень доступу лише читає з підрозділу."
+            description="Підрозділи - список з порталу. Сайт їх не створює і не змінює, а рівень доступу лише читає з підрозділу."
             size="md"
             footer={
                 <>
@@ -315,7 +315,7 @@ function SettingsModal({ state, onClose, onSaved }: SettingsModalProps) {
                     </Button>
                     {!live && !catalog.error && (
                         <p className="text-sm text-ink-muted">
-                            Списки ще не прочитано — у полях лише збережений вибір.
+                            Списки ще не прочитано - у полях лише збережений вибір.
                         </p>
                     )}
                     {catalog.error && (
@@ -385,7 +385,7 @@ function DepartmentLevel({
     let warn = false;
     if (department) {
         if (!department.level_known) {
-            text = 'портал не сказав, чи має підрозділ рівень — це прочитає звірка';
+            text = 'портал не сказав, чи має підрозділ рівень - це прочитає звірка';
         } else if (department.level_id) {
             text = department.level_name ?? department.level_id;
         } else {
@@ -395,7 +395,7 @@ function DepartmentLevel({
     } else if (departmentId === state.settings.department_id) {
         ({ text, warn } = levelWords(state));
     } else {
-        text = 'прочитає звірка після збереження — або натисніть «Оновити з Hik»';
+        text = 'прочитає звірка після збереження - або натисніть «Оновити з Hik»';
     }
     return (
         <div className="flex flex-col gap-1 text-sm">
@@ -450,8 +450,8 @@ function LinkModal({ stranger, candidates, blocked, onClose, onLinked }: LinkMod
             // The link names who the person is; the run settles their door.
             toast.success(
                 blocked
-                    ? `Зв'язано: ${who} ↔ ${label}. Звірку не запущено — ${blocked}`
-                    : `Зв'язано: ${who} ↔ ${label} — звірку запущено`,
+                    ? `Зв'язано: ${who} ↔ ${label}. Звірку не запущено - ${blocked}`
+                    : `Зв'язано: ${who} ↔ ${label} - звірку запущено`,
             );
             onLinked();
             onClose();
@@ -468,7 +468,7 @@ function LinkModal({ stranger, candidates, blocked, onClose, onLinked }: LinkMod
             isOpen
             onClose={onClose}
             title={`Зв'язати «${stranger.name || label}» з працівником`}
-            description={`${label} · ${faceWords(stranger.face)}. Запис і обличчя в порталі залишаться — сайт лише запам'ятає, хто це.`}
+            description={`${label} · ${faceWords(stranger.face)}. Запис і обличчя в порталі залишаться - сайт лише запам'ятає, хто це.`}
             size="md"
             footer={
                 <>
@@ -498,7 +498,7 @@ function LinkModal({ stranger, candidates, blocked, onClose, onLinked }: LinkMod
                 />
                 {candidates.length === 0 ? (
                     <p className="text-sm text-ink-muted">
-                        Усі працівники вже мають запис у порталі — зв'язувати нема з ким.
+                        Усі працівники вже мають запис у порталі - зв'язувати нема з ким.
                     </p>
                 ) : (
                     <Select
@@ -602,7 +602,7 @@ function PreviewModal({ waiting, onClose }: { waiting: number; onClose: () => vo
             isOpen
             onClose={onClose}
             title="Що буде зроблено"
-            description="Портал прочитано, нічого не записано — ні в портал, ні на сайт."
+            description="Портал прочитано, нічого не записано - ні в портал, ні на сайт."
             size="lg"
             footer={
                 <Button variant="secondary" onClick={onClose}>
@@ -613,7 +613,7 @@ function PreviewModal({ waiting, onClose }: { waiting: number; onClose: () => vo
             {preview.isLoading && <Skeleton lines={4} />}
             {preview.error && (
                 <p role="alert" className="text-sm text-danger">
-                    {preview.error.message || 'Не вдалося прочитати портал — спробуйте ще раз'}
+                    {preview.error.message || 'Не вдалося прочитати портал - спробуйте ще раз'}
                 </p>
             )}
             {preview.data && <PreviewBody preview={preview.data} waiting={waiting} />}
@@ -638,7 +638,7 @@ function StrangerRow({
     return (
         <li className="flex flex-col gap-2 border-t border-line py-3 first:border-t-0 md:flex-row md:items-center md:justify-between">
             <div className="min-w-0">
-                <p className="m-0 font-medium text-ink">{stranger.name || '—'}</p>
+                <p className="m-0 font-medium text-ink">{stranger.name || '-'}</p>
                 <p className="m-0 text-sm text-ink-muted">
                     {portalLabel(stranger.code, stranger.person_id)} · {faceWords(stranger.face)}
                 </p>
@@ -673,7 +673,7 @@ function FailedRow({
 }) {
     const next = row.next_attempt_at
         ? `наступна спроба ${stamp(row.next_attempt_at)}`
-        : 'наступна спроба — з найближчою звіркою';
+        : 'наступна спроба - з найближчою звіркою';
     return (
         <li className="flex flex-col gap-2 border-t border-line py-3 first:border-t-0 md:flex-row md:items-center md:justify-between">
             <div className="min-w-0">
@@ -754,8 +754,8 @@ export default function HikConnectPanel() {
             queryClient.setQueryData(directorKeys.hikState(), answer);
             toast.success(
                 enabled
-                    ? 'Синхронізацію увімкнено — звірку запущено'
-                    : 'Синхронізацію вимкнено — портал більше не змінюється',
+                    ? 'Синхронізацію увімкнено - звірку запущено'
+                    : 'Синхронізацію вимкнено - портал більше не змінюється',
             );
         },
         onError: (failure: Error) =>
@@ -789,8 +789,8 @@ export default function HikConnectPanel() {
     // What a retry says: the run it starts, or the cause it cannot.
     const retried = (who: string): string =>
         blocked
-            ? `${who}: повторна спроба буде з першою звіркою, але зараз її не запущено — ${blocked}`
-            : `${who}: повторна спроба — звірку запущено`;
+            ? `${who}: повторна спроба буде з першою звіркою, але зараз її не запущено - ${blocked}`
+            : `${who}: повторна спроба - звірку запущено`;
 
     const retry = useMutation({
         mutationFn: (row: HikFailed) => directorApi.retryHikPerson(row.id),
@@ -916,7 +916,7 @@ export default function HikConnectPanel() {
                                 role="alert"
                                 className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-ink"
                             >
-                                Ключі HIK_APP_KEY / HIK_SECRET_KEY не задані — додайте їх у GitHub
+                                Ключі HIK_APP_KEY / HIK_SECRET_KEY не задані - додайте їх у GitHub
                                 Secrets і зробіть деплой
                             </p>
                         )}
@@ -1009,8 +1009,8 @@ export default function HikConnectPanel() {
                         ) : (
                             <>
                                 <p className="text-sm text-ink-muted">
-                                    Люди в порталі без картки на сайті. Працівника — зв'яжіть (його
-                                    обличчя залишиться); стороннього — ігноруйте.
+                                    Люди в порталі без картки на сайті. Працівника - зв'яжіть (його
+                                    обличчя залишиться); стороннього - ігноруйте.
                                 </p>
                                 <ul className="m-0 list-none p-0">
                                     {data.foreign.map((stranger) => (
@@ -1054,7 +1054,7 @@ export default function HikConnectPanel() {
                         {refusedRows.length === 0 ? (
                             <p className="text-sm text-ink-muted">
                                 {capped.length > 0
-                                    ? 'Інших відмов немає — лише ліміт плану, вище'
+                                    ? 'Інших відмов немає - лише ліміт плану, вище'
                                     : 'Портал нікому не відмовив'}
                             </p>
                         ) : (

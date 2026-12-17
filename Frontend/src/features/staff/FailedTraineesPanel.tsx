@@ -104,7 +104,7 @@ export default function FailedTraineesPanel() {
             toast.success(
                 is_trial_post
                     ? `${full_name} знову на стажуванні під номером ${unique_code}.`
-                    : `${full_name} знову у штаті, посада «${post_label}» — вона вже не ` +
+                    : `${full_name} знову у штаті, посада «${post_label}» - вона вже не ` +
                           `стажерська, призначте посаду в картці.`,
                 6000,
             );
@@ -170,7 +170,7 @@ export default function FailedTraineesPanel() {
                 {!isLoading && failed.length > 0 && found.length === 0 && (
                     <EmptyState
                         title="Нікого не знайдено"
-                        description={`За запитом «${query.trim()}» тут немає нікого. Усього ${String(failed.length)} — спробуйте частину прізвища або номер.`}
+                        description={`За запитом «${query.trim()}» тут немає нікого. Усього ${String(failed.length)} - спробуйте частину прізвища або номер.`}
                     />
                 )}
 

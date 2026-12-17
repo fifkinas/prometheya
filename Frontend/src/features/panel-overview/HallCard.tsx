@@ -42,7 +42,7 @@ export default function HallCard({
             </span>
         );
     } else if (live.seated + live.free === 0 && live.zones.length === 0) {
-        body = <span>Зал: столів ще немає — їх додають у конструкторі залу</span>;
+        body = <span>Зал: столів ще немає - їх додають у конструкторі залу</span>;
     } else {
         // A phone gives the three counts a column each, figure over word, so
         // they never wrap into a ragged second line; from `md:` they run in

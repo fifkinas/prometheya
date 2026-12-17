@@ -69,7 +69,7 @@ export default function DossierContacts({
             {/* Empty is a real answer, not a gap to be filled: the contacts
                 exist so a person can sign in from their own phone. */}
             <p className="mt-3 mb-0 text-xs text-ink-subtle">
-                Порожньо — теж відповідь. Контакти потрібні лише для входу з власного телефона.
+                Порожньо - теж відповідь. Контакти потрібні лише для входу з власного телефона.
             </p>
         </div>
     );

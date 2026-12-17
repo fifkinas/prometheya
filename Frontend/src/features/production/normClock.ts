@@ -59,7 +59,7 @@ export function clockLines(clock: NormClock, own: boolean): ClockLines {
     const article = clock.battery_name;
     const task = TASK_WORDS[clock.task];
     if (!NORMED_TASKS.has(clock.task)) {
-        return { main: `Для ${task} норми немає — рахуються вироби`, details: [] };
+        return { main: `Для ${task} норми немає - рахуються вироби`, details: [] };
     }
     if (clock.norm === null) {
         return { main: `Норму ${task} для ${article} не задано`, details: [] };
@@ -69,14 +69,14 @@ export function clockLines(clock: NormClock, own: boolean): ClockLines {
     let main: string;
     if (left > 0) {
         if (clock.seconds_left !== null && clock.tempo_seconds !== null) {
-            const at = clock.finish_at ? ` — о ${kyivClock(clock.finish_at)}` : '';
+            const at = clock.finish_at ? ` - о ${kyivClock(clock.finish_at)}` : '';
             main = `До норми ${leftText(clock.seconds_left)}${at}`;
             details.push(
                 `ще ${left} шт ${article} · ${own ? 'ваш темп' : 'темп'} ${tempoText(clock.tempo_seconds)}/шт`,
             );
         } else {
             main = `До норми ще ${left} шт ${article}`;
-            details.push('темп ще не виміряно — потрібно щонайменше три сканування');
+            details.push('темп ще не виміряно - потрібно щонайменше три сканування');
         }
     } else {
         main = 'Норму виконано';
@@ -89,7 +89,7 @@ export function clockLines(clock: NormClock, own: boolean): ClockLines {
 
 /** «08:05–14:30 · 3S4P × 60 · 0,40 норми» — one segment of the day. */
 export function segmentText(segment: NormClock['segments'][number]): string {
-    const span = `${kyivClock(segment.start)}–${kyivClock(segment.end)}`;
+    const span = `${kyivClock(segment.start)}-${kyivClock(segment.end)}`;
     const share =
         segment.fraction !== null
             ? fractionText(segment.fraction)
@@ -101,8 +101,8 @@ export function segmentText(segment: NormClock['segments'][number]): string {
 
 /** The board's cell: «≈ 1 год 05 хв», «12 шт», «виконано», or a dash with nothing to count. */
 export function boardCell(clock: NormClock | null | undefined): string {
-    if (!clock) return '—';
-    if (clock.norm === null) return '—';
+    if (!clock) return '-';
+    if (clock.norm === null) return '-';
     const left = clock.packs_left ?? 0;
     if (left === 0) return 'виконано';
     if (clock.seconds_left !== null) return leftText(clock.seconds_left);

@@ -54,7 +54,7 @@ export default function WorkBreaksCard() {
         onSuccess: (answer, body) => {
             settle(answer);
             setDraft(EMPTY);
-            toast.success(`Перерву ${body.starts}–${body.ends} «${body.name}» додано з сьогодні`);
+            toast.success(`Перерву ${body.starts}-${body.ends} «${body.name}» додано з сьогодні`);
         },
         onError: (error: Error) => toast.error(error.message || 'Не вдалося додати перерву', 6000),
     });
@@ -255,7 +255,7 @@ export default function WorkBreaksCard() {
                     )}
 
                     <p className="m-0 text-xs text-ink-muted">
-                        Оголошення перерв — на вкладці «Звук»
+                        Оголошення перерв - на вкладці «Звук»
                     </p>
                 </div>
             )}

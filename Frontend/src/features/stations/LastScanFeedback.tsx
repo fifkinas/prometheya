@@ -626,7 +626,7 @@ export default function LastScanFeedback({
                             <p className="text-ink">
                                 {pictured.result.event.stage === 'assembled'
                                     ? `Присвоєно ${serialForPeople(pictured.result.unit.serial)}`
-                                    : `${serialForPeople(pictured.result.unit.serial)} — ${eventStageLabel(pictured.result.event.stage)}`}
+                                    : `${serialForPeople(pictured.result.unit.serial)} - ${eventStageLabel(pictured.result.event.stage)}`}
                             </p>
                             <p className="font-semibold text-ink">Перевірте: той самий виріб?</p>
                         </div>

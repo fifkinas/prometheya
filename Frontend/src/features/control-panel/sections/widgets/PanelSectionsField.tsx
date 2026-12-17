@@ -107,7 +107,7 @@ export default function PanelSectionsField({
                     />
                     {value.length === 0 && (
                         <p role="alert" className="mt-2 text-sm text-warning">
-                            {'Позначте хоча б один розділ — або увімкніть «Усі, які відкривають ' +
+                            {'Позначте хоча б один розділ - або увімкніть «Усі, які відкривають ' +
                                 'права». Якщо панель цьому набору не потрібна, зніміть право ' +
                                 `«${labelOf('access_control_panel')}».`}
                         </p>

@@ -69,7 +69,7 @@ export default function DossierPasswordForm({
             <form onSubmit={submit} className="flex flex-col gap-4">
                 <p className="text-sm leading-relaxed text-ink-muted">
                     Пароль для <span className="font-semibold text-ink">{fullName}</span>. Спершу
-                    поточний — його має ввести сама людина. Сесія при цьому не переривається.
+                    поточний - його має ввести сама людина. Сесія при цьому не переривається.
                 </p>
                 <Input
                     label="Поточний пароль людини"

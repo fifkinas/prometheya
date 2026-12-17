@@ -451,7 +451,7 @@ export function WorkerPayTab({ month, onMonthChange }: WorkerPayTabProps) {
                                         <span className="font-semibold text-ink">
                                             {KIND_LABELS[request.kind]}
                                             {request.work_date &&
-                                                ` — ${formatFullDate(request.work_date)}`}
+                                                ` - ${formatFullDate(request.work_date)}`}
                                         </span>
                                         <Badge tone={STATUS_LOOK[request.status].tone} size="sm">
                                             {STATUS_LOOK[request.status].label}

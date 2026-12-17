@@ -83,7 +83,7 @@ export default function SeatDialog({ code, label, onClose, onPick }: SeatDialogP
                     </p>
                 ) : all.length === 0 ? (
                     <p className="text-sm text-ink-muted">
-                        Посадити нікого: у списку лише ті, хто працює сьогодні — не в архіві, не
+                        Посадити нікого: у списку лише ті, хто працює сьогодні - не в архіві, не
                         схований і вже вийшов на роботу.
                     </p>
                 ) : shown.length === 0 ? (

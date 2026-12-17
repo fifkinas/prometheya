@@ -17,7 +17,7 @@ export const BADGE_LIFETIME_MS = 90_000;
  * server's; the two other ways in work without one.
  */
 export const BADGE_OFFLINE =
-    "Немає зв'язку з сервером — скористайтеся друкованим бейджем або QR столу";
+    "Немає зв'язку з сервером - скористайтеся друкованим бейджем або QR столу";
 
 const RING_RADIUS = 28;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
@@ -192,7 +192,7 @@ export function MyBadge({ name, post, photoSrc, onClose }: MyBadgeProps) {
                         </p>
                         <div className="flex w-full items-start gap-2.5 rounded-lg border border-badge-tip-line bg-badge-tip px-3.5 py-3 text-sm text-badge-muted">
                             <Sun size={20} aria-hidden="true" className="shrink-0 text-badge-sun" />
-                            <span>Сканер не читає — додайте яскравості екрана.</span>
+                            <span>Сканер не читає - додайте яскравості екрана.</span>
                         </div>
                     </>
                 )}

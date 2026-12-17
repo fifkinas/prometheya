@@ -191,7 +191,7 @@ function CorrectionLines({ event }: { event: TimelineEvent }) {
         <ul className="w-full text-xs text-ink-muted">
             {event.corrections.map((c, i) => (
                 <li key={`${c.corrected_at ?? ''}:${i}`}>
-                    {`Зараховано іншому ${kyivDayClock(c.corrected_at)}: з ${c.from_worker_name ?? 'нікого'} на ${c.to_worker_name} (${c.corrected_by_name}) — ${c.reason}`}
+                    {`Зараховано іншому ${kyivDayClock(c.corrected_at)}: з ${c.from_worker_name ?? 'нікого'} на ${c.to_worker_name} (${c.corrected_by_name}) - ${c.reason}`}
                 </li>
             ))}
         </ul>
@@ -212,7 +212,7 @@ function isNobodys(event: TimelineEvent): boolean {
     );
 }
 
-const NO_LONGER_NOBODYS = 'Цей скан уже не нічий — оновіть сторінку виробу.';
+const NO_LONGER_NOBODYS = 'Цей скан уже не нічий - оновіть сторінку виробу.';
 
 /** A scan the server sent with its id; the button is drawn only for one. */
 function withId(event: TimelineEvent): TimelineEvent & { id: number } {
@@ -256,7 +256,7 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
                 Виріб <span className="tnum font-mono">{serialForPeople(e.serial)}</span> («
                 {e.battery_name}») видалено назавжди як тестовий {kyivDayClock(e.erased_at)} (
                 {e.erased_by_name ?? 'невідомо'}). Надрукував {e.printed_by_name ?? 'невідомо'}{' '}
-                {kyivDayClock(e.printed_at)}. Номер більше не діє — стіл відхилить його скан.
+                {kyivDayClock(e.printed_at)}. Номер більше не діє - стіл відхилить його скан.
             </p>
         );
     }
@@ -335,7 +335,7 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
                                 <span className="tnum">{kyivDayClock(r.at)}</span>
                                 <span>
                                     відмова · {r.detail} ·{' '}
-                                    {r.workplace_label ?? r.workplace_code ?? '—'} ·{' '}
+                                    {r.workplace_label ?? r.workplace_code ?? '-'} ·{' '}
                                     {r.worker_name ?? 'стіл вільний'}
                                 </span>
                             </li>
@@ -370,7 +370,7 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
                             )}
                             {event.source === 'found' && (
                                 <span className="text-danger">
-                                    {`знайшов(ла) на столі «${event.workplace_label ?? event.workplace_code ?? '—'}»`}
+                                    {`знайшов(ла) на столі «${event.workplace_label ?? event.workplace_code ?? '-'}»`}
                                 </span>
                             )}
                             {event.source === 'manual' && !event.workplace_code && (

@@ -76,7 +76,7 @@ export default function LabelLayoutsCard() {
                                         </span>
                                         <span className="text-sm text-ink">
                                             {row.active
-                                                ? `Версія ${row.active.version} — ${row.active.created_by_name ?? 'невідомо хто'}, ${row.active.created_at ? formatKyivMoment(row.active.created_at) : '—'}`
+                                                ? `Версія ${row.active.version} - ${row.active.created_by_name ?? 'невідомо хто'}, ${row.active.created_at ? formatKyivMoment(row.active.created_at) : '-'}`
                                                 : row.versions > 0
                                                   ? `Як у коді (збережених версій: ${row.versions})`
                                                   : 'Як у коді'}

@@ -447,7 +447,7 @@ function Figures({ data, model }: { data: DayInput; model: DayModel }) {
             'Темп, медіана',
             tempo
                 ? `${perPack(tempo.median_seconds)} (${TEMPO_FAMILY_LABELS[tempo.stage].toLowerCase()}, з ${tempo.n})`
-                : 'менше двох інтервалів — темпу немає',
+                : 'менше двох інтервалів - темпу немає',
         ],
         [
             'Перерви',
@@ -477,7 +477,7 @@ function Figures({ data, model }: { data: DayInput; model: DayModel }) {
             {mixed.length > 0 && (
                 <p className="text-xs text-ink-muted">
                     {`Норма різна для виробів, лінії норми немає: ${mixed
-                        .map((a) => `${a.battery_name} — ${a.norm}`)
+                        .map((a) => `${a.battery_name} - ${a.norm}`)
                         .join(', ')}`}
                 </p>
             )}
@@ -558,7 +558,7 @@ export default function DayTimeline({ data, day }: DayTimelineProps) {
                     tickTitle(tick)
                 ) : (
                     <span className="text-ink-muted">
-                        Наведіть на позначку скану або торкніться її — тут з’явиться час, номер,
+                        Наведіть на позначку скану або торкніться її - тут з’явиться час, номер,
                         етап і виріб.
                     </span>
                 )}

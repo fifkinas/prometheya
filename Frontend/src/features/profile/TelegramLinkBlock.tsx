@@ -20,7 +20,7 @@ interface TelegramLinkBlockProps {
     lostWithPhone?: boolean;
 }
 
-const LOST_WITH_PHONE = "Telegram відв'язано разом із телефоном — підключіть знову";
+const LOST_WITH_PHONE = "Telegram відв'язано разом із телефоном - підключіть знову";
 
 /**
  * «Підключити Telegram» («СК-32», F5, 02.11.2026).

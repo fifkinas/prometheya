@@ -164,14 +164,14 @@ export default function WorkerRequestsPanel() {
             void queryClient.invalidateQueries({ queryKey: directorKeys.workerRequests() });
             if (vars.verdict) {
                 toast.success(
-                    `«${vars.title}» — ${vars.verdict}. ${vars.who} побачить відповідь у «Мій профіль › Звернення»`,
+                    `«${vars.title}» - ${vars.verdict}. ${vars.who} побачить відповідь у «Мій профіль › Звернення»`,
                 );
                 return;
             }
             toast.success(
                 vars.action === 'resolve'
-                    ? `«${vars.title}» — виконано. ${vars.who} побачить відповідь у себе в кабінеті`
-                    : `«${vars.title}» — відхилено. ${vars.who} побачить причину дослівно`,
+                    ? `«${vars.title}» - виконано. ${vars.who} побачить відповідь у себе в кабінеті`
+                    : `«${vars.title}» - відхилено. ${vars.who} побачить причину дослівно`,
             );
         },
         onError: (error: Error) => toast.error(error.message, 6000),
@@ -277,7 +277,7 @@ export default function WorkerRequestsPanel() {
     const askToResolve = async (request: WorkerRequest) => {
         const ok = await confirm({
             title: 'Позначити запит виконаним?',
-            message: `${request.worker_name} — ${askTitle(request)}. Запит закриється, і працівник одразу отримає повідомлення в Telegram. Скасувати це не можна.`,
+            message: `${request.worker_name} - ${askTitle(request)}. Запит закриється, і працівник одразу отримає повідомлення в Telegram. Скасувати це не можна.`,
             confirmLabel: 'Позначити виконаним',
         });
         if (!ok) return;
@@ -471,7 +471,7 @@ export default function WorkerRequestsPanel() {
                                         >
                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                                 <span className="font-semibold text-ink">
-                                                    {request.worker_name} — {askTitle(request)}
+                                                    {request.worker_name} - {askTitle(request)}
                                                 </span>
                                                 <Badge
                                                     tone={STATUS_LOOK[request.status].tone}

@@ -176,14 +176,14 @@ function DriveLine({ drive }: { drive: DriveIdentity }) {
     if (drive.kind === 'oauth_token') {
         return (
             <p className="text-sm text-ink-muted">
-                Google Диск: особистий токен (застарілий спосіб — див. И-7)
+                Google Диск: особистий токен (застарілий спосіб - див. И-7)
             </p>
         );
     }
     if (drive.kind === 'none') {
         return (
             <p className={WARNING_BOX}>
-                Google Диск: облікових даних немає — копії на Диск не завантажаться, доки ключ не
+                Google Диск: облікових даних немає - копії на Диск не завантажаться, доки ключ не
                 вставлено в секрет GDRIVE_SERVICE_ACCOUNT_JSON і не зроблено деплой.
             </p>
         );
@@ -191,7 +191,7 @@ function DriveLine({ drive }: { drive: DriveIdentity }) {
     if (!drive.email) {
         return (
             <p className={WARNING_BOX}>
-                Google Диск: файл ключа сервісного акаунта не читається — вставте ключ у секрет
+                Google Диск: файл ключа сервісного акаунта не читається - вставте ключ у секрет
                 GDRIVE_SERVICE_ACCOUNT_JSON заново і зробіть деплой.
             </p>
         );
@@ -304,7 +304,7 @@ export default function BackupPanel() {
                         <LastRun last={data.last} />
                     ) : (
                         <p className="text-sm text-ink-muted">
-                            Остання копія невідома: у Redis немає запису про жодну копію — так буває
+                            Остання копія невідома: у Redis немає запису про жодну копію - так буває
                             після перезапуску сервера і до першої копії. Звіт про кожну копію за
                             розкладом ({timesText(data.schedule)}) приходить у Telegram.
                         </p>
@@ -346,7 +346,7 @@ export default function BackupPanel() {
                             {keySet && (
                                 <span className="text-xs text-ink-muted">
                                     {downloadMutation.isPending
-                                        ? 'Створюється дамп і шифрується — файл почне завантажуватися сам'
+                                        ? 'Створюється дамп і шифрується - файл почне завантажуватися сам'
                                         : 'Зашифрований файл на цей комп’ютер, Диск не потрібен'}
                                 </span>
                             )}
@@ -365,7 +365,7 @@ export default function BackupPanel() {
                     )}
 
                     <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-ink-muted">
-                        <li>За розкладом — щодня о {timesText(data.schedule)}.</li>
+                        <li>За розкладом - щодня о {timesText(data.schedule)}.</li>
                         <li>
                             На Диску зберігається {data.keep_days}{' '}
                             {plural(data.keep_days, 'день', 'дні', 'днів')}, не менше{' '}
@@ -373,15 +373,15 @@ export default function BackupPanel() {
                             {plural(data.keep_minimum, 'копії', 'копій', 'копій')}.
                         </li>
                         <li>
-                            Старіші копії переносяться в кошик Диску — Google видаляє їх звідти
+                            Старіші копії переносяться в кошик Диску - Google видаляє їх звідти
                             через 30 днів.
                         </li>
                         <li>
-                            Файл відкриває лише ключ резервних копій — він зберігається окремо від
+                            Файл відкриває лише ключ резервних копій - він зберігається окремо від
                             Диска.
                         </li>
                         <li>
-                            Відновлення — руками програміста за docs/backups.md, «Restore»; друга
+                            Відновлення - руками програміста за docs/backups.md, «Restore»; друга
                             машина відновлює найновішу копію сама щоночі (И-2).
                         </li>
                     </ul>

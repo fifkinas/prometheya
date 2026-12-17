@@ -19,7 +19,7 @@ function planPeopleLine(plan: TablePlan): string | null {
     if (plan.people.length > 0) {
         return `Сьогодні за цим столом: ${plan.people.map((p) => p.full_name).join(', ')}`;
     }
-    if (plan.posts.length > 0) return `Сьогодні цей стіл — для: ${plan.posts.join(', ')}`;
+    if (plan.posts.length > 0) return `Сьогодні цей стіл - для: ${plan.posts.join(', ')}`;
     return null;
 }
 

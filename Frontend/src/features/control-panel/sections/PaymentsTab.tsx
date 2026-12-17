@@ -73,9 +73,9 @@ const CELL_LOOK: Record<PayState, string> = {
     untracked: 'bg-line',
 };
 const CELL_WORDS: Record<PayState, string> = {
-    paid: ' — оплачено',
-    owed: ' — не оплачено',
-    untracked: ' — до обліку виплат',
+    paid: ' - оплачено',
+    owed: ' - не оплачено',
+    untracked: ' - до обліку виплат',
 };
 
 /**
@@ -210,10 +210,10 @@ export default function PaymentsTab({ canPay, canOverride, canManageRates }: Pay
     // The tile waits for the answer: drawn while loading it would flash a
     // «Борг заводу» that a plant with no date then takes away.
     const debtTile = data !== undefined && counted;
-    let legend = 'Зелений — оплачено, жовтий — відпрацьовано й не оплачено';
-    if (payoutsFrom === null) legend = 'Зелений — оплачено. Решта днів — до обліку виплат.';
+    let legend = 'Зелений - оплачено, жовтий - відпрацьовано й не оплачено';
+    if (payoutsFrom === null) legend = 'Зелений - оплачено. Решта днів - до обліку виплат.';
     else if (payoutsFrom)
-        legend = `Зелений — оплачено, жовтий — відпрацьовано й не оплачено, сірий — до обліку виплат (до ${formatFullDate(payoutsFrom)}).`;
+        legend = `Зелений - оплачено, жовтий - відпрацьовано й не оплачено, сірий - до обліку виплат (до ${formatFullDate(payoutsFrom)}).`;
 
     /**
      * The per-person sheet's button: only for `export_salary`, over the grid's
@@ -287,7 +287,7 @@ export default function PaymentsTab({ canPay, canOverride, canManageRates }: Pay
                 )}
                 <StatCard
                     label={`Нараховано за ${spanWord}`}
-                    value={data ? money(data.totals.period_amount) : '—'}
+                    value={data ? money(data.totals.period_amount) : '-'}
                     hint={data ? spanTitle : undefined}
                 />
             </div>
@@ -337,7 +337,7 @@ export default function PaymentsTab({ canPay, canOverride, canManageRates }: Pay
                                         would be about nothing («Л-3»). */}
                                     <span className="hidden sm:inline">{legend}</span>
                                     <span className="sm:hidden">
-                                        Торкніться прізвища — відкриється календар людини
+                                        Торкніться прізвища - відкриється календар людини
                                     </span>
                                 </>
                             }
@@ -711,7 +711,7 @@ ${marked}`
                                         {counted && (
                                             <td className="px-3 py-1.5 text-right whitespace-nowrap">
                                                 {row.debt_days === 0 ? (
-                                                    <span className="text-ink-muted">—</span>
+                                                    <span className="text-ink-muted">-</span>
                                                 ) : (
                                                     <span className="font-semibold text-warning">
                                                         {money(row.debt_amount)}
@@ -746,7 +746,7 @@ ${marked}`
                                     {counted && (
                                         <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">
                                             {sums.debtDays === 0 ? (
-                                                <span className="text-ink-muted">—</span>
+                                                <span className="text-ink-muted">-</span>
                                             ) : (
                                                 <span className="text-warning">
                                                     {money(sums.debtAmount)}

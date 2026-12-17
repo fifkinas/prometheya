@@ -160,7 +160,7 @@ export default function QualityTab({ canManage, canManageProduction, part }: Qua
                                     onChange={(iso) => setFrom(iso ?? '')}
                                 />
                             </div>
-                            <span className="text-ink-muted">—</span>
+                            <span className="text-ink-muted">-</span>
                             <div className="w-40">
                                 <DateField
                                     inputSize="sm"
@@ -240,19 +240,19 @@ export default function QualityTab({ canManage, canManageProduction, part }: Qua
                     <div className="grid grid-cols-1 gap-8 xl:grid-cols-2">
                         <Breakdown
                             title="Причини браку"
-                            subtitle="Що саме ламається. «Не вказано» — брак, зафіксований без причини: кількість обов’язкова, причина ні."
+                            subtitle="Що саме ламається. «Не вказано» - брак, зафіксований без причини: кількість обов’язкова, причина ні."
                             rows={data.by_reason.map((row) => ({ ...row, name: row.reason }))}
                             empty="Причин не зафіксовано"
                         />
                         <Breakdown
                             title="Де виявляють"
-                            subtitle="Етап, на якому брак спіймали. Чим пізніше — тим дорожче він обійшовся."
+                            subtitle="Етап, на якому брак спіймали. Чим пізніше - тим дорожче він обійшовся."
                             rows={data.by_stage.map((row) => ({ ...row, name: row.stage }))}
                             empty="Етапів не зафіксовано"
                         />
                         <Breakdown
                             title="Люди"
-                            subtitle="Найбільше браку за період. Поруч — частка від того, що людина виготовила."
+                            subtitle="Найбільше браку за період. Поруч - частка від того, що людина виготовила."
                             rows={data.by_worker.map((row) => ({ ...row, name: row.full_name }))}
                             empty="Браку за працівниками немає"
                         />

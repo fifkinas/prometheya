@@ -1535,17 +1535,17 @@ function hallTableFace(
             tint,
             title: ghostRow
                 ? `Столу №${p.workplace_id} немає в списку столів`
-                : `${p.label_uk ?? code} — ще немає в книзі залу`,
+                : `${p.label_uk ?? code} - ще немає в книзі залу`,
         };
     }
     const person = table.binding;
     const kind = table.station_kind ? stationKindLabel(table.station_kind) : 'без етапу';
     const made = table.made ?? null;
     const base = !table.is_active
-        ? `${table.label_uk} (${table.code}) — вимкнений`
+        ? `${table.label_uk} (${table.code}) - вимкнений`
         : person
-          ? `${table.label_uk} (${table.code}), ${kind} — ${person.full_name}`
-          : `${table.label_uk} (${table.code}), ${kind} — вільний`;
+          ? `${table.label_uk} (${table.code}), ${kind} - ${person.full_name}`
+          : `${table.label_uk} (${table.code}), ${kind} - вільний`;
     return {
         code: table.code,
         label: table.label_uk,

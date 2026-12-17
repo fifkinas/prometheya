@@ -27,7 +27,7 @@ function bindLine(day: ExitDay, needed: number): string {
     const share = percent(day.bound, day.scans, 'down');
     return day.bind_ok
         ? `закріплено ${share}`
-        : `закріплено ${share} — потрібно щонайменше ${needed}%`;
+        : `закріплено ${share} - потрібно щонайменше ${needed}%`;
 }
 
 function worstLine(day: ExitDay, limit: number): string {
@@ -42,7 +42,7 @@ function worstLine(day: ExitDay, limit: number): string {
         day.rows_over > 1
             ? `; ще ${day.rows_over - 1} ${plural(day.rows_over - 1, 'рядок', 'рядки', 'рядків')} понад ${limit}%`
             : '';
-    return `найбільша розбіжність: ${who} — ${against}${more}`;
+    return `найбільша розбіжність: ${who} - ${against}${more}`;
 }
 
 function verdict(data: ReconcileExit) {
@@ -95,7 +95,7 @@ export default function ReconciliationExit() {
         body = (
             <p className="m-0 text-sm text-ink-muted">
                 За останні {data.lookback_days} {plural(data.lookback_days, 'день', 'дні', 'днів')}{' '}
-                немає ні сканувань, ні записів бригадира — рахунок почнеться з першого дня
+                немає ні сканувань, ні записів бригадира - рахунок почнеться з першого дня
                 подвійного обліку.
             </p>
         );

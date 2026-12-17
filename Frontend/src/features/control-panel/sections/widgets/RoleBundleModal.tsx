@@ -168,7 +168,7 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
             return;
         }
         if (isNew && code.trim().length < 2) {
-            toast.error('Вкажіть код набору — малі латинські літери, цифри та підкреслення');
+            toast.error('Вкажіть код набору - малі латинські літери, цифри та підкреслення');
             return;
         }
         // Taking a right away logs its holders out. That is the point, but it
@@ -179,7 +179,7 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
                 title: 'Забрати права?',
                 message:
                     `Набір «${label.trim()}» втрачає права: ${removed.map((p) => p.label).join(', ')}. ` +
-                    `Осіб із цим набором: ${bundle?.holders ?? 0} — їхні активні сесії буде завершено, ` +
+                    `Осіб із цим набором: ${bundle?.holders ?? 0} - їхні активні сесії буде завершено, ` +
                     'увійти доведеться заново.',
                 confirmLabel: 'Забрати права',
                 danger: true,
@@ -216,13 +216,13 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
             <div className="flex flex-col gap-4">
                 {isPostBase ? (
                     <p className="rounded-md bg-surface-raised px-3 py-2 text-sm text-ink-muted">
-                        Це базові права посади «{bundle.label}» — усе, що може кожен, хто її
+                        Це базові права посади «{bundle.label}» - усе, що може кожен, хто її
                         обіймає. Змінюють їх у рядку посади, кнопкою «Права посади».
                     </p>
                 ) : (
                     !editable && (
                         <p className="rounded-md bg-surface-raised px-3 py-2 text-sm text-ink-muted">
-                            Цей набір прав вище за ваш рівень — змінити його може лише вищий
+                            Цей набір прав вище за ваш рівень - змінити його може лише вищий
                             керівник.
                         </p>
                     )
@@ -230,7 +230,7 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
 
                 {editable && bundle && locked.length > 0 && (
                     <p className="rounded-md bg-warning/10 px-3 py-2 text-sm text-ink-muted">
-                        «{bundle.label}» — аварійний доступ до системи. Набір змінюється як
+                        «{bundle.label}» - аварійний доступ до системи. Набір змінюється як
                         будь-який інший, але два права нижче з нього не знімаються і рівень не
                         знижується: саме ними систему відновлюють, якщо решту вимкнено помилково.
                     </p>
@@ -291,7 +291,7 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
                     disabled={!editable}
                     options={rankOptions(payload.data, payload.viewer_rank, rank, rankFloor)}
                     onChange={(e) => setRank(Number(e.target.value))}
-                    hint="Рівень вирішує, хто кого може редагувати. Створити набір на своєму рівні або вище не можна — саме це й не дає обійти керівника."
+                    hint="Рівень вирішує, хто кого може редагувати. Створити набір на своєму рівні або вище не можна - саме це й не дає обійти керівника."
                 />
 
                 <Switch
@@ -314,7 +314,7 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
                 <div className="border-t border-line pt-4">
                     <h4 className="mb-1 text-sm font-semibold text-ink">Права</h4>
                     <p className="mb-3 text-xs text-ink-muted">
-                        Видати право, якого немає у вас, не можна — такі рядки неактивні.
+                        Видати право, якого немає у вас, не можна - такі рядки неактивні.
                     </p>
                     <PermissionMatrix
                         groups={payload.permission_groups}

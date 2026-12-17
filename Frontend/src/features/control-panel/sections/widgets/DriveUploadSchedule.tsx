@@ -167,7 +167,7 @@ export default function DriveUploadSchedule() {
                             onChange={(e) => setPauseDays(e.target.value)}
                             error={
                                 pauseDays !== '' && !daysValid
-                                    ? `Пауза — від ${MIN_PAUSE} до ${MAX_PAUSE} днів`
+                                    ? `Пауза - від ${MIN_PAUSE} до ${MAX_PAUSE} днів`
                                     : undefined
                             }
                         />
@@ -190,7 +190,7 @@ export default function DriveUploadSchedule() {
                 звіти сформовано, а «Фінальне зведення дня» вивантажує попри розклад.
             </p>
             <p className="mt-1 text-xs text-ink-muted">
-                Нічні резервні копії це не зупиняє — вони вивантажуються завжди.
+                Нічні резервні копії це не зупиняє - вони вивантажуються завжди.
             </p>
         </div>
     );

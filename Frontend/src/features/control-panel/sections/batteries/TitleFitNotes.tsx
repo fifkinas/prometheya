@@ -42,7 +42,7 @@ export default function TitleFitNotes({
     if (isError) {
         return (
             <span className="text-sm text-ink-muted">
-                Не вдалося дізнатися, як назва ляже на наклейки, — сервер не відповів
+                Не вдалося дізнатися, як назва ляже на наклейки, - сервер не відповів
             </span>
         );
     }

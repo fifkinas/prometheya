@@ -72,7 +72,7 @@ export default function FloorToday() {
                     >
                         {today.submitted === 0 ? (
                             <CardNote>
-                                Поки жоден бригадир не здав зміну — тут з’являться люди з поданих
+                                Поки жоден бригадир не здав зміну - тут з’являться люди з поданих
                                 відомостей.
                             </CardNote>
                         ) : today.people.length === 0 ? (

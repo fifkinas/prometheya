@@ -33,7 +33,7 @@ export const SEND_LABELS: Record<WrittenKind, string> = {
     other: 'Надіслати керівництву',
 };
 
-export const WHY_NO_TEXT = 'Напишіть текст — тоді звернення можна надіслати.';
+export const WHY_NO_TEXT = 'Напишіть текст - тоді звернення можна надіслати.';
 export const FILE_HINT = 'До 5 файлів. Фото до 10 МБ, відео до 50 МБ.';
 export const MESSAGE_MAX = 2000;
 export const FILES_MAX = 5;
@@ -102,9 +102,9 @@ export const VERDICTS: Record<WrittenKind, { resolved: string; declined: string 
 
 /** D8a: the office's presses carry the answer with them. */
 export const ANSWER_PRESSES: Record<WrittenKind, { resolve: string; decline: string }> = {
-    bug: { resolve: 'Виправлено — відповісти', decline: 'Не помилка — відповісти' },
+    bug: { resolve: 'Виправлено - відповісти', decline: 'Не помилка - відповісти' },
     other: { resolve: 'Погодити й відповісти', decline: 'Відмовити й відповісти' },
-    pay: { resolve: 'Виконано — відповісти', decline: 'Відхилити й відповісти' },
+    pay: { resolve: 'Виконано - відповісти', decline: 'Відхилити й відповісти' },
 };
 
 export const NO_ANSWER_TEXT = 'Без тексту відповіді звернення не закривається.';
@@ -132,7 +132,7 @@ export function shortName(full: string): string {
 /** «Передано програмісту 05.12 о 09:20 — Шевченко Н. М.» */
 export function handedLine(request: WorkerRequest): string | null {
     if (!request.handed_at || !request.handed_by_name || !isWritten(request.kind)) return null;
-    return `Передано ${HANDED_TO[request.kind]} ${moment(request.handed_at)} — ${shortName(request.handed_by_name)}`;
+    return `Передано ${HANDED_TO[request.kind]} ${moment(request.handed_at)} - ${shortName(request.handed_by_name)}`;
 }
 
 /** «68 МБ», «2,4 МБ» — as the server writes it in its refusals. */
@@ -188,7 +188,7 @@ const HEIC =
  */
 export function refusalOf(file: File): string | null {
     if (/^image\/hei[cf]$/i.test(file.type) || /\.hei[cf]$/i.test(file.name)) return HEIC;
-    if (file.size === 0) return 'Файл порожній — виберіть інший.';
+    if (file.size === 0) return 'Файл порожній - виберіть інший.';
     const kind = pickedKind(file);
     if (kind === null) {
         return 'Такий файл не приймається: додайте фото (JPEG, PNG, WebP) або відео (MP4, WebM).';

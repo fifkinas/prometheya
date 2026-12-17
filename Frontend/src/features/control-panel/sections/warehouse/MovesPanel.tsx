@@ -27,7 +27,7 @@ interface MovesPanelProps {
 
 /** «23.10.2026 14:05» in Kyiv time, whatever the browser's zone. */
 function when(iso: string | null): string {
-    if (!iso) return '—';
+    if (!iso) return '-';
     return new Date(iso).toLocaleString('uk-UA', {
         timeZone: 'Europe/Kyiv',
         day: '2-digit',
@@ -93,7 +93,7 @@ export default function MovesPanel({ materials, warehouses }: MovesPanelProps) {
         dateFrom === '' || dateTo === ''
             ? 'Оберіть період'
             : badPeriod
-              ? 'Початок періоду пізніше за кінець — виправте одну з дат.'
+              ? 'Початок періоду пізніше за кінець - виправте одну з дат.'
               : null;
 
     const edit = (set: (value: string) => void) => (value: string) => {
@@ -186,7 +186,7 @@ export default function MovesPanel({ materials, warehouses }: MovesPanelProps) {
                 )}
                 {excelReason === null && (materialId || txType) && (
                     <p className="m-0 text-sm text-ink-muted">
-                        У файл потрапляють усі рухи періоду{warehouseId ? ' цього складу' : ''} —
+                        У файл потрапляють усі рухи періоду{warehouseId ? ' цього складу' : ''} -
                         фільтри матеріалу й типу файл не звужують.
                     </p>
                 )}
@@ -205,8 +205,8 @@ export default function MovesPanel({ materials, warehouses }: MovesPanelProps) {
                 )}
                 {moves.data && (
                     <p className="m-0 text-sm text-ink-muted">
-                        {`Показано ${rows.length} з ${total} за ${formatFullDate(moves.data.dateFrom)} – ${formatFullDate(moves.data.dateTo)}`}
-                        {total > rows.length && ' — звузьте період або завантажте Excel'}
+                        {`Показано ${rows.length} з ${total} за ${formatFullDate(moves.data.dateFrom)} - ${formatFullDate(moves.data.dateTo)}`}
+                        {total > rows.length && ' - звузьте період або завантажте Excel'}
                     </p>
                 )}
             </fieldset>
@@ -274,7 +274,7 @@ export default function MovesPanel({ materials, warehouses }: MovesPanelProps) {
                                             {row.actor.name}
                                         </td>
                                         <td className="px-3 py-2 text-ink-muted">
-                                            {row.counterparty?.name ?? '—'}
+                                            {row.counterparty?.name ?? '-'}
                                         </td>
                                         <td className="px-3 py-2 text-ink-muted">
                                             {[
@@ -287,7 +287,7 @@ export default function MovesPanel({ materials, warehouses }: MovesPanelProps) {
                                                     : null,
                                             ]
                                                 .filter(Boolean)
-                                                .join(' · ') || '—'}
+                                                .join(' · ') || '-'}
                                         </td>
                                     </tr>
                                 ))}

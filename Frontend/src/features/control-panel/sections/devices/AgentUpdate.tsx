@@ -153,7 +153,7 @@ export function AgentUpdatesStrip({
     const options = [
         {
             value: '',
-            label: lowest ? `ПК з найменшим номером — «${lowest}»` : 'ПК з найменшим номером',
+            label: lowest ? `ПК з найменшим номером - «${lowest}»` : 'ПК з найменшим номером',
         },
         ...candidates.map((pc) => ({ value: pc.agent_id, label: pc.name })),
     ];

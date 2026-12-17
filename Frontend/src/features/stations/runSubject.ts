@@ -151,12 +151,12 @@ export const dayMonth = (iso: string): string => `${iso.slice(8, 10)}.${iso.slic
  */
 export function checkRows(subject: RunSubject): string[] {
     const rows: string[] = [];
-    if (subject.cellCode) rows.push(`Комірки на столі — ${subject.cellCode}`);
+    if (subject.cellCode) rows.push(`Комірки на столі - ${subject.cellCode}`);
     if (subject.series && subject.parallel) {
         const total = subject.series * subject.parallel;
-        rows.push(`Холдер — ${subject.series}S${subject.parallel}P, ${total} ${cellsWord(total)}`);
+        rows.push(`Холдер - ${subject.series}S${subject.parallel}P, ${total} ${cellsWord(total)}`);
     }
-    if (rows.length === 0) rows.push(`Виріб — ${subject.name}`);
+    if (rows.length === 0) rows.push(`Виріб - ${subject.name}`);
     if (subject.media?.model3d) rows.push('Виріб на вигляд як модель');
     else if (subject.media?.photo) rows.push('Виріб на вигляд як на фото');
     return rows;

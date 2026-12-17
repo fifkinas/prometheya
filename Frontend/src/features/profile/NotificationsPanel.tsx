@@ -71,7 +71,7 @@ export default function NotificationsPanel() {
             toast.success(change.done);
         },
         onError: (error: Error) =>
-            toast.error(error.message || 'Сервер не відповів — спробуйте ще раз', 6000),
+            toast.error(error.message || 'Сервер не відповів - спробуйте ще раз', 6000),
     });
 
     const prefs = answer.data?.prefs;
@@ -130,7 +130,7 @@ export default function NotificationsPanel() {
                 role="alert"
                 className="rounded-md border border-danger/30 bg-danger/15 p-3 text-sm font-semibold text-danger"
             >
-                Не вдалося прочитати налаштування сповіщень — оновіть сторінку.
+                Не вдалося прочитати налаштування сповіщень - оновіть сторінку.
             </div>
         );
     }
@@ -197,7 +197,7 @@ export default function NotificationsPanel() {
                         <p className="m-0 mt-0.5 text-xs text-ink-muted">
                             {mode === 'all'
                                 ? 'Надходять, поки ви не вимкнете їх тут.'
-                                : 'Зараз не надходять — через режим вище.'}
+                                : 'Зараз не надходять - через режим вище.'}
                         </p>
                     </div>
                     <div className="flex flex-col gap-3">{routine.map(row)}</div>

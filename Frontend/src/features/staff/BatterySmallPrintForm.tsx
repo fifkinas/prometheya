@@ -66,13 +66,13 @@ export default function BatterySmallPrintForm({ battery }: { battery: PrintableB
                 value={amount}
                 onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
                 onBlur={() => setAmount(String(clampAmount(amount)))}
-                hint="1–1000"
+                hint="1-1000"
             />
 
             <LabelPreview
                 request={{ kind: 'battery_small', batteryId: battery.id, dateStr }}
                 placeholder="Оберіть батарею, щоб побачити наклейку"
-                caption="Назва і вага — з картки батареї. Порожня вага прибирає рядок."
+                caption="Назва і вага - з картки батареї. Порожня вага прибирає рядок."
             />
 
             <FitWarning text={battery.fit_warnings?.battery_small} />

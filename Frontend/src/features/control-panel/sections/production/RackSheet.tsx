@@ -44,7 +44,7 @@ export default function RackSheet({ rack, onClose }: RackSheetProps) {
             onClose={close}
             size="lg"
             placement="bottom"
-            title={rack ? `${rack.batteryName} — ${RACK_WAITS_FOR[rack.stage]}` : ''}
+            title={rack ? `${rack.batteryName} - ${RACK_WAITS_FOR[rack.stage]}` : ''}
         >
             {rack &&
                 (serial ? (
@@ -93,7 +93,7 @@ function RackList({ rack, onOpen }: { rack: RackChoice; onOpen: (serial: string)
             <p className="text-sm text-ink-muted">
                 {units.length < total
                     ? `Показано ${units.length} найстаріших з ${total}.`
-                    : `Усього: ${total}. Найстаріші — зверху.`}
+                    : `Усього: ${total}. Найстаріші - зверху.`}
             </p>
             <ul className="flex flex-col divide-y divide-line rounded-md border border-line">
                 {units.map((unit) => (

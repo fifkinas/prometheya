@@ -270,12 +270,12 @@ export function normaliseName(text: string): string {
 export function nameProblem(name: string): string | null {
     if (name === '') return 'Введіть артикул батареї';
     if (name.length > NAME_MAX) {
-        return `Артикул — не довше ${NAME_MAX} символів, а тут ${name.length}. Скоротіть його`;
+        return `Артикул - не довше ${NAME_MAX} символів, а тут ${name.length}. Скоротіть його`;
     }
     // Python's `str.isprintable`: control, format and private-use characters,
     // and any separator but the plain space, are invisible on a sticker.
     if (/[\p{C}\p{Zl}\p{Zp}]|[^\P{Zs} ]/u.test(name)) {
-        return 'В артикулі є невидимий символ — введіть його заново з клавіатури';
+        return 'В артикулі є невидимий символ - введіть його заново з клавіатури';
     }
     return null;
 }

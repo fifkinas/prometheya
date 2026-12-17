@@ -7,7 +7,7 @@ import { authKeys, staffKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, Input, Skeleton, useToast } from '@/components/ui';
 
 const HINT =
-    'Стільки стоїть у полі «Кількість етикеток», коли відкривають друк за замовленням. Більше можна ввести вручну — до 200 за раз.';
+    'Стільки стоїть у полі «Кількість етикеток», коли відкривають друк за замовленням. Більше можна ввести вручну - до 200 за раз.';
 
 /**
  * «Скільки етикеток пропонувати спочатку» («ДР-7», P-176 D5).
@@ -81,7 +81,7 @@ export default function LabelRunDefaultCard() {
             {data && !canEdit && (
                 <div className="flex flex-col gap-1">
                     <p className="m-0 text-sm text-ink">
-                        Зараз — <span className="font-semibold tabular-nums">{data.quantity}</span>.
+                        Зараз - <span className="font-semibold tabular-nums">{data.quantity}</span>.
                         Змінити може той, хто має право «Керує системою».
                     </p>
                     <p className="m-0 text-sm text-ink-muted">{HINT}</p>

@@ -60,14 +60,14 @@ const KIND_LABELS: Record<AccessKind, string> = {
 const ROTATION_LABELS: Record<AccessRotation, string> = {
     api_google: 'Закривати через Google Workspace',
     manual: 'Закривати зміною пароля',
-    retrieve: 'Закривати — забрати',
+    retrieve: 'Закривати - забрати',
 };
 
 /** The same choice as the row prints it, after the kind («Пошта · …»). */
 const ROTATION_ROW: Record<AccessRotation, string> = {
     api_google: 'закривати через Google Workspace',
     manual: 'закривати зміною пароля',
-    retrieve: 'закривати — забрати',
+    retrieve: 'закривати - забрати',
 };
 
 type Workspace = AccessRegistry['workspace'];
@@ -101,7 +101,7 @@ function ErrorLine({ error }: { error: Error | null }) {
     if (!error) return null;
     return (
         <p role="alert" className="m-0 text-sm text-danger">
-            {error.message || 'Сервер не відповів — спробуйте ще раз'}
+            {error.message || 'Сервер не відповів - спробуйте ще раз'}
         </p>
     );
 }
@@ -110,14 +110,14 @@ function ErrorLine({ error }: { error: Error | null }) {
 function missingField(draft: NewAccess): string | null {
     if (!draft.name.trim()) return 'Назвіть доступ';
     if (draft.rotation === 'api_google' && !draft.account_address.trim()) {
-        return 'Вкажіть адресу акаунта Google — без неї пароль не змінити автоматично';
+        return 'Вкажіть адресу акаунта Google - без неї пароль не змінити автоматично';
     }
     if (draft.owner_worker_id === null) return 'Оберіть відповідального';
     return null;
 }
 
 /** «И-5f»: the API path stays dark by decision «В-45»; the hint says what happens instead. */
-const HAND_ROTATION = 'ротація — вручну за посиланням (рішення В-45)';
+const HAND_ROTATION = 'ротація - вручну за посиланням (рішення В-45)';
 
 function addressHint(): string {
     return `Адреса скриньки: крок офбордингу відкриє її в консолі Google; ${HAND_ROTATION}`;
@@ -199,7 +199,7 @@ function AccessFields({
             />
             <Input
                 label="Запис у сховищі паролів"
-                hint="Назва запису, де лежить пароль, — не сам пароль"
+                hint="Назва запису, де лежить пароль, - не сам пароль"
                 value={draft.vault_item_hint}
                 maxLength={200}
                 onChange={(e) => setDraft((d) => ({ ...d, vault_item_hint: e.target.value }))}
@@ -245,7 +245,7 @@ function CreateDialog({
             isOpen
             onClose={onClose}
             title="Додати доступ"
-            description="Сайт запише назву, відповідального і запис у сховищі — сам пароль сюди не вводиться."
+            description="Сайт запише назву, відповідального і запис у сховищі - сам пароль сюди не вводиться."
             footer={
                 <>
                     <Button variant="ghost" onClick={onClose} disabled={create.isPending}>
@@ -378,7 +378,7 @@ function EditDialog({
                 />
                 {!ownerListed && (
                     <p className="m-0 text-sm text-ink-muted">
-                        Зараз відповідає {access.owner.full_name} — цієї людини немає серед
+                        Зараз відповідає {access.owner.full_name} - цієї людини немає серед
                         працюючих. Оберіть нового відповідального або лишіть як є.
                     </p>
                 )}
@@ -494,7 +494,7 @@ function CloseDialog({
                 </p>
                 {access.rotation !== 'retrieve' && (
                     <p className="m-0 text-ink-muted">
-                        Якщо {name} знає пароль — змініть його і відмітьте «Відмічено: пароль
+                        Якщо {name} знає пароль - змініть його і відмітьте «Відмічено: пароль
                         змінено».
                     </p>
                 )}
@@ -579,7 +579,7 @@ function AccessRow({ access, open }: { access: SharedAccess; open: (d: Dialog) =
                     <dt className="text-xs text-ink-subtle">Пароль змінено</dt>
                     <dd className="m-0 text-ink tabular-nums">
                         {access.rotation === 'retrieve' ? (
-                            <span className="text-ink-muted">пароля немає — забирають</span>
+                            <span className="text-ink-muted">пароля немає - забирають</span>
                         ) : access.last_rotated_at ? (
                             <>
                                 {day(access.last_rotated_at)}
@@ -672,7 +672,7 @@ export default function AccessesCard() {
                         Доступи та офбординг
                     </span>
                 }
-                subtitle="Спільні пошти, кабінети, пристрої й ключі: хто відповідає і в кого вони є. Паролів тут немає — лише назва запису у сховищі."
+                subtitle="Спільні пошти, кабінети, пристрої й ключі: хто відповідає і в кого вони є. Паролів тут немає - лише назва запису у сховищі."
                 action={
                     <Button
                         size="sm"
@@ -712,7 +712,7 @@ export default function AccessesCard() {
                         Реєстр доступів
                     </h4>
                     <p className="m-0 text-xs text-ink-muted">
-                        Спільні скриньки Google: {HAND_ROTATION} — пароль генерує крок офбордингу.
+                        Спільні скриньки Google: {HAND_ROTATION} - пароль генерує крок офбордингу.
                     </p>
                     {registry.isLoading && <Skeleton lines={4} />}
                     {registry.isError && !registry.data && (
@@ -723,7 +723,7 @@ export default function AccessesCard() {
                     {registry.data && registry.data.accesses.length === 0 && (
                         <p className="m-0 text-sm text-ink-muted">
                             Реєстр порожній. Додайте спільну пошту, кабінет чи ключ і запишіть, у
-                            кого він є, — тоді при звільненні людини сайт складе список, що змінити
+                            кого він є, - тоді при звільненні людини сайт складе список, що змінити
                             й забрати.
                         </p>
                     )}

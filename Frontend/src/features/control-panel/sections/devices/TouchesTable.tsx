@@ -62,7 +62,7 @@ export function TouchesGrid({ tables }: { tables: TableTouches[] }) {
     if (tables.length === 0 || days.length === 0) {
         return (
             <p className="m-0 text-sm text-ink-muted">
-                Жоден планшет чи ПК ще не стоїть за столом — рахувати нема чого.
+                Жоден планшет чи ПК ще не стоїть за столом - рахувати нема чого.
             </p>
         );
     }
@@ -104,7 +104,7 @@ export function TouchesGrid({ tables }: { tables: TableTouches[] }) {
                                         key={table.code}
                                         className="whitespace-nowrap px-2 py-1.5 text-right text-ink"
                                     >
-                                        {cell ? `${cell.touches} / ${cell.phone_opens}` : '—'}
+                                        {cell ? `${cell.touches} / ${cell.phone_opens}` : '-'}
                                     </td>
                                 );
                             })}

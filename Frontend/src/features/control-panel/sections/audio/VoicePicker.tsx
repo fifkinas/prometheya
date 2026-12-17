@@ -170,7 +170,7 @@ export default function VoicePicker({ voices, value, onChange, disabled }: Voice
 
             <p className="mt-2 text-sm text-ink-subtle">
                 Прослуховування звучить тут, у браузері, а не в цеху. Зміна голосу не перезаписує
-                наявні оголошення — вони позначаться як застарілі.
+                наявні оголошення - вони позначаться як застарілі.
             </p>
         </div>
     );

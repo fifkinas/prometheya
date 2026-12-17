@@ -280,7 +280,7 @@ export default function ModelViewer({
                         // is the CAD name or a rename on the tuning screen
                         // («Р-25g-b»), which the sentence below names.
                         <p className="text-xs text-ink-muted">
-                            {unknownParts} деталей без групи — назвіть їх у CAD або перейменуйте на
+                            {unknownParts} деталей без групи - назвіть їх у CAD або перейменуйте на
                             екрані «Налаштування моделі»
                         </p>
                     )}
@@ -292,7 +292,7 @@ export default function ModelViewer({
                         // screen when everything is switched off and nobody
                         // being told which ones or why.
                         <p className="text-xs text-danger">
-                            {unplaced} деталей не належать жодному шару — перемикачі їх не
+                            {unplaced} деталей не належать жодному шару - перемикачі їх не
                             приховують. Завантажте модель наново.
                         </p>
                     )}

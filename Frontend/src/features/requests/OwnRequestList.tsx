@@ -62,7 +62,7 @@ export function OwnRequestList({ requests, onOpen, home = false }: OwnRequestLis
                         {files && (
                             <span className="text-xs text-ink-muted">
                                 {files}
-                                {home && ' — відкриваються на заводі'}
+                                {home && ' - відкриваються на заводі'}
                             </span>
                         )}
                         <RequestStateLine request={request} />

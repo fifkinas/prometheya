@@ -86,7 +86,7 @@ export default function SettingsPanel() {
                 <div>
                     <h3 className="m-0 text-sm font-semibold text-ink">Тема</h3>
                     <p className="m-0 mt-0.5 text-xs text-ink-muted">
-                        Зберігається в цьому браузері — на планшеті в цеху може бути інша.
+                        Зберігається в цьому браузері - на планшеті в цеху може бути інша.
                     </p>
                 </div>
                 <ThemeToggle className="self-start" />
@@ -96,7 +96,7 @@ export default function SettingsPanel() {
                 <div>
                     <h3 className="m-0 text-sm font-semibold text-ink">Екрани явки</h3>
                     <p className="m-0 mt-0.5 text-xs text-ink-muted">
-                        Зберігається для вашого акаунта — так само на будь-якому комп'ютері.
+                        Зберігається для вашого акаунта - так само на будь-якому комп'ютері.
                     </p>
                 </div>
                 <Switch
@@ -104,7 +104,7 @@ export default function SettingsPanel() {
                     disabled={save.isPending}
                     onChange={(next) => save.mutate(next)}
                     label="Підсвічувати оформлення"
-                    description="Зелений фон картки — офіційно, червоний — неофіційно, жовтий — стажер. Фільтр «Оформлення» працює незалежно від цього."
+                    description="Зелений фон картки - офіційно, червоний - неофіційно, жовтий - стажер. Фільтр «Оформлення» працює незалежно від цього."
                 />
             </section>
 

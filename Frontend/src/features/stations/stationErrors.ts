@@ -49,5 +49,5 @@ export function quotedScan(text: string): string {
  * `/station` («О-4d») and, since «СК-12», by every work screen.
  */
 export function noEnterScanText(text: string): string {
-    return `Сканер надрукував ${quotedScan(text)}, але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) — стандарт сканерів, розділ «Суфікс».`;
+    return `Сканер надрукував ${quotedScan(text)}, але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) - стандарт сканерів, розділ «Суфікс».`;
 }

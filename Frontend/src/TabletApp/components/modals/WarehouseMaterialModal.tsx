@@ -150,7 +150,7 @@ export default function WarehouseMaterialModal({
                         }
                         error={
                             kindsQuery.isError
-                                ? `Види комплектуючих не завантажилися: ${kindsQuery.error.message}. Оновіть сторінку — матеріал зберігається і без виду.`
+                                ? `Види комплектуючих не завантажилися: ${kindsQuery.error.message}. Оновіть сторінку - матеріал зберігається і без виду.`
                                 : undefined
                         }
                         hint="За видом комплектуючі згруповані в картці батареї"

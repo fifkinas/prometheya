@@ -33,21 +33,21 @@ function parse(iso: string | null | undefined): Date | null {
 }
 
 export function kyivClock(iso: string | null | undefined): string {
-    if (!iso) return '—';
+    if (!iso) return '-';
     const at = parse(iso);
     return at ? TIME.format(at) : iso;
 }
 
 /** «08.09 о 11:30» — the Kyiv day and time, for a list that spans days. */
 export function kyivDayClock(iso: string | null | undefined): string {
-    if (!iso) return '—';
+    if (!iso) return '-';
     const at = parse(iso);
     return at ? `${DAY.format(at)} о ${TIME.format(at)}` : iso;
 }
 
 /** «21.11» — the Kyiv day without the year or the time. */
 export function kyivDay(iso: string | null | undefined): string {
-    if (!iso) return '—';
+    if (!iso) return '-';
     const at = parse(iso);
     return at ? DAY.format(at) : iso;
 }
@@ -61,7 +61,7 @@ const DATE = new Intl.DateTimeFormat('uk-UA', {
 
 /** «04.10.2026» — the Kyiv date with the year, for a fact that may be months old. */
 export function kyivDate(iso: string | null | undefined): string {
-    if (!iso) return '—';
+    if (!iso) return '-';
     const at = parse(iso);
     return at ? DATE.format(at) : iso;
 }

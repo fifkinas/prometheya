@@ -67,7 +67,7 @@ export default function RecreditModal({ serial, event, onClose }: RecreditModalP
             onClose={onClose}
             size="md"
             title={`Зарахувати іншому: виріб ${serialForPeople(serial)}`}
-            description={`«${eventStageLabel(event.stage)}»${event.pass_no > 1 ? `, прохід ${event.pass_no}` : ''}, ${kyivDayClock(event.scanned_at)} — зараз зараховано: ${event.worker_name ?? 'нікому (стіл не був закріплений)'}.`}
+            description={`«${eventStageLabel(event.stage)}»${event.pass_no > 1 ? `, прохід ${event.pass_no}` : ''}, ${kyivDayClock(event.scanned_at)} - зараз зараховано: ${event.worker_name ?? 'нікому (стіл не був закріплений)'}.`}
             footer={
                 <div className="flex justify-end gap-2">
                     <Button variant="ghost" onClick={onClose}>

@@ -51,7 +51,7 @@ export function ConnectionBadge({
     if (isLive) return null;
     const time = updatedAt
         ? new Date(updatedAt).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })
-        : '—';
+        : '-';
     return (
         <span className={`${box} font-normal text-ink-subtle`} role="status">
             <span aria-hidden="true" className={`${DOT} bg-line-strong`} />

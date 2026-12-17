@@ -124,7 +124,7 @@ export default function RenameBatteryModal({
                         // the server settles them: «… (стрлк)» needs the one
                         // in the middle.
                         onChange={(e) => setNewName(e.target.value)}
-                        hint="Будь-який текст в один рядок; схема PRO-6S3P-21700-EVE50E-01 — лише підказка"
+                        hint="Будь-який текст в один рядок; схема PRO-6S3P-21700-EVE50E-01 - лише підказка"
                     />
                     {trimmed !== '' && (
                         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -143,7 +143,7 @@ export default function RenameBatteryModal({
                                 </Badge>
                             ) : (
                                 <Badge tone="neutral" size="sm">
-                                    Не за схемою — дозволено
+                                    Не за схемою - дозволено
                                 </Badge>
                             )}
                         </div>
@@ -161,7 +161,7 @@ export default function RenameBatteryModal({
                     )}
                     {parts && !knownCell && (
                         <span className="text-sm text-warning">
-                            Елемента {parts.cell_code} немає в довіднику — частини картки залишаться
+                            Елемента {parts.cell_code} немає в довіднику - частини картки залишаться
                             як є
                         </span>
                     )}
@@ -177,7 +177,7 @@ export default function RenameBatteryModal({
                     {usage === null
                         ? 'Рахуємо виробіток за цією карткою…'
                         : needsRetype
-                          ? `Виробіток за ${shifts} ${plural(shifts, 'зміну', 'зміни', 'змін')} лишиться під «${battery.name}» — у звітах це буде дві назви.`
+                          ? `Виробіток за ${shifts} ${plural(shifts, 'зміну', 'зміни', 'змін')} лишиться під «${battery.name}» - у звітах це буде дві назви.`
                           : 'Виробітку за цією карткою ще немає, тож у звітах залишиться одна назва.'}
                 </p>
 
