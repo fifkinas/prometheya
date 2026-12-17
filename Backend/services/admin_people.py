@@ -136,7 +136,7 @@ def asked_kind_since(data) -> date | None:
     first day is when their paperwork starts. Read before anything is locked
     or allocated, so a refusal costs the registrar nothing.
     """
-    asked = getattr(data, "employment_kind_since", None)
+    asked: date | None = getattr(data, "employment_kind_since", None)
     if asked is None:
         return None
     today = today_kyiv()
