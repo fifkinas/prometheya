@@ -31,6 +31,9 @@ import SimilarPeopleNotice from '@/features/staff/SimilarPeopleNotice';
 import { useSimilarPeople } from '@/features/staff/useSimilarPeople';
 import { todayLocalISO } from '@/lib/date';
 import {
+    EMPLOYMENT_SINCE_AHEAD,
+    EMPLOYMENT_SINCE_HINT,
+    EMPLOYMENT_SINCE_LABELS,
     employmentAfterPost,
     isTraineePost,
     traineePostHint,
@@ -141,6 +144,12 @@ export default function RegisterWorkerPanel({
     // Whether «Оформлення» holds the trainee-post suggestion rather than an
     // answer somebody picked — see `employmentAfterPost`.
     const [employmentSuggested, setEmploymentSuggested] = useState(false);
+    // «Ж-11» (P-233 D4): the day the kind counts from. Null is untouched: the
+    // field shows today and nothing is sent, so the server keeps its own rule
+    // («Дата виходу» or today). Sent only when somebody typed a date.
+    const [kindSince, setKindSince] = useState<string | null>(null);
+    // A first day ahead is the kind's day as well, so the field is not drawn.
+    const startsAhead = Boolean(startsOn) && startsOn > todayLocalISO();
 
     // Errors are per-field so the message sits under the input it belongs to.
     // A single shared string put one field's problem under another's input.
@@ -150,6 +159,7 @@ export default function RegisterWorkerPanel({
     const [nameError, setNameError] = useState<string | null>(null);
     const [codeError, setCodeError] = useState<string | null>(null);
     const [employmentError, setEmploymentError] = useState<string | null>(null);
+    const [kindSinceError, setKindSinceError] = useState<string | null>(null);
 
     /**
      * «ДЛ-1a» (P-159 D3): the similar cards are a state on the form, said
@@ -357,6 +367,8 @@ export default function RegisterWorkerPanel({
             // post on screen, not off the last person's answer.
             setEmploymentKind('');
             setEmploymentSuggested(false);
+            setKindSince(null);
+            setKindSinceError(null);
             suggestEmployment(specialization, null, false);
             setNameError(null);
             setCodeError(null);
@@ -401,6 +413,9 @@ export default function RegisterWorkerPanel({
             // number conflict lands under the number field, not the name.
             if (err.message.includes('Табельний номер')) {
                 setCodeError(err.message);
+            } else if (/дат[аиу] оформлення/i.test(err.message)) {
+                // «Ж-11»: the server's word on the kind's date, under that date.
+                setKindSinceError(err.message);
             } else {
                 setNameError(err.message);
             }
@@ -430,13 +445,30 @@ export default function RegisterWorkerPanel({
         // refusing his registration over a question he was never asked would
         // be the form failing rather than the person.
         const employmentProblem = canSetEmployment && !employmentKind ? 'Оберіть оформлення' : null;
+        // «Ж-11»: the server's own rule, said before the round trip. Only for
+        // a date that would be sent, so a hidden field never blocks the form.
+        const sentKindSince = employmentKind && !startsAhead ? kindSince : null;
+        const kindSinceProblem =
+            sentKindSince !== null && sentKindSince > todayLocalISO()
+                ? EMPLOYMENT_SINCE_AHEAD
+                : null;
 
         setNameError(nameProblem);
         setCodeError(codeProblem);
         setEmploymentError(employmentProblem);
+        setKindSinceError(kindSinceProblem);
         setPhoneError(phoneProblem);
         setEmailError(emailProblem);
-        if (firstError(nameProblem, codeProblem, employmentProblem, phoneProblem, emailProblem)) {
+        if (
+            firstError(
+                nameProblem,
+                codeProblem,
+                employmentProblem,
+                kindSinceProblem,
+                phoneProblem,
+                emailProblem,
+            )
+        ) {
             return;
         }
         // Similar cards stand and nobody has said this is somebody else: the
@@ -457,6 +489,7 @@ export default function RegisterWorkerPanel({
             unique_code: code,
             starts_on: startsOn,
             employment_kind: employmentKind || null,
+            ...(sentKindSince ? { employment_kind_since: sentKindSince } : {}),
             // Only past a warning the person saw and answered.
             ...(similarShown && acknowledged ? { allow_duplicate_name: true } : {}),
         });
@@ -496,8 +529,9 @@ export default function RegisterWorkerPanel({
                     and the tablet keyboard showed no «Готово» key. */}
                 <form onSubmit={submit} className="flex flex-col gap-4">
                     <Input
-                        label="Прізвище та ім’я"
-                        placeholder="Петренко Іван"
+                        label="Прізвище, ім’я, по батькові"
+                        placeholder="Петренко Іван Петрович"
+                        hint="По батькові - якщо є"
                         value={fullName}
                         onChange={(e) => {
                             setFullName(e.target.value);
@@ -584,6 +618,22 @@ export default function RegisterWorkerPanel({
                             ]}
                             error={employmentError || undefined}
                             {...(employmentHint && { hint: employmentHint })}
+                        />
+                    )}
+
+                    {/* «Ж-11» (P-233 D4): the same date the card names by the
+                        kind, today unless somebody types another. */}
+                    {canSetEmployment && employmentKind && !startsAhead && (
+                        <DateField
+                            label={EMPLOYMENT_SINCE_LABELS[employmentKind]}
+                            max={todayLocalISO()}
+                            value={kindSince ?? todayLocalISO()}
+                            onChange={(iso) => {
+                                setKindSince(iso);
+                                setKindSinceError(null);
+                            }}
+                            hint={EMPLOYMENT_SINCE_HINT}
+                            error={kindSinceError || undefined}
                         />
                     )}
 

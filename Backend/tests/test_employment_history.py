@@ -79,8 +79,9 @@ async def office_lines(db, worker_id: int) -> list[str]:
 def before_the_run(started: date) -> str:
     """P-154 B2 act 1, D < S, word for word."""
     return (
-        f"Нинішнє оформлення діє з {started:%d.%m.%Y} — зміна не може бути раніше. "
-        "Якщо помилкова сама ця дата, спершу виправте «Діє з» або скасуйте останню зміну."
+        f"Нинішнє оформлення діє з {started:%d.%m.%Y} - зміна не може бути раніше. "
+        "Якщо помилкова сама ця дата, спершу виправте дату оформлення або скасуйте "
+        "останню зміну."
     )
 
 
@@ -315,7 +316,7 @@ class TestTheDateItCountsFrom:
         )
 
         assert res.status_code == 422
-        assert res.json()["detail"] == "«Діє з» не може бути пізніше за сьогодні"
+        assert res.json()["detail"] == "Дата оформлення не може бути пізніше за сьогодні"
         assert await rows_of(db, person.id) == []
 
     async def test_not_before_the_current_run_starts(self, client, db, make_worker, auth_cookie):

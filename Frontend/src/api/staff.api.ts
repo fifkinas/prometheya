@@ -525,7 +525,9 @@ export const INCOMPLETE_FIELD_LABELS: Record<string, string> = {
     phone: 'телефон',
     unique_code: 'табельний номер',
     employment_kind: 'оформлення',
-    employed_since: 'працює з',
+    // «Ж-11» (P-233 D3): a kind without its date.
+    employment_kind_since: 'дата оформлення',
+    employed_since: 'перший робочий день',
 };
 
 export const IncompleteWorkerSchema = z.object({
@@ -645,6 +647,11 @@ export interface WorkerCreatePayload {
      * shows up in «До заповнення» the same evening.
      */
     employment_kind?: 'official' | 'unofficial' | 'trainee' | null;
+    /**
+     * «Ж-11» (P-233 D4): since when that kind counts, ISO, not later than
+     * today. Absent: the server's own rule, `starts_on` or today.
+     */
+    employment_kind_since?: string | null;
     /**
      * «Це інша людина» — sent only once the form has shown the similar cards
      * and the tick under them is set («ДЛ-1a»). It lifts the name check
@@ -1427,6 +1434,9 @@ export const staffApi = {
             unique_code: payload.unique_code || null,
             starts_on: payload.starts_on || null,
             employment_kind: payload.employment_kind || null,
+            ...(payload.employment_kind_since && {
+                employment_kind_since: payload.employment_kind_since,
+            }),
             allow_duplicate_name: payload.allow_duplicate_name ?? false,
         });
         return validate(CreateWorkerResponseSchema, data, 'admin/workers').worker;

@@ -2166,7 +2166,11 @@ and its `delete_workers` reading left every host.
   order), the plural `EMPLOYMENT_FILTER_LABELS`, `employmentFilePart`,
   `periodButtonLabel`, `EMPLOYMENT_FILTER_HINT`. A repeatable query parameter is
   an array in `params` — `api/client.ts`'s `queryString` repeats the key.
-- **«Діє з»** sits under «Оформлення» on the person card while a kind is filed:
+- **The kind's date** (called «Діє з» until «Ж-11», P-233, 17.12.2026) sits
+  beside «Оформлення» on one row of the person card while a kind is filed,
+  named by the kind: «Офіційно з», «Неофіційно з», «Стажується з»
+  (`EMPLOYMENT_SINCE_LABELS` in `lib/employment.ts`, the one map the card and
+  the registration form read), hint `EMPLOYMENT_SINCE_HINT`. It shows
   the stored date, or today once the kind is changed; never later than today
   (a hire entered ahead: their first day). Only a date somebody typed is sent
   (`employment_kind_since`) — untouched, the server counts a change from today.
@@ -2191,6 +2195,15 @@ and its `delete_workers` reading left every host.
   nothing moves (invariant 29). The profile save answers the same block under
   `employment` for an office reader, so the line follows a save too; a block
   that does not parse is dropped and the next load redraws it.
+- **The same date at registration and on «До заповнення»** («Ж-11»). The
+  registration form draws it under «Оформлення» once a kind is picked, today
+  by default, and not at all with a «Дата виходу» ahead (that day is the
+  kind's day then); only a typed date is sent, and a later day than today is
+  refused under the field in the server's sentence (`EMPLOYMENT_SINCE_AHEAD`
+  = `admin_people.KIND_SINCE_AHEAD`). The worklist's key
+  `employment_kind_since` («дата оформлення»: a kind without its date, office
+  only) rings the field on the card. «Працює з» on the card is «Перший
+  робочий день»; the list sentence «Працює з 01.04.2019» stays.
 
 ## A month is for reading; the debt is not a month
 
@@ -2460,7 +2473,7 @@ The per-row entrance stagger (`.stagger-item`) is gone from «Статуси б�
 
 - **One list.** «Люди › Список» is `sections/people/PeopleRoster`: the chips «Працюють · Стажери · Архів · Можливі дублі · До заповнення» are filters of the same list, not tabs (R1: no third level) — the frame, «Бейджі на A4…», «Новий працівник» and the trade chips («Усі цехи · Паяльщики · Зварники · Комплектувальники», `tradeGroupOf` on the post) stay put while they change. «Архів» is behind `archive_workers`, «Можливі дублі» behind `merge_workers` («ДЛ-1c»), «До заповнення» behind the HR worklist (`view_all_logs`, the `todo` part); its rows open the page with the blanks ringed. The order is `PeopleList`'s, «посада → прізвище → id» (invariant 28). It replaced two lists and two inner rows: «Люди › Люди» with its five inner tabs and the HR page's «Штат» with its five.
 - **One form.** «Новий працівник» opens `RegisterWorkerPanel inSheet` in the `Modal` primitive — from the list and from nowhere else (R5). The foreman's «Штат» (no list) is the button alone.
-- **One card (R4).** A tap on a person anywhere — the list, «Явка», «Огляд»'s roster, «Хто де сидить», «Розподіл» — goes through `usePersonOpener`: the drawer for a reader with `submit_reports`, the page for everybody else (HR: the server's `submit_reports` gate would answer its refusal in the drawer) and for every «До заповнення» row. The page `/panel/people/<id>` draws `PersonPageBody`: the name as its one `h1`, then ONE tab row «Дані · Явка · Виробіток · Сканування · Оплати · Права · Журнал» in place of the section's. `PersonCard` (the «Люди» card), `WorkerDossierModal` (the dialog of «Огляд») and `WorkerCardModal` (HR's «Картка працівника») folded into it; HR's three fields came along into «Дані» through `useWorkerDossier` — «Прізвище та ім’я» (spaces collapsed, only a changed name checked), «Працює з» (when the office column arrived) and «Дата виходу» (only for somebody who has not started). Every act keeps its right and its server refusal.
+- **One card (R4).** A tap on a person anywhere - the list, «Явка», «Огляд»'s roster, «Хто де сидить», «Розподіл» - goes through `usePersonOpener`: the drawer for a reader with `submit_reports`, the page for everybody else (HR: the server's `submit_reports` gate would answer its refusal in the drawer) and for every «До заповнення» row. The page `/panel/people/<id>` draws `PersonPageBody`: the name as its one `h1`, then ONE tab row «Дані · Явка · Виробіток · Сканування · Оплати · Права · Журнал» in place of the section's. `PersonCard` (the «Люди» card), `WorkerDossierModal` (the dialog of «Огляд») and `WorkerCardModal` (HR's «Картка працівника») folded into it; HR's three fields came along into «Дані» through `useWorkerDossier` - «Прізвище, ім’я, по батькові» (spaces collapsed, only a changed name checked; «Прізвище та ім’я» until «Ж-11»), «Перший робочий день» (when the office column arrived; «Працює з» until «Ж-11») and «Дата виходу» (only for somebody who has not started). Every act keeps its right and its server refusal.
 - **What stayed elsewhere.** «Стажування» behind the door is `PeopleTab` (the decisions due, the stages, «Не пройшли»); without the door it is the HR body's `hr-trainees`. «Оплати» and «Посади» are one copy each, the section's own tabs; the HR body (`HRDashboardDirect`) keeps only «Календар» and the trainees.
 
 ## Дата панелі («Р-27m», P-156, 17.11.2026)

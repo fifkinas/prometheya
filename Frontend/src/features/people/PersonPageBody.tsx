@@ -45,6 +45,8 @@ import { trialLine } from '@/lib/trialProgress';
 import {
     EMPLOYMENT_LABELS,
     EMPLOYMENT_OPTIONS,
+    EMPLOYMENT_SINCE_HINT,
+    EMPLOYMENT_SINCE_LABELS,
     EMPLOYMENT_TONE,
     type EmploymentKind,
 } from '@/lib/employment';
@@ -443,13 +445,14 @@ export default function PersonPageBody({
                         not the person quietly becoming somebody else. */}
                         {canEditContacts && (
                             <Input
-                                label="Прізвище та ім’я"
+                                label="Прізвище, ім’я, по батькові"
                                 inputSize="sm"
+                                placeholder="Петренко Іван Петрович"
                                 value={d.editData.full_name}
                                 onChange={(e) => d.patchEdit({ full_name: e.target.value })}
                                 error={d.nameError || undefined}
                                 highlight={missing('full_name')}
-                                hint="Щонайменше два слова — так це друкується в табелі"
+                                hint="Щонайменше два слова - так це друкується в табелі. По батькові - якщо є"
                                 autoComplete="off"
                             />
                         )}
@@ -491,38 +494,42 @@ export default function PersonPageBody({
                         two above are what a person is on the floor, this is
                         what the office does about it. Drawn only when the
                         server sent the column — see `employmentKnown`. */}
+                        {/* «Ж-11» (P-233 D1): the kind and its date on one
+                        row, the date named by the kind it dates:
+                        «Офіційно з» is the official date the office asks for. */}
                         {d.employmentKnown && (
-                            <Select
-                                label="Оформлення"
-                                selectSize="sm"
-                                className="font-semibold"
-                                placeholder="Не вказано"
-                                options={EMPLOYMENT_OPTIONS}
-                                highlight={missing('employment_kind')}
-                                value={d.editData.employment_kind ?? ''}
-                                onChange={(e) =>
-                                    d.chooseEmployment(
-                                        (e.target.value || null) as EmploymentKind | null,
-                                    )
-                                }
-                                {...(d.employmentHint && { hint: d.employmentHint })}
-                            />
-                        )}
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                <Select
+                                    label="Оформлення"
+                                    selectSize="sm"
+                                    className="font-semibold"
+                                    placeholder="Не вказано"
+                                    options={EMPLOYMENT_OPTIONS}
+                                    highlight={missing('employment_kind')}
+                                    value={d.editData.employment_kind ?? ''}
+                                    onChange={(e) =>
+                                        d.chooseEmployment(
+                                            (e.target.value || null) as EmploymentKind | null,
+                                        )
+                                    }
+                                    {...(d.employmentHint && { hint: d.employmentHint })}
+                                />
 
-                        {/* «Ж-9b»: the day the paper counts the kind from — a
-                        list by «Оформлення» for a past day reads it. */}
-                        {d.employmentKnown && d.editData.employment_kind && (
-                            <DateField
-                                label="Діє з"
-                                inputSize="sm"
-                                max={d.kindSinceMax}
-                                value={d.kindSince}
-                                onChange={(iso) => d.setKindSince(iso ?? '')}
-                                hint={
-                                    d.kindSinceHint ??
-                                    'З якого дня діє оформлення за документами. Не пізніше сьогодні'
-                                }
-                            />
+                                {/* «Ж-9b»: the day the paper counts the kind
+                                from - a list by «Оформлення» for a past day
+                                reads it. */}
+                                {d.editData.employment_kind && (
+                                    <DateField
+                                        label={EMPLOYMENT_SINCE_LABELS[d.editData.employment_kind]}
+                                        inputSize="sm"
+                                        max={d.kindSinceMax}
+                                        highlight={missing('employment_kind_since')}
+                                        value={d.kindSince}
+                                        onChange={(iso) => d.setKindSince(iso ?? '')}
+                                        hint={d.kindSinceHint ?? EMPLOYMENT_SINCE_HINT}
+                                    />
+                                )}
+                            </div>
                         )}
 
                         {/* P-154 B3: what the base holds, as saved, and the way
@@ -545,17 +552,18 @@ export default function PersonPageBody({
                             </div>
                         )}
 
-                        {/* «Працює з»: the first day already worked — no future;
-                        a first day still to come is «Дата виходу» below. */}
+                        {/* «Перший робочий день» («Ж-11» D2, was «Працює з»):
+                        the first day already worked - no future; a first day
+                        still to come is «Дата виходу» below. */}
                         {d.sinceKnown && (
                             <DateField
-                                label="Працює з"
+                                label="Перший робочий день"
                                 inputSize="sm"
                                 max={todayLocalISO()}
                                 highlight={missing('employed_since')}
                                 value={d.editData.employed_since ?? ''}
                                 onChange={(iso) => d.patchEdit({ employed_since: iso ?? '' })}
-                                hint="Перший робочий день. Заповнено з першої відмітки явки, якщо вона є"
+                                hint="Заповнено з першої відмітки явки, якщо вона є"
                             />
                         )}
 

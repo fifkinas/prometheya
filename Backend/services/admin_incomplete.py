@@ -16,10 +16,13 @@ without:
 - «телефон» — the only way to reach somebody who has not come in.
 - «табельний номер» — non-digits in it. The number doubles as the JWT
   subject, so a card with letters in it is a card that cannot log in.
-- «оформлення» and «працює з» — the two office columns, and the reason
-  this tab was asked for.
+- «оформлення» and «перший робочий день» (the column `employed_since`) - the
+  two office columns, and the reason this tab was asked for.
+- «дата оформлення» («Ж-11», P-233 D3) - a kind is filed and the day it counts
+  from is not. That day is the official date HR is asked for, and 35 cards on
+  the plant had a kind without it (17.12.2026).
 
-The last two are checked only for a caller who may see them at all. They ride
+The last three are checked only for a caller who may see them at all. They ride
 on EXPORT_SALARY exactly as they do in the roster payload (see
 `admin_leaderboard.get_leaderboard_data`), so a foreman opening this list is
 told about photographs and telephones and is not told, by omission, how his
@@ -58,23 +61,25 @@ FIELD_FULL_NAME = "full_name"
 FIELD_PHONE = "phone"
 FIELD_CODE = "unique_code"
 FIELD_EMPLOYMENT = "employment_kind"
+FIELD_KIND_SINCE = "employment_kind_since"
 FIELD_SINCE = "employed_since"
 
 # What each one is called on screen. Here rather than in the frontend because
 # the same list is what a Telegram reminder would read out, and two copies of
-# six Ukrainian words is two copies to keep in step.
+# seven Ukrainian words is two copies to keep in step.
 FIELD_LABELS: dict[str, str] = {
     FIELD_PHOTO: "фото",
     FIELD_FULL_NAME: "ПІБ повністю",
     FIELD_PHONE: "телефон",
     FIELD_CODE: "табельний номер",
     FIELD_EMPLOYMENT: "оформлення",
-    FIELD_SINCE: "працює з",
+    FIELD_KIND_SINCE: "дата оформлення",
+    FIELD_SINCE: "перший робочий день",
 }
 
 
 def missing_fields(worker: Worker, has_photo: bool, office: bool) -> list[str]:
-    """Which of the six this card is short of, in the order they are drawn."""
+    """Which of the seven this card is short of, in the order they are drawn."""
     missing: list[str] = []
     if not has_photo:
         missing.append(FIELD_PHOTO)
@@ -89,6 +94,10 @@ def missing_fields(worker: Worker, has_photo: bool, office: bool) -> list[str]:
     if office:
         if not worker.employment_kind:
             missing.append(FIELD_EMPLOYMENT)
+        # Only beside a kind: with none there is nothing to date, and the
+        # blank «оформлення» above is the one thing to ask.
+        elif worker.employment_kind_since is None:
+            missing.append(FIELD_KIND_SINCE)
         if worker.employed_since is None:
             missing.append(FIELD_SINCE)
     return missing

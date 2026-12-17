@@ -3264,7 +3264,8 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
   `previous_runs` (one query for a list) and `card_block` (the card's three
   keys); `run_start` / `previous_run` name the runs. Nothing else names the
   table (`tests/test_employment_history.py`). `admin_people` writes at
-  registration (dated by `starts_on` or today) and at the card's acts, in the
+  registration (dated by the typed `employment_kind_since` since «Ж-11», else
+  `starts_on` or today) and at the card's acts, in the
   same transaction as the column, after `FOR UPDATE` on the worker's row
   (`tests/test_concurrency.py`).
 - **Terms.** The current run: the trailing rows that carry the card's kind. S:
@@ -3277,8 +3278,8 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
   `REGISTER_WORKERS`):
   1. *A change to K from D*, S ≤ D ≤ L: upsert (D, K), then `refile(K,
      first=D)` so no later row of the old run hands the old kind back. D > L —
-     ««Діє з» не може бути пізніше за сьогодні»; D < S — «Нинішнє оформлення
-     діє з S — зміна не може бути раніше…» (a hire who has not started:
+     «Дата оформлення не може бути пізніше за сьогодні»; D < S - «Нинішнє
+     оформлення діє з S - зміна не може бути раніше…» (a hire who has not started:
      «Перший робочий день — …»). D = S with K = prevK is act 3.
   2. *«Діє з» moved to D′* for an unchanged kind, P < D′ ≤ L (else «Раніше,
      P, оформлення вже змінювали — дата має бути пізнішою»): moved later, the

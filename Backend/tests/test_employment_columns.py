@@ -21,16 +21,18 @@ import pytest
 from sqlalchemy import select
 
 from core.timeutils import now_kyiv, today_kyiv
-from database.models import AdminActionLog, Attendance, Worker
+from database.models import AdminActionLog, Attendance, Worker, WorkerEmploymentKind
 from services import employment_dates
 from services.admin_incomplete import finished_paper_trainees, list_incomplete_workers
 from services.admin_leaderboard import get_leaderboard_data
+from services.admin_people import KIND_SINCE_AHEAD, kind_since_before_start
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
 REGISTER = "/api/v1/admin/workers"
 CARD = "/api/v1/admin/worker/{id}/specialization"
 TRAINEE_LIST = "/api/v1/admin/workers/trainee-employment"
+INCOMPLETE = "/api/v1/admin/workers/incomplete"
 
 
 class _Handle:
@@ -156,6 +158,171 @@ class TestRegisteringSomebody:
 
         assert res.status_code == 201, res.text
         assert (await rows_of(db, "5004")).employment_kind == "trainee"
+
+
+class TestTheKindsDateAtRegistration:
+    """«Ж-11» (P-233 D4): the date beside «Оформлення» on the registration form.
+
+    HR was promised the official date of every person, and a new hire is
+    registered with the order already signed: without the field the card was
+    dated today and the order's day had to be typed in a second time on the
+    card, or was not typed at all.
+    """
+
+    @staticmethod
+    async def dated_rows(db, worker_id: int):
+        found = await db.execute(
+            select(WorkerEmploymentKind.valid_from, WorkerEmploymentKind.kind)
+            .where(WorkerEmploymentKind.worker_id == worker_id)
+            .order_by(WorkerEmploymentKind.valid_from)
+        )
+        return [tuple(row) for row in found.all()]
+
+    async def test_the_typed_date_is_the_card_s_and_the_row_s(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        await db.commit()
+        order_day = today_kyiv() - timedelta(days=10)
+
+        res = await client.post(
+            REGISTER,
+            json={
+                "full_name": "Петренко Іван Петрович",
+                "unique_code": "5005",
+                "employment_kind": "official",
+                "employment_kind_since": order_day.isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 201, res.text
+        person = await rows_of(db, "5005")
+        assert (person.employment_kind, person.employment_kind_since) == ("official", order_day)
+        # The dated row says the same day, or a list for a past day would file
+        # the person by the old rule while the card says the order's day.
+        assert await self.dated_rows(db, person.id) == [(order_day, "official")]
+        journal = (
+            await db.execute(
+                select(AdminActionLog.description).where(
+                    AdminActionLog.action_type == "Реєстрація",
+                    AdminActionLog.description.contains("5005"),
+                )
+            )
+        ).scalar_one()
+        assert f"оформлення: офіційно з {order_day:%d.%m.%Y}" in journal
+
+    async def test_without_it_the_card_counts_from_today(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        await db.commit()
+
+        res = await client.post(
+            REGISTER,
+            json={
+                "full_name": "Петренко Іван",
+                "unique_code": "5006",
+                "employment_kind": "unofficial",
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 201, res.text
+        person = await rows_of(db, "5006")
+        assert person.employment_kind_since == today_kyiv()
+        assert await self.dated_rows(db, person.id) == [(today_kyiv(), "unofficial")]
+
+    async def test_without_it_a_later_hire_counts_from_the_first_day(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        await db.commit()
+        monday = today_kyiv() + timedelta(days=4)
+
+        res = await client.post(
+            REGISTER,
+            json={
+                "full_name": "Петренко Іван",
+                "unique_code": "5007",
+                "employment_kind": "trainee",
+                "starts_on": monday.isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 201, res.text
+        person = await rows_of(db, "5007")
+        assert person.employment_kind_since == monday
+        assert await self.dated_rows(db, person.id) == [(monday, "trainee")]
+
+    async def test_a_later_day_is_refused_with_the_way_out(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        await db.commit()
+
+        res = await client.post(
+            REGISTER,
+            json={
+                "full_name": "Петренко Іван",
+                "unique_code": "5008",
+                "employment_kind": "official",
+                "employment_kind_since": (today_kyiv() + timedelta(days=1)).isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 422
+        assert res.json()["detail"] == KIND_SINCE_AHEAD
+        assert (
+            await db.execute(select(Worker).where(Worker.unique_code == "5008"))
+        ).scalar_one_or_none() is None
+
+    async def test_a_date_for_a_hire_still_to_start_is_refused(
+        self, client, db, make_worker, auth_cookie
+    ):
+        # The form never sends it then (the field is not drawn): a hire who
+        # waits for Monday is filed from Monday, as the card's act 1 says.
+        hr = await make_worker(role="hr")
+        await db.commit()
+        monday = today_kyiv() + timedelta(days=4)
+
+        res = await client.post(
+            REGISTER,
+            json={
+                "full_name": "Петренко Іван",
+                "unique_code": "5009",
+                "employment_kind": "official",
+                "starts_on": monday.isoformat(),
+                "employment_kind_since": today_kyiv().isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 422
+        assert res.json()["detail"] == kind_since_before_start(monday)
+
+    async def test_a_date_without_a_kind_dates_nothing(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        await db.commit()
+
+        res = await client.post(
+            REGISTER,
+            json={
+                "full_name": "Петренко Іван",
+                "unique_code": "5014",
+                "employment_kind_since": (today_kyiv() - timedelta(days=3)).isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 201, res.text
+        person = await rows_of(db, "5014")
+        assert (person.employment_kind, person.employment_kind_since) == (None, None)
+        assert await self.dated_rows(db, person.id) == []
 
 
 class TestAHireEnteredForNextWeek:
@@ -510,6 +677,7 @@ class TestTheWorklist:
             unique_code="5050",
             phone="+380501112233",
             employment_kind="official",
+            employment_kind_since=today_kyiv() - timedelta(days=5),
             employed_since=today_kyiv() - timedelta(days=5),
         )
         await db.flush()
@@ -545,6 +713,7 @@ class TestTheWorklist:
             unique_code="5052",
             phone="+380501112233",
             employment_kind="official",
+            employment_kind_since=today_kyiv() - timedelta(days=5),
             employed_since=today_kyiv() - timedelta(days=5),
         )
         await make_worker(role="worker", full_name="Іван", unique_code="Х5053")
@@ -604,6 +773,65 @@ class TestTheWorklist:
 
         assert "5057" not in {r["unique_code"] for r in rows}
 
+
+    async def test_a_kind_without_its_date_is_asked_of_the_office(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """«Ж-11» (P-233 D3): «дата оформлення», by the route, for each caller.
+
+        The office is asked for the date; the foreman is not told the card has
+        a kind at all, which is what asking him for its date would do.
+        """
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+        await make_worker(
+            role="worker",
+            full_name="Петренко Іван",
+            unique_code="5058",
+            employment_kind="official",
+            employment_kind_since=None,
+        )
+        await db.commit()
+
+        for_hr = await client.get(INCOMPLETE, headers=auth_cookie(hr))
+        for_foreman = await client.get(INCOMPLETE, headers=auth_cookie(foreman))
+
+        assert for_hr.status_code == 200, for_hr.text
+        assert for_foreman.status_code == 200, for_foreman.text
+        hr_row = next(r for r in for_hr.json()["data"] if r["unique_code"] == "5058")
+        # In the card's order: the kind's date, then «перший робочий день».
+        assert hr_row["missing"] == ["photo", "phone", "employment_kind_since", "employed_since"]
+        foreman_row = next(r for r in for_foreman.json()["data"] if r["unique_code"] == "5058")
+        assert "employment_kind_since" not in foreman_row["missing"]
+
+    async def test_a_kind_with_its_date_is_not_asked_about(self, db, make_worker):
+        hr = await make_worker(role="hr")
+        await make_worker(
+            role="worker",
+            full_name="Петренко Іван",
+            unique_code="5059",
+            employment_kind="unofficial",
+            employment_kind_since=today_kyiv() - timedelta(days=20),
+        )
+        await db.flush()
+
+        rows = await list_incomplete_workers(db, hr, office=True)
+
+        row = next(r for r in rows if r["unique_code"] == "5059")
+        assert "employment_kind_since" not in row["missing"]
+
+    async def test_no_kind_is_one_question_not_two(self, db, make_worker):
+        # With no kind there is nothing to date: «оформлення» is asked, and
+        # «дата оформлення» would only repeat it.
+        hr = await make_worker(role="hr")
+        await make_worker(role="worker", full_name="Петренко Іван", unique_code="5070")
+        await db.flush()
+
+        rows = await list_incomplete_workers(db, hr, office=True)
+
+        row = next(r for r in rows if r["unique_code"] == "5070")
+        assert "employment_kind" in row["missing"]
+        assert "employment_kind_since" not in row["missing"]
 
 class TestTheTraineePaperworkReminder:
     """«Стажування закінчено — змініть оформлення» (D2, the owner 29.08.2026).

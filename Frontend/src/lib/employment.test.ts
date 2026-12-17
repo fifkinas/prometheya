@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    EMPLOYMENT_SINCE_LABELS,
     employmentAfterPost,
     employmentFilePart,
     employmentHistoryLine,
@@ -187,5 +188,27 @@ describe('undoneLine', () => {
         );
         expect(undoneLine('trainee', null)).toBe('Зміну скасовано: знову «Стажер»');
         expect(undoneLine(null, null)).toBe('Зміну скасовано: знову «Не вказано»');
+    });
+});
+
+/**
+ * «Ж-11» (P-233 D1): the date beside «Оформлення» is named by the kind it
+ * dates. «Діє з» said nothing about what starts, so the official date the
+ * office asked for was on the card and nobody read it as one.
+ */
+describe('the label of the kind date', () => {
+    it('names each kind its own way', () => {
+        expect(EMPLOYMENT_SINCE_LABELS.official).toBe('Офіційно з');
+        expect(EMPLOYMENT_SINCE_LABELS.unofficial).toBe('Неофіційно з');
+        expect(EMPLOYMENT_SINCE_LABELS.trainee).toBe('Стажується з');
+    });
+
+    it('has a label for every kind and nothing for «не вказано»', () => {
+        // No kind, no date: the card and the form draw no field then.
+        expect(Object.keys(EMPLOYMENT_SINCE_LABELS).sort()).toEqual([
+            'official',
+            'trainee',
+            'unofficial',
+        ]);
     });
 });

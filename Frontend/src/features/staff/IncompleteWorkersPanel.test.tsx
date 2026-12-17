@@ -73,6 +73,16 @@ describe('IncompleteWorkersPanel', () => {
         expect(screen.getByText('оформлення')).toBeInTheDocument();
     });
 
+    it('names the two office dates by what they are («Ж-11»)', async () => {
+        vi.mocked(staffApi.getIncompleteWorkers).mockResolvedValue([
+            person({ missing: ['employment_kind_since', 'employed_since'] }),
+        ]);
+        renderPanel();
+
+        expect(await screen.findByText('дата оформлення')).toBeInTheDocument();
+        expect(screen.getByText('перший робочий день')).toBeInTheDocument();
+    });
+
     it('hands the blanks to the card when the row is clicked', async () => {
         const user = userEvent.setup();
         const subject = person({ missing: ['phone', 'employed_since'] });

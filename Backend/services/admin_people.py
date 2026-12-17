@@ -97,12 +97,55 @@ PHONE_DIGITS = 9
 # said one way, whichever of the two the person meets first.
 STEALTH_REFUSAL = "Стелс-режим змінюють лише керівник зміни, директор і програміст."
 
-# Why the card refuses «Оформлення» and «Діє з» to a caller without
+# Why the card refuses «Оформлення» and its date to a caller without
 # EXPORT_SALARY. Names neither the person's kind nor a date: the refusal is
-# about the caller, and it is raised before the history is read.
+# about the caller, and it is raised before the history is read. «Ж-11»: the
+# date is no longer called «Діє з» on the card, so the sentence names it by
+# what it is.
 EMPLOYMENT_KIND_REFUSAL = (
-    "Оформлення та «Діє з» змінює лише той, хто завантажує зарплатну відомість."
+    "Оформлення та його дату змінює лише той, хто завантажує зарплатну відомість."
 )
+
+# «Ж-11» (P-233 D4): the registration form's date beside «Оформлення», typed
+# for a later day. The cause, then the two ways out: the paper's own date, or
+# «Дата виходу» for a person who starts later.
+KIND_SINCE_AHEAD = (
+    "Дата оформлення не може бути пізніше за сьогодні. Вкажіть дату з наказу чи "
+    "договору, а майбутній перший день - у полі «Дата виходу»."
+)
+
+
+def kind_since_before_start(starts_on: date) -> str:
+    """A date typed beside the kind of a hire who waits for their first day.
+
+    The card refuses the same thing in its own act 1: a hire who has not
+    started is filed from the first day, never from before it.
+    """
+    return (
+        f"Людина виходить {starts_on:%d.%m.%Y}, і оформлення діє з цього дня. "
+        "Приберіть дату оформлення або змініть «Дата виходу»."
+    )
+
+
+def asked_kind_since(data) -> date | None:
+    """«Ж-11» (P-233 D4): the date typed beside «Оформлення» at registration.
+
+    None when nobody typed one: the card is then dated by the old rule, the
+    planned first day or today. A later day than today is refused, and so is
+    any date for a hire who waits for a first day still ahead, because that
+    first day is when their paperwork starts. Read before anything is locked
+    or allocated, so a refusal costs the registrar nothing.
+    """
+    asked = getattr(data, "employment_kind_since", None)
+    if asked is None:
+        return None
+    today = today_kyiv()
+    if asked > today:
+        raise HTTPException(status_code=422, detail=KIND_SINCE_AHEAD)
+    starts_on = getattr(data, "starts_on", None)
+    if starts_on is not None and starts_on > today:
+        raise HTTPException(status_code=422, detail=kind_since_before_start(starts_on))
+    return asked
 
 
 def normalized_phone(raw: str | None) -> str | None:
@@ -312,6 +355,8 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     already answers «Працівник» for no post at all.
     """
     full_name = normalized_full_name(data.full_name)
+    # «Ж-11»: checked first, before the name's lock and the number's.
+    kind_since = asked_kind_since(data)
 
     # Empty string and None are the same intention — «без посади» — and the
     # column is nullable, so only one of the two shapes is ever stored.
@@ -432,7 +477,11 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         # The paperwork holds from the day the person is in — the planned
         # first day for a future hire, today for somebody already standing on
         # the floor. Nothing for a card entered without an «оформлення».
-        employment_kind_since=(starts_on or today_kyiv()) if employment_kind else None,
+        # «Ж-11»: a date the registrar typed from the order wins over both
+        # (`asked_kind_since` already refused it for a hire still to start).
+        employment_kind_since=(
+            (kind_since or starts_on or today_kyiv()) if employment_kind else None
+        ),
         # Same day, same reasoning, for a card opened straight onto the
         # trainee post: the internship begins when the person does.
         internship_started_on=(starts_on or today_kyiv()) if spec_is_trainee else None,
@@ -459,6 +508,13 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         + (
             f", оформлення: {EMPLOYMENT_KIND_LABELS[worker.employment_kind].lower()}"
             if worker.employment_kind
+            else ""
+        )
+        # «Ж-11»: a date typed from the paper is a fact the journal keeps; the
+        # default one (today, the first day) says nothing new.
+        + (
+            f" з {kind_since:%d.%m.%Y}"
+            if worker.employment_kind and kind_since is not None
             else ""
         )
     )
@@ -524,7 +580,8 @@ def _since_refusal(previous: date) -> HTTPException:
     )
 
 
-LATER_THAN_TODAY = "«Діє з» не може бути пізніше за сьогодні"
+# «Ж-11»: named by what the date is, since the card names it by the kind.
+LATER_THAN_TODAY = "Дата оформлення не може бути пізніше за сьогодні"
 
 # P-154 B2, act 3 with nothing before the current run.
 NOTHING_TO_UNDO = (
@@ -645,8 +702,8 @@ async def _employment_change(
             raise HTTPException(
                 status_code=422,
                 detail=(
-                    f"Нинішнє оформлення діє з {started:%d.%m.%Y} — зміна не може бути "
-                    "раніше. Якщо помилкова сама ця дата, спершу виправте «Діє з» або "
+                    f"Нинішнє оформлення діє з {started:%d.%m.%Y} - зміна не може бути "
+                    "раніше. Якщо помилкова сама ця дата, спершу виправте дату оформлення або "
                     "скасуйте останню зміну."
                 ),
             )
