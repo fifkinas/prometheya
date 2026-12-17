@@ -684,6 +684,7 @@ Open rows of this batch: `docs/roadmap.md`, the same heading.
 | ЗВ-13 | The percent against yesterday to the same hour, last week and last month, per order, article and the plant, opened with a press; words instead of a percent over zero (P-211). Deployed 14.12.2026 (run 466, 1.02.70). | deployed | 14.12.2026 |
 | ЗВ-14 | The battery page from a press on an article: its orders, stages, tempo against the norm, scrap, components and people, each empty block saying why (P-211). Deployed 14.12.2026 (run 466, 1.02.70). | deployed | 14.12.2026 |
 | Ю-7c | A file upload in flight holds the site's self-update: the deploy of 14.12.2026 reloaded a hidden tab in the middle of a 3D model upload and the file was lost. Deployed 14.12.2026 (run 466, 1.02.70). | deployed | 14.12.2026 |
+| ЗВ-17 | «Весь час» in «Відвантаження» shows every truck - found on the screen 16.12.2026: the chip was lit at first while the server answered only its default 90 days, and pressing it asked no day, so it never showed more. The register now opens with no chip lit (`recent`, the server's days and the line that names them), and «Весь час» asks from 2000-01-01, the first day the endpoint takes | deployed | 17.12.2026 (run 471) |
 
 ## Batch БХ — the accountant: the post and its rights, the office group «Інше», who assigns it, «Потребує уваги» (designed 07.11.2026)
 

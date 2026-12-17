@@ -204,7 +204,6 @@ The owner 07.11.2026 ≈ 14:25, after the director, with the director's sketch o
 | ЗВ-0 | The design: shipments as a ledger per article, the board as the director's table with cumulative counts and a «Всього» line, packing as a scan (В-102), the partner's read-only «Цех» (В-103), the order's name = the customer's number; the norm only at welding and soldering (У-5b); the accountant and the posts in Batch БХ | designed | 07.11.2026 |
 | ЗВ-4b | Counts on the plant's own «Зал» tiles (P-127): the table's count for today under the sitter on the plant's plan, as the partner's tile carries it. | planned | 10.12.2026 |
 | ЗВ-15 | Batteries printed without an order are shown in «Замовлення» and assigned to an order in bulk - owner 14.12.2026: «что бы их можно было пачкой легко выбрать и присвоить к заказу». 2 310 such units on the plant that day, 757 of them fit the open orders (plan P-213; pictures first, then code). | planned | 14.12.2026 |
-| ЗВ-17 | «Весь час» in «Відвантаження» shows every truck - found on the screen 16.12.2026: the chip was lit at first while the server answered only its default 90 days, and pressing it asked no day, so it never showed more. The register now opens with no chip lit (`recent`, the server's days and the line that names them), and «Весь час» asks from 2000-01-01, the first day the endpoint takes | on dev | 17.12.2026 |
 
 ## Batch БХ — the accountant: the post and its rights, the office group «Інше», who assigns it, «Потребує уваги» (designed 07.11.2026)
 
