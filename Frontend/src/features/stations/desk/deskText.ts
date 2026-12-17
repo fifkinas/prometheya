@@ -188,7 +188,9 @@ function joined(...parts: (string | null)[]): string | null {
  */
 export function dayRowWords(row: StationDayRow): DayRowWords {
     const where = row.other_table && row.table_code ? `стіл ${row.table_code}` : null;
-    const article = row.battery_name ?? row.article;
+    // `article` is the card's article («PRO-8S4P-…», picture 13); the display
+    // name only stands in for a card without one.
+    const article = row.article ?? row.battery_name;
     const time = hm(row.at);
     switch (row.kind) {
         case 'run': {

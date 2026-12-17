@@ -739,6 +739,36 @@ async def _people(
     return people
 
 
+def assembly_scans_of(
+    worker_id: int, start: datetime, end: datetime
+) -> tuple[ColumnElement[bool], ...]:
+    """One person's «Зібрано» scans in [start, end), exactly as `_people` counts them.
+
+    The people board's `counts.assembled` is the work-stage count of
+    `_people` for the stage `assembled`: the person's own scans, every pass,
+    `_AT_A_TABLE`. The table's screen («Р-27w-1», P-217 W7) and its feed
+    «Мій день» read the same scans through this one filter, so the big figure
+    at the table and the panel's row for the same person can never disagree.
+    Column order follows `ix_stage_events_worker_scanned` (invariant 20).
+    """
+    return (
+        StageEvent.worker_id == worker_id,
+        StageEvent.scanned_at >= start,
+        StageEvent.scanned_at < end,
+        StageEvent.stage == "assembled",
+        _AT_A_TABLE,
+    )
+
+
+async def assembled_on(db: AsyncSession, worker_id: int, day: date) -> int:
+    """How many packs one person scanned «Зібрано» on one Kyiv day (`assembly_scans_of`)."""
+    start, end = day_bounds(day)
+    count = await db.scalar(
+        select(func.count(StageEvent.id)).where(*assembly_scans_of(worker_id, start, end))
+    )
+    return int(count or 0)
+
+
 def masked_people(rows: list[dict[str, Any]], mask: StealthMask) -> list[dict[str, Any]]:
     """The board's people as this reader may read them (`core.stealth`, «КЯ-13»).
 

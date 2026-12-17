@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { productionApi, type StationView } from '@/api/production.api';
@@ -30,21 +30,36 @@ const FIRST_LIMIT = 6;
  */
 export default function DeskDay({ code, view, onClose }: DeskDayProps) {
     const [boxRef, height] = useBoxHeight();
+    const personId = view.binding?.worker_id ?? null;
     // The `before` of every page turned so far; the last one is on screen.
     const [cursors, setCursors] = useState<string[]>([]);
     const [offsets, setOffsets] = useState<number[]>([]);
+    // A table is shared: another person sitting down starts the list over
+    // (React's «information from previous renders» pattern, no effect).
+    const [pagesOf, setPagesOf] = useState(personId);
+    if (pagesOf !== personId) {
+        setPagesOf(personId);
+        setCursors([]);
+        setOffsets([]);
+    }
     const row = vminPx(7.33, 44, 72);
     const limit = Math.min(20, rowsThatFit(height, row, 0) ?? FIRST_LIMIT);
     const before = cursors.at(-1) ?? null;
     const offset = offsets.at(-1) ?? 0;
 
     const feed = useQuery({
-        queryKey: productionKeys.stationDay(code, before, limit),
+        queryKey: productionKeys.stationDay(code, personId, before, limit),
         queryFn: () => productionApi.getStationDay(code, before, limit),
-        placeholderData: keepPreviousData,
+        // The last page stays up while the next loads, but only the same
+        // person's: one person's day is never shown to the next.
+        placeholderData: (previous) =>
+            previous && previous.person_id === personId ? previous : undefined,
         staleTime: 30_000,
+        enabled: personId !== null,
     });
-    const rows = feed.data?.rows ?? [];
+    // An answer about anybody but the person seated now is not drawn.
+    const ours = feed.data !== undefined && feed.data.person_id === personId;
+    const rows = ours ? (feed.data?.rows ?? []) : [];
     const figure = dayFigure(view.day);
     const norm = normLines(view.day);
     const since = view.binding ? hm(view.binding.bound_at) : null;
@@ -135,7 +150,7 @@ export default function DeskDay({ code, view, onClose }: DeskDayProps) {
                             Спробувати ще раз
                         </DeskButton>
                     </div>
-                ) : feed.isPending ? (
+                ) : !ours ? (
                     <p className="text-dk-body text-ink-muted">Завантажуємо день…</p>
                 ) : rows.length === 0 ? (
                     <p className="text-dk-label text-ink-muted">
@@ -173,7 +188,7 @@ export default function DeskDay({ code, view, onClose }: DeskDayProps) {
                         Пізніше
                     </DeskButton>
                 )}
-                {feed.data?.has_more && (
+                {ours && feed.data?.has_more && (
                     <DeskButton size="small" onClick={earlier}>
                         Раніше
                     </DeskButton>

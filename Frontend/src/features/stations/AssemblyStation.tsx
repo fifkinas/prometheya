@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '@/api/client';
@@ -243,6 +243,12 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
         setProductShown(false);
         setRestOnOrders(false);
     });
+    // «Мій день» is the person's: nothing cached under the one who left stays
+    // for the one who sits down. After the render, not in it: removing a
+    // query notifies its observers, and a render may not update another.
+    useEffect(() => {
+        queryClient.removeQueries({ queryKey: productionKeys.stationDayAll(code) });
+    }, [sitting, code, queryClient]);
     const lastScan = scanOfSitting(view);
     /** The scan sent last, and the one whose answer is on screen. */
     const lastSent = useRef(0);
@@ -920,9 +926,14 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
             setProductShown(false);
             setDeskPane(pickTab === 'battery' ? 'products' : null);
         };
-        const followedOrder = run?.order_id ? placed.find((o) => o.id === run.order_id) : undefined;
-        const followedItem = followedOrder?.items.find((i) => i.battery_id === run?.battery_id);
-        const printedId = run?.battery_id ?? tableLast?.id ?? null;
+        // The run this screen followed, once it is over: what the batch came from.
+        // (`isOpenRun` is a type guard, so `run` itself reads as never here.)
+        const doneRun: LabelRunView | null = runOpen ? null : (run as LabelRunView | null);
+        const followedOrder = doneRun?.order_id
+            ? placed.find((o) => o.id === doneRun.order_id)
+            : undefined;
+        const followedItem = followedOrder?.items.find((i) => i.battery_id === doneRun?.battery_id);
+        const printedId = doneRun?.battery_id ?? tableLast?.id ?? null;
         const printedCard =
             printedId === null
                 ? undefined
@@ -963,7 +974,7 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                                 ? orderLeftLine(pickedOrder, pickedItem)
                                 : null
                         }
-                        cellsFrom={view.cells_from}
+                        cellsFrom={view.cells_from ?? null}
                         printing={create.isPending}
                         error={runError(
                             create.isError ? stationErrorText(create.error) : null,
@@ -1051,7 +1062,14 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                 );
                 break;
             case 'day':
-                content = <DeskDay code={code} view={view} onClose={closePane} />;
+                content = (
+                    <DeskDay
+                        key={view.binding?.worker_id ?? 0}
+                        code={code}
+                        view={view}
+                        onClose={closePane}
+                    />
+                );
                 break;
             case 'person':
                 content = chrome ? (
@@ -1064,11 +1082,11 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                         <DeskAfterPrint
                             batch={view.batch}
                             asked={
-                                run && !runOpen
-                                    ? { requested: run.requested, printed: run.printed }
+                                doneRun
+                                    ? { requested: doneRun.requested, printed: doneRun.printed }
                                     : null
                             }
-                            article={run?.battery_name ?? tableLast?.name ?? null}
+                            article={doneRun?.battery_name ?? tableLast?.name ?? null}
                             color={printedCard?.color ?? null}
                             orderLine={
                                 followedOrder && followedItem
@@ -1080,10 +1098,10 @@ export default function AssemblyStation({ code, view, desk = false }: AssemblySt
                             <DeskButton onClick={() => setRestOnOrders(true)}>
                                 До замовлень
                             </DeskButton>
-                            {run && !runOpen && (
+                            {doneRun && (
                                 <DeskButton
                                     onClick={() => {
-                                        pick.show(run.run_id);
+                                        pick.show(doneRun.run_id);
                                         setFoldedRun(null);
                                     }}
                                 >
