@@ -17,6 +17,8 @@
   is ignored.
 * `DELETE /threads/{id}` -- «Видалити розмову».
 * `GET /settings`, `PUT /settings` -- the «Система» card, MANAGE_ASSISTANT.
+* `POST /models/{id}/switch` -- «Перевірити і перейти» («ПМ-3d»): the prices
+  confirmed, one trial request, the preset moved only if it was answered.
 
 Every route needs USE_ASSISTANT except the card's, which needs MANAGE_ASSISTANT
 on its own: whoever configures it need not use it. The card's own right since
@@ -43,7 +45,13 @@ from core.security import RequirePermission, verify_token_safe
 from core.timeutils import today_kyiv
 from database.config import get_db
 from database.models import Worker
-from services import assistant, assistant_catalog, assistant_settings, assistant_tools
+from services import (
+    assistant,
+    assistant_catalog,
+    assistant_settings,
+    assistant_tools,
+    assistant_upgrade,
+)
 
 router = APIRouter(prefix="/api/v1/assistant", tags=["assistant"])
 
@@ -94,6 +102,15 @@ class SettingsIn(BaseModel):
     keep_days: int | None = None
     web_search_enabled: bool | None = None
     web_searches_per_day: int | None = None
+
+
+class PricesIn(BaseModel):
+    """«Перевірити і перейти» («ПМ-3d»): dollars per million tokens, as confirmed."""
+
+    input: float
+    output: float
+    cache_write: float
+    cache_read: float
 
 
 def _decimal(value: float) -> Decimal:
@@ -178,6 +195,8 @@ async def _card(db: AsyncSession) -> dict[str, Any]:
             }
             for preset in assistant_models.PRESETS
         ],
+        # «ПМ-3d»: «Вийшла … Перевірити і перейти», with the prices to confirm.
+        "candidates": await assistant_upgrade.candidates(db),
     }
 
 
@@ -213,3 +232,21 @@ async def put_settings(
     )
     await db.commit()
     return {"status": "success", "data": await _card(db)}
+
+
+@router.post("/models/{model_id}/switch")
+async def switch_model(
+    model_id: str,
+    payload: PricesIn,
+    user: Worker = Depends(_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """«Перевірити і перейти»: one trial request, then the preset moves only if it was answered."""
+    prices = assistant_catalog.Prices(
+        input=_decimal(payload.input),
+        output=_decimal(payload.output),
+        cache_write=_decimal(payload.cache_write),
+        cache_read=_decimal(payload.cache_read),
+    )
+    result = await assistant_upgrade.try_and_switch(db, model_id, prices, user)
+    return {"status": "success", **result, "data": await _card(db)}

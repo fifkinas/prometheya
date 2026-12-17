@@ -24,6 +24,7 @@ from core.observability import report
 from core.role_registry import ROLE_CACHE_TTL_SECONDS
 from services.announce_service import announce_due_slots
 from services.assistant import purge_old_conversations, sweep_stale_answers
+from services.assistant_upgrade import check_new_models
 from services.backup_job import (
     BACKUP_SCHEDULE,
     auto_backup_database,
@@ -185,6 +186,14 @@ def start_scheduler():
     scheduler.add_job(
         job_guard("Завершення завислих відповідей асистента")(sweep_stale_answers),
         IntervalTrigger(minutes=5),
+    )
+    # «ПМ-3d»: once a day, one free request to the Models API; a newer model
+    # of a preset's family waits on the «Система» card without prices, and
+    # the programmer gets one line. Nothing moves until somebody presses
+    # «Перевірити і перейти». A quiet minute of the morning.
+    scheduler.add_job(
+        job_guard("Асистент: нові моделі")(check_new_models),
+        CronTrigger(hour=7, minute=20),
     )
     # 00:05, not 03:00 with the rest: this one has a deadline the others do
     # not. Somebody whose first day is today has to be out of the archive
