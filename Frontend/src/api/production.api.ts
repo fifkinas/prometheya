@@ -450,6 +450,34 @@ export const StationDaySchema = z.object({
 });
 export type StationDay = z.infer<typeof StationDaySchema>;
 
+/**
+ * «Р-27w-1» (P-217 W8): one row of «Мій день», newest first. The words are
+ * the station's (`desk/deskText.ts`); the server sends the facts only. A row
+ * from another table says so with `other_table`, and `table_code` names it.
+ */
+export const StationDayRowSchema = z.object({
+    at: z.string(),
+    until: z.string().nullable(),
+    kind: z.enum(['run', 'scans', 'defect', 'break', 'seat_in', 'seat_out']),
+    table_code: z.string().nullable(),
+    other_table: z.boolean().nullable().default(false),
+    count: z.number().int().nullable(),
+    article: z.string().nullable(),
+    battery_name: z.string().nullable(),
+    first_number: z.string().nullable(),
+    last_number: z.string().nullable(),
+    reason: z.string().nullable(),
+});
+export type StationDayRow = z.infer<typeof StationDayRowSchema>;
+
+/** GET /production/station/{code}/day: a page of the seated person's day. */
+export const StationDayFeedSchema = z.object({
+    person_id: z.number().int().nullable(),
+    rows: z.array(StationDayRowSchema),
+    has_more: z.boolean(),
+});
+export type StationDayFeed = z.infer<typeof StationDayFeedSchema>;
+
 /** One label of the table's last print job, in scan order. */
 export const BatchLabelStateSchema = z.enum(['scanned', 'waiting', 'refused']);
 export type BatchLabelState = z.infer<typeof BatchLabelStateSchema>;
@@ -2962,6 +2990,22 @@ export const productionApi = {
     // ---------------------------------------------------------------------
     // The run card («ДР-2», P-166 D3/D6): the wall follows a run label by label
     // ---------------------------------------------------------------------
+
+    /**
+     * «Р-27w-1» (P-217 W8): «Мій день» at a table, behind the kiosk cookie —
+     * the person seated here now, `limit` rows older than `before` (the newest
+     * page without it).
+     */
+    getStationDay: async (
+        code: string,
+        before: string | null,
+        limit: number,
+    ): Promise<StationDayFeed> => {
+        const res = await api.get<Envelope>(`${BASE}/station/${encodeURIComponent(code)}/day`, {
+            params: { limit, ...(before ? { before } : {}) },
+        });
+        return validate(StationDayFeedSchema, res.data, 'production/station/day');
+    },
 
     /** The table's unfinished run, asked when the station opens — null when there is none. */
     getTableRun: async (workplaceCode: string): Promise<LabelRunView | null> => {

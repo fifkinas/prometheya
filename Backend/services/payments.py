@@ -47,7 +47,7 @@ from database.models import (
     Specialization,
     Worker,
 )
-from services import pay_rates, worker_journal
+from services import exported_day, pay_rates, worker_journal
 from services.pay_rates import PricedRate, Pricing, load_pricing, rates_sentence
 from services.self_attendance import refuse_own_hours
 from services.spec_order import spec_priority_map, worker_sort_key
@@ -217,6 +217,7 @@ def _day_view(
     receipts: dict[int, dict] | None = None,
     *,
     payouts_from: date | None,
+    exported: bool = False,
 ) -> dict:
     """One calendar cell: what was worked, what it is worth, whether it is settled.
 
@@ -264,10 +265,16 @@ def _day_view(
         # «Ш-6»: receipts for this day that were cancelled, struck through on
         # «Оплати» with who cancelled them and when. Never a void button.
         "voided_receipts": voided or [],
+        # «Р-27y» (P-228 D3): the day is on Drive now, so a change of its hours
+        # asks for the reason in the same window. A read only: the write still
+        # passes `exported_day.pass_exported_day`, which decides.
+        "exported": exported,
     }
 
 
-async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict:
+async def worker_payments(
+    db: AsyncSession, worker_id: int, month: date, *, shipped_facts: bool = False
+) -> dict:
     """One person's «Оплати» tab: a month of days, and everything still owed.
 
     The month is what the calendar draws. The debt is not bounded by it — the
@@ -281,6 +288,12 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     month) exists for the cabinet's header; the windows slide from the real
     today, not from the viewed month, because «скільки я заробив сьогодні»
     does not change when the calendar is paged back.
+
+    Every day, unpaid day and absence carries `exported` («Р-27y»): whether
+    the date is on Drive now. `shipped_facts` (the office only) adds
+    `shipped_days`, those dates with what the «Х-9» confirmation says first
+    (when, by whom, the correction number), so the pay window can stand the
+    block open at once; the worker's own phone is told the flag alone.
     """
     worker = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
     if worker is None:
@@ -303,6 +316,13 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     markers = await _marker_names(db, days)
     # «БХ-5»: read once; it decides which unsettled days are a debt.
     payouts_from = (await payroll_settings(db)).payouts_from
+    # «Р-27y»: which of the dates on screen are on Drive: the month's every
+    # past day (a blank one opens for a correction too) and every unpaid day,
+    # whose row under the calendar opens the same window.
+    today = today_kyiv()
+    on_screen = {first + timedelta(days=n) for n in range((min(last, today) - first).days + 1)}
+    on_screen.update(day.work_date for day in days if day.work_date not in paid)
+    shipped = await exported_day.shipped_days(db, on_screen)
 
     month_days = []
     unpaid = []
@@ -310,7 +330,6 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     debt_hours = Decimal(0)
     debt_amount = Decimal(0)
 
-    today = today_kyiv()
     totals = {
         "today": Decimal(0),
         "last3": Decimal(0),
@@ -339,6 +358,7 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
                     cancelled,
                     receipts,
                     payouts_from=payouts_from,
+                    exported=day.work_date in shipped,
                 )
             )
         # «БХ-5»: `unpaid` stays every day without a live receipt — it is the
@@ -346,7 +366,16 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         # The debt counts the `owed` ones only.
         if receipt is None:
             unpaid.append(
-                _day_view(day, amount, rate, None, markers, cancelled, payouts_from=payouts_from)
+                _day_view(
+                    day,
+                    amount,
+                    rate,
+                    None,
+                    markers,
+                    cancelled,
+                    payouts_from=payouts_from,
+                    exported=day.work_date in shipped,
+                )
             )
         if pay_state(day.work_date, receipt, payouts_from) == OWED:
             owed_days.append(day.work_date)
@@ -379,7 +408,7 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         if first <= day.work_date <= last:
             totals["month"] += counted
 
-    return {
+    answer = {
         "worker": {
             "id": worker.id,
             "full_name": worker.full_name,
@@ -390,7 +419,14 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         # The person's rate today («Щ»): the same shape a day's `rate` carries.
         "rate_now": pricing.rate_on(worker.id, worker.specialization or "", today).view(),
         "days": month_days,
-        "absences": [{"date": a.work_date.isoformat(), "reason": a.reason} for a in absent],
+        "absences": [
+            {
+                "date": a.work_date.isoformat(),
+                "reason": a.reason,
+                "exported": a.work_date in shipped,
+            }
+            for a in absent
+        ],
         "unpaid": unpaid,
         "totals": totals,
         # «БХ-5»: «Виплати ведуться з», ISO or null — null means no debt is counted.
@@ -406,6 +442,9 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
             ],
         },
     }
+    if shipped_facts:
+        answer["shipped_days"] = {day.isoformat(): facts for day, facts in shipped.items()}
+    return answer
 
 
 async def own_payments(db: AsyncSession, worker_id: int, month: date) -> dict:

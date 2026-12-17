@@ -32,6 +32,16 @@ interface FloorDefect {
     /** A scan while the dialog is open: it fills the serial, it records nothing. */
     takeScan: (serial: string) => void;
     dialog: ReactNode;
+    /**
+     * «Р-27w-1»: the same form's state, for the assembly desk, which draws
+     * «Брак» as a pane of its own instead of `dialog`.
+     */
+    serial: string;
+    setSerial: (serial: string) => void;
+    close: () => void;
+    submit: (body: MyTableDefectBody) => void;
+    isPending: boolean;
+    error: string | null;
 }
 
 /**
@@ -105,5 +115,16 @@ export function useFloorDefect({
         />
     ) : null;
 
-    return { isOpen, open, takeScan: (scanned) => setSerial(fieldSerial(scanned)), dialog };
+    return {
+        isOpen,
+        open,
+        takeScan: (scanned) => setSerial(fieldSerial(scanned)),
+        dialog,
+        serial,
+        setSerial,
+        close,
+        submit: (body) => record.mutate(body),
+        isPending: record.isPending,
+        error,
+    };
 }

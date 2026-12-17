@@ -38,8 +38,15 @@ export const RegisterTruckSchema = z.object({
     sent_by_name: z.string(),
     note: z.string().nullable(),
     waybill_number: z.string().nullable(),
-    /** How many scans of the waybill are kept beside it. */
+    /** How many live scans of the waybill are kept beside it. */
     scans: z.number().int(),
+    /**
+     * «ЗВ-16»: those scans by name, so the row's clip opens each. Absent from
+     * an older server: the clip then only counts.
+     */
+    scan_files: z
+        .array(z.object({ id: z.number().int(), filename: z.string(), size_bytes: z.number() }))
+        .optional(),
     rows: z.array(TruckLineSchema),
     voided_rows: z.array(VoidedLineSchema),
     /** Pieces that really left: the voided rows are not in it. */

@@ -48,7 +48,7 @@ vi.mock('@/api/orders.api', async (importOriginal) => {
             setWaybill: vi.fn(),
             attachWaybill: vi.fn(),
             downloadWaybill: vi.fn(),
-            removeWaybill: vi.fn(),
+            voidWaybill: vi.fn(),
             attach: vi.fn(),
             download: vi.fn(),
             removeFile: vi.fn(),
@@ -1074,7 +1074,7 @@ describe('OrderPage — a truck and its waybill («ЗВ-6»)', () => {
         vi.mocked(ordersApi.sendShipment).mockReset();
         vi.mocked(ordersApi.setWaybill).mockReset();
         vi.mocked(ordersApi.attachWaybill).mockReset();
-        vi.mocked(ordersApi.removeWaybill).mockReset();
+        vi.mocked(ordersApi.voidWaybill).mockReset();
     });
 
     it('draws every truck newest first with its waybill, and counts the trucks that owe one', async () => {
@@ -1110,7 +1110,7 @@ describe('OrderPage — a truck and its waybill («ЗВ-6»)', () => {
         const form = screen.getByRole('form', { name: 'Нова відправка' });
         expect(within(form).getByText('Номер машини, водій. До 300 символів')).toBeInTheDocument();
         expect(within(form).getByText("Необов'язково. До 40 символів")).toBeInTheDocument();
-        expect(within(form).getByText('PDF або фото, до 5 МБ')).toBeInTheDocument();
+        expect(within(form).getByText('PDF або фото, до 10 МБ')).toBeInTheDocument();
         await user.type(within(form).getByLabelText('Номер ТТН'), ' 0123999 ');
         const scan = pdf('ttn-0123999.pdf');
         await user.upload(within(form).getByLabelText('Файл ТТН'), scan);
@@ -1162,17 +1162,17 @@ describe('OrderPage — a truck and its waybill («ЗВ-6»)', () => {
         expect(screen.queryByRole('form', { name: 'Нова відправка' })).toBeNull();
     });
 
-    it('a file over 5 MB is refused in the form, before anything is sent', async () => {
+    it('a file over 10 MB is refused in the form, before anything is sent', async () => {
         const user = userEvent.setup();
         renderPage(truckDetail());
         await user.click(await screen.findByRole('button', { name: 'Нова відправка' }));
         const form = screen.getByRole('form', { name: 'Нова відправка' });
         const big = pdf('big.pdf');
-        Object.defineProperty(big, 'size', { value: 5 * 1024 * 1024 + 1 });
+        Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 });
         await user.upload(within(form).getByLabelText('Файл ТТН'), big);
 
         expect(within(form).getByRole('alert')).toHaveTextContent(
-            'big.pdf: файл до 5 МБ — зменште його або зробіть PDF.',
+            'big.pdf: Файл більший за 10 МБ. Зменшіть його або сфотографуйте ТТН.',
         );
         expect(within(form).queryByRole('button', { name: 'Прибрати файл' })).toBeNull();
         expect(ordersApi.sendShipment).not.toHaveBeenCalled();
@@ -1198,10 +1198,15 @@ describe('OrderPage — a truck and its waybill («ЗВ-6»)', () => {
         await waitFor(() => expect(ordersApi.setWaybill).toHaveBeenCalledWith(12, 72, null));
     });
 
-    it('a scan is added through its truck and deleted only after asking', async () => {
+    it('a scan is added through its truck and taken off with its reason, never deleted', async () => {
         const user = userEvent.setup();
         vi.mocked(ordersApi.attachWaybill).mockResolvedValue(WAYBILL_SCAN);
-        vi.mocked(ordersApi.removeWaybill).mockResolvedValue(undefined);
+        vi.mocked(ordersApi.voidWaybill).mockResolvedValue({
+            ...WAYBILL_SCAN,
+            voided_at: '2026-11-15T10:00:00+02:00',
+            voided_by_name: 'Офіс Накладних',
+            void_reason: 'Не та накладна',
+        });
         renderPage(truckDetail());
 
         const first = await screen.findByRole('listitem', { name: 'Відправка № 1' });
@@ -1211,13 +1216,50 @@ describe('OrderPage — a truck and its waybill («ЗВ-6»)', () => {
 
         const second = screen.getByRole('listitem', { name: 'Відправка № 2' });
         await user.click(
-            within(second).getByRole('button', { name: 'Видалити файл ttn-0123456.pdf' }),
+            within(second).getByRole('button', { name: 'Прибрати файл ttn-0123456.pdf' }),
         );
-        const dialog = await screen.findByRole('dialog');
-        expect(dialog).toHaveTextContent('Видалити файл ТТН «ttn-0123456.pdf»?');
-        expect(ordersApi.removeWaybill).not.toHaveBeenCalled();
-        await user.click(within(dialog).getByRole('button', { name: 'Видалити файл' }));
-        await waitFor(() => expect(ordersApi.removeWaybill).toHaveBeenCalledWith(12, 72, 9));
+        const take = within(second).getByRole('button', { name: 'Прибрати файл' });
+        expect(take).toBeDisabled();
+        await user.type(
+            within(second).getByLabelText('Чому прибираєте «ttn-0123456.pdf»'),
+            'Не та накладна',
+        );
+        await user.click(take);
+        await waitFor(() =>
+            expect(ordersApi.voidWaybill).toHaveBeenCalledWith(12, 72, 9, 'Не та накладна'),
+        );
+    });
+
+    it('a scan taken off stays listed, struck through, with who and why, and still opens', async () => {
+        renderPage(
+            truckDetail({
+                trucks: [
+                    truck({
+                        id: 72,
+                        number: 2,
+                        waybill_number: null,
+                        files: [
+                            {
+                                ...WAYBILL_SCAN,
+                                voided_at: '2026-11-15T10:00:00+02:00',
+                                voided_by_name: 'Офіс Накладних',
+                                void_reason: 'Не та накладна',
+                            },
+                        ],
+                    }),
+                    truck(),
+                ],
+            }),
+        );
+        const second = await screen.findByRole('listitem', { name: 'Відправка № 2' });
+        expect(within(second).getByText('ttn-0123456.pdf')).toHaveClass('line-through');
+        expect(second).toHaveTextContent(/Прибрано .* · Офіс Накладних: Не та накладна/);
+        // A scan taken off is no paper: the truck owes its waybill again.
+        expect(second).toHaveTextContent('ТТН не додано');
+        expect(
+            within(second).getByRole('button', { name: 'Завантажити ttn-0123456.pdf' }),
+        ).toBeInTheDocument();
+        expect(within(second).queryByRole('button', { name: /^Прибрати файл/ })).toBeNull();
     });
 
     it('a truck whose every row is voided says so and keeps its waybill; a shipped order keeps its scans', async () => {
@@ -1253,7 +1295,7 @@ describe('OrderPage — a truck and its waybill («ЗВ-6»)', () => {
         expect(
             within(second).getByRole('button', { name: 'Завантажити ttn-0123456.pdf' }),
         ).toBeInTheDocument();
-        expect(within(second).queryByRole('button', { name: /^Видалити файл/ })).toBeNull();
+        expect(within(second).queryByRole('button', { name: /^Прибрати файл/ })).toBeNull();
         expect(within(second).queryByRole('button', { name: 'Додати файл' })).toBeNull();
     });
 
@@ -1273,7 +1315,7 @@ describe('OrderPage — a truck and its waybill («ЗВ-6»)', () => {
         expect(list).toHaveTextContent('ТТН № 0123456');
         expect(
             within(list).queryByRole('button', {
-                name: /^(Додати ТТН|Змінити номер|Додати файл|Видалити файл|Скасувати)/,
+                name: /^(Додати ТТН|Змінити номер|Додати файл|Прибрати файл|Скасувати)/,
             }),
         ).toBeNull();
         expect(

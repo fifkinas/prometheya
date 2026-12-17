@@ -89,6 +89,37 @@ export function dateTime(iso: string | null): string {
     });
 }
 
+const UK_WEEKDAYS = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота'];
+
+const UK_MONTHS_OF = [
+    'січня',
+    'лютого',
+    'березня',
+    'квітня',
+    'травня',
+    'червня',
+    'липня',
+    'серпня',
+    'вересня',
+    'жовтня',
+    'листопада',
+    'грудня',
+] as const;
+
+/**
+ * «середа, 2 грудня» («Р-27y»): the pressed day as the line under the calendar
+ * names it; `capital` gives the window's title «Середа, 2 грудня». Read from
+ * the ISO parts, never through a `Date` in the screen's timezone. An
+ * unreadable value is returned as it came.
+ */
+export function weekdayDate(iso: string, capital = false): string {
+    const [y, m, d] = iso.split('-').map(Number);
+    if (!y || !m || !d) return iso;
+    const weekday = UK_WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? '';
+    const text = `${weekday}, ${d} ${UK_MONTHS_OF[m - 1] ?? ''}`;
+    return capital ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
 /** «03.08» — a day inside a month already named above it. */
 export function dayMonth(iso: string): string {
     const [, month, day] = iso.split('-');

@@ -55,6 +55,9 @@ from database.models import (
     Material,
     MaterialStock,
     MaterialTransaction,
+    ProductionOrder,
+    ProductionOrderFile,
+    ProductionOrderTruck,
     Shift,
     VoidedAttendance,
     Warehouse,
@@ -71,6 +74,7 @@ from services import (
     assistant_tools,
     employment_history,
     foreman_warehouse,
+    order_service,
     similar_people,
     warehouse_ledger,
     worker_devices,
@@ -1522,4 +1526,92 @@ async def test_two_askers_at_the_last_search_of_the_day_get_one_answer(
                 await cleaner.execute(
                     update(AssistantUsageDay).where(AssistantUsageDay.day == today).values(**before)
                 )
+            await cleaner.commit()
+
+
+async def test_two_scans_at_the_eleventh_cannot_both_be_the_twelfth(scratch, committed_foreman):
+    """
+    A truck with eleven waybill scans in all, one live: two uploads at once («ЗВ-16»).
+
+    A scan taken off keeps its bytes for good, so a truck carries twelve in
+    all. The count runs under the order's row lock, so the second upload
+    waits, counts twelve and is told why; a count read before the lock would
+    have let both through.
+    """
+    pdf = b"%PDF-1.4\n%%EOF\n"
+    async with AsyncSessionLocal() as setup:
+        order = ProductionOrder(order_number=f"ORD-RACE-{uuid_hex()}", customer="ТОВ «Гонка»")
+        setup.add(order)
+        await setup.flush()
+        truck = ProductionOrderTruck(order_id=order.id, number=1, sent_at=now_kyiv())
+        setup.add(truck)
+        await setup.flush()
+        for n in range(11):
+            off = n < 10
+            setup.add(
+                ProductionOrderFile(
+                    order_id=order.id,
+                    truck_id=truck.id,
+                    kind="waybill",
+                    filename=f"{n}.pdf",
+                    content_type="application/pdf",
+                    size_bytes=len(pdf),
+                    sha256="a" * 64,
+                    data=pdf,
+                    voided_at=now_kyiv() if off else None,
+                    voided_by_name=committed_foreman.full_name if off else None,
+                    void_reason="Не та накладна" if off else None,
+                )
+            )
+        await setup.commit()
+        order_id, truck_id = order.id, truck.id
+
+    holder, racer_session = scratch.session(), scratch.session()
+    try:
+        await holder.execute(
+            select(ProductionOrder).where(ProductionOrder.id == order_id).with_for_update()
+        )
+
+        def upload(session, name):
+            return order_service.add_truck_file(
+                session, order_id, truck_id, committed_foreman, filename=name, data=pdf
+            )
+
+        racer = asyncio.create_task(upload(racer_session, "racer.pdf"))
+        await asyncio.sleep(BLOCKED)
+        assert not racer.done(), "the second upload never had to wait"
+
+        await upload(holder, "holder.pdf")
+
+        with pytest.raises(ConflictError) as refused:
+            await racer
+        assert refused.value.status_code == 409
+        assert refused.value.detail == order_service.TRUCK_FILES_SPENT
+        await racer_session.rollback()
+
+        async with AsyncSessionLocal() as reader:
+            names = (
+                (
+                    await reader.execute(
+                        select(ProductionOrderFile.filename).where(
+                            ProductionOrderFile.truck_id == truck_id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert len(names) == 12
+        assert "holder.pdf" in names and "racer.pdf" not in names
+    finally:
+        await racer_session.rollback()
+        await holder.rollback()
+        async with AsyncSessionLocal() as cleaner:
+            # The trucks and the files go with the order (CASCADE).
+            await cleaner.execute(delete(ProductionOrder).where(ProductionOrder.id == order_id))
+            await cleaner.execute(
+                delete(AdminActionLog).where(
+                    AdminActionLog.admin_name == committed_foreman.full_name
+                )
+            )
             await cleaner.commit()

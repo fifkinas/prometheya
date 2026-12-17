@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ShipmentsTab from './ShipmentsTab';
 import { ApiError } from '@/api/client';
-import { ordersApi } from '@/api/orders.api';
+import { ordersApi, type OrderFile } from '@/api/orders.api';
 import { shipmentsApi, type RegisterTruck, type ShipmentRegister } from '@/api/shipments.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { daysBeforeISO, formatFullDate, todayKyivISO } from '@/lib/date';
@@ -16,7 +16,8 @@ import { orderDetail, orderItem } from '@/test/orders';
  *
  * What is pinned: the search, the period and the paper reach the server; the
  * days it chose itself are said; a cancelled truck stays crossed out with its
- * reason and outside the sum; the waybill is added in the row; and a truck is
+ * reason and outside the sum; the waybill is added in the row, its number, its
+ * files or both, each file with its own state («ЗВ-16»); and a truck is
  * corrected as it should have been, with the cap, the reason and the server's
  * refusal where the person looks.
  */
@@ -25,7 +26,14 @@ vi.mock('@/api/orders.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/orders.api')>();
     return {
         ...actual,
-        ordersApi: { get: vi.fn(), articles: vi.fn(), setWaybill: vi.fn(), list: vi.fn() },
+        ordersApi: {
+            get: vi.fn(),
+            articles: vi.fn(),
+            setWaybill: vi.fn(),
+            attachWaybill: vi.fn(),
+            downloadWaybill: vi.fn(),
+            list: vi.fn(),
+        },
     };
 });
 vi.mock('@/api/shipments.api', async (importOriginal) => {
@@ -174,6 +182,17 @@ function renderTab() {
     );
 }
 const asked = () => vi.mocked(shipmentsApi.register).mock.calls.at(-1)?.[0];
+/** What the server answers for a scan it kept. */
+const SCAN: OrderFile = {
+    id: 7,
+    kind: 'waybill',
+    truck_id: 52,
+    filename: 'ttn.pdf',
+    content_type: 'application/pdf',
+    size_bytes: 1200,
+    uploaded_by_name: 'Мельник Олег',
+    uploaded_at: '2026-12-14T14:00:00+02:00',
+};
 const openEdit = async () => {
     await userEvent.click(
         await screen.findByRole('button', { name: 'Змінити відправку № 2 замовлення № 4' }),
@@ -190,6 +209,8 @@ describe('«Відвантаження» («ЗВ-10»)', () => {
         vi.mocked(ordersApi.articles).mockResolvedValue([]);
         vi.mocked(ordersApi.get).mockReset().mockResolvedValue(order());
         vi.mocked(ordersApi.setWaybill).mockReset();
+        vi.mocked(ordersApi.attachWaybill).mockReset();
+        vi.mocked(ordersApi.downloadWaybill).mockReset();
     });
 
     it('draws the trucks, the sum without the cancelled one, and its reason', async () => {
@@ -258,7 +279,7 @@ describe('«Відвантаження» («ЗВ-10»)', () => {
         );
     });
 
-    it('adds the waybill in the row, and keeps it typed when the server refuses', async () => {
+    it('adds the waybill number in the row, and keeps it typed when the server refuses', async () => {
         const REFUSED = 'ТТН 59000 вже записано у відправці № 1 замовлення № 3';
         vi.mocked(ordersApi.setWaybill).mockRejectedValueOnce(
             new ApiError(409, { detail: REFUSED }),
@@ -266,16 +287,105 @@ describe('«Відвантаження» («ЗВ-10»)', () => {
         renderTab();
         await userEvent.click(await screen.findByRole('button', { name: 'Додати ТТН' }));
         const field = screen.getByLabelText('Номер ТТН, відправка № 2 замовлення № 4');
-        await userEvent.click(screen.getByRole('button', { name: 'Зберегти ТТН' }));
-        expect(screen.getByText('Впишіть номер ТТН')).toBeVisible();
+        expect(
+            screen.getByText('PDF або фото, до 10 МБ кожен. Можна номер, файл або обидва.'),
+        ).toBeVisible();
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+        expect(screen.getByRole('alert')).toHaveTextContent('Впишіть номер ТТН або додайте файл.');
+        expect(ordersApi.setWaybill).not.toHaveBeenCalled();
         await userEvent.type(field, '59000{Enter}');
         expect(await screen.findByText(REFUSED)).toBeVisible();
         expect(field).toHaveValue('59000');
         vi.mocked(ordersApi.setWaybill).mockResolvedValueOnce(order());
-        await userEvent.click(screen.getByRole('button', { name: 'Зберегти ТТН' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
         expect(await screen.findByText('ТТН додано до відправки № 2')).toBeVisible();
         expect(ordersApi.setWaybill).toHaveBeenLastCalledWith(4, 52, '59000');
+        expect(ordersApi.attachWaybill).not.toHaveBeenCalled();
         expect(field).not.toBeInTheDocument();
+    });
+
+    it('takes a file alone, without a number', async () => {
+        const scan = new File(['%PDF-1.4'], 'ttn.pdf', { type: 'application/pdf' });
+        vi.mocked(ordersApi.attachWaybill).mockResolvedValueOnce(SCAN);
+        renderTab();
+        await userEvent.click(await screen.findByRole('button', { name: 'Додати ТТН' }));
+        await userEvent.upload(screen.getByLabelText('Файли ТТН відправки № 2'), scan);
+        const lines = await screen.findByRole('list', { name: 'Файли ТТН' });
+        expect(within(lines).getByRole('listitem')).toHaveTextContent(/ttn\.pdf.*, PDF.*Прийнято/);
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+        expect(await screen.findByText('ТТН додано до відправки № 2')).toBeVisible();
+        expect(ordersApi.attachWaybill).toHaveBeenCalledWith(4, 52, scan);
+        expect(ordersApi.setWaybill).not.toHaveBeenCalled();
+    });
+
+    it('sends the number and the files, and one refused file never hides the others', async () => {
+        const good = new File(['%PDF-1.4'], 'ttn-1.pdf', { type: 'application/pdf' });
+        const odd = new File(['%PDF-1.4'], 'ttn-2.pdf', { type: 'application/pdf' });
+        const big = new File(['%PDF-1.4'], 'skan-ttn.pdf', { type: 'application/pdf' });
+        Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 });
+        const NOT_A_PDF = 'Файл ттн-2.pdf не схожий на PDF чи фото';
+        vi.mocked(ordersApi.setWaybill).mockResolvedValueOnce(order());
+        vi.mocked(ordersApi.attachWaybill).mockImplementation((_id, _truck, file) =>
+            file === odd
+                ? Promise.reject(new ApiError(422, { detail: NOT_A_PDF }))
+                : Promise.resolve(SCAN),
+        );
+        renderTab();
+        await userEvent.click(await screen.findByRole('button', { name: 'Додати ТТН' }));
+        await userEvent.type(
+            screen.getByLabelText('Номер ТТН, відправка № 2 замовлення № 4'),
+            '20450123456789',
+        );
+        await userEvent.upload(screen.getByLabelText('Файли ТТН відправки № 2'), [good, odd, big]);
+        const lines = await screen.findByRole('list', { name: 'Файли ТТН' });
+        const [first, second, third] = within(lines).getAllByRole('listitem');
+        expect(third).toHaveTextContent('Не прийнято');
+        expect(third).toHaveTextContent(
+            'Файл більший за 10 МБ. Зменшіть його або сфотографуйте ТТН.',
+        );
+
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+        await waitFor(() => expect(second).toHaveTextContent(NOT_A_PDF));
+        expect(ordersApi.setWaybill).toHaveBeenCalledWith(4, 52, '20450123456789');
+        // Files compare equal by value; which ones went is asked by identity.
+        const sent = vi.mocked(ordersApi.attachWaybill).mock.calls.map((call) => call[2]);
+        expect(sent).toHaveLength(2);
+        expect(sent[0]).toBe(good);
+        expect(sent[1]).toBe(odd);
+        expect(first).toHaveTextContent('Збережено');
+        expect(second).toHaveTextContent('Не прийнято');
+        expect(third).toHaveTextContent('Не прийнято');
+        // Not everything reached the server: the form stays and says so line by line.
+        expect(screen.getByText('Номер збережено.')).toBeVisible();
+        expect(screen.queryByText('ТТН додано до відправки № 2')).toBeNull();
+    });
+
+    it('a row with scans shows the clip with their count, and a press opens each', async () => {
+        vi.mocked(shipmentsApi.register).mockResolvedValue(
+            page({
+                trucks: [
+                    truck({
+                        waybill_number: '20450123456789',
+                        scans: 2,
+                        scan_files: [
+                            { id: 7, filename: 'ttn-1.pdf', size_bytes: 1200 },
+                            { id: 8, filename: 'IMG_4127.jpg', size_bytes: 900 },
+                        ],
+                    }),
+                ],
+            }),
+        );
+        renderTab();
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Файли ТТН відправки № 2: 2 файли' }),
+        );
+        await userEvent.click(screen.getByRole('button', { name: 'IMG_4127.jpg' }));
+        expect(ordersApi.downloadWaybill).toHaveBeenCalledWith(4, 52, {
+            id: 8,
+            filename: 'IMG_4127.jpg',
+            size_bytes: 900,
+        });
+        expect(screen.queryByRole('button', { name: 'Додати ТТН' })).toBeNull();
     });
 
     it('opens the order, and «До списку» comes back to the register', async () => {

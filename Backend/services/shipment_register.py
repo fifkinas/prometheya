@@ -160,7 +160,9 @@ def _has_paper() -> ColumnElement[bool]:
         ProductionOrderTruck.waybill_number.is_not(None),
         exists(
             select(ProductionOrderFile.id).where(
-                ProductionOrderFile.truck_id == ProductionOrderTruck.id
+                ProductionOrderFile.truck_id == ProductionOrderTruck.id,
+                # «ЗВ-16»: a scan taken off is no paper.
+                ProductionOrderFile.voided_at.is_(None),
             )
         ),
     )
@@ -262,16 +264,33 @@ async def _rows_of(db: AsyncSession, truck_ids: list[int]) -> dict[int, list[Any
     return out
 
 
-async def _scans_of(db: AsyncSession, truck_ids: list[int]) -> dict[int, int]:
-    """truck id → how many scans of the waybill hang on it."""
+async def _scans_of(db: AsyncSession, truck_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+    """truck id → the live scans of the waybill hanging on it, oldest first.
+
+    «ЗВ-16»: the register's clip names how many and opens each, so the row
+    carries the file's id, name and size (never the bytes: `data` is deferred).
+    A scan taken off is not listed here; the order page keeps it, struck through.
+    """
     if not truck_ids:
         return {}
     rows = await db.execute(
-        select(ProductionOrderFile.truck_id, func.count())
-        .where(ProductionOrderFile.truck_id.in_(truck_ids))
-        .group_by(ProductionOrderFile.truck_id)
+        select(
+            ProductionOrderFile.truck_id,
+            ProductionOrderFile.id,
+            ProductionOrderFile.filename,
+            ProductionOrderFile.size_bytes,
+        )
+        .where(
+            ProductionOrderFile.truck_id.in_(truck_ids),
+            ProductionOrderFile.voided_at.is_(None),
+        )
+        .order_by(ProductionOrderFile.uploaded_at, ProductionOrderFile.id)
     )
-    return {int(truck_id): int(n) for truck_id, n in rows.all() if truck_id is not None}
+    out: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for truck_id, file_id, filename, size in rows.all():
+        if truck_id is not None:
+            out[int(truck_id)].append({"id": file_id, "filename": filename, "size_bytes": size})
+    return out
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -279,7 +298,10 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def _truck_row(
-    truck: ProductionOrderTruck, order: ProductionOrder, rows: list[Any], scans: int
+    truck: ProductionOrderTruck,
+    order: ProductionOrder,
+    rows: list[Any],
+    scans: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """One line of the register; the sender and the note are the truck's first row's."""
     live = []
@@ -311,7 +333,8 @@ def _truck_row(
         "sent_by_name": first.shipped_by_name if first is not None else "",
         "note": first.note if first is not None else None,
         "waybill_number": truck.waybill_number,
-        "scans": scans,
+        "scans": len(scans),
+        "scan_files": scans,
         "rows": live,
         "voided_rows": voided,
         "total": sum(line["quantity"] for line in live),
@@ -370,7 +393,7 @@ async def register(
     last = shown[-1][0] if len(found) > size else None
     return {
         "trucks": [
-            _truck_row(truck, order, rows.get(truck.id, []), scans.get(truck.id, 0))
+            _truck_row(truck, order, rows.get(truck.id, []), scans.get(truck.id, []))
             for truck, order in shown
         ],
         "summary": await _summary(db, where),

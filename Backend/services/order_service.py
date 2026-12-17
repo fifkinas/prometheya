@@ -81,8 +81,27 @@ QUANTITY_MAX = 100_000
 # An order is a handful of articles; fifty rows is a catalogue, and the list
 # the panel draws is bounded (invariant 20).
 ITEMS_MAX = 50
-ORDER_FILE_MAX_BYTES = 5 * 1024 * 1024
+# 10 MiB since «ЗВ-16» (P-215, 17.12.2026): a waybill photographed on a phone
+# and a scanned PDF of several sheets did not fit in 5. nginx lets 15m through
+# on /api/ (the multipart envelope rides on top), so this is the ceiling a
+# person meets, in this sentence.
+ORDER_FILE_MAX_BYTES = 10 * 1024 * 1024
+FILE_TOO_BIG = "Файл більший за 10 МБ. Зменшіть його або сфотографуйте ТТН."
+# The order's own papers (an invoice, a contract) are no waybill to photograph.
+PAPER_TOO_BIG = "Файл більший за 10 МБ. Зменшіть його або зробіть PDF."
 ORDER_FILES_MAX = 10
+# A truck's waybill scans: three live at most («ЗВ-6»). Since «ЗВ-16» a scan is
+# taken off, never deleted, and keeps its bytes for good («Ш»: nothing is
+# deleted), so the live three alone would let upload, take off and upload
+# again run without end, 10 MiB a time. Twelve in all, the ones taken off
+# included, bound a truck at about 120 MiB. The order's own papers need no
+# such bound: their delete is a real delete and their ten count every row.
+TRUCK_FILES_MAX = 3
+TRUCK_FILES_EVER_MAX = 12
+TRUCK_FILES_SPENT = (
+    f"До цієї відправки вже додано {TRUCK_FILES_EVER_MAX} файлів ТТН разом із прибраними, "
+    "більше не можна. Номер ТТН вписується й далі; щоб замінити файл, зверніться до програміста."
+)
 FILENAME_MAX = 160
 
 CUSTOMER_MAX = 120
@@ -1038,7 +1057,6 @@ REOPENED = "замовлення знову в роботі"
 # `uq_production_order_trucks_order_number` is the floor.
 
 WAYBILL_MAX = 40
-TRUCK_FILES_MAX = 3
 # T2 ★: the waybill is optional when the truck leaves -- the paper is often
 # written while it is loaded, and a refused press at the gate is worse than a
 # visible debt («ТТН не додано»). Setting this True makes it a refusal.
@@ -1395,7 +1413,7 @@ async def add_file(
     if not data:
         raise ValidationError("Файл порожній")
     if len(data) > ORDER_FILE_MAX_BYTES:
-        raise ValidationError("Файл до 5 МБ")
+        raise ValidationError(PAPER_TOO_BIG)
     content_type = sniff(data)
     if content_type is None:
         raise ValidationError("Файл має бути PDF, зображенням або документом Office")
@@ -1534,25 +1552,31 @@ async def add_truck_file(
     filename: str | None,
     data: bytes,
 ) -> ProductionOrderFile:
-    """A scan of the truck's waybill: three a truck, 5 MiB each, the type read from the bytes."""
+    """A scan of the waybill: three live and twelve in all a truck, 10 MiB each, typed by its bytes."""
     if not data:
         raise ValidationError("Файл порожній")
     if len(data) > ORDER_FILE_MAX_BYTES:
-        raise ValidationError("Файл до 5 МБ")
+        raise ValidationError(FILE_TOO_BIG)
     content_type = sniff(data)
     if content_type is None:
         raise ValidationError("Файл має бути PDF, зображенням або документом Office")
     order = await _locked_order(db, order_id)
     _assert_waybill_open(order)
     truck = await _order_truck(db, order, truck_id)
-    count = (
+    # Counted under the order's and the truck's row locks, so two uploads at
+    # once are counted one after the other. A file taken off («ЗВ-16») leaves
+    # the live three but stays in the lifetime twelve.
+    ever, live = (
         await db.execute(
-            select(func.count())
-            .select_from(ProductionOrderFile)
-            .where(ProductionOrderFile.truck_id == truck.id)
+            select(
+                func.count(ProductionOrderFile.id),
+                func.count(ProductionOrderFile.id).filter(ProductionOrderFile.voided_at.is_(None)),
+            ).where(ProductionOrderFile.truck_id == truck.id)
         )
-    ).scalar_one()
-    if count >= TRUCK_FILES_MAX:
+    ).one()
+    if ever >= TRUCK_FILES_EVER_MAX:
+        raise ConflictError(TRUCK_FILES_SPENT)
+    if live >= TRUCK_FILES_MAX:
         raise ConflictError("До однієї відправки можна додати не більше трьох файлів ТТН")
     name = safe_filename(filename, content_type)
     row = ProductionOrderFile(
@@ -1599,18 +1623,34 @@ async def truck_file_bytes(
     return row
 
 
-async def delete_truck_file(
-    db: AsyncSession, order_id: int, truck_id: int, file_id: int, actor: Worker
-) -> None:
-    """Only while the order is in work: a shipped order keeps its papers, as its files do."""
+async def void_truck_file(
+    db: AsyncSession, order_id: int, truck_id: int, file_id: int, actor: Worker, reason: str | None
+) -> ProductionOrderFile:
+    """«Прибрати» a waybill scan with its reason («ЗВ-16»): a status, never a delete.
+
+    The bytes stay and the file stays listed under its truck, struck through
+    with who took it off, when and why («Ш»: nothing is deleted); it leaves the
+    three a truck holds and the register's clip. While the order is in work
+    only, as the delete it replaces was: a shipped order keeps its papers.
+    """
+    text = _text(reason, VOID_REASON_MAX, f"Причина: до {VOID_REASON_MAX} символів")
+    if not text:
+        raise ValidationError("Вкажіть, чому прибираєте файл ТТН")
     order = await _locked_order(db, order_id)
     _assert_placed(order)
     truck = await _order_truck(db, order, truck_id)
     row = await _truck_file(db, order.id, truck.id, file_id)
-    name = row.filename
-    await db.delete(row)
-    _journal(db, actor, f"{truck_head(order, truck)}: видалено файл ТТН «{name}»")
+    if row.voided_at is not None:
+        raise ConflictError(
+            f"Цей файл уже прибрано: {row.voided_by_name or 'хтось інший'}, "
+            f"{day_words(to_kyiv(row.voided_at).date())}"
+        )
+    row.voided_at = now_kyiv()
+    row.voided_by_name = actor.full_name
+    row.void_reason = text
+    _journal(db, actor, f"{truck_head(order, truck)}: прибрано файл ТТН «{row.filename}»: {text}")
     await db.commit()
+    return row
 
 
 def hears_of_orders(worker: Worker, code: str) -> bool:

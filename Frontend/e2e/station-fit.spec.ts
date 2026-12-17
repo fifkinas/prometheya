@@ -4,7 +4,15 @@ import { fileURLToPath } from 'node:url';
 
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 
-import type { BatteryCard, ScanResult, StationView } from '../src/api/production.api.ts';
+import type {
+    BatteryCard,
+    LabelRunView,
+    ScanResult,
+    StationDayFeed,
+    StationOrder,
+    StationView,
+} from '../src/api/production.api.ts';
+import { makeLabelRun } from '../src/features/production/labelRunFixtures.ts';
 import { FLASH_TIMING } from '../src/features/stations/scanFlashCue.ts';
 import { makeScanResult, makeStationView } from '../src/features/stations/stationFixtures.ts';
 import { serialForPeople } from '../src/lib/serial.ts';
@@ -42,6 +50,10 @@ const OUT = process.env.STATION_FIT_DIR?.trim() || path.join(HERE, '.output', 's
 mkdirSync(OUT, { recursive: true });
 
 const VIEWPORTS = [
+    // «Р-27w-1» (P-217 W11): the 11" tablet on the assembly table with the
+    // browser's own bar, and the same tablet without the system's side bar.
+    { width: 962, height: 601 },
+    { width: 1006, height: 601 },
     { width: 1024, height: 768 },
     { width: 1280, height: 800 },
     { width: 1366, height: 768 },
@@ -208,6 +220,12 @@ interface StationCase {
     run?: Answer;
     /** Handed the station's socket, for a case that plays the server's pushes. */
     onSocket?: (ws: WebSocketRoute) => void;
+    /** «Р-27w-1»: «Мій день» (`GET /station/{code}/day`); an empty day when absent. */
+    day?: Answer;
+    /** «ДР-2»: the table's unfinished run, read on opening and followed by its id. */
+    tableRun?: LabelRunView;
+    /** The product list (`GET /batteries`); the two fixture cards when absent. */
+    batteries?: Answer;
 }
 
 /**
@@ -246,25 +264,35 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
                     history: null,
                 });
             } else if (method === 'GET' && pathname === '/api/v1/production/table-run') {
-                // «ДР-2»: no run of labels is open at this table.
-                answer = ok({ run: null });
+                // «ДР-2»: no run of labels is open at this table, unless the case has one.
+                answer = ok({ run: mock.tableRun ?? null });
+            } else if (method === 'GET' && /^\/api\/v1\/production\/runs\/\d+$/.test(pathname)) {
+                answer = mock.tableRun ? ok(mock.tableRun) : null;
+            } else if (
+                method === 'GET' &&
+                /^\/api\/v1\/production\/station\/[^/]+\/day$/.test(pathname)
+            ) {
+                answer =
+                    mock.day ?? ok({ person_id: BINDING.worker_id, rows: [], has_more: false });
             } else if (method === 'GET' && pathname === '/api/v1/production/batteries') {
-                answer = ok(
-                    CARDS.map((card) => ({
-                        id: String(card.id),
-                        name: card.name,
-                        norm: 40,
-                        weight: '2.9',
-                        manufacturer: null,
-                        cell_code: card.cell_code,
-                        display_name: null,
-                        norm_weld: null,
-                        cells_series: card.cells_series,
-                        cells_parallel: card.cells_parallel,
-                        media: card.media,
-                        color: card.color,
-                    })),
-                );
+                answer =
+                    mock.batteries ??
+                    ok(
+                        CARDS.map((card) => ({
+                            id: String(card.id),
+                            name: card.name,
+                            norm: 40,
+                            weight: '2.9',
+                            manufacturer: null,
+                            cell_code: card.cell_code,
+                            display_name: null,
+                            norm_weld: null,
+                            cells_series: card.cells_series,
+                            cells_parallel: card.cells_parallel,
+                            media: card.media,
+                            color: card.color,
+                        })),
+                    );
             } else if (method === 'GET' && pathname === '/api/v1/production/defect-reasons') {
                 answer = mock.defectOptions ?? ok({ reasons: [], stages: [] });
             } else if (
@@ -542,6 +570,7 @@ for (const viewport of VIEWPORTS) {
     for (const theme of THEMES) {
         const size = `${String(viewport.width)}x${String(viewport.height)}`;
         const name = (state: string) => `${size}-${theme}-${state}`;
+        const upright = viewport.height > viewport.width;
 
         test.describe(`${size} ${theme}`, () => {
             test.use({ viewport });
@@ -689,44 +718,56 @@ for (const viewport of VIEWPORTS) {
                 await proveOneScreen(page, name('station-locked'), 'station-root', unanswered);
             });
 
-            test('station: the assembly table with the run card open', async ({ page }) => {
-                const unanswered = await mockStation(page, {
-                    station: ok(assemblyBound()),
+            // «Р-27w-1» (P-217 W1): a held assembly table lying on its side is
+            // the desk; today's frame and its run card stay upright only.
+            if (upright) {
+                test('station: the assembly table with the run card open', async ({ page }) => {
+                    const unanswered = await mockStation(page, {
+                        station: ok(assemblyBound()),
+                    });
+                    await page.goto('/station/asm_1');
+                    // «СК-19»: nothing is picked after a load; the offer is one tap.
+                    await page
+                        .getByRole('button', { name: `Поточний на заводі: ${ARTICLE}` })
+                        .click();
+                    await expect(
+                        page.getByRole('group', { name: 'Звірте з тим, що на столі' }),
+                    ).toBeVisible();
+                    await expect(page.getByLabel('Кількість етикеток')).toBeVisible();
+                    await proveOneScreen(page, name('assembly-pick'), 'station-root', unanswered);
                 });
-                await page.goto('/station/asm_1');
-                // «СК-19»: nothing is picked after a load; the offer is one tap.
-                await page.getByRole('button', { name: `Поточний на заводі: ${ARTICLE}` }).click();
-                await expect(
-                    page.getByRole('group', { name: 'Звірте з тим, що на столі' }),
-                ).toBeVisible();
-                await expect(page.getByLabel('Кількість етикеток')).toBeVisible();
-                await proveOneScreen(page, name('assembly-pick'), 'station-root', unanswered);
-            });
 
-            test('station: the assembly table whose printer PC was removed', async ({ page }) => {
-                // «ПГ-1»: the longest sentence the server writes, whole in the
-                // body, its short form whole in the strip, the run card still
-                // on one screen with its print button.
-                const unanswered = await mockStation(page, {
-                    station: ok({ ...assemblyBound(), printer: PRINTER_REMOVED }),
-                });
-                await page.goto('/station/asm_1');
-                await page.getByRole('button', { name: `Поточний на заводі: ${ARTICLE}` }).click();
-                await expect(page.getByTestId('printer-not-ready')).toHaveText(
-                    PRINTER_REMOVED.detail ?? '',
-                );
-                await expect(page.getByTestId('printer-not-ready')).toBeInViewport({ ratio: 0.98 });
-                await expect(page.getByTestId('printer-strip')).toHaveText(
-                    PRINTER_REMOVED.short ?? '',
-                );
-                await expect(page.getByLabel('Кількість етикеток')).toBeVisible();
-                await proveOneScreen(
+                test('station: the assembly table whose printer PC was removed', async ({
                     page,
-                    name('assembly-printer-removed'),
-                    'station-root',
-                    unanswered,
-                );
-            });
+                }) => {
+                    // «ПГ-1»: the longest sentence the server writes, whole in the
+                    // body, its short form whole in the strip, the run card still
+                    // on one screen with its print button.
+                    const unanswered = await mockStation(page, {
+                        station: ok({ ...assemblyBound(), printer: PRINTER_REMOVED }),
+                    });
+                    await page.goto('/station/asm_1');
+                    await page
+                        .getByRole('button', { name: `Поточний на заводі: ${ARTICLE}` })
+                        .click();
+                    await expect(page.getByTestId('printer-not-ready')).toHaveText(
+                        PRINTER_REMOVED.detail ?? '',
+                    );
+                    await expect(page.getByTestId('printer-not-ready')).toBeInViewport({
+                        ratio: 0.98,
+                    });
+                    await expect(page.getByTestId('printer-strip')).toHaveText(
+                        PRINTER_REMOVED.short ?? '',
+                    );
+                    await expect(page.getByLabel('Кількість етикеток')).toBeVisible();
+                    await proveOneScreen(
+                        page,
+                        name('assembly-printer-removed'),
+                        'station-root',
+                        unanswered,
+                    );
+                });
+            }
 
             test('ВТК: free table, the login code is the work area', async ({ page }) => {
                 const unanswered = await mockStation(page, {
@@ -1222,25 +1263,11 @@ for (const viewport of EYE_VIEWPORTS) {
 // The pilot tablet (SM-X200, Chrome, landscape) is 1280 CSS px wide and less
 // than 700 high, how much less depends on the browser's bars: so a range.
 
+// «Р-27w-1» (P-217 W1): on a screen lying on its side a held assembly table
+// is the desk (its own cases below), so today's confirm card is met upright
+// only: the 11" tablet turned, and the portrait tablet of «СК-17».
 const CONFIRM_VIEWPORTS = [
-    { width: 1280, height: 560 },
-    { width: 1280, height: 600 },
-    { width: 1280, height: 640 },
-    { width: 1280, height: 700 },
-    { width: 1280, height: 800 },
-    { width: 1024, height: 600 },
-    // The 11" tablet on the plant's assembly table, with the browser's own bar («Р-27x»).
-    { width: 962, height: 601 },
-    // Past the six of P-178 D4: the height the director's video shows (the
-    // quantity still under the ticks, so over 700), and the floor of D1.
-    { width: 1280, height: 720 },
-    { width: 1024, height: 560 },
-    // The bigger screens: the station scale grows with them, so they were as full.
-    { width: 1024, height: 768 },
-    { width: 1366, height: 768 },
-    { width: 1440, height: 900 },
-    { width: 1920, height: 1080 },
-    { width: 1280, height: 1024 },
+    { width: 601, height: 962 },
     { width: 800, height: 1280 },
 ] as const;
 
@@ -1506,45 +1533,565 @@ for (const viewport of CONFIRM_VIEWPORTS) {
     });
 }
 
-test.describe('confirm card under the floor («Р-27t»)', () => {
-    test.use({
-        viewport: { width: 1280, height: 440 },
-        deviceScaleFactor: 1.5,
-        isMobile: true,
-        hasTouch: true,
-    });
+/*
+ * «Р-27w-1» (P-217 W11): the assembly desk, the frame of a held assembly
+ * table on a screen lying on its side. Each of its fourteen states is proven
+ * at every landscape size of VIEWPORTS in both themes: nothing scrolls,
+ * nothing is cut, no text under 18 px, no target under 48 px, at most one
+ * filled button. At 962×601 in the light theme each state is also saved for
+ * the eye into DESK_SHOTS_DIR, numbered in the order of the pictures.
+ */
 
-    test('the body scrolls as one box, the check rows never alone', async ({ page }) => {
-        await useTheme(page, 'dark');
-        await openConfirm(page, {
-            state: 'under-the-floor',
-            photo: true,
-            warning: true,
-            printerOff: true,
-            refusal: false,
-        });
-        const numbers = await measureConfirm(page);
-        const body = page.getByTestId('run-checks').locator('xpath=..');
-        const bar = await body.evaluate((e) => ({
-            // 12 px of drawn scrollbar; 0 where the browser was started with none.
-            width: (e as HTMLElement).offsetWidth - e.clientWidth,
-            rest: e.scrollHeight - e.clientHeight,
-        }));
-        const name = 'confirm-under-the-floor';
-        await page.screenshot({ path: path.join(OUT, `${name}.png`) });
-        writeFileSync(path.join(OUT, `${name}.json`), JSON.stringify({ ...numbers, bar }, null, 1));
+const DESK_SHOTS = process.env.DESK_SHOTS_DIR?.trim() || path.join(OUT, 'desk');
+mkdirSync(DESK_SHOTS, { recursive: true });
 
-        expect(bar.rest).toBeGreaterThan(0);
-        expect(numbers.scrolls).toHaveLength(1);
-        if (!numbers.checks) throw new Error('the checks area is missing');
-        expect(numbers.checks.scrollHeight).toBeLessThanOrEqual(numbers.checks.clientHeight);
-        // A finger's scroll of the one box reaches the last row and the way out.
-        for (const part of [
-            page.getByRole('checkbox').last(),
-            page.getByRole('button', { name: 'Ні, інший виріб' }),
-        ]) {
-            await part.scrollIntoViewIfNeeded();
-            await expect(part).toBeInViewport({ ratio: 0.98 });
-        }
+const DESK_DAY: NonNullable<StationView['day']> = {
+    percent: null,
+    runs: [],
+    remaining: null,
+    norm_missing: true,
+    norm: null,
+    done: null,
+    article: null,
+    tempo_seconds: null,
+    assembled: 1110,
+};
+
+const LONG_NAME = 'Новохатська-Костянтинопольська Олександра-Вікторія';
+
+/** The held assembly table as the desk meets it: a break ahead, the day so far. */
+const deskView = (over: Partial<StationView> = {}): StationView => {
+    const view = assemblyBound();
+    return {
+        ...view,
+        workplace: { ...view.workplace, label_uk: 'Місце Збирання 1_1' },
+        cells_from: 'Samsung',
+        day: DESK_DAY,
+        next_break: {
+            name: 'Обід',
+            starts: '2026-12-17T12:00:00+02:00',
+            ends: '2026-12-17T12:30:00+02:00',
+            minutes_left: 38,
+            now: false,
+        },
+        ...over,
+    };
+};
+
+const CUSTOMERS = ['Замовник 1', 'Склад', 'Замовник 2', 'Замовник 3', 'Замовник 4'];
+
+/** `count` orders of one item each, the two articles in turn; `printed` of them fully printed. */
+function deskOrders(count: number, printed = 0): StationOrder[] {
+    return Array.from({ length: count }, (_, i) => {
+        const card = i % 2 === 0 ? CARD : SAMSUNG_CARD;
+        const quantity = 500 + i * 250;
+        const done = i >= count - printed;
+        return {
+            id: 2 + i,
+            customer: CUSTOMERS[i % CUSTOMERS.length] ?? 'Замовник',
+            external_number: null,
+            due_date: '2026-12-31',
+            stock: null,
+            items: [
+                {
+                    battery_id: card.id,
+                    article: card.name,
+                    quantity,
+                    made: done ? quantity : 120 + i * 10,
+                    remaining: done ? 0 : quantity - 120 - i * 10,
+                    battery: card,
+                    fit_warning: null,
+                },
+            ],
+        };
     });
+}
+
+const ordersOf = (orders: StationOrder[]): Answer =>
+    ok({ mode: 'both', label_run_default_quantity: 10, orders });
+
+const DESK_REASONS = ok({
+    reasons: [
+        { id: 1, code: 'Пошкоджений корпус' },
+        { id: 2, code: 'Погана пайка' },
+        { id: 3, code: 'Невірна полярність' },
+        { id: 4, code: 'Брак комірки' },
+        { id: 5, code: 'Обрив провідника' },
+        { id: 6, code: 'Інше' },
+    ],
+    stages: ['Збірка', 'Зварювання', 'Паяння', 'ВТК'],
 });
+
+/** A whole day at one table, newest first, and a little at another. */
+function dayFeed(): StationDayFeed {
+    const at = (hm: string) => `2026-12-17T${hm}:00+02:00`;
+    const row = (over: Partial<StationDayFeed['rows'][number]>) => ({
+        at: at('11:52'),
+        until: null,
+        kind: 'run' as const,
+        table_code: 'asm_1',
+        other_table: false,
+        count: null,
+        article: null,
+        battery_name: null,
+        first_number: null,
+        last_number: null,
+        reason: null,
+        ...over,
+    });
+    return {
+        person_id: BINDING.worker_id,
+        has_more: true,
+        rows: [
+            row({ at: at('11:52'), kind: 'scans', count: 14, article: CARD.name }),
+            row({
+                at: at('11:40'),
+                kind: 'run',
+                count: 20,
+                article: CARD.name,
+                first_number: '0000002873',
+                last_number: '0000002892',
+            }),
+            row({
+                at: at('11:31'),
+                kind: 'defect',
+                first_number: '0000002808',
+                reason: 'Пошкоджений корпус',
+            }),
+            row({ at: at('10:15'), until: at('10:30'), kind: 'break' }),
+            row({
+                at: at('09:58'),
+                kind: 'scans',
+                count: 6,
+                article: SAMSUNG_CARD.name,
+                other_table: true,
+                table_code: 'asm_2',
+            }),
+            row({ at: at('09:40'), kind: 'seat_out', table_code: 'asm_2', other_table: true }),
+            row({ at: at('08:02'), kind: 'seat_in' }),
+            row({ at: at('08:00'), kind: 'seat_in', table_code: 'asm_2', other_table: true }),
+        ],
+    };
+}
+
+/** A run of 40 labels with 12 out of the printer and one in hand; stopped when asked. */
+function deskRun(stopped: boolean): LabelRunView {
+    const states = Array.from({ length: 40 }, (_, i) =>
+        i < 12 ? 'printed' : i === 12 && !stopped ? 'sent' : 'queued',
+    );
+    return makeLabelRun(states, {
+        run_id: 601,
+        workplace_code: 'asm_1',
+        workplace_label: 'Місце Збирання 1_1',
+        battery_id: CARD.id,
+        battery_name: CARD.name,
+        order_id: 2,
+        ...(stopped
+            ? {
+                  state: 'stopped',
+                  stop_detail: RUN_REFUSAL,
+              }
+            : {}),
+    });
+}
+
+interface DeskMeasure {
+    /** Boxes in the desk whose content is taller or wider than they are. */
+    scrolls: string[];
+    /** Parts not whole inside every box that clips them, and text cut by an ellipsis. */
+    cut: string[];
+    /** Text drawn under 18 px. */
+    small: string[];
+    /** Things to press under 48 px either way. */
+    thin: string[];
+    /** Filled buttons; the order rows wear their article's colour and do not count. */
+    filled: string[];
+}
+
+/** The promises of P-217 W3 and W11, read in the page. */
+async function measureDesk(page: Page): Promise<DeskMeasure> {
+    return page.evaluate(() => {
+        const desk = document.querySelector('[data-testid="station-desk"]');
+        const out: DeskMeasure = { scrolls: [], cut: [], small: [], thin: [], filled: [] };
+        if (!desk) {
+            out.cut.push('the desk is missing');
+            return out;
+        }
+        const label = (element: Element) =>
+            `${element.tagName.toLowerCase()} «${(element.textContent ?? '').trim().slice(0, 40)}»`;
+        const shown = (element: Element) => {
+            const rect = element.getBoundingClientRect();
+            if (rect.width < 2 || rect.height < 2) return false;
+            for (let at: Element | null = element; at; at = at.parentElement) {
+                const style = getComputedStyle(at);
+                if (style.display === 'none' || style.visibility === 'hidden') return false;
+            }
+            return true;
+        };
+        for (const element of Array.from(desk.querySelectorAll('*'))) {
+            if (!shown(element)) continue;
+            const style = getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+            const html = element as HTMLElement;
+            if (
+                ['auto', 'scroll'].includes(style.overflowY) &&
+                html.scrollHeight > html.clientHeight + 1
+            ) {
+                out.scrolls.push(label(element));
+            }
+            // Text that ends in «…»: one line wider than its box, or more
+            // lines than its clamp. (A one-line box is measured across only,
+            // and a clamp by whole lines: a descender or an accent past the
+            // line box is drawn, not cut.)
+            if (style.textOverflow === 'ellipsis' && html.scrollWidth > html.clientWidth + 1) {
+                out.cut.push(`${label(element)} ellipsis`);
+            }
+            const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
+            if (
+                style.webkitLineClamp !== 'none' &&
+                html.scrollHeight > html.clientHeight + line / 2
+            ) {
+                out.cut.push(
+                    `${label(element)} clamped by ${html.scrollHeight - html.clientHeight}px`,
+                );
+            }
+            for (
+                let parent = element.parentElement;
+                parent && parent !== desk.parentElement;
+                parent = parent.parentElement
+            ) {
+                const around = getComputedStyle(parent);
+                if (around.overflowX === 'visible' && around.overflowY === 'visible') continue;
+                const box = parent.getBoundingClientRect();
+                const outsideX =
+                    around.overflowX !== 'visible' &&
+                    (rect.left < box.left - 1 || rect.right > box.right + 1);
+                const outsideY =
+                    around.overflowY !== 'visible' &&
+                    (rect.top < box.top - 1 || rect.bottom > box.bottom + 1);
+                if (outsideX || outsideY) {
+                    out.cut.push(`${label(element)} outside ${label(parent)}`);
+                    break;
+                }
+            }
+            const text = Array.from(element.childNodes).some(
+                (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? '').trim(),
+            );
+            if (text && element.closest('svg') === null && parseFloat(style.fontSize) < 17.5) {
+                out.small.push(`${label(element)} ${style.fontSize}`);
+            }
+            if (
+                element.matches(
+                    'button, a[href], input, select, textarea, [role="button"], [role="checkbox"]',
+                ) &&
+                (rect.width < 47.5 || rect.height < 47.5)
+            ) {
+                out.thin.push(
+                    `${label(element)} ${String(Math.round(rect.width))}×${String(Math.round(rect.height))}`,
+                );
+            }
+            if (element.matches('[data-filled]:not([data-tint])')) out.filled.push(label(element));
+        }
+        return out;
+    });
+}
+
+interface DeskState {
+    /** The order of the pictures, for the file's number. */
+    n: number;
+    state: string;
+    mock: () => StationCase;
+    /** What the person does after the screen opens, and what proves they got there. */
+    reach: (page: Page) => Promise<void>;
+    /** Done after the routes are mocked, before the page opens. */
+    before?: (page: Page) => Promise<void>;
+}
+
+const deskReady = async (page: Page) => {
+    await expect(page.getByTestId('station-desk')).toBeVisible();
+    await expect(page.getByTestId('station-person')).toBeVisible();
+};
+
+/** «Р-27w-1»: the articles on the plant's battery cards on 16.12.2026, by maker. */
+const PLANT_ARTICLES: readonly { name: string; maker: string; cell: string }[] = [
+    ...['3S6P', '5S1P', '6S3P', '6S4P', '6S5P', '6S6P', '8S3P', '8S4P'].map((pack) => ({
+        name: `PRO-${pack}-21700-50S-01`,
+        maker: '50S',
+        cell: '50S',
+    })),
+    { name: 'PRO-6S3P-21700-50S-02', maker: '50S', cell: '50S' },
+    ...['2S4P', '3S9P', '6S3P', '8S3P', '8S4P'].map((pack) => ({
+        name: `PRO-${pack}-21700-EVE50E-01`,
+        maker: 'EVE',
+        cell: 'EVE50E',
+    })),
+    { name: 'PRO-3S4P-21700-EVE50PL-01', maker: 'EVE', cell: 'EVE50PL' },
+    { name: 'PRO-6S3P-21700-EVE50E-01 (стрлк)', maker: 'EVE', cell: 'EVE50E' },
+];
+
+function stationArticle(article: (typeof PLANT_ARTICLES)[number], index: number) {
+    return {
+        id: String(500 + index),
+        name: article.name,
+        norm: 40,
+        weight: '2.9',
+        manufacturer: article.maker,
+        cell_code: article.cell,
+        display_name: null,
+        norm_weld: null,
+    };
+}
+
+const DESK_STATES: readonly DeskState[] = [
+    {
+        n: 1,
+        state: 'orders-3',
+        mock: () => ({ station: ok(deskView()), orders: ordersOf(deskOrders(3)) }),
+        reach: async (page) => {
+            await expect(
+                page.getByRole('list', { name: 'Замовлення в роботі' }).getByRole('listitem'),
+            ).toHaveCount(3);
+        },
+    },
+    {
+        n: 2,
+        state: 'orders-8',
+        mock: () => ({ station: ok(deskView()), orders: ordersOf(deskOrders(8, 1)) }),
+        reach: async (page) => {
+            await expect(page.getByRole('button', { name: /^Ще \d+ замовлен/ })).toBeVisible();
+        },
+    },
+    {
+        n: 3,
+        state: 'product',
+        mock: () => ({ station: ok(deskView()), orders: ordersOf(deskOrders(3)) }),
+        reach: async (page) => {
+            await page
+                .getByRole('list', { name: 'Замовлення в роботі' })
+                .getByRole('button')
+                .first()
+                .click();
+            await expect(page.getByRole('checkbox')).toHaveCount(3);
+        },
+    },
+    {
+        n: 4,
+        state: 'products',
+        mock: () => ({ station: ok(deskView()), orders: ordersOf(deskOrders(3)) }),
+        reach: async (page) => {
+            await page.getByRole('button', { name: 'За виробом' }).click();
+            await expect(page.getByRole('heading', { name: 'Оберіть виріб' })).toBeVisible();
+        },
+    },
+    {
+        // The plant's sixteen articles of 16.12.2026, nine of one maker and
+        // seven of the other: each maker in its own column, every article on
+        // one line (picture 04 of «Экраны до и после»).
+        n: 15,
+        state: 'products-16',
+        mock: () => ({
+            station: ok(deskView()),
+            orders: ordersOf(deskOrders(3)),
+            batteries: ok(PLANT_ARTICLES.map(stationArticle)),
+        }),
+        reach: async (page) => {
+            await page.getByRole('button', { name: 'За виробом' }).click();
+            await expect(page.getByRole('heading', { name: 'Оберіть виріб' })).toBeVisible();
+            await expect(page.getByText('Комірки 50S')).toBeVisible();
+            await expect(page.getByText('Комірки EVE')).toBeVisible();
+        },
+    },
+    {
+        n: 5,
+        state: 'after-print',
+        mock: () => ({
+            // The page opened after the print: the batch is the server's, the
+            // article is the table's last.
+            station: ok(
+                deskView({
+                    batch: LAST_RUN,
+                    table_last_battery: {
+                        id: CARD.id,
+                        name: CARD.name,
+                        display_name: null,
+                        at: '2026-12-17T09:41:00+02:00',
+                    },
+                }),
+            ),
+            orders: ordersOf(deskOrders(3)),
+        }),
+        reach: async (page) => {
+            await expect(page.getByRole('button', { name: 'Друкувати ще' })).toBeVisible();
+        },
+    },
+    {
+        n: 6,
+        state: 'run',
+        mock: () => ({
+            station: ok(deskView()),
+            orders: ordersOf(deskOrders(3)),
+            tableRun: deskRun(false),
+        }),
+        reach: async (page) => {
+            await expect(page.getByRole('region', { name: 'Друк наклейок' })).toBeVisible();
+        },
+    },
+    {
+        n: 7,
+        state: 'run-stopped',
+        mock: () => ({
+            station: ok(deskView()),
+            orders: ordersOf(deskOrders(3)),
+            tableRun: deskRun(true),
+        }),
+        reach: async (page) => {
+            await expect(page.getByRole('region', { name: 'Друк наклейок' })).toBeVisible();
+        },
+    },
+    {
+        n: 8,
+        state: 'defect-1',
+        mock: () => ({
+            station: ok(deskView()),
+            orders: ordersOf(deskOrders(3)),
+            defectOptions: DESK_REASONS,
+        }),
+        reach: async (page) => {
+            await page.getByRole('button', { name: 'Брак', exact: true }).click();
+            await expect(page.getByText('Відскануйте етикетку бракованого виробу')).toBeVisible();
+        },
+    },
+    {
+        n: 9,
+        state: 'defect-2',
+        mock: () => ({
+            station: ok(deskView()),
+            orders: ordersOf(deskOrders(3)),
+            defectOptions: DESK_REASONS,
+        }),
+        reach: async (page) => {
+            await page.getByRole('button', { name: 'Брак', exact: true }).click();
+            await page.getByRole('button', { name: 'Ввести номер' }).click();
+            await page.getByLabel('Номер етикетки').fill('2808');
+            await page.getByRole('button', { name: 'Далі' }).click();
+            await page.getByRole('button', { name: 'Пошкоджений корпус', exact: true }).click();
+            await expect(
+                page.getByRole('button', { name: 'Пошкоджений корпус', exact: true }),
+            ).toHaveAttribute('aria-pressed', 'true');
+        },
+    },
+    {
+        n: 10,
+        state: 'day',
+        mock: () => ({
+            station: ok(deskView()),
+            orders: ordersOf(deskOrders(3)),
+            day: ok(dayFeed()),
+        }),
+        reach: async (page) => {
+            await page.getByRole('button', { name: 'Мій день' }).click();
+            await expect(page.getByRole('list', { name: 'Мій день' })).toBeVisible();
+        },
+    },
+    {
+        n: 11,
+        state: 'day-empty',
+        mock: () => ({
+            station: ok(deskView({ day: { ...DESK_DAY, assembled: 0 } })),
+            orders: ordersOf(deskOrders(3)),
+        }),
+        reach: async (page) => {
+            await page.getByRole('button', { name: 'Мій день' }).click();
+            await expect(page.getByRole('heading', { name: 'Мій день' })).toBeVisible();
+            await expect(page.getByText('Сьогодні ще нічого не зроблено').first()).toBeVisible();
+        },
+    },
+    {
+        n: 12,
+        state: 'printer-fault',
+        mock: () => ({
+            station: ok(deskView({ printer: PRINTER_OFF })),
+            orders: ordersOf(deskOrders(3)),
+        }),
+        reach: async (page) => {
+            await expect(page.getByTestId('printer-strip')).toHaveText(PRINTER_OFF.folded ?? '');
+        },
+    },
+    {
+        n: 13,
+        state: 'server-silent',
+        mock: () => ({ station: ok(deskView()), orders: ordersOf(deskOrders(3)) }),
+        before: async (page) => {
+            // The server stops answering: the beat and the scan go nowhere.
+            await page.route(
+                (url) =>
+                    url.pathname.endsWith('/pc-beat') || url.pathname === '/api/v1/production/scan',
+                (route) => route.abort('internetdisconnected'),
+            );
+        },
+        reach: async (page) => {
+            await wedgeScan(page, '0000014430');
+            await expect(page.getByTestId('desk-notice')).toContainText('Черга: 1');
+        },
+    },
+    {
+        n: 14,
+        state: 'long-name',
+        mock: () => ({
+            station: ok(
+                deskView({
+                    binding: { ...BINDING, full_name: LONG_NAME, post_label: 'Збиральник' },
+                }),
+            ),
+            orders: ordersOf(deskOrders(3)),
+        }),
+        reach: async (page) => {
+            await expect(page.getByTestId('station-person')).toContainText('Олександра-Вікторія');
+        },
+    },
+];
+
+for (const viewport of VIEWPORTS.filter((v) => v.width > v.height)) {
+    for (const theme of THEMES) {
+        const size = `${String(viewport.width)}x${String(viewport.height)}`;
+
+        test.describe(`desk ${size} ${theme} («Р-27w-1»)`, () => {
+            test.use({ viewport });
+
+            test.beforeEach(async ({ page }) => {
+                await useTheme(page, theme);
+            });
+
+            for (const desk of DESK_STATES) {
+                test(`the desk: ${desk.state}`, async ({ page }) => {
+                    const unanswered = await mockStation(page, desk.mock());
+                    await desk.before?.(page);
+                    await page.goto('/station/asm_1');
+                    await deskReady(page);
+                    await desk.reach(page);
+                    await flashGone(page);
+
+                    const numbers = await measureDesk(page);
+                    const name = `${size}-${theme}-desk-${desk.state}`;
+                    writeFileSync(
+                        path.join(OUT, `${name}-desk.json`),
+                        JSON.stringify(numbers, null, 1),
+                    );
+                    if (size === '962x601' && theme === 'light') {
+                        const n = String(desk.n).padStart(2, '0');
+                        await page.screenshot({
+                            path: path.join(DESK_SHOTS, `${n}-${desk.state}.png`),
+                        });
+                    }
+                    await proveOneScreen(page, name, 'station-root', unanswered);
+
+                    expect(numbers.scrolls, 'boxes that scroll').toEqual([]);
+                    expect(numbers.cut, 'parts cut').toEqual([]);
+                    expect(numbers.small, 'text under 18 px').toEqual([]);
+                    expect(numbers.thin, 'targets under 48 px').toEqual([]);
+                    expect(numbers.filled.length, numbers.filled.join(', ')).toBeLessThanOrEqual(1);
+                });
+            }
+        });
+    }
+}

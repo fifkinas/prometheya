@@ -645,6 +645,15 @@ export const productionKeys = {
     stationOrders: (code: string) => ['production', 'station-orders', code] as const,
     /** «ДР-2»: a table's unfinished label run (GET /production/table-run), read on opening. */
     tableRun: (code: string) => ['production', 'table-run', code] as const,
+    /**
+     * «Р-27w-1»: a page of «Мій день» at a table (GET /production/station/{code}/day).
+     * The seated person is part of the key: a table is shared, and a page
+     * cached under one person is never another's. `stationDayAll` is the
+     * prefix a scan or a print refreshes, and a seat change removes.
+     */
+    stationDayAll: (code: string) => ['production', 'station-day', code] as const,
+    stationDay: (code: string, personId: number | null, before: string | null, limit: number) =>
+        ['production', 'station-day', code, personId ?? 0, before ?? '', limit] as const,
     /** «ДР-2»: the phone's twin (GET /production/my-table/run). */
     myTableRun: () => ['production', 'my-table', 'run'] as const,
     /**

@@ -384,6 +384,13 @@ export const OrderFileSchema = z.object({
     size_bytes: z.number().int(),
     uploaded_by_name: z.string(),
     uploaded_at: z.string().nullable(),
+    /**
+     * «ЗВ-16»: a waybill scan taken off with its reason. It stays listed, struck
+     * through; absent from an older server, which deleted it instead.
+     */
+    voided_at: z.string().nullish(),
+    voided_by_name: z.string().nullish(),
+    void_reason: z.string().nullish(),
 });
 export type OrderFile = z.infer<typeof OrderFileSchema>;
 
@@ -554,8 +561,12 @@ export interface OrderDraft {
 export type OrderFileKind = 'invoice' | 'other';
 
 /** The route's own ceiling and sentence, so the browser refuses a big file in a second. */
-export const ORDER_FILE_MAX_BYTES = 5 * 1024 * 1024;
-const FILE_TOO_LARGE = 'Файл до 5 МБ — зменште його або зробіть PDF';
+/** The server's ceiling for one paper, 10 MiB since «ЗВ-16» (`ORDER_FILE_MAX_BYTES`). */
+export const ORDER_FILE_MAX_BYTES = 10 * 1024 * 1024;
+/** The server's own sentence for a waybill scan over it (`order_service.FILE_TOO_BIG`). */
+export const FILE_TOO_LARGE = 'Файл більший за 10 МБ. Зменшіть його або сфотографуйте ТТН.';
+/** The same for the order's own papers (`order_service.PAPER_TOO_BIG`). */
+export const PAPER_TOO_LARGE = 'Файл більший за 10 МБ. Зменшіть його або зробіть PDF.';
 
 interface Envelope {
     status: string;
@@ -750,7 +761,7 @@ export const ordersApi = {
         return validate(OrderDetailSchema, res.data, 'orders/trucks/waybill');
     },
 
-    /** «Додати файл»: a scan of a truck's waybill, the same 5 MB ceiling as the order's papers. */
+    /** «Додати файл»: a scan of a truck's waybill, the same 10 MB ceiling as the order's papers. */
     attachWaybill: async (id: number, truckId: number, file: File): Promise<OrderFile> => {
         const res = await api.upload<Envelope>(`${BASE}/${id}/trucks/${truckId}/files`, file, {
             maxBytes: ORDER_FILE_MAX_BYTES,
@@ -759,11 +770,22 @@ export const ordersApi = {
         return validate(OrderFileSchema, res.data, 'orders/trucks/files');
     },
 
-    downloadWaybill: (id: number, truckId: number, file: OrderFile) =>
+    downloadWaybill: (id: number, truckId: number, file: Pick<OrderFile, 'id' | 'filename'>) =>
         api.download(`${BASE}/${id}/trucks/${truckId}/files/${file.id}`, file.filename),
 
-    removeWaybill: (id: number, truckId: number, fileId: number) =>
-        api.delete(`${BASE}/${id}/trucks/${truckId}/files/${fileId}`),
+    /** «Прибрати» a waybill scan with its reason («ЗВ-16»): kept, struck through, never deleted. */
+    voidWaybill: async (
+        id: number,
+        truckId: number,
+        fileId: number,
+        reason: string,
+    ): Promise<OrderFile> => {
+        const res = await api.post<Envelope>(
+            `${BASE}/${id}/trucks/${truckId}/files/${fileId}/void`,
+            { reason },
+        );
+        return validate(OrderFileSchema, res.data, 'orders/trucks/files/void');
+    },
 
     /** «Скасувати» a shipment row with its reason; a closed order owed something reopens. */
     voidShipment: async (id: number, shipmentId: number, reason: string): Promise<OrderDetail> => {
@@ -776,7 +798,7 @@ export const ordersApi = {
     attach: async (id: number, file: File, kind: OrderFileKind): Promise<OrderFile> => {
         const res = await api.upload<Envelope>(`${BASE}/${id}/files?kind=${kind}`, file, {
             maxBytes: ORDER_FILE_MAX_BYTES,
-            tooLarge: FILE_TOO_LARGE,
+            tooLarge: PAPER_TOO_LARGE,
         });
         return validate(OrderFileSchema, res.data, 'orders/files');
     },

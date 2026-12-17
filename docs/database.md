@@ -1271,6 +1271,9 @@ is. «Ш-3» applied them site by site with no migration; the columns two sites 
   catalogue media, an order file, a plant break in `work_breaks`) is retired (`is_active` / `is_retired`) while history names it, and
   deleted only when nothing does. A RESTRICT key refuses by itself; a name kept as text (no key) is
   refused by the service with «Є записи історії з … : виведіть … замість видалення».
+- **A truck's waybill scan** («ЗВ-16», `c3e8f1a6b924`) is history: «Прибрати» marks it
+  (`voided_at`, `voided_by_name`, `void_reason`) and it stays listed, struck through, and still
+  opens; the `DELETE` of «ЗВ-6» answers 405.
 
 **A person** is archived, never deleted: `DELETE /admin/worker/{id}` defaults to `mode=archive`,
 `mode=delete` answers 422 «Людей не видаляють — архівуйте з причиною. Архівна картка зберігає всю
@@ -3434,6 +3437,16 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
 - **Repair, then constrain (invariant 10).** The order's columns are adopted where somebody added them by hand: a mark that is NULL, on an order not shipped or with no reason is taken off; a reason with no mark, a kind off the list or on an order not cancelled, an archive mark on an order in work and an archiver who is no card are cleared. Each is counted in the deploy log. The drafts' table is new and is not adopted.
 - **Down** counts the drafts, the closes by hand, the kinds and the archive marks it forgets. An order closed by hand stays `shipped`.
 - **Proof.** `scripts/check_migration_repairs.py` [92/93]: every CHECK and key bites at head; down; the order's columns made by hand with one of each wrong thing; up repairs and counts each, the one honest close stays, and all of it bites again.
+
+## A waybill file up to 10 MiB, taken off with its reason (`production_order_files.voided_at`, `c3e8f1a6b924`)
+
+«ЗВ-16», 17.12.2026 (plan P-215 «DESIGN 16.12.2026»). One migration after `a9c4e7b2d815`. The rules: `docs/orders.md` «The waybill in the register».
+
+- **`ck_production_order_files_size`** goes from 5 MiB to 10 MiB (`size_bytes BETWEEN 1 AND 10485760`): a waybill photographed on a phone and a scanned PDF of several sheets did not fit. The service's `ORDER_FILE_MAX_BYTES` and the routes' read limit move with it; nginx lets 15m through on `/api/`. Its sentence in `CONSTRAINT_MESSAGES` names the new limit.
+- **`voided_at`** TIMESTAMPTZ, **`voided_by_name`** VARCHAR(120), **`void_reason`** VARCHAR(300): «Прибрати» on a truck's scan is a status, never a delete («Ш»). `ck_production_order_files_void`: a live file carries no mark and no reason; a mark stands only on a truck's file (`truck_id IS NOT NULL`) and carries a reason that is not blank. The order's own papers keep their `DELETE` (a dictionary row by «Ш»), so the mark is refused on them.
+- **Repair, then constrain (invariant 10).** The columns are adopted `IF NOT EXISTS`; a mark on a file with no truck, a mark without a reason and a reason without a mark are taken off (the file stays live, as the code before read it), each counted in the deploy log; the size CHECK is dropped and made again.
+- **Down** counts the scans taken off that come back live and drops the columns. The 5 MiB CHECK comes back `NOT VALID` when a file above 5 MiB is stored, so no bytes are lost and the count is in the log; every new row meets it.
+- **Proof.** `scripts/check_migration_repairs.py` [93/94]: both CHECKs bite at head; down, the scan comes back live and the 7 MiB one stays under the NOT VALID CHECK (an UPDATE of that row is checked again, so nothing below touches it); below, the columns made by hand with one wrong thing each; up repairs and counts each, and both CHECKs bite again.
 
 ## Indexes and performance
 

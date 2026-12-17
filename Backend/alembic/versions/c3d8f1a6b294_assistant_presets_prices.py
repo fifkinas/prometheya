@@ -1,7 +1,7 @@
 """The assistant's three presets, its models with their prices, the money of each answer («ПМ-3», P-214)
 
 Revision ID: c3d8f1a6b294
-Revises: a9c4e7b2d815
+Revises: c3e8f1a6b924
 Create Date: 2026-12-17
 
 The composer's «Модель» and «Рівень роздумів» give way to three presets
@@ -67,7 +67,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "c3d8f1a6b294"
-down_revision: str | Sequence[str] | None = "a9c4e7b2d815"
+down_revision: str | Sequence[str] | None = "c3e8f1a6b924"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

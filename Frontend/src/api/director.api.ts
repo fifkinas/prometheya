@@ -754,6 +754,16 @@ export const DebtByRateSchema = z.object({
 });
 export type DebtByRate = z.infer<typeof DebtByRateSchema>;
 
+/** «Р-27y»: one shipped day as the pay read names it (`exported_day.shipped_days`). */
+export const ShippedDaySchema = z.object({
+    exported_at: z.string().nullable(),
+    triggered_by_name: z.string().nullable(),
+    revision: z.number().nullable(),
+    next_revision: z.number(),
+    file_name: z.string().nullable(),
+});
+export type ShippedDay = z.infer<typeof ShippedDaySchema>;
+
 export const WorkerPaymentsSchema = z.object({
     worker: z.object({
         id: z.number(),
@@ -773,7 +783,9 @@ export const WorkerPaymentsSchema = z.object({
      * dictionary is ABSENCE_REASONS on this side. Month-bounded, unlike the
      * debt: an absence owes nothing and only explains a gap that is on screen.
      */
-    absences: z.array(z.object({ date: z.string(), reason: z.string() })),
+    absences: z.array(
+        z.object({ date: z.string(), reason: z.string(), exported: z.boolean().optional() }),
+    ),
     /**
      * Every unpaid day ever, oldest first. What «Оплатити зараз» offers — an
      * `untracked` one too («БХ-5»): paying an old day stays possible.
@@ -791,6 +803,14 @@ export const WorkerPaymentsSchema = z.object({
         oldest: z.string().nullable(),
         by_rate: z.array(DebtByRateSchema),
     }),
+    /**
+     * «Р-27y» (P-228 D3): the dates on screen that are on Drive, each with what
+     * the «Х-9» confirmation says first, so the pay window stands it open at
+     * once. Office only; absent from an older server.
+     */
+    shipped_days: z.record(z.string(), ShippedDaySchema).optional(),
+    /** «Р-27y»: whether this reader may change a shipped day (`correct_exported_day`). */
+    may_correct_exported: z.boolean().optional(),
 });
 export type WorkerPayments = z.infer<typeof WorkerPaymentsSchema>;
 

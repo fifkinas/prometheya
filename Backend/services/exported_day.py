@@ -26,6 +26,7 @@ So every director attendance writer, and the supervisor branch of
 """
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -39,7 +40,7 @@ from core.logger import logger
 from core.permissions import Permission
 from core.security import permissions_for
 from core.timeutils import to_kyiv
-from database.models import Shift, Worker
+from database.models import DayExport, Shift, Worker
 from services.director_day_export import (
     day_unlocked_notice,
     get_day_export_state,
@@ -116,6 +117,59 @@ async def day_is_exported(db: AsyncSession, work_date: date) -> bool:
 
 def may_correct(actor: Worker) -> bool:
     return Permission.CORRECT_EXPORTED_DAY in permissions_for(actor)
+
+
+async def shipped_days(db: AsyncSession, dates: Iterable[date]) -> dict[date, dict[str, Any]]:
+    """Which of `dates` are on Drive now, each with what its confirmation says first.
+
+    «Р-27y» (P-228 D3): the pay calendar opens a shipped day with the «Х-9» block
+    already standing, so the reason is asked in the same window and one press
+    writes, instead of a refused press and a second one. Two queries for any
+    number of dates (a person's whole unpaid history can be hundreds): the
+    exported dates, then the latest export row of each. The gate is unchanged:
+    the write still goes through `pass_exported_day`, which decides.
+    """
+    wanted = set(dates)
+    if not wanted:
+        return {}
+    exported = set(
+        (
+            await db.execute(
+                select(Shift.date)
+                .where(Shift.date.in_(wanted), Shift.status == "exported")
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not exported:
+        return {}
+    rows = (
+        await db.execute(
+            select(DayExport)
+            .where(DayExport.work_date.in_(exported))
+            .order_by(DayExport.work_date, DayExport.revision.desc())
+        )
+    ).scalars()
+    latest: dict[date, DayExport] = {}
+    for row in rows:
+        latest.setdefault(row.work_date, row)
+    facts: dict[date, dict[str, Any]] = {}
+    for day in sorted(exported):
+        last = latest.get(day)
+        facts[day] = {
+            "exported_at": (
+                to_kyiv(last.created_at).isoformat()
+                if last is not None and last.created_at is not None
+                else None
+            ),
+            "triggered_by_name": last.triggered_by_name if last is not None else None,
+            "revision": last.revision if last is not None else None,
+            "next_revision": (last.revision + 1) if last is not None else 1,
+            "file_name": last.file_name if last is not None else None,
+        }
+    return facts
 
 
 async def merged_mark(db: AsyncSession, worker_id: int, work_date: date) -> Mark | None:
