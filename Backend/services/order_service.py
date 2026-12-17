@@ -90,6 +90,18 @@ FILE_TOO_BIG = "Файл більший за 10 МБ. Зменшіть його 
 # The order's own papers (an invoice, a contract) are no waybill to photograph.
 PAPER_TOO_BIG = "Файл більший за 10 МБ. Зменшіть його або зробіть PDF."
 ORDER_FILES_MAX = 10
+# A truck's waybill scans: three live at most («ЗВ-6»). Since «ЗВ-16» a scan is
+# taken off, never deleted, and keeps its bytes for good («Ш»: nothing is
+# deleted), so the live three alone would let upload, take off and upload
+# again run without end, 10 MiB a time. Twelve in all, the ones taken off
+# included, bound a truck at about 120 MiB. The order's own papers need no
+# such bound: their delete is a real delete and their ten count every row.
+TRUCK_FILES_MAX = 3
+TRUCK_FILES_EVER_MAX = 12
+TRUCK_FILES_SPENT = (
+    f"До цієї відправки вже додано {TRUCK_FILES_EVER_MAX} файлів ТТН разом із прибраними, "
+    "більше не можна. Номер ТТН вписується й далі; щоб замінити файл, зверніться до програміста."
+)
 FILENAME_MAX = 160
 
 CUSTOMER_MAX = 120
@@ -1045,7 +1057,6 @@ REOPENED = "замовлення знову в роботі"
 # `uq_production_order_trucks_order_number` is the floor.
 
 WAYBILL_MAX = 40
-TRUCK_FILES_MAX = 3
 # T2 ★: the waybill is optional when the truck leaves -- the paper is often
 # written while it is loaded, and a refused press at the gate is worse than a
 # visible debt («ТТН не додано»). Setting this True makes it a refusal.
@@ -1541,7 +1552,7 @@ async def add_truck_file(
     filename: str | None,
     data: bytes,
 ) -> ProductionOrderFile:
-    """A scan of the truck's waybill: three live a truck, 10 MiB each, the type read from the bytes."""
+    """A scan of the waybill: three live and twelve in all a truck, 10 MiB each, typed by its bytes."""
     if not data:
         raise ValidationError("Файл порожній")
     if len(data) > ORDER_FILE_MAX_BYTES:
@@ -1552,18 +1563,20 @@ async def add_truck_file(
     order = await _locked_order(db, order_id)
     _assert_waybill_open(order)
     truck = await _order_truck(db, order, truck_id)
-    # A file taken off («ЗВ-16») stays on the truck and is not counted.
-    count = (
+    # Counted under the order's and the truck's row locks, so two uploads at
+    # once are counted one after the other. A file taken off («ЗВ-16») leaves
+    # the live three but stays in the lifetime twelve.
+    ever, live = (
         await db.execute(
-            select(func.count())
-            .select_from(ProductionOrderFile)
-            .where(
-                ProductionOrderFile.truck_id == truck.id,
-                ProductionOrderFile.voided_at.is_(None),
-            )
+            select(
+                func.count(ProductionOrderFile.id),
+                func.count(ProductionOrderFile.id).filter(ProductionOrderFile.voided_at.is_(None)),
+            ).where(ProductionOrderFile.truck_id == truck.id)
         )
-    ).scalar_one()
-    if count >= TRUCK_FILES_MAX:
+    ).one()
+    if ever >= TRUCK_FILES_EVER_MAX:
+        raise ConflictError(TRUCK_FILES_SPENT)
+    if live >= TRUCK_FILES_MAX:
         raise ConflictError("До однієї відправки можна додати не більше трьох файлів ТТН")
     name = safe_filename(filename, content_type)
     row = ProductionOrderFile(

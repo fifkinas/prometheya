@@ -7,7 +7,9 @@ order's ten, reached only through the truck -- the refusals in their sentences,
 the old whole-order act making a truck too, a fully voided truck keeping its
 waybill, «без ТТН» counting only live trucks with no paper, and the two rights.
 «ЗВ-16»: a scan up to 10 MiB, one byte more refused in words, and a scan taken
-off with its reason: kept, listed struck through, out of the three and the clip.
+off with its reason: kept, listed struck through, out of the three and the clip,
+but still one of the twelve a truck may ever carry (two at once are raced in
+`test_concurrency.py`).
 """
 
 import os
@@ -539,3 +541,79 @@ async def test_a_truck_whose_only_scan_was_taken_off_owes_its_paper_again(
     assert off.status_code == 200, off.text
     page = (await client.get(f"{ORDERS}/{order['id']}", headers=auth_cookie(lead))).json()["data"]
     assert page["without_waybill"] == 1
+
+
+async def test_a_truck_carries_twelve_scans_in_all_the_ones_taken_off_included(
+    db, client, auth_cookie, partner, lead
+):
+    """Upload, take off, upload again ends: a scan taken off keeps its bytes for good."""
+    from database.models import ProductionOrderFile
+    from services.order_service import TRUCK_FILES_SPENT
+
+    order, _, item = await an_order(db, client, auth_cookie, partner)
+    truck = (await send(client, auth_cookie, lead, order["id"], item, 2)).json()["truck"]
+    files = f"{ORDERS}/{order['id']}/trucks/{truck['id']}/files"
+    headers = auth_cookie(partner)
+    live = []
+    for name in ("1.pdf", "2.pdf"):
+        added = await client.post(
+            files, files={"file": (name, PDF_BYTES, "application/pdf")}, headers=headers
+        )
+        assert added.status_code == 200, added.text
+        live.append(added.json()["data"]["id"])
+    # Nine taken off before, as the press would have left them.
+    for n in range(9):
+        db.add(
+            ProductionOrderFile(
+                order_id=order["id"],
+                truck_id=truck["id"],
+                kind="waybill",
+                filename=f"старий-{n}.pdf",
+                content_type="application/pdf",
+                size_bytes=len(PDF_BYTES),
+                sha256="a" * 64,
+                data=PDF_BYTES,
+                uploaded_by_name="Офіс Накладних",
+                voided_at=now_kyiv(),
+                voided_by_name="Офіс Накладних",
+                void_reason="Не та накладна",
+            )
+        )
+    await db.flush()
+
+    # Eleven in all, two live: the twelfth is taken and fills the live three.
+    twelfth = await client.post(
+        files, files={"file": ("12.pdf", PDF_BYTES, "application/pdf")}, headers=headers
+    )
+    assert twelfth.status_code == 200, twelfth.text
+    fourth_live = await client.post(
+        files, files={"file": ("13.pdf", PDF_BYTES, "application/pdf")}, headers=headers
+    )
+    assert fourth_live.status_code == 409
+    assert fourth_live.json()["detail"] == TRUCK_FILES_SPENT
+
+    # Taking one off frees a live place, not a place among the twelve.
+    off = await client.post(
+        f"{files}/{live[0]}/void", json={"reason": "Фото розмите"}, headers=headers
+    )
+    assert off.status_code == 200, off.text
+    thirteenth = await client.post(
+        files, files={"file": ("13.pdf", PDF_BYTES, "application/pdf")}, headers=headers
+    )
+    assert thirteenth.status_code == 409
+    assert thirteenth.json()["detail"] == TRUCK_FILES_SPENT
+    assert "12 файлів ТТН разом із прибраними" in TRUCK_FILES_SPENT
+
+    # The number is still typed on the truck that is out of places.
+    number = await client.put(
+        f"{ORDERS}/{order['id']}/trucks/{truck['id']}/waybill",
+        json={"number": "ТТН-12"},
+        headers=headers,
+    )
+    assert number.status_code == 200, number.text
+    count = (
+        await db.execute(
+            select(ProductionOrderFile.id).where(ProductionOrderFile.truck_id == truck["id"])
+        )
+    ).all()
+    assert len(count) == 12

@@ -311,7 +311,14 @@ only `truck_id IS NULL`; the order-file routes cannot reach a scan by its id).
 Attached at sending or any time later while the order is not cancelled;
 taken off only while the order is in work, a shipped order keeps its papers.
 Since «ЗВ-16» a scan taken off is never deleted (below); only live scans count
-in the three, in «без ТТН» and in the register.
+in the three, in «без ТТН» and in the register. A scan taken off keeps its
+bytes, so a truck carries twelve scans in all, the ones taken off included
+(`TRUCK_FILES_EVER_MAX`, ≈ 120 MiB), else upload, take off and upload again
+would grow the database without end; the thirteenth is refused with
+`TRUCK_FILES_SPENT`, and the number is still typed. Both counts run under the
+order's and the truck's row locks (`test_concurrency.py` races two uploads at
+the eleventh). The order's own papers need no such bound: their delete is real
+and their ten count every row.
 
 | act | who | refused when |
 |---|---|---|
