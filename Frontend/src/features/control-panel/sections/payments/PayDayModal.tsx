@@ -318,7 +318,11 @@ export default function PayDayModal({
                         )}
                         <div className="flex flex-wrap gap-2">
                             {canOverride && !editing && (
-                                <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={() => setEditing(true)}
+                                >
                                     <Pencil size={14} aria-hidden="true" />
                                     Змінити години
                                 </Button>

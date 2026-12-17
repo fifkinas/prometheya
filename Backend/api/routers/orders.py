@@ -624,9 +624,7 @@ async def download_truck_file(
     return Response(content=row.data, media_type=row.content_type, headers=headers)
 
 
-@router.post(
-    "/{order_id}/trucks/{truck_id}/files/{file_id}/void", dependencies=[_orders_write]
-)
+@router.post("/{order_id}/trucks/{truck_id}/files/{file_id}/void", dependencies=[_orders_write])
 async def void_truck_file(
     order_id: int,
     truck_id: int,

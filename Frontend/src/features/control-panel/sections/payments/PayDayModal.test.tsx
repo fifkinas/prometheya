@@ -123,9 +123,7 @@ describe('PayDayModal on a day already on Drive («Х-9»)', () => {
         );
         renderModal();
 
-        await user.click(
-            screen.getByRole('button', { name: 'Зберегти 9\u00A0год' }),
-        );
+        await user.click(screen.getByRole('button', { name: 'Зберегти 9\u00A0год' }));
 
         expect(await screen.findByText(/Табель за 28\.10\.2026 зведено/)).toBeInTheDocument();
         expect(screen.getByText(/автоматично/)).toBeInTheDocument();
@@ -148,9 +146,7 @@ describe('PayDayModal on a day already on Drive («Х-9»)', () => {
             .mockResolvedValueOnce({ status: 'success', message: DONE });
         const { onClose } = renderModal();
 
-        await user.click(
-            screen.getByRole('button', { name: 'Зберегти 9\u00A0год' }),
-        );
+        await user.click(screen.getByRole('button', { name: 'Зберегти 9\u00A0год' }));
         await user.type(await screen.findByLabelText('Причина'), 'лікарняний після зведення');
         await user.click(screen.getByRole('button', { name: 'Зберегти 9\u00A0год' }));
 
@@ -178,9 +174,7 @@ describe('PayDayModal on a day already on Drive («Х-9»)', () => {
         );
         renderModal();
 
-        await user.click(
-            screen.getByRole('button', { name: 'Зберегти 9\u00A0год' }),
-        );
+        await user.click(screen.getByRole('button', { name: 'Зберегти 9\u00A0год' }));
 
         expect(await screen.findByText('Що станеться:')).toBeInTheDocument();
         expect(screen.getAllByRole('listitem')).toHaveLength(3);
@@ -195,9 +189,7 @@ describe('PayDayModal on a day already on Drive («Х-9»)', () => {
         );
         renderModal();
 
-        await user.click(
-            screen.getByRole('button', { name: 'Зберегти 9\u00A0год' }),
-        );
+        await user.click(screen.getByRole('button', { name: 'Зберегти 9\u00A0год' }));
 
         expect(await screen.findAllByText(words)).toHaveLength(1);
         expect(screen.getByRole('alert')).toHaveTextContent(words);
@@ -324,7 +316,13 @@ describe('PayDayModal says the change before it is saved («Р-27y»)', () => {
                 paid: true,
                 pay_state: 'paid',
                 payout_id: 41,
-                receipt: { hours: 9, amount: 1350, days: 3, days_phrase: '1-3 грудня', total: 4050 },
+                receipt: {
+                    hours: 9,
+                    amount: 1350,
+                    days: 3,
+                    days_phrase: '1-3 грудня',
+                    total: 4050,
+                },
             },
         });
 

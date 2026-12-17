@@ -1331,9 +1331,7 @@ class ProductionOrderFile(Base):
             "(kind = 'waybill') = (truck_id IS NOT NULL)",
             name="ck_production_order_files_waybill_truck",
         ),
-        CheckConstraint(
-            "size_bytes BETWEEN 1 AND 10485760", name="ck_production_order_files_size"
-        ),
+        CheckConstraint("size_bytes BETWEEN 1 AND 10485760", name="ck_production_order_files_size"),
         # Only a truck's scan is taken off, and it says why; a live file says nothing.
         CheckConstraint(
             "(voided_at IS NULL AND void_reason IS NULL) OR "

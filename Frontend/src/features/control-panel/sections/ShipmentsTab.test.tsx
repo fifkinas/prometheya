@@ -325,10 +325,11 @@ describe('«Відвантаження» («ЗВ-10»)', () => {
         Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 });
         const NOT_A_PDF = 'Файл ттн-2.pdf не схожий на PDF чи фото';
         vi.mocked(ordersApi.setWaybill).mockResolvedValueOnce(order());
-        vi.mocked(ordersApi.attachWaybill).mockImplementation(async (_id, _truck, file) => {
-            if (file === odd) throw new ApiError(422, { detail: NOT_A_PDF });
-            return SCAN;
-        });
+        vi.mocked(ordersApi.attachWaybill).mockImplementation((_id, _truck, file) =>
+            file === odd
+                ? Promise.reject(new ApiError(422, { detail: NOT_A_PDF }))
+                : Promise.resolve(SCAN),
+        );
         renderTab();
         await userEvent.click(await screen.findByRole('button', { name: 'Додати ТТН' }));
         await userEvent.type(

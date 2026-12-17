@@ -60,7 +60,8 @@ function WaybillAdd({ truck, onDone }: { truck: RegisterTruck; onDone: () => voi
         );
         setFiles((all) => {
             // The three a truck holds count what is already on it.
-            let room = TRUCK_FILES_MAX - truck.scans - all.filter((one) => one.state !== 'refused').length;
+            let room =
+                TRUCK_FILES_MAX - truck.scans - all.filter((one) => one.state !== 'refused').length;
             return [
                 ...all,
                 ...lines.map((line) => {
