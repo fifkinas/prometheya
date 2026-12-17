@@ -209,12 +209,7 @@ export const assistantApi = {
     },
 
     /** `preset` is the composer's choice; the server alone turns it into a model. */
-    ask: async (
-        text: string,
-        threadId: number | null,
-        source: AssistantSource,
-        preset: string,
-    ) => {
+    ask: async (text: string, threadId: number | null, source: AssistantSource, preset: string) => {
         const data = await api.post<unknown>('/api/v1/assistant/questions', {
             text,
             thread_id: threadId,

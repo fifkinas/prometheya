@@ -182,7 +182,9 @@ function Message({ message, form, wait }: MessageProps) {
             {spent !== null ? (
                 <p className="m-0 text-xs text-ink-muted">{spent}</p>
             ) : (
-                message.made_with && <p className="m-0 text-xs text-ink-muted">{message.made_with}</p>
+                message.made_with && (
+                    <p className="m-0 text-xs text-ink-muted">{message.made_with}</p>
+                )
             )}
         </div>
     );

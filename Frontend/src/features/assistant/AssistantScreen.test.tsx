@@ -359,12 +359,7 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
         expect(screen.queryByText(WEB_SEES_NO_PANEL)).toBeNull();
         await user.type(screen.getByLabelText('Питання асистенту'), 'Струм 21700?{Enter}');
         await waitFor(() =>
-            expect(assistantApi.ask).toHaveBeenCalledWith(
-                'Струм 21700?',
-                null,
-                'web',
-                'everyday',
-            ),
+            expect(assistantApi.ask).toHaveBeenCalledWith('Струм 21700?', null, 'web', 'everyday'),
         );
     });
 
@@ -560,7 +555,7 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
             vi.mocked(assistantApi.status).mockResolvedValue({
                 ...READY,
                 presets: [
-                    PRESETS[0] as AssistantPreset,
+                    PRESETS[0]!,
                     preset({
                         id: 'engineering',
                         name: 'Інженерні рішення',

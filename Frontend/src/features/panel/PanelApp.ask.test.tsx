@@ -242,9 +242,7 @@ describe('The search and the assistant in the panel («ПМ-2f»)', () => {
 
         await user.click(await screen.findByRole('button', { name: 'search-continue' }));
 
-        expect(
-            await screen.findByText('Повсякденні задачі · 4 с · $0,02'),
-        ).toBeInTheDocument();
+        expect(await screen.findByText('Повсякденні задачі · 4 с · $0,02')).toBeInTheDocument();
         expect(window.location.pathname).toBe('/panel/assistant/chat');
         expect(assistantApi.thread).toHaveBeenCalledWith(THREAD);
         expect(screen.getByLabelText('Питання асистенту')).toHaveValue('');
@@ -262,9 +260,7 @@ describe('The search and the assistant in the panel («ПМ-2f»)', () => {
 
         await user.click(await screen.findByRole('button', { name: 'search-continue' }));
 
-        expect(
-            await screen.findByText('Повсякденні задачі · 4 с · $0,02'),
-        ).toBeInTheDocument();
+        expect(await screen.findByText('Повсякденні задачі · 4 с · $0,02')).toBeInTheDocument();
         expect(screen.getByLabelText('Питання асистенту')).toBe(field);
         expect(field).toHaveValue('Спершу');
         expect(window.location.pathname).toBe('/panel/assistant/chat');

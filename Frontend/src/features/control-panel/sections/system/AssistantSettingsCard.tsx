@@ -6,6 +6,7 @@ import {
     type AssistantCandidate,
     type AssistantCard,
     type AssistantPrices,
+    type AssistantSettingsInput,
 } from '@/api/assistant.api';
 import { assistantKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, Input, Skeleton, Switch, useToast } from '@/components/ui';
@@ -95,8 +96,7 @@ function Candidate({ candidate, onSwitched }: CandidateProps) {
             setFailure(error.message || 'Сервер не прийняв перевірку. Спробуйте ще раз.'),
     });
 
-    const value = (key: keyof AssistantPrices) =>
-        typed[key] ?? typedMoney(candidate.prices[key]);
+    const value = (key: keyof AssistantPrices) => typed[key] ?? typedMoney(candidate.prices[key]);
 
     const submit = (event: SyntheticEvent) => {
         event.preventDefault();
@@ -173,7 +173,7 @@ export default function AssistantSettingsCard() {
     });
 
     const save = useMutation({
-        mutationFn: assistantApi.saveSettings,
+        mutationFn: (input: AssistantSettingsInput) => assistantApi.saveSettings(input),
         onMutate: () => setFailure(null),
         onSuccess: (answer) => {
             queryClient.setQueryData(assistantKeys.settings(), answer);

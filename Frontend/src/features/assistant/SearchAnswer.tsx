@@ -50,7 +50,10 @@ export default function SearchAnswer({ threadId, onContinue, onLeave }: SearchAn
     const spent = answer ? costLine(answer) : null;
 
     return (
-        <section className="mt-4 flex flex-col gap-3 border-t border-line pt-4" aria-label="Асистент">
+        <section
+            className="mt-4 flex flex-col gap-3 border-t border-line pt-4"
+            aria-label="Асистент"
+        >
             <h3 className="overline m-0">Асистент</h3>
             {thread.isError && (
                 <LoadFailed
