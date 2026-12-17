@@ -69,7 +69,7 @@ const NO_ORDERS: StationOrders = { mode: 'both', orders: [] };
 
 /** The plant-wide «Поточний виріб» as the picker offers it («СК-19»). */
 const CURRENT_OFFER = 'Поточний на заводі: 16S2P Scooter';
-const NOTHING_PICKED = 'Оберіть виріб — нічого не вибрано';
+const NOTHING_PICKED = 'Оберіть виріб - нічого не вибрано';
 
 /** A constructor article: a cell code and a scheme the bench can count. */
 const CARD: BatteryCard = {
@@ -290,7 +290,7 @@ describe('AssemblyStation', () => {
 
         await user.click(last);
 
-        expect(screen.getByRole('checkbox', { name: 'Виріб — 13S4P Ebike' })).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: 'Виріб - 13S4P Ebike' })).toBeInTheDocument();
         expect(last).toHaveAttribute('aria-pressed', 'true');
         expect(screen.queryByText(NOTHING_PICKED)).not.toBeInTheDocument();
     });
@@ -304,7 +304,7 @@ describe('AssemblyStation', () => {
             </QueryClientProvider>,
         );
         await user.click(await screen.findByRole('button', { name: CURRENT_OFFER }));
-        expect(screen.getByRole('checkbox', { name: 'Виріб — 16S2P Scooter' })).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: 'Виріб - 16S2P Scooter' })).toBeInTheDocument();
 
         rerender(
             <QueryClientProvider client={client}>
@@ -315,7 +315,7 @@ describe('AssemblyStation', () => {
             </QueryClientProvider>,
         );
 
-        expect(screen.getByRole('checkbox', { name: 'Виріб — 16S2P Scooter' })).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: 'Виріб - 16S2P Scooter' })).toBeInTheDocument();
         expect(screen.queryByText(NOTHING_PICKED)).not.toBeInTheDocument();
     });
 
@@ -362,7 +362,7 @@ describe('AssemblyStation', () => {
 
         await user.click(await screen.findByRole('button', { name: '13S4P Ebike' }));
         fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '3' } });
-        await user.click(screen.getByRole('checkbox', { name: 'Виріб — 13S4P Ebike' }));
+        await user.click(screen.getByRole('checkbox', { name: 'Виріб - 13S4P Ebike' }));
         await user.click(screen.getByRole('button', { name: 'Друкувати 3 етикетки' }));
 
         expect(createUnits).toHaveBeenCalledWith({
@@ -583,8 +583,8 @@ describe('AssemblyStation', () => {
         expect(screen.getByText('Не вистачає: стрічка 4 м.')).toBeInTheDocument();
         // What the bench can check by hand; no look row without a picture.
         expect(screen.getAllByRole('checkbox').map((box) => box.textContent)).toEqual([
-            'Комірки на столі — EVE50E',
-            'Холдер — 3S4P, 12 комірок',
+            'Комірки на столі - EVE50E',
+            'Холдер - 3S4P, 12 комірок',
         ]);
         expect(screen.getByText('Моделі й фото цього виробу ще немає.')).toBeInTheDocument();
         // The quantity opens on what the order still needs.
@@ -593,9 +593,9 @@ describe('AssemblyStation', () => {
         const print = screen.getByRole('button', { name: 'Друкувати 7 етикеток' });
         expect(print).toBeDisabled();
         expect(screen.getByText('Підтвердіть 2 пункти вище')).toBeInTheDocument();
-        await user.click(screen.getByRole('checkbox', { name: 'Комірки на столі — EVE50E' }));
+        await user.click(screen.getByRole('checkbox', { name: 'Комірки на столі - EVE50E' }));
         expect(screen.getByText('Підтвердіть 1 пункт вище')).toBeInTheDocument();
-        await user.click(screen.getByRole('checkbox', { name: 'Холдер — 3S4P, 12 комірок' }));
+        await user.click(screen.getByRole('checkbox', { name: 'Холдер - 3S4P, 12 комірок' }));
         expect(print).toBeEnabled();
         await user.click(print);
 
@@ -627,7 +627,7 @@ describe('AssemblyStation', () => {
         // The batch panel is on screen as today, and its head says the order is done.
         expect(
             await screen.findByText(
-                'Останні етикетки замовлення № 41: «PRO-3S4P-21700-EVE50E-01» надруковано повністю — 10 з 10.',
+                'Останні етикетки замовлення № 41: «PRO-3S4P-21700-EVE50E-01» надруковано повністю - 10 з 10.',
             ),
         ).toBeInTheDocument();
 
@@ -636,7 +636,7 @@ describe('AssemblyStation', () => {
         const notice = await screen.findByRole('status', { name: 'Друк за замовленням закрито' });
         expect(notice).toHaveTextContent('Замовлення № 41 закрито для друку');
         expect(notice).toHaveTextContent(
-            '«PRO-3S4P-21700-EVE50E-01»: надруковано всі 10 шт. Більше за цим замовленням не друкуємо. Потрібно ще — зверніться до керівника зміни або старшого.',
+            '«PRO-3S4P-21700-EVE50E-01»: надруковано всі 10 шт. Більше за цим замовленням не друкуємо. Потрібно ще - зверніться до керівника зміни або старшого.',
         );
         expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
         await waitFor(() =>
@@ -668,7 +668,7 @@ describe('AssemblyStation', () => {
         expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
         await user.click(
             await screen.findByRole('button', {
-                name: 'Далі — поточний виріб заводу: «16S2P Scooter»',
+                name: 'Далі - поточний виріб заводу: «16S2P Scooter»',
             }),
         );
 
@@ -727,11 +727,11 @@ describe('AssemblyStation', () => {
             'Замовлення № 41: «PRO-3S4P-21700-EVE50E-01» надруковано повністю',
         );
         expect(notice).toHaveTextContent(
-            '10 з 10. У цьому замовленні ще є що друкувати — виберіть виріб зі списку.',
+            '10 з 10. У цьому замовленні ще є що друкувати - виберіть виріб зі списку.',
         );
         expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
         expect(
-            screen.queryByRole('button', { name: /Далі — поточний виріб/ }),
+            screen.queryByRole('button', { name: /Далі - поточний виріб/ }),
         ).not.toBeInTheDocument();
         expect(
             screen.getByRole('button', { name: /PRO-4S2P-21700-EVE50E-01/ }),
@@ -745,7 +745,7 @@ describe('AssemblyStation', () => {
             vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 10));
             return Promise.reject(
                 new ApiError(409, {
-                    detail: 'Замовлення № 41 закрито для друку: «PRO-3S4P-21700-EVE50E-01» надруковано повністю — 10 з 10. Потрібно більше — зверніться до керівника зміни або старшого.',
+                    detail: 'Замовлення № 41 закрито для друку: «PRO-3S4P-21700-EVE50E-01» надруковано повністю - 10 з 10. Потрібно більше - зверніться до керівника зміни або старшого.',
                     code: 'order_item_full',
                 }),
             );
@@ -820,11 +820,11 @@ describe('AssemblyStation', () => {
         const notice = await screen.findByRole('status', { name: 'Друк за замовленням закрито' });
         expect(notice).toHaveTextContent('Замовлення № 41 закрито для друку');
         expect(notice).toHaveTextContent(
-            '«PRO-3S4P-21700-EVE50E-01»: надруковано всі 10 шт. Більше за цим замовленням не друкуємо. Потрібно ще — зверніться до керівника зміни або старшого.',
+            '«PRO-3S4P-21700-EVE50E-01»: надруковано всі 10 шт. Більше за цим замовленням не друкуємо. Потрібно ще - зверніться до керівника зміни або старшого.',
         );
         expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
         expect(
-            screen.getByRole('button', { name: 'Далі — поточний виріб заводу: «16S2P Scooter»' }),
+            screen.getByRole('button', { name: 'Далі - поточний виріб заводу: «16S2P Scooter»' }),
         ).toBeInTheDocument();
     });
 
@@ -887,7 +887,7 @@ describe('AssemblyStation', () => {
         renderStation();
 
         expect(
-            await screen.findByText('Замовлень у роботі немає — зверніться до бригадира.'),
+            await screen.findByText('Замовлень у роботі немає - зверніться до бригадира.'),
         ).toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: 'Друк без замовлення' }),
@@ -968,7 +968,7 @@ describe('AssemblyStation', () => {
         });
 
         it('folds to one line on a short screen, and keeps the sentence without one («Р-27t»)', async () => {
-            const folded = 'ПК столу прибрано з системи 21.11 — покличте адміністратора';
+            const folded = 'ПК столу прибрано з системи 21.11 - покличте адміністратора';
             renderStation({ printer: { ...notReady, folded } });
 
             const notice = await screen.findByTestId('printer-not-ready');
@@ -1199,7 +1199,7 @@ describe('AssemblyStation «Передрукувати» from the server («ДР
 
         await openPane(user);
 
-        expect(await screen.findByText('Показано 200 з 340 — найновіші')).toBeInTheDocument();
+        expect(await screen.findByText('Показано 200 з 340 - найновіші')).toBeInTheDocument();
     });
 
     it('reads the scanned fold on opening; a row opens on its steps and one reprint', async () => {
@@ -1214,7 +1214,7 @@ describe('AssemblyStation «Передрукувати» from the server («ДР
                           }),
                 ),
             );
-        const refusal = 'Етикетку № 400 списано — друкувати її не можна.';
+        const refusal = 'Етикетку № 400 списано - друкувати її не можна.';
         vi.spyOn(productionApi, 'reprint').mockRejectedValue(
             new ApiError(409, { detail: refusal }),
         );

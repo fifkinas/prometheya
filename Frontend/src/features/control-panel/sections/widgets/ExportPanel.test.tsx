@@ -344,7 +344,7 @@ describe('ExportPanel closing block', () => {
         await user.click(screen.getByRole('button', { name: /Розблокувати табель/ }));
 
         expect(
-            screen.getByText(/Потім сформуйте корекцію №2 — інакше автоекспорт цю дату/),
+            screen.getByText(/Потім сформуйте корекцію №2 - інакше автоекспорт цю дату/),
         ).toBeInTheDocument();
     });
 
@@ -473,7 +473,7 @@ describe('ExportPanel final merge', () => {
 
         await user.click(screen.getByRole('button', { name: /Фінальне зведення дня/ }));
 
-        expect(screen.getByText('Всі бригадири здали звіти — чернеток немає.')).toBeInTheDocument();
+        expect(screen.getByText('Всі бригадири здали звіти - чернеток немає.')).toBeInTheDocument();
     });
 
     it('does not report a merge the server refused', async () => {
@@ -563,7 +563,7 @@ describe('ExportPanel period day-book', () => {
         const user = userEvent.setup();
         vi.mocked(directorApi.downloadDayBook).mockRejectedValue(
             new ApiError(413, {
-                detail: 'Період не більше 92 днів — оберіть коротший проміжок або вивантажте кілька файлів',
+                detail: 'Період не більше 92 днів - оберіть коротший проміжок або вивантажте кілька файлів',
             }),
         );
         renderPanel();
@@ -571,7 +571,7 @@ describe('ExportPanel period day-book', () => {
         await user.click(screen.getByRole('button', { name: 'Явка і виробіток за період' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Період не більше 92 днів — оберіть коротший проміжок або вивантажте кілька файлів',
+            'Період не більше 92 днів - оберіть коротший проміжок або вивантажте кілька файлів',
         );
     });
 });
@@ -656,7 +656,7 @@ describe('ExportPanel employment toggles', () => {
         const user = userEvent.setup();
         vi.mocked(directorApi.downloadDayBookByEmployment).mockRejectedValue(
             new ApiError(404, {
-                detail: 'З 01.07.2026 по 30.09.2026 у явці немає людей з оформленням «Офіційно» чи «Стажер» — оберіть інше оформлення або дату',
+                detail: 'З 01.07.2026 по 30.09.2026 у явці немає людей з оформленням «Офіційно» чи «Стажер» - оберіть інше оформлення або дату',
             }),
         );
         renderPanel(true, true);

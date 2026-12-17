@@ -58,7 +58,7 @@ function plan(over: Partial<MergePreview> = {}): MergePreview {
         sign_in_note:
             'Вхід картки-дубля не переноситься: її пароль, Telegram і довірені телефони стираються, а її бейдж перестає діяти. Людині потрібен бейдж картки № 0177.',
         sign_in_warning:
-            'Увага: на картці-дублі № 0412 налаштовано вхід (пароль, Telegram, довірений телефон), а на картці № 0177, що залишається, — ні. Якщо людина користується карткою № 0412, залиште її.',
+            'Увага: на картці-дублі № 0412 налаштовано вхід (пароль, Telegram, довірений телефон), а на картці № 0177, що залишається, - ні. Якщо людина користується карткою № 0412, залиште її.',
         tables: [
             {
                 key: 'attendances.worker_id',
@@ -112,10 +112,10 @@ describe('MergeWorkersModal', () => {
         vi.mocked(staffApi.getMergePreview).mockResolvedValue(plan());
         renderModal();
 
-        expect(await screen.findByText('Залишається — № 0177')).toBeInTheDocument();
-        expect(screen.getByText('Видаляється — № 0412')).toBeInTheDocument();
-        expect(screen.getAllByText('пароль — є')).toHaveLength(1);
-        expect(screen.getAllByText('пароль — немає')).toHaveLength(1);
+        expect(await screen.findByText('Залишається - № 0177')).toBeInTheDocument();
+        expect(screen.getByText('Видаляється - № 0412')).toBeInTheDocument();
+        expect(screen.getAllByText('пароль - є')).toHaveLength(1);
+        expect(screen.getAllByText('пароль - немає')).toHaveLength(1);
         expect(screen.getByText(/Вхід картки-дубля не переноситься/)).toBeInTheDocument();
         expect(screen.getByText(/Увага: на картці-дублі № 0412/)).toBeInTheDocument();
         expect(screen.getByText('явка: перенесено 3, скасовано 1')).toBeInTheDocument();
@@ -157,7 +157,7 @@ describe('MergeWorkersModal', () => {
         vi.mocked(staffApi.getMergePreview).mockResolvedValue(plan());
         vi.mocked(staffApi.mergeWorkers).mockRejectedValue(
             new ApiError(409, {
-                detail: 'Дані змінилися — перегляньте ще раз',
+                detail: 'Дані змінилися - перегляньте ще раз',
                 code: 'merge_stale',
             }),
         );
@@ -168,7 +168,7 @@ describe('MergeWorkersModal', () => {
             }),
         );
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Дані змінилися — перегляньте ще раз',
+            'Дані змінилися - перегляньте ще раз',
         );
         expect(onClose).not.toHaveBeenCalled();
         expect(onMerged).not.toHaveBeenCalled();
@@ -199,10 +199,10 @@ describe('MergeWorkersModal', () => {
 describe('the words of the preview', () => {
     it('E4: booleans and counts, «не було» without a last sign-in', () => {
         expect(signInLines(noSignIn)).toEqual([
-            'пароль — немає',
-            'Telegram — ні',
-            'довірених телефонів — 0',
-            'останній вхід — не було',
+            'пароль - немає',
+            'Telegram - ні',
+            'довірених телефонів - 0',
+            'останній вхід - не було',
         ]);
     });
 

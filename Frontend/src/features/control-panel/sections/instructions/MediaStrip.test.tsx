@@ -42,7 +42,7 @@ describe('MediaStrip', () => {
         });
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            `${MEDIA_TOO_LARGE} Цей файл — 73,4 МБ.`,
+            `${MEDIA_TOO_LARGE} Цей файл - 73,4 МБ.`,
         );
         expect(upload).not.toHaveBeenCalled();
         expect(fetchSpy).not.toHaveBeenCalled();

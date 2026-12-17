@@ -133,7 +133,7 @@ describe('«Екрани планшетів» («Т-13»)', () => {
         renderGroup();
         const block = await screen.findByRole('region', { name: 'Екрани планшетів' });
         expect(await within(block).findByText('Увімкнені до 19:00')).toBeInTheDocument();
-        expect(within(block).getByText(/Розклад змінено .* — Тест Директор/)).toBeInTheDocument();
+        expect(within(block).getByText(/Розклад змінено .* - Тест Директор/)).toBeInTheDocument();
         expect(within(block).getByRole('switch', { name: /За розкладом/ })).toBeChecked();
         expect(within(block).getByLabelText('Вмикати о')).toHaveValue('07:00');
         expect(within(block).getByLabelText('Вимикати о')).toHaveValue('19:00');
@@ -265,7 +265,7 @@ describe('the tablet’s row', () => {
         expect(await screen.findByText('екран увімкнено')).toBeInTheDocument();
         expect(screen.getByText('екран вимкнено')).toBeInTheDocument();
         expect(
-            screen.getAllByText('ранкове ввімкнення — за годинником самого планшета'),
+            screen.getAllByText('ранкове ввімкнення - за годинником самого планшета'),
         ).toHaveLength(1);
         expect(screen.getByText('SM-X200 · Прометея 1.0.0 · 192.168.0.150')).toBeInTheDocument();
     });
@@ -280,7 +280,7 @@ describe('the tablet’s row', () => {
         ]);
         await screen.findByText('екран увімкнено');
         expect(
-            screen.queryByText('ранкове ввімкнення — за годинником самого планшета'),
+            screen.queryByText('ранкове ввімкнення - за годинником самого планшета'),
         ).not.toBeInTheDocument();
     });
 
@@ -291,7 +291,7 @@ describe('the tablet’s row', () => {
         ]);
         expect(
             await screen.findByText(
-                'На планшеті було встановлено блокування екрана — оболонка зняла його о 14:12',
+                'На планшеті було встановлено блокування екрана - оболонка зняла його о 14:12',
             ),
         ).toBeInTheDocument();
         expect(screen.getByRole('alert')).toHaveTextContent(
@@ -368,7 +368,7 @@ describe('the two acts of our shell («Т-14»)', () => {
         ],
         [
             retire({ status: 'expired', answered_at: '2026-11-17T14:10:00+02:00' }),
-            'Час вийшов — кіоск не знято',
+            'Час вийшов - кіоск не знято',
         ],
     ])('the row says what came of «Зняти кіоск» (%#)', async (command, line) => {
         renderGroup([tablet({ command })]);
@@ -378,7 +378,7 @@ describe('the two acts of our shell («Т-14»)', () => {
     it('a «Зняти кіоск» never fetched reads as any command the tablet did not take', async () => {
         renderGroup([tablet({ command: retire({ status: 'expired', deadline: null }) })]);
         expect(await screen.findByRole('status')).toHaveTextContent(
-            "планшет не забрав команду — перевірте, чи він на зв'язку, і надішліть знову",
+            "планшет не забрав команду - перевірте, чи він на зв'язку, і надішліть знову",
         );
     });
 
@@ -391,13 +391,13 @@ describe('the two acts of our shell («Т-14»)', () => {
                     sent_at: '2026-11-17T14:00:00+02:00',
                     sent_by: 'Тест Директор',
                     answered_at: '2026-11-17T14:00:20+02:00',
-                    error: 'Планшет перезавантажувався менше ніж 10 хвилин тому — спробуйте пізніше.',
+                    error: 'Планшет перезавантажувався менше ніж 10 хвилин тому - спробуйте пізніше.',
                     to_label: null,
                 },
             }),
         ]);
         expect(await screen.findByRole('status')).toHaveTextContent(
-            'планшет відмовив — Планшет перезавантажувався менше ніж 10 хвилин тому',
+            'планшет відмовив - Планшет перезавантажувався менше ніж 10 хвилин тому',
         );
     });
 });
@@ -419,7 +419,7 @@ describe('«Сервісний PIN планшетів» (P-154 D5)', () => {
             await within(block).findByText('Не встановлено: аварійні двері на планшетах зачинені'),
         ).toBeInTheDocument();
         expect(block).toHaveTextContent(
-            "Планшет, який у цей час не на зв'язку, відкриватиметься попереднім PIN, доки не вийде на зв'язок — запам'ятайте обидва.",
+            "Планшет, який у цей час не на зв'язку, відкриватиметься попереднім PIN, доки не вийде на зв'язок - запам'ятайте обидва.",
         );
     });
 
@@ -461,7 +461,7 @@ describe('«Сервісний PIN планшетів» (P-154 D5)', () => {
             ),
         );
         expect(
-            await screen.findByText('Встановлено 17.11.2026 14:02 — Тест Директор'),
+            await screen.findByText('Встановлено 17.11.2026 14:02 - Тест Директор'),
         ).toBeInTheDocument();
         expect(pin).toHaveValue('');
         expect(again).toHaveValue('');

@@ -198,7 +198,7 @@ describe('KnownPhones — a refetch that fails', () => {
 
 describe('KnownPhones — the chat that stands on a phone («СК-39»)', () => {
     const WARNING =
-        "Разом із ним відв'яжеться Telegram — підключити знову можна з телефону, якому система довіряє.";
+        "Разом із ним відв'яжеться Telegram - підключити знову можна з телефону, якому система довіряє.";
 
     it('warns before forgetting the phone the chat stands on, and only that one', async () => {
         renderPhones({
@@ -265,7 +265,7 @@ describe('KnownPhones — the chat that stands on a phone («СК-39»)', () => 
 
         await waitFor(() =>
             expect(screen.getByTestId('notice')).toHaveTextContent(
-                "Цей телефон забуто — його сеанси завершено. Telegram відв'язано разом із ним.",
+                "Цей телефон забуто - його сеанси завершено. Telegram відв'язано разом із ним.",
             ),
         );
     });
@@ -284,7 +284,7 @@ describe('KnownPhones — the chat that stands on a phone («СК-39»)', () => 
 
         await waitFor(() =>
             expect(screen.getByTestId('notice').textContent).toBe(
-                'Цей телефон забуто — його сеанси завершено.',
+                'Цей телефон забуто - його сеанси завершено.',
             ),
         );
     });
@@ -322,7 +322,7 @@ describe('KnownPhones — the chat that stands on a phone («СК-39»)', () => 
 
         await waitFor(() =>
             expect(screen.getByTestId('notice').textContent).toBe(
-                'Телефон замінено — цей телефон вийшов з акаунта.',
+                'Телефон замінено - цей телефон вийшов з акаунта.',
             ),
         );
     });
@@ -349,7 +349,7 @@ describe('KnownPhones — the chat that stands on a phone («СК-39»)', () => 
 
         await waitFor(() =>
             expect(screen.getByTestId('notice').textContent).toBe(
-                "Телефон замінено — цей телефон вийшов з акаунта. Telegram відв'язано разом із ним.",
+                "Телефон замінено - цей телефон вийшов з акаунта. Telegram відв'язано разом із ним.",
             ),
         );
     });
@@ -446,7 +446,7 @@ describe('KnownPhones — a phone on probation («СК-35»)', () => {
         expect(within(row).getByText('iPhone · Safari, стіл B-2')).toBeInTheDocument();
         expect(
             within(row).getByText(
-                `Відповісти з цього телефону можна ${whenLabel(AT)}. Раніше — через керівника.`,
+                `Відповісти з цього телефону можна ${whenLabel(AT)}. Раніше - через керівника.`,
             ),
         ).toBeInTheDocument();
         expect(within(row).queryByRole('button')).toBeNull();

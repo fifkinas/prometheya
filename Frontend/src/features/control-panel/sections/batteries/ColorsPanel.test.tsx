@@ -123,7 +123,7 @@ describe('ColorsPanel', () => {
 
         await waitFor(() => expect(batteryColorsApi.deleteGroup).toHaveBeenCalledWith(1));
         expect(
-            await screen.findByText('Групу «Samsung» видалено — 2 картки тепер без кольору'),
+            await screen.findByText('Групу «Samsung» видалено - 2 картки тепер без кольору'),
         ).toBeInTheDocument();
     });
 

@@ -140,17 +140,17 @@ describe('«Вийшли не всі» at the assembly table («ДР-4»)', () =
 
         expect(
             within(card).getByText(
-                'Торкніться наклейки — вибрано одну; торкніться другої — вибрано всі між ними.',
+                'Торкніться наклейки - вибрано одну; торкніться другої - вибрано всі між ними.',
             ),
         ).toBeInTheDocument();
-        expect(within(card).getAllByText('відскановано о 10:51 — наклейка є')).toHaveLength(2);
+        expect(within(card).getAllByText('відскановано о 10:51 - наклейка є')).toHaveLength(2);
         expect(within(card).queryByRole('button', { name: /№\s6231/ })).toBeNull();
         const print = within(card).getByRole('button', { name: 'Надрукувати вибрані ще раз' });
         expect(print).toBeDisabled();
 
         await user.click(within(card).getByRole('button', { name: /№\s6235/ }));
         await user.click(within(card).getByRole('button', { name: /№\s6233/ }));
-        expect(within(card).getByText(/^З №\s6233 по №\s6235 — 3 наклейки$/)).toBeInTheDocument();
+        expect(within(card).getByText(/^З №\s6233 по №\s6235 - 3 наклейки$/)).toBeInTheDocument();
         await user.click(print);
 
         expect(reprint).toHaveBeenCalledWith(501, 'asm_1', runSerial(5), runSerial(3));
@@ -167,14 +167,14 @@ describe('«Вийшли не всі» at the assembly table («ДР-4»)', () =
         scanBurst(runSerial(3));
 
         expect(
-            await within(card).findByText(/^З №\s6234 по №\s6235 — 2 наклейки$/),
+            await within(card).findByText(/^З №\s6234 по №\s6235 - 2 наклейки$/),
         ).toBeInTheDocument();
         expect(scan).not.toHaveBeenCalled();
     });
 
     it('a refused reprint keeps the choice and says the server’s sentence', async () => {
         const sentence =
-            'На цьому столі зараз друкується запуск — дочекайтеся, поки він закінчиться.';
+            'На цьому столі зараз друкується запуск - дочекайтеся, поки він закінчиться.';
         vi.spyOn(productionApi, 'reprintLabelRun').mockRejectedValue(
             new ApiError(409, { detail: sentence, code: 'table_printing' }),
         );
@@ -185,6 +185,6 @@ describe('«Вийшли не всі» at the assembly table («ДР-4»)', () =
         await user.click(within(card).getByRole('button', { name: 'Надрукувати вибрані ще раз' }));
 
         expect(await within(card).findByText(sentence)).toBeInTheDocument();
-        expect(within(card).getByText(/^№\s6234 — 1 наклейка$/)).toBeInTheDocument();
+        expect(within(card).getByText(/^№\s6234 - 1 наклейка$/)).toBeInTheDocument();
     });
 });

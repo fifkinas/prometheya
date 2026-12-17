@@ -20,8 +20,8 @@ describe('kyivClock', () => {
     });
 
     it('draws a dash for a missing moment and hands back what it cannot read', () => {
-        expect(kyivDate(null)).toBe('—');
-        expect(kyivClock(undefined)).toBe('—');
+        expect(kyivDate(null)).toBe('-');
+        expect(kyivClock(undefined)).toBe('-');
         expect(kyivDate('не дата')).toBe('не дата');
     });
 });

@@ -137,7 +137,7 @@ describe('submitting a shift for its foreman', () => {
         await user.click(await screen.findByRole('button', { name: 'Здати' }));
 
         expect(
-            await screen.findByText(/відміток — 2\. Типових рядків, які не пішли у звіт, — 108\./),
+            await screen.findByText(/відміток - 2\. Типових рядків, які не пішли у звіт, - 108\./),
         ).toBeInTheDocument();
     });
 

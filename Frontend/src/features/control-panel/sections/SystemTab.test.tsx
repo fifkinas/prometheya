@@ -144,7 +144,7 @@ describe('SystemTab («Ш-5»: the retention card behind rank 5, every card in a
 
         expect(
             screen.getByText(
-                'Картка «Навантаження сервера» не відкрилася — перезавантажте сторінку',
+                'Картка «Навантаження сервера» не відкрилася - перезавантажте сторінку',
             ),
         ).toBeInTheDocument();
         expect(

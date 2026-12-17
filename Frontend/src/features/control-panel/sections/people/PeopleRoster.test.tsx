@@ -549,7 +549,7 @@ describe('the sections of «Люди»', () => {
         expect(screen.getByRole('button', { name: 'Новий працівник' })).toBeInTheDocument();
         expect(
             screen.getByText(
-                'Список людей вам не відкрито — його бачить той, хто має право «Бачить явку і виробіток усіх». Тут ви додаєте нового працівника.',
+                'Список людей вам не відкрито - його бачить той, хто має право «Бачить явку і виробіток усіх». Тут ви додаєте нового працівника.',
             ),
         ).toBeInTheDocument();
     });
@@ -963,7 +963,7 @@ describe('the internship dates on somebody’s card', () => {
         });
 
         expect(await openCard()).toHaveTextContent(
-            'Стажування: день 3 з 5 — відмічені 13.10, 14.10, 16.10',
+            'Стажування: день 3 з 5 - відмічені 13.10, 14.10, 16.10',
         );
     });
 
@@ -989,7 +989,7 @@ describe('the internship dates on somebody’s card', () => {
 
         const card = await openCard();
         expect(card).toHaveTextContent(
-            'Стажування: з 14.10.2026, день 3 з 3 — відмічені 14.10, 15.10, 16.10',
+            'Стажування: з 14.10.2026, день 3 з 3 - відмічені 14.10, 15.10, 16.10',
         );
         expect(card.textContent?.match(/Стажування:/g)).toHaveLength(1);
     });
@@ -1012,7 +1012,7 @@ describe('the internship dates on somebody’s card', () => {
         });
 
         expect(await openCard()).toHaveTextContent(
-            'Стажування: день 1 з 3 — відмічені 21.10 · продовжено 20.10.2026: Мало практики',
+            'Стажування: день 1 з 3 - відмічені 21.10 · продовжено 20.10.2026: Мало практики',
         );
     });
 

@@ -417,7 +417,7 @@ describe('SpecializationsPanel', () => {
         expect(screen.getByText('7')).toBeInTheDocument();
         // No bundle Select since D1 — the modal points at «Права посади».
         const dialog = within(screen.getByRole('dialog'));
-        expect(dialog.getByText(/^Висока — 180/)).toBeInTheDocument();
+        expect(dialog.getByText(/^Висока - 180/)).toBeInTheDocument();
         expect(dialog.getByRole('button', { name: /Права посади/ })).toBeInTheDocument();
     });
 });
@@ -603,7 +603,7 @@ describe('SpecializationsPanel rights matrix', () => {
 
         await userEvent.click(await screen.findByRole('button', { name: /^Директор/ }));
 
-        expect(screen.getByText(/«Директор» — аварійний доступ до системи/)).toBeInTheDocument();
+        expect(screen.getByText(/«Директор» - аварійний доступ до системи/)).toBeInTheDocument();
     });
 
     it('lets a director edit a bundle standing on their own step', async () => {

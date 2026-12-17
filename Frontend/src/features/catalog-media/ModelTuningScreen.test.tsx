@@ -241,8 +241,8 @@ describe('which model the screen is about', () => {
         );
         show();
 
-        expect(await screen.findByText(/^Стискається: крок 6 з 7 — WebP, /)).toBeInTheDocument();
-        expect(screen.getByText('На столах — попередня підтверджена модель')).toBeInTheDocument();
+        expect(await screen.findByText(/^Стискається: крок 6 з 7 - WebP, /)).toBeInTheDocument();
+        expect(screen.getByText('На столах - попередня підтверджена модель')).toBeInTheDocument();
         expect(screen.getByText(/модель відкриється тут сама/)).toBeInTheDocument();
         expect(catalogApi.getTuning).not.toHaveBeenCalled();
     });
@@ -255,7 +255,7 @@ describe('which model the screen is about', () => {
         expect(await screen.findByText('Ще не на столах')).toBeInTheDocument();
         expect(catalogApi.getTuning).toHaveBeenCalledWith(12, 'pending');
         expect(
-            screen.getByRole('button', { name: 'Підтвердити — показувати на столах' }),
+            screen.getByRole('button', { name: 'Підтвердити - показувати на столах' }),
         ).toBeInTheDocument();
         await waitFor(() =>
             expect(options?.url).toBe('/api/v1/catalog/battery/12/model3d/pending/file?v=pendv'),
@@ -317,10 +317,10 @@ describe('the tree and the scene', () => {
     it('counts parts, opens the layer holding a red mark and says what to do about it', async () => {
         show();
 
-        expect(await screen.findByText('3 деталі без назви — 1 група.')).toBeInTheDocument();
+        expect(await screen.findByText('3 деталі без назви - 1 група.')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Лише з позначками · 3' })).toBeInTheDocument();
         // «Інше» holds the nameless group and starts open; «Комірки» does not.
-        expect(screen.getByText('Без назви — назвіть деталь')).toBeInTheDocument();
+        expect(screen.getByText('Без назви - назвіть деталь')).toBeInTheDocument();
         expect(screen.queryByText('Комірка 21700')).toBeNull();
         expect(
             await screen.findByText('Модель відкрилася: 5 деталей у 2 шарах'),
@@ -346,7 +346,7 @@ describe('the tree and the scene', () => {
 
         act(() => options?.onPick?.(4));
         expect(
-            await screen.findByText('Виділено: без назви ([Color I05]) ×3 — решта бліда'),
+            await screen.findByText('Виділено: без назви ([Color I05]) ×3 - решта бліда'),
         ).toBeInTheDocument();
         expect(setSelection).toHaveBeenLastCalledWith([3, 4, 5]);
 
@@ -568,7 +568,7 @@ describe('the header’s one button', () => {
         show();
 
         await userEvent.click(
-            await screen.findByRole('button', { name: 'Підтвердити — показувати на столах' }),
+            await screen.findByRole('button', { name: 'Підтвердити - показувати на столах' }),
         );
 
         expect(catalogApi.confirmPendingWithDrafts).toHaveBeenCalledWith(12, 'pendv');
@@ -588,7 +588,7 @@ describe('the header’s one button', () => {
         });
         show();
         const button = await screen.findByRole('button', {
-            name: 'Підтвердити — показувати на столах',
+            name: 'Підтвердити - показувати на столах',
         });
         const pendingReads = () =>
             vi
@@ -604,7 +604,7 @@ describe('the header’s one button', () => {
 
     it('says a 409 on confirm and reads the model again', async () => {
         const sentence =
-            'Модель змінили, поки ви налаштовували. Оновіть сторінку — ваші чернетки збережено';
+            'Модель змінили, поки ви налаштовували. Оновіть сторінку - ваші чернетки збережено';
         vi.mocked(catalogApi.getPending).mockResolvedValue(queueOf(aJob({})));
         vi.mocked(catalogApi.getTuning).mockResolvedValue(PENDING_TUNING);
         vi.mocked(catalogApi.confirmPendingWithDrafts).mockRejectedValue(
@@ -612,7 +612,7 @@ describe('the header’s one button', () => {
         );
         show();
         const button = await screen.findByRole('button', {
-            name: 'Підтвердити — показувати на столах',
+            name: 'Підтвердити - показувати на столах',
         });
         const reads = vi.mocked(catalogApi.getTuning).mock.calls.length;
 
@@ -626,7 +626,7 @@ describe('the header’s one button', () => {
 
     it('says a 409 on publish and reads the model again', async () => {
         const sentence =
-            'Модель змінили, поки ви налаштовували (Гончар С. о 10:12). Оновіть сторінку — ваші чернетки збережено';
+            'Модель змінили, поки ви налаштовували (Гончар С. о 10:12). Оновіть сторінку - ваші чернетки збережено';
         vi.mocked(catalogApi.getTuning).mockResolvedValue(aTuning({ draft_count: 1 }));
         vi.mocked(catalogApi.publishTuning).mockRejectedValue(
             new ApiError(409, { detail: sentence }),

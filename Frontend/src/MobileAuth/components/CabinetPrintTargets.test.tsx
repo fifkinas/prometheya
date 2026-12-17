@@ -124,7 +124,7 @@ describe('CabinetPrintTargets — «Посада»', () => {
         // instead of standing empty.
         await user.click(screen.getByRole('button', { name: /Шевчук Андрій/ }));
 
-        expect(screen.getByRole('option', { name: 'Зараз — «Стажер»' })).toBeInTheDocument();
+        expect(screen.getByRole('option', { name: 'Зараз - «Стажер»' })).toBeInTheDocument();
         expect(screen.getByLabelText('Посада')).toHaveValue('');
     });
 
@@ -150,7 +150,7 @@ describe('CabinetPrintTargets — «Посада»', () => {
                 specialization: 'welder',
             }),
         );
-        expect(await screen.findByText('Шевчук Андрій — тепер «Зварник».')).toBeInTheDocument();
+        expect(await screen.findByText('Шевчук Андрій - тепер «Зварник».')).toBeInTheDocument();
     });
 
     it('holds the server refusal under the control instead of letting it pass by', async () => {
@@ -241,7 +241,7 @@ describe('CabinetPrintTargets — «Надрукувати бейдж»', () => 
 
     it('keeps the refusal under the button, and drops it on the next pick', async () => {
         vi.mocked(staffApi.printBadge).mockRejectedValue(
-            new Error('Принтер «Принтер людей» не відповідає — перевірте кабель і живлення.'),
+            new Error('Принтер «Принтер людей» не відповідає - перевірте кабель і живлення.'),
         );
         const user = userEvent.setup();
         renderTargets();
@@ -255,14 +255,14 @@ describe('CabinetPrintTargets — «Надрукувати бейдж»', () => 
         );
 
         const refusal = await screen.findByText(
-            'Принтер «Принтер людей» не відповідає — перевірте кабель і живлення.',
+            'Принтер «Принтер людей» не відповідає - перевірте кабель і живлення.',
         );
         expect(refusal).toHaveClass('text-danger');
 
         await user.click(screen.getByRole('button', { name: /Шевчук Андрій/ }));
         expect(
             screen.queryByText(
-                'Принтер «Принтер людей» не відповідає — перевірте кабель і живлення.',
+                'Принтер «Принтер людей» не відповідає - перевірте кабель і живлення.',
             ),
         ).not.toBeInTheDocument();
     });

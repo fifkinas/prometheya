@@ -104,7 +104,7 @@ describe('BadgeSheetDialog («Т-8»)', () => {
         await waitFor(() => expect(adminApi.issueBadgeSheet).toHaveBeenCalledWith([1]));
         expect(await screen.findByText('Аркуш №4: 1 бейдж')).toBeInTheDocument();
         expect(
-            screen.getByText('Коди на цьому аркуші дійсні — не залишайте роздруківку без нагляду.'),
+            screen.getByText('Коди на цьому аркуші дійсні - не залишайте роздруківку без нагляду.'),
         ).toBeInTheDocument();
         const pages = document.querySelectorAll('[data-testid="badge-page"]');
         expect(pages).toHaveLength(1);
@@ -180,7 +180,7 @@ describe('BadgeSheetDialog («Т-8»)', () => {
 
     it('says the refusal and draws no sheet when the server refuses', async () => {
         vi.mocked(adminApi.getBadgeSheetPeople).mockResolvedValue([person(1)]);
-        const detail = 'Аркуш не видано, жодного бейджа не створено: 1 — в архіві (Коваленко1).';
+        const detail = 'Аркуш не видано, жодного бейджа не створено: 1 - в архіві (Коваленко1).';
         vi.mocked(adminApi.issueBadgeSheet).mockRejectedValue(new ApiError(409, { detail }));
         const user = userEvent.setup();
         renderDialog();

@@ -35,9 +35,9 @@ describe('«Вийшли не всі» in words', () => {
             runSerial(4),
             runSerial(5),
         ]);
-        expect(rangeLine(run, range)).toBe('З № 6232 по № 6235 — 3 наклейки');
+        expect(rangeLine(run, range)).toBe('З № 6232 по № 6235 - 3 наклейки');
         expect(rangeLine(run, { first: runSerial(2), last: runSerial(2) })).toBe(
-            '№ 6232 — 1 наклейка',
+            '№ 6232 - 1 наклейка',
         );
         expect(rangeLine(run, null)).toBeNull();
     });
@@ -59,7 +59,7 @@ describe('«Вийшли не всі» in words', () => {
         const run = doneRun([false, true]);
         run.labels[0]!.scanned_at = '2026-11-27T10:51:00+02:00';
 
-        expect(fateWord(run.labels[0]!, 'ack').text).toBe('відскановано о 10:51 — наклейка є');
+        expect(fateWord(run.labels[0]!, 'ack').text).toBe('відскановано о 10:51 - наклейка є');
         expect(fateWord(run.labels[1]!, 'ack').text).toBe('надруковано');
         expect(canReprintFrom(run)).toBe(true);
         expect(canReprintFrom({ ...run, state: 'printing' })).toBe(false);

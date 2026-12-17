@@ -254,7 +254,7 @@ describe('TraineePromotionModal — closed for an hour', () => {
             await screen.findByRole('button', { name: 'Пізніше, через годину' }),
         ).toBeInTheDocument();
         expect(
-            screen.getByText('Можна закрити хрестиком — питання повернеться через годину.'),
+            screen.getByText('Можна закрити хрестиком - питання повернеться через годину.'),
         ).toBeInTheDocument();
     });
 
@@ -347,7 +347,7 @@ describe('TraineePromotionModal — group first, post second («Р-20»)', () =>
 
         expect(await screen.findByRole('button', { name: 'Зварники' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Точковий зварник' })).not.toBeInTheDocument();
-        expect(screen.getByText('Оберіть групу, потім — посаду в ній.')).toBeInTheDocument();
+        expect(screen.getByText('Оберіть групу, потім - посаду в ній.')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeDisabled();
     });
 
@@ -356,7 +356,7 @@ describe('TraineePromotionModal — group first, post second («Р-20»)', () =>
 
         await userEvent.click(await screen.findByRole('button', { name: 'Зварники' }));
 
-        expect(screen.getByText(/буде «Зварник» — типова посада групи/)).toBeInTheDocument();
+        expect(screen.getByText(/буде «Зварник» - типова посада групи/)).toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Підтвердити посаду' }));
 
         await waitFor(() => {

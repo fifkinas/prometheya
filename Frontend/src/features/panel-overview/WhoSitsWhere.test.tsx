@@ -125,7 +125,7 @@ describe('WhoSitsWhere', () => {
         vi.mocked(productionApi.getHall).mockResolvedValue({ ...fx.hall(), items: [] });
         renderHall();
         expect(
-            await screen.findByText('Зал не намальований — відкрийте конструктор залу.'),
+            await screen.findByText('Зал не намальований - відкрийте конструктор залу.'),
         ).toBeInTheDocument();
     });
 

@@ -162,7 +162,7 @@ describe('PersonNormBalance («КЯ-5», «КЯ-6»)', () => {
         renderBlock();
 
         expect(
-            (await screen.findAllByText('Усі дні з нормою за цей час оплачено — балансу немає.'))
+            (await screen.findAllByText('Усі дні з нормою за цей час оплачено - балансу немає.'))
                 .length,
         ).toBeGreaterThan(0);
     });
@@ -188,7 +188,7 @@ describe('PersonNormBalance («КЯ-5», «КЯ-6»)', () => {
         expect(
             within(debit).getByText('брак знайдено: −1 шт → −2,5 % (день без сканів)'),
         ).toBeInTheDocument();
-        expect(within(debit).getByText('—')).toBeInTheDocument();
+        expect(within(debit).getByText('-')).toBeInTheDocument();
         expect(within(debit).getByText('−2,5 %')).toBeInTheDocument();
     });
 
@@ -252,7 +252,7 @@ describe('PersonNormBalance («КЯ-5», «КЯ-6»)', () => {
         expect(button).toBeDisabled();
         expect(
             screen.getByText(
-                'Скидання балансу змінює премію — його робить директор або керівник зміни',
+                'Скидання балансу змінює премію - його робить директор або керівник зміни',
             ),
         ).toBeInTheDocument();
         await user.click(button);

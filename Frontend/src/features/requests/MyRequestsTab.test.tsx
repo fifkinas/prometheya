@@ -87,7 +87,7 @@ describe('MyRequestsTab', () => {
 
         expect(screen.getByRole('button', { name: 'Надіслати програмісту' })).toBeDisabled();
         expect(
-            screen.getByText('Напишіть текст — тоді звернення можна надіслати.'),
+            screen.getByText('Напишіть текст - тоді звернення можна надіслати.'),
         ).toBeInTheDocument();
 
         await user.click(screen.getByRole('radio', { name: 'Інше' }));
@@ -96,7 +96,7 @@ describe('MyRequestsTab', () => {
         await user.type(screen.getByLabelText('Текст звернення'), 'Прошу перенести зміну.');
 
         expect(screen.getByRole('button', { name: 'Надіслати керівництву' })).toBeEnabled();
-        expect(screen.queryByText('Напишіть текст — тоді звернення можна надіслати.')).toBeNull();
+        expect(screen.queryByText('Напишіть текст - тоді звернення можна надіслати.')).toBeNull();
     });
 
     it('sends the words first, then each file with its own line', async () => {
@@ -137,7 +137,7 @@ describe('MyRequestsTab', () => {
         await waitFor(() => expect(authApi.uploadRequestFile).toHaveBeenCalledTimes(1));
         expect(vi.mocked(authApi.uploadRequestFile).mock.calls[0]![0]).toBe(77);
         expect(await screen.findByText('Текст і 1 фото надіслано.')).toBeInTheDocument();
-        expect(screen.getByText('Фото 1 — надіслано')).toBeInTheDocument();
+        expect(screen.getByText('Фото 1 - надіслано')).toBeInTheDocument();
     });
 
     it('a refused file keeps the words, says why in the server sentence and offers another pick', async () => {
@@ -145,7 +145,7 @@ describe('MyRequestsTab', () => {
         vi.mocked(authApi.createRequest).mockResolvedValue(row({ id: 78 }));
         vi.mocked(authApi.uploadRequestFile).mockRejectedValue(
             new ApiError(507, {
-                detail: 'Сховище файлів заповнене — звернення надіслано без цього файлу, програміст уже знає',
+                detail: 'Сховище файлів заповнене - звернення надіслано без цього файлу, програміст уже знає',
             }),
         );
         const { container } = renderTab();
@@ -159,10 +159,10 @@ describe('MyRequestsTab', () => {
 
         expect(
             await screen.findByText(
-                'Сховище файлів заповнене — звернення надіслано без цього файлу, програміст уже знає',
+                'Сховище файлів заповнене - звернення надіслано без цього файлу, програміст уже знає',
             ),
         ).toBeInTheDocument();
-        expect(screen.getByText('Фото 1 — не надіслано')).toBeInTheDocument();
+        expect(screen.getByText('Фото 1 - не надіслано')).toBeInTheDocument();
         expect(screen.getByText(/^Текст надіслано о \d\d:\d\d\.$/)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Вибрати інший файл' })).toBeInTheDocument();
     });

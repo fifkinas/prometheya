@@ -29,7 +29,7 @@ vi.mock('@/api/production.api', () => ({
     productionApi: { getWorkplaceForPhone: vi.fn(), bind: vi.fn(), release: vi.fn() },
 }));
 
-const FLOOR_PROOF = 'Спочатку відскануйте код зі столу — так завод бачить, що ви тут';
+const FLOOR_PROOF = 'Спочатку відскануйте код зі столу - так завод бачить, що ви тут';
 
 function table(
     overrides: Partial<TakeableTable> & Pick<TakeableTable, 'id' | 'code'>,
@@ -209,7 +209,7 @@ describe('TakeTableTab', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Зайняти стіл' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Код столу — латиниця, цифри й підкреслення, до 16 символів',
+            'Код столу - латиниця, цифри й підкреслення, до 16 символів',
         );
         expect(productionApi.getWorkplaceForPhone).not.toHaveBeenCalled();
         expect(productionApi.bind).not.toHaveBeenCalled();

@@ -225,7 +225,7 @@ describe('DevicesTab', () => {
         expect(within(devices).getByText('клавіатура або сканер')).toBeInTheDocument();
         expect(within(devices).getByText('монітор')).toBeInTheDocument();
         expect(
-            within(devices).getByText('порт 1-1.4 — без серійного номера, упізнається за портом', {
+            within(devices).getByText('порт 1-1.4 - без серійного номера, упізнається за портом', {
                 exact: false,
             }),
         ).toBeInTheDocument();
@@ -263,7 +263,7 @@ describe('DevicesTab', () => {
             await screen.findByText(/Агент 1\.0 не повідомляє про пристрої/),
         ).toBeInTheDocument();
         expect(
-            screen.getByText('агент 1.0: звітує лише про принтер — оновіть до 1.1'),
+            screen.getByText('агент 1.0: звітує лише про принтер - оновіть до 1.1'),
         ).toBeInTheDocument();
     });
 
@@ -333,7 +333,7 @@ describe('DevicesTab', () => {
     });
 
     it('a refused rename keeps the field and shows the server sentence under it', async () => {
-        vi.mocked(devicesApi.renamePc).mockRejectedValue(new Error('Назва ПК — до 80 символів.'));
+        vi.mocked(devicesApi.renamePc).mockRejectedValue(new Error('Назва ПК - до 80 символів.'));
         renderTab();
         const user = userEvent.setup();
 
@@ -341,7 +341,7 @@ describe('DevicesTab', () => {
         await user.click(screen.getAllByRole('button', { name: 'Перейменувати' })[0]!);
         await user.type(screen.getByLabelText('Назва ПК Збирання 1'), ' новий{Enter}');
 
-        expect(await screen.findByText('Назва ПК — до 80 символів.')).toBeInTheDocument();
+        expect(await screen.findByText('Назва ПК - до 80 символів.')).toBeInTheDocument();
         expect(screen.getByLabelText('Назва ПК Збирання 1')).toBeInTheDocument();
     });
 
@@ -565,7 +565,7 @@ describe('DevicesTab — refused scans', () => {
         renderTab();
 
         const list = await screen.findByRole('list', { name: 'Відмови сканування сьогодні' });
-        expect(list).toHaveTextContent('відмов сьогодні: 4 — дублікат 3, бейдж не діє 1');
+        expect(list).toHaveTextContent('відмов сьогодні: 4 - дублікат 3, бейдж не діє 1');
     });
 
     it('a quiet table and an older server draw nothing', async () => {
@@ -611,7 +611,7 @@ describe('DevicesTab — refused scans', () => {
         const list = await screen.findByRole('list', { name: 'Відмови сканування сьогодні' });
         const items = within(list).getAllByRole('listitem');
         expect(items.map((item) => item.textContent)).toEqual([
-            '«Складання 1»: відмов сьогодні: 2 — не той етап 2',
+            '«Складання 1»: відмов сьогодні: 2 - не той етап 2',
             'Відмови не прочитано: лічильник (Redis) не відповідає. Сканування працюють як завжди.',
         ]);
     });
@@ -651,7 +651,7 @@ describe('DevicesTab — the two acts from the site', () => {
             name: 'Перезавантажити ПК «Збирання 1»?',
         });
         expect(dialog).toHaveTextContent(
-            'Поки він завантажується, стіл «Складання 1» не працює — ні сканування, ні етикеток.',
+            'Поки він завантажується, стіл «Складання 1» не працює - ні сканування, ні етикеток.',
         );
 
         await user.click(within(dialog).getByRole('button', { name: 'Перезавантажити ПК' }));
@@ -729,7 +729,7 @@ describe('DevicesTab — the two acts from the site', () => {
         renderTab();
 
         const line = await screen.findByRole('status');
-        expect(line).toHaveTextContent('ПК відмовив — Interactive authentication required.');
+        expect(line).toHaveTextContent('ПК відмовив - Interactive authentication required.');
         expect(screen.getByRole('button', { name: 'Перезапустити екран' })).toBeEnabled();
     });
 
@@ -1043,7 +1043,7 @@ describe('DevicesTab — the two acts from the site', () => {
             );
             renderTab();
             const verdict = await screen.findByText(
-                /Останні 10 сканів цілі й швидші за 120 мс: ні — 9 з 10/,
+                /Останні 10 сканів цілі й швидші за 120 мс: ні - 9 з 10/,
             );
             expect(verdict).toHaveClass('text-danger');
             expect(
@@ -1069,7 +1069,7 @@ describe('DevicesTab — the two acts from the site', () => {
                 name: 'Замір пілоту за сьогодні: SM-X230',
             });
             expect(block).toHaveTextContent(
-                'Повний замір зараз недоступний — нижче те, що сервер зберіг у рядку планшета за сьогодні.',
+                'Повний замір зараз недоступний - нижче те, що сервер зберіг у рядку планшета за сьогодні.',
             );
             expect(block).toHaveTextContent('Заряд: найменше 71 %');
             expect(block).toHaveTextContent("Зв'язок: пропущено 4 щохвилинні сигнали");
@@ -1123,7 +1123,7 @@ describe('DevicesTab — the two acts from the site', () => {
                                 sent_at: '2026-10-03T09:58:00+03:00',
                                 sent_by: 'Тест Директор',
                                 answered_at: '2026-10-03T09:58:20+03:00',
-                                error: 'Сторінка відкрита не у Fully Kiosk — перезавантажити планшет звідси неможливо.',
+                                error: 'Сторінка відкрита не у Fully Kiosk - перезавантажити планшет звідси неможливо.',
                             },
                         }),
                     ],
@@ -1132,7 +1132,7 @@ describe('DevicesTab — the two acts from the site', () => {
             renderTab();
             expect(
                 await screen.findByText(
-                    /«Перезавантажити планшет» \(Тест Директор, .*\): планшет відмовив — Сторінка відкрита не у Fully Kiosk/,
+                    /«Перезавантажити планшет» \(Тест Директор, .*\): планшет відмовив - Сторінка відкрита не у Fully Kiosk/,
                 ),
             ).toBeInTheDocument();
         });
@@ -1165,12 +1165,12 @@ describe('DevicesTab — the two acts from the site', () => {
 
             expect(
                 await screen.findByText(
-                    'Сторінку цього ПК не впізнано за адресою — шукайте її в картці «Сторінки без ПК у списку» нижче і переносьте звідти.',
+                    'Сторінку цього ПК не впізнано за адресою - шукайте її в картці «Сторінки без ПК у списку» нижче і переносьте звідти.',
                 ),
             ).toBeInTheDocument();
             expect(
                 screen.queryByText(
-                    'Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі',
+                    'Сторінку не бачили понад 3 хв - ПК вимкнений або на іншій адресі',
                 ),
             ).not.toBeInTheDocument();
             expect(screen.getByText('Сторінки без ПК у списку')).toBeInTheDocument();
@@ -1223,7 +1223,7 @@ describe('DevicesTab — the two acts from the site', () => {
             ).toBeInTheDocument();
             expect(
                 screen.getAllByText(
-                    'Не закріплений за столом — час стенда після збою не зараховується',
+                    'Не закріплений за столом - час стенда після збою не зараховується',
                 ),
             ).toHaveLength(1);
             expect(
@@ -1255,7 +1255,7 @@ describe('DevicesTab — the two acts from the site', () => {
 
             expect(
                 await screen.findByText(
-                    'Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі',
+                    'Сторінку не бачили понад 3 хв - ПК вимкнений або на іншій адресі',
                 ),
             ).toBeInTheDocument();
         });
@@ -1293,7 +1293,7 @@ describe('DevicesTab — the two acts from the site', () => {
             );
             renderTab();
             expect(
-                await screen.findByText('Дотиків за зміну: — · з телефона: — (Redis недоступний)'),
+                await screen.findByText('Дотиків за зміну: - · з телефона: - (Redis недоступний)'),
             ).toBeInTheDocument();
         });
 

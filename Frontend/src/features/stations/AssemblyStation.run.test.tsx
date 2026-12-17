@@ -162,7 +162,7 @@ describe('the run card at the assembly table («ДР-2»)', () => {
         expect(getLabelRun).toHaveBeenCalledWith(501, 'asm_1');
         // An agent's ack says the bytes went, not that paper came out.
         expect(
-            screen.getByText('Цей принтер не повідомляє про папір — перелічіть наклейки на столі.'),
+            screen.getByText('Цей принтер не повідомляє про папір - перелічіть наклейки на столі.'),
         ).toBeInTheDocument();
         // Done, the card asks no more and the pick is the assembler's again.
         const calls = getLabelRun.mock.calls.length;
@@ -237,7 +237,7 @@ describe('the run card at the assembly table («ДР-2»)', () => {
         renderStation();
 
         await user.click(await screen.findByRole('button', { name: 'Так, ціла' }));
-        expect(screen.getByText('Наклейка № 6232 ціла — її буде зараховано.')).toBeInTheDocument();
+        expect(screen.getByText('Наклейка № 6232 ціла - її буде зараховано.')).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: 'Продовжити друк: ще 1' }));
 
         expect(resume).toHaveBeenCalledWith(501, 'asm_1', true);
@@ -263,7 +263,7 @@ describe('the run card at the assembly table («ДР-2»)', () => {
         expect(
             await screen.findByRole('heading', { name: 'Друк закрито: надруковано 1 із 3' }),
         ).toBeInTheDocument();
-        expect(screen.getByText('Не надруковано 2 — ці номери видалено.')).toBeInTheDocument();
+        expect(screen.getByText('Не надруковано 2 - ці номери видалено.')).toBeInTheDocument();
     });
 
     it('a scan of the uncertain label answers «так» and is not recorded as a stage', async () => {
@@ -280,7 +280,7 @@ describe('the run card at the assembly table («ДР-2»)', () => {
         scanBurst(runSerial(2));
 
         expect(
-            await screen.findByText('Наклейка № 6232 ціла — її буде зараховано.'),
+            await screen.findByText('Наклейка № 6232 ціла - її буде зараховано.'),
         ).toBeInTheDocument();
         expect(scan).not.toHaveBeenCalled();
         await user.click(screen.getByRole('button', { name: 'Продовжити друк: ще 1' }));

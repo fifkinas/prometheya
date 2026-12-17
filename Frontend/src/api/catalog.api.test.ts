@@ -223,7 +223,7 @@ describe('the big door («Р-25»)', () => {
         expect((refusal as ApiError).status).toBe(413);
         expect((refusal as ApiError).message).toBe(modelUploadTooLarge(MAX_MODEL_UPLOAD_BYTES + 1));
         expect((refusal as ApiError).message).toBe(
-            'Файл 500,0 МБ — більше за 500 МБ. Експортуйте модель без зайвих вузлів або стисніть на ПК (scripts/model-pipeline).',
+            'Файл 500,0 МБ - більше за 500 МБ. Експортуйте модель без зайвих вузлів або стисніть на ПК (scripts/model-pipeline).',
         );
         expect(xhrUpload).not.toHaveBeenCalled();
     });

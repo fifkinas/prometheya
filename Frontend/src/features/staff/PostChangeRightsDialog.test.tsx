@@ -106,7 +106,7 @@ describe('PostChangeRightsDialog', () => {
         renderDialog({ isSelf: true });
 
         expect(
-            screen.getByText(/Це ваш власний профіль — ваша сесія завершиться/),
+            screen.getByText(/Це ваш власний профіль - ваша сесія завершиться/),
         ).toBeInTheDocument();
     });
 });

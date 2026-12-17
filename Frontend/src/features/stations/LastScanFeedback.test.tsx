@@ -106,7 +106,7 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
             />,
         );
 
-        expect(screen.getByText(/^№ 17 — /)).toBeInTheDocument();
+        expect(screen.getByText(/^№ 17 - /)).toBeInTheDocument();
         expect(screen.getByRole('img', { name: 'Фото: 13S4P Ebike' })).toHaveAttribute(
             'src',
             '/api/v1/catalog/battery/7/photo?v=p1',
@@ -158,7 +158,7 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
             result: {
                 ...makeScanResult('0000000017', 'assembled'),
                 battery: null,
-                stock_shortage: ['Провід 18 AWG: списано 1 з 4 шт — на складі 1'],
+                stock_shortage: ['Провід 18 AWG: списано 1 з 4 шт - на складі 1'],
             },
             at: 1,
         };
@@ -166,7 +166,7 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
 
         expect(screen.getByText('Склад не віддав усього:')).toBeInTheDocument();
         expect(
-            screen.getByText('Провід 18 AWG: списано 1 з 4 шт — на складі 1'),
+            screen.getByText('Провід 18 AWG: списано 1 з 4 шт - на складі 1'),
         ).toBeInTheDocument();
     });
 
@@ -275,7 +275,7 @@ describe("LastScanFeedback — the scanner's own word («СК-6»)", () => {
 
         expect(
             screen.getByText(
-                'Сканер надрукував «0000000017», але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) — стандарт сканерів, розділ «Суфікс».',
+                'Сканер надрукував «0000000017», але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) - стандарт сканерів, розділ «Суфікс».',
             ),
         ).toBeInTheDocument();
     });
@@ -458,7 +458,7 @@ describe('LastScanFeedback — the whole-screen flash it raises («СК-14»)', 
     });
 
     it('flashes again for the same refusal answered twice', () => {
-        const message = 'Виріб списаний — сканування не зараховується.';
+        const message = 'Виріб списаний - сканування не зараховується.';
         const { raise, rerender } = renderWithFlash({
             kind: 'refusal',
             serial: '0000000017',
@@ -534,7 +534,7 @@ describe('LastScanFeedback — the refusal stays readable, the test label is neu
             view({
                 kind: 'diagnostic',
                 serial: '0000000000',
-                message: 'Сканер працює. Це тестова етикетка принтера — виробу за нею немає.',
+                message: 'Сканер працює. Це тестова етикетка принтера - виробу за нею немає.',
                 at: 2,
             }),
         );

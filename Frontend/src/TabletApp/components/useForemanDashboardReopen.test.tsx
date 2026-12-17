@@ -207,7 +207,7 @@ describe('one state for everybody ticked', () => {
             outcome = await result.current.actions.applyToMany([5], { kind: 'clear' });
         });
 
-        expect(outcome?.refused).toBe('Зміну вже здано — спершу відкличте звіт');
+        expect(outcome?.refused).toBe('Зміну вже здано - спершу відкличте звіт');
         expect(updateAttendanceAsync).not.toHaveBeenCalled();
     });
 });

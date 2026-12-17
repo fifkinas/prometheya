@@ -287,7 +287,7 @@ describe('PrintersTab', () => {
 
         expect(
             await screen.findByText(
-                'Збережено. Для рулону 60 × 40 уже є збережений макет: Коробка, версія 3 — друкуватиметься він.',
+                'Збережено. Для рулону 60 × 40 уже є збережений макет: Коробка, версія 3 - друкуватиметься він.',
             ),
         ).toBeInTheDocument();
         expect(screen.queryByText(/Етикетка виробу, версія 2/)).not.toBeInTheDocument();
@@ -668,7 +668,7 @@ describe('a printer that hangs off a station PC', () => {
             await screen.findByText('Очікує реєстрації: агент на ПК столу ще не ввів код'),
         ).toBeInTheDocument();
         expect(
-            screen.getByText('ПК столу не на зв’язку — перевірте живлення і мережу ПК'),
+            screen.getByText('ПК столу не на зв’язку - перевірте живлення і мережу ПК'),
         ).toBeInTheDocument();
         expect(
             screen.getByText('ПК столу на зв’язку, але не бачить принтер (/dev/godex_assembly)'),
@@ -729,7 +729,7 @@ describe('«Назви, що не влазять» («НЛ-3b»)', () => {
 
 describe('«Друкувати малюнком» («НЛ-4», P-182 F2)', () => {
     const LONG = { id: 41, name: 'PRO-3S4P-21700-EVE50PL-01' };
-    const DRAW_LINE = 'Назви, що не влазять: 1 — цей формат друкується шрифтом принтера.';
+    const DRAW_LINE = 'Назви, що не влазять: 1 - цей формат друкується шрифтом принтера.';
     const PRESS = 'Друкувати малюнком';
 
     it('names the font as the cause and switches the printer in one request', async () => {
@@ -752,7 +752,7 @@ describe('«Друкувати малюнком» («НЛ-4», P-182 F2)', () =>
     });
 
     it('says the server reason under the press when it is refused', async () => {
-        const reason = 'Діє збережений макет — він друкується шрифтом принтера.';
+        const reason = 'Діє збережений макет - він друкується шрифтом принтера.';
         vi.mocked(staffApi.getPrintersNameFit).mockResolvedValue({
             names: { spec: [LONG] },
             cure: { spec: 'draw' },
@@ -776,7 +776,7 @@ describe('«Друкувати малюнком» («НЛ-4», P-182 F2)', () =>
 
         expect(
             await screen.findByText(
-                'Назви, що не влазять: 1 — діє збережений макет, він друкується шрифтом принтера.',
+                'Назви, що не влазять: 1 - діє збережений макет, він друкується шрифтом принтера.',
             ),
         ).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: PRESS })).toBeNull();
@@ -817,7 +817,7 @@ describe('«Скільки етикеток пропонувати спочат�
     it('says why a refused number was refused and keeps the stored one', async () => {
         vi.mocked(foremanApi.checkSession).mockResolvedValue(sessionWith(['manage_system']));
         vi.mocked(staffApi.setLabelRunDefault).mockRejectedValue(
-            new ApiError(400, { detail: 'Кількість етикеток спочатку — від 1 до 200.' }),
+            new ApiError(400, { detail: 'Кількість етикеток спочатку - від 1 до 200.' }),
         );
         renderTab();
 
@@ -826,7 +826,7 @@ describe('«Скільки етикеток пропонувати спочат�
         await userEvent.setup().click(screen.getByRole('button', { name: 'Зберегти кількість' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Кількість етикеток спочатку — від 1 до 200.',
+            'Кількість етикеток спочатку - від 1 до 200.',
         );
         // The typed number stays to correct; the server's stays 10.
         expect(screen.getByLabelText(FIELD)).toHaveValue('500');
@@ -846,7 +846,7 @@ describe('«Скільки етикеток пропонувати спочат�
 
 describe('«Малюнком» per kind of sticker («НЛ-1b»)', () => {
     const NEEDS_PICTURE = 'Спершу перемкніть принтер на «Малюнок (рівні поля)».';
-    const LAYOUT_WINS = 'Діє збережений макет — він друкується шрифтом принтера.';
+    const LAYOUT_WINS = 'Діє збережений макет - він друкується шрифтом принтера.';
 
     /** The payload with the spec printer in the given mode and the box kind as given. */
     function withBox(

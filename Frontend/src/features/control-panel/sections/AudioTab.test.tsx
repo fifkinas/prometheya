@@ -60,7 +60,7 @@ const RADIO_UP: RadioStatus = {
     volume: 100,
     stream_url: 'http://roks/hd',
     station_id: 1,
-    now_playing: 'Океан Ельзи — Обійми',
+    now_playing: 'Океан Ельзи - Обійми',
     stations: STATIONS,
 };
 
@@ -739,14 +739,14 @@ describe('the schedule card', () => {
         await user.click(await screen.findByRole('button', { name: /Оголошення$/ }));
         const dialog = screen.getByRole('dialog');
 
-        expect(within(dialog).getByText(/Темп — загальний, 100%/)).toBeInTheDocument();
+        expect(within(dialog).getByText(/Темп - загальний, 100%/)).toBeInTheDocument();
 
         fireEvent.change(within(dialog).getByLabelText('Темп цього оголошення у відсотках'), {
             target: { value: '70' },
         });
 
-        expect(within(dialog).getByText(/Темп цього оголошення — 70%/)).toBeInTheDocument();
-        expect(within(dialog).queryByText(/Темп — загальний/)).not.toBeInTheDocument();
+        expect(within(dialog).getByText(/Темп цього оголошення - 70%/)).toBeInTheDocument();
+        expect(within(dialog).queryByText(/Темп - загальний/)).not.toBeInTheDocument();
     });
 
     it('saves the words without recording them when the switch is turned off', async () => {
@@ -958,7 +958,7 @@ describe('the settings card', () => {
 
         // Named by the number saved, not «збережено»: the tempo is the one
         // setting on this card that does not change how tonight sounds.
-        expect(await screen.findByText(/Темп мовлення — 85%/)).toBeInTheDocument();
+        expect(await screen.findByText(/Темп мовлення - 85%/)).toBeInTheDocument();
     });
 
     it('refuses a reading speed outside 60–110 before it reaches the wire', async () => {

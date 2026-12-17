@@ -101,7 +101,7 @@ describe('SalaryRatesPanel — the list «Щ»', () => {
         expect(high.getByText('16.10.2026')).toBeInTheDocument();
         expect(high.getByText('Паяльщик, Зварник')).toBeInTheDocument();
         expect(high.getByText('6')).toBeInTheDocument();
-        expect(high.getByText(/з 01\.11\.2026 — 190 ₴\/год/)).toBeInTheDocument();
+        expect(high.getByText(/з 01\.11\.2026 - 190 ₴\/год/)).toBeInTheDocument();
 
         const low = await rateBody('Звичайна');
         expect(low.getByText('типова')).toBeInTheDocument();
@@ -157,7 +157,7 @@ describe('SalaryRatesPanel — the list «Щ»', () => {
 
     it('shows the refusal to retire a rate posts are on, under its row', async () => {
         vi.mocked(directorApi.retirePayRate).mockRejectedValue(
-            new Error('На цій ставці 2 посади: Паяльщик, Зварник — спершу переведіть їх на іншу'),
+            new Error('На цій ставці 2 посади: Паяльщик, Зварник - спершу переведіть їх на іншу'),
         );
         renderPanel();
 
@@ -165,7 +165,7 @@ describe('SalaryRatesPanel — the list «Щ»', () => {
         await userEvent.click(high.getByRole('button', { name: 'Списати' }));
 
         expect(await high.findByRole('alert')).toHaveTextContent(
-            'На цій ставці 2 посади: Паяльщик, Зварник — спершу переведіть їх на іншу',
+            'На цій ставці 2 посади: Паяльщик, Зварник - спершу переведіть їх на іншу',
         );
         expect(directorApi.retirePayRate).toHaveBeenCalledWith(1);
     });

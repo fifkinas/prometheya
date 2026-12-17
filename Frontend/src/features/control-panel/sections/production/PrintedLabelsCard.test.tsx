@@ -67,7 +67,7 @@ describe('PrintedLabelsCard', () => {
 
         expect(
             await screen.findByText(
-                'Скільки наклейок з QR зійшло з принтерів. Надрукована наклейка — ще не зібраний виріб: виріб порахується, коли його відсканують на столі.',
+                'Скільки наклейок з QR зійшло з принтерів. Надрукована наклейка - ще не зібраний виріб: виріб порахується, коли його відсканують на столі.',
             ),
         ).toBeInTheDocument();
         expect(api).toHaveBeenCalledWith('2026-09-20', '2026-09-20');
@@ -167,7 +167,7 @@ describe('PrintedLabelsCard', () => {
         renderCard();
 
         expect(await screen.findByText('a1_1 · st_a1_1 · зі столу')).toBeInTheDocument();
-        expect(screen.getByText('— · st_a1_1 · watch')).toBeInTheDocument();
+        expect(screen.getByText('- · st_a1_1 · watch')).toBeInTheDocument();
         expect(screen.getByText('нікому не зараховано')).toBeInTheDocument();
     });
 

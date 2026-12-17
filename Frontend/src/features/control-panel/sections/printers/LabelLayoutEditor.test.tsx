@@ -121,7 +121,7 @@ describe('LabelLayoutEditor', () => {
             screen.getByText(/Збережений макет друкують усі принтери з рулоном 58 × 40: Великі/),
         ).toBeInTheDocument();
         expect(
-            screen.getByText('Друкується макет, зашитий у код — ще ніхто не змінював.'),
+            screen.getByText('Друкується макет, зашитий у код - ще ніхто не змінював.'),
         ).toBeInTheDocument();
     });
 
@@ -185,7 +185,7 @@ describe('LabelLayoutEditor', () => {
         api.save.mockResolvedValue(detailOf({ active_version: 1, newest_version: 1 }));
         const { onClose } = renderEditor();
         await waitFor(() => expect(api.preview).toHaveBeenCalledTimes(1));
-        expect(screen.getByText('Змін немає — друкується саме цей макет')).toBeInTheDocument();
+        expect(screen.getByText('Змін немає - друкується саме цей макет')).toBeInTheDocument();
 
         await user.click(screen.getByRole('switch', { name: 'Серійний номер' }));
         await waitFor(() => expect(lastPreviewItems()).toEqual([QR]));
@@ -265,7 +265,7 @@ describe('LabelLayoutEditor', () => {
         const user = userEvent.setup();
         api.save.mockRejectedValue(
             new ApiError(409, {
-                detail: 'Тест Директор вже зберіг версію 2 о 10:41 10.10. Ваші зміни не записано — відкрийте макет заново',
+                detail: 'Тест Директор вже зберіг версію 2 о 10:41 10.10. Ваші зміни не записано - відкрийте макет заново',
                 code: 'stale_version',
             }),
         );

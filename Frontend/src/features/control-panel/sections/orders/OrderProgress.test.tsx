@@ -109,7 +109,7 @@ describe('OrderProgress', () => {
 
     it('explains what a quarter is only where asked', () => {
         render(<OrderProgress percent={25} ready={0} total={4} explain />);
-        expect(screen.getByText(/Кожен етап — чверть пакета/)).toBeInTheDocument();
+        expect(screen.getByText(/Кожен етап - чверть пакета/)).toBeInTheDocument();
     });
 });
 
@@ -323,7 +323,7 @@ describe('the date', () => {
 
     it('says the three answers in words', () => {
         expect(etaSentence(estimate())).toBe(
-            '≈ 3 дні 4 год — до 08.10.2026 · вузьке місце — паяння',
+            '≈ 3 дні 4 год - до 08.10.2026 · вузьке місце - паяння',
         );
         expect(
             etaSentence({ state: 'unknown', unknown_stage: 'soldered', articles: [], ahead: [] }),
@@ -347,7 +347,7 @@ describe('the date', () => {
         expect(slowest).toHaveTextContent('паяння');
         expect(slowest).toHaveTextContent('1 160 шт');
         expect(screen.getByRole('rowheader', { name: '3S4P' }).closest('tr')).toHaveTextContent(
-            '1,8 хв2,3 хв*4,1 хв—',
+            '1,8 хв2,3 хв*4,1 хв-',
         );
         expect(screen.getByText(/менше 20 вимірів, взято середнє по дільниці/)).toBeInTheDocument();
     });

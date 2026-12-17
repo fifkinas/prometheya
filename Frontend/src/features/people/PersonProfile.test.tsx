@@ -183,7 +183,7 @@ describe('An off-the-floor card names why, in one line under the name («Р-27k�
         [{ reason: 'hidden', since: null, archive_reason: null }, 'Прихована у списках'],
         [
             { reason: 'not_started', since: '2026-11-20', archive_reason: null },
-            'Перший день — 20.11.2026',
+            'Перший день - 20.11.2026',
         ],
         [{ reason: 'partner', since: null, archive_reason: null }, 'Партнер, не у штаті'],
         // «К-N16b»: never «архів» about a failed trainee.

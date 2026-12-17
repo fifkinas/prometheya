@@ -137,7 +137,7 @@ describe('LabelLayoutsCard', () => {
         renderCard();
 
         expect(await screen.findByText('Етикетка виробу · рулон 58 × 40')).toBeInTheDocument();
-        expect(screen.getByText(/^Версія 2 — Тест Директор, /)).toBeInTheDocument();
+        expect(screen.getByText(/^Версія 2 - Тест Директор, /)).toBeInTheDocument();
         expect(screen.getByText('Як у коді')).toBeInTheDocument();
         expect(screen.getByText('Як у коді (збережених версій: 1)')).toBeInTheDocument();
         expect(screen.getByText('Зараз жоден принтер не тримає цей рулон')).toBeInTheDocument();
@@ -167,8 +167,8 @@ describe('LabelLayoutsCard', () => {
                 .getAllByRole('option')
                 .map((option) => option.textContent),
         ).toEqual([
-            '30 × 20 — Працівники, Принтер столу «Місце Збирання 1_0»',
-            '58 × 40 — Великі наклейки',
+            '30 × 20 - Працівники, Принтер столу «Місце Збирання 1_0»',
+            '58 × 40 - Великі наклейки',
             'Інший розмір',
         ]);
         expect(screen.queryByLabelText('Ширина, мм')).not.toBeInTheDocument();
@@ -214,7 +214,7 @@ describe('LabelLayoutsCard', () => {
         await user.click(screen.getByRole('button', { name: 'Відкрити редактор' }));
 
         expect(screen.getByRole('alert')).toHaveTextContent(
-            'Ширина й висота рулону — цілі міліметри від 10 до 300.',
+            'Ширина й висота рулону - цілі міліметри від 10 до 300.',
         );
         expect(api.detail).not.toHaveBeenCalled();
     });

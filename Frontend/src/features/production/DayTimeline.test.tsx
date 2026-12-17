@@ -213,7 +213,7 @@ describe('the day strip («КЯ-15»)', () => {
         render(<DayTimeline data={data} day={DAY} />);
 
         expect(screen.queryByTestId('norm-welded')).not.toBeInTheDocument();
-        expect(screen.getByText(/PRO-48V — 40, PRO-24V — 30/)).toBeInTheDocument();
+        expect(screen.getByText(/PRO-48V - 40, PRO-24V - 30/)).toBeInTheDocument();
         // Two articles: the «Ж-8» colour line under each tick.
         expect(screen.getAllByTestId('article-underline')).toHaveLength(2);
     });

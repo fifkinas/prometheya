@@ -148,7 +148,7 @@ describe('DossierAttendance («Р-22»)', () => {
         );
 
         expect(
-            screen.getByText(/У звіт піде позначений варіант — так вирішує правило злиття явки/),
+            screen.getByText(/У звіт піде позначений варіант - так вирішує правило злиття явки/),
         ).toBeInTheDocument();
         const badge = screen.getByText('У звіт піде');
         const winner = badge.closest<HTMLElement>('div.rounded-md')!;

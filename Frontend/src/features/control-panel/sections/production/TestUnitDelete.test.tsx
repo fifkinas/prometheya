@@ -163,7 +163,7 @@ describe('«Видалити назавжди (тестовий виріб)»', 
         );
         expect(confirm).toBeDisabled();
         expect(
-            screen.getByText('Введіть номер виробу ще раз — цифри не збігаються.'),
+            screen.getByText('Введіть номер виробу ще раз - цифри не збігаються.'),
         ).toBeInTheDocument();
         expect(productionApi.deleteTestUnit).not.toHaveBeenCalled();
     });

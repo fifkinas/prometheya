@@ -114,7 +114,7 @@ describe('the cell directory', () => {
 
         expect(
             screen.getByText(
-                /характеристики не вказано — конструктор не зможе підставити рядки наклейки/,
+                /характеристики не вказано - конструктор не зможе підставити рядки наклейки/,
             ),
         ).toBeInTheDocument();
         // The maker slot is the server's own wording, not a second one invented
@@ -129,7 +129,7 @@ describe('the cell directory', () => {
 
         expect(
             screen.getByText(
-                /не вказано: напругу — конструктор не зможе підставити рядки наклейки/,
+                /не вказано: напругу - конструктор не зможе підставити рядки наклейки/,
             ),
         ).toBeInTheDocument();
     });
@@ -207,7 +207,7 @@ describe('deleting a cell', () => {
 
     it('says in the server’s own words that a cell in use may not go', async () => {
         vi.mocked(directorApi.deleteCell).mockRejectedValue(
-            new Error('Елемент використовується в картках батарей — виведіть його з ужитку'),
+            new Error('Елемент використовується в картках батарей - виведіть його з ужитку'),
         );
         renderPanel();
         await screen.findByText('P42A');
@@ -222,7 +222,7 @@ describe('deleting a cell', () => {
 
         expect(
             await screen.findByText(
-                'Елемент використовується в картках батарей — виведіть його з ужитку',
+                'Елемент використовується в картках батарей - виведіть його з ужитку',
             ),
         ).toBeInTheDocument();
     });
@@ -280,7 +280,7 @@ describe('the cell form', () => {
 
     it('keeps the form open and quotes the refusal when the server says no', async () => {
         vi.mocked(directorApi.updateCell).mockRejectedValue(
-            new Error('Напруга елемента — ціле число мВ, більше за нуль'),
+            new Error('Напруга елемента - ціле число мВ, більше за нуль'),
         );
         renderPanel();
         await screen.findByText('EVE50E');
@@ -289,7 +289,7 @@ describe('the cell form', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         expect(
-            await screen.findByText('Напруга елемента — ціле число мВ, більше за нуль'),
+            await screen.findByText('Напруга елемента - ціле число мВ, більше за нуль'),
         ).toBeInTheDocument();
         expect(screen.getByLabelText('Форм-фактор')).toBeInTheDocument();
     });

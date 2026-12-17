@@ -25,7 +25,7 @@ vi.mock('@/api/home.api', async (importOriginal) => {
     return { ...actual, homeApi: { ...actual.homeApi, blockState: vi.fn() } };
 });
 
-const TITLE = 'Зарплата й виробіток з дому — два кроки';
+const TITLE = 'Зарплата й виробіток з дому - два кроки';
 const WHO = '042';
 
 const PROFILE: MyProfile = {
@@ -112,7 +112,7 @@ describe('HomeRoadCard: the four states', () => {
 
         expect(
             await screen.findByText(
-                `Можна буде о ${formatKyivMoment(at)} — цей телефон щойно прив'язано`,
+                `Можна буде о ${formatKyivMoment(at)} - цей телефон щойно прив'язано`,
             ),
         ).toBeInTheDocument();
         expect(

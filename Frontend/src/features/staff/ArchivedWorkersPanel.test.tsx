@@ -121,7 +121,7 @@ describe('ArchivedWorkersPanel', () => {
         renderPanel();
 
         expect(
-            await screen.findByText('Прохід: доступ ще не знято — спосіб визначить проба'),
+            await screen.findByText('Прохід: доступ ще не знято - спосіб визначить проба'),
         ).toBeInTheDocument();
         expect(screen.getByText('Прохід: доступ знято 16.10.2026')).toBeInTheDocument();
         expect(screen.getAllByText(/^Прохід:/)).toHaveLength(2);

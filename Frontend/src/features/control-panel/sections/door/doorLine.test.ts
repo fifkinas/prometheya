@@ -54,7 +54,7 @@ describe('duration and markWords', () => {
         expect(duration(480)).toBe('8 г');
         expect(duration(45)).toBe('45 хв');
         expect(duration(0)).toBe('0 хв');
-        expect(duration(null)).toBe('—');
+        expect(duration(null)).toBe('-');
     });
 
     it('says the foreman’s mark beside the door', () => {
@@ -64,6 +64,6 @@ describe('duration and markWords', () => {
         expect(markWords({ is_present: false, hours: 0, minutes: 0, absence_reason: 'sick' })).toBe(
             'Лікарняний',
         );
-        expect(markWords(null)).toBe('—');
+        expect(markWords(null)).toBe('-');
     });
 });

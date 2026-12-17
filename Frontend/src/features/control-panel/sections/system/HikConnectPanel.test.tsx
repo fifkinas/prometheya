@@ -29,7 +29,7 @@ vi.mock('@/api/director.api', async (importOriginal) => {
 });
 
 const CAP = 'Достигнуто максимальное количество людей';
-const POINTER = 'Ліцензія або звільнене місце в порталі — див. docs/hik-connect.md';
+const POINTER = 'Ліцензія або звільнене місце в порталі - див. docs/hik-connect.md';
 
 /** The first run on the plant (amendments B–C): 94 adopted, strangers, 11 capped. */
 const FIRST_RUN: HikState = {
@@ -111,7 +111,7 @@ const FIRST_RUN: HikState = {
             full_name: 'Бойко Олена',
             code: 'E0000096',
             person_id: null,
-            error: "у картці порожнє ім'я — нічого надсилати",
+            error: "у картці порожнє ім'я - нічого надсилати",
             attempts: 1,
             next_attempt_at: null,
             cap: false,
@@ -141,7 +141,7 @@ const FIRST_RUN: HikState = {
             spec_order: 3,
         },
     ],
-    no_level_line: 'підрозділ «{name}» не має рівня доступу — призначте його в порталі',
+    no_level_line: 'підрозділ «{name}» не має рівня доступу - призначте його в порталі',
 };
 
 const state = (overrides: Partial<HikState> = {}): HikState => ({ ...FIRST_RUN, ...overrides });
@@ -186,7 +186,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
         expect(screen.getAllByText(CAP).length).toBeGreaterThan(0);
         expect(screen.getByText(POINTER)).toBeInTheDocument();
         expect(
-            screen.getByText(/^Остання звірка: 18\.10 12:03 — прийнято з порталу 94/),
+            screen.getByText(/^Остання звірка: 18\.10 12:03 - прийнято з порталу 94/),
         ).toBeInTheDocument();
         // A stranger without a code is named by the platform's own id.
         expect(screen.getByText(/ID p-5/)).toBeInTheDocument();
@@ -203,7 +203,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
 
         expect(
             await screen.findByText(
-                'Ключі HIK_APP_KEY / HIK_SECRET_KEY не задані — додайте їх у GitHub Secrets і зробіть деплой',
+                'Ключі HIK_APP_KEY / HIK_SECRET_KEY не задані - додайте їх у GitHub Secrets і зробіть деплой',
             ),
         ).toBeInTheDocument();
         expect(screen.getByRole('switch', { name: /Синхронізація увімкнена/ })).toBeDisabled();
@@ -254,7 +254,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
         // The run found the department without a level: its own sentence, named.
         expect(
             await screen.findByText(
-                'підрозділ «Prometeya» не має рівня доступу — призначте його в порталі',
+                'підрозділ «Prometeya» не має рівня доступу - призначте його в порталі',
             ),
         ).toBeInTheDocument();
         // The level is learned only by a run, so the switch is never held for it.
@@ -270,7 +270,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
         await userEvent.selectOptions(within(dialog).getByLabelText('Підрозділ'), 'dep-2');
         expect(
             within(dialog).getByText(
-                'підрозділ «відділ1» не має рівня доступу — призначте його в порталі',
+                'підрозділ «відділ1» не має рівня доступу - призначте його в порталі',
             ),
         ).toBeInTheDocument();
         await userEvent.selectOptions(within(dialog).getByLabelText('Підрозділ'), 'dep-1');
@@ -365,7 +365,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
 
         await waitFor(() => expect(directorApi.linkHikPerson).toHaveBeenCalledWith(201, 4));
         expect(
-            await screen.findByText("Зв'язано: Кущ Дмитро Олегович ↔ Prs0000002 — звірку запущено"),
+            await screen.findByText("Зв'язано: Кущ Дмитро Олегович ↔ Prs0000002 - звірку запущено"),
         ).toBeInTheDocument();
     });
 
@@ -420,7 +420,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
 
         await waitFor(() => expect(directorApi.retryHikPerson).toHaveBeenCalledWith(302));
         expect(
-            await screen.findByText('Бойко Олена: повторна спроба — звірку запущено'),
+            await screen.findByText('Бойко Олена: повторна спроба - звірку запущено'),
         ).toBeInTheDocument();
     });
 
@@ -436,7 +436,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
         expect(directorApi.retryAllHikPersons).toHaveBeenCalledTimes(1);
         expect(directorApi.retryHikPerson).not.toHaveBeenCalled();
         expect(
-            await screen.findByText('2 особи: повторна спроба — звірку запущено'),
+            await screen.findByText('2 особи: повторна спроба - звірку запущено'),
         ).toBeInTheDocument();
     });
 
@@ -456,7 +456,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
         await userEvent.click(await screen.findByRole('button', { name: 'Повторити всіх' }));
 
         expect(
-            await screen.findByText('1 особа: повторна спроба — звірку запущено'),
+            await screen.findByText('1 особа: повторна спроба - звірку запущено'),
         ).toBeInTheDocument();
         expect(
             await screen.findByText(
@@ -486,7 +486,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
         const calls = vi.mocked(directorApi.retryAllHikPersons).mock.calls;
         expect(calls.map(([ids]) => ids.length)).toEqual([500, 1]);
         expect(
-            await screen.findByText('500 осіб: повторна спроба — звірку запущено'),
+            await screen.findByText('500 осіб: повторна спроба - звірку запущено'),
         ).toBeInTheDocument();
         // The chunk the server did not take is named, never counted as done.
         expect(
@@ -524,7 +524,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
 
         expect(
             await screen.findByText(
-                'Бойко Олена: повторна спроба буде з першою звіркою, але зараз її не запущено — синхронізацію вимкнено',
+                'Бойко Олена: повторна спроба буде з першою звіркою, але зараз її не запущено - синхронізацію вимкнено',
             ),
         ).toBeInTheDocument();
         expect(screen.queryByText(/звірку запущено$/)).not.toBeInTheDocument();
@@ -595,7 +595,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
         ).toBeInTheDocument();
         expect(
             within(dialog).getByRole('heading', {
-                name: 'Доступ ще не знято — спосіб визначить проба: 1',
+                name: 'Доступ ще не знято - спосіб визначить проба: 1',
             }),
         ).toBeInTheDocument();
         expect(
@@ -636,7 +636,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
         ).not.toBeInTheDocument();
         expect(
             within(dialog).getByRole('heading', {
-                name: 'Портал знову відкрив доступ — зняти: 1',
+                name: 'Портал знову відкрив доступ - зняти: 1',
             }),
         ).toBeInTheDocument();
     });
@@ -671,7 +671,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
     it('starts a run and says so', async () => {
         vi.mocked(directorApi.runHikSync).mockResolvedValue({
             started: true,
-            message: "Звірку запущено — результат з'явиться в рядку «Остання звірка»",
+            message: "Звірку запущено - результат з'явиться в рядку «Остання звірка»",
         });
         renderPanel();
 
@@ -679,7 +679,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
 
         expect(
             await screen.findByText(
-                "Звірку запущено — результат з'явиться в рядку «Остання звірка»",
+                "Звірку запущено - результат з'явиться в рядку «Остання звірка»",
             ),
         ).toBeInTheDocument();
     });

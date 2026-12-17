@@ -134,11 +134,11 @@ describe('the settings tab', () => {
 
         expect(await screen.findByRole('radiogroup', { name: 'Тема оформлення' })).toBeVisible();
         expect(
-            screen.getByText('Зберігається в цьому браузері — на планшеті в цеху може бути інша.'),
+            screen.getByText('Зберігається в цьому браузері - на планшеті в цеху може бути інша.'),
         ).toBeInTheDocument();
         expect(
             screen.getByText(
-                "Зберігається для вашого акаунта — так само на будь-якому комп'ютері.",
+                "Зберігається для вашого акаунта - так само на будь-якому комп'ютері.",
             ),
         ).toBeInTheDocument();
     });
@@ -190,14 +190,14 @@ describe('the table PIN', () => {
     it('shows the server sentence when a save is refused', async () => {
         const user = userEvent.setup();
         vi.mocked(authApi.setMyStationPin).mockRejectedValue(
-            new ApiError(422, { detail: 'Пароль для столу — від 4 до 6 цифр.' }),
+            new ApiError(422, { detail: 'Пароль для столу - від 4 до 6 цифр.' }),
         );
         renderPanel();
 
         await user.type(await screen.findByLabelText('Пароль для столу'), '4821');
         await user.click(screen.getByRole('button', { name: 'Задати пароль для столу' }));
 
-        expect(await screen.findByText('Пароль для столу — від 4 до 6 цифр.')).toBeInTheDocument();
+        expect(await screen.findByText('Пароль для столу - від 4 до 6 цифр.')).toBeInTheDocument();
     });
 });
 

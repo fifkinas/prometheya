@@ -179,7 +179,7 @@ describe('one person\u2019s pay sheet', () => {
         const user = userEvent.setup();
         vi.mocked(directorApi.exportWorkerSalary).mockRejectedValue(
             new ApiError(413, {
-                detail: 'Період не більше 92 днів — оберіть коротший проміжок або вивантажте кілька файлів',
+                detail: 'Період не більше 92 днів - оберіть коротший проміжок або вивантажте кілька файлів',
             }),
         );
         renderTab();
@@ -188,7 +188,7 @@ describe('one person\u2019s pay sheet', () => {
         await user.click(grid.getByRole('button', { name: /^Відомість за період: / }));
 
         expect(await grid.findByRole('alert')).toHaveTextContent(
-            'Період не більше 92 днів — оберіть коротший проміжок або вивантажте кілька файлів',
+            'Період не більше 92 днів - оберіть коротший проміжок або вивантажте кілька файлів',
         );
     });
 
@@ -604,7 +604,7 @@ describe('the date payouts are recorded from', () => {
         debt_amount: debtAmount,
     });
     const NO_DATE_SENTENCE =
-        'Борг не рахується: виплати в системі не ведуться. Вкажіть дату, з якої вносите кожну виплату, — борг рахуватиметься з неї.';
+        'Борг не рахується: виплати в системі не ведуться. Вкажіть дату, з якої вносите кожну виплату, - борг рахуватиметься з неї.';
 
     it('puts the sentence and the field in place of the tile, and claims no debt', async () => {
         vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({
@@ -621,19 +621,19 @@ describe('the date payouts are recorded from', () => {
 
         expect(await screen.findByText(NO_DATE_SENTENCE)).toBeInTheDocument();
         expect(screen.getByLabelText('Виплати ведуться з')).toHaveValue('');
-        expect(screen.getByText('Порожньо — борг не рахується')).toBeInTheDocument();
+        expect(screen.getByText('Порожньо - борг не рахується')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Зберегти дату' })).toBeDisabled();
         expect(screen.queryByText('Борг заводу')).toBeNull();
         expect(screen.queryByRole('columnheader', { name: 'Борг' })).toBeNull();
         expect(screen.queryByText(/Усього до виплати/)).toBeNull();
         expect(
-            screen.getByText('Зелений — оплачено. Решта днів — до обліку виплат.'),
+            screen.getByText('Зелений - оплачено. Решта днів - до обліку виплат.'),
         ).toBeInTheDocument();
         expect(container).not.toHaveTextContent(/не оплачено/i);
         const grid = await screen.findByRole('table');
         const cell = within(grid).getByRole('img', { name: /^05\.08: / });
-        expect(cell).toHaveAccessibleName(expect.stringContaining('— до обліку виплат'));
-        expect(cell).toHaveAttribute('title', expect.stringContaining('— до обліку виплат'));
+        expect(cell).toHaveAccessibleName(expect.stringContaining('- до обліку виплат'));
+        expect(cell).toHaveAttribute('title', expect.stringContaining('- до обліку виплат'));
     });
 
     it('counts from the date and names three states in the legend', async () => {
@@ -665,13 +665,13 @@ describe('the date payouts are recorded from', () => {
         expect(screen.getByText('Дні до цієї дати боргом не вважаються')).toBeInTheDocument();
         expect(
             screen.getByText(
-                'Зелений — оплачено, жовтий — відпрацьовано й не оплачено, сірий — до обліку виплат (до 05.08.2026).',
+                'Зелений - оплачено, жовтий - відпрацьовано й не оплачено, сірий - до обліку виплат (до 05.08.2026).',
             ),
         ).toBeInTheDocument();
         expect(screen.getByRole('columnheader', { name: 'Борг' })).toBeInTheDocument();
         const grid = screen.getByRole('table');
         expect(within(grid).getByRole('img', { name: /^05\.08: / })).toHaveAccessibleName(
-            expect.stringContaining('— не оплачено'),
+            expect.stringContaining('- не оплачено'),
         );
     });
 
@@ -705,7 +705,7 @@ describe('the date payouts are recorded from', () => {
         await user.click(screen.getByRole('button', { name: 'Зберегти дату' }));
 
         expect(directorApi.savePayoutsFrom).toHaveBeenCalledWith(null);
-        expect(await screen.findByText('Дату прибрано — борг не рахується')).toBeInTheDocument();
+        expect(await screen.findByText('Дату прибрано - борг не рахується')).toBeInTheDocument();
     });
 
     it('says the server’s refusal under the field and keeps what was typed', async () => {
@@ -765,7 +765,7 @@ describe('the date payouts are recorded from', () => {
         expect(await screen.findByText('Борг заводу')).toBeInTheDocument();
         expect(screen.queryByLabelText('Виплати ведуться з')).toBeNull();
         expect(
-            screen.getByText('Зелений — оплачено, жовтий — відпрацьовано й не оплачено'),
+            screen.getByText('Зелений - оплачено, жовтий - відпрацьовано й не оплачено'),
         ).toBeInTheDocument();
     });
 });

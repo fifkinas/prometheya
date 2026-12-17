@@ -98,7 +98,7 @@ describe('ProductivityView', () => {
         const welded = screen.getByText('Зварювання').closest('tr');
         // One scan a day is no tempo: said in words, never 0 and never a dash.
         expect(within(welded as HTMLElement).getByText('мало даних')).toBeInTheDocument();
-        expect(within(welded as HTMLElement).queryByText('—')).not.toBeInTheDocument();
+        expect(within(welded as HTMLElement).queryByText('-')).not.toBeInTheDocument();
     });
 
     // «M2-21a», F12: the output stays and the person is not named or opened.

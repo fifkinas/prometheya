@@ -252,7 +252,7 @@ describe('AuditTab', () => {
         expect(screen.getByText('Дія 40')).toBeInTheDocument();
         expect(screen.queryByText('Дія 20')).not.toBeInTheDocument();
         expect(screen.queryByText('Дія 41')).not.toBeInTheDocument();
-        expect(screen.getByText('Показано 21–40 з 45')).toBeInTheDocument();
+        expect(screen.getByText('Показано 21-40 з 45')).toBeInTheDocument();
     });
 
     it('offers no way back from the first page, and no way on from the last', async () => {
@@ -447,7 +447,7 @@ describe('AuditTab — a period and its workbook', () => {
         expect(directorApi.getActionLogsForPeriod).toHaveBeenCalledWith('2026-10-01', '2026-10-20');
         expect(screen.queryByText('Найновіша дія')).not.toBeInTheDocument();
         expect(
-            screen.getByText('Показано 2 з 3 за період — звузьте період або завантажте Excel'),
+            screen.getByText('Показано 2 з 3 за період - звузьте період або завантажте Excel'),
         ).toBeInTheDocument();
 
         // A page that holds the whole period still says the count, without
@@ -475,7 +475,7 @@ describe('AuditTab — a period and its workbook', () => {
             .mockResolvedValueOnce(undefined)
             .mockRejectedValueOnce(
                 new ApiError(413, {
-                    detail: 'За цей період 250 000 записів — забагато для одного файлу. Звузьте період (ліміт — 200 000 рядків).',
+                    detail: 'За цей період 250 000 записів - забагато для одного файлу. Звузьте період (ліміт - 200 000 рядків).',
                 }),
             );
         const user = userEvent.setup();

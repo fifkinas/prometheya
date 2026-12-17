@@ -501,7 +501,7 @@ describe('Dashboard: the road home on the first screen («СК-50»)', () => {
 
         const step = await screen.findByRole('button', { name: /Підключити Telegram/ });
         expect(
-            screen.getByRole('heading', { name: 'Зарплата й виробіток з дому — два кроки' }),
+            screen.getByRole('heading', { name: 'Зарплата й виробіток з дому - два кроки' }),
         ).toBeInTheDocument();
         await user.click(step);
 
@@ -518,7 +518,7 @@ describe('Dashboard when the chat went with a phone («СК-35»)', () => {
         email: null,
         editable: [],
     };
-    const LINE = "Telegram відв'язано разом із телефоном — підключіть знову";
+    const LINE = "Telegram відв'язано разом із телефоном - підключіть знову";
 
     it('says so on the first screen, and the way to repair it opens «Мій профіль»', async () => {
         const user = userEvent.setup();

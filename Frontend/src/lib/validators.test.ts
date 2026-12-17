@@ -46,7 +46,7 @@ describe('phoneError', () => {
     });
 
     it('counts what is missing rather than calling the number wrong', () => {
-        expect(phoneError('+38066660')).toBe('Введіть 9 цифр після +380 — зараз 5');
+        expect(phoneError('+38066660')).toBe('Введіть 9 цифр після +380 - зараз 5');
     });
 
     it('counts a digit too many the same way, instead of dropping it', () => {
@@ -54,7 +54,7 @@ describe('phoneError', () => {
         // whether the number was long enough — so a tenth digit was silently
         // thrown away on screen and then refused by the server, which counts
         // every digit typed. One rule, one count, both sides.
-        expect(phoneError('+3806666000079')).toBe('Введіть 9 цифр після +380 — зараз 10');
+        expect(phoneError('+3806666000079')).toBe('Введіть 9 цифр після +380 - зараз 10');
     });
 
     it('disposes of the letter that started all of this', () => {

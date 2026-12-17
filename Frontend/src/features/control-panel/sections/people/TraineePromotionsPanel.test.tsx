@@ -251,7 +251,7 @@ describe('TraineePromotionsPanel', () => {
 
         await answer(user, "З'єднувач");
 
-        expect(await screen.findByText(/Коваль Петро — тепер «З'єднувач»/)).toBeInTheDocument();
+        expect(await screen.findByText(/Коваль Петро - тепер «З'єднувач»/)).toBeInTheDocument();
         // The post decides where somebody stands in every roster (invariant
         // 28), so the list beside this panel has to be refetched.
         expect(loadData).toHaveBeenCalled();
@@ -335,7 +335,7 @@ describe('TraineePromotionsPanel — group first, post second («Р-20»)', () =
 
         await user.selectOptions(await screen.findByLabelText('Група посади'), 'Зварники');
         expect(screen.getByLabelText('Нова посада')).toHaveValue('');
-        expect(screen.getByRole('option', { name: 'Типова — Зварник' })).toBeInTheDocument();
+        expect(screen.getByRole('option', { name: 'Типова - Зварник' })).toBeInTheDocument();
 
         await user.click(screen.getByRole('button', { name: 'Змінити посаду' }));
         // The question names the post the default resolves to, not «типова».

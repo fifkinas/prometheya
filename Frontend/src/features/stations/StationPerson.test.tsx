@@ -67,7 +67,7 @@ function at(percent: number, remaining: StationDay['remaining']): StationDay {
  */
 const NO_NORM = (_: string, node: Element | null): boolean =>
     node?.tagName === 'SPAN' &&
-    node.textContent === 'Цей виріб без норми — у\u00a0відсоток дня не входить.';
+    node.textContent === 'Цей виріб без норми - у\u00a0відсоток дня не входить.';
 
 describe('StationPerson («Р-27»)', () => {
     it('draws the day percent large and what is owed in pieces under it', () => {
@@ -106,7 +106,7 @@ describe('StationPerson («Р-27»)', () => {
             'listitem',
         );
         expect(runs).toHaveLength(2);
-        expect(runs[0]).toHaveTextContent('08:00–10:10');
+        expect(runs[0]).toHaveTextContent('08:00-10:10');
         expect(runs[0]).toHaveTextContent('40,2 %');
         expect(runs[1]).toHaveTextContent('зараз');
         expect(runs[1]).toHaveAttribute('aria-current', 'true');

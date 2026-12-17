@@ -48,7 +48,7 @@ describe('OrderPicker («У-8»)', () => {
 
         expect(screen.queryByRole('button', { name: /13S4P Ebike/ })).not.toBeInTheDocument();
         expect(screen.getByTestId('order-item-printed')).toHaveTextContent(
-            '13S4P Ebikeнадруковано все — 100 з 100',
+            '13S4P Ebikeнадруковано все - 100 з 100',
         );
         await userEvent.click(screen.getByRole('button', { name: /16S2P Scooter/ }));
         expect(onPick).toHaveBeenCalledTimes(1);

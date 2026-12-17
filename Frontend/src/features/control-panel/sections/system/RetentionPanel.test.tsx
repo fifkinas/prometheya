@@ -147,12 +147,12 @@ describe('RetentionPanel («Ш-5»: a window per kind, «Назавжди» a va
         renderPanel();
 
         const shifts = await row('Експортовані зміни з явкою і виробітком');
-        expect(shifts.getByText('Зараз: назавжди — ніхто не змінював')).toBeInTheDocument();
+        expect(shifts.getByText('Зараз: назавжди - ніхто не змінював')).toBeInTheDocument();
         expect(shifts.queryByText(/Цієї ночі/)).not.toBeInTheDocument();
 
         const sessions = await row('Історія сеансів');
         expect(
-            sessions.getByText('Зараз: 30 днів — з міграції 19.10.2026 06:30'),
+            sessions.getByText('Зараз: 30 днів - з міграції 19.10.2026 06:30'),
         ).toBeInTheDocument();
         expect(
             sessions.getByText('Цієї ночі о 03:10 буде видалено: 4 записи до 19.09.2026'),
@@ -183,7 +183,7 @@ describe('RetentionPanel («Ш-5»: a window per kind, «Назавжди» a va
 
         const journal = await row('Журнал працівника');
         expect(
-            journal.getByText('Зараз: 60 днів — встановив Петренко Іван 19.10.2026 09:12'),
+            journal.getByText('Зараз: 60 днів - встановив Петренко Іван 19.10.2026 09:12'),
         ).toBeInTheDocument();
     });
 
@@ -199,7 +199,7 @@ describe('RetentionPanel («Ш-5»: a window per kind, «Назавжди» a va
         await user.type(field, '400');
 
         expect(
-            sessions.getByText('„Історія сеансів“ — від 7 до 365 днів або назавжди'),
+            sessions.getByText('„Історія сеансів“ - від 7 до 365 днів або назавжди'),
         ).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Зберегти вікна' })).toBeDisabled();
     });
@@ -245,7 +245,7 @@ describe('RetentionPanel («Ш-5»: a window per kind, «Назавжди» a va
 
         expect(
             await screen.findByText(
-                'Видалити назавжди 12 змін «Експортовані зміни з явкою і виробітком» до 17.08.2026 — цієї ночі о 03:10?',
+                'Видалити назавжди 12 змін «Експортовані зміни з явкою і виробітком» до 17.08.2026 - цієї ночі о 03:10?',
             ),
         ).toBeInTheDocument();
         expect(
@@ -328,7 +328,7 @@ describe('RetentionPanel («Ш-5»: a window per kind, «Назавжди» a va
 
         expect(
             await screen.findByText(
-                'Картка отримала відповідь іншої версії сайту — перезавантажте сторінку',
+                'Картка отримала відповідь іншої версії сайту - перезавантажте сторінку',
             ),
         ).toBeInTheDocument();
         expect(

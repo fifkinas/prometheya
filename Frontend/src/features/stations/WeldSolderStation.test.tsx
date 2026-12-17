@@ -142,11 +142,11 @@ describe('WeldSolderStation — a scan kept on the device («СК-20»)', () => 
         expect(screen.queryByText('Зараховано: Коваленко Олег.')).not.toBeInTheDocument();
         expect(outboxState().rows.map((row) => row.serial)).toEqual(['0000000041']);
         // The list under the tile names it, with its state.
-        expect(screen.getByText(/№ 41 · \d\d:\d\d — очікує/)).toBeInTheDocument();
+        expect(screen.getByText(/№ 41 · \d\d:\d\d - очікує/)).toBeInTheDocument();
     });
 
     it('never keeps a refusal: the server answered, and the line stays red', async () => {
-        const sentence = 'Цей виріб ще не зібрано — спершу відскануйте його на збиранні.';
+        const sentence = 'Цей виріб ще не зібрано - спершу відскануйте його на збиранні.';
         vi.spyOn(productionApi, 'scan').mockRejectedValue(new ApiError(409, { detail: sentence }));
         renderStation();
 
@@ -199,7 +199,7 @@ describe('WeldSolderStation — a scan kept on the device («СК-20»)', () => 
     });
 
     it('turns the amber line red with the kept refusal', async () => {
-        const sentence = 'Цей виріб ще не зібрано — спершу відскануйте його на збиранні.';
+        const sentence = 'Цей виріб ще не зібрано - спершу відскануйте його на збиранні.';
         const scan = vi.spyOn(productionApi, 'scan').mockRejectedValueOnce(DOWN);
         renderStation();
         scanBurst('0000000041');

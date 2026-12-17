@@ -31,7 +31,7 @@ const receipt = (over: Partial<PremiumReceipt> = {}): PremiumReceipt => ({
     full_name: null,
     date_from: '2026-10-25',
     date_to: '2026-10-31',
-    span: '25–31.10',
+    span: '25-31.10',
     base_amount: '300.00',
     coefficient: '1.30',
     amount: '390.00',
@@ -80,7 +80,7 @@ const person = (
         amount: '1612.00',
         payable: true,
         reason: null,
-        span: '01–07.11',
+        span: '01-07.11',
         days: [
             {
                 date: '2026-11-03',
@@ -123,7 +123,7 @@ describe('one person’s premium', () => {
 
         expect(
             await screen.findByText(
-                `Період 01–07.11: 108,4 % · база +1${NBSP}240${NBSP}₴ · × 1,30 = 1${NBSP}612${NBSP}₴`,
+                `Період 01-07.11: 108,4 % · база +1${NBSP}240${NBSP}₴ · × 1,30 = 1${NBSP}612${NBSP}₴`,
             ),
         ).toBeInTheDocument();
         expect(screen.getByText(`+300${NBSP}₴`)).toBeInTheDocument();
@@ -133,7 +133,7 @@ describe('one person’s premium', () => {
     it('pays the period through yesterday at the amount the page showed', async () => {
         vi.mocked(premiumApi.getPerson).mockResolvedValue(person());
         vi.mocked(premiumApi.pay).mockResolvedValue(
-            receipt({ id: 41, span: '01–07.11', amount: '1612.00', days_count: 5 }),
+            receipt({ id: 41, span: '01-07.11', amount: '1612.00', days_count: 5 }),
         );
         renderPerson();
 
@@ -152,7 +152,7 @@ describe('one person’s premium', () => {
     });
 
     it('disables the button and says the server’s reason', async () => {
-        const reason = 'Явку не відмічено за 2 дні — премія чекає (05.11, 06.11)';
+        const reason = 'Явку не відмічено за 2 дні - премія чекає (05.11, 06.11)';
         vi.mocked(premiumApi.getPerson).mockResolvedValue(
             person({ payable: false, reason, waiting_days: 2 }),
         );
@@ -164,11 +164,11 @@ describe('one person’s premium', () => {
 
     it('asks a reason through the dialog and keeps it open on a refusal', async () => {
         vi.mocked(premiumApi.getPerson).mockResolvedValue(
-            person({}, [receipt(), receipt({ id: 39, span: '18–24.10', live: true })]),
+            person({}, [receipt(), receipt({ id: 39, span: '18-24.10', live: true })]),
         );
         vi.mocked(premiumApi.void).mockRejectedValue(
             new ApiError(409, {
-                detail: 'Анулювати можна лише останню премію людини — спершу анулюйте премію за 01–07.11',
+                detail: 'Анулювати можна лише останню премію людини - спершу анулюйте премію за 01-07.11',
             }),
         );
         renderPerson();
@@ -182,7 +182,7 @@ describe('one person’s premium', () => {
         await userEvent.type(within(dialog).getByLabelText('Причина'), 'ab');
         await userEvent.click(within(dialog).getByRole('button', { name: 'Анулювати премію' }));
         expect(
-            within(dialog).getByText('Напишіть причину анулювання — щонайменше 3 символи'),
+            within(dialog).getByText('Напишіть причину анулювання - щонайменше 3 символи'),
         ).toBeInTheDocument();
         expect(premiumApi.void).not.toHaveBeenCalled();
 
@@ -192,14 +192,14 @@ describe('one person’s premium', () => {
         await waitFor(() => expect(premiumApi.void).toHaveBeenCalledWith(40, 'abc не той'));
         expect(
             await within(dialog).findByText(
-                'Анулювати можна лише останню премію людини — спершу анулюйте премію за 01–07.11',
+                'Анулювати можна лише останню премію людини - спершу анулюйте премію за 01-07.11',
             ),
         ).toBeInTheDocument();
         expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
 
     it('says the premium is off while «Премія діє з» is empty', async () => {
-        const off = 'Премію не ввімкнено — задайте «Премія діє з»';
+        const off = 'Премію не ввімкнено - задайте «Премія діє з»';
         vi.mocked(premiumApi.getPerson).mockResolvedValue({
             ...person({ start: null, payable: false, reason: off }),
             settings: {

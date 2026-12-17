@@ -36,13 +36,13 @@ describe('doorLine («ХК-3»: the person card’s «Прохід» line)', () 
 
     it('carries the refusal’s sentence', () => {
         expect(doorLine(door({ status: 'failed', error: 'портал відхилив: ліміт плану' }))).toBe(
-            'Прохід: помилка — портал відхилив: ліміт плану',
+            'Прохід: помилка - портал відхилив: ліміт плану',
         );
     });
 
     it('says a leaver the portal no longer holds has no door, and owes nothing', () => {
         expect(doorLine(door({ status: 'gone' }))).toBe(
-            'Прохід: у порталі запису немає — доступу немає',
+            'Прохід: у порталі запису немає - доступу немає',
         );
     });
 
@@ -52,7 +52,7 @@ describe('doorLine («ХК-3»: the person card’s «Прохід» line)', () 
 
     it('says a leaver’s door is still open while nobody can word the way to take it', () => {
         expect(doorLine(door({ status: 'revoke_waiting' }))).toBe(
-            'Прохід: доступ ще не знято — спосіб визначить проба',
+            'Прохід: доступ ще не знято - спосіб визначить проба',
         );
     });
 
