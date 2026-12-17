@@ -4,6 +4,7 @@ import type { StationBattery } from '@/api/production.api';
 
 import { DeskButton } from './DeskButton';
 import { useBoxHeight, vminPx } from './deskLayout';
+import { paginate, productCells } from './deskProductColumns';
 import { moreProducts, pageRange } from './deskText';
 
 interface DeskProductsProps {
@@ -14,18 +15,6 @@ interface DeskProductsProps {
     currentId: string | null;
     lastId: string | null;
     onPick: (id: string) => void;
-}
-
-type Cell =
-    | { kind: 'head'; group: string; key: string }
-    | { kind: 'row'; battery: StationBattery; key: string };
-
-/** The cell maker a product's column is grouped by (fork 4, ★): the maker, else the cell code. */
-function groupOf(battery: StationBattery): string {
-    const maker = battery.manufacturer?.trim();
-    if (maker) return maker;
-    const code = battery.cell_code?.trim();
-    return code ? code : 'без комірок';
 }
 
 /**
@@ -62,45 +51,12 @@ function ArticleParts({ battery }: { battery: StationBattery }) {
 }
 
 /**
- * Lay the cells into columns of `height` px, two columns a page. A group's
- * head never ends a column, and a group carried into the next column repeats
- * its head, so every column says whose cells it lists.
- */
-function paginate(cells: Cell[], height: number | null, head: number, row: number): Cell[][][] {
-    if (height === null) {
-        const half = Math.ceil(cells.length / 2);
-        return [[cells.slice(0, half), cells.slice(half)]];
-    }
-    const columns: Cell[][] = [];
-    let column: Cell[] = [];
-    let used = 0;
-    let group: string | null = null;
-    for (const cell of cells) {
-        if (cell.kind === 'head') group = cell.group;
-        const need = cell.kind === 'head' ? head + row : row;
-        if (used + need > height && column.length > 0) {
-            columns.push(column);
-            column = [];
-            used = 0;
-            if (cell.kind === 'row' && group !== null) {
-                column.push({ kind: 'head', group, key: `${group}:again:${cell.key}` });
-                used += head;
-            }
-        }
-        column.push(cell);
-        used += cell.kind === 'head' ? head : row;
-    }
-    if (column.length > 0) columns.push(column);
-    const pages: Cell[][][] = [];
-    for (let i = 0; i < columns.length; i += 2) pages.push(columns.slice(i, i + 2));
-    return pages.length > 0 ? pages : [[[]]];
-}
-
-/**
  * «Р-27w-1» (P-217 W6, picture 04): every product in two columns by the
- * maker of its cells, the plant's current one tagged. Pages when they do not
- * fit; nothing scrolls. The head row (`DeskProductsHead`) carries the way
- * back and the page.
+ * maker of its cells, the plant's current one tagged. Each column is as wide
+ * as its longest article, so an article stays on one line while the two fit
+ * side by side; only a name wider than the room left wraps. Pages when they
+ * do not fit; nothing scrolls. The head row (`DeskProductsHead`) carries the
+ * way back and the page.
  */
 export default function DeskProducts({
     batteries,
@@ -114,18 +70,9 @@ export default function DeskProducts({
     const head = vminPx(7.5, 44, 72);
     const row = vminPx(8.5, 48, 80);
 
-    const groups = new Map<string, StationBattery[]>();
-    for (const battery of batteries) {
-        const key = groupOf(battery);
-        groups.set(key, [...(groups.get(key) ?? []), battery]);
-    }
-    const cells: Cell[] = [...groups.entries()].flatMap(([group, list]) => [
-        { kind: 'head' as const, group, key: `head:${group}` },
-        ...list.map((battery) => ({ kind: 'row' as const, battery, key: battery.id })),
-    ]);
-    const pages = paginate(cells, height, head, row);
+    const pages = paginate(productCells(batteries), height, head, row);
     const at = Math.min(page, pages.length - 1);
-    const rowsOf = (p: Cell[][][]) => p.flat(2).filter((cell) => cell.kind === 'row').length;
+    const rowsOf = (p: typeof pages) => p.flat(2).filter((cell) => cell.kind === 'row').length;
     const before = rowsOf(pages.slice(0, at));
     const here = rowsOf(pages.slice(at, at + 1));
     const later = batteries.length - before - here;
@@ -147,7 +94,7 @@ export default function DeskProducts({
             )}
             <div
                 ref={boxRef}
-                className="grid min-h-0 flex-1 grid-cols-2 gap-x-[3.66vmin] overflow-hidden"
+                className="grid min-h-0 flex-1 grid-cols-[repeat(2,minmax(0,max-content))] gap-x-[3.66vmin] overflow-hidden"
             >
                 {message ? (
                     <p className="col-span-2 text-dk-label text-ink-muted">{message}</p>

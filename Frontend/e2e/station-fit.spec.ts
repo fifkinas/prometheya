@@ -224,6 +224,8 @@ interface StationCase {
     day?: Answer;
     /** «ДР-2»: the table's unfinished run, read on opening and followed by its id. */
     tableRun?: LabelRunView;
+    /** The product list (`GET /batteries`); the two fixture cards when absent. */
+    batteries?: Answer;
 }
 
 /**
@@ -273,22 +275,24 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
                 answer =
                     mock.day ?? ok({ person_id: BINDING.worker_id, rows: [], has_more: false });
             } else if (method === 'GET' && pathname === '/api/v1/production/batteries') {
-                answer = ok(
-                    CARDS.map((card) => ({
-                        id: String(card.id),
-                        name: card.name,
-                        norm: 40,
-                        weight: '2.9',
-                        manufacturer: null,
-                        cell_code: card.cell_code,
-                        display_name: null,
-                        norm_weld: null,
-                        cells_series: card.cells_series,
-                        cells_parallel: card.cells_parallel,
-                        media: card.media,
-                        color: card.color,
-                    })),
-                );
+                answer =
+                    mock.batteries ??
+                    ok(
+                        CARDS.map((card) => ({
+                            id: String(card.id),
+                            name: card.name,
+                            norm: 40,
+                            weight: '2.9',
+                            manufacturer: null,
+                            cell_code: card.cell_code,
+                            display_name: null,
+                            norm_weld: null,
+                            cells_series: card.cells_series,
+                            cells_parallel: card.cells_parallel,
+                            media: card.media,
+                            color: card.color,
+                        })),
+                    );
             } else if (method === 'GET' && pathname === '/api/v1/production/defect-reasons') {
                 answer = mock.defectOptions ?? ok({ reasons: [], stages: [] });
             } else if (
@@ -1808,6 +1812,36 @@ const deskReady = async (page: Page) => {
     await expect(page.getByTestId('station-person')).toBeVisible();
 };
 
+/** «Р-27w-1»: the articles on the plant's battery cards on 16.12.2026, by maker. */
+const PLANT_ARTICLES: readonly { name: string; maker: string; cell: string }[] = [
+    ...['3S6P', '5S1P', '6S3P', '6S4P', '6S5P', '6S6P', '8S3P', '8S4P'].map((pack) => ({
+        name: `PRO-${pack}-21700-50S-01`,
+        maker: '50S',
+        cell: '50S',
+    })),
+    { name: 'PRO-6S3P-21700-50S-02', maker: '50S', cell: '50S' },
+    ...['2S4P', '3S9P', '6S3P', '8S3P', '8S4P'].map((pack) => ({
+        name: `PRO-${pack}-21700-EVE50E-01`,
+        maker: 'EVE',
+        cell: 'EVE50E',
+    })),
+    { name: 'PRO-3S4P-21700-EVE50PL-01', maker: 'EVE', cell: 'EVE50PL' },
+    { name: 'PRO-6S3P-21700-EVE50E-01 (стрлк)', maker: 'EVE', cell: 'EVE50E' },
+];
+
+function stationArticle(article: (typeof PLANT_ARTICLES)[number], index: number) {
+    return {
+        id: String(500 + index),
+        name: article.name,
+        norm: 40,
+        weight: '2.9',
+        manufacturer: article.maker,
+        cell_code: article.cell,
+        display_name: null,
+        norm_weld: null,
+    };
+}
+
 const DESK_STATES: readonly DeskState[] = [
     {
         n: 1,
@@ -1847,6 +1881,24 @@ const DESK_STATES: readonly DeskState[] = [
         reach: async (page) => {
             await page.getByRole('button', { name: 'За виробом' }).click();
             await expect(page.getByRole('heading', { name: 'Оберіть виріб' })).toBeVisible();
+        },
+    },
+    {
+        // The plant's sixteen articles of 16.12.2026, nine of one maker and
+        // seven of the other: each maker in its own column, every article on
+        // one line (picture 04 of «Экраны до и после»).
+        n: 15,
+        state: 'products-16',
+        mock: () => ({
+            station: ok(deskView()),
+            orders: ordersOf(deskOrders(3)),
+            batteries: ok(PLANT_ARTICLES.map(stationArticle)),
+        }),
+        reach: async (page) => {
+            await page.getByRole('button', { name: 'За виробом' }).click();
+            await expect(page.getByRole('heading', { name: 'Оберіть виріб' })).toBeVisible();
+            await expect(page.getByText('Комірки 50S')).toBeVisible();
+            await expect(page.getByText('Комірки EVE')).toBeVisible();
         },
     },
     {
