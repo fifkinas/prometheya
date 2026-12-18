@@ -112,6 +112,8 @@ function fullCard(): Record<string, unknown> {
         },
         badge: { available: false },
         page: true,
+        // «Р-27k»: on the viewer's roster, so nothing to say about it.
+        off_roster: null,
         today: {
             date: today(),
             task: 'welding',
@@ -291,10 +293,24 @@ async function drawnAt(
     return found;
 }
 
-/** What the document scrolls sideways by, and the viewport it should fit. */
+/**
+ * What the document scrolls sideways by, and the viewport it should fit. Up to
+ * the scrollbar's gutter below zero where headless Chromium hides the bar.
+ */
 async function sideways(page: Page): Promise<number> {
     return page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+}
+
+/**
+ * Where the page ends on the right: the screen's edge less the scrollbar's
+ * gutter, which `html { scrollbar-gutter: stable }` keeps («О-11», 16.12.2026)
+ * even where headless Chromium hides the bar (8 px at 1440, e2e/dialog-lock.spec.ts).
+ */
+async function pageRight(page: Page): Promise<number> {
+    return page.evaluate(
+        () => document.getElementById('root')?.getBoundingClientRect().right ?? Number.NaN,
     );
 }
 
@@ -316,12 +332,15 @@ for (const theme of ['light', 'dark'] as const) {
         const footer = card.getByRole('link', { name: /Відкрити сторінку/ });
         await expect(footer).toBeVisible();
         const fbox = await drawnAt(footer);
+        const edge = await pageRight(page);
         note(
             `drawer-1440x900-${theme}: x=${box.x} width=${box.width} right=${box.x + box.width} ` +
-                `height=${box.height} footer-bottom=${Math.round(fbox.y + fbox.height)} sideways=${await sideways(page)}`,
+                `page-right=${edge} height=${box.height} footer-bottom=${Math.round(fbox.y + fbox.height)} sideways=${await sideways(page)}`,
         );
         expect(box.width).toBe(480);
-        expect(box.x + box.width).toBe(1440);
+        // Flush with the page's right edge; the gutter beyond it is the scrollbar's.
+        expect(box.x + box.width).toBe(edge);
+        expect(edge).toBeGreaterThanOrEqual(1440 - 8);
         expect(box.height).toBe(900);
         expect(fbox.y + fbox.height).toBeLessThanOrEqual(900);
         await page.screenshot({ path: path.join(OUT, `profile-drawer-1440x900-${theme}.png`) });
@@ -378,7 +397,7 @@ test('page 1440×900: the card over the dossier', async ({ browser }) => {
         `profile-page-1440x900: sideways=${await sideways(page)} unanswered=${missed.length} ` +
             `(${[...new Set(missed)].join(', ')})`,
     );
-    expect(await sideways(page)).toBe(0);
+    expect(await sideways(page)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: path.join(OUT, 'profile-page-1440x900.png'), fullPage: true });
 });
 

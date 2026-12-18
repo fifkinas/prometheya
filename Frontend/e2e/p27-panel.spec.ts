@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
 import * as fx from '../src/features/panel-overview/overviewFixtures.ts';
+import { trend } from '../src/test/orderTrend.ts';
 
 /**
  * «Р-27», pass 3a: the one panel «Панель» — the shell at the three pieces of
@@ -123,6 +124,9 @@ const WORKERS = [
     is_hidden: false,
     is_external: false,
     photo_url: null,
+    // Labels printed today and the work recorded; nothing yet at the day's start.
+    today_total: 0,
+    today_output: 0,
 }));
 
 function sessionOf(persona: Persona) {
@@ -258,6 +262,14 @@ function answer(pathname: string, persona: Persona): { status: number; body: unk
                 attendances: [],
                 work_logs: [],
             });
+        // «Р-27»: the roster's day line, nobody at work yet.
+        case '/api/v1/foreman/shift/current/day':
+            return ok({ date: DAY, workers: [] });
+        // The warehouse's materials come as a bare list, not in an envelope.
+        case '/api/v1/director/materials':
+            return ok([]);
+        case '/api/v1/director/worker-requests':
+            return ok(envelope({ open: [], closed: [] }));
         case '/api/v1/foreman/device-requests':
             return ok({ status: 'success', requests: [] });
         case '/api/v1/auth/profile/attendance':
@@ -291,6 +303,11 @@ function answer(pathname: string, persona: Persona): { status: number; body: unk
             return ok(envelope(fx.qualityToday()));
         case '/api/v1/orders':
             return ok(envelope(fx.orders()));
+        case '/api/v1/orders/counts':
+            return ok(envelope({ placed: 3, shipped: 0, cancelled: 0, archived: 0, drafts: 0 }));
+        case '/api/v1/order-insight/trend':
+            // «ЗВ-13»: the orders board reads the day's trend beside its rows.
+            return ok(envelope(trend()));
         case '/api/v1/director/action-logs':
             return ok(envelope(fx.actionLogs(DAY)));
         default:
@@ -630,9 +647,13 @@ test.describe('after: «Панель»', () => {
                 .getByRole('tablist', { name: 'Розділ «Люди»' })
                 .getByRole('tab', { name: /^Список/, selected: true }),
         ).toBeVisible();
+        // The company's name stands in Latin beside its flame (4aeac242, the
+        // owner's word of 28.11.2026), as on the logo; every other word is not.
         const latin = await page.evaluate(() => [
             ...new Set(
-                (document.body.innerText.match(/[A-Za-z]{3,}/g) ?? []).filter((w) => w !== 'Ctrl'),
+                (document.body.innerText.match(/[A-Za-z]{3,}/g) ?? []).filter(
+                    (w) => w !== 'Ctrl' && w !== 'Promethea',
+                ),
             ),
         ]);
         expect(latin, 'every visible word is Ukrainian').toEqual([]);
