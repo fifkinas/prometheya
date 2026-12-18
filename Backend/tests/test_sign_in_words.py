@@ -154,7 +154,7 @@ def test_each_sentence_is_drawn_where_the_design_put_it(root):
     uses("Frontend/src/features/auth/NewPhoneScreen.tsx", "HelpLink")
     # E10: the password form, and the «QR входу» window above its button.
     uses("Frontend/src/features/workplace/StationLoginModal.tsx", "WHERE_THE_TABLE_PASSWORD_IS_SET")
-    uses("Frontend/src/features/stations/StationHeader.tsx", "WHERE_THE_TABLE_PASSWORD_IS_SET")
+    uses("Frontend/src/features/stations/StationChromeLayer.tsx", "WHERE_THE_TABLE_PASSWORD_IS_SET")
     login = _source(root, "Frontend/src/features/auth/UnifiedLogin.tsx")
     assert 'href="/help"' in login
 

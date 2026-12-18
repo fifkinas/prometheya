@@ -47,6 +47,9 @@ OLD_MAX_BYTES = 5 * 1024 * 1024
 NEW_MAX_BYTES = 10 * 1024 * 1024
 OLD_SIZE_SQL = f"size_bytes BETWEEN 1 AND {OLD_MAX_BYTES}"
 NEW_SIZE_SQL = f"size_bytes BETWEEN 1 AND {NEW_MAX_BYTES}"
+# The downgrade puts the 5 MiB CHECK back, NOT VALID when a heavier file stays.
+ADD_OLD_SIZE = f"ALTER TABLE {FILES} ADD CONSTRAINT {CK_SIZE} CHECK ({OLD_SIZE_SQL})"
+ADD_OLD_SIZE_NOT_VALID = f"{ADD_OLD_SIZE} NOT VALID"
 VOID_SQL = (
     "(voided_at IS NULL AND void_reason IS NULL) OR "
     "(voided_at IS NOT NULL AND truck_id IS NOT NULL AND void_reason IS NOT NULL "
@@ -114,8 +117,7 @@ def downgrade() -> None:
     )
     # The bytes are never dropped: a file above 5 MiB keeps its row and the
     # CHECK skips the rows it finds (NOT VALID); every new row meets it.
-    not_valid = " NOT VALID" if heavy else ""
-    op.execute(f"ALTER TABLE {FILES} ADD CONSTRAINT {CK_SIZE} CHECK ({OLD_SIZE_SQL}){not_valid}")
+    op.execute(ADD_OLD_SIZE_NOT_VALID if heavy else ADD_OLD_SIZE)
     print(
         f"[MIGRATION] {FILES}: {voided} files taken off come back live; "
         f"{heavy} files above {OLD_MAX_BYTES} bytes kept under a NOT VALID check"
