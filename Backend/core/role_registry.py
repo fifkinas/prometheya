@@ -377,6 +377,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «БХ-2a»: the rates and the rules of «Оплати», split off
             # EXPORT_SALARY -- every holder of that kept both but «Бухгалтер».
             Permission.MANAGE_PAY_RATES,
+            # «Ж-14»: the journal of acts with people, seeded to every holder
+            # of VIEW_ACTION_LOGS.
+            Permission.VIEW_PEOPLE_LOGS,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -479,6 +482,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_ASSISTANT,
             # «БХ-2a»: every right, so the rules of «Оплати» too.
             Permission.MANAGE_PAY_RATES,
+            # «Ж-14»: every right, so the journal of acts with people too.
+            Permission.VIEW_PEOPLE_LOGS,
         ],
     ),
     # The person who settles the working day, one step under the two who own
@@ -585,6 +590,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.USE_ASSISTANT,
             # «БХ-2a»: the rates and the rules of «Оплати», by the rank-5 rule.
             Permission.MANAGE_PAY_RATES,
+            # «Ж-14»: the journal of acts with people, by the rank-5 rule.
+            Permission.VIEW_PEOPLE_LOGS,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -694,6 +701,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # «БХ-2a»: she held EXPORT_SALARY, so she keeps changing the rates
             # and the rules of «Оплати» that she changed before the split.
             Permission.MANAGE_PAY_RATES,
+            # «Ж-14» (P-239, 18.12.2026): the journal of acts with people --
+            # registration, post, data, archive, pay -- on «Люди › Журнал» and
+            # in a card. Never the «Права» lines, which stay VIEW_ACTION_LOGS's.
+            Permission.VIEW_PEOPLE_LOGS,
         ],
     ),
     # «БХ-1» (the owner, 07.11.2026: the accountant has the list of all our

@@ -349,6 +349,13 @@ export const staffKeys = {
      */
     workerJournal: (workerId: number, day: string | null = null) =>
         ['staff', 'worker-journal', workerId, day ?? 'all'] as const,
+    /**
+     * «Люди › Журнал» («Ж-14»): the acts with people over one period, one kind
+     * and one actor's name (GET /admin/people-journal). Pages hang off the key
+     * as an infinite query, so a changed filter starts at the first page.
+     */
+    peopleJournal: (from: string, to: string, kind: string | null, actor: string) =>
+        ['staff', 'people-journal', from, to, kind ?? 'all', actor] as const,
 };
 
 export const directorKeys = {

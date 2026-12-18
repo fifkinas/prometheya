@@ -1787,6 +1787,9 @@ class WorkerJournalEntry(Base):
         # The tab reads one worker's entries newest-first; the purge reads
         # the other end of the same index.
         Index("ix_worker_journal_worker_created", "worker_id", "created_at"),
+        # «Ж-14»: «Люди › Журнал» reads everybody's lines over a period,
+        # newest first, which the per-person index above cannot serve.
+        Index("ix_worker_journal_created", "created_at"),
         # A closed vocabulary because the tab renders an Ukrainian label per
         # code, and a typo'd writer would otherwise put an English token on a
         # director's screen. 'other' is the honest catch-all a repair or a

@@ -414,6 +414,29 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
                 ],
             },
             {
+                // «Ж-14» (P-239): the acts with people across people, for the
+                // HR officer without the door and for every journal reader.
+                // Two parts draw one screen: either right opens it.
+                key: 'journal',
+                skeleton: 'table',
+                label: 'Журнал',
+                icon: History,
+                parts: [
+                    {
+                        id: 'people',
+                        source: 'staff',
+                        needs: ['view_people_logs'],
+                        screens: ['people.journal'],
+                    },
+                    {
+                        id: 'actions',
+                        source: 'staff',
+                        needs: ['view_action_logs'],
+                        screens: ['people.journal'],
+                    },
+                ],
+            },
+            {
                 // R7: the dictionary is the section's last tab.
                 key: 'posts',
                 skeleton: 'table',

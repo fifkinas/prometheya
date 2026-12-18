@@ -133,7 +133,10 @@ export default function PersonPage({ workerId }: PersonPageProps) {
                     key={worker.id}
                     worker={worker}
                     canManageSystem={can('manage_system')}
-                    canViewActionLogs={can('view_action_logs')}
+                    // «Ж-14»: the gate of the journal route, said once.
+                    canReadJournal={
+                        can('view_all_logs') && (can('view_action_logs') || can('view_people_logs'))
+                    }
                     canAssignRoles={can('assign_roles')}
                     canOverrideAttendance={can('override_attendance')}
                     canEditContacts={can('register_workers')}

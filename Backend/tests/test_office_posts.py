@@ -685,11 +685,16 @@ async def test_the_accountant_reads_the_people_and_a_card(
     person = await a_person(make_worker, office)
     for url in (
         "/api/v1/admin/leaderboard",
-        f"/api/v1/admin/worker/{person.id}/journal",
         f"/api/v1/admin/worker/{person.id}/pay-rate",
     ):
         res = await client.get(url, headers=auth_cookie(accountant))
         assert res.status_code == 200, (url, res.text)
+    # «Ж-14»: the card's journal asks for a journal right beside VIEW_ALL_LOGS,
+    # and her bundle holds neither; the card never drew her that tab.
+    res = await client.get(
+        f"/api/v1/admin/worker/{person.id}/journal", headers=auth_cookie(accountant)
+    )
+    assert res.status_code == 403, res.text
 
 
 async def test_the_accountant_is_refused_every_people_write(

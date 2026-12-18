@@ -39,8 +39,10 @@ What else is decided here, key by key:
 * `month` — your own only: the figure the phone's «Оплата» card draws, from
   the same `payments.worker_payments`.
 * `journal` — the last three lines of the person's journal: another person's
-  with VIEW_ACTION_LOGS, read as that viewer's rights read the dossier's tab
-  (money lines with EXPORT_SALARY, «Доступи» with MANAGE_ACCESSES); your own
+  with VIEW_ALL_LOGS and VIEW_ACTION_LOGS or VIEW_PEOPLE_LOGS («Ж-14»), read
+  as `worker_journal.journal_reach` reads the dossier's tab (money lines with
+  EXPORT_SALARY, «Доступи» with MANAGE_ACCESSES, «Права» never for
+  VIEW_PEOPLE_LOGS alone); your own
   with VIEW_OWN_LOGS, without the money and the accesses lines — the payout
   sentence names the plant's rates, which the cabinet never carries.
 * `badge` — whether a code may be shown: your own phone badge as `/auth/profile`
@@ -286,20 +288,24 @@ def _today(row: dict[str, Any], norm_day: Mapping[str, Any] | None, now: datetim
 async def _journal(
     db: AsyncSession, subject: Worker, held: list[Permission], is_self: bool
 ) -> list[dict] | None:
+    """The card's last three journal lines, by the dossier tab's own rule.
+
+    Somebody else's lines: `worker_journal.journal_reach`, the function that
+    gates `GET /admin/worker/{id}/journal` and «Люди › Журнал» («Ж-14»), so the
+    card never shows a line the tab beside it would refuse, nor the other way
+    round. One's own: VIEW_OWN_LOGS, without the office and «Доступи» lines.
+    """
+    reach: worker_journal.JournalReach | None
     if is_self:
-        if Permission.VIEW_OWN_LOGS not in held:
-            return None
-        sensitive = accesses = False
+        reach = worker_journal.OWN_REACH if Permission.VIEW_OWN_LOGS in held else None
     else:
-        if Permission.VIEW_ACTION_LOGS not in held:
-            return None
-        sensitive = Permission.EXPORT_SALARY in held
-        accesses = Permission.MANAGE_ACCESSES in held
+        reach = worker_journal.journal_reach(held)
+    if reach is None:
+        return None
     lines = await worker_journal.worker_journal(
         db,
         subject.id,
-        include_sensitive=sensitive,
-        include_accesses=accesses,
+        reach=reach,
         limit=JOURNAL_LINES,
     )
     return [{"at": line["created_at"], "text": line["details"]} for line in lines]

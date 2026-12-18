@@ -75,6 +75,17 @@ function PostRightsForm({
     const savedSections = rank >= SECTIONS_OPEN_FROM_RANK ? null : sections;
     const sectionsChanged = !sameSections(savedSections, rights.control_panel_sections ?? null);
     const sectionsEmpty = savedSections !== null && savedSections.length === 0;
+    // Rule 10 («Ж-14»): the draft read by the server's plain-post test. A post
+    // the HR officer gives today that this save takes out of plain leaves
+    // her list, so the save says so first. The group is not edited here.
+    const plainRights = new Set(rights.plain_rights);
+    const draftPlain =
+        rank === 0 &&
+        !isManagement &&
+        !longSession &&
+        (savedSections ?? []).length === 0 &&
+        granted.every((code) => plainRights.has(code));
+    const leavesPlain = rights.appointed_by?.plain === true && !draftPlain;
 
     const saveMut = useMutation({
         mutationFn: () => {
@@ -108,6 +119,16 @@ function PostRightsForm({
     });
 
     const submit = async () => {
+        if (leavesPlain) {
+            const ok = await confirm({
+                title: 'Посаду призначатимуть лише керівники',
+                message:
+                    `Після цього посаду «${specLabel}» призначатимуть лише керівники - ` +
+                    `у кадровика вона зникне зі списку. Людей на посаді: ${rights.on_post}.`,
+                confirmLabel: 'Зберегти права',
+            });
+            if (!ok) return;
+        }
         // Taking a right away logs the post's wearers out the moment the save
         // lands, and pressing «Зберегти» again does not undo it — said first.
         if (removed.length > 0 && rights.holders > 0) {
@@ -133,6 +154,14 @@ function PostRightsForm({
                 Базові права кожного, хто обіймає цю посаду. Зміна посади в картці людини скидає її
                 права саме до цього набору; особисті винятки правляться в досьє.
             </p>
+
+            {/* Rule 10 («Ж-14»): who gives this post, in the server's words. */}
+            {rights.appointed_by && (
+                <p className="m-0 text-sm text-ink">
+                    <span className="font-semibold">Хто призначає: </span>
+                    {rights.appointed_by.text}
+                </p>
+            )}
 
             {/* The server's own sentence, at the top of what it refuses —
                 before the form rather than after the save. */}

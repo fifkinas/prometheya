@@ -56,6 +56,7 @@ from services import (
     kiosk_service,
     label_layout_admin,
     pay_rates,
+    people_journal,
     photo_service,
     post_requests,
     printer_admin_service,
@@ -2294,7 +2295,16 @@ async def archived_worker_card(
     return {"status": "success", "data": data}
 
 
-@router.get("/worker/{worker_id}/journal")
+# «Ж-14» (P-239): the second half of both journal gates. VIEW_ALL_LOGS stands on
+# each route beside it; `worker_journal.journal_reach` then says which kinds of
+# line each of the two rights reads.
+_JOURNAL_READERS = RequireAnyPermission(Permission.VIEW_ACTION_LOGS, Permission.VIEW_PEOPLE_LOGS)
+JOURNAL_REFUSAL = (
+    "Журнал дій з людьми відкривають права «Читає журнал дій з людьми» або «Читає журнал дій»."
+)
+
+
+@router.get("/worker/{worker_id}/journal", dependencies=[Depends(_JOURNAL_READERS)])
 async def get_worker_journal(
     worker_id: int,
     day: date | None = Query(None),
@@ -2305,47 +2315,77 @@ async def get_worker_journal(
 
     One merged list from two tables — the per-worker journal and the
     attendance-change history — because the reader asks «що з ним робили»,
-    not «у якій таблиці це лежить». What VIEW_ALL_LOGS must NOT see at all
+    not «у якій таблиці це лежить». What a journal reader must NOT see at all
     (the stealth paperwork, H-3) is never written here in the first place —
     see services/worker_journal.
 
-    VIEW_ALL_LOGS opens this route and nothing more. It is «Бригадир»'s
-    right, and since audit L-1 it no longer opens the plant-wide journal these
-    lines are copied from — /director/action-logs is VIEW_ACTION_LOGS (its
-    own right since 24.09.2026, «Р-16»), and the panel draws the card's tab on
-    that same right, so the three journal readers open together. The route
-    stays on VIEW_ALL_LOGS because what it answers is already sanitised. So the rule
-    here is: a foreman reads post, rights, archive and other entries plus the
-    whole attendance history; money, employment kind and contact history need
-    EXPORT_SALARY, the same right that gates each of them everywhere else
-    (M-6 on the leaderboard, «Офіційно/неофіційно» on the roster, the rate
-    pair popped even off the worker's own /auth/profile/pay). Read off the
-    caller's EFFECTIVE rights, so a right handed out in the dossier opens the
-    same lines a bundle row would.
+    The gate matches the screen that draws it («Ж-14», P-239, 18.12.2026).
+    Until then VIEW_ALL_LOGS alone opened this route, «Права» lines included,
+    while the panel drew the tab behind VIEW_ACTION_LOGS: every foreman held a
+    read no screen of his showed. Now it needs VIEW_ALL_LOGS and one of the two
+    journal rights, exactly what the card asks before drawing the tab, and
+    `worker_journal.journal_reach` names the kinds: VIEW_ACTION_LOGS reads all
+    of them, VIEW_PEOPLE_LOGS everything but «Права»; money, employment kind
+    and contact history need EXPORT_SALARY and the «Доступи» lines
+    MANAGE_ACCESSES either way, the rights that gate each of them everywhere
+    else. Read off the caller's EFFECTIVE rights, so a right handed out in the
+    dossier opens the same lines a bundle row would.
 
     Works for archived people (their id survives, so their lines answer).
     A DELETED person's lines still exist but with worker_id NULL — no id
-    reaches them any more, and the plant-wide journal is where their story
-    remains readable. No 404 for an unknown id on purpose: an empty journal
-    and a nonexistent worker look the same here, and the tab only ever opens
-    from a card that exists.
+    reaches them any more; «Люди › Журнал» (`/admin/people-journal`) and the
+    plant-wide journal are where their story remains readable. No 404 for an
+    unknown id on purpose: an empty journal and a nonexistent worker look the
+    same here, and the tab only ever opens from a card that exists.
 
     `day` («Р-27m»): the lines written within that Kyiv day; a day still
     ahead is refused in words, as the card's attendance history refuses it.
     """
     if day is not None and day > today_kyiv():
         raise HTTPException(status_code=422, detail=DAY_AHEAD_REFUSAL)
-    held = permissions_for(current_user)
-    # «И-5b»: the «Доступи» lines name the plant's shared credentials, which
-    # are MANAGE_ACCESSES's to read, not VIEW_ALL_LOGS's.
-    data = await worker_journal.worker_journal(
-        db,
-        worker_id,
-        include_sensitive=Permission.EXPORT_SALARY in held,
-        include_accesses=Permission.MANAGE_ACCESSES in held,
-        day=day,
-    )
+    reach = worker_journal.journal_reach(permissions_for(current_user))
+    if reach is None:  # The two gates above already refused; this is the type's answer.
+        raise HTTPException(status_code=403, detail=JOURNAL_REFUSAL)
+    data = await worker_journal.worker_journal(db, worker_id, reach=reach, day=day)
     return {"status": "success", "data": data}
+
+
+@router.get("/people-journal", dependencies=[Depends(_JOURNAL_READERS)])
+async def get_people_journal(
+    date_from: str | None = Query(None, max_length=10),
+    date_to: str | None = Query(None, max_length=10),
+    kind: str | None = Query(None, max_length=20),
+    worker_id: int | None = Query(None),
+    actor: str | None = Query(None, max_length=100),
+    cursor: str | None = Query(None, max_length=64),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """«Люди › Журнал» («Ж-14», P-239): the acts with people over a period, newest first.
+
+    The same gate as the card's tab above, and the same `journal_reach`, so a
+    line this list shows is a line the person's card shows and the other way
+    round. The period is inclusive Kyiv days, the last 30 by default and at
+    most 366; `kind` is one code of the journal's vocabulary inside the
+    reader's reach; `worker_id` is the person the lines are about, `actor`
+    part of the name of whoever did it; `cursor` is the `next` of the page
+    before. 200 lines a page. See `services/people_journal.py`.
+    """
+    reach = worker_journal.journal_reach(permissions_for(current_user))
+    if reach is None:  # The two gates above already refused; this is the type's answer.
+        raise HTTPException(status_code=403, detail=JOURNAL_REFUSAL)
+    first, last = people_journal.period(date_from, date_to)
+    result = await people_journal.read(
+        db,
+        reach,
+        first=first,
+        last=last,
+        kind=kind,
+        worker_id=worker_id,
+        actor=actor,
+        cursor=cursor,
+    )
+    return {"status": "success", **result}
 
 
 class AdminResolvePromotion(BaseModel):

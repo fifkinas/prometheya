@@ -51,6 +51,8 @@ REGISTER = "/api/v1/admin/workers"
 CARD = "/api/v1/admin/worker/{id}/specialization"
 REMOVE = "/api/v1/admin/worker/{id}"
 JOURNAL = "/api/v1/admin/worker/{id}/journal"
+# Every kind, the reach of a director holding the whole journal and both office rights.
+FULL_REACH = worker_journal.JournalReach(kinds=frozenset(JOURNAL_ACTION_TYPES), unknown=True)
 
 
 @pytest.fixture
@@ -258,9 +260,7 @@ class TestTheMergedRead:
         )
         await db.flush()
 
-        rows = await worker_journal.worker_journal(
-            db, person.id, include_sensitive=True, include_accesses=True
-        )
+        rows = await worker_journal.worker_journal(db, person.id, reach=FULL_REACH)
 
         assert [row["kind"] for row in rows] == ["journal", "attendance"]
         assert rows[0]["action_type"] == "payout"
@@ -284,12 +284,7 @@ class TestTheMergedRead:
         )
         await db.flush()
 
-        assert (
-            await worker_journal.worker_journal(
-                db, person.id, include_sensitive=True, include_accesses=True
-            )
-            == []
-        )
+        assert await worker_journal.worker_journal(db, person.id, reach=FULL_REACH) == []
 
 
 # --- kept for all time («Ш-1») ----------------------------------------------
@@ -328,14 +323,7 @@ class TestKeptForAllTime:
         await db.flush()
 
         assert [row.details for row in await lines_for(db, person.id)] == ["Старий запис"]
-        assert (
-            len(
-                await worker_journal.worker_journal(
-                    db, person.id, include_sensitive=True, include_accesses=True
-                )
-            )
-            == 2
-        )
+        assert len(await worker_journal.worker_journal(db, person.id, reach=FULL_REACH)) == 2
 
     async def test_no_scheduled_job_reaches_either_table(self):
         """The scheduler registers nothing from this module."""
@@ -595,11 +583,34 @@ class TestWhatIsDeliberatelyNotCopiedHere:
 # --- the route ---------------------------------------------------------------
 
 
+async def a_journal_reading_foreman(make_worker):
+    """«Бригадир» with the whole journal handed to him personally.
+
+    Since «Ж-14» the route asks for VIEW_ALL_LOGS and a journal right, the
+    gate the card draws the tab behind; a foreman holds only the first. The
+    tests below pin which lines a reader WITHOUT the office rights gets, so
+    their reader is a foreman who was given the journal and nothing else.
+    """
+    return await make_worker(role="sub_admin", granted_permissions=["view_action_logs"])
+
+
 class TestTheRoute:
+    async def test_a_foreman_without_a_journal_right_is_refused(
+        self, client, make_worker, auth_cookie
+    ):
+        """«Ж-14»: VIEW_ALL_LOGS alone opened this route, «Права» lines
+        included, while no screen of his drew the tab."""
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(role="worker")
+
+        res = await client.get(JOURNAL.format(id=person.id), headers=auth_cookie(foreman))
+
+        assert res.status_code == 403, res.text
+
     async def test_a_holder_of_view_all_logs_gets_the_merged_list(
         self, client, db, make_worker, auth_cookie
     ):
-        foreman = await make_worker(role="sub_admin")
+        foreman = await a_journal_reading_foreman(make_worker)
         person = await make_worker(role="worker")
         # A «post» line rather than the «registration» one this test used to
         # write: registration is one of the three codes a foreman no longer
@@ -647,7 +658,7 @@ class TestTheRoute:
     ):
         # A person nothing has been done to and a person who does not exist
         # look the same here on purpose — the tab only opens from a card.
-        foreman = await make_worker(role="sub_admin")
+        foreman = await a_journal_reading_foreman(make_worker)
         person = await make_worker(role="worker")
         await db.commit()
 
@@ -702,7 +713,7 @@ class TestTheOfficeLinesAreNotForForemen:
     async def test_a_foreman_gets_the_post_line_and_not_the_payout(
         self, client, db, make_worker, auth_cookie
     ):
-        foreman = await make_worker(role="sub_admin")
+        foreman = await a_journal_reading_foreman(make_worker)
         person = await make_worker(role="worker")
         await self._a_journal_of_every_kind(db, person)
 
@@ -724,7 +735,7 @@ class TestTheOfficeLinesAreNotForForemen:
     ):
         """The filter is by row class, not a narrower tab: an attendance
         correction is the foreman's own work and is never withheld."""
-        foreman = await make_worker(role="sub_admin")
+        foreman = await a_journal_reading_foreman(make_worker)
         person = await make_worker(role="worker")
         await self._a_journal_of_every_kind(db, person)
 
@@ -760,7 +771,7 @@ class TestTheOfficeLinesAreNotForForemen:
         """Effective rights, not the bundle: a right handed out in the dossier
         opens the same lines a bundle row would."""
         foreman = await make_worker(role="sub_admin")
-        foreman.granted_permissions = ["export_salary"]
+        foreman.granted_permissions = ["view_action_logs", "export_salary"]
         person = await make_worker(role="worker")
         await self._a_journal_of_every_kind(db, person)
 
@@ -786,7 +797,7 @@ class TestTheOfficeLinesAreNotForForemen:
         await make_post("journal_split_from")
         await make_post("journal_split_to")
         hr = await make_worker(role="hr")
-        foreman = await make_worker(role="sub_admin")
+        foreman = await a_journal_reading_foreman(make_worker)
         person = await make_worker(
             role="worker", specialization="journal_split_from", full_name="Коваль Петро"
         )
@@ -876,9 +887,7 @@ class TestTheAttendanceCardShowsOneDay:
         )
         await db.flush()
 
-        rows = await worker_journal.worker_journal(
-            db, person.id, include_sensitive=True, include_accesses=True
-        )
+        rows = await worker_journal.worker_journal(db, person.id, reach=FULL_REACH)
 
         assert [row["kind"] for row in rows] == ["attendance"]
         assert rows[0]["details"] == "скинув явку"

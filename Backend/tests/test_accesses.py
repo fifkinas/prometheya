@@ -785,7 +785,9 @@ async def test_a_hidden_holder_is_masked_below_the_stealth_gate(db, make_worker)
 
 async def test_the_access_lines_of_a_journal_need_the_right(db, client, make_worker, auth_cookie):
     director = await make_worker("super_admin")
-    foreman = await make_worker("sub_admin")
+    # «Ж-14»: a journal reader without MANAGE_ACCESSES, so a foreman handed
+    # the journal of acts with people; VIEW_ALL_LOGS alone no longer opens it.
+    foreman = await make_worker("sub_admin", granted_permissions=["view_people_logs"])
     person = await make_worker()
     access = await make_access(db, director)
     await db.commit()

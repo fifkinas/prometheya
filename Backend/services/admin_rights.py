@@ -69,6 +69,7 @@ from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
 from services import sign_in_standing, telegram_binding, worker_journal
 from services.admin_authority import (
+    PLAIN_RIGHTS,
     assert_can_manage,
     assert_may_change_post,
     can_manage,
@@ -78,6 +79,7 @@ from services.admin_authority import (
     role_grant_refusal,
     self_role_change_refusal,
     wears_programmer,
+    who_gives_post,
 )
 
 # From admin_roles and not the other way round: that module owns the credential
@@ -1167,6 +1169,16 @@ async def post_rights_payload(db: AsyncSession, spec_id: int, viewer: Worker) ->
 
     viewer_permissions = ordered_permissions(grantable_rights(viewer))
     editable = Permission.MANAGE_SYSTEM in viewer_permissions
+    # Rule 10 («Ж-14», P-239): who may give the post, by the doors' own test,
+    # read after the snapshot catches up with the tables this screen saves to.
+    await refresh_post_facts(db)
+    on_post = (
+        await db.execute(
+            select(func.count(Worker.id)).where(
+                Worker.specialization == spec.code, Worker.archived_at.is_(None)
+            )
+        )
+    ).scalar_one()
 
     return {
         "spec_id": spec.id,
@@ -1190,6 +1202,13 @@ async def post_rights_payload(db: AsyncSession, spec_id: int, viewer: Worker) ->
         "refusal": (
             None if editable else "Права посади змінює «Директор». Ви бачите їх лише для перегляду."
         ),
+        # Rule 10: «Призначає кадровик» or «Призначають лише керівники: ...»,
+        # the people on the post now (archived ones aside), and the plain
+        # worker's ceiling, so the screen can say before a save that the post
+        # is about to leave the HR manager's list.
+        "appointed_by": who_gives_post(spec.code),
+        "on_post": int(on_post or 0),
+        "plain_rights": [p.value for p in ordered_permissions(PLAIN_RIGHTS)],
     }
 
 

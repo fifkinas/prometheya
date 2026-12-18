@@ -505,6 +505,44 @@ export const WorkerJournalRowSchema = z.object({
 });
 export type WorkerJournalRow = z.infer<typeof WorkerJournalRowSchema>;
 
+/**
+ * One line of «Люди › Журнал» («Ж-14»): an act with a person, across people.
+ *
+ * `kind` stays a plain string for the reason the card's row above gives.
+ * `worker_id` and `worker_name` are null for a card deleted since: the line
+ * keeps its words, and nobody is left to link to.
+ */
+export const PeopleJournalRowSchema = z.object({
+    id: z.number(),
+    at: z.string(),
+    kind: z.string(),
+    actor: z.string(),
+    worker_id: z.number().nullable(),
+    worker_name: z.string().nullable(),
+    worker_archived: z.boolean(),
+    details: z.string(),
+});
+export type PeopleJournalRow = z.infer<typeof PeopleJournalRowSchema>;
+
+/** One page of «Люди › Журнал»: the lines, the cursor of the next page, the period read. */
+export const PeopleJournalPageSchema = z.object({
+    data: z.array(PeopleJournalRowSchema),
+    next: z.string().nullable(),
+    from: z.string(),
+    to: z.string(),
+    /** The kinds this reader receives, in the server's order: the chips drawn. */
+    kinds: z.array(z.string()),
+});
+export type PeopleJournalPage = z.infer<typeof PeopleJournalPageSchema>;
+
+/** What «Люди › Журнал» asks for; an absent field is «не обмежувати». */
+export interface PeopleJournalQuery {
+    from: string;
+    to: string;
+    kind: string | null;
+    actor: string;
+}
+
 /** What the worker card reads before it can offer the two fields for editing. */
 export const WorkerContactsSchema = z.object({
     phone: z.string().nullable(),
@@ -722,6 +760,24 @@ export const adminApi = {
             day ? { params: { day } } : undefined,
         );
         return validateList(WorkerJournalRowSchema, res.data ?? [], 'admin/worker/journal');
+    },
+
+    /**
+     * «Люди › Журнал» («Ж-14»): the acts with people over a period, newest
+     * first, 200 a page. `cursor` is the previous page's `next`. The server
+     * decides which kinds this reader receives; a refusal arrives in its words.
+     */
+    getPeopleJournal: async (
+        query: PeopleJournalQuery,
+        cursor: string | null = null,
+    ): Promise<PeopleJournalPage> => {
+        const params: Record<string, string> = { date_from: query.from, date_to: query.to };
+        if (query.kind) params.kind = query.kind;
+        const actor = query.actor.trim();
+        if (actor) params.actor = actor;
+        if (cursor) params.cursor = cursor;
+        const res = await api.get<unknown>('/api/v1/admin/people-journal', { params });
+        return validate(PeopleJournalPageSchema, res, 'admin/people-journal');
     },
 
     /**

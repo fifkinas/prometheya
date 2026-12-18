@@ -56,8 +56,12 @@ interface PersonPageBodyProps {
     worker: StaffMember;
     /** manage_system — visibility and stealth are behind it. */
     canManageSystem: boolean;
-    /** view_action_logs — the «Журнал» tab (since 24.09.2026, «Р-16»). */
-    canViewActionLogs: boolean;
+    /**
+     * The «Журнал» tab: view_all_logs and either journal right, the gate of
+     * `/admin/worker/:id/journal` («Ж-14», 18.12.2026; view_action_logs alone
+     * since «Р-16»).
+     */
+    canReadJournal: boolean;
     /** Whether the viewer may put a bundle on this person (`assign_roles`). */
     canAssignRoles: boolean;
     canOverrideAttendance: boolean;
@@ -172,7 +176,7 @@ function internshipLine(startedOn?: string | null, endedOn?: string | null): str
 export default function PersonPageBody({
     worker,
     canManageSystem,
-    canViewActionLogs,
+    canReadJournal,
     canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
@@ -252,12 +256,11 @@ export default function PersonPageBody({
         // «rights read differently on different screens» complaint in tabs.
         { id: 'rights', label: 'Права' },
         // «Журнал» reads /admin/worker/:id/journal, which asks for
-        // view_all_logs. The tab is drawn behind view_action_logs — the right
-        // the plant-wide journal is behind since 24.09.2026 («Р-16») — so the
-        // three journal readers open together, and who may read one person's
-        // whole history stays the owner's decision rather than a consequence
-        // of the endpoint being wider.
-        ...(canViewActionLogs ? [{ id: 'journal', label: 'Журнал' }] : []),
+        // view_all_logs and one of the two journal rights since «Ж-14»
+        // (18.12.2026): view_action_logs, the plant-wide journal's right
+        // («Р-16»), or view_people_logs, the acts with people alone. The tab
+        // is drawn by the same rule, so it never opens on a refusal.
+        ...(canReadJournal ? [{ id: 'journal', label: 'Журнал' }] : []),
     ];
     // The remembered tab may be one this viewer cannot see — «Права» is behind
     // assign_roles — so fall back rather than render an empty card.

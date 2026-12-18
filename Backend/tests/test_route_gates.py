@@ -20,6 +20,7 @@ from api.routers.print_agent import agent_transport_gate, authenticated_agent
 from api.routers.production import bind_gate, station_gate, station_lan_gate
 from core.home_session import get_home_user
 from core.netpolicy import require_factory_lan
+from core.permissions import Permission
 from core.security import (
     RequireAnyPermission,
     RequirePermission,
@@ -339,3 +340,47 @@ def test_the_merge_and_the_empty_card_removal_are_behind_merge_workers_alone():
     found = {(method, path): gated for method, path, gated in _routes(app.routes)}
     for method, path in expected:
         assert found[(method, path)] is True, (method, path)
+
+
+def test_both_journal_routes_carry_the_cards_gate_exactly():
+    """«Ж-14» (P-239): «Люди › Журнал» and the card's «Журнал» tab are one read.
+
+    The card draws the tab for VIEW_ALL_LOGS and one of the two journal
+    rights; the per-person route used to open on VIEW_ALL_LOGS alone, «Права»
+    lines included, for every foreman no screen of his drew it for. Both
+    routes now carry the card's gate and nothing else, and the list across
+    people is in the walk above like any other route.
+    """
+    from api.routers import admin
+
+    def gates(path: str) -> list[str]:
+        [route] = [
+            r
+            for r in admin.router.routes
+            if isinstance(r, APIRoute) and r.path == path and "GET" in r.methods
+        ]
+        found: list[str] = []
+        for call in _calls(route.dependant):
+            if isinstance(call, RequirePermission):
+                found.append(f"right:{call.required_permission}")
+            elif isinstance(call, RequireAnyPermission):
+                found.append(f"any:{sorted(str(p) for p in call.required)}")
+            elif call is get_current_user:
+                continue  # The session under every right above, not a gate of its own.
+            elif isinstance(call, RequireRank | RequireProgrammer) or call in GATES:
+                found.append(f"other:{call!r}")
+        return sorted(found)
+
+    base = admin.router.prefix
+    expected = sorted(
+        [
+            f"right:{Permission.VIEW_ALL_LOGS}",
+            f"any:{sorted(str(p) for p in (Permission.VIEW_ACTION_LOGS, Permission.VIEW_PEOPLE_LOGS))}",
+        ]
+    )
+    assert gates(f"{base}/worker/{{worker_id}}/journal") == expected
+    assert gates(f"{base}/people-journal") == expected
+
+    found = {(method, path): gated for method, path, gated in _routes(app.routes)}
+    assert found[("GET", "/api/v1/admin/people-journal")] is True
+    assert found[("GET", "/api/v1/admin/worker/{worker_id}/journal")] is True

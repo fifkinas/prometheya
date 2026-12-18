@@ -100,7 +100,7 @@ const WORKERS = [
 
 interface Overrides {
     canManageSystem?: boolean;
-    canViewActionLogs?: boolean;
+    canReadJournal?: boolean;
     canAssignRoles?: boolean;
     canArchive?: boolean;
     canRegister?: boolean;
@@ -113,7 +113,7 @@ interface Overrides {
 const cardProps = (over: Overrides = {}) => ({
     liveAttendance: [],
     canManageSystem: over.canManageSystem ?? false,
-    canViewActionLogs: over.canViewActionLogs ?? false,
+    canReadJournal: over.canReadJournal ?? false,
     canAssignRoles: over.canAssignRoles ?? over.canManageSystem ?? false,
     canOverrideAttendance: false,
     canEditContacts: over.canRegister ?? true,
@@ -318,7 +318,7 @@ describe('the one list of «Люди»', () => {
 
     it('opens the person on their page, with a tab for each thing about them', async () => {
         const user = userEvent.setup();
-        renderTab({ canManageSystem: true, canViewActionLogs: true });
+        renderTab({ canManageSystem: true, canReadJournal: true });
 
         await user.click(screen.getByText('Петренко Петро'));
 
@@ -335,7 +335,7 @@ describe('the one list of «Люди»', () => {
         // whose right it is — a tab that was there on one card and gone on the
         // next is the «rights read differently on different screens»
         // complaint said in tabs. «Журнал» really does disappear: it is drawn
-        // behind `view_action_logs`, and an empty state there would only be a
+        // behind its route's gate («Ж-14»), and an empty state there would only be a
         // second copy of the same sentence.
         const user = userEvent.setup();
         renderTab({ canManageSystem: false });
@@ -349,17 +349,18 @@ describe('the one list of «Люди»', () => {
         expect(screen.getByText('Права цієї людини змінює не ви')).toBeInTheDocument();
     });
 
-    it('draws the journal tab on view_action_logs, not on manage_system', async () => {
-        // 24.09.2026: the three journal readers open on one right of their
-        // own. The group leader holds it without manage_system; a bundle that
-        // held manage_system alone would not see the tab.
+    it('draws the journal tab on a journal right, not on manage_system', async () => {
+        // 24.09.2026: the journal readers open on a right of their own
+        // (view_action_logs, and view_people_logs since «Ж-14»; the page works
+        // the flag out). A bundle that held manage_system alone would not see
+        // the tab.
         const user = userEvent.setup();
-        const first = renderTab({ canManageSystem: false, canViewActionLogs: true });
+        const first = renderTab({ canManageSystem: false, canReadJournal: true });
         await user.click(screen.getByText('Петренко Петро'));
         expect(within(personTabs()).getByRole('tab', { name: 'Журнал' })).toBeInTheDocument();
         first.unmount();
 
-        renderTab({ canManageSystem: true, canViewActionLogs: false });
+        renderTab({ canManageSystem: true, canReadJournal: false });
         await user.click(screen.getByText('Петренко Петро'));
         expect(within(personTabs()).queryByRole('tab', { name: 'Журнал' })).not.toBeInTheDocument();
     });

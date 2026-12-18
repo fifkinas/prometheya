@@ -1672,10 +1672,42 @@ bundle that held `MANAGE_SYSTEM`, and to the group leader's post base; nobody
 lost the journal on the morning of the split. All three readers move together
 — `GET /director/action-logs`, «Останні зміни» and the card's «Журнал» tab —
 because one left on the old key is a door around the new one. The card tab's
-route, `GET /admin/worker/{id}/journal`, stays on `VIEW_ALL_LOGS`: what it
-answers is already sanitised (stealth paperwork is never written there, money
-and contacts need `EXPORT_SALARY`), and the panel draws the tab on the journal's
-right. `tests/test_export_salary_right.py`, `tests/test_permissions.py`.
+route, `GET /admin/worker/{id}/journal`, stayed on `VIEW_ALL_LOGS` until «Ж-14»
+(below): what it answers is already sanitised (stealth paperwork is never
+written there, money and contacts need `EXPORT_SALARY`), and the panel draws
+the tab on the journal's right. `tests/test_export_salary_right.py`,
+`tests/test_permissions.py`.
+
+**`VIEW_PEOPLE_LOGS` - the journal of acts with people («Ж-14», P-239,
+18.12.2026).** The owner: the HR manager reads who added a person, who changed
+a card and who moved somebody to another post, and nothing else of the
+journal. The right «Читає журнал дій з людьми» (group «Дії над людьми», needs
+`VIEW_ALL_LOGS` and not the panel's door, since the plant's HR officer has
+none) opens «Люди › Журнал» (`GET /admin/people-journal`) and a card's
+«Журнал» tab. **One function names the kinds:**
+`services/worker_journal.journal_reach(held)` answers None without
+`VIEW_ALL_LOGS` and one of the two journal rights; `VIEW_ACTION_LOGS` reads
+every kind, a kind the module does not know included; `VIEW_PEOPLE_LOGS` alone
+reads registration, post, profile, archive, «Інше», pay and «Доступи», never
+«Права» (roles, single rights, passwords, Telegram) and never an unknown kind
+(fail closed); either way money, registration and contact lines need
+`EXPORT_SALARY` and «Доступи» `MANAGE_ACCESSES`, as before. Both routes carry
+`RequirePermission(VIEW_ALL_LOGS)` and `RequireAnyPermission(VIEW_ACTION_LOGS,
+VIEW_PEOPLE_LOGS)`, the card draws the tab on the same pair, and
+`person_profile._journal` draws the card's last three lines by the same
+function. **The per-person route was tightened:** `VIEW_ALL_LOGS` alone used
+to open it, «Права» lines included, for every foreman no screen of his drew
+the tab for; a foreman now gets a 403 there (`tests/test_route_gates.py`
+holds both routes to the card's gate). The list: inclusive Kyiv days, the last
+30 by default, at most 366 (422 otherwise), `kind` inside the reader's reach
+(an unknown code 422, a closed one 403 naming the right that opens it),
+`worker_id`, `actor` (part of the doer's name, `%` and `_` literal), 200 a page
+with a `(created_at, id)` cursor, `outerjoin(Worker)` so a deleted card's line
+keeps its words, read on `ix_worker_journal_created`. Migration `a7c4e2f9d318`
+seeds the right onto `hr`, the bundle of the post `hr_manager` (by the post's
+code) and every bundle holding `VIEW_ACTION_LOGS`, grants it beside a personal
+grant of `VIEW_ACTION_LOGS` and revokes it beside a personal revoke; a right
+given ends no session. `tests/test_people_journal.py`.
 
 **The journal by period, and as a workbook («Ж-7», 23.10.2026).** The owner asked
 to choose the first and the last day the journal shows and to take that period
@@ -1993,7 +2025,7 @@ The split is narrower than «gate the stealth fields», and deliberately so. The
 
 ### Whose card a viewer may open («Р-27», pass 3, 08.11.2026)
 
-`GET /api/v1/people/{id}/profile` (and `/people/me/profile`) is one read behind the drawer, the page and the phone's «Профіль», so its gate is the roster's, not a screen's. `services/person_profile.subject_for`: your own id, or `me`, is always yours; anybody else needs `SUBMIT_REPORTS` first, and then one of two doors. **The roster** — the person is in `foreman_service.get_allowed_workers(viewer)`, the same set «Явка» draws. **Off the floor** («Р-27k», 16.11.2026) — the person is on nobody's roster today for a reason `on_the_floor_today()` names, and the viewer already sees that kind of person in a list: archived needs `ARCHIVE_WORKERS` (the «Архів» chip); hidden needs `VIEW_ALL_LOGS` **and** rank ≥ `SUPERVISOR_RANK` (the leaderboard's own test for the stealth papers); a first day ahead and an outside partner need `VIEW_ALL_LOGS`. A person off the floor for two reasons needs both rights; a future hire waiting in the archive with no `archive_reason` (`not_yet_started`) is «not started», not «archived». The reasons are read in SQL as the negations of `on_the_floor_today()`'s own conditions, so the two cannot drift apart. A person on the floor but outside a senior's trade has no reason and stays refused. Every refusal — no right, no reason, no such id — is the same 403 and the same sentence, «Цієї людини немає у вашому списку явки, тому її картка вам недоступна. Її бачить той, хто веде її зміну, і керівник зміни.», and a viewer past the gate runs both reads either way, so nothing in the answer tells a missing id from a hidden person. An off-the-floor card carries `off_roster: {reason, since, archive_reason}` (`archived` → the Kyiv date of `archived_at` and the stored code, so a failed trainee is named «Не пройшов стажування» rather than «архів»; `not_started` → `starts_on`; `hidden` and `partner` → null; archived, hidden, not_started, partner is the order the card names one in), `today: null` and `foreman: null` — the day is not read for them. A path id outside 1…2³¹−1 is refused with the same 403 before any read, since bound into SQL it would overflow `workers.id` into a 500. The `SUBMIT_REPORTS` gate is not decoration: for a viewer with no trade the roster read returns the whole plant, so without it a plain worker could read every colleague's card. Inside an allowed card each key has its own right and arrives `null` without it: rates `EXPORT_SALARY` (or your own), the month your own only, the journal `VIEW_ACTION_LOGS` with its sensitive lines behind `EXPORT_SALARY` and its access lines behind `MANAGE_ACCESSES`; `page` says whether `ACCESS_CONTROL_PANEL` lets the viewer open `/panel/people/:id`. Both routes refuse a table session and are rate-limited (`person_profile`, 240 per 10 minutes). Consequence worth knowing: «HR» holds `LEAD_EVERYONE` but not `SUBMIT_REPORTS`, so HR is refused other people's cards today. `tests/test_people_profile.py`.
+`GET /api/v1/people/{id}/profile` (and `/people/me/profile`) is one read behind the drawer, the page and the phone's «Профіль», so its gate is the roster's, not a screen's. `services/person_profile.subject_for`: your own id, or `me`, is always yours; anybody else needs `SUBMIT_REPORTS` first, and then one of two doors. **The roster** - the person is in `foreman_service.get_allowed_workers(viewer)`, the same set «Явка» draws. **Off the floor** («Р-27k», 16.11.2026) - the person is on nobody's roster today for a reason `on_the_floor_today()` names, and the viewer already sees that kind of person in a list: archived needs `ARCHIVE_WORKERS` (the «Архів» chip); hidden needs `VIEW_ALL_LOGS` **and** rank ≥ `SUPERVISOR_RANK` (the leaderboard's own test for the stealth papers); a first day ahead and an outside partner need `VIEW_ALL_LOGS`. A person off the floor for two reasons needs both rights; a future hire waiting in the archive with no `archive_reason` (`not_yet_started`) is «not started», not «archived». The reasons are read in SQL as the negations of `on_the_floor_today()`'s own conditions, so the two cannot drift apart. A person on the floor but outside a senior's trade has no reason and stays refused. Every refusal - no right, no reason, no such id - is the same 403 and the same sentence, «Цієї людини немає у вашому списку явки, тому її картка вам недоступна. Її бачить той, хто веде її зміну, і керівник зміни.», and a viewer past the gate runs both reads either way, so nothing in the answer tells a missing id from a hidden person. An off-the-floor card carries `off_roster: {reason, since, archive_reason}` (`archived` → the Kyiv date of `archived_at` and the stored code, so a failed trainee is named «Не пройшов стажування» rather than «архів»; `not_started` → `starts_on`; `hidden` and `partner` → null; archived, hidden, not_started, partner is the order the card names one in), `today: null` and `foreman: null` - the day is not read for them. A path id outside 1…2³¹−1 is refused with the same 403 before any read, since bound into SQL it would overflow `workers.id` into a 500. The `SUBMIT_REPORTS` gate is not decoration: for a viewer with no trade the roster read returns the whole plant, so without it a plain worker could read every colleague's card. Inside an allowed card each key has its own right and arrives `null` without it: rates `EXPORT_SALARY` (or your own), the month your own only, the journal by `worker_journal.journal_reach` («Ж-14»: `VIEW_ALL_LOGS` and `VIEW_ACTION_LOGS` or `VIEW_PEOPLE_LOGS`, the latter never reading «Права») with its sensitive lines behind `EXPORT_SALARY` and its access lines behind `MANAGE_ACCESSES`; `page` says whether `ACCESS_CONTROL_PANEL` lets the viewer open `/panel/people/:id`. Both routes refuse a table session and are rate-limited (`person_profile`, 240 per 10 minutes). Consequence worth knowing: «HR» holds `LEAD_EVERYONE` but not `SUBMIT_REPORTS`, so HR is refused other people's cards today. `tests/test_people_profile.py`.
 
 ### The registry, and why an empty table is survivable
 
@@ -2490,6 +2522,20 @@ the person's present post, kept disabled as «{посада} (змінює ке�
 greyed rows with their reasons. «Нова посада» of the trainee promotions is
 filtered on the server the same way (`_choices_for(viewer=)`).
 `tests/test_hr_plain_posts.py`.
+
+**The consequence is said where it is caused (rule 10, «Ж-14»).** «Права
+посади» (`GET /admin/specializations/{id}/permissions`) carries
+`appointed_by` from `admin_authority.who_gives_post`, which is `is_plain_post`
+with words: «Призначає кадровик», or «Призначають лише керівники: посада дає
+права «…», «…»» naming the bundle's rights above the worker's set, or, for a
+post not plain for another reason, that reason (the group «Керівництво» or
+«Інше», the level, a management or a password bundle, panel sections). Beside
+it `on_post` (people on the post, archived ones aside) and `plain_rights` (the
+worker's ceiling). Before a holder of `MANAGE_SYSTEM` saves a draft that
+would take a plain post out of plain (a right above the ceiling, a level, the
+management or password switch, panel sections), the dialog confirms
+«Після цього посаду «{назва}» призначатимуть лише керівники - у кадровика вона
+зникне зі списку. Людей на посаді: {n}.»
 
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 

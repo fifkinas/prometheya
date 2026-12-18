@@ -447,7 +447,85 @@ describe('SpecializationsPanel post rights', () => {
         // who is not one is the HR manager, and she gets her own case below.
         editable: true,
         refusal: null,
+        on_post: 0,
+        plain_rights: ['print_labels', 'view_own_logs'],
         ...over,
+    });
+
+    it('says who gives the post, in the server’s words (rule 10, «Ж-14»)', async () => {
+        vi.mocked(staffApi.getPostRights).mockResolvedValue(
+            postRights({ appointed_by: { plain: true, text: 'Призначає кадровик' } }),
+        );
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Права посади: Паяльщик' }),
+        );
+
+        expect(await screen.findByText('Призначає кадровик')).toBeInTheDocument();
+        expect(screen.getByText('Хто призначає:')).toBeInTheDocument();
+    });
+
+    it('asks before a save that takes a plain post off the HR officer’s list', async () => {
+        vi.mocked(staffApi.getPostRights).mockResolvedValue(
+            postRights({
+                holders: 0,
+                on_post: 12,
+                appointed_by: { plain: true, text: 'Призначає кадровик' },
+            }),
+        );
+        vi.mocked(staffApi.updatePostRights).mockResolvedValue({
+            status: 'success',
+            data: { code: 'post_1', changed: true, sessions_ended: 0, session_refreshed: false },
+        });
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Права посади: Паяльщик' }),
+        );
+        await userEvent.click(await screen.findByRole('switch', { name: /Керує системою/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(
+            await screen.findByText(
+                'Після цього посаду «Паяльщик» призначатимуть лише керівники - у кадровика вона зникне зі списку. Людей на посаді: 12.',
+            ),
+        ).toBeInTheDocument();
+        expect(staffApi.updatePostRights).not.toHaveBeenCalled();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти права' }));
+        await waitFor(() => expect(staffApi.updatePostRights).toHaveBeenCalled());
+    });
+
+    it('saves without that question while the post stays plain', async () => {
+        vi.mocked(staffApi.getPostRights).mockResolvedValue(
+            postRights({
+                holders: 0,
+                on_post: 12,
+                appointed_by: { plain: true, text: 'Призначає кадровик' },
+            }),
+        );
+        vi.mocked(staffApi.updatePostRights).mockResolvedValue({
+            status: 'success',
+            data: { code: 'post_1', changed: true, sessions_ended: 0, session_refreshed: false },
+        });
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Права посади: Паяльщик' }),
+        );
+        await userEvent.click(await screen.findByRole('switch', { name: /Друкує етикетки/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(staffApi.updatePostRights).toHaveBeenCalledWith(1, {
+                rank: 0,
+                permissions: [],
+                is_management: false,
+                long_session: false,
+            }),
+        );
+        expect(screen.queryByText(/призначатимуть лише керівники/)).not.toBeInTheDocument();
     });
 
     it('saves the edited set through the post’s own route', async () => {
@@ -797,6 +875,8 @@ describe('SpecializationsPanel without the rights matrix', () => {
             permissions: ['print_labels'],
             all_permissions: [{ code: 'print_labels', label: 'Друкує етикетки' }],
             viewer_permissions: ['print_labels'],
+            on_post: 0,
+            plain_rights: ['print_labels', 'view_own_logs'],
             editable: false,
             refusal: 'Права посади змінює «Директор». Ви бачите їх лише для перегляду.',
         });
