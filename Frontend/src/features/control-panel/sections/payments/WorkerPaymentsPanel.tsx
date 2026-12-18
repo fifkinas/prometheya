@@ -719,7 +719,7 @@ export default function WorkerPaymentsPanel({
                                 disabled={!canManageRates}
                                 hint={
                                     canManageRates
-                                        ? 'Порожньо — кожен день за своєю ставкою'
+                                        ? 'Порожньо - кожен день за своєю ставкою'
                                         : RATES_LOCKED_REASON
                                 }
                                 error={overrideInvalid ? OVERRIDE_INVALID : undefined}

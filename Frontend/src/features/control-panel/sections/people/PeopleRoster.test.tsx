@@ -770,7 +770,7 @@ describe('how the office files a person, in «Люди»', () => {
      */
     describe('and a trainee post, around a save and «Оновити»', () => {
         const SUGGESTED =
-            'Посада стажерська — оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.';
+            'Посада стажерська - оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.';
         const unfiled = person({
             id: 1,
             full_name: 'Яременко Юрій',
@@ -891,7 +891,7 @@ describe('how the office files a person, in «Люди»', () => {
 
             expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
             expect(
-                screen.getByText('Посада стажерська, а оформлення — «Офіційно». Це дозволено.'),
+                screen.getByText('Посада стажерська, а оформлення - «Офіційно». Це дозволено.'),
             ).toBeInTheDocument();
         });
     });

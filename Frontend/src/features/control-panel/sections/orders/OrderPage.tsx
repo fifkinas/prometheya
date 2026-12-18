@@ -234,7 +234,7 @@ function ItemsTable({ order }: { order: OrderDetail }) {
             </div>
             {passed && (
                 <p className="m-0 text-sm text-ink-muted">
-                    Кожна колонка — скільки пакетів пройшло цей етап. Де пакети зараз — на смузі
+                    Кожна колонка - скільки пакетів пройшло цей етап. Де пакети зараз - на смузі
                     вище.
                 </p>
             )}
@@ -564,7 +564,7 @@ function StockCard({ order }: { order: OrderDetail }) {
         <Card padding="lg" className="min-w-0">
             <CardHeader
                 title="Склад"
-                subtitle="Комплектуючі на це замовлення — за карткою кожного виробу (Батареї → картка → Комплектуючі)."
+                subtitle="Комплектуючі на це замовлення - за карткою кожного виробу (Батареї → картка → Комплектуючі)."
             />
             <div className="flex flex-col gap-5">
                 {order.stock && <OrderStockLines answer={order.stock} withWrittenOff />}
@@ -983,7 +983,7 @@ function ShipmentRow({
                 <span className={`tnum ${voided ? 'text-ink-muted line-through' : 'text-ink'}`}>
                     {!inTruck && (
                         <>
-                            {kyivDayClock(row.shipped_at)} · {row.shipped_by_name || '—'} ·{' '}
+                            {kyivDayClock(row.shipped_at)} · {row.shipped_by_name || '-'} ·{' '}
                         </>
                     )}
                     <span className="font-mono font-semibold">{row.article}</span> ×{' '}
@@ -1006,7 +1006,7 @@ function ShipmentRow({
             </span>
             {voided && (
                 <span className="text-sm text-ink-muted">
-                    Скасовано {kyivDayClock(row.voided_at)} · {row.voided_by_name ?? '—'}:{' '}
+                    Скасовано {kyivDayClock(row.voided_at)} · {row.voided_by_name ?? '-'}:{' '}
                     {row.void_reason}
                 </span>
             )}
@@ -1131,7 +1131,7 @@ function TruckBlock({
                     </span>
                     <span className="text-ink-muted">
                         {' '}
-                        · {kyivDayClock(truck.sent_at)} · {truck.sent_by_name || '—'}
+                        · {kyivDayClock(truck.sent_at)} · {truck.sent_by_name || '-'}
                     </span>
                 </p>
                 {!truck.voided && acts.may_void && (
@@ -1453,7 +1453,7 @@ export default function OrderPage({
                     <dt className="text-ink-muted">Термін</dt>
                     <dd className={`m-0 ${overdue ? 'font-semibold text-danger' : 'text-ink'}`}>
                         {order.due_date
-                            ? `${formatFullDate(order.due_date)}${overdue ? ' — минув' : ''}`
+                            ? `${formatFullDate(order.due_date)}${overdue ? ' - минув' : ''}`
                             : 'не вказано'}
                     </dd>
                     {order.shipped !== undefined && (
@@ -1524,7 +1524,7 @@ export default function OrderPage({
                         className="mt-4 rounded-md border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink"
                     >
                         <p className="m-0 font-semibold">
-                            Замовлення розміщено, але ці файли не прикріпилися — додайте їх у
+                            Замовлення розміщено, але ці файли не прикріпилися - додайте їх у
                             «Файли» нижче:
                         </p>
                         <ul className="m-0 mt-1 list-disc pl-5">
@@ -1545,7 +1545,7 @@ export default function OrderPage({
             <Card padding="lg" className="min-w-0">
                 <CardHeader
                     title="Вироби"
-                    subtitle="Скільки пакетів цього замовлення на кожному етапі — за скануваннями цеху."
+                    subtitle="Скільки пакетів цього замовлення на кожному етапі - за скануваннями цеху."
                 />
                 <div className="mb-4 flex flex-col gap-4">
                     <OrderProgress
@@ -1601,7 +1601,7 @@ export default function OrderPage({
             </Card>
 
             <Card padding="lg" className="min-w-0">
-                <CardHeader title="Історія" subtitle="Кожна зміна — хто, коли і що саме." />
+                <CardHeader title="Історія" subtitle="Кожна зміна - хто, коли і що саме." />
                 <Revisions order={order} />
             </Card>
         </div>

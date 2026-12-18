@@ -30,56 +30,6 @@ const DASH_ENTITY = /&(?:mdash|ndash|#821[12]|#x201[34]);/i;
 /** Cheap filter: a file with none of these cannot have a hit, so it is not parsed. */
 const MAYBE = /[–—]|\\u\{?201[34]|&(?:mdash|ndash|#821[12]|#x201[34]);/i;
 
-/**
- * The files two other builders were editing when this check landed (18.12.2026):
- * exactly the frontend lines of `session-tools/dash/busy_files.txt`, some not
- * created yet and some tests (tests are never read here anyway). The second pass
- * sweeps them after those merges and empties this list.
- */
-const NOT_YET = new Set([
-    'api/assistant.api.ts',
-    'api/director.api.ts',
-    'api/orders.api.ts',
-    'api/payments.schema.ts',
-    'api/shipments.api.ts',
-    'api/staff.api.ts',
-    'features/assistant/AssistantScreen.test.tsx',
-    'features/assistant/AssistantScreen.tsx',
-    'features/assistant/PresetPicker.tsx',
-    'features/assistant/SearchAnswer.tsx',
-    'features/assistant/assistantRoutes.test.ts',
-    'features/assistant/presets.ts',
-    'features/assistant/useAssistantPick.ts',
-    'features/assistant/useHandedQuestion.test.tsx',
-    'features/assistant/useHandedQuestion.ts',
-    'features/assistant/usePresetChoice.ts',
-    'features/control-panel/GlobalSearch.test.tsx',
-    'features/control-panel/GlobalSearch.tsx',
-    'features/control-panel/sections/ShipmentsTab.test.tsx',
-    'features/control-panel/sections/orders/OrderPage.test.tsx',
-    'features/control-panel/sections/orders/OrderPage.tsx',
-    'features/control-panel/sections/orders/form/OrderFiles.tsx',
-    'features/control-panel/sections/orders/shipments/TruckRow.tsx',
-    'features/control-panel/sections/orders/shipments/waybillFiles.ts',
-    'features/control-panel/sections/payments/ExportedDayConfirm.tsx',
-    'features/control-panel/sections/payments/PayDayModal.test.tsx',
-    'features/control-panel/sections/payments/PayDayModal.tsx',
-    'features/control-panel/sections/payments/WorkerPaymentsPanel.test.tsx',
-    'features/control-panel/sections/payments/WorkerPaymentsPanel.tsx',
-    'features/control-panel/sections/payments/payments.utils.ts',
-    'features/control-panel/sections/system/AssistantSettingsCard.test.tsx',
-    'features/control-panel/sections/system/AssistantSettingsCard.tsx',
-    'features/panel/PanelApp.ask.test.tsx',
-    'features/panel/PanelApp.tsx',
-    'features/people/PersonPageBody.test.tsx',
-    'features/people/PersonPageBody.tsx',
-    'features/staff/IncompleteWorkersPanel.test.tsx',
-    'features/staff/RegisterWorkerPanel.test.tsx',
-    'features/staff/RegisterWorkerPanel.tsx',
-    'lib/employment.test.ts',
-    'lib/employment.ts',
-]);
-
 const TEXT_KINDS = new Set<ts.SyntaxKind>([
     ts.SyntaxKind.StringLiteral,
     ts.SyntaxKind.NoSubstitutionTemplateLiteral,
@@ -149,7 +99,6 @@ describe('no long dash in the text a person reads', () => {
         const offences: string[] = [];
         for (const file of sourceFiles(SRC)) {
             const path = relative(SRC, file).split(sep).join('/');
-            if (NOT_YET.has(path)) continue;
             const source = readFileSync(file, 'utf8');
             if (!MAYBE.test(source)) continue;
             const lines = path.endsWith('.json')
