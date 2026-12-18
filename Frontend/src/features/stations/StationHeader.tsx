@@ -11,6 +11,8 @@ import { printerHelp } from './printerHelp';
 import { StationButton } from './StationButton';
 import { breakText, lastPrintText } from './stationDayText';
 import { kioskIdText } from './kioskIdentity';
+import { OutboxWarnLine } from './OutboxList';
+import { OUTBOX_WARN_AT, storageText } from './scanOutbox';
 import { useChrome, useStationChrome, type StationChrome } from './stationChrome';
 import { StationChromeLayer } from './StationChromeLayer';
 import { signedInText } from './stationLogin';
@@ -120,12 +122,15 @@ function HeaderFrame({ chrome, view }: { chrome: StationChrome; view: StationVie
     const kind = stationKindLabel(view.workplace.station_kind);
     const bound = view.binding;
     const kiosk = kioskIdText(chrome.kioskId);
+    // «СК-56» (P-236a D3): whether the browser keeps this device's scans through a disk squeeze.
+    const service = [kiosk, storageText(outbox.persisted)].filter(Boolean).join(' · ');
 
     const printer = view.printer;
     const printerOk = printer === null || printer.state === 'ok';
     const offerQr = chrome.offerQr;
 
-    // The strip row: the one thing that matters now (see the doc above).
+    // The strip row: the one thing that matters now (see the doc above). «СК-56»:
+    // a queue of 500 held scans or more comes after the sticker's word, before the printer.
     let strip: ReactNode = null;
     if (badge.release) {
         strip = (
@@ -157,6 +162,8 @@ function HeaderFrame({ chrome, view }: { chrome: StationChrome; view: StationVie
         );
     } else if (homing) {
         strip = homing;
+    } else if (outbox.rows.length >= OUTBOX_WARN_AT) {
+        strip = <OutboxWarnLine held={outbox.rows.length} serverDown={outbox.downSince !== null} />;
     } else if (printer && !printerOk) {
         // Which cable to check, when the table's printer will not print.
         // «ПГ-1»: the server's short form, whole — the strip cut «…Пер…» on
@@ -368,9 +375,13 @@ function HeaderFrame({ chrome, view }: { chrome: StationChrome; view: StationVie
                     </p>
                 )}
                 {/* «СК-29»: the kiosk identity, beside the table's code — what
-                    the admin compares with this PC's row on «Пристрої». */}
-                {kiosk && (
-                    <p className="shrink-0 font-mono tnum text-ink-subtle">{`${code} · ${kiosk}`}</p>
+                    the admin compares with this PC's row on «Пристрої». «СК-56»:
+                    and the browser's word on keeping the stored scans. */}
+                {service && (
+                    <p
+                        data-testid="station-service"
+                        className="shrink-0 font-mono tnum text-ink-subtle"
+                    >{`${code} · ${service}`}</p>
                 )}
             </div>
         </header>

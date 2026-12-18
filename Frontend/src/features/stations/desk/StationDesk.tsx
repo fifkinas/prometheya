@@ -6,6 +6,8 @@ import { useStationHelp } from '@/features/guide/stationHelp';
 import { WhatToDo } from '@/features/guide/WhatToDo';
 
 import { printerHelp } from '../printerHelp';
+import { OutboxWarnLine } from '../OutboxList';
+import { OUTBOX_WARN_AT } from '../scanOutbox';
 import { breakText } from '../stationDayText';
 import { useChrome } from '../stationChrome';
 import { signedInText } from '../stationLogin';
@@ -111,7 +113,8 @@ function DeskHeader({ view, lead }: { view: StationView; lead: ReactNode }) {
  * first that holds: the badge's release window, the badge's refusal, a phone
  * that just signed in, the sticker's word about moving this PC, a printer
  * that will not print (with «Що робити?»), the server's silence with the
- * scans this device holds.
+ * scans this device holds. «СК-56»: a queue of 500 held scans or more comes
+ * after the sticker's word, before the printer, and stays while it lasts.
  */
 function DeskNotice({ view }: { view: StationView }) {
     const chrome = useChrome();
@@ -143,6 +146,8 @@ function DeskNotice({ view }: { view: StationView }) {
         );
     } else if (homing) {
         line = homing;
+    } else if (outbox.rows.length >= OUTBOX_WARN_AT) {
+        line = <OutboxWarnLine held={outbox.rows.length} serverDown={outbox.downSince !== null} />;
     } else if (printer && printer.state !== 'ok') {
         line = (
             <div className="flex min-w-0 flex-1 items-center gap-[2vmin]">

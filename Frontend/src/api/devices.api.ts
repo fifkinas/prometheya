@@ -165,6 +165,8 @@ export const StationPageSchema = z.object({
     outbox: z.number().int().optional(),
     /** «СК-20»: the page's clock minus the server's, in seconds. */
     clock_drift_seconds: z.number().int().optional(),
+    /** «СК-56», P-236a D3: the browser keeps the page's storage; null when it has not said. */
+    storage_persisted: z.boolean().nullish(),
     /**
      * «СК-28»: the table the page's kiosk cookie is bound to — the server's
      * own seat, by the lock card or a move. Null for none (a cookie minted
@@ -402,6 +404,10 @@ export const StationTabletSchema = z.object({
     screen_lock: z
         .object({ state: z.enum(['cleared', 'stuck']), cleared_at: z.string().nullable() })
         .nullish(),
+    /** «СК-56»: the scans the page still holds for the server, by its last beat. */
+    outbox: z.number().int().nullish(),
+    /** «СК-56», P-236a D3: the browser keeps the page's storage; null when it has not said. */
+    storage_persisted: z.boolean().nullish(),
 });
 export type StationTablet = z.infer<typeof StationTabletSchema>;
 

@@ -134,6 +134,11 @@ TABLET_BUSY = (
     "до {until}, тоді можна надіслати нову."
 )
 FORGET_ONLINE = "Планшет «{name}» на зв'язку - забути можна лише той, що мовчить."
+# «СК-56», P-236a D4: a retired tablet is reset next, and a reset eats the queue.
+RETIRE_HOLDS_SCANS = (
+    "Планшет «{name}» ще тримає скани, які не дійшли до сервера: {n}. Кіоск не знімається, "
+    "поки черга не порожня - планшет відправляє її сам, дочекайтеся і спробуйте ще раз."
+)
 # The PC page's three refusals (`station_pages`), in the tablet's words.
 MOVE_OCCUPIED = "Спершу звільніть стіл «{label}», потім переносьте планшет."
 MOVE_ALREADY_THERE = "Планшет уже стоїть за столом «{label}»."
@@ -251,6 +256,13 @@ _kids: dict[int, str | None] = {}
 # the state and when it was cleared. Kept in memory like `_kids`: the next beat
 # says it again, and a restart costs one minute of the line on the row.
 _locks: dict[int, tuple[str, datetime | None]] = {}
+# tablet id -> what its page's last beat said of its scan outbox («СК-56»,
+# P-236a): the scans it still holds, and the browser's answer to
+# `navigator.storage.persisted()` (None: not said). Kept in memory like
+# `_locks`; «Зняти кіоск» is refused while the count is above nought.
+_held: dict[int, tuple[int, bool | None]] = {}
+# A count past this is a page bug, clamped rather than refused (the «Т-6a» rule).
+OUTBOX_MAX = 100_000
 
 
 def _fetch_window(command: _Command) -> timedelta:
@@ -411,6 +423,7 @@ def reset() -> None:
     _issued.clear()
     _kids.clear()
     _locks.clear()
+    _held.clear()
 
 
 async def _repaint() -> None:
@@ -713,6 +726,8 @@ async def record_beat(
     screen_lock: str | None = None,
     screen_lock_cleared_at: int | None = None,
     dark_proven: bool | None = None,
+    outbox: int = 0,
+    storage_persisted: bool | None = None,
 ) -> dict:
     """The beat of a page at a table. `kid` is the kiosk identity it came under («СК-38»)."""
     if not DEVICE_ID_RE.match(device_id or ""):
@@ -735,6 +750,8 @@ async def record_beat(
         screen_lock=screen_lock,
         screen_lock_cleared_at=screen_lock_cleared_at,
         dark_proven=dark_proven,
+        outbox=outbox,
+        storage_persisted=storage_persisted,
     )
 
 
@@ -753,6 +770,8 @@ async def record_home_beat(
     screen_lock: str | None = None,
     screen_lock_cleared_at: int | None = None,
     dark_proven: bool | None = None,
+    outbox: int = 0,
+    storage_persisted: bool | None = None,
 ) -> dict:
     """The beat of a page on the bare `/station`: the page asks where it belongs («СК-38»).
 
@@ -782,6 +801,8 @@ async def record_home_beat(
         screen_lock=screen_lock,
         screen_lock_cleared_at=screen_lock_cleared_at,
         dark_proven=dark_proven,
+        outbox=outbox,
+        storage_persisted=storage_persisted,
     )
     return {**result, "bound": table.code if table is not None else None}
 
@@ -802,6 +823,8 @@ async def _record(
     screen_lock: str | None = None,
     screen_lock_cleared_at: int | None = None,
     dark_proven: bool | None = None,
+    outbox: int = 0,
+    storage_persisted: bool | None = None,
 ) -> dict:
     """Write the tablet's row and hand it its command. One UPDATE on a quiet beat.
 
@@ -884,6 +907,7 @@ async def _record(
     kid_was = _kids.get(tablet_id, "")
     _kids[tablet_id] = kid
     lock_moved = _note_lock(tablet_id, screen_lock, screen_lock_cleared_at)
+    held_moved = _note_held(tablet_id, outbox, storage_persisted)
     await pilot_meter.record(
         tablet_id,
         battery=charge,
@@ -897,7 +921,7 @@ async def _record(
         logger.info(f"[ПРИСТРОЇ] Новий планшет{_where(table)}: {device_id[:12]}")
     # The panel polls every 30 s; a push is for what changes a line on it.
     now_state = (STATE_ONLINE, plugged, table_id, charge)
-    if was is None or was[:3] != now_state[:3] or kid_was != kid or lock_moved:
+    if was is None or was[:3] != now_state[:3] or kid_was != kid or lock_moved or held_moved:
         await _repaint()
     answer = {
         "tablet_id": tablet_id,
@@ -933,6 +957,27 @@ def _note_lock(tablet_id: int, state: str | None, cleared_ms: int | None) -> boo
     else:
         _locks.pop(tablet_id, None)
     return _locks.get(tablet_id) != was
+
+
+def _note_held(tablet_id: int, outbox: int, persisted: bool | None) -> bool:
+    """Keep what the page said of its outbox («СК-56»). True when the row's line changes.
+
+    The count is clamped, never refused. A push is for the queue appearing or
+    emptying and for a new storage answer; a count that only moves within a
+    queue waits for the panel's own 30 s poll.
+    """
+    count = max(0, min(OUTBOX_MAX, outbox))
+    was = _held.get(tablet_id)
+    _held[tablet_id] = (count, persisted)
+    if was is None:
+        return count > 0 or persisted is not None
+    return (was[0] > 0) != (count > 0) or was[1] != persisted
+
+
+def outbox_of(tablet_id: int) -> int:
+    """The scans the tablet's last beat said it holds; 0 before a beat since this process started."""
+    kept = _held.get(tablet_id)
+    return kept[0] if kept is not None else 0
 
 
 def lock_of(tablet_id: int) -> dict | None:
@@ -1016,6 +1061,9 @@ async def list_tablets(db: AsyncSession) -> list[dict]:
             "dark_beat_at": t.dark_beat_at,
             # P-154 D1.3: what the shell found of a screen lock, None when nothing.
             "screen_lock": lock_of(t.id),
+            # «СК-56»: the scans it holds and whether its browser keeps them.
+            "outbox": outbox_of(t.id),
+            "storage_persisted": _held[t.id][1] if t.id in _held else None,
         }
         for t in sorted(rows, key=order)
     ]

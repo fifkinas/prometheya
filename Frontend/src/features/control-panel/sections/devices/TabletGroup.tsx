@@ -23,7 +23,9 @@ import {
     pilotLines,
     screenLines,
     screenLockLine,
+    storageLine,
     tabletCommandLine,
+    tabletOutboxLine,
     tabletStateLine,
     touchesLine,
 } from './words';
@@ -189,6 +191,8 @@ function TabletRow({
     const command = tablet.command ? tabletCommandLine(tablet.command, carrier) : null;
     const screen = screenLines(tablet);
     const lock = screenLockLine(tablet);
+    const held = tabletOutboxLine(tablet);
+    const storage = storageLine(tablet.storage_persisted);
     const charge = chargeLine(tablet);
     const pilot = pilotLines(tablet.pilot, tablet);
     const scanner = tablet.scanner_label ?? '';
@@ -239,6 +243,9 @@ function TabletRow({
                         tables={[{ label: tablet.workplace.label_uk, refusals: tablet.refusals }]}
                     />
                 )}
+                {/* «СК-56»: the scans it still holds, and whether its browser keeps them. */}
+                {held && <span className="text-sm font-semibold text-ink">{held}</span>}
+                {storage && <span className="text-sm text-ink-muted">{storage}</span>}
                 <span
                     className={
                         charge.alarm

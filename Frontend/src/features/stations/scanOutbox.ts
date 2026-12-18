@@ -1,4 +1,4 @@
-import { del, get, update } from 'idb-keyval';
+import { del, get, set, update } from 'idb-keyval';
 
 import { ApiError, isRetriable } from '@/api/client';
 import {
@@ -10,6 +10,7 @@ import {
     type ScanSource,
 } from '@/api/production.api';
 import { noteOutbox } from '@/lib/appUpdate';
+import { plural } from '@/lib/plural';
 
 /**
  * «Р-27p»: the test label's answer rather than a recorded scan. Kept here,
@@ -43,6 +44,15 @@ import { stationErrorText } from './stationErrors';
  * 8 s for the same silence. At `OUTBOX_CAP` rows the beep is refused with
  * `OUTBOX_FULL` — nothing is ever dropped to make room.
  *
+ * **How much** («СК-56», P-236a D1, D2). The cap is 3 000: a whole shift at
+ * the busiest hour measured (300 an hour × 8 h = 2 400). From
+ * `OUTBOX_WARN_AT` (500) the station says so on a line that stays
+ * (`outboxWarnText`), because a table that works blind that long is a fault
+ * somebody must see. The stored shape is unchanged: one `scan_outbox` value,
+ * rewritten whole on every change. The station asks the browser to keep its
+ * storage (`askPersistentStorage`, D3) and says the answer on its service
+ * line and in its beat (`beatFacts`).
+ *
  * **The beep's record.** Every scan gets `client_id` and `scanned_at` before
  * its first request (`newBeep`), and every send — live or replayed — carries
  * `sent_at` afresh. The server answers a `client_id` it has written with that
@@ -68,11 +78,38 @@ import { stationErrorText } from './stationErrors';
  * server never looked at that scan and kept nothing of it. The printer's test
  * label («Р-27p») is answered `diagnostic`, live or from the outbox: nothing
  * was recorded and nothing refused, and the row leaves as a delivered one.
+ *
+ * **The pace** («СК-56»). The server takes 600 scans a table in ten minutes
+ * and answers the rest 429. A queue of 3 000 sent at full speed would eat
+ * that limit and turn the worker's live beeps away for most of an hour, so
+ * the flush sends at most `FLUSH_PER_WINDOW` (400) rows in any ten minutes and
+ * leaves the rest of the limit to the live beeps. The same number keeps every
+ * replayed row declared on a PC: its beat names at most `DECLARE_MAX` (500)
+ * held ids, the server's ceiling, and it beats every minute.
+ *
+ * **The summary** («СК-56», P-236a D5). Every row the flush answers is
+ * counted (`taken`), and every refusal is kept in `refused` until somebody
+ * presses «Прочитано» (`acknowledgeReplay`), however many there are: a long
+ * queue's refusals must not scroll away five at a time. The pair is kept in
+ * IndexedDB under `REPLAY_KEY`, because the page reloads for a new build the
+ * moment its outbox empties, and that is exactly when the summary is read.
+ * The server keeps every refusal on its own (`scan_refusals`, «КЯ-2»), which
+ * is the foreman's list on «Пристрої». A drain with no refusals that never
+ * reached `OUTBOX_WARN_AT` rows says nothing once it is done.
  */
 
 export const OUTBOX_KEY = 'scan_outbox';
+/** The flush's count and its refusals, kept apart from the rows (see «The summary»). */
+export const REPLAY_KEY = 'scan_outbox_replay';
 /** Rows a device may hold. Past it, the beep is refused aloud, never dropped. */
-export const OUTBOX_CAP = 500;
+export const OUTBOX_CAP = 3_000;
+/** From this many held rows the station says so on a line that stays (P-236a D1). */
+export const OUTBOX_WARN_AT = 500;
+/** The server's `PcBeat.outbox_ids` ceiling: a beat declares at most this many held ids. */
+export const DECLARE_MAX = 500;
+/** Rows the flush may send in `FLUSH_WINDOW_MS`: 400 of the server's 600 a table. */
+export const FLUSH_PER_WINDOW = 400;
+export const FLUSH_WINDOW_MS = 600_000;
 export const FLUSH_EVERY_MS = 10_000;
 /** A beat answered this recently, with no failure since, still closes the gap. */
 export const BEAT_FRESH_MS = 60_000;
@@ -81,7 +118,41 @@ export const CHAIN_WAIT_GIVE_UP_MS = 24 * 60 * 60_000;
 /** What a 429 or a 409 without `retry_after` waits before the next try. */
 const RETRY_LATER_MS = 60_000;
 
-export const OUTBOX_FULL = 'Черга повна (500) - зупиніться і покличте бригадира';
+const NBSP = '\u00A0';
+
+/** «3 000»: a count grouped by thousands with a hard space, as money is («Ж-1d»). */
+export function countText(n: number): string {
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
+}
+
+function scansText(n: number): string {
+    return `${countText(n)} ${plural(n, 'скан', 'скани', 'сканів')}`;
+}
+
+export const OUTBOX_FULL = `Черга повна (${countText(OUTBOX_CAP)}) - зупиніться і покличте бригадира`;
+
+/**
+ * The line that stays from `OUTBOX_WARN_AT` held rows (P-236a D1). While the
+ * server is silent it is the plan's sentence; while the server answers and the
+ * queue is still that long, it says the queue is going, so nobody is called
+ * to a fault that has already passed.
+ */
+export function outboxWarnText(held: number, serverDown: boolean): string {
+    return serverDown
+        ? `Сервер не відповідає: у черзі ${scansText(held)}. Працюйте далі і покличте бригадира`
+        : `Зв'язок є, черга відправляється: у черзі ${scansText(held)}. Працюйте далі`;
+}
+
+/** «Відправлено з черги: прийнято N, відхилено M» (P-236a D5). */
+export function replayText(taken: number, refused: number): string {
+    return `Відправлено з черги: прийнято ${countText(taken)}, відхилено ${countText(refused)}`;
+}
+
+/** The service line's word for the browser's answer to `persist()` (P-236a D3). */
+export function storageText(persisted: boolean | null): string | null {
+    if (persisted === null) return null;
+    return persisted ? 'сховище: постійне' : 'сховище: звичайне';
+}
 const NOT_KEPT =
     "Сервер не відповідає, і зберегти скан на цьому пристрої не вдалося. Відскануйте ще раз, коли зв'язок повернеться.";
 
@@ -141,17 +212,34 @@ export type OutboxAnswer =
     | { kind: 'refused'; row: OutboxRow; message: string }
     | { kind: 'waiting'; row: OutboxRow };
 
+/** A row the flush sent and the server refused. */
+export interface RefusedRow {
+    serial: string;
+    message: string;
+    at: number;
+}
+
 export interface OutboxState {
     rows: readonly OutboxRow[];
     /** When the first unanswered request of this outage failed; null while the server answers. */
     downSince: number | null;
-    /** The latest refusals of rows the flush sent, newest first — said on screen, never silent. */
-    refused: readonly { serial: string; message: string; at: number }[];
+    /**
+     * Every refusal of a row the flush sent since the last «Прочитано», newest
+     * first: said on screen, never silent (P-236a D5).
+     */
+    refused: readonly RefusedRow[];
+    /** Rows the flush delivered since the last «Прочитано» (P-236a D5). */
+    taken: number;
+    /**
+     * The browser's `navigator.storage.persisted()` answer (P-236a D3); null
+     * before the station asked, or where the browser cannot say.
+     */
+    persisted: boolean | null;
 }
 
-const REFUSED_SHOWN = 5;
+const EMPTY: OutboxState = { rows: [], downSince: null, refused: [], taken: 0, persisted: null };
 
-let state: OutboxState = { rows: [], downSince: null, refused: [] };
+let state: OutboxState = EMPTY;
 const listeners = new Set<() => void>();
 const answerListeners = new Set<(answer: OutboxAnswer) => void>();
 
@@ -189,6 +277,43 @@ function tell(answer: OutboxAnswer): void {
 /** The page's clock minus the server's, from the latest scan answer; 0 before one. */
 export function clockDriftSeconds(): number {
     return driftSeconds;
+}
+
+/**
+ * What every beat of a station page says about its outbox («СК-56»): how
+ * many scans it holds, and the browser's word on keeping its storage. The
+ * second is left out until the station has asked.
+ */
+export function beatFacts(): { outbox: number; storage_persisted?: boolean } {
+    return {
+        outbox: state.rows.length,
+        ...(state.persisted === null ? {} : { storage_persisted: state.persisted }),
+    };
+}
+
+/** `navigator.storage` where the browser has one; typed loosely, since jsdom and old WebViews do not. */
+interface MaybeStorage {
+    persist?: () => Promise<boolean>;
+    persisted?: () => Promise<boolean>;
+}
+
+/**
+ * P-236a D3: ask the browser to keep this site's storage through a disk
+ * squeeze, then read what it decided. A refusal changes nothing else: the
+ * outbox works the same, and the station only says «сховище: звичайне».
+ */
+export async function askPersistentStorage(): Promise<boolean | null> {
+    const storage = (globalThis.navigator as { storage?: MaybeStorage } | undefined)?.storage;
+    if (!storage?.persisted) return null;
+    try {
+        if (storage.persist && !(await storage.persisted())) await storage.persist();
+        const persisted = await storage.persisted();
+        publish({ persisted });
+        return persisted;
+    } catch (error) {
+        log.warn('[outbox] the storage answer could not be read', error);
+        return null;
+    }
 }
 
 /**
@@ -248,6 +373,27 @@ function sane(stored: unknown): OutboxRow[] {
     return Array.isArray(stored) ? stored.filter(isRow) : [];
 }
 
+function isRefused(value: unknown): value is RefusedRow {
+    if (!value || typeof value !== 'object') return false;
+    const row = value as Partial<RefusedRow>;
+    return (
+        typeof row.serial === 'string' &&
+        typeof row.message === 'string' &&
+        typeof row.at === 'number'
+    );
+}
+
+/** The kept summary read back; anything that is not ours reads as none. */
+function saneReplay(stored: unknown): Pick<OutboxState, 'taken' | 'refused'> {
+    const kept = (stored ?? {}) as { taken?: unknown; refused?: unknown };
+    return {
+        taken: typeof kept.taken === 'number' && kept.taken >= 0 ? Math.floor(kept.taken) : 0,
+        refused: Array.isArray(kept.refused)
+            ? kept.refused.filter(isRefused).slice(0, OUTBOX_CAP)
+            : [],
+    };
+}
+
 class OutboxFullError extends Error {
     constructor() {
         super(OUTBOX_FULL);
@@ -273,6 +419,14 @@ function mutate(change: (rows: OutboxRow[]) => OutboxRow[]): Promise<OutboxRow[]
     return next;
 }
 
+/** Keeps the summary, in the same order as the rows' writes. Best effort: the server has the refusals too. */
+function saveReplay(): void {
+    const summary = { taken: state.taken, refused: state.refused };
+    writes = writes
+        .then(() => set(REPLAY_KEY, summary))
+        .catch((error: unknown) => log.warn('[outbox] the summary was not kept', error));
+}
+
 /** Reads what this device holds into the page (the flusher's first step). */
 export async function loadOutbox(): Promise<readonly OutboxRow[]> {
     try {
@@ -280,7 +434,18 @@ export async function loadOutbox(): Promise<readonly OutboxRow[]> {
     } catch (error) {
         log.error('[outbox] IndexedDB read failed', error);
     }
+    try {
+        publish(saneReplay(await get(REPLAY_KEY)));
+    } catch (error) {
+        log.warn('[outbox] the summary could not be read', error);
+    }
     return state.rows;
+}
+
+/** «Прочитано»: the summary has been read on the station (P-236a D5). */
+export function acknowledgeReplay(): void {
+    publish({ taken: 0, refused: [] });
+    saveReplay();
 }
 
 function rowOf(work: ScanWork, beep: Beep, lastError: string | null): OutboxRow {
@@ -404,6 +569,7 @@ async function flushRow(row: OutboxRow): Promise<boolean> {
         const result = await send(row, row);
         noteAnswered(result);
         await removeRow(row.client_id);
+        publish({ taken: state.taken + 1 });
         if (isScanDiagnostic(result)) tell({ kind: 'diagnostic', row, detail: result.detail });
         else tell({ kind: 'sent', row, result, sentAt: Date.now() });
         return true;
@@ -441,7 +607,7 @@ async function flushRow(row: OutboxRow): Promise<boolean> {
         publish({
             refused: [{ serial: row.serial, message, at: Date.now() }, ...state.refused].slice(
                 0,
-                REFUSED_SHOWN,
+                OUTBOX_CAP,
             ),
         });
         tell({ kind: 'refused', row, message });
@@ -450,8 +616,41 @@ async function flushRow(row: OutboxRow): Promise<boolean> {
 }
 
 let flushing: Promise<void> | null = null;
+/** When the flush sent its rows, within the last `FLUSH_WINDOW_MS` (the pace). */
+let flushSends: number[] = [];
+
+/** Whether the flush may send another row now without crowding out the live beeps. */
+function flushRoom(now: number): boolean {
+    flushSends = flushSends.filter((at) => now - at < FLUSH_WINDOW_MS);
+    return flushSends.length < FLUSH_PER_WINDOW;
+}
+
+/**
+ * The summary after a pass: kept, unless the queue is empty, nothing was
+ * refused and the drain was short: then there is nothing left to read.
+ */
+function settleReplay(before: Pick<OutboxState, 'taken' | 'refused'>): void {
+    if (
+        state.rows.length === 0 &&
+        state.refused.length === 0 &&
+        state.taken > 0 &&
+        state.taken < OUTBOX_WARN_AT
+    ) {
+        publish({ taken: 0 });
+    }
+    if (state.taken !== before.taken || state.refused !== before.refused) saveReplay();
+}
 
 async function flushPass(): Promise<void> {
+    const before = { taken: state.taken, refused: state.refused };
+    try {
+        await flushDue();
+    } finally {
+        settleReplay(before);
+    }
+}
+
+async function flushDue(): Promise<void> {
     const now = Date.now();
     const due = state.rows.filter((row) => row.next_try_at <= now);
     if (due.length === 0) return;
@@ -473,6 +672,9 @@ async function flushPass(): Promise<void> {
     for (const row of due) {
         // A row another pass has answered since this one began is gone.
         if (!state.rows.some((r) => r.client_id === row.client_id)) continue;
+        // The pace: the rest waits for the next tick, in its order.
+        if (!flushRoom(Date.now())) return;
+        flushSends.push(Date.now());
         if (!(await flushRow(row))) return;
     }
 }
@@ -509,6 +711,8 @@ export function startOutboxFlusher(): () => void {
         window.addEventListener('online', tick);
         document.addEventListener('visibilitychange', visible);
         void loadOutbox().then(tick);
+        // P-236a D3: asked once per page, at the station's start.
+        void askPersistentStorage();
         teardown = () => {
             clearInterval(timer);
             window.removeEventListener('online', tick);
@@ -532,10 +736,13 @@ export function startOutboxFlusher(): () => void {
  * rows too unless `keepStorage` (a test of what survives a reload).
  */
 export async function resetOutboxForTests({ keepStorage = false } = {}): Promise<void> {
+    // A summary write still on its way must not land in the next test's store.
+    await writes;
     teardown?.();
     teardown = null;
     holders = 0;
     flushing = null;
+    flushSends = [];
     writes = Promise.resolve();
     lastBeatOkAt = null;
     lastFailureAt = 0;
@@ -543,7 +750,10 @@ export async function resetOutboxForTests({ keepStorage = false } = {}): Promise
     beatFn = null;
     beatDevice = null;
     answerListeners.clear();
-    state = { rows: [], downSince: null, refused: [] };
+    state = EMPTY;
     noteOutbox(0);
-    if (!keepStorage) await del(OUTBOX_KEY);
+    if (!keepStorage) {
+        await del(OUTBOX_KEY);
+        await del(REPLAY_KEY);
+    }
 }

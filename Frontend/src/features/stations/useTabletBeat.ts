@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { productionApi, type TabletCommand } from '@/api/production.api';
 
-import { noteBeatAnswered, setOutboxBeat } from './scanOutbox';
+import { beatFacts, noteBeatAnswered, setOutboxBeat } from './scanOutbox';
 import {
     tabletCarrier,
     tabletDeviceId,
@@ -160,7 +160,8 @@ export function useTabletBeat(
             let delivered = false;
             try {
                 const carrier = tabletCarrier();
-                const body = { ...(await readTablet(carrier)), bursts, touches };
+                // «СК-56»: the held scans and the storage's answer, for «Пристрої».
+                const body = { ...(await readTablet(carrier)), bursts, touches, ...beatFacts() };
                 const answer = await productionApi.tabletBeat(code, body);
                 delivered = true;
                 noteBeatAnswered();

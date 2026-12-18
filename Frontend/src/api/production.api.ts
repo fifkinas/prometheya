@@ -593,6 +593,10 @@ export interface TabletBeatBody {
     screen_lock_cleared_at?: number | null;
     /** P-143a: the page under Fully has beaten three times in a row in the dark. */
     dark_proven?: boolean | null;
+    /** «СК-56»: the scans this page still holds for the server. */
+    outbox?: number;
+    /** «СК-56», P-236a D3: `navigator.storage.persisted()`; absent until the page asked. */
+    storage_persisted?: boolean;
 }
 
 /**
@@ -656,6 +660,8 @@ export interface PcBeatBody {
      * time to the ids declared at the beat that closed the device's silence.
      */
     outbox_ids?: string[];
+    /** «СК-56», P-236a D3: `navigator.storage.persisted()`; absent until the page asked. */
+    storage_persisted?: boolean;
 }
 
 /**

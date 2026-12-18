@@ -341,6 +341,55 @@ async def test_retire_waits_for_a_hand_and_the_ack_says_declined_or_expired(
 
 
 @pytest.mark.asyncio
+async def test_retire_is_refused_while_the_tablet_holds_scans_and_the_row_says_so(
+    db, client, make_worker, auth_cookie
+):
+    """«СК-56», P-236a D4: a retired tablet is reset next, and a reset eats its queue."""
+    keeper = auth_cookie(await make_worker(role="programmer", tg_chat_id="3440009"))
+    await a_table(db)
+    tablet = Tablet()
+    await beat(client, tablet, outbox=2400, storage_persisted=False)
+    tablet_id = (await the_row(db)).id
+    row = await row_on_the_page(client, keeper, tablet_id)
+    assert (row["outbox"], row["storage_persisted"]) == (2400, False)
+
+    refused = await press(client, keeper, tablet_id, "retire_kiosk", row["kiosk_id"])
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == tablets.RETIRE_HOLDS_SCANS.format(name=row["name"], n=2400)
+    assert (await orders(client, tablet)).json()["data"]["commands"] == [], "nothing queued"
+    assert not any("Зняти кіоск" in line for line in await journal(db))
+    # «Відкрити на 10 хвилин» eats nothing: a queue does not hold it back.
+    opened = await press(client, keeper, tablet_id, "open_tablet", row["kiosk_id"])
+    assert opened.status_code == 200
+    tablets.reset()
+
+    # The queue sent, the next beat says so, and the retire goes.
+    await beat(client, tablet, outbox=0, storage_persisted=True)
+    row = await row_on_the_page(client, keeper, tablet_id)
+    assert (row["outbox"], row["storage_persisted"]) == (0, True)
+    assert (
+        await press(client, keeper, tablet_id, "retire_kiosk", row["kiosk_id"])
+    ).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_home_beat_says_its_queue_too_and_a_strange_count_is_clamped(
+    db, client, make_worker, auth_cookie
+):
+    keeper = auth_cookie(await make_worker(role="programmer", tg_chat_id="3440010"))
+    tablet = Tablet()
+    answer = await client.post(
+        "/api/v1/production/station/tablet-beat",
+        json={"device_id": tablet.device, "app": SHELL, "outbox": 10**9},
+        headers=tablet.cookie,
+    )
+    assert answer.status_code == 200
+    row = await row_on_the_page(client, keeper, (await the_row(db)).id)
+    assert row["outbox"] == tablets.OUTBOX_MAX
+    assert row["storage_persisted"] is None, "a page that has not said reads nothing"
+
+
+@pytest.mark.asyncio
 async def test_the_two_acts_need_our_shell_on_the_line_and_the_shown_identity(
     db, client, make_worker, auth_cookie
 ):
