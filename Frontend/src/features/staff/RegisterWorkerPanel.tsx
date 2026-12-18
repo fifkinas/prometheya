@@ -37,6 +37,7 @@ import {
     employmentAfterPost,
     isTraineePost,
     traineePostHint,
+    withFloorLine,
     type EmploymentKind,
 } from '@/lib/employment';
 import {
@@ -93,6 +94,13 @@ interface RegisterWorkerPanelProps {
      * or person page). Without it the row links to the person page.
      */
     onOpenPerson?: ((workerId: number) => void) | undefined;
+    /**
+     * «Ж-11b»: the earliest day this session may date «Оформлення» to, as
+     * check-session's `guards.employment.earliest_since` names it: the date
+     * field's `min` and the line under it. Null at full authority (no floor)
+     * and from an older server; the server refuses an earlier day either way.
+     */
+    earliestKindSince?: string | null | undefined;
 }
 
 /** Said beside the tick when the button is pressed with similar cards still standing. */
@@ -103,6 +111,7 @@ export default function RegisterWorkerPanel({
     inSheet = false,
     canRestore = false,
     onOpenPerson,
+    earliestKindSince = null,
 }: RegisterWorkerPanelProps = {}) {
     const toast = useToast();
     const queryClient = useQueryClient();
@@ -626,13 +635,17 @@ export default function RegisterWorkerPanel({
                     {canSetEmployment && employmentKind && !startsAhead && (
                         <DateField
                             label={EMPLOYMENT_SINCE_LABELS[employmentKind]}
+                            min={earliestKindSince ?? undefined}
                             max={todayLocalISO()}
                             value={kindSince ?? todayLocalISO()}
                             onChange={(iso) => {
                                 setKindSince(iso);
                                 setKindSinceError(null);
                             }}
-                            hint={EMPLOYMENT_SINCE_HINTS[employmentKind]}
+                            hint={withFloorLine(
+                                EMPLOYMENT_SINCE_HINTS[employmentKind],
+                                earliestKindSince,
+                            )}
                             error={kindSinceError || undefined}
                         />
                     )}

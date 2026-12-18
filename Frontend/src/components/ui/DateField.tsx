@@ -10,7 +10,7 @@ export interface DateFieldProps {
     onChange: (iso: string | null) => void;
     /** Told false while the text cannot be read, true once it can (or is empty). */
     onValidityChange?: ((valid: boolean) => void) | undefined;
-    /** Passed to the browser's picker and used for the year of «дд.мм» only — no past-date verdict. */
+    /** Passed to the browser's picker and used for the year of «дд.мм» only (with `max`) - no past-date verdict. */
     min?: string | undefined;
     /** Passed to the browser's picker only, as `min` is — a typed day past it is the caller's to judge. */
     max?: string | undefined;
@@ -130,7 +130,7 @@ export function DateField({
     }, [unreadable]);
 
     const read = () => {
-        const reading = readDay(text, todayKyivISO(), min);
+        const reading = readDay(text, todayKyivISO(), min, max);
         if (reading.kind === 'unreadable') {
             setUnreadable(true);
             return;
@@ -170,7 +170,7 @@ export function DateField({
                         const next = typeDay(text, after, caret >= after.length);
                         setText(next);
                         if (COMPLETE.test(next)) {
-                            const reading = readDay(next, todayKyivISO(), min);
+                            const reading = readDay(next, todayKyivISO(), min, max);
                             if (reading.kind === 'day') {
                                 setUnreadable(false);
                                 report(reading.iso);

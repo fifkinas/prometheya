@@ -444,6 +444,7 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
             showTodo={has('todo') && (can('register_workers') || can('export_salary'))}
             canSeeIncomplete={can('register_workers')}
             canSetEmployment={can('export_salary')}
+            earliestKindSince={ctx.guards?.employment?.earliest_since ?? null}
             onOpen={openPerson}
             focusWorkerId={ctx.focusWorkerId}
         />
@@ -473,6 +474,7 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
             selfName={ctx.fullName}
             selfPrintRole={ctx.printRole}
             askedAboutTrials={ctx.askedAboutTrials}
+            earliestKindSince={ctx.guards?.employment?.earliest_since ?? null}
         />
     );
 

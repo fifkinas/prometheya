@@ -69,7 +69,7 @@ from services import (
     warehouse_ledger,
     worker_devices,
 )
-from services.admin_authority import has_supervisor_authority
+from services.admin_authority import employment_floor, has_supervisor_authority
 from services.admin_people import STEALTH_REFUSAL
 from services.admin_posts import trade_line_posts
 from services.photo_service import photo_versions
@@ -515,7 +515,16 @@ async def check_session(
                 # The save route's own sentence, imported rather than retyped,
                 # and null when there is nothing to refuse.
                 "refusal": None if stealth_editable else STEALTH_REFUSAL,
-            }
+            },
+            # «Ж-11b»: the earliest day this session may date «Оформлення» to,
+            # by the server's clock, for the registration form's `min` and
+            # its line; null at full authority, which has no floor. The card
+            # reads the same day off its own block (`employment_guard`).
+            "employment": {
+                "earliest_since": (
+                    floor.isoformat() if (floor := employment_floor(worker)) else None
+                ),
+            },
         },
         # True for «Груп лідер» and above («Р-17»). The panel's «Стажування»
         # list draws «Не пройшов стажування» from this, so the button is never

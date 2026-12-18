@@ -187,7 +187,8 @@ class TestTheKindsDateAtRegistration:
     ):
         hr = await make_worker(role="hr")
         await db.commit()
-        order_day = today_kyiv() - timedelta(days=10)
+        # Inside the week HR may type («Ж-11b»); further back is the director's.
+        order_day = today_kyiv() - timedelta(days=5)
 
         res = await client.post(
             REGISTER,

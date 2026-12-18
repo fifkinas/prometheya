@@ -3306,6 +3306,20 @@ constraint names have Ukrainian sentences in `CONSTRAINT_MESSAGES`.
   A change, a correction and a cancel each leave the rows the journal replay
   would build (the property test: 200 seeded sequences of the three acts,
   rebuilt through the migration's `_apply_line` and compared row by row).
+- **A week back at most** («Ж-11b», P-239 D3, 18.12.2026). Every writer of
+  this table (the registration and the three acts) asks
+  `admin_authority.employment_backdate_refusal` first: below full authority the
+  earliest day a write changes - the typed date, or the first day of a run it
+  re-files - may not be before `today_kyiv() - 7`; and nobody acts on their
+  own card (`assert_not_own_employment`). A 403 in both cases, the texts and
+  the order in `docs/auth.md`; `tests/test_employment_backdate.py` fails on a
+  caller of `record` / `refile` that skips the rule. A rule about who may
+  write, not about what the data may be, so it lives in the service and not in
+  the schema. «Ж-11c»: the registration of a trainee with a typed date sets
+  `internship_started_on` to it, and act 2 on a «Стажер» kind moves it while
+  the person is on a trainee post and `internship_ended_on` is NULL (so
+  `ck_workers_internship_dates` cannot be crossed by it); no repair migration,
+  the rows already on the plant stay as they are.
 - **Repair, then constrain.** Up reads `worker_journal` per person in order:
   each line is applied by the acts' own rules (`_apply_line`): «оформлення: 'X'
   на 'Y' [з dd.mm.yyyy]» is act 1 (a same-day pair keeps the later), a

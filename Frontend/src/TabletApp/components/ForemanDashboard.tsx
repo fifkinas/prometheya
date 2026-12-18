@@ -129,6 +129,7 @@ export default function ForemanDashboard({
     selfName = '',
     selfPrintRole = null,
     askedAboutTrials = false,
+    earliestKindSince = null,
     onLogout,
     logoutLabel = 'Вийти',
     embedded = false,
@@ -157,6 +158,11 @@ export default function ForemanDashboard({
      * the client knows only a permission list.
      */
     askedAboutTrials?: boolean;
+    /**
+     * «Ж-11b»: the session's floor for a date of «Оформлення», for the
+     * registration form on «Штат» (check-session's `guards.employment`).
+     */
+    earliestKindSince?: string | null | undefined;
     /** The header's way out. The panel («Зміна», `embedded`) has its own. */
     onLogout?: () => void;
     /**
@@ -594,6 +600,7 @@ export default function ForemanDashboard({
                         screen. */}
                             <RegisterWorkerPanel
                                 canSetEmployment={permissions.includes('export_salary')}
+                                earliestKindSince={earliestKindSince}
                                 canRestore={permissions.includes('archive_workers')}
                             />
                         </TabPanel>

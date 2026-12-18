@@ -53,6 +53,8 @@ interface PeopleRosterProps {
     canSeeIncomplete: boolean;
     /** export_salary — «Оформлення» on the form, «Стажування закінчено» in the worklist. */
     canSetEmployment: boolean;
+    /** «Ж-11b»: the session's floor for a date of «Оформлення» (`RegisterWorkerPanel`). */
+    earliestKindSince?: string | null | undefined;
     /** Open a person: the drawer, or the page with the blanks to ring (`usePersonOpener`). */
     onOpen: (workerId: number, highlight?: readonly string[]) => void;
     /** A person the search or «Розподіл» asked for, opened as if tapped. */
@@ -123,6 +125,7 @@ export default function PeopleRoster({
     showTodo,
     canSeeIncomplete,
     canSetEmployment,
+    earliestKindSince = null,
     onOpen,
     focusWorkerId = null,
 }: PeopleRosterProps) {
@@ -298,6 +301,7 @@ export default function PeopleRoster({
                 >
                     <RegisterWorkerPanel
                         canSetEmployment={canSetEmployment}
+                        earliestKindSince={earliestKindSince}
                         inSheet
                         // «ДЛ-1a»: a similar card opens where every card of
                         // this list opens, with the sheet out of its way.

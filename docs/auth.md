@@ -2537,6 +2537,53 @@ management or password switch, panel sections), the dialog confirms
 «Після цього посаду «{назва}» призначатимуть лише керівники - у кадровика вона
 зникне зі списку. Людей на посаді: {n}.»
 
+### A date of «Оформлення» a week back at most, and never one's own («Ж-11b», P-239 D3, 18.12.2026)
+
+The owner's pick «C», 18.12.2026: below full authority a date of
+«Оформлення» reaches back at most 7 calendar days; further back is the
+director's or the programmer's. Nobody changes «Оформлення» or its date on
+their own card, full authority included. EXPORT_SALARY, the ladder, the upper
+bound (not after today, a hire ahead: their first day), the three acts and the
+journal sentences are unchanged; «Працює з» (`employed_since`) is not under
+the floor.
+
+**The one rule.** `services/admin_authority.employment_backdate_refusal(actor,
+earliest_changed_day, run_started=)`: the floor is `today_kyiv() - 7`, inclusive
+(`employment_floor`, None at full authority, rank 6). The earliest day a write
+changes is the typed date (registration, act 1, act 2 earlier), or the start of
+the run a write re-files (act 2 later with a run before it, the inner cancel of
+act 1, «Скасувати останню зміну»: the run's first day). Typed, the refusal is
+«Дату оформлення раніше ніж {межа} ставить директор або програміст. Ви можете
+поставити дату від {межа} до сьогодні; для давнішої напишіть їм, кого і з
+якого дня.»; reached back to, «Це оформлення діє з {дата}, давніше ніж 7 днів
+тому, тому таку зміну робить директор або програміст. Напишіть їм, що саме
+виправити.» Both are 403. A typed date is asked before the person's row is
+locked and before the 422s of the acts, so a typed date both too early and
+before the run before is answered with the floor; a reach back is asked under
+the lock, after the runs are read, before the first write.
+`tests/test_employment_backdate.py` reads `services/` and fails on a function
+that calls `employment_history.record` or `refile` without calling the rule
+first.
+
+**One's own.** `assert_not_own_employment` refuses «Своє оформлення ніхто не
+змінює сам - це робить директор або програміст.» (403) to a change of the kind,
+a move of its date and the undo, before anything is read. The rest of one's own
+card saves as before.
+
+**What the screens are told.** check-session's `guards.employment.earliest_since`
+(ISO, null at full authority) feeds the registration form; the roster row's
+office block, the card save's `employment` and the undo's answer carry
+`employment_earliest_since` and `employment_locked_reason` (`employment_guard`).
+The date fields take the floor as `min` and the line «Не раніше ніж {дата}.
+Давнішу дату ставить директор або програміст.»; one's own card keeps
+«Оформлення», its date and «Скасувати останню зміну» on screen, disabled, with
+the sentence under them.
+
+**«Ж-11c».** A trainee registered with a typed date of «Оформлення» on a
+trainee post gets `internship_started_on` = that date; moving the «Стажер»
+kind's date on the card (act 2) moves `internship_started_on` with it while the
+person is on a trainee post and the stage has not ended. No repair migration.
+
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 
 The owner: the merge was built for HR and the keepers, and only the programmer

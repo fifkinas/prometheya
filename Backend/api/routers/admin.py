@@ -80,6 +80,7 @@ from services.admin_authority import (
     assert_can_manage,
     assignable_post,
     can_manage,
+    employment_guard,
     grantable_rights,
     holds_office_key,
     is_office_post,
@@ -1473,7 +1474,7 @@ async def get_leaderboard(
     # the dossier opens the same columns a bundle row would.
     office = Permission.EXPORT_SALARY in permissions_for(current_user)
     data = await admin_service.get_leaderboard_data(
-        db, full_authority=full_authority, office=office
+        db, full_authority=full_authority, office=office, viewer=current_user
     )
     return {"status": "success", "data": data}
 
@@ -1517,7 +1518,10 @@ async def update_worker_specialization(
     if Permission.EXPORT_SALARY in permissions_for(current_user):
         saved = await db.get(Worker, worker_id, populate_existing=True)
         if saved is not None:
-            answer["employment"] = await employment_history.card_block(db, saved)
+            answer["employment"] = {
+                **await employment_history.card_block(db, saved),
+                **employment_guard(current_user, saved.id),
+            }
     return {"status": "success", "data": answer}
 
 

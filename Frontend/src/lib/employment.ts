@@ -48,6 +48,25 @@ export const EMPLOYMENT_SINCE_HINTS: Record<EmploymentKind, string> = {
 };
 
 /**
+ * «Ж-11b» (P-239 D3): the line under a date of «Оформлення» for a session
+ * with a floor: the earliest day the server takes from it (`earliest`, ISO,
+ * named by the server, never the device's clock). Further back is the
+ * director's or the programmer's, and the line says so before the round trip.
+ */
+export function employmentFloorLine(earliest: string): string {
+    return `Не раніше ніж ${formatFullDate(earliest)}. Давнішу дату ставить директор або програміст.`;
+}
+
+/**
+ * A date field's hint with the floor's line after it; the hint alone where
+ * the session has no floor (null at full authority, absent from an older server).
+ */
+export function withFloorLine(hint: string, earliest: string | null | undefined): string {
+    if (!earliest) return hint;
+    return `${hint.replace(/\.$/, '')}. ${employmentFloorLine(earliest)}`;
+}
+
+/**
  * The registration form's refusal of a later day, word for word the server's
  * (`admin_people.KIND_SINCE_AHEAD`): the cause, then the two ways out.
  */

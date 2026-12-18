@@ -20,6 +20,7 @@ from database.models import (
     Worker,
 )
 from services import employment_history, hik_card, self_attendance, trainee_stage
+from services.admin_authority import employment_guard
 from services.director_analytics import worker_output_totals
 from services.employment_dates import on_the_books
 from services.photo_service import photo_versions
@@ -31,7 +32,10 @@ from services.spec_order import spec_priority_map, spec_rank, worker_sort_key
 
 
 async def get_leaderboard_data(
-    db: AsyncSession, full_authority: bool = False, office: bool = False
+    db: AsyncSession,
+    full_authority: bool = False,
+    office: bool = False,
+    viewer: Worker | None = None,
 ):
     """The roster every management screen is built from.
 
@@ -75,6 +79,10 @@ async def get_leaderboard_data(
 
     Both are defaulted to `False` — the safe side. A caller that forgets the
     argument then ships less than it could, rather than more than it should.
+
+    `viewer` («Ж-11b») is who reads the roster: the office's block names that
+    reader's floor for a date of «Оформлення» and locks the reader's own row
+    (`admin_authority.employment_guard`). Without it both keys are null.
     """
     try:
         # Archived people are gone from every roster this feeds: the director's
@@ -247,6 +255,16 @@ async def get_leaderboard_data(
                         ),
                         "employment_previous": employment_history.previous_payload(
                             previous.get(w.id)
+                        ),
+                        # «Ж-11b»: the reader's floor and the own-card lock,
+                        # read for this viewer (`employment_guard`).
+                        **(
+                            employment_guard(viewer, w.id)
+                            if viewer is not None
+                            else {
+                                "employment_earliest_since": None,
+                                "employment_locked_reason": None,
+                            }
                         ),
                     }
                     if office
