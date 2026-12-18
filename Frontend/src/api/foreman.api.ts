@@ -402,6 +402,12 @@ export const SessionCheckSchema = z.object({
     guards: z
         .object({
             stealth: z.object({ editable: z.boolean(), refusal: z.string().nullable() }).optional(),
+            /**
+             * «Ж-11b»: the earliest day this session may date «Оформлення» to,
+             * by the server's clock (the registration form's `min` and its
+             * line); null at full authority, which has no floor.
+             */
+            employment: z.object({ earliest_since: z.string().nullable() }).optional(),
         })
         .optional(),
     /**

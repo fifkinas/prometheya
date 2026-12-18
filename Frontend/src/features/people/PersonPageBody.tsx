@@ -48,6 +48,7 @@ import {
     EMPLOYMENT_SINCE_HINTS,
     EMPLOYMENT_SINCE_LABELS,
     EMPLOYMENT_TONE,
+    withFloorLine,
     type EmploymentKind,
 } from '@/lib/employment';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
@@ -509,6 +510,9 @@ export default function PersonPageBody({
                                     placeholder="Не вказано"
                                     options={EMPLOYMENT_OPTIONS}
                                     highlight={missing('employment_kind')}
+                                    // «Ж-11b»: one's own «Оформлення» is another
+                                    // manager's; the sentence stands below.
+                                    disabled={d.employmentLocked !== null}
                                     value={d.editData.employment_kind ?? ''}
                                     onChange={(e) =>
                                         d.chooseEmployment(
@@ -525,17 +529,23 @@ export default function PersonPageBody({
                                     <DateField
                                         label={EMPLOYMENT_SINCE_LABELS[d.editData.employment_kind]}
                                         inputSize="sm"
+                                        min={d.kindSinceMin ?? undefined}
                                         max={d.kindSinceMax}
                                         highlight={missing('employment_kind_since')}
+                                        disabled={d.employmentLocked !== null}
                                         value={d.kindSince}
                                         onChange={(iso) => d.setKindSince(iso ?? '')}
-                                        hint={
+                                        hint={withFloorLine(
                                             d.kindSinceHint ??
-                                            EMPLOYMENT_SINCE_HINTS[d.editData.employment_kind]
-                                        }
+                                                EMPLOYMENT_SINCE_HINTS[d.editData.employment_kind],
+                                            d.kindSinceMin,
+                                        )}
                                     />
                                 )}
                             </div>
+                        )}
+                        {d.employmentLocked && (
+                            <p className="m-0 text-xs text-ink-muted">{d.employmentLocked}</p>
                         )}
 
                         {/* P-154 B3: what the base holds, as saved, and the way
@@ -550,7 +560,9 @@ export default function PersonPageBody({
                                         variant="ghost"
                                         size="sm"
                                         onClick={d.undoEmployment}
-                                        disabled={d.isUndoingEmployment}
+                                        disabled={
+                                            d.isUndoingEmployment || d.employmentLocked !== null
+                                        }
                                     >
                                         Скасувати останню зміну
                                     </Button>

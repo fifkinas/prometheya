@@ -414,6 +414,15 @@ export function useWorkerDossier({
         : null;
     const kindSinceHint =
         employmentKnown && !kindChanged ? sinceShiftHint(storedKindSince, kindSinceInput) : null;
+    /**
+     * «Ж-11b» (P-239 D3), the server's word for this reader on this card: the
+     * earliest day a date of «Оформлення» may take (null at full authority,
+     * which has no floor), the field's `min` and the line under it, and the
+     * sentence that locks «Оформлення» on the reader's own card. Locked, the
+     * controls are disabled with that sentence beside them, never hidden.
+     */
+    const kindSinceMin = worker.employment_earliest_since ?? null;
+    const employmentLocked = employmentKnown ? (worker.employment_locked_reason ?? null) : null;
     // Only who may save the field may take it back: `canEditContacts` is the
     // card's save door (REGISTER_WORKERS), the column itself is EXPORT_SALARY's.
     const canUndoEmployment = canEditContacts && employmentKnown && employmentPrevious !== null;
@@ -438,7 +447,9 @@ export function useWorkerDossier({
      * not be a field that sends something.
      */
     const choosePost = (post: string) => {
-        if (!employmentKnown) {
+        // A locked «Оформлення» takes no suggestion either: the save would be
+        // refused for a field the reader never touched.
+        if (!employmentKnown || employmentLocked !== null) {
             setEditData((prev) => ({ ...prev, specialization: post }));
             return;
         }
@@ -1331,6 +1342,9 @@ export function useWorkerDossier({
         /** «Діє з» («Ж-9b»): the shown date, its ceiling and its setter. */
         kindSince,
         kindSinceMax,
+        /** «Ж-11b»: the floor (the field's `min`) and the own-card lock. */
+        kindSinceMin,
+        employmentLocked,
         setKindSince: setKindSinceInput,
         /** P-154 B3: the saved state in one line, the date-shift hint, the cancel. */
         employmentLine,

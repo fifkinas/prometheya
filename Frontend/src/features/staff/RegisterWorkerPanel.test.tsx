@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { ApiError } from '@/api/client';
 import { todayLocalISO } from '@/lib/date';
-import { enterDay, typedDay } from '@/test/dateField';
+import { enterDay, lendShowPicker, typedDay } from '@/test/dateField';
 import RegisterWorkerPanel from './RegisterWorkerPanel';
 import { adminApi } from '@/api/admin.api';
 import {
@@ -61,7 +61,11 @@ const namesake = () =>
 
 function renderPanel(
     canSetEmployment = false,
-    extra: { canRestore?: boolean; onOpenPerson?: (workerId: number) => void } = {},
+    extra: {
+        canRestore?: boolean;
+        onOpenPerson?: (workerId: number) => void;
+        earliestKindSince?: string | null;
+    } = {},
 ) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -792,6 +796,78 @@ describe('RegisterWorkerPanel and the date of the kind', () => {
         await screen.findByLabelText(NAME_FIELD);
         expect(screen.queryByLabelText('Офіційно з')).not.toBeInTheDocument();
         expect(screen.getByText('По батькові - якщо є')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Ж-11b» (P-239 D3): below full authority the date reaches back at most a
+ * week. The server names the earliest day (check-session's
+ * `guards.employment.earliest_since`); the form draws it as the field's `min`
+ * and the line under it, and a day the server still refuses stays in the
+ * field with the server's sentence under it.
+ */
+describe('RegisterWorkerPanel and the week back for an HR-shaped session («Ж-11b»)', () => {
+    const FLOOR = '2026-12-11';
+    const FLOOR_LINE = 'Не раніше ніж 11.12.2026. Давнішу дату ставить директор або програміст.';
+    const REFUSAL =
+        'Дату оформлення раніше ніж 11.12.2026 ставить директор або програміст. Ви можете поставити дату від 11.12.2026 до сьогодні; для давнішої напишіть їм, кого і з якого дня.';
+    let restore: () => void = () => undefined;
+
+    beforeEach(() => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [{ value: 'solderer', label: 'Паяльщик' }],
+        });
+        vi.mocked(staffApi.createWorker).mockReset();
+        vi.mocked(staffApi.createWorker).mockResolvedValue(created);
+        restore = lendShowPicker();
+    });
+
+    afterEach(() => restore());
+
+    it('draws the floor as the calendar min and says it under the field', async () => {
+        const user = userEvent.setup();
+        renderPanel(true, { earliestKindSince: FLOOR });
+
+        await screen.findByLabelText(NAME_FIELD);
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'official');
+
+        const field = screen.getByLabelText('Офіційно з');
+        const calendar = field.parentElement?.querySelector('input[type="date"]');
+        expect(calendar).toHaveAttribute('min', FLOOR);
+        expect(
+            screen.getByText(`Дата з наказу чи договору. Не пізніше сьогодні. ${FLOOR_LINE}`),
+        ).toBeInTheDocument();
+    });
+
+    it('says no floor for full authority', async () => {
+        const user = userEvent.setup();
+        renderPanel(true, { earliestKindSince: null });
+
+        await screen.findByLabelText(NAME_FIELD);
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'official');
+
+        const field = screen.getByLabelText('Офіційно з');
+        expect(field.parentElement?.querySelector('input[type="date"]')).not.toHaveAttribute('min');
+        expect(screen.queryByText(FLOOR_LINE, { exact: false })).not.toBeInTheDocument();
+    });
+
+    it('keeps a refused day in the field with the server sentence under it', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.createWorker).mockRejectedValueOnce(
+            new ApiError(403, { detail: REFUSAL }),
+        );
+        renderPanel(true, { earliestKindSince: FLOOR });
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'official');
+        enterDay(screen.getByLabelText('Офіційно з'), '2026-12-01');
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+
+        const field = screen.getByLabelText('Офіційно з');
+        await waitFor(() => expect(field).toHaveAttribute('aria-invalid', 'true'));
+        expect(field).toHaveValue(typedDay('2026-12-01'));
+        expect(screen.getAllByText(REFUSAL).length).toBeGreaterThan(0);
+        expect(screen.getByLabelText(NAME_FIELD)).toHaveValue('Петренко Іван');
     });
 });
 

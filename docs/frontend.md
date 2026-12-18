@@ -2235,6 +2235,22 @@ and its `delete_workers` reading left every host.
   `export_salary` with the card's own 403 (`EMPLOYMENT_KIND_REFUSAL`), asked
   before any lock or number; the foreman's tablet sends `employment_kind:
   null` and no date.
+- **A week back at most, and never one's own** («Ж-11b», P-239 D3,
+  18.12.2026; the server's side in `docs/auth.md`). The registration form takes
+  the floor from check-session's `guards.employment.earliest_since`
+  (`PanelItemBody` → `PeopleRoster` / `ForemanDashboard` →
+  `RegisterWorkerPanel`'s `earliestKindSince`); the card from the row's
+  `employment_earliest_since`. Both date fields pass it as `min` and add
+  `employmentFloorLine` to the hint (`withFloorLine`: «Не раніше ніж
+  11.12.2026. Давнішу дату ставить директор або програміст.»); null at full
+  authority, no line. A day the server still refuses stays in the field: under
+  it on the registration form (the existing «дат[аиу] оформлення» routing),
+  in the card's error line on the card. `employment_locked_reason` (one's own
+  card) disables «Оформлення», its date and «Скасувати останню зміну» and
+  draws the sentence under them; never hidden. A post picked on a locked card
+  suggests no «Стажер». `readDay` keeps «дд.мм» in this year when next year's
+  day would pass `max`, so «05.12» under a floor of 11.12 is 05.12 of this
+  year, refused by the server in words, not read as next December.
 
 ## A month is for reading; the debt is not a month
 

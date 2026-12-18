@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import PersonPageBody from './PersonPageBody';
@@ -13,7 +13,7 @@ import { foremanApi } from '@/api/foreman.api';
 import { staffApi, type SystemRolesPayload } from '@/api/staff.api';
 import { PanelDayContext } from '@/features/panel/panelDay';
 import { formatFullDate, todayLocalISO } from '@/lib/date';
-import { enterDay, typedDay } from '@/test/dateField';
+import { enterDay, lendShowPicker, typedDay } from '@/test/dateField';
 
 // The module's own exports stay: `dayExportedFrom` reads a «Х-9» refusal.
 vi.mock('@/api/director.api', async (importOriginal) => {
@@ -2837,5 +2837,110 @@ describe('the card for a reader shaped like the plant’s HR officer', () => {
         ).toBeDisabled();
         expect(screen.getByRole('option', { name: 'Паяльщик' })).toBeEnabled();
         expect(screen.queryByRole('option', { name: /Директор/ })).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Ж-11b» (P-239 D3): below full authority a date of «Оформлення» reaches back
+ * a week at most, and nobody changes their own. The card reads both from the
+ * server's row (`employment_earliest_since`, `employment_locked_reason`): the
+ * floor is the field's `min` and a line under it; one's own card keeps the
+ * controls on screen, disabled, with the sentence beside them.
+ */
+describe('PersonPageBody «Оформлення» for an HR-shaped reader («Ж-11b»)', () => {
+    const FLOOR = '2026-12-11';
+    const FLOOR_LINE = 'Не раніше ніж 11.12.2026. Давнішу дату ставить директор або програміст.';
+    const OWN = 'Своє оформлення ніхто не змінює сам - це робить директор або програміст.';
+    const REACH_BACK =
+        'Це оформлення діє з 07.10.2026, давніше ніж 7 днів тому, тому таку зміну робить директор або програміст. Напишіть їм, що саме виправити.';
+    const filed = {
+        ...worker,
+        employment_kind: 'official',
+        employment_kind_since: '2026-10-07',
+        employment_previous: { kind: 'unofficial', since: '2026-09-17' },
+        employment_earliest_since: FLOOR,
+        employment_locked_reason: null,
+    } as StaffMember;
+    let restore: () => void = () => undefined;
+
+    beforeEach(() => {
+        restore = lendShowPicker();
+    });
+
+    afterEach(() => restore());
+
+    it('draws the floor as the calendar min and says it under the date', async () => {
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        const field = await screen.findByLabelText('Офіційно з');
+        expect(field.parentElement?.querySelector('input[type="date"]')).toHaveAttribute(
+            'min',
+            FLOOR,
+        );
+        expect(
+            screen.getByText(`Дата з наказу чи договору. Не пізніше сьогодні. ${FLOOR_LINE}`),
+        ).toBeInTheDocument();
+        expect(screen.getByLabelText('Оформлення')).toBeEnabled();
+        expect(screen.queryByText(OWN)).not.toBeInTheDocument();
+    });
+
+    it('draws no floor for full authority', async () => {
+        renderDossier({
+            worker: { ...filed, employment_earliest_since: null },
+            canEditContacts: true,
+        });
+
+        const field = await screen.findByLabelText('Офіційно з');
+        expect(field.parentElement?.querySelector('input[type="date"]')).not.toHaveAttribute('min');
+        expect(screen.queryByText(FLOOR_LINE, { exact: false })).not.toBeInTheDocument();
+    });
+
+    it('keeps one own «Оформлення» on screen, disabled, with the sentence beside it', async () => {
+        renderDossier({
+            worker: { ...filed, employment_locked_reason: OWN },
+            canEditContacts: true,
+        });
+
+        expect(await screen.findByLabelText('Оформлення')).toBeDisabled();
+        expect(screen.getByLabelText('Офіційно з')).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Скасувати останню зміну' })).toBeDisabled();
+        expect(screen.getByText(OWN)).toBeInTheDocument();
+    });
+
+    it('keeps a refused date in the field and says the server sentence', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockRejectedValue(
+            new ApiError(403, { detail: REACH_BACK }),
+        );
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        enterDay(await screen.findByLabelText('Офіційно з'), '2026-12-15');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(await screen.findByText(REACH_BACK)).toBeInTheDocument();
+        expect(screen.getByLabelText('Офіційно з')).toHaveValue(typedDay('2026-12-15'));
+        expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
+    });
+
+    it('takes the lock from the block a save answers', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
+            status: 'success',
+            data: {
+                rights_reset: null,
+                employment: {
+                    employment_kind: 'official',
+                    employment_kind_since: '2026-10-07',
+                    employment_previous: { kind: 'unofficial', since: '2026-09-17' },
+                    employment_earliest_since: FLOOR,
+                    employment_locked_reason: OWN,
+                },
+            },
+        });
+        renderDossier({ worker: filed, canEditContacts: true });
+
+        await changeCode('042');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(await screen.findByText(OWN)).toBeInTheDocument();
+        expect(screen.getByLabelText('Оформлення')).toBeDisabled();
     });
 });

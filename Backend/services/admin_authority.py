@@ -10,6 +10,7 @@ authority had nobody able to correct either of them. Since 07.10.2026
 programmer's to edit, and the bundle is a programmer's to grant.
 """
 
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi import HTTPException
@@ -30,6 +31,7 @@ from core.role_registry import (
 )
 from core.security import permissions_for
 from core.spec_registry import refresh_specs, spec_facts
+from core.timeutils import today_kyiv
 from database.models import (
     Worker,
 )
@@ -73,6 +75,105 @@ def has_supervisor_authority(actor: Worker) -> bool:
     neither the director nor the programmer.
     """
     return role_rank(actor.system_role) >= SUPERVISOR_RANK
+
+
+# «Ж-11b» (P-239 D3, the owner's pick «C» of 18.12.2026 15:46): a date of
+# «Оформлення» in the past. Below full authority a date may be set, or a run
+# reach back, at most this many calendar days before today, the first fill
+# included; further back is the director's or the programmer's. The shift lead
+# is rank 5 and falls under it like HR. On the plant on 18.12 not one of the 32
+# changes people made by hand in November and December was dated in the past,
+# so the rule refuses nobody's ordinary work.
+EMPLOYMENT_BACKDATE_DAYS = 7
+
+# Nobody changes «Оформлення» or its date on their own card, full authority
+# included: another manager does (acts 1, 2 and 3). A plant with one person at
+# full authority sets that person's kind from a second top account.
+OWN_EMPLOYMENT_REFUSAL = "Своє оформлення ніхто не змінює сам - це робить директор або програміст."
+
+
+def employment_floor(actor: Worker) -> date | None:
+    """The earliest day the actor may date «Оформлення» to, inclusive; None for full authority.
+
+    Read from the server's clock (Kyiv), never the device's: the registration
+    form and the card draw this day as their `min` (`/foreman/check-session`'s
+    `guards.employment`, the card's `employment_earliest_since`).
+    """
+    if has_full_authority(actor):
+        return None
+    return today_kyiv() - timedelta(days=EMPLOYMENT_BACKDATE_DAYS)
+
+
+def employment_backdate_refusal(
+    actor: Worker,
+    earliest_changed_day: date | None,
+    *,
+    run_started: date | None = None,
+) -> str | None:
+    """Why the actor may not change «Оформлення» from this day on, or None.
+
+    `earliest_changed_day` is the first day whose kind the write changes: a
+    typed date (registration, a change from a day, a date moved earlier), or
+    the first day of the current run when a change reaches back into it (a
+    date moved later where an earlier kind exists, a cancel). `run_started`
+    names that run's start for the second case and picks its sentence; without
+    it the day is a date somebody typed. A day of None (the write changes no
+    day) is never refused. Every writer of the kind's history asks this before
+    it writes (`tests/test_employment_backdate.py` reads the source for it).
+    """
+    floor = employment_floor(actor)
+    if floor is None or earliest_changed_day is None or earliest_changed_day >= floor:
+        return None
+    if run_started is not None:
+        return (
+            f"Це оформлення діє з {run_started:%d.%m.%Y}, давніше ніж 7 днів тому, тому "
+            "таку зміну робить директор або програміст. Напишіть їм, що саме виправити."
+        )
+    return (
+        f"Дату оформлення раніше ніж {floor:%d.%m.%Y} ставить директор або програміст. "
+        f"Ви можете поставити дату від {floor:%d.%m.%Y} до сьогодні; для давнішої "
+        "напишіть їм, кого і з якого дня."
+    )
+
+
+def assert_employment_backdate(
+    actor: Worker,
+    earliest_changed_day: date | None,
+    *,
+    run_started: date | None = None,
+) -> None:
+    """`employment_backdate_refusal` as a 403, for the writers that raise."""
+    refusal = employment_backdate_refusal(actor, earliest_changed_day, run_started=run_started)
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
+
+
+def own_employment_refusal(actor: Worker, target_id: int) -> str | None:
+    """Why the actor may not change «Оформлення» on this card: it is their own. None otherwise."""
+    return OWN_EMPLOYMENT_REFUSAL if actor.id == target_id else None
+
+
+def assert_not_own_employment(actor: Worker, target_id: int) -> None:
+    """`own_employment_refusal` as a 403, asked by acts 1, 2 and 3 before they read the history."""
+    refusal = own_employment_refusal(actor, target_id)
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
+
+
+def employment_guard(actor: Worker, target_id: int) -> dict[str, str | None]:
+    """What the card's «Оформлення» block tells this reader about the two rules above.
+
+    `employment_earliest_since`: the floor as an ISO day, None for full
+    authority; the date fields draw it as their `min`. `employment_locked_reason`:
+    the own-card sentence on the reader's own card, else None; the controls
+    are disabled with it beside them. Rides the office's block on the roster
+    row, the save's answer and the cancel's answer.
+    """
+    floor = employment_floor(actor)
+    return {
+        "employment_earliest_since": floor.isoformat() if floor else None,
+        "employment_locked_reason": own_employment_refusal(actor, target_id),
+    }
 
 
 # The bundle that stands above «Директор» on the same rank («Х-3», owner,

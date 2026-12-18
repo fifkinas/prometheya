@@ -31,10 +31,18 @@ function exists(year: number, month: number, day: number): boolean {
 /**
  * Read «дд.мм.рррр», «дд.мм.рр» (a two-digit year is 20xx) or «дд.мм». A day without a year is
  * this year's (`today`, the Kyiv day) — or the next year's when `min` is given
- * and this year's day is before it. Digits typed without the dots (a paste of
- * «12122026») are read as if the dots stood where the typing help puts them.
+ * and this year's day is before it, unless next year's day would pass `max`: a
+ * field bounded by a past floor and today («Ж-11b») reads «05.12» as this
+ * year's, the day the person meant, and leaves the floor to its owner. Digits
+ * typed without the dots (a paste of «12122026») are read as if the dots stood
+ * where the typing help puts them.
  */
-export function readDay(text: string, today: string, min?: string | null): DayReading {
+export function readDay(
+    text: string,
+    today: string,
+    min?: string | null,
+    max?: string | null,
+): DayReading {
     let t = text.trim();
     if (!t) return { kind: 'empty' };
     if (/^\d{8}$/.test(t)) t = `${t.slice(0, 2)}.${t.slice(2, 4)}.${t.slice(4)}`;
@@ -50,7 +58,8 @@ export function readDay(text: string, today: string, min?: string | null): DayRe
     if (typedYear === undefined) {
         year = Number(today.slice(0, 4));
         const iso = `${String(year)}-${pad(month)}-${pad(day)}`;
-        if (min && iso < min) year += 1;
+        const nextYear = `${String(year + 1)}-${pad(month)}-${pad(day)}`;
+        if (min && iso < min && !(max && nextYear > max)) year += 1;
     } else {
         year = typedYear.length === 2 ? 2000 + Number(typedYear) : Number(typedYear);
     }

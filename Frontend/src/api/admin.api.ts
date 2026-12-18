@@ -45,6 +45,9 @@ export const EmploymentBlockSchema = z.object({
     employment_kind: EmploymentKindSchema.nullable(),
     employment_kind_since: z.string().nullable(),
     employment_previous: EmploymentPreviousSchema.nullable(),
+    // «Ж-11b»: optional, so an older server's answer still reads.
+    employment_earliest_since: z.string().nullable().optional(),
+    employment_locked_reason: z.string().nullable().optional(),
 });
 export type EmploymentBlock = z.infer<typeof EmploymentBlockSchema>;
 
@@ -119,6 +122,12 @@ export const StaffMemberSchema = z.object({
     // «Ж-9» (P-154 B3): the card's line about the run before, and its cancel
     // button, read it; on the same office gate as the pair above.
     employment_previous: EmploymentPreviousSchema.nullable().optional(),
+    // «Ж-11b», on the same office gate, read for the viewer: the earliest day
+    // a date of «Оформлення» may take (null at full authority, which has no
+    // floor), and the sentence that locks «Оформлення» on the viewer's own
+    // card (null on everybody else's).
+    employment_earliest_since: z.string().nullable().optional(),
+    employment_locked_reason: z.string().nullable().optional(),
     // The trainee POST — the other axis entirely, and unrelated to the paper
     // «стажер» in `employment_kind` above. Started when somebody goes onto a
     // post flagged `is_trainee`, ended when they come off it, whether by the

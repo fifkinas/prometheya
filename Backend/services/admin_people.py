@@ -38,8 +38,11 @@ from services import employment_history, removed_numbers, similar_people, worker
 from services.admin_authority import (
     OFFICE_POST_REFUSAL,
     assert_can_manage,
+    assert_employment_backdate,
     assert_may_change_post,
+    assert_not_own_employment,
     assert_post_grant,
+    employment_guard,
     has_supervisor_authority,
     holds_office_key,
     is_office_post,
@@ -370,10 +373,12 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     ) and Permission.EXPORT_SALARY not in permissions_for(current_user):
         raise ForbiddenError(EMPLOYMENT_KIND_REFUSAL)
     full_name = normalized_full_name(data.full_name)
-    # «Ж-11»: checked before the name's lock and the number's. No earlier
-    # bound: the card has none for this date either (only the previous run,
-    # and a new card has no run before this one).
+    # «Ж-11»: checked before the name's lock and the number's. «Ж-11b»: below
+    # full authority the typed date reaches back at most a week
+    # (`employment_backdate_refusal`), asked here for the same reason, before
+    # anything is locked, numbered or written.
     kind_since = asked_kind_since(data)
+    assert_employment_backdate(current_user, kind_since)
 
     # Empty string and None are the same intention — «без посади» — and the
     # column is nullable, so only one of the two shapes is ever stored.
@@ -504,8 +509,14 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
             (kind_since or starts_on or today_kyiv()) if employment_kind else None
         ),
         # Same day, same reasoning, for a card opened straight onto the
-        # trainee post: the internship begins when the person does.
-        internship_started_on=(starts_on or today_kyiv()) if spec_is_trainee else None,
+        # trainee post: the internship begins when the person does. «Ж-11c»:
+        # a date of «Оформлення» typed from the paper starts the stage too, so
+        # a trainee entered two days late does not count two days short.
+        internship_started_on=(
+            ((kind_since if employment_kind else None) or starts_on or today_kyiv())
+            if spec_is_trainee
+            else None
+        ),
         # Somebody who starts on Monday has not worked a day yet, so the first
         # working day is the day they start — the one fact about them the form
         # actually has. For everybody else it is left for the first attendance
@@ -645,19 +656,39 @@ async def _runs(db: AsyncSession, worker: Worker) -> _Runs:
     )
 
 
+async def _on_trainee_post(db: AsyncSession, worker: Worker) -> bool:
+    """Whether the person's post, as this save leaves it, is a trainee post."""
+    if not worker.specialization:
+        return False
+    return bool(
+        (
+            await db.execute(
+                select(Specialization.is_trainee).where(
+                    Specialization.code == worker.specialization
+                )
+            )
+        ).scalar_one_or_none()
+    )
+
+
 async def _cancel_last_change(
     db: AsyncSession, worker: Worker, runs: _Runs, current_user: Worker
 ) -> str:
     """Act 3 of P-154 B2: every row of the current run takes the previous kind.
 
     Returns the journal sentence; the caller writes it. 409 when there is no
-    previous run to return to.
+    previous run to return to. «Ж-11b»: every day of the run changes kind, so
+    below full authority a run that started before the floor is refused
+    before the re-file, with the sentence that names when it started.
     """
     previous = runs.previous
     first = runs.run_first
     if previous is None or first is None:
         raise HTTPException(status_code=409, detail=NOTHING_TO_UNDO)
     cancelled_since = runs.since or first
+    assert_employment_backdate(
+        current_user, min(first, cancelled_since), run_started=cancelled_since
+    )
     back_since = employment_history.shown_since(previous.valid_from)
     sentence = (
         f"оформлення: скасовано зміну на '{_kind_label(worker.employment_kind)}' "
@@ -692,6 +723,12 @@ async def _employment_change(
     and this journal line are the trail.
 
     Omitted keys are «не чіпати» (`model_fields_set`), as everywhere on the card.
+
+    «Ж-11b» (P-239 D3): an act that would change something asks first whether
+    the card is the actor's own (nobody changes their own «Оформлення») and
+    whether a typed day is before the floor, both before the history is read;
+    a change that reaches back into a run started before the floor is asked
+    under the lock, before the first write (`employment_backdate_refusal`).
     """
     fields = data.model_fields_set
     kind_sent = "employment_kind" in fields
@@ -700,6 +737,10 @@ async def _employment_change(
     today = today_kyiv()
 
     if kind_sent and data.employment_kind != worker.employment_kind:
+        assert_not_own_employment(current_user, worker.id)
+        # Every day from the typed one on takes the new kind (an untyped
+        # change is dated today or the first day, never before the floor).
+        assert_employment_backdate(current_user, asked_since)
         runs = await _runs(db, worker)
         new_kind = data.employment_kind
         valid_from = asked_since or runs.latest
@@ -747,6 +788,8 @@ async def _employment_change(
     kind = worker.employment_kind
     if asked_since is None or kind is None or asked_since == worker.employment_kind_since:
         return
+    assert_not_own_employment(current_user, worker.id)
+    assert_employment_backdate(current_user, asked_since)
     runs = await _runs(db, worker)
     if asked_since > runs.latest:
         raise HTTPException(status_code=422, detail=LATER_THAN_TODAY)
@@ -764,12 +807,26 @@ async def _employment_change(
     )
     first = runs.run_first
     if previous is not None and first is not None and first < asked_since:
+        # A later day hands the run's days before it back to the previous
+        # kind: from the run's first day, which may be before the floor even
+        # when the typed day is not.
+        started = runs.since or first
+        assert_employment_backdate(current_user, min(first, started), run_started=started)
         await employment_history.refile(
             db, worker, previous.kind, current_user, first=first, until=asked_since
         )
     await employment_history.record(db, worker, kind, asked_since, current_user)
     await employment_history.refile(db, worker, kind, current_user, first=asked_since)
     worker.employment_kind_since = asked_since
+    # «Ж-11c»: the stage of a trainee and the kind «Стажер» share one start,
+    # so a moved date moves the stage with it while the person is still on a
+    # trainee post and the stage is open (an ended one is a past fact).
+    if (
+        kind == "trainee"
+        and worker.internship_ended_on is None
+        and await _on_trainee_post(db, worker)
+    ):
+        worker.internship_started_on = asked_since
 
 
 async def undo_employment_change(db: AsyncSession, worker_id: int, current_user: Worker) -> dict:
@@ -783,6 +840,10 @@ async def undo_employment_change(db: AsyncSession, worker_id: int, current_user:
     """
     if Permission.EXPORT_SALARY not in permissions_for(current_user):
         raise ForbiddenError(EMPLOYMENT_KIND_REFUSAL)
+    # «Ж-11b»: one's own «Оформлення» is another manager's, asked by the id
+    # before the row is locked; the floor is asked in `_cancel_last_change`,
+    # which needs the run.
+    assert_not_own_employment(current_user, worker_id)
     res = await db.execute(
         select(Worker)
         .where(Worker.id == worker_id)
@@ -809,7 +870,10 @@ async def undo_employment_change(db: AsyncSession, worker_id: int, current_user:
         details=details,
     )
     await db.commit()
-    return await employment_history.card_block(db, worker)
+    return {
+        **await employment_history.card_block(db, worker),
+        **employment_guard(current_user, worker.id),
+    }
 
 
 async def update_worker_profile(

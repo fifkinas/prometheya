@@ -794,10 +794,12 @@ async def test_two_saves_of_one_card_cannot_misfile_the_person(scratch):
 
     t = today_kyiv()
     async with AsyncSessionLocal() as session:
+        # The director: the second save types a day ten days back, which
+        # «Ж-11b» leaves to full authority, so the refusal here is the lock's.
         office = Worker(
             full_name=f"Кадри {uuid.uuid4().hex[:6]}",
             unique_code=f"C{uuid.uuid4().hex[:8]}",
-            system_role="hr",
+            system_role="super_admin",
             tg_chat_id="1000000",
         )
         person = Worker(

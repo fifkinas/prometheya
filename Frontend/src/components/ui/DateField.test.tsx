@@ -108,6 +108,17 @@ describe('DateField', () => {
         });
     });
 
+    it('never moves «дд.мм» to next year past `max`: a floor a week back keeps this year («Ж-11b»)', () => {
+        expect(readDay('05.12', '2026-12-18', '2026-12-11', '2026-12-18')).toEqual({
+            kind: 'day',
+            iso: '2026-12-05',
+        });
+        expect(readDay('05.01', '2026-12-31', '2026-12-31', '2027-06-30')).toEqual({
+            kind: 'day',
+            iso: '2027-01-05',
+        });
+    });
+
     it('takes the year from the Kyiv day', () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date('2026-12-31T22:30:00Z')); // 00:30 on 01.01.2027 in Kyiv
