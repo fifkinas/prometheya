@@ -6,7 +6,9 @@ plants a key under `tmp_path` and hands `make_client` a scripted fake that
 records every request it was sent.
 """
 
+import contextlib
 import json
+from collections.abc import AsyncIterator
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -25,6 +27,7 @@ from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
     AssistantMessage,
+    AssistantModel,
     AssistantSettings,
     AssistantThread,
     AssistantUsageDay,
@@ -32,7 +35,13 @@ from database.models import (
     BatteryConfig,
     Material,
 )
-from services import assistant, assistant_settings, assistant_tools
+from services import (
+    assistant,
+    assistant_catalog,
+    assistant_settings,
+    assistant_tools,
+    telegram_service,
+)
 
 # --- the fake API ------------------------------------------------------------
 
@@ -65,15 +74,29 @@ def tool_reply(name: str, args: dict[str, Any], call_id: str = "toolu_1") -> Sim
 
 
 class FakeClient:
-    """`.messages.create` and `.beta.messages.create`, answering from a script."""
+    """`.messages.create` / `.stream` and their `.beta` twins, answering from a script."""
 
     def __init__(self, *replies: Any) -> None:
         self.replies = list(replies)
         self.requests: list[dict[str, Any]] = []
         # The HTTP timeout each `make_client` call was given («ПМ-2e»).
         self.timeouts: list[Any] = []
-        self.messages = SimpleNamespace(create=self._create)
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+        # How many requests went out streamed («ПМ-3» A8).
+        self.streamed = 0
+        self.messages = SimpleNamespace(create=self._create, stream=self._stream)
+        self.beta = SimpleNamespace(
+            messages=SimpleNamespace(create=self._create, stream=self._stream)
+        )
+
+    @contextlib.asynccontextmanager
+    async def _stream(self, **request: Any) -> AsyncIterator[SimpleNamespace]:
+        self.streamed += 1
+        reply = await self._create(**request)
+
+        async def final() -> Any:
+            return reply
+
+        yield SimpleNamespace(get_final_message=final)
 
     async def _create(self, **request: Any) -> Any:
         # The loop appends to the same list between rounds; keep what was sent.
@@ -113,7 +136,7 @@ def fake(monkeypatch, key):
 
 
 async def _ask(client, headers, text: str, thread_id: int | None = None, source: str | None = None):
-    body: dict[str, Any] = {"text": text, "thread_id": thread_id}
+    body: dict[str, Any] = {"text": text, "thread_id": thread_id, "preset": "everyday"}
     if source is not None:
         body["source"] = source
     return await client.post("/api/v1/assistant/questions", json=body, headers=headers)
@@ -243,8 +266,12 @@ async def test_a_question_is_answered_in_the_background_through_a_tool(
     row = await db.get(AssistantMessage, answer["id"])
     assert (row.input_tokens, row.output_tokens) == (200, 40)
     assert (row.cache_read_tokens, row.cache_write_tokens) == (100, 20)
+    # «ПМ-3» A3: priced at Sonnet 5.5's seeded rates, two requests of 100 in,
+    # 20 out, 10 written to the cache and 50 read from it.
+    assert row.preset == "everyday" and row.cost_usd == Decimal("0.000860")
     month = await assistant_settings.month_usage(db)
-    assert month["questions"] >= 1 and month["billed_tokens"] >= 260
+    assert month["questions"] >= 1 and month["input_tokens"] >= 200
+    assert month["cost_usd"] >= Decimal("0.000860")
 
 
 async def test_the_tool_rounds_are_capped(client, make_worker, auth_cookie, fake):
@@ -492,15 +519,7 @@ def test_a_pack_serial_is_not_a_phone():
 
 async def test_the_days_questions_are_limited(client, db, make_worker, auth_cookie, fake):
     admin = await make_worker("super_admin")
-    await assistant_settings.save(
-        db,
-        model=assistant_settings.DEFAULT_MODEL,
-        questions_per_day=1,
-        monthly_token_budget=assistant_settings.DEFAULT_MONTHLY_TOKEN_BUDGET,
-        keep_days=assistant_settings.DEFAULT_KEEP_DAYS,
-        price_per_million=None,
-        actor=admin,
-    )
+    await assistant_settings.save(db, questions_per_day=1, actor=admin)
     fake(text_reply("Так."))
     headers = auth_cookie(admin)
     await _answered(client, headers, await _ask(client, headers, "Перше питання"))
@@ -509,14 +528,14 @@ async def test_the_days_questions_are_limited(client, db, make_worker, auth_cook
     assert response.json()["detail"] == assistant.LIMIT
 
 
-async def test_the_months_tokens_are_limited(client, db, make_worker, auth_cookie, key):
+async def test_tokens_alone_no_longer_stop_the_month(client, db, make_worker, auth_cookie, fake):
+    """«ПМ-3» A5: the month is limited in dollars; a token count is no limit."""
     admin = await make_worker("super_admin")
-    await assistant_settings.add_usage(
-        db, input_tokens=assistant_settings.DEFAULT_MONTHLY_TOKEN_BUDGET
-    )
+    await assistant_settings.add_usage(db, input_tokens=2_000_000)
+    fake(text_reply("Так."))
     response = await _ask(client, auth_cookie(admin), "Питання")
-    assert response.status_code == 429
-    assert response.json()["detail"] == assistant.LIMIT
+    assert response.status_code == 201, response.text
+    await assistant.wait(response.json()["answer"]["id"])
 
 
 # --- D8: ownership, hiding, purge -------------------------------------------------------
@@ -656,30 +675,32 @@ async def test_an_injection_in_a_material_name_comes_back_as_data(db, make_worke
 # --- D7: the «Система» card --------------------------------------------------------------
 
 
-async def test_the_settings_card_saves_journals_and_prices(client, db, make_worker, auth_cookie):
+async def test_the_settings_card_saves_journals_and_counts(client, db, make_worker, auth_cookie):
     admin = await make_worker("super_admin")
     headers = auth_cookie(admin)
     card = (await client.get("/api/v1/assistant/settings", headers=headers)).json()["data"]
-    assert card["configured"] is False and card["money"] is None
+    assert card["configured"] is False
     assert card["settings"]["questions_per_day"] == 40
-    assert card["settings"]["model"] == "claude-sonnet-5-5"
+    assert card["settings"]["monthly_usd_limit"] == 60
+    assert card["settings"]["hardest_per_day"] == 10
+    # A9: the three presets, each with the model it runs on now.
+    assert [(row["name"], row["model"]) for row in card["presets"]] == [
+        ("Повсякденні задачі", "Sonnet 5.5"),
+        ("Інженерні рішення", "Opus 5.5"),
+        ("Найскладніші задачі", "Fable 5.2"),
+    ]
 
-    await assistant_settings.add_usage(db, input_tokens=400_000, output_tokens=100_000)
+    await assistant_settings.add_usage(db, cost_usd=Decimal("12.5"))
     saved = await client.put(
         "/api/v1/assistant/settings",
-        json={
-            "model": "claude-sonnet-5-5",
-            "questions_per_day": 20,
-            "monthly_token_budget": 3_000_000,
-            "keep_days": 30,
-            "price_per_million": 2.5,
-        },
+        json={"questions_per_day": 20, "keep_days": 30, "monthly_usd_limit": 80},
         headers=headers,
     )
     assert saved.status_code == 200, saved.text
     data = saved.json()["data"]
     assert data["settings"]["questions_per_day"] == 20
-    assert data["money"] == pytest.approx(1.25)
+    assert data["settings"]["monthly_usd_limit"] == 80
+    assert data["month"]["cost_usd"] >= 12.5
     line = (
         await db.execute(
             select(AdminActionLog.description).where(
@@ -688,6 +709,7 @@ async def test_the_settings_card_saves_journals_and_prices(client, db, make_work
         )
     ).scalar_one()
     assert "питань на людину за день: 40 → 20" in line
+    assert "ліміт на місяць, $: 60 → 80" in line
 
 
 async def test_the_settings_card_is_for_system_managers_only(client, make_worker, auth_cookie):
@@ -697,9 +719,9 @@ async def test_the_settings_card_is_for_system_managers_only(client, make_worker
 
 
 SETTINGS = {
-    "model": "claude-sonnet-5-5",
+    "monthly_usd_limit": 60,
     "questions_per_day": 400,
-    "monthly_token_budget": 90_000_000,
+    "hardest_per_day": 10,
     "keep_days": 90,
 }
 
@@ -734,21 +756,22 @@ async def test_the_director_saves_the_card(client, make_worker, auth_cookie):
     assert status.json()["can_manage"] is True
 
 
-@pytest.mark.parametrize("model", ["gpt-5", "claude-haiku-5-5", "claude-sonnet-5"])
-async def test_a_model_outside_the_table_is_refused(client, make_worker, auth_cookie, model):
+@pytest.mark.parametrize(
+    ("field", "value", "detail"),
+    [
+        ("monthly_usd_limit", 0, "Ліміт на місяць - від 1 до 100 000 доларів"),
+        ("hardest_per_day", 0, "Найскладніших задач за день - від 1 до 1000"),
+    ],
+)
+async def test_the_card_refuses_a_limit_out_of_range(
+    client, make_worker, auth_cookie, field, value, detail
+):
     admin = await make_worker("super_admin")
     response = await client.put(
-        "/api/v1/assistant/settings",
-        json={
-            "model": model,
-            "questions_per_day": 40,
-            "monthly_token_budget": 2_000_000,
-            "keep_days": 90,
-        },
-        headers=auth_cookie(admin),
+        "/api/v1/assistant/settings", json={field: value}, headers=auth_cookie(admin)
     )
-    assert response.status_code == 422
-    assert response.json()["detail"] == assistant_models.UNKNOWN_MODEL
+    assert response.status_code in (409, 422)
+    assert response.json()["detail"] == detail
 
 
 # --- engineering questions («ПМ-2a», plan P-195) ------------------------------
@@ -835,15 +858,7 @@ async def _card(db) -> BatteryConfig:
 
 async def _web_on(db, admin, per_day: int = 30) -> None:
     await assistant_settings.save(
-        db,
-        model=assistant_settings.DEFAULT_MODEL,
-        questions_per_day=40,
-        monthly_token_budget=2_000_000,
-        keep_days=90,
-        price_per_million=None,
-        actor=admin,
-        web_search_enabled=True,
-        web_searches_per_day=per_day,
+        db, actor=admin, web_search_enabled=True, web_searches_per_day=per_day
     )
     await db.flush()
 
@@ -920,27 +935,18 @@ async def test_the_status_and_the_card_carry_the_search_switch(
     assert status["web_search"] is False
     assert card["settings"]["web_search_enabled"] is False
     assert card["settings"]["web_searches_per_day"] == 30
-    assert card["settings"]["price_per_thousand_searches"] is None
     assert card["today_searches"] == 0 and card["month"]["web_searches"] == 0
 
     await assistant_settings.add_usage(db, input_tokens=400_000, web_searches=20)
     saved = await client.put(
         "/api/v1/assistant/settings",
-        json={
-            **SETTINGS,
-            "price_per_million": 2.5,
-            "web_search_enabled": True,
-            "web_searches_per_day": 50,
-            "price_per_thousand_searches": 10,
-        },
+        json={**SETTINGS, "web_search_enabled": True, "web_searches_per_day": 50},
         headers=headers,
     )
     assert saved.status_code == 200, saved.text
     data = saved.json()["data"]
     assert data["settings"]["web_search_enabled"] is True
     assert data["settings"]["web_searches_per_day"] == 50
-    # 400 000 tokens at 2,5 a million plus 20 searches at 10 a thousand.
-    assert data["money"] == pytest.approx(1.2)
     assert data["today_searches"] == 20
     status = (await client.get("/api/v1/assistant/status", headers=headers)).json()
     assert status["web_search"] is True
@@ -953,10 +959,10 @@ async def test_the_status_and_the_card_carry_the_search_switch(
     ).scalar_one()
     assert "пошук в інтернеті: вимкнено → увімкнено" in line
 
-    # A save of «ПМ-1a»'s card, without the search fields, leaves them alone.
+    # A save without the search fields leaves them alone.
     again = await client.put("/api/v1/assistant/settings", json=SETTINGS, headers=headers)
     assert again.json()["data"]["settings"]["web_search_enabled"] is True
-    assert again.json()["data"]["settings"]["price_per_thousand_searches"] == 10
+    assert again.json()["data"]["settings"]["web_searches_per_day"] == 50
 
 
 @pytest.mark.parametrize("per_day", [0, 501])
@@ -1400,33 +1406,30 @@ async def test_another_persons_pending_web_answer_is_counted_as_three(
     assert _web_tool(request)["max_uses"] == 2  # type: ignore[index]
 
 
-# --- the model and the level of thought («ПМ-2e», plan P-198 D2) ---------------------
+# --- the presets, the price, the month's money («ПМ-3», plan P-214 A1-A5) ----------
 
 
-async def _picks(db, admin, *, models: list[str], top: str, model: str = "claude-sonnet-5-5"):
-    """The card's «Моделі для всіх» and «Найвищий рівень для всіх», saved as the card does."""
-    await assistant_settings.save(
-        db,
+def reply_from(model: str, text: str = "Готово.", **usage: Any) -> SimpleNamespace:
+    """A finished reply as `model` reports it; `usage` overrides the token counts."""
+    counts = {
+        "input_tokens": 1000,
+        "output_tokens": 200,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        **usage,
+    }
+    return SimpleNamespace(
+        content=[SimpleNamespace(type="text", text=text)],
+        stop_reason="end_turn",
+        usage=SimpleNamespace(**counts),
         model=model,
-        questions_per_day=40,
-        monthly_token_budget=2_000_000,
-        keep_days=90,
-        price_per_million=None,
-        actor=admin,
-        public_models=models,
-        public_max_effort=top,
     )
-    await db.flush()
 
 
-async def _ask_with(client, headers, *, model=None, effort=None, source=None):
-    body: dict[str, Any] = {"text": "Який струм заряду?", "thread_id": None}
-    if model is not None:
-        body["model"] = model
-    if effort is not None:
-        body["effort"] = effort
-    if source is not None:
-        body["source"] = source
+async def _ask_preset(client, headers, preset: str | None, text: str = "Який струм заряду?"):
+    body: dict[str, Any] = {"text": text, "thread_id": None}
+    if preset is not None:
+        body["preset"] = preset
     return await client.post("/api/v1/assistant/questions", json=body, headers=headers)
 
 
@@ -1435,301 +1438,453 @@ async def _nothing_stored(db, worker) -> None:
     assert stored.first() is None
 
 
-async def test_an_ask_that_names_no_pair_is_todays_request_byte_for_byte(
-    client, db, make_worker, auth_cookie, fake
-):
+async def _move_family(db, family: str, model_id: str, name: str) -> None:
+    """Make `model_id` the family's current model, as «Перевірити і перейти» does."""
+    await db.execute(
+        update(AssistantModel)
+        .where(AssistantModel.family == family, AssistantModel.is_current.is_(True))
+        .values(is_current=False)
+    )
+    db.add(
+        AssistantModel(
+            id=model_id,
+            family=family,
+            name=name,
+            price_input=Decimal("3"),
+            price_output=Decimal("15"),
+            price_cache_write=Decimal("3.75"),
+            price_cache_read=Decimal("0.30"),
+            is_current=True,
+        )
+    )
+    await db.flush()
+
+
+async def test_the_everyday_preset_asks_sonnet_at_high(client, db, make_worker, auth_cookie, fake):
     lead = await make_worker("shift_lead")
-    api = fake(text_reply("Готово."))
+    api = fake(reply_from("claude-sonnet-5-5"))
     headers = auth_cookie(lead)
 
-    response = await _ask(client, headers, "Що нового?")
+    response = await _ask_preset(client, headers, "everyday")
     assert response.status_code == 201, response.text
     thread = await _answered(client, headers, response)
 
     [request] = api.requests
-    # Exactly the fields of the request before «ПМ-2e»: no thinking, no new key.
-    assert set(request) == {
-        "model",
-        "max_tokens",
-        "system",
-        "tools",
-        "messages",
-        "output_config",
-        "betas",
-        "fallbacks",
-    }
     assert request["model"] == "claude-sonnet-5-5"
-    assert request["max_tokens"] == 8000
-    assert request["output_config"] == {"effort": "medium"}
-    assert api.timeouts == [60]
+    assert request["output_config"] == {"effort": "high"}
+    assert request["max_tokens"] == 16000
+    assert api.streamed == 0
+    assert api.timeouts == [90]
     answer = thread["messages"][1]
     row = await db.get(AssistantMessage, answer["id"])
-    assert (row.model, row.effort) == ("claude-sonnet-5-5", "medium")
-    assert answer["made_with"] == "Sonnet 5.5 · середній"
-    assert thread["messages"][0]["made_with"] is None
+    assert (row.preset, row.model, row.effort) == ("everyday", "claude-sonnet-5-5", "high")
+    # 1 000 in at $2 and 200 out at $10 a million.
+    assert row.cost_usd == Decimal("0.004")
+    assert answer["preset_name"] == "Повсякденні задачі"
+    assert answer["cost_usd"] == pytest.approx(0.004)
+    assert answer["seconds"] is not None and answer["made_with"] is None
 
 
-@pytest.mark.parametrize(
-    ("model", "effort", "detail"),
-    [
-        ("claude-haiku-5-5", None, assistant_models.UNKNOWN_MODEL),
-        ("gpt-5", "medium", assistant_models.UNKNOWN_MODEL),
-        (
-            "claude-opus-5-5",
-            "ultra",
-            assistant_models.UNKNOWN_LEVEL.format(name="Opus 5.5"),
-        ),
-    ],
-)
-async def test_a_pair_outside_the_table_is_refused_and_nothing_is_stored(
-    client, db, make_worker, auth_cookie, key, model, effort, detail
+@pytest.mark.parametrize("preset", [None, "", "ultra", "Everyday", "engineering ", "max"])
+async def test_a_missing_or_unknown_preset_is_refused_with_a_sentence(
+    client, db, make_worker, auth_cookie, fake, preset
 ):
+    """Never taken for another preset, never a 500; nothing is stored or sent."""
     admin = await make_worker("super_admin")
-    response = await _ask_with(client, auth_cookie(admin), model=model, effort=effort)
-    assert response.status_code == 422, response.text
-    assert response.json()["detail"] == detail
+    api = fake()
+    response = await _ask_preset(client, auth_cookie(admin), preset)
+    assert response.status_code == 422
+    assert response.json()["detail"] == assistant_models.UNKNOWN_PRESET
+    assert api.requests == []
     await _nothing_stored(db, admin)
 
 
-async def test_a_pair_outside_the_allowance_is_refused_for_a_plain_holder(
-    client, db, make_worker, auth_cookie, key
-):
-    lead = await make_worker("shift_lead")
-    assert Permission.MANAGE_ASSISTANT not in permissions_for(lead)
-    headers = auth_cookie(lead)
-
-    stronger = await _ask_with(client, headers, model="claude-opus-5-5")
-    higher = await _ask_with(client, headers, effort="high")
-    lower = await _ask_with(client, headers, effort="low")
-
-    assert stronger.status_code == 403
-    assert stronger.json()["detail"] == assistant_models.MODEL_NOT_YOURS.format(name="Opus 5.5")
-    for response in (higher, lower):
-        assert response.status_code == 403
-        assert "для всіх відкрито «Середній»" in response.json()["detail"]
-    await _nothing_stored(db, lead)
-
-
-async def test_a_manager_picks_any_pair_and_the_request_carries_it(
+async def test_a_model_or_level_in_the_body_is_never_used(
     client, db, make_worker, auth_cookie, fake
 ):
-    director = await make_worker("super_admin")
-    api = fake(text_reply("Готово."))
-    headers = auth_cookie(director)
-
-    response = await _ask_with(client, headers, model="claude-fable-5-2", effort="max")
+    """The client names the preset only; the model and the level are the server's."""
+    lead = await make_worker("shift_lead")
+    api = fake(reply_from("claude-sonnet-5-5"))
+    headers = auth_cookie(lead)
+    body = {
+        "text": "Який струм заряду?",
+        "preset": "everyday",
+        "model": "claude-fable-5-2",
+        "effort": "max",
+    }
+    response = await client.post("/api/v1/assistant/questions", json=body, headers=headers)
     assert response.status_code == 201, response.text
     thread = await _answered(client, headers, response)
 
     [request] = api.requests
-    assert request["model"] == "claude-fable-5-2"
-    assert request["output_config"] == {"effort": "max"}
-    assert request["max_tokens"] == 16000
-    assert "thinking" not in request
-    assert request["fallbacks"] == "default"
-    assert api.timeouts == [420]
-    assert thread["messages"][1]["made_with"] == "Fable 5.2 · максимальний"
+    assert request["model"] == "claude-sonnet-5-5"
+    assert request["output_config"] == {"effort": "high"}
+    row = await db.get(AssistantMessage, thread["messages"][1]["id"])
+    assert (row.preset, row.model, row.effort) == ("everyday", "claude-sonnet-5-5", "high")
 
 
-async def test_the_card_opens_models_and_levels_to_everybody(
-    client, db, make_worker, auth_cookie, fake
+async def test_every_holder_of_the_assistant_may_ask_with_any_preset(
+    client, make_worker, auth_cookie, fake
 ):
-    director = await make_worker("super_admin")
-    lead = await make_worker("shift_lead")
-    headers = auth_cookie(lead)
-    status = (await client.get("/api/v1/assistant/status", headers=headers)).json()
-    # Shipped: today's one model at «Середній», nothing for the composer to offer.
-    assert status["choices"] == {
-        "models": [
-            {
-                "id": "claude-sonnet-5-5",
-                "name": "Sonnet 5.5",
-                "levels": [{"id": "medium", "name": "Середній"}],
-            }
-        ],
-        "default": {"model": "claude-sonnet-5-5", "effort": "medium"},
-    }
-
-    await _picks(db, director, models=["claude-opus-5-5"], top="high")
-    status = (await client.get("/api/v1/assistant/status", headers=headers)).json()
-    offered = {
-        row["id"]: [level["id"] for level in row["levels"]] for row in status["choices"]["models"]
-    }
-    assert offered == {
-        "claude-sonnet-5-5": ["medium", "high"],
-        "claude-opus-5-5": ["medium", "high"],
-    }
-
-    api = fake(text_reply("Готово."))
-    allowed = await _ask_with(client, headers, model="claude-opus-5-5", effort="high")
-    assert allowed.status_code == 201, allowed.text
-    await _answered(client, headers, allowed)
-    assert api.requests[0]["model"] == "claude-opus-5-5"
-    assert api.timeouts == [120]
-    above = await _ask_with(client, headers, model="claude-opus-5-5", effort="xhigh")
-    assert above.status_code == 403
-    fable = await _ask_with(client, headers, model="claude-fable-5-2")
-    assert fable.status_code == 403
-
-    manager = (await client.get("/api/v1/assistant/status", headers=auth_cookie(director))).json()
-    assert [row["id"] for row in manager["choices"]["models"]] == list(assistant_models.MODEL_IDS)
-    assert all(len(row["levels"]) == 5 for row in manager["choices"]["models"])
+    """P-214, 15.12.2026: no per-person allowance; a foreman handed the assistant
+    alone asks «Найскладніші задачі» like the director."""
+    foreman = await make_worker("sub_admin", granted_permissions=["use_assistant"])
+    api = fake(reply_from("claude-fable-5-2"))
+    headers = auth_cookie(foreman)
+    await _answered(client, headers, await _ask_preset(client, headers, "hardest"))
+    assert api.requests[0]["model"] == "claude-fable-5-2"
 
 
-async def test_a_lower_ceiling_moves_the_default_down(client, db, make_worker, auth_cookie, fake):
-    director = await make_worker("super_admin")
-    lead = await make_worker("shift_lead")
-    await _picks(db, director, models=[], top="low")
-    api = fake(text_reply("Готово."))
-    headers = auth_cookie(lead)
-    status = (await client.get("/api/v1/assistant/status", headers=headers)).json()
-    assert status["choices"]["default"] == {"model": "claude-sonnet-5-5", "effort": "low"}
-    response = await _ask(client, headers, "Що нового?")
-    assert response.status_code == 201, response.text
-    await _answered(client, headers, response)
-    assert api.requests[0]["output_config"] == {"effort": "low"}
-
-
-async def test_the_card_saves_and_returns_the_two_fields_and_an_old_save_keeps_them(
-    client, db, make_worker, auth_cookie
-):
-    director = await make_worker("super_admin")
-    headers = auth_cookie(director)
-    card = (await client.get("/api/v1/assistant/settings", headers=headers)).json()["data"]
-    assert card["settings"]["public_models"] == []
-    assert card["settings"]["public_max_effort"] == "medium"
-    assert [row["id"] for row in card["table"]["models"]] == list(assistant_models.MODEL_IDS)
-    assert [row["id"] for row in card["table"]["levels"]] == list(assistant_models.LEVELS)
-
-    saved = await client.put(
-        "/api/v1/assistant/settings",
-        json={
-            **SETTINGS,
-            "public_models": ["claude-fable-5-2", "claude-opus-5-5", "claude-opus-5-5"],
-            "public_max_effort": "high",
-        },
-        headers=headers,
-    )
-    assert saved.status_code == 200, saved.text
-    data = saved.json()["data"]["settings"]
-    # Each once, in the table's order.
-    assert data["public_models"] == ["claude-opus-5-5", "claude-fable-5-2"]
-    assert data["public_max_effort"] == "high"
-    line = (
-        await db.execute(
-            select(AdminActionLog.description).where(
-                AdminActionLog.action_type == assistant_settings.JOURNAL_ACTION
-            )
-        )
-    ).scalar_one()
-    assert "моделі для всіх: - → Opus 5.5, Fable 5.2" in line
-    assert "найвищий рівень для всіх: Середній → Високий" in line
-
-    again = await client.put("/api/v1/assistant/settings", json=SETTINGS, headers=headers)
-    assert again.json()["data"]["settings"]["public_models"] == [
-        "claude-opus-5-5",
-        "claude-fable-5-2",
-    ]
-    assert again.json()["data"]["settings"]["public_max_effort"] == "high"
+async def test_the_daily_caps_default_to_40_questions_and_10_hardest(db):
+    settings = await assistant_settings.load(db)
+    assert (settings.questions_per_day, settings.hardest_per_day) == (40, 10)
+    assert settings.monthly_usd_limit == Decimal("60")
 
 
 @pytest.mark.parametrize(
-    ("fields", "detail"),
+    ("preset", "model", "effort", "seconds"),
     [
-        ({"public_models": ["claude-haiku-5-5"]}, assistant_models.UNKNOWN_PUBLIC_MODEL),
-        ({"public_max_effort": "ultra"}, assistant_models.UNKNOWN_TOP_LEVEL),
+        ("engineering", "claude-opus-5-5", "xhigh", 180),
+        ("hardest", "claude-fable-5-2", "max", 420),
     ],
 )
-async def test_the_card_refuses_a_pick_the_table_does_not_know(
-    client, make_worker, auth_cookie, fields, detail
+async def test_an_upper_preset_asks_its_familys_current_model_streamed(
+    client, db, make_worker, auth_cookie, fake, preset, model, effort, seconds
 ):
-    director = await make_worker("super_admin")
-    response = await client.put(
-        "/api/v1/assistant/settings", json={**SETTINGS, **fields}, headers=auth_cookie(director)
+    admin = await make_worker("super_admin")
+    api = fake(reply_from(model))
+    headers = auth_cookie(admin)
+
+    thread = await _answered(client, headers, await _ask_preset(client, headers, preset))
+
+    [request] = api.requests
+    assert request["model"] == model
+    assert request["output_config"] == {"effort": effort}
+    assert request["max_tokens"] == 32000
+    assert api.streamed == 1
+    assert api.timeouts == [seconds]
+    row = await db.get(AssistantMessage, thread["messages"][1]["id"])
+    assert (row.preset, row.model, row.effort) == (preset, model, effort)
+
+
+async def test_a_preset_follows_its_family_to_the_new_current_model(
+    client, db, make_worker, auth_cookie, fake
+):
+    admin = await make_worker("super_admin")
+    await _move_family(db, "opus", "claude-opus-6", "Opus 6")
+    api = fake(reply_from("claude-opus-6"))
+    headers = auth_cookie(admin)
+
+    thread = await _answered(client, headers, await _ask_preset(client, headers, "engineering"))
+
+    assert api.requests[0]["model"] == "claude-opus-6"
+    row = await db.get(AssistantMessage, thread["messages"][1]["id"])
+    assert row.model == "claude-opus-6"
+    # Priced at the new row's own prices: 1 000 at $3 and 200 at $15.
+    assert row.cost_usd == Decimal("0.006")
+
+
+async def test_a_family_without_a_current_model_refuses_its_preset(
+    client, db, make_worker, auth_cookie, key
+):
+    admin = await make_worker("super_admin")
+    await db.execute(
+        update(AssistantModel).where(AssistantModel.family == "fable").values(is_current=False)
     )
-    assert response.status_code == 422
-    assert response.json()["detail"] == detail
+    response = await _ask_preset(client, auth_cookie(admin), "hardest")
+    assert response.status_code == 409
+    assert "Найскладніші задачі" in response.json()["detail"]
+    await _nothing_stored(db, admin)
 
 
-async def test_the_money_line_holds_only_while_one_model_answered(
+async def test_one_current_model_per_family_and_a_current_one_is_priced(db):
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            db.add(
+                AssistantModel(
+                    id="claude-opus-6",
+                    family="opus",
+                    name="Opus 6",
+                    price_input=Decimal("4"),
+                    price_output=Decimal("20"),
+                    price_cache_write=Decimal("5"),
+                    price_cache_read=Decimal("0.2"),
+                    is_current=True,
+                )
+            )
+    # A newer model the daily check found waits without prices and is not current.
+    db.add(AssistantModel(id="claude-opus-6", family="opus", name="Opus 6"))
+    await db.flush()
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            await db.execute(
+                update(AssistantModel)
+                .where(AssistantModel.id == "claude-opus-6")
+                .values(is_current=True)
+            )
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            db.add(AssistantModel(id="gpt-5", family="opus", name="GPT"))
+
+
+async def test_the_seeded_models_carry_the_skills_prices(db):
+    rows = {
+        row.id: row
+        for row in (await db.execute(select(AssistantModel))).scalars()
+        if row.is_current
+    }
+    assert set(rows) == {"claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"}
+    prices = {
+        model_id: (row.price_input, row.price_output, row.price_cache_write, row.price_cache_read)
+        for model_id, row in rows.items()
+    }
+    assert prices == {
+        "claude-sonnet-5-5": (Decimal("2"), Decimal("10"), Decimal("2.5"), Decimal("0.1")),
+        "claude-opus-5-5": (Decimal("4"), Decimal("20"), Decimal("5"), Decimal("0.2")),
+        "claude-fable-5-2": (Decimal("8"), Decimal("40"), Decimal("10"), Decimal("0.2")),
+    }
+
+
+def test_the_price_counts_every_attempt_at_its_own_models_rates():
+    response = SimpleNamespace(
+        model="claude-opus-5",
+        usage=SimpleNamespace(
+            input_tokens=1000,
+            output_tokens=2000,
+            iterations=[
+                SimpleNamespace(
+                    type="message",
+                    model="claude-opus-5-5",
+                    input_tokens=1000,
+                    output_tokens=0,
+                    cache_creation_input_tokens=0,
+                    cache_read_input_tokens=0,
+                ),
+                SimpleNamespace(
+                    type="fallback_message",
+                    model="claude-opus-5",
+                    input_tokens=1000,
+                    output_tokens=2000,
+                    cache_creation_input_tokens=400,
+                    cache_read_input_tokens=0,
+                ),
+            ],
+        ),
+    )
+    attempts = assistant_catalog.attempts_of(response, "claude-opus-5-5")
+    assert [attempt.model for attempt in attempts] == ["claude-opus-5-5", "claude-opus-5"]
+    prices = {
+        "claude-opus-5-5": assistant_catalog.Prices(
+            Decimal("4"), Decimal("20"), Decimal("5"), Decimal("0.2")
+        )
+    }
+    # Opus 5.5: 1 000 at $4. Opus 5 (not a row, the skill's prices): 1 000 at
+    # $5, 2 000 at $25, 400 written at $6,25. One search at $0,01.
+    total = assistant_catalog.cost(attempts, 1, prices, prices["claude-opus-5-5"])
+    assert total == Decimal("0.004") + Decimal("0.0575") + Decimal("0.01")
+
+
+async def test_a_fallback_answer_with_a_search_is_priced_whole(
+    client, db, make_worker, auth_cookie, fake
+):
+    admin = await make_worker("super_admin")
+    await _web_on(db, admin)
+    reply = reply_from("claude-opus-5")
+    reply.usage.iterations = [
+        {"type": "message", "model": "claude-opus-5-5", "input_tokens": 1000, "output_tokens": 0},
+        {
+            "type": "fallback_message",
+            "model": "claude-opus-5",
+            "input_tokens": 1000,
+            "output_tokens": 200,
+        },
+    ]
+    reply.usage.server_tool_use = SimpleNamespace(web_search_requests=1)
+    fake(reply)
+    headers = auth_cookie(admin)
+    body = {"text": "Що нового в стандартах?", "preset": "engineering", "source": "web"}
+    response = await client.post("/api/v1/assistant/questions", json=body, headers=headers)
+    assert response.status_code == 201, response.text
+    thread = await _answered(client, headers, response)
+
+    row = await db.get(AssistantMessage, thread["messages"][1]["id"])
+    # 1 000 at $4 (Opus 5.5), 1 000 at $5 and 200 at $25 (Opus 5), a search.
+    assert row.cost_usd == Decimal("0.004") + Decimal("0.01") + Decimal("0.01")
+    assert (row.input_tokens, row.output_tokens, row.web_searches) == (2000, 200, 1)
+    day = (await db.execute(select(AssistantUsageDay.cost_usd))).scalar_one()
+    assert day == row.cost_usd
+
+
+async def test_the_months_money_warns_at_80_stops_two_at_100_and_all_at_120(
+    client, db, make_worker, auth_cookie, fake, monkeypatch
+):
+    admin = await make_worker("super_admin")
+    sent: list[tuple[set, str]] = []
+
+    async def capture(chats, text, *args, **kwargs):
+        sent.append((set(chats), text))
+
+    monkeypatch.setattr(telegram_service, "notify_chats", capture)
+    headers = auth_cookie(admin)
+
+    # 48 of 60: the next priced answer crosses 80 % and sends one line, once.
+    await assistant_settings.add_usage(db, cost_usd=Decimal("48"))
+    fake(reply_from("claude-sonnet-5-5"), reply_from("claude-sonnet-5-5"))
+    await _answered(client, headers, await _ask_preset(client, headers, "everyday"))
+    await _answered(client, headers, await _ask_preset(client, headers, "everyday"))
+    assert len(sent) == 1
+    chats, text = sent[0]
+    assert str(admin.tg_chat_id) in chats
+    assert "з $60,00 (80 %)" in text
+
+    # 60 of 60: the two dearer presets stop with a sentence, the first answers on.
+    await assistant_settings.add_usage(db, cost_usd=Decimal("12"))
+    for preset in ("engineering", "hardest"):
+        refused = await _ask_preset(client, headers, preset)
+        assert refused.status_code == 429
+        assert refused.json()["detail"] == assistant.MONTH_STOPPED
+    fake(reply_from("claude-sonnet-5-5"))
+    allowed = await _ask_preset(client, headers, "everyday")
+    assert allowed.status_code == 201, allowed.text
+    await assistant.wait(allowed.json()["answer"]["id"])
+    status = (await client.get("/api/v1/assistant/status", headers=headers)).json()
+    assert [row["stopped"] for row in status["presets"]] == [False, True, True]
+
+    # 72 of 60 is 120 %: the first stops too.
+    await assistant_settings.add_usage(db, cost_usd=Decimal("12"))
+    over = await _ask_preset(client, headers, "everyday")
+    assert over.status_code == 429
+    assert over.json()["detail"] == assistant.MONTH_OVER
+    assert len(sent) == 1
+
+
+async def test_the_hardest_preset_has_its_own_count_a_day(
+    client, db, make_worker, auth_cookie, fake
+):
+    """Counted from the person's stored answers of the preset, not from the client."""
+    admin = await make_worker("super_admin")
+    colleague = await make_worker("super_admin")
+    await assistant_settings.save(db, hardest_per_day=1, actor=admin)
+    fake(
+        reply_from("claude-fable-5-2"),
+        reply_from("claude-opus-5-5"),
+        reply_from("claude-fable-5-2"),
+    )
+    headers = auth_cookie(admin)
+
+    await _answered(client, headers, await _ask_preset(client, headers, "hardest"))
+    refused = await _ask_preset(client, headers, "hardest")
+    assert refused.status_code == 429
+    assert refused.json()["detail"] == assistant.HARDEST_LIMIT.format(count=1)
+    # The other presets are not counted against it.
+    other = await _ask_preset(client, headers, "engineering")
+    assert other.status_code == 201, other.text
+    await assistant.wait(other.json()["answer"]["id"])
+    # Nor is another person.
+    theirs = await _ask_preset(client, auth_cookie(colleague), "hardest")
+    assert theirs.status_code == 201, theirs.text
+    await assistant.wait(theirs.json()["answer"]["id"])
+
+
+async def _done_answer(db, admin, preset: str, cost: str, seconds: int) -> None:
+    at = now_kyiv() - timedelta(minutes=5)
+    thread = AssistantThread(worker_id=admin.id, title=preset, updated_at=at)
+    db.add(thread)
+    await db.flush()
+    db.add(AssistantMessage(thread_id=thread.id, role="user", status="done", text="?"))
+    db.add(
+        AssistantMessage(
+            thread_id=thread.id,
+            role="assistant",
+            status="done",
+            text="Так.",
+            preset=preset,
+            model="claude-sonnet-5-5",
+            effort="high",
+            cost_usd=Decimal(cost),
+            created_at=at,
+            answered_at=at + timedelta(seconds=seconds),
+        )
+    )
+    await db.flush()
+
+
+async def test_the_composer_shows_each_presets_price_from_the_third_answer(
     client, db, make_worker, auth_cookie
 ):
-    director = await make_worker("super_admin")
-    headers = auth_cookie(director)
-    await client.put(
-        "/api/v1/assistant/settings", json={**SETTINGS, "price_per_million": 2}, headers=headers
-    )
-    await assistant_settings.add_usage(db, input_tokens=500_000)
-    same = await _pending_answer(db, director, source="panel", age=timedelta(0))
-    await db.execute(
-        update(AssistantMessage)
-        .where(AssistantMessage.id == same.id)
-        .values(model="claude-sonnet-5-5", effort="high")
-    )
-    card = (await client.get("/api/v1/assistant/settings", headers=headers)).json()["data"]
-    assert card["mixed_models"] is False
-    assert card["money"] == pytest.approx(1.0)
+    admin = await make_worker("super_admin")
+    for cost, seconds in (("0.01", 20), ("0.02", 30), ("0.03", 40)):
+        await _done_answer(db, admin, "everyday", cost, seconds)
+    for cost, seconds in (("0.10", 60), ("0.20", 94), ("0.30", 120)):
+        await _done_answer(db, admin, "engineering", cost, seconds)
+    for cost in ("1.00", "2.00"):
+        await _done_answer(db, admin, "hardest", cost, 300)
 
-    other = await _pending_answer(db, director, source="panel", age=timedelta(0))
-    await db.execute(
-        update(AssistantMessage)
-        .where(AssistantMessage.id == other.id)
-        .values(model="claude-opus-5-5", effort="medium")
-    )
-    card = (await client.get("/api/v1/assistant/settings", headers=headers)).json()["data"]
-    assert card["mixed_models"] is True
-    assert card["money"] is None
+    status = (await client.get("/api/v1/assistant/status", headers=auth_cookie(admin))).json()
+    everyday, engineering, hardest = status["presets"]
+    assert (everyday["name"], everyday["model"]) == ("Повсякденні задачі", "Sonnet 5.5")
+    assert everyday["median_usd"] == pytest.approx(0.02)
+    assert everyday["median_seconds"] == pytest.approx(30)
+    assert everyday["times"] is None
+    assert engineering["median_usd"] == pytest.approx(0.20)
+    assert engineering["median_seconds"] == pytest.approx(94)
+    assert engineering["times"] == 10
+    # Two answers are too few: no price, the limit stands for the time.
+    assert hardest["answers"] == 2
+    assert hardest["median_usd"] is None and hardest["median_seconds"] is None
+    assert hardest["limit_seconds"] == 420
+    assert status["default_preset"] == "everyday"
 
 
-async def test_the_sweep_reads_each_answers_own_pair(db, make_worker):
+async def test_the_sweep_reads_each_answers_own_preset(db, make_worker):
     admin = await make_worker("super_admin")
 
-    async def pending(model: str, effort: str, seconds: int) -> AssistantMessage:
+    async def pending(preset: str, seconds: int) -> AssistantMessage:
         row = await _pending_answer(db, admin, source="panel", age=timedelta(seconds=seconds))
         await db.execute(
             update(AssistantMessage)
             .where(AssistantMessage.id == row.id)
-            .values(model=model, effort=effort)
+            .values(preset=preset, model="claude-sonnet-5-5", effort="high")
         )
         return row
 
-    # Today's pair: 60 s, swept past 120. Fable at «Максимальний»: 420 s, past 840.
-    today_old = await pending("claude-sonnet-5-5", "medium", 150)
-    fable_young = await pending("claude-fable-5-2", "max", 600)
-    fable_old = await pending("claude-fable-5-2", "max", 841)
+    # «Повсякденні задачі»: 90 s, swept past 180. «Найскладніші задачі»: 420 s, past 840.
+    everyday_old = await pending("everyday", 200)
+    hardest_young = await pending("hardest", 600)
+    hardest_old = await pending("hardest", 841)
 
     assert await assistant.sweep_stale(db) == 2
-    for row, status in ((today_old, "failed"), (fable_young, "pending"), (fable_old, "failed")):
+    for row, status in (
+        (everyday_old, "failed"),
+        (hardest_young, "pending"),
+        (hardest_old, "failed"),
+    ):
         await db.refresh(row)
         assert row.status == status, row.id
 
 
-def test_every_pair_has_its_limit_and_todays_keeps_sixty_seconds():
-    assert assistant_models.limit_seconds("claude-sonnet-5-5", "medium", web=False) == 60
-    assert assistant_models.limit_seconds("claude-sonnet-5-5", "medium", web=True) == 180
-    assert assistant_models.limit_seconds(None, None, web=False) == 60
-    for model in assistant_models.MODELS:
-        assert set(model.limits) == set(assistant_models.LEVELS), model.id
-        assert "haiku" not in model.id
-        # A higher level never has less time.
-        limits = [model.limits[level] for level in assistant_models.LEVELS]
-        assert limits == sorted(limits), model.id
-    assert assistant.TIMEOUT_SECONDS == 60 and assistant.WEB_TIMEOUT_SECONDS == 180
+def test_every_preset_has_its_limit_and_its_ceiling():
+    assert assistant_models.limit_seconds("everyday", web=False) == 90
+    assert assistant_models.limit_seconds("everyday", web=True) == 210
+    assert assistant_models.limit_seconds(None, web=False) == 60
+    assert [preset.seconds for preset in assistant_models.PRESETS] == [90, 180, 420]
+    assert assistant_models.streamed("xhigh") and assistant_models.streamed("max")
+    assert not assistant_models.streamed("high")
+    assert assistant.TIMEOUT_SECONDS == 90 and assistant.WEB_TIMEOUT_SECONDS == 210
 
 
-async def test_the_schema_holds_the_table(db, make_worker):
-    """The CHECKs are written from the table: every model and level of it is
-    accepted, anything else refused (invariant 9)."""
+async def test_the_schema_holds_the_presets_and_prices(db, make_worker):
+    """The CHECKs: a preset and a price belong to an answer; a model id is any
+    of the service's, so a new one needs no migration (invariant 9)."""
     admin = await make_worker("super_admin")
-    await _picks(db, admin, models=list(assistant_models.MODEL_IDS), top="max")
-    for model_id in assistant_models.MODEL_IDS:
-        await db.execute(update(AssistantSettings).values(model=model_id))
+    # The settings row is written by the first save; a fresh database has none.
+    await assistant_settings.save(db, questions_per_day=39, actor=admin)
+    changed = await db.execute(update(AssistantSettings).values(model="claude-opus-6"))
+    assert changed.rowcount == 1
     answer = await _pending_answer(db, admin, source="panel", age=timedelta(0))
-    for level in assistant_models.LEVELS:
+    for preset in assistant_models.PRESET_IDS:
         await db.execute(
-            update(AssistantMessage)
-            .where(AssistantMessage.id == answer.id)
-            .values(model="claude-opus-5-5", effort=level)
+            update(AssistantMessage).where(AssistantMessage.id == answer.id).values(preset=preset)
         )
     question = (
         await db.execute(
@@ -1739,12 +1894,14 @@ async def test_the_schema_holds_the_table(db, make_worker):
         )
     ).scalar_one()
     for table, row_id, values in (
-        (AssistantSettings, 1, {"model": "claude-haiku-5-5"}),
-        (AssistantSettings, 1, {"public_models": ["claude-haiku-5-5"]}),
-        (AssistantSettings, 1, {"public_max_effort": "ultra"}),
-        (AssistantMessage, answer.id, {"effort": "ultra"}),
-        (AssistantMessage, answer.id, {"model": None, "effort": "medium"}),
-        (AssistantMessage, question, {"model": "claude-opus-5-5", "effort": "medium"}),
+        (AssistantSettings, 1, {"model": "gpt-5"}),
+        (AssistantSettings, 1, {"public_models": ["claude-opus-6", "gpt-5"]}),
+        (AssistantSettings, 1, {"monthly_usd_limit": 0}),
+        (AssistantSettings, 1, {"hardest_per_day": 0}),
+        (AssistantMessage, answer.id, {"preset": "ultra"}),
+        (AssistantMessage, answer.id, {"cost_usd": Decimal("-1")}),
+        (AssistantMessage, question, {"preset": "everyday"}),
+        (AssistantMessage, question, {"cost_usd": Decimal("0.01")}),
     ):
         with pytest.raises(IntegrityError):
             async with db.begin_nested():

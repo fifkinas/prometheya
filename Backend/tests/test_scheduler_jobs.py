@@ -126,6 +126,14 @@ def test_stale_assistant_answers_are_swept_every_five_minutes(registered):
     assert jobs[0].trigger.interval.total_seconds() == 300
 
 
+def test_a_newer_assistant_model_is_looked_for_once_a_morning(registered):
+    """«ПМ-3d»: one free request to the Models API a day; nothing moves by itself."""
+    jobs = registered.get("Асистент: нові моделі", [])
+    assert len(jobs) == 1
+    assert jobs[0].func.__name__ == "check_new_models"
+    assert _at(jobs[0]) == ("7", "20")
+
+
 def test_every_job_is_registered_under_a_label(registered):
     """The mapping above is only as good as the guard: nothing slips past it."""
     assert "?" not in registered

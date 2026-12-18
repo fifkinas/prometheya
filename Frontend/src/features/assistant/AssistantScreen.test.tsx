@@ -4,7 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { assistantApi, type AssistantMessage, type AssistantStatus } from '@/api/assistant.api';
+import {
+    assistantApi,
+    type AssistantMessage,
+    type AssistantPreset,
+    type AssistantStatus,
+} from '@/api/assistant.api';
 import { foremanKeys } from '@/api/queryKeys';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
@@ -17,7 +22,8 @@ import AssistantScreen, {
     WEB_SEES_NO_PANEL,
 } from './AssistantScreen';
 import { WEB_HINT } from './ClarifyForm';
-import { PICK_HINT, pickKey } from './useAssistantPick';
+import { PRICE_LATER } from './presets';
+import { presetKey } from './usePresetChoice';
 
 vi.mock('@/api/assistant.api', () => ({
     assistantApi: {
@@ -29,30 +35,43 @@ vi.mock('@/api/assistant.api', () => ({
     },
 }));
 
-const MEDIUM = { id: 'medium', name: 'Середній' };
-const HIGH = { id: 'high', name: 'Високий' };
-const MAX = { id: 'max', name: 'Максимальний' };
+const preset = (over: Partial<AssistantPreset>): AssistantPreset => ({
+    id: 'everyday',
+    name: 'Повсякденні задачі',
+    model: 'Sonnet 5.5',
+    answers: 0,
+    median_usd: null,
+    median_seconds: null,
+    times: null,
+    limit_seconds: 90,
+    stopped: false,
+    ...over,
+});
 
-/** Shipped: today's one model at «Середній», one choice in all. */
-const ONE_CHOICE: AssistantStatus['choices'] = {
-    models: [{ id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', levels: [MEDIUM] }],
-    default: { model: 'claude-sonnet-5-5', effort: 'medium' },
-};
-
-const SEVERAL: AssistantStatus['choices'] = {
-    models: [
-        { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', levels: [MEDIUM, HIGH] },
-        { id: 'claude-fable-5-2', name: 'Fable 5.2', levels: [MEDIUM, HIGH, MAX] },
-    ],
-    default: { model: 'claude-sonnet-5-5', effort: 'medium' },
-};
+/** As shipped («ПМ-3»): three presets, none answered yet. */
+const PRESETS: AssistantPreset[] = [
+    preset({}),
+    preset({
+        id: 'engineering',
+        name: 'Інженерні рішення',
+        model: 'Opus 5.5',
+        limit_seconds: 180,
+    }),
+    preset({
+        id: 'hardest',
+        name: 'Найскладніші задачі',
+        model: 'Fable 5.2',
+        limit_seconds: 420,
+    }),
+];
 
 const READY: AssistantStatus = {
     status: 'success',
     configured: true,
     can_manage: false,
     web_search: false,
-    choices: ONE_CHOICE,
+    presets: PRESETS,
+    default_preset: 'everyday',
 };
 const SEARCHING = { ...READY, web_search: true };
 
@@ -67,6 +86,10 @@ const message = (over: Partial<AssistantMessage>): AssistantMessage => ({
     sources: null,
     web_searches: 0,
     made_with: null,
+    preset: null,
+    preset_name: null,
+    cost_usd: null,
+    seconds: null,
     created_at: '2026-12-10T10:00:00+02:00',
     ...over,
 });
@@ -141,7 +164,12 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
         expect(assistantApi.ask).not.toHaveBeenCalled();
         await user.type(field, '{Enter}');
         await waitFor(() =>
-            expect(assistantApi.ask).toHaveBeenCalledWith('Скільки\nклею?', null, 'panel'),
+            expect(assistantApi.ask).toHaveBeenCalledWith(
+                'Скільки\nклею?',
+                null,
+                'panel',
+                'everyday',
+            ),
         );
         expect(await screen.findByText('Читаю залишки складу…')).toBeInTheDocument();
         expect(field).toHaveValue('');
@@ -245,6 +273,7 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
                 ].join('\n'),
                 5,
                 'panel',
+                'everyday',
             ),
         );
     });
@@ -266,6 +295,7 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
                 ].join('\n'),
                 5,
                 'panel',
+                'everyday',
             ),
         );
         expect(await screen.findByText('Ліміт запитів вичерпано.')).toBeInTheDocument();
@@ -329,7 +359,7 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
         expect(screen.queryByText(WEB_SEES_NO_PANEL)).toBeNull();
         await user.type(screen.getByLabelText('Питання асистенту'), 'Струм 21700?{Enter}');
         await waitFor(() =>
-            expect(assistantApi.ask).toHaveBeenCalledWith('Струм 21700?', null, 'web'),
+            expect(assistantApi.ask).toHaveBeenCalledWith('Струм 21700?', null, 'web', 'everyday'),
         );
     });
 
@@ -422,8 +452,8 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
         expect(screen.getByText(WEB_OFF)).toBeInTheDocument();
     });
 
-    describe('«Модель» and «Рівень роздумів» («ПМ-2e» D2)', () => {
-        const answered = (madeWith: string | null) => {
+    describe('the three presets («ПМ-3» A1-A3, A8)', () => {
+        const answered = (over: Partial<AssistantMessage>) => {
             vi.mocked(assistantApi.ask).mockResolvedValue({
                 status: 'success',
                 thread_id: 7,
@@ -436,7 +466,7 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
                 updated_at: '2026-12-11T10:00:00+02:00',
                 messages: [
                     message({ id: 1, role: 'user', text: 'Що нового?' }),
-                    message({ id: 2, text: 'Нічого.', made_with: madeWith }),
+                    message({ id: 2, text: 'Нічого.', ...over }),
                 ],
             });
         };
@@ -445,90 +475,171 @@ describe('AssistantScreen («ПМ-1a» D10)', () => {
             window.localStorage.clear();
         });
 
-        it('draws no picker with one choice and sends the question without a pick', async () => {
-            answered(null);
-            const user = userEvent.setup();
+        it('draws the three presets and no model or level picker', async () => {
             renderScreen();
-            const field = await screen.findByLabelText('Питання асистенту');
+            const group = await screen.findByRole('group', { name: 'Набір' });
+            const radios = screen.getAllByRole('radio');
+            expect(radios).toHaveLength(3);
+            expect(group).toHaveTextContent('Повсякденні задачі');
+            expect(group).toHaveTextContent('Інженерні рішення');
+            expect(group).toHaveTextContent('Найскладніші задачі');
+            expect(screen.getByRole('radio', { name: /Повсякденні задачі/ })).toBeChecked();
             expect(screen.queryByLabelText('Модель')).toBeNull();
             expect(screen.queryByLabelText('Рівень роздумів')).toBeNull();
-            expect(screen.queryByText(PICK_HINT)).toBeNull();
-            await user.type(field, 'Що нового?{Enter}');
-            await waitFor(() =>
-                expect(assistantApi.ask).toHaveBeenCalledWith('Що нового?', null, 'panel'),
-            );
-            expect(await screen.findByText('Нічого.')).toBeInTheDocument();
         });
 
-        it('draws both pickers with several choices, levels follow the model, the pick is sent', async () => {
-            vi.mocked(assistantApi.status).mockResolvedValue({ ...READY, choices: SEVERAL });
-            answered('Fable 5.2 · максимальний');
-            const user = userEvent.setup();
+        it('says the price comes after three answers, and the time by the preset limit', async () => {
             renderScreen();
-            const model = await screen.findByLabelText('Модель');
-            const level = screen.getByLabelText('Рівень роздумів');
-            expect(screen.getByText(PICK_HINT)).toBeInTheDocument();
-            expect(model).toHaveValue('claude-sonnet-5-5');
-            expect(level).toHaveValue('medium');
-            expect(screen.queryByRole('option', { name: 'Максимальний' })).toBeNull();
-
-            await user.selectOptions(model, 'claude-fable-5-2');
-            expect(screen.getByRole('option', { name: 'Максимальний' })).toBeInTheDocument();
-            await user.selectOptions(level, 'max');
-            await user.type(screen.getByLabelText('Питання асистенту'), 'Що нового?{Enter}');
-            await waitFor(() =>
-                expect(assistantApi.ask).toHaveBeenCalledWith('Що нового?', null, 'panel', {
-                    model: 'claude-fable-5-2',
-                    effort: 'max',
-                }),
-            );
-            // The answer says the pair it was made with, under its text.
-            expect(await screen.findByText('Fable 5.2 · максимальний')).toBeInTheDocument();
+            await screen.findByRole('group', { name: 'Набір' });
+            expect(screen.getAllByText(PRICE_LATER)).toHaveLength(3);
+            expect(screen.getByText('до 1 хв 30 с')).toBeInTheDocument();
+            expect(screen.getByText('до 3 хв')).toBeInTheDocument();
+            expect(screen.getByText('до 7 хв')).toBeInTheDocument();
         });
 
-        it('a level the next model lacks falls back to the default', async () => {
-            vi.mocked(assistantApi.status).mockResolvedValue({ ...READY, choices: SEVERAL });
-            const user = userEvent.setup();
+        it('from the third answer says the usual price, how many times dearer and the usual time', async () => {
+            vi.mocked(assistantApi.status).mockResolvedValue({
+                ...READY,
+                presets: [
+                    preset({ answers: 12, median_usd: 0.023, median_seconds: 6 }),
+                    preset({
+                        id: 'engineering',
+                        name: 'Інженерні рішення',
+                        answers: 4,
+                        median_usd: 0.21,
+                        median_seconds: 94,
+                        times: 9,
+                        limit_seconds: 180,
+                    }),
+                    preset({
+                        id: 'hardest',
+                        name: 'Найскладніші задачі',
+                        answers: 2,
+                        limit_seconds: 420,
+                    }),
+                ],
+            });
             renderScreen();
-            await user.selectOptions(await screen.findByLabelText('Модель'), 'claude-fable-5-2');
-            await user.selectOptions(screen.getByLabelText('Рівень роздумів'), 'max');
-            await user.selectOptions(screen.getByLabelText('Модель'), 'claude-sonnet-5-5');
-            expect(screen.getByLabelText('Рівень роздумів')).toHaveValue('medium');
+            await screen.findByRole('group', { name: 'Набір' });
+            expect(screen.getByText('≈ $0,02 за відповідь')).toBeInTheDocument();
+            expect(screen.getByText('кілька секунд')).toBeInTheDocument();
+            expect(screen.getByText('≈ $0,21 за відповідь, у 9 разів дорожче')).toBeInTheDocument();
+            expect(screen.getByText('зазвичай 1 хв 34 с')).toBeInTheDocument();
+            // Two answers are not enough for a price.
+            expect(screen.getAllByText(PRICE_LATER)).toHaveLength(1);
+            expect(screen.getByText('до 7 хв')).toBeInTheDocument();
         });
 
-        it('keeps the pick per person and drops one the card no longer allows', async () => {
-            vi.mocked(assistantApi.status).mockResolvedValue({ ...READY, choices: SEVERAL });
-            window.localStorage.setItem(
-                pickKey('7'),
-                JSON.stringify({ model: 'claude-fable-5-2', effort: 'high' }),
-            );
-            window.localStorage.setItem(
-                pickKey('8'),
-                JSON.stringify({ model: 'claude-opus-5-5', effort: 'xhigh' }),
-            );
+        it('sends the chosen preset and keeps it per person', async () => {
+            answered({});
             const user = userEvent.setup();
             const first = renderScreen(7);
-            expect(await screen.findByLabelText('Модель')).toHaveValue('claude-fable-5-2');
-            expect(screen.getByLabelText('Рівень роздумів')).toHaveValue('high');
-            await user.selectOptions(screen.getByLabelText('Рівень роздумів'), 'max');
-            expect(JSON.parse(window.localStorage.getItem(pickKey('7')) ?? '{}')).toEqual({
-                model: 'claude-fable-5-2',
-                effort: 'max',
-            });
+            await user.click(await screen.findByRole('radio', { name: /Інженерні рішення/ }));
+            expect(window.localStorage.getItem(presetKey('7'))).toBe('engineering');
+            await user.type(screen.getByLabelText('Питання асистенту'), 'Що нового?{Enter}');
+            await waitFor(() =>
+                expect(assistantApi.ask).toHaveBeenCalledWith(
+                    'Що нового?',
+                    null,
+                    'panel',
+                    'engineering',
+                ),
+            );
             first.unmount();
 
             renderScreen(8);
-            expect(await screen.findByLabelText('Модель')).toHaveValue('claude-sonnet-5-5');
-            expect(screen.getByLabelText('Рівень роздумів')).toHaveValue('medium');
+            expect(await screen.findByRole('radio', { name: /Повсякденні задачі/ })).toBeChecked();
         });
 
-        it('an older answer shows no pair line', async () => {
-            answered(null);
+        it('a stopped preset says why, cannot be chosen, and a remembered one falls back', async () => {
+            vi.mocked(assistantApi.status).mockResolvedValue({
+                ...READY,
+                presets: [
+                    PRESETS[0]!,
+                    preset({
+                        id: 'engineering',
+                        name: 'Інженерні рішення',
+                        limit_seconds: 180,
+                        stopped: true,
+                    }),
+                    preset({
+                        id: 'hardest',
+                        name: 'Найскладніші задачі',
+                        model: null,
+                        limit_seconds: 420,
+                        stopped: true,
+                    }),
+                ],
+            });
+            window.localStorage.setItem(presetKey('7'), 'engineering');
+            renderScreen(7);
+            const engineering = await screen.findByRole('radio', { name: /Інженерні рішення/ });
+            expect(engineering).toBeDisabled();
+            expect(screen.getByRole('radio', { name: /Повсякденні задачі/ })).toBeChecked();
+            expect(
+                screen.getByText('Зупинено до 1 числа: гроші місяця витрачено'),
+            ).toBeInTheDocument();
+            expect(screen.getByText(/Модель не вибрано/)).toBeInTheDocument();
+        });
+
+        it('under an answer says the preset, the wait and the price', async () => {
+            answered({
+                preset: 'engineering',
+                preset_name: 'Інженерні рішення',
+                seconds: 94,
+                cost_usd: 0.2104,
+            });
             const user = userEvent.setup();
             renderScreen();
             await user.type(await screen.findByLabelText('Питання асистенту'), 'Що нового?{Enter}');
-            expect(await screen.findByText('Нічого.')).toBeInTheDocument();
-            expect(screen.queryByText(/ · /)).toBeNull();
+            expect(
+                await screen.findByText('Інженерні рішення · 1 хв 34 с · $0,21'),
+            ).toBeInTheDocument();
+        });
+
+        it('a price under a cent is said as such', async () => {
+            answered({
+                preset: 'everyday',
+                preset_name: 'Повсякденні задачі',
+                seconds: 4,
+                cost_usd: 0.004,
+            });
+            const user = userEvent.setup();
+            renderScreen();
+            await user.type(await screen.findByLabelText('Питання асистенту'), 'Що нового?{Enter}');
+            expect(
+                await screen.findByText('Повсякденні задачі · 4 с · менше $0,01'),
+            ).toBeInTheDocument();
+        });
+
+        it('an answer made before the presets keeps its pair line', async () => {
+            answered({ made_with: 'Sonnet 5.5 · середній' });
+            const user = userEvent.setup();
+            renderScreen();
+            await user.type(await screen.findByLabelText('Питання асистенту'), 'Що нового?{Enter}');
+            expect(await screen.findByText('Sonnet 5.5 · середній')).toBeInTheDocument();
+        });
+
+        it('while an answer is made, says how long its preset usually takes', async () => {
+            vi.mocked(assistantApi.ask).mockResolvedValue({
+                status: 'success',
+                thread_id: 7,
+                question: message({ id: 1, role: 'user', text: 'Що нового?' }),
+                answer: message({ id: 2, status: 'pending', preset: 'hardest' }),
+            });
+            vi.mocked(assistantApi.thread).mockResolvedValue({
+                id: 7,
+                title: 'Що нового?',
+                updated_at: '2026-12-11T10:00:00+02:00',
+                messages: [
+                    message({ id: 1, role: 'user', text: 'Що нового?' }),
+                    message({ id: 2, status: 'pending', preset: 'hardest' }),
+                ],
+            });
+            const user = userEvent.setup();
+            renderScreen();
+            await user.type(await screen.findByLabelText('Питання асистенту'), 'Що нового?{Enter}');
+            expect(await screen.findByText('Може тривати до 7 хв.')).toBeInTheDocument();
         });
     });
 });

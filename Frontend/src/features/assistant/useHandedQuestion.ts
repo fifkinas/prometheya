@@ -16,6 +16,11 @@ export const QUESTION_LIMIT = 2000;
  */
 export interface HandedQuestion {
     text: string;
+    /**
+     * «ПМ-3» A7: «Продовжити в «Асистенті»» from the search window hands the
+     * conversation it started, to be opened; its text is then empty.
+     */
+    threadId?: number;
 }
 
 /** What the panel keeps for the assistant: at most one question, taken once. */
@@ -53,18 +58,22 @@ export function withHanded(current: string, text: string): string {
  * already holds it when the effect focuses it; the slot is emptied after the
  * commit, so a remount of the screen finds nothing to take. A screen mounted
  * from another section stands on a new conversation by itself; one already
- * open keeps its conversation, and only the draft changes.
+ * open keeps its conversation, and only the draft changes. A handed
+ * conversation («ПМ-3» A7, asked and answered in the search window) is
+ * opened through `openThread`, and the draft is left as it was.
  */
 export function useHandedQuestion(
     setDraft: Dispatch<SetStateAction<string>>,
     fieldId: string,
+    openThread?: (threadId: number) => void,
 ): void {
     const { handed, take } = useContext(HandedQuestionContext);
     const [placed, setPlaced] = useState<HandedQuestion | null>(null);
 
     if (handed !== null && handed !== placed) {
         setPlaced(handed);
-        setDraft((current) => withHanded(current, handed.text));
+        if (handed.threadId !== undefined) openThread?.(handed.threadId);
+        if (handed.text !== '') setDraft((current) => withHanded(current, handed.text));
     }
 
     useEffect(() => {

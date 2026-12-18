@@ -30,8 +30,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 from sqlalchemy.types import Numeric
 
+from core.assistant_models import FAMILIES_SQL as ASSISTANT_FAMILIES_SQL
 from core.assistant_models import LEVELS_SQL as ASSISTANT_LEVELS_SQL
-from core.assistant_models import MODEL_IDS_SQL as ASSISTANT_MODELS_SQL
+from core.assistant_models import MODEL_ID_SQL as ASSISTANT_MODEL_ID_SQL
+from core.assistant_models import PRESETS_SQL as ASSISTANT_PRESETS_SQL
 from core.journal_policy import KEEP_FOREVER_SQL
 from core.timeutils import now_kyiv
 from database.config import Base
@@ -7936,6 +7938,11 @@ class AssistantMessage(Base):
     # `model`, both written when the question is accepted and drawn under the
     # answer as «Opus 5.5 · високий». An answer from before «ПМ-2e» has none.
     effort: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # «ПМ-3» (P-214 A1, A3): the preset an answer was asked with, and its
+    # price in dollars, written once when it is answered from the usage the
+    # service reported, so a later price change never rewrites it.
+    preset: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), nullable=True)
 
     __table_args__ = (
         CheckConstraint("role IN ('user', 'assistant')", name="ck_assistant_messages_role"),
@@ -7988,7 +7995,18 @@ class AssistantMessage(Base):
             f"AND effort IN ({ASSISTANT_LEVELS_SQL}))",
             name="ck_assistant_messages_effort",
         ),
+        # «ПМ-3»: the preset and the price are an answer's.
+        CheckConstraint(
+            f"preset IS NULL OR (role = 'assistant' AND preset IN ({ASSISTANT_PRESETS_SQL}))",
+            name="ck_assistant_messages_preset",
+        ),
+        CheckConstraint(
+            "cost_usd IS NULL OR (role = 'assistant' AND cost_usd >= 0)",
+            name="ck_assistant_messages_cost",
+        ),
         Index("ix_assistant_messages_thread", "thread_id", "id"),
+        # The composer's price lines read a preset's last answers.
+        Index("ix_assistant_messages_preset", "preset", "id"),
         # The purge removes messages by age inside a thread that is still alive.
         Index("ix_assistant_messages_created", "created_at"),
     )
@@ -8014,6 +8032,9 @@ class AssistantUsageDay(Base):
     # «ПМ-2b»: the plant's internet searches that day; «Пошуків на день» is
     # checked against it before a question «В інтернеті» is stored.
     web_searches: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # «ПМ-3» (P-214 A5): the day's money, the sum of the answers finished that
+    # day; the month's limit in dollars is read from here.
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(14, 6), nullable=False, server_default="0")
 
     __table_args__ = (
         CheckConstraint(
@@ -8022,6 +8043,7 @@ class AssistantUsageDay(Base):
             name="ck_assistant_usage_days_counts",
         ),
         CheckConstraint("web_searches >= 0", name="ck_assistant_usage_days_web_searches"),
+        CheckConstraint("cost_usd >= 0", name="ck_assistant_usage_days_cost"),
     )
 
 
@@ -8070,6 +8092,17 @@ class AssistantSettings(Base):
     public_max_effort: Mapped[str] = mapped_column(
         String(10), nullable=False, server_default="medium"
     )
+    # «ПМ-3» (P-214 A5): the month's limit in dollars, the hardest questions a
+    # day per person, and the month (its first day) whose 80 % notice went.
+    # `model`, `public_models`, `public_max_effort`, `monthly_token_budget`,
+    # `price_per_million` and `price_per_thousand_searches` are no longer
+    # written; they stay until the next migration, because the deploy swap
+    # runs the old code on this schema.
+    monthly_usd_limit: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2), nullable=False, server_default="60"
+    )
+    hardest_per_day: Mapped[int] = mapped_column(Integer, nullable=False, server_default="10")
+    warned_month: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_assistant_settings_singleton"),
@@ -8080,11 +8113,17 @@ class AssistantSettings(Base):
             "price_per_thousand_searches IS NULL OR price_per_thousand_searches > 0",
             name="ck_assistant_settings_search_price",
         ),
-        CheckConstraint(f"model IN ({ASSISTANT_MODELS_SQL})", name="ck_assistant_settings_model"),
+        # «ПМ-3»: the shape of a model id; the list of ids is `assistant_models`.
+        CheckConstraint(f"model ~ {ASSISTANT_MODEL_ID_SQL}", name="ck_assistant_settings_model"),
         CheckConstraint(
-            f"public_models <@ ARRAY[{ASSISTANT_MODELS_SQL}]::varchar[]",
+            "array_to_string(public_models, ',') ~ "
+            "'^(claude-[a-z0-9.-]{1,60}(,claude-[a-z0-9.-]{1,60})*)?$'",
             name="ck_assistant_settings_public_models",
         ),
+        CheckConstraint(
+            "monthly_usd_limit BETWEEN 1 AND 100000", name="ck_assistant_settings_usd_limit"
+        ),
+        CheckConstraint("hardest_per_day BETWEEN 1 AND 1000", name="ck_assistant_settings_hardest"),
         CheckConstraint(
             f"public_max_effort IN ({ASSISTANT_LEVELS_SQL})",
             name="ck_assistant_settings_public_effort",
@@ -8100,5 +8139,66 @@ class AssistantSettings(Base):
         CheckConstraint(
             "price_per_million IS NULL OR price_per_million > 0",
             name="ck_assistant_settings_price",
+        ),
+    )
+
+
+class AssistantModel(Base):
+    """A model the assistant's presets may run on, with its prices («ПМ-3», P-214 A4).
+
+    A preset names a family («Інженерні рішення» = Opus); the family's row
+    with `is_current` is the model id its questions go to, and the partial
+    unique index keeps ONE current row per family. A newer id the daily check
+    finds in the service's list is added here without prices and not current;
+    «Система» shows it with the current model's prices prefilled, and
+    «Перевірити і перейти» moves the family only after one trial request was
+    answered (`services/assistant_catalog.py`). The prices are dollars per
+    million tokens: input, output, a 5-minute cache write, a cache read.
+    """
+
+    __tablename__ = "assistant_models"
+
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    family: Mapped[str] = mapped_column(String(10), nullable=False)
+    name: Mapped[str] = mapped_column(String(60), nullable=False)
+    price_input: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    price_output: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    price_cache_write: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    price_cache_read: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    is_current: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("false")
+    )
+    # When the service released the model (the Models API's `created_at`).
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The last trial of «Перевірити і перейти», and why it was refused, if it was.
+    trial_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    trial_error: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(f"id ~ {ASSISTANT_MODEL_ID_SQL}", name="ck_assistant_models_id"),
+        CheckConstraint(f"family IN ({ASSISTANT_FAMILIES_SQL})", name="ck_assistant_models_family"),
+        CheckConstraint("length(btrim(name)) > 0", name="ck_assistant_models_name"),
+        # All four prices or none; a model without them cannot be current.
+        CheckConstraint(
+            "(price_input IS NULL AND price_output IS NULL "
+            "AND price_cache_write IS NULL AND price_cache_read IS NULL) "
+            "OR (price_input > 0 AND price_output > 0 "
+            "AND price_cache_write >= 0 AND price_cache_read >= 0)",
+            name="ck_assistant_models_prices",
+        ),
+        CheckConstraint(
+            "NOT is_current OR price_input IS NOT NULL",
+            name="ck_assistant_models_current_priced",
+        ),
+        Index(
+            "uq_assistant_models_current_family",
+            "family",
+            unique=True,
+            postgresql_where=sa_text("is_current"),
         ),
     )

@@ -1357,9 +1357,7 @@ CONSTRAINT_MESSAGES = {
     "ck_assistant_messages_tokens": "Кількість токенів не може бути від'ємною",
     "ck_assistant_usage_days_counts": "Лічильник асистента не може бути від'ємним",
     "ck_assistant_settings_singleton": "Налаштування асистента зберігаються одним рядком",
-    "ck_assistant_settings_model": (
-        "Модель асистента - одна зі списку: Sonnet 5.5, Opus 5.5 або Fable 5.2"
-    ),
+    "ck_assistant_settings_model": "Модель асистента записується як назва моделі сервісу",
     "ck_assistant_settings_questions": "Питань на людину за день — від 1 до 1000",
     "ck_assistant_settings_budget": "Бюджет токенів на місяць — від 1 000 до 10 000 000 000",
     "ck_assistant_settings_keep_days": "Зберігати розмови — від 1 до 3650 днів",
@@ -1373,13 +1371,36 @@ CONSTRAINT_MESSAGES = {
     "ck_assistant_settings_search_price": "Ціна за 1000 пошуків має бути більшою за нуль",
     # «ПМ-2e»: the model and the level of thought.
     "ck_assistant_settings_public_models": (
-        "«Моделі для всіх» - лише моделі зі списку: Sonnet 5.5, Opus 5.5, Fable 5.2"
+        "«Моделі для всіх» - лише назви моделей сервісу через кому"
     ),
     "ck_assistant_settings_public_effort": (
         "«Найвищий рівень для всіх» - один із рівнів роздумів зі списку"
     ),
     "ck_assistant_messages_effort": (
         "Рівень роздумів записується лише на відповідь асистента, разом із моделлю"
+    ),
+    # «ПМ-3»: the presets, the models with their prices, the money.
+    "ck_assistant_messages_preset": (
+        "Набір записується лише на відповідь асистента: «Повсякденні задачі», "
+        "«Інженерні рішення» або «Найскладніші задачі»"
+    ),
+    "ck_assistant_messages_cost": (
+        "Ціна записується лише на відповідь асистента і не може бути від'ємною"
+    ),
+    "ck_assistant_usage_days_cost": "Витрати асистента за день не можуть бути від'ємними",
+    "ck_assistant_settings_usd_limit": "Ліміт на місяць - від 1 до 100 000 доларів",
+    "ck_assistant_settings_hardest": "Найскладніших задач за день - від 1 до 1000",
+    "ck_assistant_models_id": "Назва моделі має бути такою, як її пише сервіс: claude-…",
+    "ck_assistant_models_family": "Модель асистента має бути з родини Sonnet, Opus або Fable",
+    "ck_assistant_models_name": "У моделі асистента має бути назва",
+    "ck_assistant_models_prices": (
+        "Ціни моделі вказуються всі чотири: вхід і вихід більші за нуль, кеш не від'ємний"
+    ),
+    "ck_assistant_models_current_priced": (
+        "Набір не може перейти на модель без цін: спершу вкажіть ціни"
+    ),
+    "uq_assistant_models_current_family": (
+        "Набір уже перейшов на іншу модель цієї родини. Оновіть сторінку і спробуйте ще раз"
     ),
 }
 

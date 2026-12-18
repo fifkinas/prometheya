@@ -9,22 +9,16 @@ import {
     type AssistantSource,
 } from '@/api/assistant.api';
 import { assistantKeys } from '@/api/queryKeys';
-import {
-    Button,
-    EmptyState,
-    LoadFailed,
-    Select,
-    Skeleton,
-    useConfirm,
-    useToast,
-} from '@/components/ui';
+import { Button, EmptyState, LoadFailed, Skeleton, useConfirm, useToast } from '@/components/ui';
 
 import AnswerText from './AnswerText';
 import { SourcePicker, WEB_HINT } from './ClarifyForm';
 import { useClarifyForm } from './useClarifyForm';
 import { asksOf, parseAnswer } from './answerBlocks';
 import { useHandedQuestion } from './useHandedQuestion';
-import { PICK_HINT, useAssistantPick } from './useAssistantPick';
+import PresetPicker from './PresetPicker';
+import { EVERYDAY, costLine, waitLine } from './presets';
+import { usePresetChoice } from './usePresetChoice';
 
 /**
  * «Асистент» («ПМ-1a» D10): the person's conversations on the left with
@@ -46,10 +40,14 @@ import { PICK_HINT, useAssistantPick } from './useAssistantPick';
  * thread that holds panel answers the composer says to write the question in
  * full: a state under the field, not a toast.
  *
- * «ПМ-2e» (P-198 D2): when the person may pick more than one pair, the
- * composer carries «Модель» and «Рівень роздумів» (`useAssistantPick`) and
- * every question, the form's included, is sent with the pick; each answer
- * says under its text the pair it was made with («Opus 5.5 · високий»).
+ * «ПМ-3» (P-214 A1-A3, A8): the composer carries one control, the three
+ * presets with their price and time lines (`PresetPicker`), in place of
+ * «ПМ-2e»'s «Модель» and «Рівень роздумів»; every question, the form's
+ * included, is sent with the preset. Under each answer its asker reads the
+ * preset, the wait and the price («Інженерні рішення · 1 хв 34 с · $0,21»);
+ * an answer made before the presets keeps its pair («Opus 5.5 · високий»).
+ * While an answer is made, the line under «Шукаю відповідь…» says how long
+ * its preset usually takes.
  */
 
 export const NO_KEY = 'Асистента не налаштовано: немає ключа API';
@@ -138,7 +136,14 @@ const POLL_MS = 2000;
 const TEXTAREA =
     'field-sizing-content max-h-48 min-h-[52px] w-full resize-none rounded-md border border-line bg-surface-raised/50 px-4 py-3 text-base text-ink outline-none transition-colors focus:border-accent';
 
-function Message({ message, form }: { message: AssistantMessage; form?: FormProps | undefined }) {
+interface MessageProps {
+    message: AssistantMessage;
+    form?: FormProps | undefined;
+    /** How long this answer's preset usually takes, under the waiting line. */
+    wait?: string | undefined;
+}
+
+function Message({ message, form, wait }: MessageProps) {
     if (message.role === 'user') {
         return (
             <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-lg bg-surface-raised px-4 py-3 text-base text-ink">
@@ -148,9 +153,12 @@ function Message({ message, form }: { message: AssistantMessage; form?: FormProp
     }
     if (message.status === 'pending') {
         return (
-            <p role="status" className="m-0 text-sm text-ink-muted">
-                {message.reading || WAITING}
-            </p>
+            <div className="flex flex-col gap-1">
+                <p role="status" className="m-0 text-sm text-ink-muted">
+                    {message.reading || WAITING}
+                </p>
+                {wait && <p className="m-0 text-xs text-ink-muted">{wait}</p>}
+            </div>
         );
     }
     if (message.status === 'failed') {
@@ -162,6 +170,7 @@ function Message({ message, form }: { message: AssistantMessage; form?: FormProp
     }
     const text = message.text ?? '';
     const asks = form ? asksOf(parseAnswer(text)) : [];
+    const spent = costLine(message);
     return (
         <div className="flex flex-col gap-3">
             {form && asks.length > 0 ? (
@@ -170,7 +179,13 @@ function Message({ message, form }: { message: AssistantMessage; form?: FormProp
                 <AnswerText text={text} />
             )}
             {message.sources && message.sources.length > 0 && <Sources pages={message.sources} />}
-            {message.made_with && <p className="m-0 text-xs text-ink-muted">{message.made_with}</p>}
+            {spent !== null ? (
+                <p className="m-0 text-xs text-ink-muted">{spent}</p>
+            ) : (
+                message.made_with && (
+                    <p className="m-0 text-xs text-ink-muted">{message.made_with}</p>
+                )
+            )}
         </div>
     );
 }
@@ -181,7 +196,7 @@ export default function AssistantScreen() {
     const toast = useToast();
     const [threadId, setThreadId] = useState<number | null>(null);
     const [draft, setDraft] = useState('');
-    useHandedQuestion(setDraft, 'assistant-question');
+    useHandedQuestion(setDraft, 'assistant-question', setThreadId);
     const [refusal, setRefusal] = useState<string | null>(null);
     const [formRefusal, setFormRefusal] = useState<string | null>(null);
     const [picked, setPicked] = useState<AssistantSource>('panel');
@@ -209,15 +224,12 @@ export default function AssistantScreen() {
 
     const searchOn = status.data?.web_search ?? false;
     const source: AssistantSource = searchOn ? picked : 'panel';
-    const choice = useAssistantPick(status.data?.choices);
-    // Sent only when offered: with one choice the question is today's request.
-    const sentPick = choice.offered ? choice.pick : null;
+    const presets = status.data?.presets;
+    const choice = usePresetChoice(presets);
 
     const ask = useMutation({
         mutationFn: (question: { text: string; fromForm: boolean }) =>
-            sentPick
-                ? assistantApi.ask(question.text, threadId, source, sentPick)
-                : assistantApi.ask(question.text, threadId, source),
+            assistantApi.ask(question.text, threadId, source, choice.preset ?? EVERYDAY),
         onMutate: () => {
             setRefusal(null);
             setFormRefusal(null);
@@ -353,15 +365,21 @@ export default function AssistantScreen() {
                         />
                     )}
                     {messages.length === 0 && !thread.isLoading && <EmptyState title={EMPTY} />}
-                    {messages.map((message) => (
-                        <Message
-                            key={message.id}
-                            message={message}
-                            form={
-                                message === last && message.role === 'assistant' ? form : undefined
-                            }
-                        />
-                    ))}
+                    {messages.map((message) => {
+                        const own = presets?.find((preset) => preset.id === message.preset);
+                        return (
+                            <Message
+                                key={message.id}
+                                message={message}
+                                form={
+                                    message === last && message.role === 'assistant'
+                                        ? form
+                                        : undefined
+                                }
+                                wait={own ? waitLine(own) : undefined}
+                            />
+                        );
+                    })}
                 </div>
 
                 <form
@@ -391,36 +409,17 @@ export default function AssistantScreen() {
                             disabled={ask.isPending || waiting}
                         />
                     )}
-                    {choice.offered && choice.pick && (
-                        <div className="flex flex-wrap items-end gap-3">
-                            {choice.models.length > 1 && (
-                                <Select
-                                    label="Модель"
-                                    selectSize="sm"
-                                    options={choice.models}
-                                    value={choice.pick.model}
-                                    onChange={(event) => choice.setModel(event.target.value)}
-                                    disabled={ask.isPending || waiting}
-                                />
-                            )}
-                            {choice.levels.length > 1 && (
-                                <Select
-                                    label="Рівень роздумів"
-                                    selectSize="sm"
-                                    options={choice.levels}
-                                    value={choice.pick.effort}
-                                    onChange={(event) => choice.setEffort(event.target.value)}
-                                    disabled={ask.isPending || waiting}
-                                />
-                            )}
-                        </div>
+                    {presets && presets.length > 0 && (
+                        <PresetPicker
+                            presets={presets}
+                            value={choice.preset}
+                            onChange={choice.choose}
+                            disabled={ask.isPending || waiting}
+                        />
                     )}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div id="assistant-note" className="flex flex-col gap-1">
                             <p className="m-0 text-xs text-ink-muted">{COMPOSER_NOTE}</p>
-                            {choice.offered && (
-                                <p className="m-0 text-xs text-ink-muted">{PICK_HINT}</p>
-                            )}
                             {source === 'web' && (
                                 <p className="m-0 text-xs text-ink-muted">{WEB_HINT}</p>
                             )}

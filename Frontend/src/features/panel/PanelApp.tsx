@@ -362,8 +362,10 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     const mayHandQuestion =
         open.some((section) => section.path === 'assistant') &&
         assistantStatus.data?.configured === true;
-    const askAssistant = (text: string) => {
-        setHanded({ text });
+    // «ПМ-3» A7: the search window asks and answers by itself; its button to
+    // carry on hands over the conversation it started, to be opened there.
+    const continueInAssistant = (threadId: number) => {
+        setHanded({ text: '', threadId });
         goTo('assistant');
     };
     const handedSlot: HandedQuestionSlot = { handed, take: () => setHanded(null) };
@@ -621,7 +623,7 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                         permissions={permissions}
                         sections={NAV.map((entry) => entry.id).filter((id) => openIds.has(id))}
                         onGo={goToHit}
-                        {...(mayHandQuestion ? { onAsk: askAssistant } : {})}
+                        {...(mayHandQuestion ? { onContinue: continueInAssistant } : {})}
                     />
                 )}
 

@@ -1492,12 +1492,14 @@ async def test_two_askers_at_the_last_search_of_the_day_get_one_answer(
     racer = None
     try:
         *_, searches = await assistant.ask(
-            first, askers[0], "Струм 21700?", None, assistant_tools.SOURCE_WEB
+            first, askers[0], "Струм 21700?", None, assistant_tools.SOURCE_WEB, "everyday"
         )
         assert searches == 1
 
         racer = asyncio.create_task(
-            assistant.ask(second, askers[1], "Струм 18650?", None, assistant_tools.SOURCE_WEB)
+            assistant.ask(
+                second, askers[1], "Струм 18650?", None, assistant_tools.SOURCE_WEB, "everyday"
+            )
         )
         await asyncio.sleep(BLOCKED)
         assert not racer.done(), "the second asker never waited for the plant's search lock"

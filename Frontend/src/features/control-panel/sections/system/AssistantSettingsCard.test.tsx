@@ -1,59 +1,58 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { assistantApi, type AssistantCard } from '@/api/assistant.api';
+import { assistantApi, type AssistantCandidate, type AssistantCard } from '@/api/assistant.api';
 import { ToastProvider } from '@/components/ui';
 
-import AssistantSettingsCard, { MIXED_MODELS } from './AssistantSettingsCard';
+import AssistantSettingsCard from './AssistantSettingsCard';
 
 vi.mock('@/api/assistant.api', () => ({
-    assistantApi: { settings: vi.fn(), saveSettings: vi.fn() },
+    assistantApi: { settings: vi.fn(), saveSettings: vi.fn(), switchModel: vi.fn() },
 }));
 
 const CARD: AssistantCard = {
     configured: true,
     settings: {
-        model: 'claude-sonnet-5-5',
+        monthly_usd_limit: 60,
         questions_per_day: 40,
-        monthly_token_budget: 2_000_000,
+        hardest_per_day: 10,
         keep_days: 90,
-        price_per_million: null,
         updated_at: null,
         updated_by: null,
         web_search_enabled: false,
         web_searches_per_day: 30,
-        price_per_thousand_searches: null,
-        public_models: [],
-        public_max_effort: 'medium',
     },
     month: {
-        questions: 12,
+        questions: 31,
         input_tokens: 0,
         output_tokens: 0,
         cache_read_tokens: 0,
         cache_write_tokens: 0,
-        billed_tokens: 50_000,
         web_searches: 7,
+        cost_usd: 0.54,
     },
     today_searches: 3,
-    money: null,
-    mixed_models: false,
-    table: {
-        models: [
-            { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5' },
-            { id: 'claude-opus-5-5', name: 'Opus 5.5' },
-            { id: 'claude-fable-5-2', name: 'Fable 5.2' },
-        ],
-        levels: [
-            { id: 'low', name: 'Низький' },
-            { id: 'medium', name: 'Середній' },
-            { id: 'high', name: 'Високий' },
-            { id: 'xhigh', name: 'Дуже високий' },
-            { id: 'max', name: 'Максимальний' },
-        ],
-    },
+    presets: [
+        { id: 'everyday', name: 'Повсякденні задачі', model: 'Sonnet 5.5', answers: 21, usd: 0.42 },
+        { id: 'engineering', name: 'Інженерні рішення', model: 'Opus 5.5', answers: 2, usd: 0.12 },
+        { id: 'hardest', name: 'Найскладніші задачі', model: 'Fable 5.2', answers: 0, usd: 0 },
+    ],
+    candidates: [],
+};
+
+const NEWER: AssistantCandidate = {
+    id: 'claude-opus-6',
+    name: 'Opus 6',
+    family: 'opus',
+    preset: 'engineering',
+    preset_name: 'Інженерні рішення',
+    current: 'Opus 5.5',
+    released_at: '2026-12-18T07:20:00+02:00',
+    trial_at: null,
+    trial_error: null,
+    prices: { input: 4, output: 20, cache_write: 5, cache_read: 0.2 },
 };
 
 function renderCard() {
@@ -69,124 +68,161 @@ function renderCard() {
     );
 }
 
-describe('AssistantSettingsCard: the internet search («ПМ-2b», P-195.5)', () => {
+describe('AssistantSettingsCard: the presets and the month in dollars («ПМ-3» A9)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.mocked(assistantApi.settings).mockResolvedValue(CARD);
     });
 
-    it("shows today's and the month's searches and how many web answers the budget carries", async () => {
+    it('draws one row per preset with its model, answers and money, and the month against the limit', async () => {
         renderCard();
-        expect(await screen.findByText(/Пошуків в інтернеті сьогодні/)).toBeInTheDocument();
-        expect(screen.getByText('3')).toBeInTheDocument();
-        expect(screen.getByText('7')).toBeInTheDocument();
-        // 2 000 000 / 40 000 = 50 answers.
-        expect(screen.getByText(/вистачить приблизно на 50 таких відповідей/)).toBeInTheDocument();
-        expect(screen.getByRole('switch', { name: /Пошук в інтернеті/ })).not.toBeChecked();
+        const table = await screen.findByRole('table');
+        const rows = within(table).getAllByRole('row');
+        expect(rows).toHaveLength(4);
+        expect(rows[2]).toHaveTextContent('Інженерні рішення');
+        expect(rows[2]).toHaveTextContent('Opus 5.5');
+        expect(rows[2]).toHaveTextContent('2');
+        expect(rows[2]).toHaveTextContent('$0,12');
+        expect(rows[3]).toHaveTextContent('$0');
+        expect(screen.getByText(/Цього місяця:/)).toHaveTextContent('Цього місяця: $0,54 з $60.');
+        // «ПМ-2e»'s fields are gone with the pickers.
+        expect(screen.queryByLabelText('Модель')).toBeNull();
+        expect(screen.queryByText(/Ціна за мільйон/)).toBeNull();
+    });
+
+    it('saves the limit in dollars, the daily caps and the search switch', async () => {
+        vi.mocked(assistantApi.saveSettings).mockResolvedValue(CARD);
+        const user = userEvent.setup();
+        renderCard();
+        const limit = await screen.findByLabelText('Ліміт на місяць, $');
         expect(screen.getByRole('button', { name: 'Зберегти налаштування' })).toBeDisabled();
+        await user.clear(limit);
+        await user.type(limit, '75,5');
+        await user.clear(screen.getByLabelText('Найскладніших задач за день'));
+        await user.type(screen.getByLabelText('Найскладніших задач за день'), '4');
+        await user.click(screen.getByRole('switch', { name: /Пошук в інтернеті/ }));
+        await user.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
+        await waitFor(() =>
+            expect(assistantApi.saveSettings).toHaveBeenCalledWith({
+                monthly_usd_limit: 75.5,
+                questions_per_day: 40,
+                hardest_per_day: 4,
+                keep_days: 90,
+                web_search_enabled: true,
+                web_searches_per_day: 30,
+            }),
+        );
     });
 
-    it('the switch alone makes the card saveable, and the save carries the three fields', async () => {
-        vi.mocked(assistantApi.saveSettings).mockResolvedValue({
-            ...CARD,
-            settings: { ...CARD.settings, web_search_enabled: true },
-        });
+    it('refuses a limit that is not a sum before anything is sent', async () => {
         const user = userEvent.setup();
         renderCard();
-        await user.click(await screen.findByRole('switch', { name: /Пошук в інтернеті/ }));
-        await user.type(screen.getByLabelText('Ціна за 1000 пошуків'), '10');
+        const limit = await screen.findByLabelText('Ліміт на місяць, $');
+        await user.clear(limit);
+        await user.type(limit, 'шістдесят');
         await user.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
-        await waitFor(() => expect(assistantApi.saveSettings).toHaveBeenCalledTimes(1));
-        expect(vi.mocked(assistantApi.saveSettings).mock.calls[0]?.[0]).toMatchObject({
-            web_search_enabled: true,
-            web_searches_per_day: 30,
-            price_per_thousand_searches: 10,
-            price_per_million: null,
-        });
-    });
-
-    it('refuses a search price that is not a positive number before anything is sent', async () => {
-        const user = userEvent.setup();
-        renderCard();
-        await user.type(await screen.findByLabelText('Ціна за 1000 пошуків'), '0');
-        await user.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
-        expect(await screen.findByRole('alert')).toHaveTextContent('Ціна: додатне число');
+        expect(await screen.findByRole('alert')).toHaveTextContent(/Ліміт на місяць/);
         expect(assistantApi.saveSettings).not.toHaveBeenCalled();
+    });
+
+    it('a refused save says the server sentence', async () => {
+        vi.mocked(assistantApi.saveSettings).mockRejectedValue(
+            new Error('Ліміт на місяць: від 1 до 100 000 доларів.'),
+        );
+        const user = userEvent.setup();
+        renderCard();
+        const limit = await screen.findByLabelText('Ліміт на місяць, $');
+        await user.clear(limit);
+        await user.type(limit, '0');
+        await user.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Ліміт на місяць: від 1 до 100 000 доларів.',
+        );
     });
 });
 
-describe('AssistantSettingsCard: models and levels («ПМ-2e», P-198 D2)', () => {
+describe('AssistantSettingsCard: a newer model («ПМ-3d» A4)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        vi.mocked(assistantApi.settings).mockResolvedValue(CARD);
-        vi.mocked(assistantApi.saveSettings).mockResolvedValue(CARD);
+        vi.mocked(assistantApi.settings).mockResolvedValue({ ...CARD, candidates: [NEWER] });
     });
 
-    it('offers the table as «Модель» and keeps the card model ticked for everybody', async () => {
+    it('offers the newer model with the current prices to confirm', async () => {
         renderCard();
-        const model = await screen.findByLabelText('Модель');
-        expect(model).toHaveValue('claude-sonnet-5-5');
-        expect(screen.queryByRole('option', { name: /Haiku/ })).toBeNull();
-        const own = screen.getByRole('checkbox', { name: 'Sonnet 5.5' });
-        expect(own).toBeChecked();
-        expect(own).toBeDisabled();
-        expect(screen.getByRole('checkbox', { name: 'Opus 5.5' })).not.toBeChecked();
-        expect(screen.getByLabelText('Найвищий рівень для всіх')).toHaveValue('medium');
+        const box = await screen.findByRole('form', { name: 'Вийшла новіша модель: Opus 6' });
+        expect(box).toHaveTextContent('вони заповнені з Opus 5.5');
+        expect(box).toHaveTextContent('«Інженерні рішення» перейдуть на нову модель');
+        expect(within(box).getByLabelText('Вхід')).toHaveValue('4');
+        expect(within(box).getByLabelText('Вихід')).toHaveValue('20');
+        expect(within(box).getByLabelText('Кеш: читання')).toHaveValue('0,2');
+        expect(within(box).getByLabelText('Кеш: запис')).toHaveValue('5');
     });
 
-    it('a tick alone makes the card saveable; the save carries both fields', async () => {
-        const user = userEvent.setup();
-        renderCard();
-        await user.click(await screen.findByRole('checkbox', { name: 'Fable 5.2' }));
-        await user.selectOptions(screen.getByLabelText('Найвищий рівень для всіх'), 'high');
-        await user.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
-        await waitFor(() => expect(assistantApi.saveSettings).toHaveBeenCalledTimes(1));
-        expect(vi.mocked(assistantApi.saveSettings).mock.calls[0]?.[0]).toMatchObject({
-            model: 'claude-sonnet-5-5',
-            public_models: ['claude-fable-5-2'],
-            public_max_effort: 'high',
-        });
-    });
-
-    it('a new card model is sent and leaves the others list', async () => {
-        vi.mocked(assistantApi.settings).mockResolvedValue({
-            ...CARD,
-            settings: { ...CARD.settings, public_models: ['claude-opus-5-5'] },
+    it('sends the confirmed prices and says the preset moved', async () => {
+        vi.mocked(assistantApi.switchModel).mockResolvedValue({
+            status: 'success',
+            switched: true,
+            message: 'Набір «Інженерні рішення» тепер працює на Opus 6.',
+            data: {
+                ...CARD,
+                presets: CARD.presets.map((row) =>
+                    row.id === 'engineering' ? { ...row, model: 'Opus 6' } : row,
+                ),
+            },
         });
         const user = userEvent.setup();
         renderCard();
-        await user.selectOptions(await screen.findByLabelText('Модель'), 'claude-opus-5-5');
-        expect(screen.getByRole('checkbox', { name: 'Opus 5.5' })).toBeDisabled();
-        expect(screen.getByRole('checkbox', { name: 'Sonnet 5.5' })).not.toBeChecked();
-        await user.click(screen.getByRole('button', { name: 'Зберегти налаштування' }));
-        await waitFor(() => expect(assistantApi.saveSettings).toHaveBeenCalledTimes(1));
-        expect(vi.mocked(assistantApi.saveSettings).mock.calls[0]?.[0]).toMatchObject({
-            model: 'claude-opus-5-5',
-            public_models: [],
-        });
+        const box = await screen.findByRole('form', { name: 'Вийшла новіша модель: Opus 6' });
+        const output = within(box).getByLabelText('Вихід');
+        await user.clear(output);
+        await user.type(output, '22,5');
+        await user.click(within(box).getByRole('button', { name: 'Перевірити і перейти' }));
+        await waitFor(() =>
+            expect(assistantApi.switchModel).toHaveBeenCalledWith('claude-opus-6', {
+                input: 4,
+                output: 22.5,
+                cache_read: 0.2,
+                cache_write: 5,
+            }),
+        );
+        // The card is redrawn from the answer: the row names the new model.
+        expect(await screen.findByRole('status')).toHaveTextContent(
+            'Набір «Інженерні рішення» тепер працює на Opus 6.',
+        );
+        expect(screen.getByRole('cell', { name: 'Opus 6' })).toBeInTheDocument();
+        expect(
+            screen.queryByRole('form', { name: 'Вийшла новіша модель: Opus 6' }),
+        ).not.toBeInTheDocument();
     });
 
-    it('a month of several models says where to read the sum instead of the money', async () => {
-        vi.mocked(assistantApi.settings).mockResolvedValue({
-            ...CARD,
-            settings: { ...CARD.settings, price_per_million: 3 },
-            money: null,
-            mixed_models: true,
+    it('a trial that did not answer keeps the preset and says why', async () => {
+        vi.mocked(assistantApi.switchModel).mockResolvedValue({
+            status: 'success',
+            switched: false,
+            message: 'Модель не відповіла за 2 хв. Лишається Opus 5.5.',
+            data: {
+                ...CARD,
+                candidates: [
+                    { ...NEWER, trial_error: 'Модель не відповіла за 2 хв. Лишається Opus 5.5.' },
+                ],
+            },
         });
+        const user = userEvent.setup();
         renderCard();
-        expect(await screen.findByText(new RegExp(MIXED_MODELS))).toBeInTheDocument();
-        expect(screen.queryByText(/у валюті вказаної ціни/)).toBeNull();
+        const box = await screen.findByRole('form', { name: 'Вийшла новіша модель: Opus 6' });
+        await user.click(within(box).getByRole('button', { name: 'Перевірити і перейти' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Модель не відповіла за 2 хв. Лишається Opus 5.5.',
+        );
     });
 
-    it('one model all month keeps the money line', async () => {
-        vi.mocked(assistantApi.settings).mockResolvedValue({
-            ...CARD,
-            settings: { ...CARD.settings, price_per_million: 3 },
-            money: 0.15,
-        });
+    it('refuses a price that is not a number before the trial is sent', async () => {
+        const user = userEvent.setup();
         renderCard();
-        expect(await screen.findByText(/у валюті вказаної ціни/)).toBeInTheDocument();
-        expect(screen.getByText('0,15')).toBeInTheDocument();
-        expect(screen.queryByText(new RegExp(MIXED_MODELS))).toBeNull();
+        const box = await screen.findByRole('form', { name: 'Вийшла новіша модель: Opus 6' });
+        await user.clear(within(box).getByLabelText('Вхід'));
+        await user.click(within(box).getByRole('button', { name: 'Перевірити і перейти' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Ціни: числа');
+        expect(assistantApi.switchModel).not.toHaveBeenCalled();
     });
 });

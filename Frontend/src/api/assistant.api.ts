@@ -15,19 +15,27 @@ import { validate } from '@/api/validate';
  * internet); an answer made with the search carries the pages it cites,
  * `sources`, taken by the server from the API's citation objects.
  *
- * «ПМ-2e» (P-198 D2): the status says what THIS person may pick for «Модель»
- * and «Рівень роздумів» (`choices`), a question may carry the pick, and an
- * answer says the pair it was made with (`made_with`, «Opus 5.5 · високий»).
- * The server checks every pick against its own table; the screen only offers.
+ * «ПМ-3» (P-214): a question names one of three presets and nothing else;
+ * the server turns it into a model and a level. The status carries each
+ * preset's price and time lines (the medians of its last answers), and an
+ * answer says its preset, how long it took and what it cost (`cost_usd`).
+ * An answer made before the presets keeps its pair line (`made_with`).
  */
 
-const AssistantChoiceSchema = z.object({ id: z.string(), name: z.string() });
-
-export const AssistantChoicesSchema = z.object({
-    /** The models this person may pick, each with the levels they may pick for it. */
-    models: z.array(AssistantChoiceSchema.extend({ levels: z.array(AssistantChoiceSchema) })),
-    /** The pair an ask without a pick is made with: the card's model at «Середній». */
-    default: z.object({ model: z.string(), effort: z.string() }),
+export const AssistantPresetSchema = z.object({
+    id: z.string(),
+    name: z.string(),
+    /** The model the preset runs on now; null while its family has none. */
+    model: z.string().nullable(),
+    answers: z.number(),
+    /** The median price of its last 20 answers, from the third answer on. */
+    median_usd: z.number().nullable(),
+    median_seconds: z.number().nullable(),
+    /** How many times dearer than «Повсякденні задачі», from 2 up. */
+    times: z.number().nullable(),
+    limit_seconds: z.number(),
+    /** Refused right now: the month's money, or no model for the family. */
+    stopped: z.boolean(),
 });
 
 export const AssistantStatusSchema = z.object({
@@ -36,7 +44,8 @@ export const AssistantStatusSchema = z.object({
     can_manage: z.boolean(),
     /** «Пошук в інтернеті» is on: the screen offers «Де шукати». */
     web_search: z.boolean(),
-    choices: AssistantChoicesSchema,
+    presets: z.array(AssistantPresetSchema),
+    default_preset: z.string(),
 });
 
 export const AssistantSourceSchema = z.enum(['panel', 'web']);
@@ -56,8 +65,15 @@ export const AssistantMessageSchema = z.object({
     /** The pages a web answer cites, one to eight; null otherwise. */
     sources: z.array(AssistantPageSchema).nullable(),
     web_searches: z.number(),
-    /** «Opus 5.5 · високий» under an answer; null on a question and on an older answer. */
+    /** «Opus 5.5 · високий» under an answer made before the presets; null otherwise. */
     made_with: z.string().nullable(),
+    /** «ПМ-3»: the preset an answer was asked with; null on a question and an older answer. */
+    preset: z.string().nullable(),
+    preset_name: z.string().nullable(),
+    /** What the answer cost in dollars; null while it is made or when no price is known. */
+    cost_usd: z.number().nullable(),
+    /** How long the person waited, in whole seconds; null until it is answered. */
+    seconds: z.number().nullable(),
     created_at: z.string().nullable(),
 });
 
@@ -83,20 +99,40 @@ const AskAnswerSchema = z.object({
 });
 
 export const AssistantSettingsSchema = z.object({
-    model: z.string(),
+    /** «Ліміт на місяць, $» for the whole plant. */
+    monthly_usd_limit: z.number(),
     questions_per_day: z.number(),
-    monthly_token_budget: z.number(),
+    /** «Найскладніших задач за день», per person. */
+    hardest_per_day: z.number(),
     keep_days: z.number(),
-    price_per_million: z.number().nullable(),
     updated_at: z.string().nullable(),
     updated_by: z.string().nullable(),
     web_search_enabled: z.boolean(),
     web_searches_per_day: z.number(),
-    price_per_thousand_searches: z.number().nullable(),
-    /** «Моделі для всіх»: the models besides the card's own that everybody may pick. */
-    public_models: z.array(z.string()),
-    /** «Найвищий рівень для всіх». */
-    public_max_effort: z.string(),
+});
+
+const PricesSchema = z.object({
+    input: z.number(),
+    output: z.number(),
+    cache_write: z.number(),
+    cache_read: z.number(),
+});
+
+/** «ПМ-3d»: a newer model of a preset's family, waiting for «Перевірити і перейти». */
+export const AssistantCandidateSchema = z.object({
+    id: z.string(),
+    name: z.string(),
+    family: z.string(),
+    preset: z.string().nullable(),
+    preset_name: z.string().nullable(),
+    /** The name of the model the preset runs on now. */
+    current: z.string(),
+    released_at: z.string().nullable(),
+    trial_at: z.string().nullable(),
+    /** Why the last trial did not move the preset; null before a trial. */
+    trial_error: z.string().nullable(),
+    /** The row's own prices, else the current model's, to confirm. */
+    prices: PricesSchema,
 });
 
 export const AssistantCardSchema = z.object({
@@ -108,23 +144,30 @@ export const AssistantCardSchema = z.object({
         output_tokens: z.number(),
         cache_read_tokens: z.number(),
         cache_write_tokens: z.number(),
-        billed_tokens: z.number(),
         web_searches: z.number(),
+        /** The month's dollars, what «Ліміт на місяць» is checked against. */
+        cost_usd: z.number(),
     }),
     /** The plant's internet searches today, what «Пошуків на день» is checked against. */
     today_searches: z.number(),
-    /**
-     * Only when a price per million is typed (searches added when theirs is)
-     * and every answer of the month came from the card's model; its currency.
-     */
-    money: z.number().nullable(),
-    /** Answers of the month came from several models: the money line gives way to a sentence. */
-    mixed_models: z.boolean(),
-    /** The server's whole table: the card's «Модель» and its two pick fields. */
-    table: z.object({
-        models: z.array(AssistantChoiceSchema),
-        levels: z.array(AssistantChoiceSchema),
-    }),
+    /** The three rows: the preset, its model now, this month's answers and money. */
+    presets: z.array(
+        z.object({
+            id: z.string(),
+            name: z.string(),
+            model: z.string().nullable(),
+            answers: z.number(),
+            usd: z.number(),
+        }),
+    ),
+    candidates: z.array(AssistantCandidateSchema),
+});
+
+const SwitchAnswerSchema = z.object({
+    status: z.string(),
+    switched: z.boolean(),
+    message: z.string(),
+    data: AssistantCardSchema,
 });
 
 export type AssistantStatus = z.infer<typeof AssistantStatusSchema>;
@@ -134,12 +177,10 @@ export type AssistantThread = z.infer<typeof AssistantThreadSchema>;
 export type AssistantCard = z.infer<typeof AssistantCardSchema>;
 export type AssistantSource = z.infer<typeof AssistantSourceSchema>;
 export type AssistantPage = z.infer<typeof AssistantPageSchema>;
-export type AssistantChoices = z.infer<typeof AssistantChoicesSchema>;
-/** A pick at the composer: a model id and a level id, both from `choices`. */
-export interface AssistantPick {
-    model: string;
-    effort: string;
-}
+export type AssistantPreset = z.infer<typeof AssistantPresetSchema>;
+export type AssistantCandidate = z.infer<typeof AssistantCandidateSchema>;
+export type AssistantPrices = z.infer<typeof PricesSchema>;
+export type AssistantSwitchAnswer = z.infer<typeof SwitchAnswerSchema>;
 export type AssistantSettingsInput = Omit<
     z.infer<typeof AssistantSettingsSchema>,
     'updated_at' | 'updated_by'
@@ -167,18 +208,13 @@ export const assistantApi = {
         return validate(Envelope(AssistantThreadSchema), data, 'assistant/thread GET').data;
     },
 
-    /** `pick` only when the composer offered one: without it the server's default pair. */
-    ask: async (
-        text: string,
-        threadId: number | null,
-        source: AssistantSource = 'panel',
-        pick?: AssistantPick,
-    ) => {
+    /** `preset` is the composer's choice; the server alone turns it into a model. */
+    ask: async (text: string, threadId: number | null, source: AssistantSource, preset: string) => {
         const data = await api.post<unknown>('/api/v1/assistant/questions', {
             text,
             thread_id: threadId,
             source,
-            ...(pick ? { model: pick.model, effort: pick.effort } : {}),
+            preset,
         });
         return validate(AskAnswerSchema, data, 'assistant/questions POST');
     },
@@ -195,5 +231,17 @@ export const assistantApi = {
     saveSettings: async (input: AssistantSettingsInput): Promise<AssistantCard> => {
         const data = await api.put<unknown>('/api/v1/assistant/settings', input);
         return validate(Envelope(AssistantCardSchema), data, 'assistant/settings PUT').data;
+    },
+
+    /** «Перевірити і перейти»: the confirmed prices, one trial, the preset moved if answered. */
+    switchModel: async (
+        modelId: string,
+        prices: AssistantPrices,
+    ): Promise<AssistantSwitchAnswer> => {
+        const data = await api.post<unknown>(
+            `/api/v1/assistant/models/${encodeURIComponent(modelId)}/switch`,
+            prices,
+        );
+        return validate(SwitchAnswerSchema, data, 'assistant/models/switch POST');
     },
 };

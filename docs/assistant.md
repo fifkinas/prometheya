@@ -122,15 +122,16 @@ articles. Never a price, a bonus, a norm or a person (the walk covers it).
 | Questions per person per 10 minutes | 12 | `RateLimit("assistant_ask_person")`, by the cookie's payroll number |
 | Questions per address per 10 minutes (the outer ceiling; the plant is one address) | 120 | `RateLimit("assistant_ask")` |
 | Answers being made per person at once, across all his conversations | 1 | `ask`, under the per-person advisory lock |
-| Tokens per month, the whole plant (input + cache writes + output) | 2 000 000 | «Система» card |
+| Money per Kyiv month, the whole plant, in dollars (1 to 100 000) | $60: at 80 % one Telegram line to the holders of «Налаштовує асистента», at 100 % «Інженерні рішення» and «Найскладніші задачі» stop, at 120 % «Повсякденні задачі» too | «Система» card, `ck_assistant_settings_usd_limit` («ПМ-3» A5) |
+| «Найскладніші задачі» per person per Kyiv day (1 to 1 000) | 10, counted from the person's stored answers of that preset | «Система» card, `ck_assistant_settings_hardest` |
 | Conversations kept | 90 days | «Система» card |
 | Tool rounds per answer | 4 | `MAX_TOOL_ROUNDS` |
-| Output tokens per request | 8 000 at «Низький» and «Середній», 16 000 above | `core/assistant_models.MAX_TOKENS`, by the answer's level |
-| One answer, start to end | 60 s for today's pair (Sonnet 5.5 · середній); each pair its own | `core/assistant_models.MODELS`, read from the answer's row (see «Model and level of thought») |
+| Output tokens per request | 16 000 at «Високий», 32 000 at «Дуже високий» and «Максимальний», streamed above 16 000 | `core/assistant_models.MAX_TOKENS`, `streamed`, by the answer's level (A8) |
+| One answer, start to end | 90 s «Повсякденні задачі», 180 s «Інженерні рішення», 420 s «Найскладніші задачі»; an answer older than the presets 60 s | `core/assistant_models.PRESETS`, read from the answer's row (see «Presets, prices and the month in dollars») |
 | Question length | 2 000 characters | `MAX_QUESTION`, the table's CHECK |
 | Internet searches per Kyiv day, the whole plant (1 to 500) | 30 | «Система» card, `ck_assistant_settings_web_searches` |
 | Internet searches per answer | 3 at most: the allowance, `min(3, left)` | `WEB_SEARCHES_PER_ANSWER`, `_search_allowance` |
-| One answer with the search, start to end | the pair's limit + 120 s (180 s for today's pair) | `WEB_EXTRA_SECONDS`; the sweep waits 2 × that for it |
+| One answer with the search, start to end | the preset's limit + 120 s (210 s for «Повсякденні задачі») | `WEB_EXTRA_SECONDS`; the sweep waits 2 × that for it |
 
 Over either limit a question is refused before anything is stored:
 «Ліміт запитів на сьогодні вичерпано. Спробуйте завтра.» A web question is
@@ -138,18 +139,10 @@ refused, also before anything is stored, with 409 «Пошук в інтерне
 вимкнено.» while the switch is off and «Ліміт пошуків в інтернеті на сьогодні
 вичерпано. Запитайте з пошуком «У панелі» або завтра.» once today's searches
 (read from `usage.server_tool_use.web_search_requests` of every round) leave
-no search for it. Cache reads are
-shown on the card but not counted against the budget. The money line is the
-billed tokens times the typed price - an approximation, in whatever currency
-the price was typed in. The price is the card's model's, so the line is drawn
-only while every answer of the Kyiv month was made with the card's model;
-once one was not, the card says instead «Цього місяця відповідали різні
-моделі: суму дивіться в консолі сервісу.» (`mixed_models`). With «Ціна за 1000 пошуків» typed as well, the month's
-searches are added (the API's price read 11.12.2026: $10 per 1 000 searches,
-plus the tokens of what the search brings back); a search price alone shows
-no money, since the tokens would be missing from it. The card says how many
-answers with a search the budget carries at about 40 000 tokens each (the
-design's estimate, a hypothesis until a month of real answers is read).
+no search for it. The month is counted in dollars since «ПМ-3»: each
+answer's price is stored on its row when it ends and added to the day
+(«Presets, prices and the month in dollars» below); the old token budget and
+the typed prices are no longer read (their columns stay for the deploy swap).
 
 **How the search cap is held (P-197 D3).** The day's count moves only when
 an answer ends, and each asker's advisory lock is his own, so two people
@@ -189,8 +182,8 @@ parallel asks cannot both pass it.
 An answer whose process died under it (a deploy, a restart) would stay
 `pending` for ever: its person refusing questions with 409, the page polling
 every 2 s. `sweep_stale` turns every answer pending longer than twice its
-own limit (the pair on its row, plus the search's 120 s for a web question;
-an older row without a pair counts 60 s) into that same failed state,
+own limit (the preset on its row, plus the search's 120 s for a web question;
+an older row without a preset counts 60 s) into that same failed state,
 `unavailable`, with no tokens added - at start-up (a failure there is a log line, never a stopped
 boot) and in the job «Завершення завислих відповідей асистента» every five
 minutes, because a deploy swap is quicker than two timeouts. The key file is
@@ -339,70 +332,79 @@ Tests: `GlobalSearch.test.tsx` (the row), `useHandedQuestion.test.tsx` (the
 field), `PanelApp.ask.test.tsx` (when the row is offered, and that the
 address, history and storage never hold the text).
 
-## Model and level of thought («ПМ-2e», plan P-198 D2)
+## Presets, prices and the month in dollars («ПМ-3», plan P-214)
 
-The composer can carry «Модель» and «Рівень роздумів». One table in the code,
-`core/assistant_models.py`, says which models exist (Sonnet 5.5, Opus 5.5,
-Fable 5.2; never Haiku), which levels each accepts («Низький», «Середній»,
-«Високий», «Дуже високий», «Максимальний»: the API's `low` to `max`, all
-five on all three models, read from the `claude-api` skill 11.12.2026) and
-how long an answer of each pair may take. The card's «Модель» is a choice
-from the same table, and its CHECK, the migration's and the router's
-refusals are all written from it.
+«ПМ-2e»'s two pickers («Модель», «Рівень роздумів») and their allowance are
+gone for everybody. A question names one of three presets, and the server
+alone turns it into a model and a level:
 
-| Model | low | medium | high | xhigh | max |
-|---|---|---|---|---|---|
-| Sonnet 5.5 | 60 s | 60 s | 90 s | 150 s | 240 s |
-| Opus 5.5 | 60 s | 90 s | 120 s | 180 s | 300 s |
-| Fable 5.2 | 90 s | 120 s | 180 s | 300 s | 420 s |
+| Preset | Family | Level | Limit | Streamed |
+|---|---|---|---|---|
+| «Повсякденні задачі» (`everyday`) | Sonnet | `high` | 90 s | no (16 000 tokens) |
+| «Інженерні рішення» (`engineering`) | Opus | `xhigh` | 180 s | yes (32 000) |
+| «Найскладніші задачі» (`hardest`) | Fable | `max` | 420 s | yes (32 000) |
 
-The limits above today's 60 s are a hypothesis until answers of each pair are
-measured; so is the cost: a stronger model at a high level costs several
-times an answer of today. Per-model prices are a later slice at the owner's
-word.
+**Open to everybody with the assistant.** Every holder of `use_assistant`
+may ask with any preset: the owner's decision (P-214, answer 1 b of
+15.12.2026). There is no per-person allowance; the guard is the money and the
+daily caps, all on the server and counted from stored rows: 40 questions a
+person a day, 10 «Найскладніші задачі» a person a day (429 «…{count} на людину
+за день…»), and the month's limit. A question without a preset, or with a name
+the server does not know, is a 422 «Набір асистента не вибрано або такого
+набору немає…» before anything is read, stored or sent; it is never taken for
+another preset. A `model` or `effort` in the body is dropped by the route
+(`extra="ignore"`) and never reaches the service. The code comment at the
+check in `ask` names the decision.
 
-**Who may pick what.** A holder of `manage_assistant` picks any pair of the
-table. Everybody else picks among the card's own model and the models ticked
-in «Моделі для всіх», at the levels from «Середній» up to «Найвищий рівень
-для всіх» (only that one, if the card sets it below «Середній»). As shipped
-the list is empty and the top is «Середній», so a plain holder has one pair,
-today's, and the composer draws no picker: D2's «nothing changes for anybody
-until the card is edited». Counting from «Низький» would have given everybody
-two choices and a picker on the first day.
+**The model of a family** lives in the table `assistant_models` (A4): one
+row per model id, the family, the name shown, four prices in dollars per
+million tokens (input, output, cache write, cache read), `is_current`, who
+changed it and when. One current model per family is the partial unique index
+`uq_assistant_models_current_family`; a current model must have its prices
+(`ck_assistant_models_current_priced`). Seeded with Sonnet 5.5 (2 / 10 / 2.50
+/ 0.10), Opus 5.5 (4 / 20 / 5 / 0.20) and Fable 5.2 (8 / 40 / 10 / 0.20), the
+`claude-api` skill's model table (cached 2026-11-03). The model-id CHECKs are
+a pattern (`claude-…`) now, so a new model needs no migration. The answer's
+row gets the preset, the model id and the level at the accept; the request is
+built from the row as before (`output_config.effort`, no `thinking` field).
+A family with no current model is a 409 «Для набору … не вибрано модель…».
 
-**The request.** `GET /status` carries `choices`: the models this person may
-pick, each with its levels, and the default pair (the card's model at
-«Середній», clamped to the person's top). The composer draws «Модель» only
-with more than one model and «Рівень роздумів» only with more than one level,
-with «Сильніша модель і вищий рівень відповідають довше і швидше витрачають
-бюджет.» under them, and keeps the last pick per person in the browser
-(`assistant:pick:<card id>`, a refused store keeps it for the page only). The
-pick is settled against `choices` on every render, so a model the card took
-away falls back to the default. A question names a pair only when the pickers
-are drawn; one that names none is today's request byte for byte.
+**The price of an answer** (A3) is stored on `assistant_messages.cost_usd`
+when it ends, from the usage of every request it made: each entry of
+`usage.iterations` priced at its own model (a server-side fallback answered by
+Opus 5 is priced as Opus 5, `assistant_catalog.OTHER_PRICES` for the models
+that are not rows), without iterations the top-level usage at the model that
+answered, plus $0,01 a web search. A model with no price at all leaves the
+answer's price empty and adds nothing to the day. The day's dollars are
+`assistant_usage_days.cost_usd`; the month is their sum over the Kyiv month.
 
-`assistant_models.resolve` checks every asked pair on the server: an unknown
-model or a level its model lacks is a 422 «Такої моделі асистент не знає…» /
-«Модель … не має такого рівня роздумів…», a pair outside the person's
-allowance a 403 that names it and the repair. Nothing is stored before. The
-answer's row gets the table's own ids (`model`, `effort`) at the accept, and
-the request is built from the row: `model`, `output_config.effort` (GA, no
-beta), `max_tokens` by the level, and no `thinking` field (all three models
-run adaptive thinking when it is omitted; an explicit disable is a 400 on
-each). The server-side fallback keeps its `"default"` form. The HTTP client's
-timeout and the wait are both the row's limit. Under the answer its pair is
-drawn as «Opus 5.5 · високий»; an answer made before has none.
+**The month** (A5): «Ліміт на місяць, $», $60 by default. The first answer
+that brings the month to 80 % sends one Telegram line to the holders of
+«Налаштовує асистента» (claimed once a month in `warned_month`, atomically).
+From 100 % «Інженерні рішення» and «Найскладніші задачі» are refused with 429
+«Гроші асистента на цей місяць витрачено: … зупинено до 1 числа…»;
+«Повсякденні задачі» answer on until 120 %, then they stop too.
 
-**The card.** «Моделі для всіх» are ticks over the table, the card's own model
-always ticked and not untickable (the list stores the others);
-«Найвищий рівень для всіх» is one of the five levels. A save that does not
-send the two fields keeps them (an older tab). The schema holds the same:
-`ck_assistant_settings_model`, `ck_assistant_settings_public_models`,
-`ck_assistant_settings_public_effort`, and `ck_assistant_messages_effort`
-(a level only on an answer, beside its model).
+**A newer model with one press** (A4, «ПМ-3d», `services/assistant_upgrade.py`).
+At 07:20 the job «Асистент: нові моделі» makes one free request to the Models
+API (`GET /v1/models`). A model of a preset's family whose name
+(`claude-<family>-<major>[-<minor>]`) is newer than the current one, listed
+active, is added without prices and not current, and the programmer gets one
+Telegram line; a name with a date suffix or any other shape is never taken.
+Nothing moves by itself. The card shows «Вийшла …» with the prices prefilled
+from the current model; «Перевірити і перейти» stores the confirmed prices,
+sends ONE trial question in the shape of a real one (the system blocks, the
+panel's tools, the preset's level and length, streamed where the preset
+streams, at most 120 s) and moves the family's current model only when it was
+answered (not refused, no error). Otherwise the row keeps why («…Лишається
+Opus 5.5.») and the card says it. The trial is billed like an answer and its
+price is added to the day. A model outside `FALLBACK_MODELS` is asked
+without the server-side fallback until that list names it in a release.
 
-The month's spend stays one number for every model: the token budget, the
-questions a day and the searches a day are not per model.
+**The composer's lines** (A2) are the median price and time of the preset's
+last 20 answers with a price; with fewer than 3, «Ціну покажемо після перших
+трьох відповідей». «У N разів дорожче» compares with «Повсякденні задачі» and
+is drawn from 2 times up.
 
 ## Not in v1
 

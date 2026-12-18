@@ -3,17 +3,17 @@
 The shape of one question (D9):
 
 1. `ask` refuses or stores. Refused before anything is written: no key, a
-   phone-shaped string, the person's questions for today, the plant's tokens
-   for the month. Otherwise the question and an empty answer row are written
+   phone-shaped string, the person's questions for today, the month's money
+   («ПМ-3» A5). Otherwise the question and an empty answer row are written
    in one transaction and the route answers at once.
 2. `start` runs `answer` in a task of its own, with its own session (the
    `label_run` shape): it reads the key, builds the prompt, and talks to the
    API in at most `MAX_TOOL_ROUNDS` rounds of tools, `MAX_TOKENS` per request,
    `TIMEOUT_SECONDS` for the whole answer. While a tool runs, the answer row
    says what is being read; the page polls the thread and shows it.
-3. The answer row ends `done` with its text and the token counts, or `failed`
-   with `no_key`, `unavailable` or `web_off` -- the page turns each into its
-   sentence.
+3. The answer row ends `done` with its text, the token counts and its price,
+   or `failed` with `no_key`, `unavailable` or `web_off` -- the page turns
+   each into its sentence.
 4. An answer whose process died under it (a deploy, a restart) would stay
    `pending` for ever, its thread refusing questions and the page polling.
    `sweep_stale` fails every answer pending longer than twice its own limit:
@@ -41,12 +41,16 @@ A web answer never sees a panel turn (P-197 D2): its history is the thread's
 web pairs only, so an answer that read the plant's figures never rides into
 a request whose search queries leave the plant.
 
-The model and the level of thought («ПМ-2e», P-198 D2): a question may name
-a pair, checked by `assistant_models.resolve` against the code's one table and
-the asker's allowance, and written on the answer row when it is accepted.
-Absent, the pair is the card's model at «Середній», which is today's request.
-The answer's request, its time limit (the HTTP client's and the `wait_for`
-around it) and the sweep all read the row's own pair.
+The presets («ПМ-3», P-214 A1): a question names one of three, the
+everyday one when it names none. Its family is resolved to the current model of
+`assistant_models` when the question is accepted, and the answer row keeps the
+preset, the model id and the level. The answer's request, its time limit (the
+HTTP client's and the `wait_for` around it) and the sweep read the row's own.
+The two upper levels ask for 32 000 tokens and go out streamed (A8). The
+answer's price is reckoned from the usage of every request of it and stored
+on the row and the day (`assistant_catalog.cost`, A3); the month's limit in
+dollars stops the two dearer presets at 100 % and the first at 120 %, and its
+80 % sends one Telegram line to the holders of `manage_assistant` (A5).
 
 What leaves the plant (D5, `docs/assistant.md`): the instructions, the manual,
 the latest «Нововведення» lines, the person's own words in this thread (a web
@@ -69,8 +73,10 @@ own content is appended unchanged between tool rounds.
 
 import asyncio
 import contextlib
+import html
 import re
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -88,7 +94,14 @@ from core.security import permissions_for
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AssistantMessage, AssistantThread, Worker
-from services import assistant_settings, assistant_tools, changes
+from services import (
+    assistant_catalog,
+    assistant_settings,
+    assistant_tools,
+    changes,
+    role_service,
+    telegram_service,
+)
 from services.norms_service import day_bounds
 
 _ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -104,30 +117,27 @@ ROUTES_FILE = DATA_DIR / "routes.json"
 open_session = AsyncSessionLocal
 
 MAX_TOOL_ROUNDS = 4
-# Today's pair, the card's default model at «Середній» («ПМ-2e»): its request's
-# output ceiling and the answer's limit. Every other pair reads its own from
-# `core/assistant_models.py`; these name today's for the docs and the tests.
-MAX_TOKENS = assistant_models.MAX_TOKENS[assistant_models.DEFAULT_LEVEL]
-TIMEOUT_SECONDS = assistant_models.limit_seconds(
-    assistant_models.DEFAULT_MODEL, assistant_models.DEFAULT_LEVEL, web=False
-)
+# The first preset's request: its output ceiling and the answer's limit. The
+# other presets read their own from `core/assistant_models.py`; these name the
+# default's for the docs and the tests.
+_DEFAULT = assistant_models.BY_PRESET[assistant_models.DEFAULT_PRESET]
+MAX_TOKENS = assistant_models.MAX_TOKENS[_DEFAULT.effort]
+TIMEOUT_SECONDS = assistant_models.limit_seconds(_DEFAULT.id, web=False)
 # Twice the answer's own limit: no live task can still be making an answer
 # this old, so one this old belonged to a process that is gone.
 STALE_AFTER = timedelta(seconds=2 * TIMEOUT_SECONDS)
 # An answer that searches the internet («ПМ-2b»): the searches run inside the
 # service's own request, and a long turn comes back as `pause_turn` to be
 # continued, all inside this one limit.
-WEB_TIMEOUT_SECONDS = assistant_models.limit_seconds(
-    assistant_models.DEFAULT_MODEL, assistant_models.DEFAULT_LEVEL, web=True
-)
+WEB_TIMEOUT_SECONDS = assistant_models.limit_seconds(_DEFAULT.id, web=True)
 WEB_STALE_AFTER = timedelta(seconds=2 * WEB_TIMEOUT_SECONDS)
 # The youngest a pending answer can be and still be stale: twice the
-# shortest limit any pair, or a row with none, has.
+# shortest limit any preset, or a row with none, has.
 YOUNGEST_STALE = timedelta(
     seconds=2
     * min(
         assistant_models.LEGACY_SECONDS,
-        *(min(model.limits.values()) for model in assistant_models.MODELS),
+        *(preset.seconds for preset in assistant_models.PRESETS),
     )
 )
 # `pause_turn` continuations of one answer; past it, what was written stands.
@@ -171,6 +181,28 @@ WEB_LIMIT = (
     "Ліміт пошуків в інтернеті на сьогодні вичерпано. Запитайте з пошуком «У панелі» або завтра."
 )
 WEB_READING = "Шукаю в інтернеті…"
+# «ПМ-3» (A5): the month's limit and the third preset's own count a day.
+MONTH_STOPPED = (
+    "Гроші асистента на цей місяць витрачено: «Інженерні рішення» і «Найскладніші задачі» "
+    "зупинено до 1 числа. «Повсякденні задачі» відповідають далі."
+)
+MONTH_OVER = (
+    "Гроші асистента на цей місяць витрачено: асистент знову відповідатиме з 1 числа. "
+    "Ліміт змінюють на «Система», картка «Асистент»."
+)
+HARDEST_LIMIT = (
+    "«Найскладніші задачі» на сьогодні вичерпано: {count} на людину за день. "
+    "Виберіть «Інженерні рішення» або запитайте завтра."
+)
+NO_MODEL = (
+    "Для набору «{name}» не вибрано модель. Того, хто налаштовує асистента, попросіть "
+    "відкрити «Система», картку «Асистент»."
+)
+WARNING = (
+    "Асистент: цього місяця витрачено ${spent} з ${limit} ({share} %). На 100 % "
+    "зупиняться «Інженерні рішення» і «Найскладніші задачі». Ліміт змінюють на «Система», "
+    "картка «Асистент»."
+)
 
 ERROR_NO_KEY = "no_key"
 ERROR_UNAVAILABLE = "unavailable"
@@ -385,6 +417,27 @@ async def _questions_today(db: AsyncSession, worker_id: int) -> int:
     )
 
 
+async def _preset_today(db: AsyncSession, worker_id: int, preset: str) -> int:
+    """The person's answers of this preset asked today, failed ones included."""
+    first, last = day_bounds(today_kyiv())
+    return int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(AssistantMessage)
+                .join(AssistantThread, AssistantThread.id == AssistantMessage.thread_id)
+                .where(
+                    AssistantThread.worker_id == worker_id,
+                    AssistantMessage.role == "assistant",
+                    AssistantMessage.preset == preset,
+                    AssistantMessage.created_at >= first,
+                    AssistantMessage.created_at < last,
+                )
+            )
+        ).scalar_one()
+    )
+
+
 async def _pending_of(db: AsyncSession, worker_id: int) -> bool:
     """Whether any of the person's answers is still being made, in any thread.
 
@@ -422,40 +475,61 @@ async def _own_thread(db: AsyncSession, worker_id: int, thread_id: int) -> Assis
 
 
 def can_manage(person: Worker) -> bool:
-    """Whether the person may pick any pair of the table: the card's own right."""
+    """Whether the person may set the assistant up: the card's own right."""
     return Permission.MANAGE_ASSISTANT in permissions_for(person)
 
 
-def choices(settings: assistant_settings.Settings, manager: bool) -> dict[str, Any]:
-    """What the composer may offer this person, and the pair it starts on («ПМ-2e»)."""
-    picks = assistant_models.allowance(
-        settings.model, list(settings.public_models), settings.public_max_effort, manager
-    )
-    model, effort = assistant_models.default_pair(settings.model, picks)
-    return {
-        "models": [
+def _stopped(preset: str, spent: Decimal, limit: Decimal) -> bool:
+    """Whether the month's money has stopped this preset (A5)."""
+    if preset in assistant_models.STOPPED_AT_LIMIT:
+        return spent >= limit
+    return spent >= limit * assistant_settings.EVERYDAY_SHARE
+
+
+async def presets_view(
+    db: AsyncSession, settings: assistant_settings.Settings
+) -> list[dict[str, Any]]:
+    """The composer's three presets: the model each runs on, its price and time lines (A2).
+
+    The price and the time are the medians of the preset's last answers,
+    given from the third answer on; `times` is how many times dearer than the
+    first preset, counted from the two medians and given from 2 up. A preset
+    the month's money has stopped, or whose family has no current model, says
+    so in `stopped`.
+    """
+    current = await assistant_catalog.current_models(db)
+    stats = await assistant_catalog.preset_stats(db)
+    spent = await assistant_settings.month_cost(db)
+
+    def median(preset_id: str, field: str) -> float | None:
+        known = stats.get(preset_id)
+        if known is None or known["answers"] < assistant_catalog.FEWEST:
+            return None
+        return cast(float | None, known[field])
+
+    base = median(assistant_models.BASE_PRESET, "median_usd")
+    views: list[dict[str, Any]] = []
+    for preset in assistant_models.PRESETS:
+        model = current.get(preset.family)
+        price = median(preset.id, "median_usd")
+        views.append(
             {
-                "id": model_row.id,
-                "name": model_row.name,
-                "levels": [
-                    {"id": level, "name": assistant_models.LEVEL_NAMES[level]} for level in levels
-                ],
+                "id": preset.id,
+                "name": preset.name,
+                "model": model.name if model is not None else None,
+                "answers": int(stats.get(preset.id, {}).get("answers", 0)),
+                "median_usd": price,
+                "median_seconds": median(preset.id, "median_seconds"),
+                "times": (
+                    assistant_catalog.times_dearer(price, base)
+                    if preset.id != assistant_models.BASE_PRESET
+                    else None
+                ),
+                "limit_seconds": preset.seconds,
+                "stopped": model is None or _stopped(preset.id, spent, settings.monthly_usd_limit),
             }
-            for model_row, levels in picks
-        ],
-        "default": {"model": model, "effort": effort},
-    }
-
-
-def table_view() -> dict[str, Any]:
-    """The whole table, for the «Система» card's «Модель» and its two pick fields."""
-    return {
-        "models": [{"id": model.id, "name": model.name} for model in assistant_models.MODELS],
-        "levels": [
-            {"id": level, "name": assistant_models.LEVEL_NAMES[level]}
-            for level in assistant_models.LEVELS
-        ],
-    }
+        )
+    return views
 
 
 async def ask(
@@ -464,8 +538,7 @@ async def ask(
     text: str,
     thread_id: int | None,
     source: str = assistant_tools.SOURCE_PANEL,
-    model: str | None = None,
-    effort: str | None = None,
+    preset: str | None = None,
 ) -> tuple[AssistantThread, AssistantMessage, AssistantMessage, int]:
     """Check, then store the question and its empty answer. No commit -- the route commits.
 
@@ -474,10 +547,22 @@ async def ask(
     before anything is stored, while the switch is off or the plant has no
     search left for it today (P-195.4, P-197 D3).
 
-    `model` and `effort` are the composer's pick, either may be absent
-    («ПМ-2e»): checked against the table and the asker's allowance before
-    anything is stored, and the checked pair is written on the answer row.
+    `preset` is the composer's choice («ПМ-3» A1), the only thing the client
+    names: the model and the level come from the preset and the table, never
+    from the request. An unknown or missing preset is refused before anything
+    is read or sent, never taken for another. The family is resolved to the
+    current model here, and the preset, the model id and the level are written
+    on the answer row. The month's money stops the two dearer presets at the
+    limit and the first at 120 % of it; «Найскладніші задачі» also have their
+    own count a day per person (A5), both counted from the stored rows.
     """
+    # Every holder of `use_assistant` may ask with any of the three presets:
+    # the owner's decision (P-214, answer 1 b of 15.12.2026), so there is no
+    # per-person allowance here. The guard is the month's dollar limit and
+    # the daily caps below, all enforced on the server.
+    chosen = assistant_models.BY_PRESET.get(preset) if preset else None
+    if chosen is None:
+        raise ValidationError(assistant_models.UNKNOWN_PRESET, code="preset")
     question = text.strip()
     if not question:
         raise ValidationError("Напишіть питання.")
@@ -491,19 +576,22 @@ async def ask(
     # One person's two tabs must not both slip under the day's limit.
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("assistant_ask"), asker.id)))
     settings = await assistant_settings.load(db)
-    made_with = assistant_models.resolve(
-        settings.model,
-        list(settings.public_models),
-        settings.public_max_effort,
-        can_manage(asker),
-        model,
-        effort,
-    )
+    model = (await assistant_catalog.current_models(db)).get(chosen.family)
+    if model is None:
+        raise ConflictError(NO_MODEL.format(name=chosen.name), code="no_model")
     if await _questions_today(db, asker.id) >= settings.questions_per_day:
         raise LimitReachedError(LIMIT, code="limit")
-    month = await assistant_settings.month_usage(db)
-    if month["billed_tokens"] >= settings.monthly_token_budget:
-        raise LimitReachedError(LIMIT, code="limit")
+    if (
+        chosen.id == assistant_models.COUNTED_PRESET
+        and await _preset_today(db, asker.id, chosen.id) >= settings.hardest_per_day
+    ):
+        raise LimitReachedError(
+            HARDEST_LIMIT.format(count=settings.hardest_per_day), code="hardest_limit"
+        )
+    spent = await assistant_settings.month_cost(db)
+    if _stopped(chosen.id, spent, settings.monthly_usd_limit):
+        stopped = chosen.id in assistant_models.STOPPED_AT_LIMIT
+        raise LimitReachedError(MONTH_STOPPED if stopped else MONTH_OVER, code="month_limit")
     searches = 0
     if source == assistant_tools.SOURCE_WEB:
         if not settings.web_search_enabled:
@@ -541,8 +629,9 @@ async def ask(
         role="assistant",
         status="pending",
         created_at=now,
-        model=made_with[0],
-        effort=made_with[1],
+        model=model.id,
+        effort=chosen.effort,
+        preset=chosen.id,
     )
     db.add(answer)
     await db.flush()
@@ -676,21 +765,42 @@ def _field(item: Any, name: str) -> Any:
 
 
 class _Usage:
-    def __init__(self) -> None:
+    """What an answer's requests spent, attempt by attempt (`assistant_catalog`).
+
+    `model` is the model the answer asked for; a request answered after a
+    fallback reports its attempts in `usage.iterations`, each billed at its
+    own model's rates, and the token counts are the sum of the attempts.
+    """
+
+    def __init__(self, model: str = "") -> None:
+        self.model = model
         self.input = self.output = self.cache_read = self.cache_write = 0
         self.web_searches = 0
+        self.attempts: list[assistant_catalog.Attempt] = []
 
     def add(self, response: Any) -> None:
         usage = response.usage
-        self.input += int(getattr(usage, "input_tokens", 0) or 0)
-        self.output += int(getattr(usage, "output_tokens", 0) or 0)
-        self.cache_read += int(getattr(usage, "cache_read_input_tokens", 0) or 0)
-        self.cache_write += int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+        attempts = assistant_catalog.attempts_of(response, self.model)
+        self.attempts.extend(attempts)
+        self.input += sum(attempt.input for attempt in attempts)
+        self.output += sum(attempt.output for attempt in attempts)
+        self.cache_read += sum(attempt.cache_read for attempt in attempts)
+        self.cache_write += sum(attempt.cache_write for attempt in attempts)
         # The searches the service ran in this request, as its usage counts
         # them (`usage.server_tool_use.web_search_requests`); never counted
         # from the blocks, which a refused search also produces.
         server = getattr(usage, "server_tool_use", None)
         self.web_searches += int(_field(server, "web_search_requests") or 0) if server else 0
+
+    async def cost(self, db: AsyncSession) -> Decimal | None:
+        """The answer's price in dollars, from the table's prices of every model in it."""
+        if not self.attempts and not self.web_searches:
+            return Decimal(0)
+        models = {attempt.model for attempt in self.attempts} | {self.model}
+        prices = await assistant_catalog.known_prices(db, models)
+        return assistant_catalog.cost(
+            self.attempts, self.web_searches, prices, prices.get(self.model)
+        )
 
 
 async def _create(
@@ -703,7 +813,9 @@ async def _create(
 ) -> Any:
     """One request. `thinking` is never named: on every model of the table an
     omitted one runs adaptive, and `output_config.effort` is the one control
-    (the `claude-api` skill, «Thinking & Effort»)."""
+    (the `claude-api` skill, «Thinking & Effort»). A request of the two upper
+    levels asks for 32 000 tokens and is streamed (A8): the SDK refuses to
+    wait that long for a plain one, and the final message is the same object."""
     request: dict[str, Any] = {
         "model": model,
         "max_tokens": assistant_models.MAX_TOKENS[effort],
@@ -712,7 +824,16 @@ async def _create(
         "messages": messages,
         "output_config": {"effort": effort},
     }
-    if model in FALLBACK_MODELS:
+    fallback = model in FALLBACK_MODELS
+    if assistant_models.streamed(effort):
+        manager = (
+            client.beta.messages.stream(**request, betas=[FALLBACK_BETA], fallbacks="default")
+            if fallback
+            else client.messages.stream(**request)
+        )
+        async with manager as stream:
+            return await stream.get_final_message()
+    if fallback:
         return await client.beta.messages.create(
             **request, betas=[FALLBACK_BETA], fallbacks="default"
         )
@@ -916,15 +1037,18 @@ async def _finish(
         values.update(status="done", text=text, error_code=None, sources=sources)
     else:
         values.update(status="failed", error_code=error or ERROR_UNAVAILABLE)
-    # The pair stays as the accept wrote it («ПМ-2e»): the line under the
-    # answer and the card's money line read what was asked for.
+    # The preset, the model and the level stay as the accept wrote them; the
+    # price is reckoned once, here, and never again (A3).
+    price: Decimal | None = None
     if usage is not None:
+        price = await usage.cost(db)
         values.update(
             input_tokens=usage.input,
             output_tokens=usage.output,
             cache_read_tokens=usage.cache_read,
             cache_write_tokens=usage.cache_write,
             web_searches=usage.web_searches,
+            cost_usd=price,
         )
     thread_id = (
         await db.execute(
@@ -946,8 +1070,44 @@ async def _finish(
             cache_read_tokens=usage.cache_read,
             cache_write_tokens=usage.cache_write,
             web_searches=usage.web_searches,
+            cost_usd=price or Decimal(0),
         )
     await db.commit()
+    if price:
+        await _warn_near_limit(db)
+
+
+async def _warn_near_limit(db: AsyncSession) -> None:
+    """At 80 % of the month's limit, one Telegram line to the holders of `manage_assistant`.
+
+    Once a month: `claim_warning` marks the month in the same statement that
+    finds it unmarked. A failure here is logged and never fails the answer.
+    """
+    try:
+        settings = await assistant_settings.load(db)
+        spent = await assistant_settings.month_cost(db)
+        limit = settings.monthly_usd_limit
+        if spent < limit * assistant_settings.WARN_SHARE:
+            return
+        if not await assistant_settings.claim_warning(
+            db, assistant_settings.month_start(today_kyiv())
+        ):
+            return
+        await db.commit()
+        holders = await role_service.workers_with_permission(db, Permission.MANAGE_ASSISTANT)
+        chats = {str(person.tg_chat_id) for person in holders if person.tg_chat_id}
+        share = int(spent * 100 / limit)
+        text = WARNING.format(spent=_dollars(spent), limit=_dollars(limit), share=share)
+        await telegram_service.notify_chats(chats, html.escape(text, quote=False))
+    except Exception:
+        with contextlib.suppress(Exception):
+            await db.rollback()
+        logger.exception("[ASSISTANT] The month's 80 % notice was not sent")
+
+
+def _dollars(value: Decimal) -> str:
+    """«12,40» for a sum in dollars, as a person reads it."""
+    return f"{value.quantize(Decimal('0.01'))}".replace(".", ",")
 
 
 async def answer(answer_id: int, searches: int = 0) -> None:
@@ -970,7 +1130,6 @@ async def answer(answer_id: int, searches: int = 0) -> None:
             if key is None:
                 await _finish(db, answer_id, text=None, error=ERROR_NO_KEY)
                 return
-            settings = await assistant_settings.load(db)
             question, asked_source = (
                 await db.execute(
                     select(AssistantMessage.text, AssistantMessage.source)
@@ -985,10 +1144,10 @@ async def answer(answer_id: int, searches: int = 0) -> None:
             ).one()
             source = asked_source or assistant_tools.SOURCE_PANEL
             web = source == assistant_tools.SOURCE_WEB
-            # The pair the accept checked and wrote; a row without one (a
-            # question accepted before «ПМ-2e» and still pending) is today's.
-            model, effort = _pair_of(row, settings)
-            limit = assistant_models.limit_seconds(row.model, row.effort, web)
+            # The model and the level the accept resolved and wrote.
+            model, effort = _pair_of(row)
+            usage.model = model
+            limit = assistant_models.limit_seconds(row.preset, web)
             messages = await _history(db, thread.id, before=answer_id, source=source)
             messages.append(
                 {"role": "user", "content": f"Сьогодні {today_kyiv().isoformat()}.\n\n{question}"}
@@ -1031,13 +1190,18 @@ async def answer(answer_id: int, searches: int = 0) -> None:
             await _fail_quietly(db, answer_id, usage)
 
 
-def _pair_of(row: AssistantMessage, settings: assistant_settings.Settings) -> tuple[str, str]:
-    """The model and the level an answer row is made with, from the table only."""
-    known = assistant_models.BY_ID.get(row.model or "")
-    effort = row.effort
-    if known is not None and effort is not None and effort in known.limits:
-        return known.id, effort
-    return settings.model, assistant_models.DEFAULT_LEVEL
+def _pair_of(row: AssistantMessage) -> tuple[str, str]:
+    """The model and the level an answer row is made with, as the accept wrote them.
+
+    A row without them (accepted before «ПМ-2e» and still pending) is made
+    with the first preset's family at today's default level.
+    """
+    model = row.model if row.model and assistant_models.MODEL_ID.match(row.model) else None
+    effort = row.effort if row.effort in assistant_models.LEVELS else None
+    return (
+        model or "claude-sonnet-5-5",
+        effort or assistant_models.DEFAULT_LEVEL,
+    )
 
 
 def _search_refused(exc: anthropic.BadRequestError) -> bool:
@@ -1076,15 +1240,33 @@ def message_view(message: AssistantMessage) -> dict[str, Any]:
         "source": message.source,
         "sources": message.sources,
         "web_searches": message.web_searches,
-        # «ПМ-2e»: «Opus 5.5 · високий» under an answer; None on a question and
-        # on an answer from before the pair was kept.
+        # «ПМ-2e»: «Opus 5.5 · високий» under an answer of before «ПМ-3»; None
+        # on a question and on an answer asked with a preset, which has its
+        # own line below.
         "made_with": (
             assistant_models.made_with(message.model, message.effort)
-            if message.role == "assistant"
+            if message.role == "assistant" and message.preset is None
             else None
         ),
+        # «ПМ-3» (A3): «Інженерні рішення · 1 хв 34 с · $0,21» under an answer.
+        "preset": message.preset,
+        "preset_name": _preset_name(message.preset),
+        "cost_usd": float(message.cost_usd) if message.cost_usd is not None else None,
+        "seconds": _seconds(message),
         "created_at": message.created_at.isoformat() if message.created_at else None,
     }
+
+
+def _preset_name(preset: str | None) -> str | None:
+    known = assistant_models.BY_PRESET.get(preset or "")
+    return known.name if known is not None else None
+
+
+def _seconds(message: AssistantMessage) -> int | None:
+    """How long the person waited for this answer, in whole seconds."""
+    if message.role != "assistant" or message.answered_at is None or message.created_at is None:
+        return None
+    return max(0, int((message.answered_at - message.created_at).total_seconds()))
 
 
 async def list_threads(db: AsyncSession, worker_id: int) -> list[dict[str, Any]]:
@@ -1200,10 +1382,10 @@ async def purge_old_conversations() -> None:
 async def sweep_stale(db: AsyncSession) -> int:
     """Fail every answer pending longer than twice its own limit; how many. No commit.
 
-    The limit is the row's own («ПМ-2e»): its pair's in the code's table, plus
-    the internet's share when its question asked for the internet (read from
-    the question, the thread's last one before the answer); a row without a
-    pair has today's, `STALE_AFTER` or `WEB_STALE_AFTER`. A pending answer is
+    The limit is the row's own («ПМ-3»): its preset's, plus the internet's
+    share when its question asked for the internet (read from the question,
+    the thread's last one before the answer); a row without a preset has
+    `LEGACY_SECONDS`. A pending answer is
     one per person, so the few old enough to be candidates are read and each
     is weighed against its own limit.
 
@@ -1217,8 +1399,7 @@ async def sweep_stale(db: AsyncSession) -> int:
         await db.execute(
             select(
                 AssistantMessage.id,
-                AssistantMessage.model,
-                AssistantMessage.effort,
+                AssistantMessage.preset,
                 AssistantMessage.created_at,
                 _asked_source().label("asked_source"),
             ).where(
@@ -1230,7 +1411,7 @@ async def sweep_stale(db: AsyncSession) -> int:
     stale: list[int] = []
     for row in candidates:
         web = row.asked_source == assistant_tools.SOURCE_WEB
-        limit = assistant_models.limit_seconds(row.model, row.effort, web)
+        limit = assistant_models.limit_seconds(row.preset, web)
         if row.created_at < now - timedelta(seconds=2 * limit):
             stale.append(row.id)
     if not stale:
