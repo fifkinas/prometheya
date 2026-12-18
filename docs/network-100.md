@@ -266,6 +266,21 @@ The dry run on 28.10.2026 (5 stations, 60 s, both phases, work at ×10) proved t
 staging cookie, the `lt_*` tables, scans and verdicts accepted, every socket open — before any
 full-size run.
 
+The full run on 18.12.2026 22:15-22:30 Kyiv (main 5ce409a3, 200 stations 60/60/60/20, 900 s, both
+phases, plant pace, against a fresh copy of the live data; the report is kept off the repo because
+the run directory held the copy's cookie): 14 314 requests, no network error, no 5xx, 200 sockets
+open the whole window with no refusal and no drop, 711 scans and verdicts accepted, none refused. p95
+by route: the station view 233 ms, its orders 190 ms, scans 101-142 ms, the PC beat 102 ms, a label
+run (`POST /production/units`) 409 ms - the slowest, 62 calls; p99 of the view 364 ms, its worst 590
+ms. Three label runs met the harness's shared printer busy (409), as the queue rule says they must.
+The server: load average 0.73 mean, 1.28 at worst of 4 threads; at least 4.2 GB free; the production
+backend beside it stayed at 1.3 % CPU. The uplink carried at most 244 kbit/s in and 562 kbit/s out at
+-59 dBm. Against T7 below the run passes on latency, sockets and errors, and the machine passes on CPU;
+the one uvicorn process (one worker, the scheduler rule) averaged 42 % of a core and touched 100 % in
+peaks. That process, not the box, is the next ceiling: at the same pace it saturates somewhere past
+400 stations, so the run at 500 waits for a design that lets the web process have several workers
+(the scheduler moved out of it).
+
 ## What the owner owes before this is ordered
 
 1. Three laser measurements: rack → soldering switch, rack → welding switch, rack → second hall.
