@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url';
 
 import { chromium, expect, test, type Browser, type Page } from '@playwright/test';
 
+import type { TrendPeriod } from '../src/api/orderInsight.api.ts';
 import { changes } from '../src/features/panel-overview/overviewFixtures.ts';
+import { trend } from '../src/test/orderTrend.ts';
 import { orderArticle, orderDetail, orderItem, stockLine } from '../src/test/orders.ts';
 
 /**
@@ -14,13 +16,14 @@ import { orderArticle, orderDetail, orderItem, stockLine } from '../src/test/ord
  * answer still computing, a clean answer, a short shelf, a term the plant
  * cannot make and the same after its offered term, no term, cards without
  * components («unknown», the plant today), the two refusals and the edit page.
- * Wave 2 adds a restored draft (A7), the files with a note (A8), the order
- * page's «Повторити замовлення» and its in-place question (A10), «Термін»
- * empty, filled and unreadable, and the field in a browser that is not
- * Ukrainian (`termin-en`).
+ * Wave 2 adds a draft opened again (A7; since «ЗВ-8» from «Чернетки», kept on
+ * the server), the files with a note (A8), the order page's
+ * «Повторити замовлення» (A10), «Термін» empty, filled and unreadable, and
+ * the field in a browser that is not Ukrainian (`termin-en`).
  *
  * Run by `npm run e2e:fit` (e2e/fit.config.ts): no backend. Every `/api/`
- * request is answered here; `POST /orders/check` answers by the case.
+ * request is answered here, the orders board's counts and trend too;
+ * `POST /orders/check` answers by the case.
  *
  * Each case asserts that the page does not scroll sideways and that no text
  * box of the form spills out of its column, writes the numbers into
@@ -244,8 +247,11 @@ async function openForm(
         edit?: boolean;
         /** Open the order page of № 12 instead of a form. */
         order?: boolean;
-        /** A draft kept by the signed-in card (`worker_pk` 1) before the page loads. */
-        draft?: object;
+        /**
+         * «ЗВ-8»: the server keeps this draft of the signed-in card, and the form
+         * is opened from «Чернетки» by «Продовжити».
+         */
+        draft?: ReturnType<typeof keptDraft>;
         /** A store that refuses the draft (blocked site data). */
         blockStore?: boolean;
         locale?: string;
@@ -278,14 +284,7 @@ async function openForm(
         });
     }
     await page.clock.setFixedTime(new Date(NOW));
-    if (opts.draft)
-        await page.addInitScript((draft) => {
-            try {
-                window.localStorage.setItem('orders:draft:1', JSON.stringify(draft));
-            } catch {
-                /* a blocked store keeps no draft */
-            }
-        }, opts.draft);
+    const kept = opts.draft;
     if (opts.blockStore)
         await page.addInitScript(() => {
             const proto = Storage.prototype;
@@ -323,27 +322,61 @@ async function openForm(
                 case '/api/v1/changes':
                     return json(changes());
                 case '/api/v1/orders':
-                    // The server refuses a term gone by; the case types one (PAST_TERM).
-                    if (request.method() === 'POST' && opts.refuse) {
+                    if (request.method() === 'POST') {
+                        // The server refuses a term gone by; the case types one (PAST_TERM).
                         const body = (request.postDataJSON() ?? {}) as { due_date?: string | null };
-                        if (body.due_date && body.due_date < NOW.slice(0, 10))
+                        if (opts.refuse && body.due_date && body.due_date < NOW.slice(0, 10))
                             return route.fulfill({ status: 422, json: TERM_REFUSAL });
+                        return json(envelope(EDITED));
                     }
-                    return json(envelope([EDITED]));
+                    // The board «В роботі» holds № 12; the closed lists are empty.
+                    return json(
+                        envelope(url.searchParams.get('status') === 'placed' ? [EDITED] : []),
+                    );
+                case '/api/v1/orders/counts':
+                    return json(
+                        envelope({
+                            placed: 1,
+                            shipped: 0,
+                            cancelled: 0,
+                            archived: 0,
+                            drafts: kept ? 1 : 0,
+                        }),
+                    );
+                case '/api/v1/order-drafts':
+                    return json(envelope(kept ? [draftRow(kept)] : []));
                 case '/api/v1/orders/12':
                     return json(envelope(EDITED));
+                case '/api/v1/order-insight/trend':
+                    // «ЗВ-13»: the board reads the day's trend beside its rows.
+                    return json(
+                        envelope(
+                            trend({
+                                period: (url.searchParams.get('period') ?? 'day') as TrendPeriod,
+                            }),
+                        ),
+                    );
                 case '/api/v1/orders/articles':
                     return json(envelope(ARTICLES));
                 case '/api/v1/orders/customers':
                     return json(envelope(['ТОВ «Дніпро-Енерго»', 'ФОП Савчук']));
                 case '/api/v1/orders/check': {
-                    // Held: the answer is still being computed, «Очікуйте — рахуємо…».
+                    // Held: the answer is still being computed, «Очікуйте - рахуємо…».
                     if (kind === 'hold') return undefined;
                     const body = (request.postDataJSON() ?? {}) as { due_date?: string | null };
                     return json(envelope(check(kind, body.due_date ?? null)));
                 }
-                default:
+                default: {
+                    // «ЗВ-8»: the form saves itself to the server as a draft,
+                    // under its own token, and opens one by that token.
+                    const draftPath = url.pathname.startsWith('/api/v1/order-drafts/');
+                    const token = decodeURIComponent(url.pathname.split('/').pop() ?? '');
+                    if (draftPath && request.method() === 'PUT')
+                        return json(envelope({ token, updated_at: NOW }));
+                    if (draftPath && request.method() === 'GET' && kept?.token === token)
+                        return json(envelope(kept));
                     return json(envelope([]));
+                }
             }
         },
     );
@@ -358,6 +391,12 @@ async function openForm(
         await page.getByRole('button', { name: /№\s12/ }).first().click();
         await page.getByRole('button', { name: 'Відкрити замовлення', exact: true }).click();
         if (opts.edit) await page.getByRole('button', { name: 'Виправити' }).click();
+    } else if (kept) {
+        await page
+            .getByRole('group', { name: 'Список замовлень' })
+            .getByRole('button', { name: /^Чернетки/ })
+            .click();
+        await page.getByRole('button', { name: `Продовжити: ${kept.customer}` }).click();
     } else {
         await page.getByRole('button', { name: 'Нове замовлення' }).first().click();
     }
@@ -520,6 +559,18 @@ function keptDraft(extra: object = {}) {
         files: 1,
         saved_at: '2026-11-25T12:05:00+02:00',
         ...extra,
+    };
+}
+
+/** The row «Чернетки» lists for a kept draft, as `services/order_drafts.py` answers it. */
+function draftRow(draft: ReturnType<typeof keptDraft>) {
+    return {
+        token: draft.token,
+        updated_at: draft.saved_at,
+        customer: draft.customer,
+        items: draft.lines.map((line) => `${line.article} × ${line.quantity}`).join(', '),
+        total: draft.lines.reduce((sum, line) => sum + Number(line.quantity.replace(/\D/g, '')), 0),
+        due: draft.due,
     };
 }
 
@@ -849,7 +900,7 @@ test.describe('the new form', () => {
     test('edit at 1440x900', async ({ browser }) => {
         const page = await openForm(browser, DESK.size, 'clean', { edit: true });
         await expect(page.getByRole('heading', { name: /Виправити замовлення/ })).toBeVisible();
-        await expect(page.getByText(/уже виготовлено 120 — менше вказати не можна/)).toBeVisible();
+        await expect(page.getByText(/уже виготовлено 120 - менше вказати не можна/)).toBeVisible();
         await expect(page.getByText(/^Перед ним у черзі: №\s38, №\s40/)).toBeVisible();
         const files = await page.getByText(/Що це за файл|Файли/).count();
         await shoot(page, 'edit-1440x900', [
@@ -879,12 +930,15 @@ test.describe('the new form', () => {
                 coarse: width.coarse,
                 draft: keptDraft(),
             });
-            const kept = page.getByRole('status').filter({ hasText: /Чернетка від/ });
-            await expect(kept).toContainText('Чернетка від 25.11 12:05');
+            // «ЗВ-8»: the band says only what the draft could not bring; when it
+            // was saved stands beside «Нове замовлення» («Чернетку збережено …»).
+            const kept = page.getByRole('status').filter({ hasText: /Файли доведеться/ });
             await expect(kept).toContainText('Файли доведеться вибрати знову');
             await expect(kept).toContainText(
                 'PRO-2S1P-18650-OLD більше не замовляється - рядок пропущено',
             );
+            const saved = page.getByRole('status').filter({ hasText: /^Чернетку збережено/ });
+            await expect(saved).toContainText(/^Чернетку збережено о \d\d:\d\d$/);
             // The plant is asked 600 ms after the form opens with lines.
             await expect(page.getByText('Складу вистачає').first()).toBeVisible();
             // The second button stands only in the wide layout.
@@ -898,6 +952,7 @@ test.describe('the new form', () => {
                 [
                     `restored: ${String(lines)} lines, «Термін» ${await page.getByLabel('Термін').inputValue()}`,
                     `band: «${((await kept.textContent()) ?? '').replace(/\s+/g, ' ').trim()}»`,
+                    `saved: «${((await saved.textContent()) ?? '').trim()}»`,
                     `second button: «${(back ?? '').trim()}»`,
                 ],
                 { screen: true },
@@ -999,19 +1054,18 @@ test.describe('the new form', () => {
             });
             record(`repeat-${width.name}`, [await dotLine(page)]);
             await repeat.click();
-            const asked = page.getByRole('group', { name: 'Чернетка нового замовлення' });
-            await expect(asked).toContainText('Є чернетка від 25.11 12:05');
-            const dialogs = await page.getByRole('dialog').count();
-            await asked.scrollIntoViewIfNeeded();
-            await page.screenshot({ path: path.join(OUT, `repeat-asked-${width.name}.png`) });
-            await asked.getByRole('button', { name: 'Замінити її цим замовленням' }).click();
+            // «ЗВ-8»: a person keeps many drafts, each its own row of «Чернетки»,
+            // so a repeat no longer asks about the one kept: the form opens at once.
             await expect(page.getByRole('heading', { name: 'Нове замовлення' })).toBeVisible();
+            const dialogs = await page.getByRole('dialog').count();
+            const asked = await page.getByRole('group', { name: /чернетк/i }).count();
+            expect(dialogs, 'a dialog over the repeat').toBe(0);
             await expect(
                 page.getByText(/^Без терміну замовлення стає в кінець черги/).first(),
             ).toBeVisible();
             const lines = await page.getByRole('textbox', { name: /^Кількість, шт/ }).count();
             await shoot(page, `repeat-form-${width.name}`, [
-                `asked in place, dialogs while asked: ${String(dialogs)}; after «Замінити»: ${(await asked.count()) ? 'still shown' : 'gone'}`,
+                `with a draft kept: dialogs ${String(dialogs)}, a question about the draft: ${asked ? 'SHOWN' : 'none'}`,
                 `the new form: ${String(lines)} lines, «Термін» «${await page.getByLabel('Термін').inputValue()}», «Номер замовлення у замовника» «${await page.getByLabel('Номер замовлення у замовника').inputValue()}»`,
             ]);
         });
@@ -1079,14 +1133,16 @@ test.describe('the new form', () => {
     test('a store that refuses the draft, at 1440x900', async ({ browser }) => {
         const page = await openForm(browser, DESK.size, 'clean', { blockStore: true });
         await addLine(page, '3s4p', '2700');
-        const refused = page.getByText(/^Браузер не дає зберегти чернетку/);
-        await expect(refused).toBeVisible();
+        // «ЗВ-8»: the server keeps the draft, so a browser that refuses its own
+        // copy loses nothing, and the line beside the title says it was saved.
+        const saved = page.getByRole('status').filter({ hasText: /^Чернетку збережено/ });
+        await expect(saved).toContainText('Чернетку збережено о 12:40');
         const back = await page
             .getByRole('button', { name: /^До списку/ })
             .last()
             .textContent();
         await shoot(page, 'draft-refused-1440x900', [
-            `band: «${((await refused.textContent()) ?? '').trim()}»`,
+            `saved: «${((await saved.textContent()) ?? '').trim()}»`,
             `second button: «${(back ?? '').trim()}»`,
         ]);
     });
