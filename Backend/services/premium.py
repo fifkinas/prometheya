@@ -101,33 +101,33 @@ RECEIPTS_MAX_DAYS = 92
 # their last receipt, so the receipt can still be read and voided from there.
 RECENT_RECEIPT_DAYS = 31
 
-OFF = "Премію не ввімкнено — задайте «Премія діє з»"
-COEFFICIENT_OUT_OF_RANGE = "Коефіцієнт премії — від 1,00 до 3,00"
-THRESHOLD_OUT_OF_RANGE = "«Премія від» — від 100 до 200 % норми. Введіть ціле число відсотків"
-END_NOT_YET = "Премію рахують по вчорашній день — виберіть дату не пізніше {day}"
-NOTHING_YET = "Період премії починається {start} — днів у ньому ще немає"
-NOTHING_COUNTED = "У періоді немає дня з нормою і відміченою явкою — премії немає"
-WAITING = "Явку не відмічено за {n} {days} — премія чекає"
-BELOW_GATE = "Період не вище {gate} % — премії немає; {carry} переходить далі"
+OFF = "Премію не ввімкнено - задайте «Премія діє з»"
+COEFFICIENT_OUT_OF_RANGE = "Коефіцієнт премії - від 1,00 до 3,00"
+THRESHOLD_OUT_OF_RANGE = "«Премія від» - від 100 до 200 % норми. Введіть ціле число відсотків"
+END_NOT_YET = "Премію рахують по вчорашній день - виберіть дату не пізніше {day}"
+NOTHING_YET = "Період премії починається {start} - днів у ньому ще немає"
+NOTHING_COUNTED = "У періоді немає дня з нормою і відміченою явкою - премії немає"
+WAITING = "Явку не відмічено за {n} {days} - премія чекає"
+BELOW_GATE = "Період не вище {gate} % - премії немає; {carry} переходить далі"
 CARRY_SHORT = "недобір {amount}"
 CARRY_OVER = "база {amount}"
-LESS_THAN_KOPIYKA = "Премія менша за копійку — платити нічого"
-PERCENT_TOO_HIGH = "{day}: {percent} % норми — так не буває; перевірте норму на картці виробу"
+LESS_THAN_KOPIYKA = "Премія менша за копійку - платити нічого"
+PERCENT_TOO_HIGH = "{day}: {percent} % норми - так не буває; перевірте норму на картці виробу"
 AMOUNT_MOVED = (
     "Премія змінилася, поки сторінка була відкрита: тепер {amount}. Перевірте й натисніть ще раз"
 )
 DAY_ALREADY_PAID = "Цей день уже оплачено премією: {days}"
-VOID_REASON_SHORT = "Напишіть причину анулювання — щонайменше 3 символи"
-VOID_REASON_LONG = "Причина анулювання — не довше 200 символів"
-NOTE_TOO_LONG = "Примітка до премії — не довше 500 символів"
+VOID_REASON_SHORT = "Напишіть причину анулювання - щонайменше 3 символи"
+VOID_REASON_LONG = "Причина анулювання - не довше 200 символів"
+NOTE_TOO_LONG = "Примітка до премії - не довше 500 символів"
 ALREADY_VOID = "Премію вже анульовано: {name}, {date}"
-NOT_LATEST = "Анулювати можна лише останню премію людини — спершу анулюйте премію за {period}"
-RECEIPT_NOT_FOUND = "Квитанцію премії не знайдено — оновіть сторінку"
-PERSON_NOT_FOUND = "Працівника не знайдено — картку могли видалити. Оновіть список людей"
-RECEIPTS_TOO_LONG = "Квитанції премій показують за період до 92 днів — звузьте його"
-RECEIPTS_BACKWARDS = "Початок періоду пізніше за кінець — поміняйте дати місцями"
+NOT_LATEST = "Анулювати можна лише останню премію людини - спершу анулюйте премію за {period}"
+RECEIPT_NOT_FOUND = "Квитанцію премії не знайдено - оновіть сторінку"
+PERSON_NOT_FOUND = "Працівника не знайдено - картку могли видалити. Оновіть список людей"
+RECEIPTS_TOO_LONG = "Квитанції премій показують за період до 92 днів - звузьте його"
+RECEIPTS_BACKWARDS = "Початок періоду пізніше за кінець - поміняйте дати місцями"
 PAID_DAY_REFUSAL = (
-    "День уже оплачено премією (квитанція від {receipt}): {day} у {name} — спершу анулюйте премію"
+    "День уже оплачено премією (квитанція від {receipt}): {day} у {name} - спершу анулюйте премію"
 )
 
 Kind = Literal["counted", "debit", "no_hours", "no_norm"]
@@ -169,8 +169,8 @@ def _span(first: date, last: date) -> str:
     if first == last:
         return f"{first:%d.%m}"
     if (first.year, first.month) == (last.year, last.month):
-        return f"{first:%d}–{last:%d.%m}"
-    return f"{first:%d.%m}–{last:%d.%m}"
+        return f"{first:%d}-{last:%d.%m}"
+    return f"{first:%d.%m}-{last:%d.%m}"
 
 
 @dataclass(frozen=True)
@@ -743,7 +743,7 @@ async def pay(
         shown = ", ".join(f"{day:%d.%m.%Y}" for day in already[:5])
         raise ConflictError(DAY_ALREADY_PAID.format(days=shown))
     sentence = (
-        f"Виплачено премію «{worker.full_name}» за {period.start:%d.%m.%Y}–{last:%d.%m.%Y}: "
+        f"Виплачено премію «{worker.full_name}» за {period.start:%d.%m.%Y}-{last:%d.%m.%Y}: "
         f"{hryvnia(amount)} (період {_comma(_tenth(percent), 1)} %, база {_signed(period.base)}, "
         f"× {_comma(period.coefficient)}; днів {len(settled)})"
     )
@@ -804,7 +804,7 @@ async def void(db: AsyncSession, payout_id: int, reason: str, actor: Worker) -> 
     ).scalar_one_or_none()
     if later is not None:
         raise ConflictError(
-            NOT_LATEST.format(period=f"{later.date_from:%d.%m.%Y}–{later.date_to:%d.%m.%Y}")
+            NOT_LATEST.format(period=f"{later.date_from:%d.%m.%Y}-{later.date_to:%d.%m.%Y}")
         )
     payout.voided_at = now_kyiv()
     payout.voided_by_id = actor.id
@@ -816,10 +816,10 @@ async def void(db: AsyncSession, payout_id: int, reason: str, actor: Worker) -> 
         .execution_options(synchronize_session=False)
     )
     worker = await db.get(Worker, payout.worker_id)
-    name = worker.full_name if worker is not None else "—"
+    name = worker.full_name if worker is not None else "-"
     sentence = (
-        f"Анульовано премію «{name}» за {payout.date_from:%d.%m.%Y}–{payout.date_to:%d.%m.%Y}: "
-        f"{hryvnia(payout.amount)} — {text}; дні повернуто в період"
+        f"Анульовано премію «{name}» за {payout.date_from:%d.%m.%Y}-{payout.date_to:%d.%m.%Y}: "
+        f"{hryvnia(payout.amount)} - {text}; дні повернуто в період"
     )
     _journal(db, actor, payout.worker_id, sentence)
     await db.commit()
@@ -1041,9 +1041,9 @@ async def paid_in(db: AsyncSession, start: date, end: date) -> list[PaidPremium]
     return [
         PaidPremium(
             worker_id=payout.worker_id,
-            full_name=full_name or "—",
+            full_name=full_name or "-",
             post_code=code or "",
-            post=post_label(code) if code else "—",
+            post=post_label(code) if code else "-",
             date_from=payout.date_from,
             date_to=payout.date_to,
             days_count=payout.days_count,

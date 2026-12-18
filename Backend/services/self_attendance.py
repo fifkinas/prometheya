@@ -263,7 +263,7 @@ async def mark_own_attendance(
     to Drive — the same two refusals every other timesheet writer honours.
     """
     if not may_mark_self(worker):
-        raise ForbiddenError("Відмічати власну явку вам не дозволено — зверніться до керівництва")
+        raise ForbiddenError("Відмічати власну явку вам не дозволено - зверніться до керівництва")
 
     today = today_kyiv()
     # «Х-9»: after 17:40 the day is on Drive. The card has no confirmation of

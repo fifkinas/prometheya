@@ -332,7 +332,7 @@ def _clash_detail(name: str, clash: BatteryConfig) -> str:
     if clash.name == name:
         return f"Батарея «{name}» вже існує"
     return (
-        f"Батарея «{clash.name}» вже існує — «{name}» відрізняється від неї лише великими "
+        f"Батарея «{clash.name}» вже існує - «{name}» відрізняється від неї лише великими "
         "й малими літерами. Відкрийте наявну картку або змініть назву"
     )
 
@@ -747,7 +747,7 @@ async def replace_components(
     material_ids = [line.material_id for line in components]
     if len(set(material_ids)) != len(material_ids):
         raise ValidationError(
-            "Один і той самий матеріал названо в списку двічі — залиште один рядок із потрібною кількістю"
+            "Один і той самий матеріал названо в списку двічі - залиште один рядок із потрібною кількістю"
         )
 
     # Flushed before the inserts so the deleted rows have released
@@ -797,7 +797,7 @@ async def replace_bonuses(
     posts = [line.specialization_code for line in bonuses]
     if len(set(posts)) != len(posts):
         raise ValidationError(
-            "Одну й ту саму посаду названо в списку двічі — залиште один рядок із потрібною надбавкою"
+            "Одну й ту саму посаду названо в списку двічі - залиште один рядок із потрібною надбавкою"
         )
 
     await db.execute(delete(BatteryRoleBonus).where(BatteryRoleBonus.battery_id == bat.id))
@@ -1090,7 +1090,7 @@ async def delete_battery_config(db: AsyncSession, battery_id: int, director: Wor
         more = f" і ще {len(orphans) - 5}" if len(orphans) > 5 else ""
         raise HTTPException(
             status_code=409,
-            detail=f"Картку «{name}» не можна видалити: до неї прив'язані інструкції без посади — "
+            detail=f"Картку «{name}» не можна видалити: до неї прив'язані інструкції без посади - "
             f"{shown}{more}. Прив'яжіть їх до посади або видаліть у розділі «Інструкції», "
             f"потім видаліть картку.",
         )

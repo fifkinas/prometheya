@@ -124,7 +124,7 @@ class TestWriting:
                 db, person, kind="bug", work_date=None, message="   "
             )
 
-        assert str(raised.value.detail) == "Напишіть текст — тоді звернення можна надіслати."
+        assert str(raised.value.detail) == "Напишіть текст - тоді звернення можна надіслати."
 
     async def test_two_thousand_characters_go_and_one_more_does_not(self, db, make_worker):
         person = await make_worker("worker")
@@ -2068,7 +2068,7 @@ class TestDiskFloor:
         assert len(mine) == 2
         assert disk == [
             "<b>СХОВИЩЕ ФАЙЛІВ ЗВЕРНЕНЬ</b>\n\n"
-            "На диску сервера менше 10 ГБ вільного місця — файли до звернень не приймаються."
+            "На диску сервера менше 10 ГБ вільного місця - файли до звернень не приймаються."
         ]
 
     async def test_the_free_space_is_read_with_no_transaction_open(

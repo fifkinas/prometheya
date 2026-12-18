@@ -75,7 +75,7 @@ async def get_print_analytics(db: AsyncSession) -> dict:
 
     for role, amount, code, target_name, author_name in res_logs.all():
         amount = amount or 0
-        role = role or "—"
+        role = role or "-"
         # A trainee has no worker card, so there is no name to fall back to: the
         # number IS the identity, and the row reads «Стажер 021».
         target_name = target_name or (f"Стажер {code}" if code else "Невідомий")
@@ -152,7 +152,7 @@ async def get_phases_analytics(db: AsyncSession) -> list[dict]:
     totals: dict[str, int] = {}
     for merged in consolidate_output(rows).values():
         task_type = merged["task_type"]
-        name = task_type.value if hasattr(task_type, "value") else str(task_type or "—")
+        name = task_type.value if hasattr(task_type, "value") else str(task_type or "-")
         totals[name] = totals.get(name, 0) + merged["net"]
 
     data: list[dict[str, Any]] = [
@@ -207,7 +207,7 @@ async def get_worker_output(db: AsyncSession, target_date: date) -> list[dict]:
                 "is_defect": is_defect,
                 "worker_key": worker_key,
                 "worker_name": name or "Видалений працівник",
-                "specialization": post_label(spec or role) or "—",
+                "specialization": post_label(spec or role) or "-",
             }
         )
 

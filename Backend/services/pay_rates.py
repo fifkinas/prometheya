@@ -105,7 +105,7 @@ class Pricing:
         rows = self.amounts.get(rate_id) or self.amounts.get(self.default_rate_id) or []
         if not rows:
             raise ConflictError(
-                "Для ставки не задано жодної суми — задайте суму в «Оплати» → «Ставки зарплати»"
+                "Для ставки не задано жодної суми - задайте суму в «Оплати» → «Ставки зарплати»"
             )
         in_force = [amount for valid_from, amount in rows if valid_from <= on]
         return in_force[-1] if in_force else rows[0][1]
@@ -239,9 +239,9 @@ def _journal(db: AsyncSession, actor: Worker, text: str) -> None:
 def _clean_label(label: str) -> str:
     cleaned = " ".join((label or "").split())
     if len(cleaned) < 2:
-        raise ValidationError("Вкажіть назву ставки — щонайменше два символи")
+        raise ValidationError("Вкажіть назву ставки - щонайменше два символи")
     if len(cleaned) > 60:
-        raise ValidationError("Назва ставки — не довша за 60 символів")
+        raise ValidationError("Назва ставки - не довша за 60 символів")
     return cleaned
 
 
@@ -269,7 +269,7 @@ async def _assert_label_free(db: AsyncSession, label: str, except_id: int | None
     if twin is None:
         return
     if twin.retired_at is not None:
-        raise ConflictError(f"Ставка «{twin.label_uk}» уже є, але списана — поверніть її")
+        raise ConflictError(f"Ставка «{twin.label_uk}» уже є, але списана - поверніть її")
     raise ConflictError(f"Ставка «{twin.label_uk}» уже є")
 
 
@@ -456,12 +456,12 @@ async def set_amount(
     """A new amount from a date. A not-started entry on that date is replaced."""
     rate = await _rate(db, rate_id, lock=True)
     if rate.retired_at is not None:
-        raise ConflictError(f"Ставку «{rate.label_uk}» списано — спершу поверніть її")
+        raise ConflictError(f"Ставку «{rate.label_uk}» списано - спершу поверніть її")
     value = _check_amount(amount)
     rows = await _amount_rows(db, rate.id)
     same_day = next((row for row in rows if row.valid_from == valid_from), None)
     if same_day is not None and valid_from <= today_kyiv():
-        raise ConflictError(f"Сума з {valid_from:%d.%m.%Y} уже діяла — задайте нову з іншої дати")
+        raise ConflictError(f"Сума з {valid_from:%d.%m.%Y} уже діяла - задайте нову з іншої дати")
     was = _amount_on(rows, valid_from)
     if same_day is not None:
         same_day.amount = value
@@ -478,7 +478,7 @@ async def set_amount(
                 set_by_name=actor.full_name,
             )
         )
-    before = per_hour(was) if was is not None else "—"
+    before = per_hour(was) if was is not None else "-"
     _journal(
         db,
         actor,
@@ -496,10 +496,10 @@ async def withdraw_amount(db: AsyncSession, rate_id: int, valid_from: date, acto
         raise NotFoundError(f"Суми з {valid_from:%d.%m.%Y} у цієї ставки немає")
     if valid_from <= today_kyiv():
         raise ConflictError(
-            f"Сума з {valid_from:%d.%m.%Y} уже діяла — її не прибирають, задайте нову з іншої дати"
+            f"Сума з {valid_from:%d.%m.%Y} уже діяла - її не прибирають, задайте нову з іншої дати"
         )
     if len(rows) == 1:
-        raise ConflictError("Це єдина сума ставки — змініть її, а не прибирайте")
+        raise ConflictError("Це єдина сума ставки - змініть її, а не прибирайте")
     await db.delete(entry)
     _journal(
         db,
@@ -515,7 +515,7 @@ async def retire_rate(db: AsyncSession, rate_id: int, actor: Worker) -> dict:
         raise ConflictError(f"Ставку «{rate.label_uk}» уже списано")
     settings = await payroll_settings(db)
     if settings.default_pay_rate_id == rate.id:
-        raise ConflictError("Ця ставка типова — спершу зробіть типовою іншу")
+        raise ConflictError("Ця ставка типова - спершу зробіть типовою іншу")
     posts = (
         (
             await db.execute(
@@ -529,7 +529,7 @@ async def retire_rate(db: AsyncSession, rate_id: int, actor: Worker) -> dict:
     )
     if posts:
         raise ConflictError(
-            f"На цій ставці {_posts_phrase(list(posts))} — спершу переведіть їх на іншу"
+            f"На цій ставці {_posts_phrase(list(posts))} - спершу переведіть їх на іншу"
         )
     rate.retired_at = now_kyiv()
     rate.retired_by_id = actor.id
@@ -553,7 +553,7 @@ async def make_default(db: AsyncSession, rate_id: int, actor: Worker) -> dict:
     rate = await _rate(db, rate_id)
     if rate.retired_at is not None:
         raise ConflictError(
-            f"Ставку «{rate.label_uk}» списано — спершу поверніть її, тоді робіть типовою"
+            f"Ставку «{rate.label_uk}» списано - спершу поверніть її, тоді робіть типовою"
         )
     settings = await payroll_settings(db)
     if settings.default_pay_rate_id == rate.id:
@@ -573,7 +573,7 @@ async def assert_live_rate(db: AsyncSession, rate_id: int) -> PayRate:
     rate = await _rate(db, rate_id, lock=True)
     if rate.retired_at is not None:
         raise ConflictError(
-            f"Ставку «{rate.label_uk}» списано — оберіть іншу або спершу поверніть її"
+            f"Ставку «{rate.label_uk}» списано - оберіть іншу або спершу поверніть її"
         )
     return rate
 
@@ -703,7 +703,7 @@ async def set_personal(
     was = earlier[-1] if earlier else None
     if value is None and was is None:
         raise ConflictError(
-            f"На {valid_from:%d.%m.%Y} особистої ставки немає — людина й так за ставкою посади"
+            f"На {valid_from:%d.%m.%Y} особистої ставки немає - людина й так за ставкою посади"
         )
     if value is not None and was is not None and value == was:
         raise ConflictError(f"Особиста ставка на {valid_from:%d.%m.%Y} уже {per_hour(value)}")
@@ -752,7 +752,7 @@ async def withdraw_personal(
         raise NotFoundError(f"Особистого запису з {valid_from:%d.%m.%Y} у цієї людини немає")
     if valid_from <= today_kyiv():
         raise ConflictError(
-            f"Запис з {valid_from:%d.%m.%Y} уже діє — задайте нову ставку з іншої дати"
+            f"Запис з {valid_from:%d.%m.%Y} уже діє - задайте нову ставку з іншої дати"
         )
     shown = _personal_text(entry.amount)
     await db.delete(entry)
@@ -761,6 +761,6 @@ async def withdraw_personal(
         worker,
         actor,
         f"Особиста ставка {worker.full_name}: запис {shown} з {valid_from:%d.%m.%Y}"
-        " скасовано — не почав діяти",
+        " скасовано - не почав діяти",
     )
     return {"worker_id": worker.id, "valid_from": valid_from.isoformat()}

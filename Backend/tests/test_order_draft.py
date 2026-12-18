@@ -445,7 +445,7 @@ async def test_a_token_another_placer_holds_is_refused(
     answer = await place(client, auth_cookie, other_partner, items, client_token=token)
 
     assert answer.status_code == 409
-    assert answer.json()["detail"] == "Це замовлення вже розміщено — оновіть список"
+    assert answer.json()["detail"] == "Це замовлення вже розміщено - оновіть список"
 
 
 async def test_without_a_token_two_presses_are_two_orders_as_before(
@@ -540,20 +540,20 @@ async def test_every_refusal_about_a_field_or_a_line_says_where(
     cases = [
         (
             {"customer": "", "items": one},
-            "Вкажіть замовника — від кого це замовлення",
+            "Вкажіть замовника - від кого це замовлення",
             {"field": "customer"},
         ),
         (
             {"customer": "А" * 121, "items": one},
-            "Замовник — до 120 символів",
+            "Замовник - до 120 символів",
             {"field": "customer"},
         ),
         (
             {"external_number": "7" * 41, "items": one},
-            "Номер замовника — до 40 символів",
+            "Номер замовника - до 40 символів",
             {"field": "external_number"},
         ),
-        ({"note": "п" * 1001, "items": one}, "Примітка — до 1000 символів", {"field": "note"}),
+        ({"note": "п" * 1001, "items": one}, "Примітка - до 1000 символів", {"field": "note"}),
         (
             {"due_date": in_days(-1), "items": one},
             "Термін не може бути в минулому",
@@ -563,17 +563,17 @@ async def test_every_refusal_about_a_field_or_a_line_says_where(
         ({"items": one * 51}, "У замовленні до 50 позицій", {"field": "items"}),
         (
             {"items": one * 2},
-            "Цей виріб уже є в замовленні — змініть кількість у його рядку",
+            "Цей виріб уже є в замовленні - змініть кількість у його рядку",
             {"field": "items", "battery_id": card.id},
         ),
         (
             {"items": [{"battery_id": card.id, "quantity": 0}]},
-            "Кількість у позиції — від 1 до 100 000",
+            "Кількість у позиції - від 1 до 100 000",
             {"field": "items", "battery_id": card.id},
         ),
         (
             {"items": [*one, {"battery_id": 987654321, "quantity": 1}]},
-            "Виріб не знайдено — оновіть сторінку і оберіть його ще раз",
+            "Виріб не знайдено - оновіть сторінку і оберіть його ще раз",
             {"field": "items", "battery_id": 987654321},
         ),
     ]

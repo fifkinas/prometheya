@@ -574,7 +574,7 @@ async def test_a_card_out_of_production_or_missing_cannot_be_current(db, make_wo
 
     with pytest.raises(production.NotFoundError) as missing:
         await production.set_current_battery(db, 2_000_000_000, lead)
-    assert missing.value.detail == "Такої батареї немає в довіднику — виберіть картку зі списку"
+    assert missing.value.detail == "Такої батареї немає в довіднику - виберіть картку зі списку"
 
 
 # --------------------------------------------------------------------------
@@ -698,7 +698,7 @@ async def test_a_code_outside_the_rule_is_refused_with_it(client, make_worker, a
     )
 
     assert resp.status_code == 422
-    assert resp.json()["detail"] == "Код столу — латиниця, цифри й підкреслення, до 16 символів"
+    assert resp.json()["detail"] == "Код столу - латиниця, цифри й підкреслення, до 16 символів"
 
 
 async def test_a_second_table_with_the_same_code_is_refused_by_the_index(
@@ -715,7 +715,7 @@ async def test_a_second_table_with_the_same_code_is_refused_by_the_index(
 
     assert resp.status_code == 409
     assert resp.json()["detail"] == (
-        f"Код «{taken.code}» уже має стіл «{taken.label_uk}» — оберіть інший код."
+        f"Код «{taken.code}» уже має стіл «{taken.label_uk}» - оберіть інший код."
     )
 
 
@@ -811,7 +811,7 @@ async def test_the_stage_does_not_change_under_somebody_seated(
 
     assert resp.status_code == 409
     assert resp.json()["detail"] == (
-        f"За столом працює {sitter.full_name}. Звільніть стіл — тоді етап можна змінити."
+        f"За столом працює {sitter.full_name}. Звільніть стіл - тоді етап можна змінити."
     )
     await db.refresh(table)
     assert table.station_kind == "welding"
@@ -1025,7 +1025,7 @@ async def test_a_sheet_past_the_last_one_says_how_many_there_are(
     resp = await client.get(f"{API}/workplaces/qr-sheet.png?page=3", headers=auth_cookie(lead))
 
     assert resp.status_code == 404
-    assert resp.json()["detail"] == "Аркуша 3 немає — усього 1. Відкрийте аркуш зі списку столів."
+    assert resp.json()["detail"] == "Аркуша 3 немає - усього 1. Відкрийте аркуш зі списку столів."
 
     zero = await client.get(f"{API}/workplaces/qr-sheet.png?page=0", headers=auth_cookie(lead))
 

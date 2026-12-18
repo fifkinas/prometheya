@@ -368,7 +368,7 @@ async def websocket_endpoint(websocket: WebSocket):
             # cheapest thing there is to send — costs what a real one costs.
             # The loop below `continue`s past a JSONDecodeError for free.
             if frames_in_window > WS_MAX_MESSAGES_PER_MINUTE:
-                logger.warning("[WS] Забагато кадрів із %s — сокет закрито", peer)
+                logger.warning("[WS] Забагато кадрів із %s - сокет закрито", peer)
                 await websocket.close(code=1008)
                 return
 
@@ -379,7 +379,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 # worker. The flag is set higher than this, so anything between
                 # the two is refused here — where the reason can be logged
                 # instead of vanishing into the protocol layer.
-                logger.warning("[WS] Кадр на %s Б із %s — сокет закрито", len(data), peer)
+                logger.warning("[WS] Кадр на %s Б із %s - сокет закрито", len(data), peer)
                 await websocket.close(code=1009)
                 return
 

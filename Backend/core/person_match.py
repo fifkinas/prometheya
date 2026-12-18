@@ -44,8 +44,10 @@ Similarity = Literal["same", "likely"]
 # into a space plus a combining mark, which would split the token in two.
 _APOSTROPHES = "'’ʼ`´‘ʹ′"
 # The hyphen and its look-alikes, the soft hyphen, and the combining acute
-# (a stress mark somebody copied from a document).
-_HYPHENS = "-‐‑‒–—―−­"
+# (a stress mark somebody copied from a document). The en and em dash are
+# spelled by code point: what people type is read here, while no string
+# literal may carry either (tests/test_long_dashes.py).
+_HYPHENS = "-‐‑‒―−­" + chr(0x2013) + chr(0x2014)
 _DROPPED = str.maketrans("", "", _APOSTROPHES + _HYPHENS + "́")
 
 # Latin letters that print like a Cyrillic one, in both cases — folded before

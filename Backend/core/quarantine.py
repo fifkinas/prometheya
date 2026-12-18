@@ -52,7 +52,7 @@ _OFF_VALUES = frozenset({"", "0", "false", "no", "off"})
 # somehow carries it cannot be quiet about it. Ukrainian: it is read in
 # `docker logs` by whoever is looking at the box.
 QUARANTINE_BANNER = (
-    "QUARANTINE=1: планувальник вимкнено, Telegram і Drive не надсилаються — "
+    "QUARANTINE=1: планувальник вимкнено, Telegram і Drive не надсилаються - "
     "це резервний сервер або локальна копія, не завод"
 )
 

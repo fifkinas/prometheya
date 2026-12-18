@@ -59,8 +59,8 @@ POST_HAS_NO_STAGE = (
 TESTING_NEEDS_VERDICT = (
     "Це стіл ВТК: скан на екрані столу записує «Готово», а для браку спершу натисніть «Брак»."
 )
-VERDICT_ONLY_AT_TESTING = "Результат перевірки ставлять лише на столі ВТК — це стіл «{label}»."
-MINT_ONLY_AT_ASSEMBLY = "Номери виробів друкують лише на столі складання — це стіл «{label}»."
+VERDICT_ONLY_AT_TESTING = "Результат перевірки ставлять лише на столі ВТК - це стіл «{label}»."
+MINT_ONLY_AT_ASSEMBLY = "Номери виробів друкують лише на столі складання - це стіл «{label}»."
 
 
 @pytest.fixture(autouse=True)

@@ -326,7 +326,7 @@ async def test_a_pc_is_renamed_on_the_site_and_the_hostname_is_left_alone(db, ma
     assert back["name"] == "station-1"
     assert await journal(db) == [
         "Перейменував ПК «station-1» на «Збирання, лівий ПК»",
-        "Прибрав назву ПК «Збирання, лівий ПК» — показується ім'я комп'ютера",
+        "Прибрав назву ПК «Збирання, лівий ПК» - показується ім'я комп'ютера",
     ]
 
 

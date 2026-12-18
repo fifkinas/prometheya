@@ -320,7 +320,7 @@ async def test_a_reserved_table_somebody_holds_refuses_and_offers_no_displace(db
         assert refused.value.detail == (
             f"За столом «{table.label_uk}» зараз працює Бойко Олег "
             f"(з {since.astimezone(now_kyiv().tzinfo).strftime('%H:%M')}). "
-            "Пересадити може керівник зміни — з панелі або з плану на день"
+            "Пересадити може керівник зміни - з панелі або з плану на день"
         )
     assert (await open_binding(db, table)).worker_id == first.id
 
@@ -852,7 +852,7 @@ async def test_a_zone_s_posts_refuse_another_post_in_the_zone_s_name(db, make_wo
 
     assert refused.value.code == "table_zone_posts"
     assert refused.value.detail == (
-        "Зона «Пайка» сьогодні лише для: Паяльщик — зверніться до керівника зміни"
+        "Зона «Пайка» сьогодні лише для: Паяльщик - зверніться до керівника зміни"
     )
     assert (await production.bind_worker(db, solderer, table.code))["result"] == "bound"
 

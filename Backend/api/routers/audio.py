@@ -61,7 +61,7 @@ class StationIn(BaseModel):
 # copy is deliberate and so is the duplication test: the sentence a director
 # reads must be the same whether the value was stopped at the edge or by the
 # CHECK, and the two arriving out of step is a bug nobody would see.
-SLOT_TEMPO_MESSAGE = "Темп мовлення цього оголошення — від 60 до 110 %, або порожньо (як загальний)"
+SLOT_TEMPO_MESSAGE = "Темп мовлення цього оголошення - від 60 до 110 %, або порожньо (як загальний)"
 
 
 def _slot_tempo_or_none(value: int | None) -> int | None:
@@ -179,7 +179,7 @@ async def _accept_audio_upload(upload: UploadFile) -> bytes:
     """
     raw = await upload.read(MAX_AUDIO_BYTES + 1)
     if len(raw) > MAX_AUDIO_BYTES:
-        raise HTTPException(status_code=413, detail="Файл завеликий — оберіть запис до 10 МБ")
+        raise HTTPException(status_code=413, detail="Файл завеликий - оберіть запис до 10 МБ")
     if not raw:
         raise HTTPException(status_code=422, detail="Файл порожній")
 
@@ -192,7 +192,7 @@ async def _accept_audio_upload(upload: UploadFile) -> bytes:
     if not playable:
         raise HTTPException(
             status_code=422,
-            detail="У файлі немає звуку — оберіть аудіозапис (mp3, wav, ogg тощо)",
+            detail="У файлі немає звуку - оберіть аудіозапис (mp3, wav, ogg тощо)",
         )
 
     return await asyncio.to_thread(audio_pipeline.normalize_loudness, raw)
@@ -282,7 +282,7 @@ async def radio_status(
             "data": {
                 "available": False,
                 "reason": "Радіосервер недоступний з контейнера. "
-                "Потрібне правило фаєрвола на сервері — docs/audio-runbook.md.",
+                "Потрібне правило фаєрвола на сервері - docs/audio-runbook.md.",
                 "stations": [_station_out(s) for s in stations],
             },
         }
@@ -326,7 +326,7 @@ async def play_station(
         logger.error(f"[РАДІО] Не вдалося перемкнути станцію: {exc}")
         raise HTTPException(
             status_code=503,
-            detail="Радіосервер недоступний — станцію не перемкнено.",
+            detail="Радіосервер недоступний - станцію не перемкнено.",
         ) from exc
 
     db.add(
@@ -351,9 +351,9 @@ async def set_radio_volume(
     except radio_service.RadioUnavailableError as exc:
         logger.error(f"[РАДІО] Не вдалося змінити гучність: {exc}")
         raise HTTPException(
-            status_code=503, detail="Радіосервер недоступний — гучність не змінено."
+            status_code=503, detail="Радіосервер недоступний - гучність не змінено."
         ) from exc
-    return {"status": "success", "message": f"Гучність радіо — {payload.percent}%"}
+    return {"status": "success", "message": f"Гучність радіо - {payload.percent}%"}
 
 
 @router.get("/stations")
@@ -680,7 +680,7 @@ async def upload_slot_audio(
     settings = await announce_service.get_settings(db)
     await db.commit()
     await db.refresh(slot)
-    logger.info(f"[ОГОЛОШЕННЯ] Слот {slot.time:%H:%M} — свій запис ({len(slot.audio or b'')} байт)")
+    logger.info(f"[ОГОЛОШЕННЯ] Слот {slot.time:%H:%M} - свій запис ({len(slot.audio or b'')} байт)")
     return {
         "status": "success",
         "data": _slot_out(slot, settings),
@@ -780,12 +780,12 @@ async def preview_text(
     if not audio_pipeline.is_configured():
         raise HTTPException(
             status_code=503,
-            detail="Не налаштовано ключ ElevenLabs — прослухати текст неможливо",
+            detail="Не налаштовано ключ ElevenLabs - прослухати текст неможливо",
         )
     if not settings.voice_id:
         raise HTTPException(
             status_code=503,
-            detail="Не обрано голос — оберіть його у налаштуваннях звуку нижче",
+            detail="Не обрано голос - оберіть його у налаштуваннях звуку нижче",
         )
 
     try:
@@ -839,7 +839,7 @@ async def get_gong(
         logger.error(f"[ЗВУК] Штатний гонг відсутній в образі: {packaged}")
         raise HTTPException(
             status_code=503,
-            detail="Штатного гонга немає в образі бекенда — потрібен деплой з оновленим образом.",
+            detail="Штатного гонга немає в образі бекенда - потрібен деплой з оновленим образом.",
         )
     return Response(
         content=packaged.read_bytes(),
@@ -995,7 +995,7 @@ async def voice_preview(
     if not audio_pipeline.is_configured():
         raise HTTPException(
             status_code=503,
-            detail="Не налаштовано ключ ElevenLabs — прослухати голос неможливо",
+            detail="Не налаштовано ключ ElevenLabs - прослухати голос неможливо",
         )
 
     try:
@@ -1088,13 +1088,13 @@ async def update_settings(
     # that never records the voice changing at all.
     changed: list[str] = []
     if settings.voice_id != payload.voice_id:
-        changed.append(f"голос оголошень — {payload.voice_id or 'не обрано'}")
+        changed.append(f"голос оголошень - {payload.voice_id or 'не обрано'}")
     if settings.duck_percent != payload.duck_percent:
-        changed.append(f"приглушення радіо — {payload.duck_percent}%")
+        changed.append(f"приглушення радіо - {payload.duck_percent}%")
     if settings.announce_gain != payload.announce_gain:
-        changed.append(f"гучність оголошень — {payload.announce_gain}%")
+        changed.append(f"гучність оголошень - {payload.announce_gain}%")
     if settings.speech_tempo != payload.speech_tempo:
-        changed.append(f"темп мовлення — {payload.speech_tempo}%")
+        changed.append(f"темп мовлення - {payload.speech_tempo}%")
 
     settings.voice_id = payload.voice_id
     settings.duck_percent = payload.duck_percent

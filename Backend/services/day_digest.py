@@ -182,7 +182,7 @@ def _output_line(by_stage: dict[str, int], packs: int) -> str:
     if packs == 0:
         return "Виготовлено: сканів виробітку не було"
     return (
-        f"Виготовлено: {packs} {plural(packs, 'пакет', 'пакети', 'пакетів')} — "
+        f"Виготовлено: {packs} {plural(packs, 'пакет', 'пакети', 'пакетів')} - "
         f"зібрано {by_stage['assembled']}, зварено {by_stage['welded']}, "
         f"запаяно {by_stage['soldered']}, перевірено {by_stage['tested_ok']}"
     )
@@ -238,7 +238,7 @@ async def compose(db: AsyncSession, day: date, *, period: Period = "day") -> str
     head = (
         f"<b>Підсумок {first.strftime('%d.%m')}</b>"
         if period == "day"
-        else f"<b>Підсумок тижня {first.strftime('%d.%m')}–{last.strftime('%d.%m')}</b>"
+        else f"<b>Підсумок тижня {first.strftime('%d.%m')}-{last.strftime('%d.%m')}</b>"
     )
     by_stage, packs, defects = await _output(db, first, last)
     work = sum(by_stage.values())

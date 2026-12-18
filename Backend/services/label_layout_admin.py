@@ -88,10 +88,10 @@ NOTE_MAX = 200
 
 UNKNOWN_KIND = "Цей вид наклейки не редагується в макетах"
 STALE_VERSION = (
-    "{name} вже зберіг версію {version} о {time}. Ваші зміни не записано — відкрийте макет заново"
+    "{name} вже зберіг версію {version} о {time}. Ваші зміни не записано - відкрийте макет заново"
 )
 STALE_VERSION_NAMELESS = (
-    "Хтось уже зберіг версію {version} о {time}. Ваші зміни не записано — відкрийте макет заново"
+    "Хтось уже зберіг версію {version} о {time}. Ваші зміни не записано - відкрийте макет заново"
 )
 
 
@@ -382,7 +382,7 @@ async def _lock_key(db: AsyncSession, kind: str, width: int, height: int) -> Non
 
 def _stale(row: LabelLayout) -> ConflictError:
     stamp = to_kyiv(row.created_at)
-    time = stamp.strftime("%H:%M %d.%m") if stamp else "—"
+    time = stamp.strftime("%H:%M %d.%m") if stamp else "-"
     template = STALE_VERSION if row.created_by_name else STALE_VERSION_NAMELESS
     return ConflictError(
         template.format(name=row.created_by_name, version=row.version, time=time),
@@ -463,14 +463,14 @@ async def save_layout(
         if versions:
             raise _stale(versions[0])
         raise ConflictError(
-            "Збережених версій цього макета вже немає. Ваші зміни не записано — "
+            "Збережених версій цього макета вже немає. Ваші зміни не записано - "
             "відкрийте макет заново",
             code="stale_version",
         )
     active = next((row for row in versions if row.is_active), None)
     if active is not None and list(active.items) == items:
         raise ValidationError(
-            f"Макет такий самий, як чинна версія {active.version} — зберігати нічого"
+            f"Макет такий самий, як чинна версія {active.version} - зберігати нічого"
         )
 
     number = await _insert_active(db, actor, kind, width, height, items, text, versions)
@@ -542,7 +542,7 @@ async def test_print_layout(
     if (printer.width_mm, printer.height_mm) != (width, height):
         raise ValidationError(
             f"На принтері «{printer.label_uk}» рулон {printer.width_mm} × {printer.height_mm}, "
-            f"а макет — для {width} × {height}"
+            f"а макет - для {width} × {height}"
         )
 
     probe = await printer_service.refuse_unless_ready(db, printer)

@@ -53,17 +53,17 @@ FETCH_WITHIN_SECONDS = 90
 ANSWER_WITHIN_SECONDS = 90
 
 UNKNOWN_KIND = "Невідома команда для ПК."
-NO_SUCH_PC = "Такого ПК немає — оновіть сторінку «Пристрої»."
+NO_SUCH_PC = "Такого ПК немає - оновіть сторінку «Пристрої»."
 PC_NOT_ONLINE = (
-    "ПК «{pc}» не на зв'язку — команду нікому забрати. Перевірте, чи він увімкнений і чи є мережа."
+    "ПК «{pc}» не на зв'язку - команду нікому забрати. Перевірте, чи він увімкнений і чи є мережа."
 )
 PC_TOO_OLD = (
-    "Агент на ПК «{pc}» — версії {version}, а команди виконує агент 1.1. "
+    "Агент на ПК «{pc}» - версії {version}, а команди виконує агент 1.1. "
     "Оновіть його: запустіть bootstrap.sh на цьому ПК ще раз."
 )
-PC_NO_KIOSK = "На ПК «{pc}» немає екрана столу — перезапускати нічого."
+PC_NO_KIOSK = "На ПК «{pc}» немає екрана столу - перезапускати нічого."
 PC_PRINTING = "На ПК «{pc}» триває друк: {n} у черзі. Спробуйте, коли друк закінчиться."
-PC_BUSY = "Попередню команду для ПК «{pc}» ще не виконано — зачекайте хвилину."
+PC_BUSY = "Попередню команду для ПК «{pc}» ще не виконано - зачекайте хвилину."
 
 _WHAT = {
     RESTART_KIOSK: "Перезапустити екран",
@@ -215,7 +215,7 @@ async def send(db: AsyncSession, agent_id: int, kind: str, actor: Worker) -> dic
     # The poll held open right now is released, so the PC takes the command in
     # a second rather than at the end of its 25-second hold.
     agents.wake(agent.id)
-    logger.info(f"[ПРИСТРОЇ] {actor.full_name}: {_WHAT[kind]} — ПК «{pc}»")
+    logger.info(f"[ПРИСТРОЇ] {actor.full_name}: {_WHAT[kind]} - ПК «{pc}»")
     await _repaint()
     return {"status": "sent", "kind": kind}
 

@@ -279,7 +279,7 @@ def test_a_smaller_font_on_the_card_means_one_line_down_to_the_floor():
         draw_spec(title, rows_of(pairs), printer("30x20"), TitleSetting(font="C"))
     assert str(refused.value) == (
         f"Артикул «{title}» не вміщується в один рядок: у картці виробу в «Артикул на "
-        "наклейці» оберіть «Автоматично» або перенесення на другий рядок — або оберіть "
+        "наклейці» оберіть «Автоматично» або перенесення на другий рядок - або оберіть "
         "більшу наклейку"
     )
     assert str(refused.value) == one_line_title_sentence(title)

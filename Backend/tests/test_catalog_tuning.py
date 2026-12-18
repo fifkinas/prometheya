@@ -584,9 +584,9 @@ class TestTheDraft:
     @pytest.mark.parametrize(
         ("name", "sentence"),
         [
-            ("   ", "Назва порожня — напишіть, що це за деталь"),
-            ("Площадка сварки ы", "Назва містить російську літеру «ы» — напишіть українською"),
-            ("я" * 61, "Назва довша за 60 символів (61) — скоротіть її"),
+            ("   ", "Назва порожня - напишіть, що це за деталь"),
+            ("Площадка сварки ы", "Назва містить російську літеру «ы» - напишіть українською"),
+            ("я" * 61, "Назва довша за 60 символів (61) - скоротіть її"),
         ],
         ids=["empty", "russian", "61"],
     )
@@ -628,7 +628,7 @@ class TestTheDraft:
         assert second.status_code == 422
         assert second.json()["detail"] == (
             "Назва «Майданчик» вже є у цій моделі (шар «Нікелева стрічка»). "
-            "Оберіть іншу — або перенесіть деталь у ту саму групу"
+            "Оберіть іншу - або перенесіть деталь у ту саму групу"
         )
 
     async def test_a_name_rule_is_the_plants_unless_narrowed(self, client, db, boss, auth_cookie):
@@ -764,7 +764,7 @@ class TestThePublish:
         at = to_kyiv(row.updated_at).strftime("%H:%M")
         assert response.json()["detail"] == (
             f"Модель змінили, поки ви налаштовували (Тест Завантажувач о {at}). "
-            "Оновіть сторінку — ваші чернетки збережено"
+            "Оновіть сторінку - ваші чернетки збережено"
         )
 
     async def test_publish_makes_drafts_live_and_a_new_version(self, client, db, boss, auth_cookie):
@@ -862,7 +862,7 @@ class TestThePlantDictionary:
         too_long = await client.put(
             "/api/v1/catalog/layer-labels/weld_strip", json={"label_uk": "я" * 41}, headers=headers
         )
-        assert too_long.json()["detail"] == "Підпис довший за 40 символів (41) — скоротіть його"
+        assert too_long.json()["detail"] == "Підпис довший за 40 символів (41) - скоротіть його"
         unknown = await client.put(
             "/api/v1/catalog/layer-labels/glue", json={"label_uk": "Клей"}, headers=headers
         )
@@ -1097,7 +1097,7 @@ class TestThePendingSubject:
             f"{tuning_url(battery.id)}?subject=pending", headers=auth_cookie(boss)
         )
         assert response.status_code == 404
-        assert response.json()["detail"] == "Обробленої моделі немає — оновіть сторінку"
+        assert response.json()["detail"] == "Обробленої моделі немає - оновіть сторінку"
         put = await put_rule(
             client,
             battery.id,
@@ -1382,7 +1382,7 @@ class TestTheConfirmWithDrafts:
 
         assert response.status_code == 409
         assert response.json()["detail"] == (
-            "Обробили іншу модель, поки ви налаштовували — оновіть сторінку. "
+            "Обробили іншу модель, поки ви налаштовували - оновіть сторінку. "
             "Ваші чернетки збережено"
         )
         assert await db.get(CatalogMediaJob, job_id) is not None
@@ -1596,18 +1596,18 @@ class TestTheStageViewRoute:
             (
                 "packing",
                 a_view("welding"),
-                "Такого етапу немає: «packing» — вигляд буває для етапів "
+                "Такого етапу немає: «packing» - вигляд буває для етапів "
                 "Збірка, Зварювання, Паяння, ВТК",
             ),
             (
                 "welding",
                 {**a_view("welding"), "glue": "shown"},
-                "Такого шару немає: «glue» — оберіть один із дев'яти",
+                "Такого шару немає: «glue» - оберіть один із дев'яти",
             ),
             (
                 "welding",
                 {k: v for k, v in a_view("welding").items() if k != "balancer"},
-                "Вигляд має назвати всі дев'ять шарів — бракує: «Балансир»",
+                "Вигляд має назвати всі дев'ять шарів - бракує: «Балансир»",
             ),
             (
                 "welding",

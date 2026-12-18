@@ -543,7 +543,7 @@ async def test_on_an_exported_day_the_credit_line_says_the_day_was_exported(
     [line] = await lines(db, production.JOURNAL_ACTION, f"Скан {unit.serial} %")
     assert line.description.startswith(f"Скан {unit.serial} зараховано Кравець Іван за прив'язкою")
     assert "за столом зараз Мороз Дарина; день " in line.description
-    assert line.description.endswith("уже вивантажено — позначено «змінено після вивантаження»")
+    assert line.description.endswith("уже вивантажено - позначено «змінено після вивантаження»")
 
 
 async def test_an_untrusted_time_on_an_exported_day_marks_nothing(client, db, told):

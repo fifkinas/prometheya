@@ -117,7 +117,7 @@ def test_the_compact_unit_label_is_warned_about_not_refused():
     batteries = printer_for("batteries")
     template = label_layout_admin.code_layout(UNIT, batteries)
     warnings = validate_layout(UNIT, clean_items(UNIT, template), 65, 20)
-    assert warnings == ["До краю наклейки менше ніж 4 модулі тихої зони — сканер може читати гірше"]
+    assert warnings == ["До краю наклейки менше ніж 4 модулі тихої зони - сканер може читати гірше"]
 
 
 # ==========================================
@@ -149,7 +149,7 @@ def test_a_name_field_is_not_refused_by_the_count_of_its_characters():
 def test_a_name_field_with_no_room_for_a_second_line_says_so():
     items = clean_items(BATTERY_SMALL_KIND, [text("name", 40, 20), text("date", 40, 60)])
     [warning] = validate_layout(BATTERY_SMALL_KIND, items, 65, 20)
-    assert warning.startswith("«Назва»: до 29 символів — 1 рядок. Довша назва друкується")
+    assert warning.startswith("«Назва»: до 29 символів - 1 рядок. Довша назва друкується")
 
     with pytest.raises(LabelOverflowError) as refused:
         fill_layout(
@@ -164,14 +164,14 @@ def test_a_name_field_with_no_room_for_a_second_line_says_so():
 def test_text_stays_out_of_the_quiet_zone():
     items = [qr(), text("serial", 200, 105)]
     assert refusal(UNIT, items, 58, 40) == (
-        "Рядок «Серійний номер» заходить у тиху зону QR-коду — відсуньте його на 4 мм від коду."
+        "Рядок «Серійний номер» заходить у тиху зону QR-коду - відсуньте його на 4 мм від коду."
     )
 
 
 def test_two_lines_may_not_overlap_at_their_widest():
     items = [qr(), text("serial", 216, 105), text("date", 230, 120)]
     assert refusal(UNIT, items, 58, 40) == (
-        "Рядки «Серійний номер» і «Дата» накладаються — розсуньте їх"
+        "Рядки «Серійний номер» і «Дата» накладаються - розсуньте їх"
     )
 
 
@@ -180,13 +180,13 @@ def test_the_badge_roll_says_there_is_no_room_beside_the_symbol():
     assert refusal(UNIT, items, 30, 20) == (
         "Рядок «Серійний номер» (до 10 символів) не вміщається на рулоні 30 × 20: входить 2 "
         "символи. Посуньте його ліворуч або зменшіть розмір. На рулоні 30 × 20 поруч із "
-        "QR-кодом місця немає — приберіть поле або оберіть ширший рулон."
+        "QR-кодом місця немає - приберіть поле або оберіть ширший рулон."
     )
 
 
 def test_the_symbol_stays_inside_the_printable_area():
     assert refusal(UNIT, [qr(x=8, y=48)], 58, 40) == (
-        "QR-код виходить за край рулону 58 × 40 — посуньте його або зменшіть модуль"
+        "QR-код виходить за край рулону 58 × 40 - посуньте його або зменшіть модуль"
     )
 
 
@@ -197,12 +197,12 @@ def test_the_symbol_stays_inside_the_printable_area():
         (UNIT, [qr(), qr(x=200)], "Поле «QR-код» у макеті двічі"),
         (BATTERY_SMALL_KIND, [qr()], "Поля «qr» на наклейці батареї немає"),
         (UNIT, [qr(), text("weight", 216, 105)], "Поля «weight» на етикетці виробу немає"),
-        (UNIT, [qr(), text("serial", 216, 105, mult=5)], "Розмір поля «Серійний номер» — від 1"),
-        (UNIT, [qr(mul=9)], "Модуль QR-коду — від 4 до 8 точок"),
+        (UNIT, [qr(), text("serial", 216, 105, mult=5)], "Розмір поля «Серійний номер» - від 1"),
+        (UNIT, [qr(mul=9)], "Модуль QR-коду - від 4 до 8 точок"),
         (UNIT, [qr(), {**text("serial", 216, 105), "font": "G"}], "Розмір шрифту G ще не"),
-        (UNIT, [qr(), text("free", 216, 105, text="два\nрядки")], "Вільний рядок — один рядок"),
+        (UNIT, [qr(), text("free", 216, 105, text="два\nрядки")], "Вільний рядок - один рядок"),
         (UNIT, [qr(), text("free", 216, 105, text="   ")], "Вільний рядок порожній"),
-        (UNIT, [qr(), text("serial", 216.5, 105)], "Положення поля «Серійний номер» — цілі"),
+        (UNIT, [qr(), text("serial", 216.5, 105)], "Положення поля «Серійний номер» - цілі"),
         (UNIT, "not a list", "Макет має бути списком полів"),
     ],
 )
@@ -351,7 +351,7 @@ async def test_the_preview_is_the_servers_picture_of_the_draft(
     with Image.open(io.BytesIO(base64.b64decode(data["png"]))) as image:
         assert image.size == (58 * 8 * 3, 40 * 8 * 3)
     assert data["warnings"] == [
-        "До краю наклейки менше ніж 4 модулі тихої зони — сканер може читати гірше"
+        "До краю наклейки менше ніж 4 модулі тихої зони - сканер може читати гірше"
     ]
 
     refused = await client.post(
@@ -406,7 +406,7 @@ async def test_a_save_is_the_next_version_and_a_stale_one_is_refused(
         headers=auth_cookie(director),
     )
     assert same.status_code == 422
-    assert same.json()["detail"] == "Макет такий самий, як чинна версія 2 — зберігати нічого"
+    assert same.json()["detail"] == "Макет такий самий, як чинна версія 2 - зберігати нічого"
 
     rows = (await db.execute(select(LabelLayout.version))).scalars().all()
     assert sorted(rows) == [1, 2], "the refused saves wrote nothing"
@@ -476,7 +476,7 @@ async def test_a_test_print_sends_the_draft_with_the_diagnostic_serial(
     assert b"AD,216,105,1,1,0,0,0000000000\r\n" in job
     assert not job.endswith(b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n"), "no trailing blank"
 
-    with pytest.raises(ValidationError, match="рулон 65 × 20, а макет — для 58 × 40"):
+    with pytest.raises(ValidationError, match="рулон 65 × 20, а макет - для 58 × 40"):
         await label_layout_admin.test_print_layout(db, actor, UNIT, 58, 40, [qr()], "batteries")
 
 

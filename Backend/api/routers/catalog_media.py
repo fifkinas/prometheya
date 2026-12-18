@@ -209,7 +209,7 @@ async def upload_catalog_media(
     else:
         raw, _declared = await _read_capped(file, catalog_media_service.MAX_PHOTO_BYTES)
         if len(raw) > catalog_media_service.MAX_PHOTO_BYTES:
-            raise HTTPException(status_code=413, detail="Файл завеликий — оберіть фото до 10 МБ")
+            raise HTTPException(status_code=413, detail="Файл завеликий - оберіть фото до 10 МБ")
     if not raw:
         raise HTTPException(status_code=422, detail="Файл порожній")
 
@@ -260,7 +260,7 @@ async def upload_model_snapshot(
 
     raw, _declared = await _read_capped(snapshot, catalog_media_service.MAX_PHOTO_BYTES)
     if len(raw) > catalog_media_service.MAX_PHOTO_BYTES:
-        raise HTTPException(status_code=413, detail="Файл завеликий — оберіть фото до 10 МБ")
+        raise HTTPException(status_code=413, detail="Файл завеликий - оберіть фото до 10 МБ")
     if not raw:
         raise HTTPException(status_code=422, detail="Файл порожній")
 

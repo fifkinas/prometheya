@@ -52,7 +52,7 @@ def _configured_origins() -> list[str]:
         # could call the factory API with credentials. With no allowed origin
         # the same-origin SPA keeps working — CORS never applies to it.
         logger.critical(
-            "[CORS] CORS_ORIGINS порожній у продакшні — сторонні origin заборонено всі "
+            "[CORS] CORS_ORIGINS порожній у продакшні - сторонні origin заборонено всі "
             "(fail closed). Задайте CORS_ORIGINS у GitHub Variables."
         )
         return []

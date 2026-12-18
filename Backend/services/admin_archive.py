@@ -52,13 +52,13 @@ from services.production_service import release_for_worker
 # cleared, so one sentence has to be true of a leaver, of a restored trainee
 # and of a future hire alike. It names the state and the repair — «не в архіві»
 # named neither, and left the reader with nothing to do about it.
-STALE_ROW = "{name} вже в списку працівників — цей запис застарів. Оновіть сторінку."
+STALE_ROW = "{name} вже в списку працівників - цей запис застарів. Оновіть сторінку."
 
 # «Ш-3»: what `mode=delete` answers now, word for word the owner's rule. A
 # stale tab or an old tablet bundle still sends it, and the sentence names the
 # one way that is left.
 PEOPLE_ARE_NOT_DELETED = (
-    "Людей не видаляють — архівуйте з причиною. Архівна картка зберігає всю історію людини"
+    "Людей не видаляють - архівуйте з причиною. Архівна картка зберігає всю історію людини"
 )
 
 # The journal line of a card archived as a duplicate registration. Until
@@ -317,7 +317,7 @@ async def remove_worker(
             raise HTTPException(
                 status_code=409,
                 detail=(
-                    f"{name} — стажування не пройдено, "
+                    f"{name} - стажування не пройдено, "
                     "і з роботи цю людину вже знято. Оновіть сторінку."
                 ),
             )
@@ -442,14 +442,14 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
         worker.internship_ended_on = None
         if is_trial_post:
             restored = (
-                f"Повернено на стажування: '{name}' (№{code}) — посада '{post}'. "
-                f"Наступне питання про посаду — після п’яти робочих днів "
+                f"Повернено на стажування: '{name}' (№{code}) - посада '{post}'. "
+                f"Наступне питання про посаду - після п’яти робочих днів "
                 f"від кінця попереднього стажування."
             )
         else:
             restored = (
                 f"Повернено у штат: '{name}' (№{code}). Посада '{post}' уже не "
-                f"стажерська — нового стажування не буде."
+                f"стажерська - нового стажування не буде."
             )
         # Under the category the trial's own endings are written: a reader
         # asking how somebody's internship went finds the whole story in one

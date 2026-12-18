@@ -155,7 +155,7 @@ async def test_a_revoked_pc_is_refused(db, make_worker, waker_up):
 
     with pytest.raises(ConflictError) as refused:
         await pc_wake.wake(db, agent, pc_wake.SOURCE_PANEL, boss)
-    assert refused.value.detail == "ПК «station-3» прибрано з системи — спершу «Повернути ПК»."
+    assert refused.value.detail == "ПК «station-3» прибрано з системи - спершу «Повернути ПК»."
 
 
 @pytest.mark.asyncio
@@ -167,7 +167,7 @@ async def test_a_pc_that_never_reported_a_card_is_refused(db, make_worker, waker
     with pytest.raises(ConflictError) as refused:
         await pc_wake.wake(db, agent, pc_wake.SOURCE_PANEL, boss)
     assert refused.value.detail == (
-        "ПК «station-3» ще не повідомляв свою мережеву адресу — "
+        "ПК «station-3» ще не повідомляв свою мережеву адресу - "
         "перший раз його вмикають кнопкою на корпусі."
     )
     assert waker_up.asked == []
@@ -181,8 +181,8 @@ async def test_a_pc_whose_card_said_off_is_refused(db, make_worker, waker_up):
     with pytest.raises(ConflictError) as refused:
         await pc_wake.wake(db, agent, pc_wake.SOURCE_PANEL, boss)
     assert refused.value.detail == (
-        "На ПК «station-3» вмикання по мережі не налаштоване — його вмикають кнопкою на корпусі. "
-        "Налаштування — один запуск robustness.sh адміністратором."
+        "На ПК «station-3» вмикання по мережі не налаштоване - його вмикають кнопкою на корпусі. "
+        "Налаштування - один запуск robustness.sh адміністратором."
     )
 
 
@@ -196,7 +196,7 @@ async def test_a_second_press_within_30_seconds_is_refused(db, make_worker, wake
     with pytest.raises(ConflictError) as refused:
         await pc_wake.wake(db, agent, pc_wake.SOURCE_PANEL, boss)
     clock = at.astimezone(KYIV_TZ).strftime("%H:%M")
-    assert refused.value.detail == f"Сигнал уже надіслано о {clock} — зачекайте хвилину."
+    assert refused.value.detail == f"Сигнал уже надіслано о {clock} - зачекайте хвилину."
 
 
 @pytest.mark.asyncio
@@ -330,7 +330,7 @@ def test_a_poll_at_149_seconds_is_an_answer_and_none_by_151_is_silence():
     gone = pc_wake.verdict(record, "station-3", at + timedelta(seconds=151))
     assert gone is not None and gone["settled"] and not gone["ok"]
     assert gone["line"] == (
-        "ПК «station-3» не відповів на сигнал о 22:15 — перевірте живлення і мережевий кабель."
+        "ПК «station-3» не відповів на сигнал о 22:15 - перевірте живлення і мережевий кабель."
     )
 
 

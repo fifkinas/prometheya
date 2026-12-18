@@ -361,7 +361,7 @@ class TestTheBudget:
         assert excinfo.value.code is None
         assert message_of(excinfo) == (
             "Модель завелика навіть для спрощення на сервері: 4 000 001 трикутників, "
-            "стеля 4 000 000 — спростіть деталі в CAD"
+            "стеля 4 000 000 - спростіть деталі в CAD"
         )
 
     def test_the_ceiling_admits_an_8s4p(self):

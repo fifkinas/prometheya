@@ -81,10 +81,10 @@ async def plan_repair(db: AsyncSession, shift_id: int, *, lock: bool = False) ->
     holder = await db.get(Worker, shift.foreman_id) if shift.foreman_id else None
     report.holder = holder.full_name if holder else None
     if shift.status != "draft":
-        report.refusal = f"Зміна #{shift_id} уже не чернетка ({shift.status}) — ремонтувати нічого."
+        report.refusal = f"Зміна #{shift_id} уже не чернетка ({shift.status}) - ремонтувати нічого."
         return report
     if shift.submitted_at is not None:
-        report.refusal = f"Зміну #{shift_id} колись здавали — це не ДФ-1."
+        report.refusal = f"Зміну #{shift_id} колись здавали - це не ДФ-1."
         return report
     if holder is None:
         report.refusal = f"У зміни #{shift_id} немає власника."
@@ -100,12 +100,12 @@ async def plan_repair(db: AsyncSession, shift_id: int, *, lock: bool = False) ->
     own = [row for row, _ in rows if row.worker_id == holder.id]
     if not own:
         report.refusal = (
-            f"У зміні #{shift_id} немає власної відмітки {holder.full_name} — це не ДФ-1."
+            f"У зміні #{shift_id} немає власної відмітки {holder.full_name} - це не ДФ-1."
         )
         return report
     if own[0].edited_by_id != holder.id:
         report.refusal = (
-            f"Відмітку {holder.full_name} у зміні #{shift_id} записала інша людина — це не ДФ-1."
+            f"Відмітку {holder.full_name} у зміні #{shift_id} записала інша людина - це не ДФ-1."
         )
         return report
     report.own_mark = _mark_words(own[0])
@@ -165,10 +165,10 @@ def report_line(report: ShiftRepair) -> str:
         head += f" ({report.work_date.strftime('%d.%m.%Y')}"
         head += f", {report.holder})" if report.holder else ")"
     if report.refusal is not None:
-        return f"{head}: ВІДМОВА — {report.refusal}"
+        return f"{head}: ВІДМОВА - {report.refusal}"
     verb = "знято" if report.applied else "буде знято"
     state = "закрито" if report.applied else "буде закрито"
-    kept = ", ".join(report.kept) if report.kept else "—"
+    kept = ", ".join(report.kept) if report.kept else "-"
     return (
         f"{head}: {verb} {report.removed} типових рядків, власна відмітка «{report.own_mark}» "
         f"лишається, зміну {state}; відмічені вручну й лишаються: {kept}"

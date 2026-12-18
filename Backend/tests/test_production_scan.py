@@ -25,20 +25,20 @@ from services.ws_manager import manager
 pytestmark = pytest.mark.db
 
 NOT_WELDED = "Цей виріб ще не зварений. Спершу зварювання."
-NOT_SOLDERED = "Цей виріб ще не пройшов паяння — відправте його на ділянку паяння."
+NOT_SOLDERED = "Цей виріб ще не пройшов паяння - відправте його на ділянку паяння."
 ALREADY_READY = "Цей виріб уже готовий. Для повторної перевірки скануйте на столі ВТК."
 IN_DEFECT = "Виріб у браку. Бригадир відкриває його на повторний прохід."
-SCRAPPED = "Виріб списаний — сканування не зараховується."
+SCRAPPED = "Виріб списаний - сканування не зараховується."
 UNATTRIBUTED = (
-    "Стіл не закріплений — виробіток нікому не зараховано. Відскануйте QR зі столу своїм телефоном."
+    "Стіл не закріплений - виробіток нікому не зараховано. Відскануйте QR зі столу своїм телефоном."
 )
 
 
 def duplicate(time: str, name: str) -> str:
     return (
         f"Цей номер уже відсканований на цьому етапі о {time}, {name}. "
-        "Якщо це інший акумулятор — скануйте його власну етикетку; "
-        "якщо цей пішов на переробку — бригадир відкриває його на повторний прохід."
+        "Якщо це інший акумулятор - скануйте його власну етикетку; "
+        "якщо цей пішов на переробку - бригадир відкриває його на повторний прохід."
     )
 
 
@@ -385,7 +385,7 @@ async def test_a_short_a_misread_and_an_unknown_serial_each_get_their_sentence(d
 
     with pytest.raises(ValidationError) as short:
         await production.record_scan(db, "12345", table.code)
-    assert short.value.detail == "Номер виробу — рівно 10 цифр. Відскануйте етикетку ще раз."
+    assert short.value.detail == "Номер виробу - рівно 10 цифр. Відскануйте етикетку ще раз."
 
     with pytest.raises(ValidationError) as luhn:
         await production.record_scan(db, wrong_digit, table.code)

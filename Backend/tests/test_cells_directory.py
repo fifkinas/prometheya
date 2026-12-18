@@ -303,7 +303,7 @@ async def test_a_cell_a_card_is_built_on_cannot_be_deleted(db, make_worker):
 
     assert refusal.value.status_code == 409
     assert refusal.value.detail == (
-        "Елемент використовується в картках батарей — виведіть його з ужитку"
+        "Елемент використовується в картках батарей - виведіть його з ужитку"
     )
     survivor = await db.execute(select(BatteryCell).where(BatteryCell.code == "TSTUSED"))
     assert survivor.scalar_one_or_none() is not None

@@ -98,7 +98,7 @@ async def test_a_replay_that_leaves_a_mark_out_of_a_handed_in_shift_is_refused(
     res = await _sync(client, headers, day, [stays])
 
     assert res.status_code == 409, res.text
-    assert res.json()["detail"] == "Зміну вже здано — виправлення робить керівник зміни"
+    assert res.json()["detail"] == "Зміну вже здано - виправлення робить керівник зміни"
     assert {stays, goes} <= await _marked(db, shift_id)
 
 

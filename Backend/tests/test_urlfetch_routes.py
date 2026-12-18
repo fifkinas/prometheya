@@ -220,7 +220,7 @@ async def test_an_inside_address_is_one_sentence_whatever_the_reason(
     answer = await client.post(FETCH, json={"url": url}, headers=auth_cookie(keeper))
 
     assert answer.status_code == 422
-    assert answer.json()["detail"] == "Адресу не вдалося відкрити — перевірте посилання"
+    assert answer.json()["detail"] == "Адресу не вдалося відкрити - перевірте посилання"
     assert web.connects == []
 
 
@@ -248,7 +248,7 @@ async def test_a_name_that_does_not_resolve_and_an_inside_address_are_one_answer
         nowhere = answers[(door, "nowhere.example")]
         assert inside.status_code == nowhere.status_code == 422, door
         assert inside.content == nowhere.content, door
-        assert inside.json() == {"detail": "Адресу не вдалося відкрити — перевірте посилання"}
+        assert inside.json() == {"detail": "Адресу не вдалося відкрити - перевірте посилання"}
         for leak in ("10.0.0.1", "inside.example", "nowhere.example", "lookup"):
             assert leak not in inside.text and leak not in nowhere.text
     assert web.connects == []
@@ -267,7 +267,7 @@ async def test_a_redirect_inside_is_the_same_sentence(client, auth_cookie, keepe
     )
 
     assert answer.status_code == 422
-    assert answer.json()["detail"] == "Адресу не вдалося відкрити — перевірте посилання"
+    assert answer.json()["detail"] == "Адресу не вдалося відкрити - перевірте посилання"
     assert web.connects == [("93.184.216.34", 80)], "only the shop itself was reached"
 
 
@@ -281,7 +281,7 @@ async def test_a_silent_site(client, auth_cookie, keeper, web):
 
     assert answer.status_code == 504
     assert answer.json()["detail"] == (
-        "Сайт не відповів за 10 секунд — спробуйте пізніше або заповніть картку вручну"
+        "Сайт не відповів за 10 секунд - спробуйте пізніше або заповніть картку вручну"
     )
 
 
@@ -324,7 +324,7 @@ async def test_a_site_that_answers_an_error(client, auth_cookie, keeper, web):
 
     assert answer.status_code == 502
     assert answer.json()["detail"] == (
-        "Сайт відповів помилкою 503 — спробуйте пізніше або заповніть картку вручну"
+        "Сайт відповів помилкою 503 - спробуйте пізніше або заповніть картку вручну"
     )
 
 

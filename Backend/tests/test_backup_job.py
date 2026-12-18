@@ -152,7 +152,7 @@ async def test_a_suspiciously_small_dump_is_treated_as_broken(pipeline, monkeypa
 
 
 DEAD_KEY = (
-    "ключ сервісного акаунта відхилено Google (invalid_grant) — створіть новий ключ "
+    "ключ сервісного акаунта відхилено Google (invalid_grant) - створіть новий ключ "
     "в IAM і оновіть секрет"
 )
 
@@ -174,7 +174,7 @@ async def test_upload_failure_raises_with_its_reason_and_never_prunes(
 
     expected = (
         f"Дамп створено, але завантажити його на Google Диск не вдалося: {DEAD_KEY}. "
-        "Копію збережено на сервері — після виправлення сервер довантажить її сам."
+        "Копію збережено на сервері - після виправлення сервер довантажить її сам."
     )
     with pytest.raises(RuntimeError) as raised:
         await backup_job.auto_backup_database()
@@ -432,7 +432,7 @@ async def test_the_newest_sealed_night_goes_to_drive_as_it_is(pipeline, vault_di
     text = pipeline["notified"][0][1]
     assert "БЕКАП СИСТЕМИ УСПІШНИЙ" in text
     assert (
-        "🔐 Сховище паролів: копія від 24.10 02:20 — користувачів 1, записів 2, файлів 3, "
+        "🔐 Сховище паролів: копія від 24.10 02:20 - користувачів 1, записів 2, файлів 3, "
         f"2,0 МБ; ключ підпису {vault_seal.fingerprint(signer)}; "
         "перевірку відкриттям робить резервний бокс." in text
     )
@@ -448,7 +448,7 @@ async def test_a_copy_without_its_signature_is_said_and_not_uploaded(
 
     text = pipeline["notified"][0][1]
     assert (
-        "⚠️ Сховище паролів: копію не вивантажено — vault_20261024-0220.full.enc: "
+        "⚠️ Сховище паролів: копію не вивантажено - vault_20261024-0220.full.enc: "
         "немає підпису vault_20261024-0220.full.enc.sig" in text
     )
     uploads = [name for step, name in pipeline["calls"] if step == "upload"]
@@ -466,7 +466,7 @@ async def test_a_sealed_copy_that_does_not_match_its_meta_is_said_and_not_upload
 
     text = pipeline["notified"][0][1]
     assert "БЕКАП СИСТЕМИ УСПІШНИЙ" in text
-    assert "⚠️ Сховище паролів: копію не вивантажено — vault_20261024-0220.full.enc" in text
+    assert "⚠️ Сховище паролів: копію не вивантажено - vault_20261024-0220.full.enc" in text
     uploads = [name for step, name in pipeline["calls"] if step == "upload"]
     assert len(uploads) == 1, "only the dump went up"
     prunes = [arg for step, arg in pipeline["calls"] if step == "prune"]
@@ -481,7 +481,7 @@ async def test_an_empty_copies_folder_names_the_missing_sidecar(pipeline, vault_
     await backup_job.auto_backup_database()
 
     text = pipeline["notified"][0][1]
-    assert "⚠️ Сховище паролів: копію не вивантажено — запечатаної копії немає" in text
+    assert "⚠️ Сховище паролів: копію не вивантажено - запечатаної копії немає" in text
     assert "VAULT_BACKUP_PUBLIC_KEY" in text
 
 

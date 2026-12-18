@@ -302,7 +302,7 @@ async def test_nobody_of_the_kinds_is_a_404_sentence_and_no_line(
     )
     assert two.status_code == 404
     assert two.json()["detail"] == (
-        "За 06.03.2018 у явці немає людей з оформленням «Офіційно» чи «Стажер» — "
+        "За 06.03.2018 у явці немає людей з оформленням «Офіційно» чи «Стажер» - "
         "оберіть інше оформлення або дату"
     )
     assert many.status_code == 404
@@ -631,7 +631,7 @@ async def test_an_unknown_or_missing_kind_is_a_422(client, db, make_worker, auth
 
     assert unknown.status_code == 422
     assert (
-        unknown.json()["detail"] == UNKNOWN_EMPLOYMENT == "Невідоме оформлення — оберіть зі списку"
+        unknown.json()["detail"] == UNKNOWN_EMPLOYMENT == "Невідоме оформлення - оберіть зі списку"
     )
     assert missing.status_code == 422
     assert missing.json()["detail"] == NO_EMPLOYMENT

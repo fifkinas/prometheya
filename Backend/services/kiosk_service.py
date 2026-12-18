@@ -87,7 +87,7 @@ async def change_kiosk_password(
             AdminActionLog(
                 admin_name=current_user.full_name,
                 action_type="Планшет",
-                description="Невдала спроба змінити пароль планшетів — поточний пароль невірний.",
+                description="Невдала спроба змінити пароль планшетів - поточний пароль невірний.",
             )
         )
         await db.commit()
@@ -102,9 +102,9 @@ async def change_kiosk_password(
             admin_name=current_user.full_name,
             action_type="Планшет",
             description=(
-                "Встановив пароль планшетів — екрани тепер розблоковуються цим паролем."
+                "Встановив пароль планшетів - екрани тепер розблоковуються цим паролем."
                 if first_time
-                else "Змінив пароль планшетів — кожен планшет попросить новий пароль."
+                else "Змінив пароль планшетів - кожен планшет попросить новий пароль."
             ),
         )
     )
@@ -154,7 +154,7 @@ async def reset_kiosk_password(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Планшет",
-            description="Аварійно скинув пароль планшетів — кожен планшет попросить новий пароль.",
+            description="Аварійно скинув пароль планшетів - кожен планшет попросить новий пароль.",
         )
     )
     await db.commit()

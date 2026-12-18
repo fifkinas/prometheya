@@ -306,6 +306,6 @@ async def test_a_table_that_is_switched_off_prints_no_sticker(client, db, make_w
     resp = await client.get(f"{API}/workplaces/{table.id}/qr.png", headers=auth_cookie(lead))
 
     assert resp.status_code == 409
-    assert resp.json()["detail"] == "Стіл вимкнено — наклейка не друкується."
+    assert resp.json()["detail"] == "Стіл вимкнено - наклейка не друкується."
     rows = (await db.execute(select(LabelRun).where(LabelRun.workplace_id == table.id))).all()
     assert rows == []

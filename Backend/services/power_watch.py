@@ -242,7 +242,7 @@ def _who(gain: Gain, per_person: dict[int, list[str]], bundles: list[str]) -> li
     if lines:
         return lines
     return [
-        "у журналі дій за цей час запису про права немає — зміну зроблено в обхід "
+        "у журналі дій за цей час запису про права немає - зміну зроблено в обхід "
         "панелі (база, міграція або скрипт)"
     ]
 
@@ -266,7 +266,7 @@ async def compose(
         post = role_label(person.system_role) if person else ""
         what = _what(gain)
         who = _who(gain, per_person, bundles)
-        sentences.append(f"Нова влада: {name} ({post}) — {what}. Хто: {'; '.join(who)}")
+        sentences.append(f"Нова влада: {name} ({post}) - {what}. Хто: {'; '.join(who)}")
         if len(blocks) < MAX_LISTED:
             blocks.append(
                 f"• <b>{html.escape(name)}</b> ({html.escape(post)}): {html.escape(what)}\n"
@@ -275,12 +275,12 @@ async def compose(
     if len(gained) > MAX_LISTED:
         blocks.append(f"…і ще {len(gained) - MAX_LISTED}")
     window = (
-        f"{since.astimezone(KYIV_TZ).strftime('%H:%M')}–{now.astimezone(KYIV_TZ).strftime('%H:%M')}"
+        f"{since.astimezone(KYIV_TZ).strftime('%H:%M')}-{now.astimezone(KYIV_TZ).strftime('%H:%M')}"
     )
     text = (
         "<b>Нова влада в системі</b>\n\n"
         + "\n\n".join(blocks)
-        + f"\n\nЗа {window}. Подробиці — «Журнал дій», розділ «{JOURNAL_ACTION}»."
+        + f"\n\nЗа {window}. Подробиці - «Журнал дій», розділ «{JOURNAL_ACTION}»."
     )
     return text, sentences
 

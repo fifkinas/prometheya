@@ -154,7 +154,7 @@ def _play_mp3(mp3_path: Path, gain_percent: int = 100) -> None:
         )
         if res == 127:
             raise RuntimeError(
-                "Утиліту ffmpeg не встановлено в образі бекенда — потрібен деплой з оновленим образом."
+                "Утиліту ffmpeg не встановлено в образі бекенда - потрібен деплой з оновленим образом."
             )
         if res != 0:
             raise RuntimeError("Не вдалося декодувати звуковий файл для відтворення.")
@@ -162,7 +162,7 @@ def _play_mp3(mp3_path: Path, gain_percent: int = 100) -> None:
         res = _run_audio("paplay", "--volume=65536", str(wav_path))
         if res == 127:
             raise RuntimeError(
-                "Утиліту paplay не встановлено в образі бекенда — потрібен деплой з оновленим образом."
+                "Утиліту paplay не встановлено в образі бекенда - потрібен деплой з оновленим образом."
             )
         if res != 0:
             raise RuntimeError(
@@ -205,7 +205,7 @@ def audio_selfcheck() -> list[dict]:
                 "name": CHECK_SINK,
                 "ok": False,
                 "detail": "PulseAudio-сокет не змонтовано або недоступний з контейнера. "
-                "Налаштування — docs/audio-runbook.md.",
+                "Налаштування - docs/audio-runbook.md.",
             }
         )
 
@@ -222,7 +222,7 @@ def audio_selfcheck() -> list[dict]:
                 {
                     "name": name,
                     "ok": False,
-                    "detail": f"{label} не встановлено в образі бекенда — потрібен деплой "
+                    "detail": f"{label} не встановлено в образі бекенда - потрібен деплой "
                     "з оновленим образом.",
                 }
             )
@@ -258,7 +258,7 @@ def audio_selfcheck() -> list[dict]:
             {
                 "name": CHECK_SPEECH,
                 "ok": False,
-                "detail": "Немає доступу до сервісу синтезу мовлення — "
+                "detail": "Немає доступу до сервісу синтезу мовлення - "
                 "перевірте вихідний інтернет на сервері.",
             }
         )
@@ -320,7 +320,7 @@ def play_announcement_audio(
         if _run_audio("pactl", "info") != 0:
             raise RuntimeError(
                 "Аудіосистема сервера недоступна з контейнера: PulseAudio-сокет "
-                "не змонтовано або недоступний. Кроки налаштування — docs/audio-runbook.md."
+                "не змонтовано або недоступний. Кроки налаштування - docs/audio-runbook.md."
             )
 
         # 1. Turn down whatever is already playing. Return codes are
@@ -356,7 +356,7 @@ def play_announcement_audio(
             # A truncated answer from a synthesiser used to «play» silently and
             # report success — the radio went quiet, nothing was said, and the
             # panel showed a green toast. Zero bytes is a failure.
-            raise RuntimeError("Порожній аудіофайл — оголошення не озвучено.")
+            raise RuntimeError("Порожній аудіофайл - оголошення не озвучено.")
 
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as handle:
             handle.write(mp3)
@@ -396,7 +396,7 @@ def gtts_mp3(text: str) -> bytes:
 
     if not data:
         raise RuntimeError(
-            "Сервіс синтезу мовлення повернув порожній файл — оголошення не озвучено. "
+            "Сервіс синтезу мовлення повернув порожній файл - оголошення не озвучено. "
             "Перевірте вихідний інтернет на сервері."
         )
     return data

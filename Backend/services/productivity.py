@@ -67,7 +67,7 @@ FAMILY_WORDS = {
 
 # The card that does not exist, and the card a reader may not read (M2-21a): one
 # sentence, so the answer never says which.
-PERSON_NOT_FOUND = "Людину не знайдено — можливо, картку видалено"
+PERSON_NOT_FOUND = "Людину не знайдено - можливо, картку видалено"
 
 
 def bounded(start: date, end: date) -> tuple[date, date]:

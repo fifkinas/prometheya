@@ -1600,7 +1600,7 @@ class TestTheRuleOnItsOwn:
                 is_retired=False,
                 default_role_code=base,
             )
-            assert refusal == "Ця посада дає права керівника — призначає її панель керування", code
+            assert refusal == "Ця посада дає права керівника - призначає її панель керування", code
 
     def test_and_a_post_that_grants_nothing_is_allowed_however_it_is_spelled(self, loaded_registry):
         """The other half of dropping the name checks, said out loud.
@@ -1669,7 +1669,7 @@ class TestTheRuleOnItsOwn:
                 is_retired=True,
                 default_role_code=POST_PACKER,
             )
-            == "Ця посада виведена з ужитку — оберіть чинну"
+            == "Ця посада виведена з ужитку - оберіть чинну"
         )
 
 

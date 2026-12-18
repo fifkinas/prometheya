@@ -71,7 +71,7 @@ PREFILL_HOURS = 9
 
 # What every attendance door says about a day a manager settled — the shared
 # row writer (`foreman_service.write_attendance_row`) and the own-mark doors.
-ATTENDANCE_LOCKED_REFUSAL = "Явку цього працівника закріпив керівник — змінити її може лише він"
+ATTENDANCE_LOCKED_REFUSAL = "Явку цього працівника закріпив керівник - змінити її може лише він"
 
 
 @dataclass

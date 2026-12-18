@@ -156,7 +156,7 @@ def _group_text(group: list[_Silent], now: datetime) -> str:
     # The plan's «{n} пристроїв» agrees with its number: «2 пристрої», «5 пристроїв».
     devices = plural(n, "пристрій", "пристрої", "пристроїв")
     return (
-        f"Одночасно замовкли {n} {devices} ({at}): {named}. Схоже на спільну причину — "
+        f"Одночасно замовкли {n} {devices} ({at}): {named}. Схоже на спільну причину - "
         "Wi-Fi цеху, роутер або живлення. Перевірте їх, а не кожен пристрій окремо."
     )
 

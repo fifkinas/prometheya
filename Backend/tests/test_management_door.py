@@ -37,7 +37,7 @@ SPENT_ANSWER = "Забагато невдалих спроб. Спробуйте
 # at 15:32:00 below, so a fresh fifteen-minute lock ends at 15:47.
 LOCKED_ANSWER = (
     "Вхід закрито до 15:47: три невдалі спроби. "
-    "Зачекайте до цього часу — зараз не спрацює навіть правильний пароль."
+    "Зачекайте до цього часу - зараз не спрацює навіть правильний пароль."
 )
 FROZEN = datetime(2026, 12, 9, 15, 32, 0, tzinfo=KYIV_TZ)
 
@@ -736,7 +736,7 @@ class TestTheLockSaysWhenItEnds:
 
         assert answer.status_code == 429
         assert answer.json() == {
-            "detail": "Забагато спроб входу. Спробуйте знову після 15:52 — до цього часу вхід не працює."
+            "detail": "Забагато спроб входу. Спробуйте знову після 15:52 - до цього часу вхід не працює."
         }
 
     async def test_a_page_older_than_its_ticket_says_so_and_costs_nothing(self, client):
@@ -745,7 +745,7 @@ class TestTheLockSaysWhenItEnds:
         )
 
         assert answer.status_code == 410
-        assert answer.json() == {"detail": "Сторінка застаріла — введіть номер телефону ще раз."}
+        assert answer.json() == {"detail": "Сторінка застаріла - введіть номер телефону ще раз."}
         assert [key async for key in redis_client.scan_iter("rate:number:*")] == []
 
 

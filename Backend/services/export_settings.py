@@ -173,7 +173,7 @@ async def set_skip_today(db: AsyncSession, skip: bool, actor: Worker) -> dict:
         wording = (
             f"Скасовано пропуск вивантаження за {start}"
             if start == end
-            else f"Скасовано паузу вивантаження {start} — {end}"
+            else f"Скасовано паузу вивантаження {start} - {end}"
         )
 
     db.add(
@@ -200,7 +200,7 @@ async def set_skip_days(db: AsyncSession, days: int, actor: Worker) -> dict:
     and the panel is where that is caught.
     """
     if not MIN_SKIP_DAYS <= days <= MAX_SKIP_DAYS:
-        raise ValidationError(f"Пауза — від {MIN_SKIP_DAYS} до {MAX_SKIP_DAYS} днів")
+        raise ValidationError(f"Пауза - від {MIN_SKIP_DAYS} до {MAX_SKIP_DAYS} днів")
 
     settings = await get_settings(db)
     start = today_kyiv()
@@ -218,7 +218,7 @@ async def set_skip_days(db: AsyncSession, days: int, actor: Worker) -> dict:
             admin_name=actor.full_name,
             action_type="Вивантаження",
             description=(
-                f"Вивантаження на Google Диск призупинено {start} — {end} "
+                f"Вивантаження на Google Диск призупинено {start} - {end} "
                 f"({days} {plural(days, 'день', 'дні', 'днів')})"
             ),
         )

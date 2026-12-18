@@ -253,10 +253,10 @@ def verify_vault_tar(tar_path: Path) -> VaultCopy:
             raise RuntimeError("у копії сховища немає db.sqlite3")
         member = archive.extractfile(VAULT_DB)
         if member is None:
-            raise RuntimeError("db.sqlite3 у копії сховища — не файл")
+            raise RuntimeError("db.sqlite3 у копії сховища - не файл")
         database = member.read()
     if not any(name.startswith("rsa_key") for name in names):
-        raise RuntimeError("у копії сховища немає rsa_key — після відновлення всіх розлогінить")
+        raise RuntimeError("у копії сховища немає rsa_key - після відновлення всіх розлогінить")
     users, items = _counts(database)
     files = len(names) - 1
     return VaultCopy(users=users, items=items, files=files, size_bytes=tar_path.stat().st_size)

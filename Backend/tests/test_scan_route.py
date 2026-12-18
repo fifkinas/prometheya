@@ -165,7 +165,7 @@ async def test_a_pack_that_skipped_an_unticked_stage_is_told_where_it_stands(db)
     with pytest.raises(ConflictError) as refused:
         await production.record_scan(db, unit.serial, welding.code)
 
-    assert refused.value.detail == "Цей виріб уже пройшов далі — зараз він «Спаяно»."
+    assert refused.value.detail == "Цей виріб уже пройшов далі - зараз він «Спаяно»."
     assert refused.value.detail not in production.CHAIN_REFUSALS
 
 

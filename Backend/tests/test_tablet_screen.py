@@ -171,7 +171,7 @@ def test_the_words():
     )
     assert (
         tablet_screen.state_line(ScreenSettings(by_schedule=False), monday(10))
-        == "Увімкнені весь час — розклад вимкнено"
+        == "Увімкнені весь час - розклад вимкнено"
     )
 
 
@@ -356,7 +356,7 @@ async def test_off_holds_until_the_morning_and_on_inside_the_hours_cancels_it(
     assert on.json()["data"]["line"] == "Увімкнені до 19:00"
     assert (await journal(db))[
         -1
-    ] == "Скасував ручне вимкнення екранів планшетів — далі за розкладом"
+    ] == "Скасував ручне вимкнення екранів планшетів - далі за розкладом"
     assert (await beat(client)).json()["data"]["screen"]["want"] == "on"
 
 

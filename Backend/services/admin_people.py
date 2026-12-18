@@ -184,7 +184,7 @@ def normalized_phone(raw: str | None) -> str | None:
 
     if len(tail) != PHONE_DIGITS:
         raise ValidationError(
-            f"Введіть {PHONE_DIGITS} цифр після {PHONE_PREFIX} — зараз {len(tail)}"
+            f"Введіть {PHONE_DIGITS} цифр після {PHONE_PREFIX} - зараз {len(tail)}"
         )
     return f"{PHONE_PREFIX}{tail}"
 
@@ -587,7 +587,7 @@ def _since_refusal(previous: date) -> HTTPException:
     """D6's sentence: «Діє з» may not reach back to the run before the current one."""
     return HTTPException(
         status_code=422,
-        detail=(f"Раніше, {previous:%d.%m.%Y}, оформлення вже змінювали — дата має бути пізнішою"),
+        detail=(f"Раніше, {previous:%d.%m.%Y}, оформлення вже змінювали - дата має бути пізнішою"),
     )
 
 
@@ -655,7 +655,7 @@ async def _cancel_last_change(
     back_since = employment_history.shown_since(previous.valid_from)
     sentence = (
         f"оформлення: скасовано зміну на '{_kind_label(worker.employment_kind)}' "
-        f"з {cancelled_since:%d.%m.%Y} — знову '{_kind_label(previous.kind)}'"
+        f"з {cancelled_since:%d.%m.%Y} - знову '{_kind_label(previous.kind)}'"
         + (f" з {back_since:%d.%m.%Y}" if back_since else "")
     )
     await employment_history.refile(db, worker, previous.kind, current_user, first=first)
@@ -706,7 +706,7 @@ async def _employment_change(
                 raise HTTPException(
                     status_code=422,
                     detail=(
-                        f"Перший робочий день — {started:%d.%m.%Y}: "
+                        f"Перший робочий день - {started:%d.%m.%Y}: "
                         "оформлення не може змінитися раніше"
                     ),
                 )
@@ -1150,7 +1150,7 @@ async def update_worker_profile(
         if new_since is not None and new_since > today_kyiv():
             raise HTTPException(
                 status_code=422,
-                detail="«Працює з» не може бути в майбутньому — для майбутнього є дата виходу",
+                detail="«Працює з» не може бути в майбутньому - для майбутнього є дата виходу",
             )
         if new_since != worker.employed_since:
             old_since = (
@@ -1182,7 +1182,7 @@ async def update_worker_profile(
             conflict = await contact_conflict_detail(db, field, value, worker.id)
             if conflict:
                 raise HTTPException(status_code=409, detail=conflict)
-        office_changes.append(f"{label}: '{getattr(worker, field) or '—'}' на '{value or '—'}'")
+        office_changes.append(f"{label}: '{getattr(worker, field) or '-'}' на '{value or '-'}'")
         setattr(worker, field, value)
 
     # The four pay rates used to be written here, under full authority. They
@@ -1348,11 +1348,11 @@ async def code_conflict_detail(db: AsyncSession, code: str) -> str | None:
             # and the sentence still has to answer the only question being
             # asked: who holds the number, and why it is not free.
             return (
-                f"Табельний номер {code} закріплений за: {holder.full_name} — "
+                f"Табельний номер {code} закріплений за: {holder.full_name} - "
                 f"людина не пройшла стажування ({stamp}). Номер не звільняється."
             )
         return (
-            f"Табельний номер {code} закріплений за: {holder.full_name} — "
+            f"Табельний номер {code} закріплений за: {holder.full_name} - "
             f"працівника переведено в архів {stamp}. Номер не звільняється."
         )
     return f"Табельний номер {code} вже зайнятий: {holder.full_name}"

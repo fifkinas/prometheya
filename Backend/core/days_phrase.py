@@ -44,8 +44,8 @@ def _run_text(run: tuple[date, date], with_year: bool) -> str:
     if not with_year and start.year != end.year:
         # Unreachable through days_phrase (one year means no run crosses it),
         # kept honest for a direct caller.
-        return f"{start:%d.%m.%Y}–{end:%d.%m.%Y}"
-    return f"{start:{fmt}}–{end:{fmt}}"
+        return f"{start:%d.%m.%Y}-{end:%d.%m.%Y}"
+    return f"{start:{fmt}}-{end:{fmt}}"
 
 
 def days_phrase(dates: Iterable[date]) -> str:

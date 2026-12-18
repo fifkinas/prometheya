@@ -330,7 +330,7 @@ async def test_the_history_names_the_actor_for_override_and_reset_newest_first(
     assert [e["action"] for e in entries] == ["override_all", "reset"]
     assert all(e["actor_name"] == "Директор Історії" for e in entries)
     # The reset emptied every shift, so the mark went into the actor's own.
-    assert "перезаписав явку (у своїй зміні — ніхто не відмічав)" in entries[0]["details"]
+    assert "перезаписав явку (у своїй зміні - ніхто не відмічав)" in entries[0]["details"]
     assert "Лікарняний" in entries[0]["details"]
     assert "скинув явку" in entries[1]["details"]
     assert entries[0]["work_date"] == today_kyiv().isoformat()

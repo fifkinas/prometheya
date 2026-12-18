@@ -24,7 +24,7 @@ from tests.test_printer_admin import PrinterDraft
 pytestmark = pytest.mark.asyncio
 
 LONG = "PRO-3S4P-21700-EVE50PL-01"
-LAYOUT_WINS = "Діє збережений макет — він друкується шрифтом принтера."
+LAYOUT_WINS = "Діє збережений макет - він друкується шрифтом принтера."
 
 
 async def _journal(db, who) -> list[str]:

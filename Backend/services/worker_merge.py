@@ -405,7 +405,7 @@ EMPTY_MARKS = "attendances.worker_id"
 EMPTY_DOOR = "hik_persons.worker_id"
 WORKED_HOURS = "відпрацьовані години"
 
-STALE_PLAN = "Дані змінилися — перегляньте ще раз"
+STALE_PLAN = "Дані змінилися - перегляньте ще раз"
 NOT_FOUND = "Співробітника не знайдено"
 SAME_CARD = "Картку не можна об'єднати саму з собою"
 # «ДЛ-2» M3 (P-184 «В-126»): the actor's own card on either side. Without it a
@@ -416,7 +416,7 @@ OWN_CARD = "Власну картку об'єднує інший керівни�
 # the «ДЛ-1b» refusal for his own card as the duplicate only.
 PROGRAMMER_OWN_DUPLICATE = "Власну картку не об'єднують і не видаляють: це робить інший програміст"
 # A lock the act could not take at once (NOWAIT): nothing was written.
-BUSY = "Зараз хтось зберігає явку однієї з цих карток — повторіть за хвилину"
+BUSY = "Зараз хтось зберігає явку однієї з цих карток - повторіть за хвилину"
 LOCK_NOT_AVAILABLE = "55P03"
 # How long any one statement of an act may wait for a lock before the act
 # gives up with `BUSY`. Below PostgreSQL's `deadlock_timeout` (1 s by default,
@@ -427,7 +427,7 @@ ACT_LOCK_TIMEOUT = "500ms"
 # Unreachable while the allocator and the card form refuse a removed number;
 # kept as the last guard before a tombstone would collide with another.
 NUMBER_CLAIMED = (
-    "Табельний номер {number} уже записано за видаленою карткою — змініть номер цієї "
+    "Табельний номер {number} уже записано за видаленою карткою - змініть номер цієї "
     "картки й повторіть"
 )
 # The preview's warnings: true, worth reading, and no reason to refuse.
@@ -435,7 +435,7 @@ PAIR_WARNING = (
     "Ці дві картки позначено як різних людей: {who}, {when}. Об’єднання скасує цю позначку."
 )
 RESETS_ASIDE_WARNING = (
-    "Картку-дубль скинуто за {dates}: ці скидання не переносяться — вони лишаються "
+    "Картку-дубль скинуто за {dates}: ці скидання не переносяться - вони лишаються "
     "в записі про видалену картку"
 )
 KEPT_RESET_WARNING = (
@@ -564,7 +564,7 @@ SIGN_IN_NOTE = (
 # E5: the wrong card may be the one kept — a warning with its repair.
 SIGN_IN_WARNING = (
     "Увага: на картці-дублі № {dup} налаштовано вхід ({what}), а на картці № {kept}, що "
-    "залишається, — ні. Якщо людина користується карткою № {dup}, залиште її."
+    "залишається, - ні. Якщо людина користується карткою № {dup}, залиште її."
 )
 # E6: the journal line of the kept card ends with what was erased.
 SIGN_IN_ERASED = "Вхід картки-дубля стерто: {what}."
@@ -1083,7 +1083,7 @@ def _card_blockers(removed: Worker, kept: Worker, actor: Worker) -> list[str]:
     if gap:
         blockers.append(
             f"Картка-дубль має права керівника, яких немає в картки, що залишається ({len(gap)}): "
-            "спершу дайте картці, що залишається, ту саму посаду — або об'єднуйте навпаки"
+            "спершу дайте картці, що залишається, ту саму посаду - або об'єднуйте навпаки"
         )
     return blockers
 
@@ -1700,8 +1700,8 @@ async def _merge(
         )
     )
     sentence = (
-        f"Об'єднано з карткою-дублем {shown} ('{removed_name}'): перенесено записів — "
-        f"{moved}, скинуто відміток — {voided}."
+        f"Об'єднано з карткою-дублем {shown} ('{removed_name}'): перенесено записів - "
+        f"{moved}, скинуто відміток - {voided}."
     )
     if claimed:
         sentence += f" Номер {claimed} більше не видається."
@@ -1770,9 +1770,9 @@ async def empty_card_holds(db: AsyncSession, worker_id: int) -> list[dict[str, A
 
 EMPTY_SAYS = (
     "На картці немає відпрацьованих годин, виробітку, виплат і проходів. "
-    "Позначок відсутності: {n} — їх буде скасовано разом із карткою."
+    "Позначок відсутності: {n} - їх буде скасовано разом із карткою."
 )
-NOT_EMPTY_SAYS = "Видалити не можна — на картці є: {listed}."
+NOT_EMPTY_SAYS = "Видалити не можна - на картці є: {listed}."
 
 
 async def empty_preview(db: AsyncSession, worker_id: int, actor: Worker) -> dict[str, Any]:
@@ -1850,8 +1850,8 @@ async def _remove_empty(db: AsyncSession, worker_id: int, actor: Worker) -> dict
     if holds:
         listed = ", ".join(f"{h['label']} ({h['count']})" for h in holds)
         raise ConflictError(
-            f"Картку не видалено, бо вона не порожня: {listed}. Якщо це дубль — об'єднайте її "
-            "з карткою, що залишається; якщо людина працювала — переведіть її в архів",
+            f"Картку не видалено, бо вона не порожня: {listed}. Якщо це дубль - об'єднайте її "
+            "з карткою, що залишається; якщо людина працювала - переведіть її в архів",
             code="empty_refused",
             extra={"holds": holds},
         )
@@ -1902,7 +1902,7 @@ async def _remove_empty(db: AsyncSession, worker_id: int, actor: Worker) -> dict
             | sign_in,
         )
     )
-    sentence = f"Видалено порожню картку {shown} ('{name}'): скинуто відміток — {len(marks)}."
+    sentence = f"Видалено порожню картку {shown} ('{name}'): скинуто відміток - {len(marks)}."
     if claimed:
         sentence += f" Номер {claimed} більше не видається."
     db.add(AdminActionLog(admin_name=actor.full_name, action_type="Архів", description=sentence))

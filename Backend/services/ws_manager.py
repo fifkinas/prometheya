@@ -226,7 +226,7 @@ class QrSessionStore:
         if not self._degraded:
             self._degraded = True
             logger.critical(
-                "[WS] Redis недоступний — QR-сесії тримаю в пам'яті процесу. "
+                "[WS] Redis недоступний - QR-сесії тримаю в пам'яті процесу. "
                 "Вони не переживуть перезапуск бекенда: %s",
                 error,
             )

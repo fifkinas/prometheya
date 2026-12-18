@@ -62,8 +62,8 @@ _WORDS: dict[str, tuple[str, str, str, str]] = {
     NONE: ("без_оформлення", "БЕЗ ОФОРМЛЕННЯ", "без оформлення", "Не вказано"),
 }
 
-UNKNOWN_EMPLOYMENT = "Невідоме оформлення — оберіть зі списку"
-NO_EMPLOYMENT = "Оберіть оформлення — хоча б одне"
+UNKNOWN_EMPLOYMENT = "Невідоме оформлення - оберіть зі списку"
+NO_EMPLOYMENT = "Оберіть оформлення - хоча б одне"
 
 
 def chosen(values: Iterable[str]) -> tuple[str, ...]:
@@ -118,7 +118,7 @@ def _empty(when: str, kinds: tuple[str, ...]) -> HTTPException:
     return HTTPException(
         status_code=404,
         detail=(
-            f"{when} у явці немає людей з оформленням {quoted} — оберіть інше оформлення або дату"
+            f"{when} у явці немає людей з оформленням {quoted} - оберіть інше оформлення або дату"
         ),
     )
 
@@ -127,7 +127,7 @@ def note(next_change: Entry | None) -> str:
     """«з 14.11.2026 — Офіційно», or nothing when the kind still holds."""
     if next_change is None:
         return ""
-    return f"з {next_change.valid_from:%d.%m.%Y} — {kind_words(next_change.kind)}"
+    return f"з {next_change.valid_from:%d.%m.%Y} - {kind_words(next_change.kind)}"
 
 
 def _list_of(held: KindOnDay | None) -> str:
@@ -210,7 +210,7 @@ async def period_file(
     if len(book.empty_days) == (end - start).days + 1:
         raise HTTPException(
             status_code=404,
-            detail="Закритих змін за цей період не знайдено — оберіть інші дати",
+            detail="Закритих змін за цей період не знайдено - оберіть інші дати",
         )
     held = await employment_history.kinds_on(
         db,

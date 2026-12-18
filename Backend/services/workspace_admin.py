@@ -87,25 +87,25 @@ _SYMBOLS = "!#%+-=?@_"
 _ALPHABET = string.ascii_letters + string.digits + _SYMBOLS
 
 NO_KEY = (
-    "Автоматична зміна недоступна: ключ Workspace не налаштовано — змініть пароль "
+    "Автоматична зміна недоступна: ключ Workspace не налаштовано - змініть пароль "
     "вручну і натисніть «Виконано»"
 )
 # Google's 403. With the role scoped to the OU («Ш-16») this is what an address
 # outside it gets -- a personal mailbox above all («И-5c-fix»).
 OUTSIDE_SCOPE = (
-    "Google відмовив: адреса не в підрозділі «Спільні скриньки» — пароль особистої "
+    "Google відмовив: адреса не в підрозділі «Спільні скриньки» - пароль особистої "
     "скриньки ERP не змінює"
 )
 # The belt: the address is some person's `workers.email`.
 PERSONAL = "Це адреса людини, не спільної скриньки"
-NOT_FOUND = "Google: акаунт {address} не знайдено — перевірте адресу в реєстрі «Доступи»"
+NOT_FOUND = "Google: акаунт {address} не знайдено - перевірте адресу в реєстрі «Доступи»"
 PROTECTED = (
-    "Акаунт {address}: цей акаунт не змінюється автоматично — змініть його вручну в консолі Google"
+    "Акаунт {address}: цей акаунт не змінюється автоматично - змініть його вручну в консолі Google"
 )
-OUTSIDE = "Адреса {address} не з домену компанії ({domain}) — такий акаунт змінюють вручну"
+OUTSIDE = "Адреса {address} не з домену компанії ({domain}) - такий акаунт змінюють вручну"
 BAD_ADDRESS = "Адреса акаунта має вигляд name@domain"
 QUARANTINED = "Це резервний сервер (QUARANTINE=1): акаунти Google звідси не змінюються"
-NO_ANSWER = "Google не відповів ({kind}) — спробуйте ще раз за хвилину"
+NO_ANSWER = "Google не відповів ({kind}) - спробуйте ще раз за хвилину"
 
 
 class WorkspaceRefusalError(ConflictError):

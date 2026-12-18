@@ -250,7 +250,7 @@ class TestTheList:
         )
         assert res.status_code == 409
         assert res.json()["detail"] == (
-            f"Сума з {started:%d.%m.%Y} уже діяла — задайте нову з іншої дати"
+            f"Сума з {started:%d.%m.%Y} уже діяла - задайте нову з іншої дати"
         )
         gone = await client.delete(
             f"{RATES}/{high}/amounts/{started.isoformat()}", headers=auth_cookie(boss)
@@ -282,12 +282,12 @@ class TestTheList:
         assert busy.status_code == 409
         detail = busy.json()["detail"]
         assert detail.startswith("На цій ставці ") and detail.endswith(
-            "— спершу переведіть їх на іншу"
+            "- спершу переведіть їх на іншу"
         )
 
         default = await client.post(f"{RATES}/{low}/retire", headers=auth_cookie(boss))
         assert default.status_code == 409
-        assert default.json()["detail"] == "Ця ставка типова — спершу зробіть типовою іншу"
+        assert default.json()["detail"] == "Ця ставка типова - спершу зробіть типовою іншу"
 
     async def test_retire_restore_and_make_default(self, db, client, make_worker, auth_cookie):
         boss = await make_worker("super_admin")
@@ -628,7 +628,7 @@ class TestThePostsSelect:
         )
         assert refused.status_code == 409
         assert refused.json()["detail"] == (
-            "Ставку «Списувана» списано — оберіть іншу або спершу поверніть її"
+            "Ставку «Списувана» списано - оберіть іншу або спершу поверніть її"
         )
         moved = await client.put(
             f"/api/v1/admin/specializations/{packer['id']}",
@@ -804,7 +804,7 @@ class TestAFuturePersonalEntry:
 
         line = (
             f"Особиста ставка Скасований Запис: запис {per_hour(Decimal(250))} з {later:%d.%m.%Y} "
-            "скасовано — не почав діяти"
+            "скасовано - не почав діяти"
         )
         assert line in await _journal(db)
         own_tab = (
@@ -825,7 +825,7 @@ class TestAFuturePersonalEntry:
         )
         assert started.status_code == 409
         assert started.json()["detail"] == (
-            f"Запис з {now:%d.%m.%Y} уже діє — задайте нову ставку з іншої дати"
+            f"Запис з {now:%d.%m.%Y} уже діє - задайте нову ставку з іншої дати"
         )
         missing = await client.delete(
             f"{PERSON.format(id=person.id)}/{later.isoformat()}", headers=auth_cookie(boss)

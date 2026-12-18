@@ -320,7 +320,7 @@ def test_the_guard_refuses_a_b_line_past_the_roll():
 
 def test_a_letter_with_no_cell_is_refused_at_the_save(no_cell_for_c):
     assert title_setting_refusal(STARLINK, NARROWER) == (
-        "Шрифт C для артикула не підтримується — оберіть «Автоматично» або перенесення "
+        "Шрифт C для артикула не підтримується - оберіть «Автоматично» або перенесення "
         "на другий рядок."
     )
 
@@ -399,7 +399,7 @@ def test_the_report_carries_the_refusal_of_a_setting():
 def test_the_payload_refuses_a_break_outside_one_to_seven(value):
     with pytest.raises(PayloadRefused) as refused:
         BatteryConfigPayload(name=STARLINK, label_title_break=value)
-    assert "1–7-го слова" in str(refused.value)
+    assert "1-7-го слова" in str(refused.value)
 
 
 def test_the_payload_refuses_a_face_that_is_not_b_or_c():
@@ -411,7 +411,7 @@ def test_the_payload_refuses_a_face_that_is_not_b_or_c():
 def test_every_title_constraint_has_its_sentence():
     from main import CONSTRAINT_MESSAGES
 
-    assert "1–7-го слова" in CONSTRAINT_MESSAGES["ck_battery_configs_label_title_break"]
+    assert "1-7-го слова" in CONSTRAINT_MESSAGES["ck_battery_configs_label_title_break"]
     assert "B або C" in CONSTRAINT_MESSAGES["ck_battery_configs_label_title_font"]
 
 

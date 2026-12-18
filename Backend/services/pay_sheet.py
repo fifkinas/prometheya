@@ -70,7 +70,7 @@ KOPIYKA = Decimal("0.01")
 
 SHEET = "Працівник"
 TOTAL_NOTE = (
-    "Підсумок округлено по днях; у загальній відомості — за період; різниця ≤ 1 коп на день"
+    "Підсумок округлено по днях; у загальній відомості - за період; різниця ≤ 1 коп на день"
 )
 HEADERS = [
     "Дата",
@@ -236,7 +236,7 @@ async def collect(db: AsyncSession, worker: Worker, start: date, end: date) -> P
     return PaySheet(
         worker_id=worker.id,
         full_name=worker.full_name,
-        post_now=post_label(worker.specialization) if worker.specialization else "—",
+        post_now=post_label(worker.specialization) if worker.specialization else "-",
         archived=worker.archived_at is not None,
         start=start,
         end=end,
@@ -286,11 +286,11 @@ def build(sheet: PaySheet, generated_by: str | None, generated_at: datetime) -> 
 
     last_col = len(HEADERS) - 1
     archived = " · в архіві" if sheet.archived else ""
-    who = f" — {generated_by}" if generated_by else ""
+    who = f" - {generated_by}" if generated_by else ""
     ws.merge_range(0, 0, 0, last_col, f"ЗАРПЛАТА: {sheet.full_name}", title_format)
     ws.merge_range(1, 0, 1, last_col, f"Посада зараз: {sheet.post_now}{archived}", info_format)
     ws.merge_range(
-        2, 0, 2, last_col, f"Період: {sheet.start:%d.%m.%Y} – {sheet.end:%d.%m.%Y}", info_format
+        2, 0, 2, last_col, f"Період: {sheet.start:%d.%m.%Y} - {sheet.end:%d.%m.%Y}", info_format
     )
     ws.merge_range(
         3, 0, 3, last_col, f"Сформовано {generated_at:%d.%m.%Y %H:%M}{who}", stamp_format
@@ -314,9 +314,9 @@ def build(sheet: PaySheet, generated_by: str | None, generated_at: datetime) -> 
                 row, 3, f"{rate_text(line.rate)} (виплачено за {rate_text(line.paid_rate)})", cell
             )
         ws.write_number(row, 4, float(line.amount), money_format)
-        ws.write_string(row, 5, f"{line.paid_on:%d.%m.%Y}" if line.paid_on else "—", cell)
+        ws.write_string(row, 5, f"{line.paid_on:%d.%m.%Y}" if line.paid_on else "-", cell)
         if line.premium is None:
-            ws.write_string(row, 6, "—", cell)
+            ws.write_string(row, 6, "-", cell)
         else:
             ws.write_number(row, 6, float(line.premium), premium_format)
         ws.write_string(row, 7, line.note, left)
@@ -335,7 +335,7 @@ def build(sheet: PaySheet, generated_by: str | None, generated_at: datetime) -> 
     ws.write_string(row, 5, f"оплачено {sheet.paid_count} з {len(sheet.lines)} дн.", total_format)
     total_premium = sheet.total_premium
     if total_premium is None:
-        ws.write_string(row, 6, "—", total_format)
+        ws.write_string(row, 6, "-", total_format)
     else:
         ws.write_number(row, 6, float(total_premium), total_premium_format)
     ws.write_string(row, 7, sheet.premium_status or "", total_format)
@@ -367,7 +367,7 @@ async def record(db: AsyncSession, sheet: PaySheet, actor: Worker) -> None:
     line in «Оплати» of the journal. After the build, as the workbook does, so
     a sheet that failed to build is not recorded as one that was issued.
     """
-    period = f"{sheet.start:%d.%m.%Y}–{sheet.end:%d.%m.%Y}"
+    period = f"{sheet.start:%d.%m.%Y}-{sheet.end:%d.%m.%Y}"
     sentence = f"Відомість за період для {sheet.full_name}: {period}"
     db.add(
         SalaryReportRun(

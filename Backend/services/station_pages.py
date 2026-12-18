@@ -130,16 +130,16 @@ return {0, raw}
 
 NO_SUCH_TABLE = "Столу «{code}» немає - перевірте адресу сторінки столу."
 BAD_DEVICE_ID = "Сторінка столу назвала себе невідомим ідентифікатором - перезавантажте її."
-PAGES_UNAVAILABLE = "Стіл сторінки невідомий — Redis недоступний"
-PAGE_NOT_SEEN = "Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі"
+PAGES_UNAVAILABLE = "Стіл сторінки невідомий - Redis недоступний"
+PAGE_NOT_SEEN = "Сторінку не бачили понад 3 хв - ПК вимкнений або на іншій адресі"
 # «О-4c»: the page beats from the bare `/station`, so it shows no table yet.
 PAGE_UNSEATED = "ПК ще не знає свого столу"
-NO_SUCH_PAGE = "Такої сторінки вже немає — оновіть сторінку «Пристрої»."
+NO_SUCH_PAGE = "Такої сторінки вже немає - оновіть сторінку «Пристрої»."
 # The bench's own sentence (`useStationHoming.ts`), shared by both doors of
 # «О-4b»: a table somebody holds is released first, then the PC moves.
 TABLE_OCCUPIED = "Спершу звільніть стіл «{label}», потім переносьте ПК."
 ALREADY_THERE = "ПК уже стоїть за столом «{label}»."
-TABLE_OFF = "Стіл «{label}» вимкнено — ПК на нього не перенести."
+TABLE_OFF = "Стіл «{label}» вимкнено - ПК на нього не перенести."
 
 
 # «СК-20»: what a beat may say about the page's outbox and clock. A count past

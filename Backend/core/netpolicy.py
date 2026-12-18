@@ -64,7 +64,7 @@ def _is_too_broad(net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
 _too_broad = [net for net in FACTORY_NETWORKS if _is_too_broad(net)]
 if _too_broad:
     logger.critical(
-        "[NETPOLICY] FACTORY_LAN_CIDRS містить публічні діапазони (%s) — їх відкинуто. "
+        "[NETPOLICY] FACTORY_LAN_CIDRS містить публічні діапазони (%s) - їх відкинуто. "
         "Публічну адресу можна вказати лише як окремий вузол (/32 або /128), "
         "наприклад зовнішню адресу заводського роутера.",
         ", ".join(str(net) for net in _too_broad),
@@ -76,7 +76,7 @@ if not FACTORY_NETWORKS:
     # nothing left, must not turn into "nobody is on the LAN" — that would
     # lock every worker out and stop the plant. Fall back loudly.
     logger.critical(
-        "[NETPOLICY] FACTORY_LAN_CIDRS не містить жодної придатної підмережі (%s) — "
+        "[NETPOLICY] FACTORY_LAN_CIDRS не містить жодної придатної підмережі (%s) - "
         "використовую типовий перелік %s",
         _raw_cidrs,
         _DEFAULT_FACTORY_CIDRS,

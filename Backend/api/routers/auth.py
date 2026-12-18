@@ -600,7 +600,7 @@ async def unlock_kiosk(
             AdminActionLog(
                 admin_name=f"Планшет {address}",
                 action_type="Планшет",
-                description="Невдала спроба розблокувати екран QR — невірний пароль.",
+                description="Невдала спроба розблокувати екран QR - невірний пароль.",
             )
         )
         await db.commit()
@@ -1627,9 +1627,9 @@ async def set_promotion_password(
     Either way every MANAGE_SYSTEM holder is told, as for a first password.
     """
     if current_user.system_role not in password_2fa_roles():
-        raise HTTPException(status_code=403, detail="Ваш вхід — за QR-кодом, пароля у вас немає")
+        raise HTTPException(status_code=403, detail="Ваш вхід - за QR-кодом, пароля у вас немає")
     if current_user.password_hash or current_user.pin_code:
-        raise HTTPException(status_code=409, detail="Пароль уже є — увійдіть з ним")
+        raise HTTPException(status_code=409, detail="Пароль уже є - увійдіть з ним")
     if too_short := password_too_short(data.new_password):
         raise HTTPException(status_code=400, detail=too_short)
     # «СК-54» (P-187.4, D20): the one road holds here too. The session the
@@ -1868,7 +1868,7 @@ class LabelDiscardBody(BaseModel):
                 window=600,
                 key_by=cookie_worker_subject,
                 message=(
-                    "Ви щойно викидали етикетки. Зачекайте {seconds} с — номери "
+                    "Ви щойно викидали етикетки. Зачекайте {seconds} с - номери "
                     "нікуди не дінуться, вони лишаються у вас у «не відскановано»."
                 ),
             )
@@ -1882,7 +1882,7 @@ class LabelDiscardBody(BaseModel):
                 limit=300,
                 window=600,
                 message=(
-                    "Забагато запитів із заводської мережі за останні хвилини — це "
+                    "Забагато запитів із заводської мережі за останні хвилини - це "
                     "не ваш телефон. Зачекайте {seconds} с і спробуйте ще раз."
                 ),
             )
@@ -2466,7 +2466,7 @@ async def save_my_notification_prefs(
     if payload.mode is not None and payload.mode not in notification_prefs.MODES:
         raise HTTPException(
             status_code=400,
-            detail="Режим сповіщень — «усі», «лише важливі» або «вимкнено»",
+            detail="Режим сповіщень - «усі», «лише важливі» або «вимкнено»",
         )
 
     if payload.muted_kinds is not None:

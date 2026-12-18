@@ -73,8 +73,8 @@ async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -
         raise HTTPException(
             status_code=413,
             detail=(
-                f"За вибраний період {total:,} записів — це забагато для одного файлу. "
-                f"Звузьте діапазон дат (ліміт — {MAX_EXPORT_ROWS:,})."
+                f"За вибраний період {total:,} записів - це забагато для одного файлу. "
+                f"Звузьте діапазон дат (ліміт - {MAX_EXPORT_ROWS:,})."
             ).replace(",", " "),
         )
 

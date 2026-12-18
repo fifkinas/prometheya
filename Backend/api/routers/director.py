@@ -296,7 +296,7 @@ class BatteryConfigPayload(BaseModel):
     def _break_after_a_word(cls, value: int | None) -> int | None:
         if value is not None and not 1 <= value <= 7:
             raise ValueError(
-                "Артикул переноситься на другий рядок після 1–7-го слова, або оберіть «Автоматично»"
+                "Артикул переноситься на другий рядок після 1-7-го слова, або оберіть «Автоматично»"
             )
         return value
 
@@ -304,7 +304,7 @@ class BatteryConfigPayload(BaseModel):
     @classmethod
     def _a_narrower_face(cls, value: str | None) -> str | None:
         if value is not None and value not in ("B", "C"):
-            raise ValueError("Дрібніший шрифт артикула — B або C, або оберіть «Автоматично»")
+            raise ValueError("Дрібніший шрифт артикула - B або C, або оберіть «Автоматично»")
         return value
 
     @model_validator(mode="after")
@@ -315,7 +315,7 @@ class BatteryConfigPayload(BaseModel):
         given = [self.cells_series, self.cells_parallel, self.cell_code, self.revision]
         if any(value is not None for value in given) and any(value is None for value in given):
             raise ValueError(
-                "Частини артикула — S, P, елемент і ревізія — заповнюються разом. "
+                "Частини артикула - S, P, елемент і ревізія - заповнюються разом. "
                 "Заповніть усі чотири або очистіть їх"
             )
         if self.form_factor is not None and self.cell_code is None:
@@ -336,7 +336,7 @@ class BatteryConfigPayload(BaseModel):
             # being true, because the net weight is the field people fill in.
             title = _WEIGHT_TITLES.get(info.field_name or "", "Вага")
             raise ValueError(
-                f"{title} — саме число, наприклад «1,95». Одиницю виміру виберіть у списку поруч"
+                f"{title} - саме число, наприклад «1,95». Одиницю виміру виберіть у списку поруч"
             )
         # The plant writes a decimal comma and the sticker prints what is
         # stored, so a dot typed out of habit is settled here rather than
@@ -669,9 +669,9 @@ async def run_backup_now(
         since = _hh_mm(holder.get("since"))
         who = holder.get("by")
         detail = (
-            f"Копія вже створюється — почав {who} о {since}"
+            f"Копія вже створюється - почав {who} о {since}"
             if who
-            else f"Копія вже створюється за розкладом — почалася о {since}"
+            else f"Копія вже створюється за розкладом - почалася о {since}"
         )
         raise HTTPException(status_code=409, detail=detail)
 
@@ -1014,7 +1014,7 @@ async def export_salary_report(
 # people, not of days.
 PERIOD_EXPORT_MAX_DAYS = 92
 PERIOD_TOO_LONG = (
-    f"Період не більше {PERIOD_EXPORT_MAX_DAYS} днів — оберіть коротший проміжок "
+    f"Період не більше {PERIOD_EXPORT_MAX_DAYS} днів - оберіть коротший проміжок "
     "або вивантажте кілька файлів"
 )
 
@@ -1067,7 +1067,7 @@ async def export_worker_pay_sheet(
             status_code=404,
             detail=(
                 f"{worker.full_name}: за цей період немає відпрацьованих днів у зданих "
-                "змінах — оберіть інші дати"
+                "змінах - оберіть інші дати"
             ),
         )
     buffer = await asyncio.to_thread(pay_sheet.build, sheet, current_user.full_name, now_kyiv())
@@ -1096,7 +1096,7 @@ async def export_period_day_book(
     if len(book.empty_days) == (end_date - start_date).days + 1:
         raise HTTPException(
             status_code=404,
-            detail="Закритих змін за цей період не знайдено — оберіть інші дати",
+            detail="Закритих змін за цей період не знайдено - оберіть інші дати",
         )
     buffer = await asyncio.to_thread(period_daybook.build, book)
     return StreamingResponse(
@@ -1595,7 +1595,7 @@ async def run_daily_export_now(
         # the claim: the day went out, just not from this press.
         raise HTTPException(
             status_code=409,
-            detail="Цю дату щойно звів хтось інший або розклад — оновіть сторінку",
+            detail="Цю дату щойно звів хтось інший або розклад - оновіть сторінку",
         )
     # «Р-23»: the press is a decision about the day's payroll document, and
     # the unlock beside it is already journaled the same way.
@@ -1616,13 +1616,13 @@ async def run_daily_export_now(
     if revision > 1:
         message = (
             f"Корекцію №{revision} за {payload.target_date} сформовано: "
-            f"змін у злитті — {closed_count}. Новий файл на Google Drive, "
+            f"змін у злитті - {closed_count}. Новий файл на Google Drive, "
             "попередній позначено застарілим."
         )
     else:
         message = (
             f"Фінальне зведення за {payload.target_date} виконано: "
-            f"змін у злитті — {closed_count}. Звіти вивантажено на Google Drive, "
+            f"змін у злитті - {closed_count}. Звіти вивантажено на Google Drive, "
             "вечірній автоекспорт цю дату пропустить."
         )
     return {"status": "success", "message": message}
@@ -1664,7 +1664,7 @@ async def reopen_exported_timesheet(
         "status": "success",
         "message": (
             f"Табель за {work_date} розблоковано (змін: {unlocked}). "
-            "Після виправлень натисніть «Фінальне зведення дня» — буде створено корекцію."
+            "Після виправлень натисніть «Фінальне зведення дня» - буде створено корекцію."
         ),
     }
 
@@ -2597,7 +2597,7 @@ class PayDaysRequest(BaseModel):
         exponent = value.normalize().as_tuple().exponent
         if value <= 0 or value > 100_000 or (isinstance(exponent, int) and exponent < -2):
             raise ValueError(
-                "Інша сума для цих днів — число більше за нуль і не більше 100 000, "
+                "Інша сума для цих днів - число більше за нуль і не більше 100 000, "
                 "не більше двох знаків після коми; або залиште поле порожнім"
             )
         return value
@@ -2625,7 +2625,7 @@ async def payments_month(
         if start is None or end is None:
             raise HTTPException(
                 status_code=422,
-                detail="Період задають двома датами — «від» і «до».",
+                detail="Період задають двома датами - «від» і «до».",
             )
         return {"status": "success", "data": await payments.period_grid(db, start, end)}
     if month is None:

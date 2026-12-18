@@ -138,7 +138,7 @@ async def issue_badge(db: AsyncSession, target: Worker, actor: Worker) -> dict[s
     db.add(badge)
     subject = f"{target.full_name} (№{target.unique_code})"
     if replaced:
-        sentence = f"Видав новий бейдж: {subject} — попередній більше не діє"
+        sentence = f"Видав новий бейдж: {subject} - попередній більше не діє"
     else:
         sentence = f"Видав бейдж: {subject}"
     _journal(db, actor, target, sentence)
@@ -186,7 +186,7 @@ async def revoke_badge(db: AsyncSession, target: Worker, actor: Worker | None, r
             db,
             actor,
             target,
-            f"Вимкнув бейдж: {target.full_name} (№{target.unique_code}) — загублено",
+            f"Вимкнув бейдж: {target.full_name} (№{target.unique_code}) - загублено",
         )
     return bool(revoked)
 
@@ -280,12 +280,12 @@ def sheet_refusal(
     reasons: list[str] = []
     if unmanageable:
         reasons.append(
-            f"{len(unmanageable)} — рівні або вищі за вас рангом ({_names(unmanageable)})"
+            f"{len(unmanageable)} - рівні або вищі за вас рангом ({_names(unmanageable)})"
         )
     if missing:
-        reasons.append(f"{missing} — таких співробітників не знайдено")
+        reasons.append(f"{missing} - таких співробітників не знайдено")
     if archived:
-        reasons.append(f"{len(archived)} — в архіві ({_names(archived)})")
+        reasons.append(f"{len(archived)} - в архіві ({_names(archived)})")
     if not reasons:
         return None
     status = 403 if unmanageable else 404 if missing else 409
@@ -358,7 +358,7 @@ async def issue_sheet(db: AsyncSession, actor: Worker, worker_ids: Sequence[int]
     """
     ids = list(dict.fromkeys(worker_ids))
     if not ids or len(ids) > SHEET_MAX:
-        raise HTTPException(status_code=422, detail=f"На аркуш — від 1 до {SHEET_MAX} людей.")
+        raise HTTPException(status_code=422, detail=f"На аркуш - від 1 до {SHEET_MAX} людей.")
     found = {
         person.id: person
         for person in (await db.execute(select(Worker).where(Worker.id.in_(ids)))).scalars().all()
@@ -403,7 +403,7 @@ async def issue_sheet(db: AsyncSession, actor: Worker, worker_ids: Sequence[int]
         subject = f"{person.full_name} (№{person.unique_code})"
         channel = f"на A4 (аркуш №{sheet_no})"
         if replaced:
-            sentence = f"Видав новий бейдж {channel}: {subject} — попередній більше не діє"
+            sentence = f"Видав новий бейдж {channel}: {subject} - попередній більше не діє"
         else:
             sentence = f"Видав бейдж {channel}: {subject}"
         _journal(db, actor, person, sentence)

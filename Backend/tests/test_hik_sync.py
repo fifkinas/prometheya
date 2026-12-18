@@ -256,7 +256,7 @@ async def test_an_archived_card_loses_the_door_and_nobody_is_deleted(db, hire, p
     row = (await mirror(db))[olena.code]
     assert (row.status, row.revoked_via) == ("revoked", "validity")
     assert (await person_lines(db, olena.id))[-1] == (
-        f"Hik-Connect: доступ знято — Коваленко Олена Петрівна (термін дії), {olena.code}, архів"
+        f"Hik-Connect: доступ знято - Коваленко Олена Петрівна (термін дії), {olena.code}, архів"
     )
 
 
@@ -284,7 +284,7 @@ async def test_a_restored_card_gets_the_door_back(db, hire, portal):
     row = (await mirror(db))[olena.code]
     assert (row.status, row.revoked_via) == ("active", None)
     assert (await person_lines(db, olena.id))[-1] == (
-        f"Hik-Connect: доступ повернуто — Коваленко Олена Петрівна ({olena.code})"
+        f"Hik-Connect: доступ повернуто - Коваленко Олена Петрівна ({olena.code})"
     )
 
 
@@ -580,7 +580,7 @@ async def test_an_adopted_worker_archived_before_the_first_run_is_revoked(db, hi
     assert portal.by_code(leaver.code).valid_until is not None
     assert await person_lines(db, leaver.id) == [
         f"Hik-Connect: обліковий запис у порталі прийнято ({leaver.code})",
-        f"Hik-Connect: доступ знято — Звільнений Петро (термін дії), {leaver.code}, архів",
+        f"Hik-Connect: доступ знято - Звільнений Петро (термін дії), {leaver.code}, архів",
     ]
 
 
@@ -713,7 +713,7 @@ async def test_a_refusal_fails_the_person_and_waits_on_the_ladder(db, hire, port
     # The daily line: once, however often the job looks.
     await hik_sync._alert_failed_rows(db)
     await hik_sync._alert_failed_rows(db)
-    assert alerts == ["<b>Hik-Connect</b>: 1 особу не синхронізовано — «Name is too long» ×1"]
+    assert alerts == ["<b>Hik-Connect</b>: 1 особу не синхронізовано - «Name is too long» ×1"]
 
 
 def report_start(report):
@@ -906,7 +906,7 @@ async def test_a_department_without_a_level_adds_nobody_and_says_why(db, hire, p
 
     assert report.state == hik_sync.NO_LEVEL
     assert report.message == (
-        "підрозділ «Prometeya» не має рівня доступу — призначте його в порталі; змін немає"
+        "підрозділ «Prometeya» не має рівня доступу - призначте його в порталі; змін немає"
     )
     assert portal.writes() == []
     assert olena.code not in await mirror(db)
@@ -957,7 +957,7 @@ async def test_a_new_hire_with_a_photo_gets_a_face_once(db, hire, portal):
     row = (await mirror(db))[olena.code]
     assert (row.face_version, row.face_seen) == (1, True)
     assert (
-        "Hik-Connect: обличчя надіслано — Коваленко Олена Петрівна (фото v1)"
+        "Hik-Connect: обличчя надіслано - Коваленко Олена Петрівна (фото v1)"
         in await person_lines(db, olena.id)
     )
 
@@ -1172,7 +1172,7 @@ async def test_the_daily_line_groups_the_refusals_by_cause(db, alerts):
     await hik_sync._alert_failed_rows(db)
 
     assert alerts == [
-        f"<b>Hik-Connect</b>: 7 осіб не синхронізовано — «{FULL}» ×3; "
+        f"<b>Hik-Connect</b>: 7 осіб не синхронізовано - «{FULL}» ×3; "
         "«Name is too long» ×2; «Face is blurred» ×1; та ще 1"
     ]
 
@@ -1195,7 +1195,7 @@ async def test_without_a_period_the_archive_moves_to_the_archive_department(db, 
     row = (await mirror(db))[olena.code]
     assert (row.status, row.revoked_via) == ("revoked", "department")
     assert (await person_lines(db, olena.id))[-1] == (
-        "Hik-Connect: доступ знято — Коваленко Олена Петрівна (переміщено в «Архів»), "
+        "Hik-Connect: доступ знято - Коваленко Олена Петрівна (переміщено в «Архів»), "
         f"{olena.code}, архів"
     )
 
@@ -1361,7 +1361,7 @@ async def test_until_the_way_is_known_a_leaver_waits_pending_never_revoked(db, h
         hik_sync.OP_REVOKE_WAITING
     ]
     assert (report.state, report.revoked, report.failed) == (hik_sync.OK, 0, 0)
-    assert report.message == "змін немає; доступ не знято — 1 особа: спосіб визначить проба"
+    assert report.message == "змін немає; доступ не знято - 1 особа: спосіб визначить проба"
     assert again.message == report.message
     assert portal.writes() == written
     row = (await mirror(db))[olena.code]
@@ -1395,9 +1395,9 @@ async def test_a_period_reopened_in_the_portal_is_closed_again_with_one_line(db,
     lines = await person_lines(db, olena.id)
     assert (
         lines[-2]
-        == "Hik-Connect: доступ знову відкрито порталом — знімаю (Коваленко Олена Петрівна)"
+        == "Hik-Connect: доступ знову відкрито порталом - знімаю (Коваленко Олена Петрівна)"
     )
-    assert lines[-1].startswith("Hik-Connect: доступ знято — Коваленко Олена Петрівна (термін дії)")
+    assert lines[-1].startswith("Hik-Connect: доступ знято - Коваленко Олена Петрівна (термін дії)")
     assert lines[-2] in await management_lines(db)
 
     # The door shut: the next run finds nothing to re-open.
@@ -1469,7 +1469,7 @@ async def test_a_person_moved_back_into_the_department_by_hand_is_moved_out_agai
     assert report.revoked == 1
     assert portal.by_code(olena.code).department_id == "dep-9"
     assert (await person_lines(db, olena.id))[-2] == (
-        "Hik-Connect: доступ знову відкрито порталом — знімаю (Коваленко Олена Петрівна)"
+        "Hik-Connect: доступ знову відкрито порталом - знімаю (Коваленко Олена Петрівна)"
     )
 
 
@@ -1599,7 +1599,7 @@ async def test_a_list_missing_too_many_known_people_is_a_fault(
     else:
         assert report.state == hik_sync.OUTAGE
         assert report.message.startswith(
-            f"портал повернув неповний список: {missing} з {known} відомих відсутні — пропускаю"
+            f"портал повернув неповний список: {missing} з {known} відомих відсутні - пропускаю"
         )
         assert (report.absent, report.added) == (0, 0)
         assert {rows[code].status for code in codes} == {"foreign"}
@@ -1713,7 +1713,7 @@ async def test_the_face_follows_the_erp_photo_from_none_to_each_new_version(db, 
     ]
     assert (await mirror(db))[olena.code].face_version == 2
     assert (
-        "Hik-Connect: обличчя надіслано — Коваленко Олена Петрівна (фото v2)"
+        "Hik-Connect: обличчя надіслано - Коваленко Олена Петрівна (фото v2)"
         in await person_lines(db, olena.id)
     )
 

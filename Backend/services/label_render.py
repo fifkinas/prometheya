@@ -451,7 +451,7 @@ def title_note(text: str, chars: int) -> str:
     """
     lines = title_lines(text, chars)
     if lines is None:
-        return f"не вміщається навіть у два рядки — входить {2 * chars} символів"
+        return f"не вміщається навіть у два рядки - входить {2 * chars} символів"
     if len(lines) == 1:
         return "1 рядок"
     return "2 рядки"
@@ -571,7 +571,7 @@ def setting_overflow(
             continue
         if len(lines) == 1:
             return TitleSettingError(
-                f"Артикул шрифтом {font} — {len(line)} символів, на наклейці {roll} "
+                f"Артикул шрифтом {font} - {len(line)} символів, на наклейці {roll} "
                 f"входить {max(chars, 0)}. Оберіть перенесення на другий рядок."
             )
         which, repair = ("Перший", "попереднього") if index == 0 else ("Другий", "наступного")
@@ -1035,7 +1035,7 @@ def _mono_font(bold: bool, size: int) -> ImageFont.FreeTypeFont:
         if candidate.is_file():
             return ImageFont.truetype(str(candidate), size)
     raise RuntimeError(
-        f"{name} not found — the image needs fonts-dejavu-core (see Backend/Dockerfile). "
+        f"{name} not found - the image needs fonts-dejavu-core (see Backend/Dockerfile). "
         "A missing font does not print blank, it prints boxes."
     )
 
@@ -1289,7 +1289,7 @@ def unit_qr_mode() -> str:
     raw = os.getenv(UNIT_QR_ENV, "")
     value = raw.strip().lower() or UNIT_QR_NATIVE
     if value not in UNIT_QR_MODES:
-        logger.warning(f"[ДРУК] {UNIT_QR_ENV}={raw!r} не розпізнано — QR друкується командою W.")
+        logger.warning(f"[ДРУК] {UNIT_QR_ENV}={raw!r} не розпізнано - QR друкується командою W.")
         return UNIT_QR_NATIVE
     return value
 

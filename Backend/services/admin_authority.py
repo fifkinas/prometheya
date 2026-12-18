@@ -263,7 +263,7 @@ def assert_may_change_post(actor: Worker, target: Worker, *, post_only: bool) ->
 # M2-19-1's first sentence, also the answer to registering somebody straight
 # onto an office post at the registrar's own rank.
 SIGN_IN_FIRST_REFUSAL = (
-    "Спершу людина має увійти й придумати собі пароль — лише тоді їй можна дати цю роль"
+    "Спершу людина має увійти й придумати собі пароль - лише тоді їй можна дати цю роль"
 )
 
 
@@ -273,7 +273,7 @@ def sign_in_refusal(target: Worker) -> str | None:
     if not (target.password_hash or target.pin_code):
         return SIGN_IN_FIRST_REFUSAL
     if not target.tg_chat_id:
-        return "Спершу людина має прив'язати Telegram — лише тоді їй можна дати цю роль"
+        return "Спершу людина має прив'язати Telegram - лише тоді їй можна дати цю роль"
     return None
 
 
@@ -296,7 +296,7 @@ def self_role_change_refusal(actor: Worker, target: Worker, new_role: str) -> st
     if has_full_authority(actor) and role_rank(new_role) == role_rank(actor.system_role):
         return None
     return (
-        "Власну роль можна змінити лише на рівну за рівнем — "
+        "Власну роль можна змінити лише на рівну за рівнем - "
         "знизити чи підвищити її може лише інший керівник"
     )
 

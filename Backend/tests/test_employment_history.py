@@ -435,7 +435,7 @@ class TestTheDateItCountsFrom:
 
         assert res.status_code == 422
         assert res.json()["detail"] == (
-            f"Раніше, {before:%d.%m.%Y}, оформлення вже змінювали — дата має бути пізнішою"
+            f"Раніше, {before:%d.%m.%Y}, оформлення вже змінювали - дата має бути пізнішою"
         )
 
     async def test_a_save_that_does_not_send_it_leaves_everything_alone(
@@ -574,7 +574,7 @@ class TestTheDateItCountsFrom:
 
         assert today.status_code == 422
         assert today.json()["detail"] == (
-            f"Перший робочий день — {first_day:%d.%m.%Y}: оформлення не може змінитися раніше"
+            f"Перший робочий день - {first_day:%d.%m.%Y}: оформлення не може змінитися раніше"
         )
         assert undated.status_code == 200, undated.text
         assert await rows_of(db, person.id) == [(first_day, "official")]
@@ -901,7 +901,7 @@ class TestTheThreeActs:
 
         assert res.status_code == 422
         assert res.json()["detail"] == (
-            f"Раніше, {t - timedelta(days=20):%d.%m.%Y}, оформлення вже змінювали — "
+            f"Раніше, {t - timedelta(days=20):%d.%m.%Y}, оформлення вже змінювали - "
             "дата має бути пізнішою"
         )
 

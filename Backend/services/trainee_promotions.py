@@ -93,7 +93,7 @@ REASON_MAX_LENGTH = 120
 
 EXTENSION_TABLET_REFUSAL = (
     "Відмова: продовжити стажування на планшеті може груп лідер або керівник зміни. "
-    "У панелі керування — той, хто реєструє працівників."
+    "У панелі керування - той, хто реєструє працівників."
 )
 
 # «Р-17», owner 20.09.2026: the end of a trial belongs to «Груп лідер»
@@ -309,7 +309,7 @@ async def _apply_promotion(
         # The card was deleted between the night and the morning. There is
         # nobody to promote, and the caller decides what to do with the row —
         # a question about a person who no longer exists blocks a tablet.
-        raise NotFoundError("Картку працівника видалено — підвищувати нікого")
+        raise NotFoundError("Картку працівника видалено - підвищувати нікого")
 
     old = worker.specialization or "Без посади"
     # Rights first, post second: the reset's guards decide the whole move,
@@ -349,7 +349,7 @@ async def _apply_promotion(
     # Whole forms, because the number declines the adjective too.
     worked_days = plural(promotion.qualifying_days, "робочий день", "робочі дні", "робочих днів")
     promoted = (
-        f"Стажування закінчено: '{worker.full_name}' — посада з "
+        f"Стажування закінчено: '{worker.full_name}' - посада з "
         f"'{post_label(old)}' на '{post_label(chosen)}' "
         f"({promotion.qualifying_days} {worked_days}, "
         f"з {promotion.ended_on.strftime('%d.%m.%Y')})"
@@ -467,7 +467,7 @@ async def _tell_the_foremen(db: AsyncSession, to_ask: list[TraineePromotion]) ->
     await notify_chats(
         chat_ids,
         "🎓 <b>ЗАКІНЧИЛОСЬ СТАЖУВАННЯ</b>\n\n"
-        f"Треба обрати посаду — питання чекає на планшеті:\n{listed}\n\n"
+        f"Треба обрати посаду - питання чекає на планшеті:\n{listed}\n\n"
         "Хто відповість першим, той відповість за всіх.",
     )
 
@@ -577,7 +577,7 @@ async def _fail_promotion(
     if worker is None:
         # The same shape as the promoted path: the caller takes an
         # unanswerable question off the tablets instead of leaving it there.
-        raise NotFoundError("Картку працівника видалено — архівувати нікого")
+        raise NotFoundError("Картку працівника видалено - архівувати нікого")
     if worker.archived_at is not None:
         # Not the failed-trial ending, despite this being the path that writes
         # it, so the word below is allowed to stand: `archive` closes the open
@@ -624,7 +624,7 @@ async def _fail_promotion(
 
     worked_days = plural(promotion.qualifying_days, "робочий день", "робочі дні", "робочих днів")
     failed = (
-        f"Стажування не пройдено: '{worker.full_name}' (№{worker.unique_code}) — посада "
+        f"Стажування не пройдено: '{worker.full_name}' (№{worker.unique_code}) - посада "
         f"'{post_label(promotion.spec_code)}' "
         f"({promotion.qualifying_days} {worked_days}, "
         f"з {promotion.ended_on.strftime('%d.%m.%Y')}). "
@@ -674,16 +674,16 @@ def _clean_reason(reason: str | None) -> str:
     """The one line both «Продовжити» and «Завершити зараз» require; Ukrainian refusals."""
     text = " ".join((reason or "").split())
     if not text:
-        raise ValidationError("Вкажіть причину — вона піде в журнал і в повідомлення")
+        raise ValidationError("Вкажіть причину - вона піде в журнал і в повідомлення")
     if len(text) > REASON_MAX_LENGTH:
-        raise ValidationError(f"Причина — не довше {REASON_MAX_LENGTH} символів")
+        raise ValidationError(f"Причина - не довше {REASON_MAX_LENGTH} символів")
     return text
 
 
 def _clean_extension(days: int | None, reason: str | None) -> tuple[int, str]:
     if days is None or not EXTENSION_MIN_DAYS <= days <= EXTENSION_MAX_DAYS:
         raise ValidationError(
-            f"Продовжити можна на {EXTENSION_MIN_DAYS}–{EXTENSION_MAX_DAYS} робочих днів"
+            f"Продовжити можна на {EXTENSION_MIN_DAYS}-{EXTENSION_MAX_DAYS} робочих днів"
         )
     return days, _clean_reason(reason)
 
@@ -724,9 +724,9 @@ async def _extend_promotion(
             await db.execute(select(Worker).where(Worker.id == promotion.worker_id))
         ).scalar_one_or_none()
     if worker is None:
-        raise NotFoundError("Картку працівника видалено — продовжувати нікому")
+        raise NotFoundError("Картку працівника видалено - продовжувати нікому")
     if worker.archived_at is not None:
-        raise ConflictError(f"{worker.full_name} вже не працює — продовжувати нічого")
+        raise ConflictError(f"{worker.full_name} вже не працює - продовжувати нічого")
 
     # The same three refusals `_fail_promotion` runs, on both doors (the «Э»
     # review): an extension keeps somebody on a trainee rate for N more days,
@@ -801,14 +801,14 @@ async def end_stage_now(
     if worker is None:
         raise NotFoundError("Працівника не знайдено")
     if worker.archived_at is not None:
-        raise ConflictError(f"{worker.full_name} вже не працює — завершувати нічого")
+        raise ConflictError(f"{worker.full_name} вже не працює - завершувати нічого")
     assert_can_manage(actor, worker)
     progress = await trial_progress(db, worker.id)
     if progress is None:
-        raise ConflictError(f"{worker.full_name} не на стажерській посаді — завершувати нічого")
+        raise ConflictError(f"{worker.full_name} не на стажерській посаді - завершувати нічого")
     if progress.waiting:
         raise ConflictError(
-            f"Стажування {worker.full_name} вже закінчилось і чекає на рішення — "
+            f"Стажування {worker.full_name} вже закінчилось і чекає на рішення - "
             "оберіть відповідь у списку «Стажування закінчилось»"
         )
 
@@ -835,7 +835,7 @@ async def end_stage_now(
     if opened is None:
         await db.rollback()
         raise ConflictError(
-            f"Стажування {worker.full_name} вже чекає на рішення — оновіть сторінку"
+            f"Стажування {worker.full_name} вже чекає на рішення - оновіть сторінку"
         )
 
     line = f"Стажування {worker.full_name} завершено достроково ({actor.full_name}): {clean}"
@@ -928,7 +928,7 @@ async def resolve_promotion(
             await db.rollback()
             await db.execute(delete(TraineePromotion).where(TraineePromotion.id == promotion_id))
             await db.commit()
-            raise NotFoundError("Картку працівника видалено — питання знято") from None
+            raise NotFoundError("Картку працівника видалено - питання знято") from None
         except Exception:
             await db.rollback()
             raise
@@ -961,13 +961,13 @@ async def resolve_promotion(
             await db.rollback()
             await db.execute(delete(TraineePromotion).where(TraineePromotion.id == promotion_id))
             await db.commit()
-            raise NotFoundError("Картку працівника видалено — питання знято") from None
+            raise NotFoundError("Картку працівника видалено - питання знято") from None
         except Exception:
             await db.rollback()
             raise
 
         logger.info(
-            "[СТАЖУВАННЯ] %s failed %s — archived",
+            "[СТАЖУВАННЯ] %s failed %s - archived",
             actor.full_name,
             promotion.worker_name,
         )
@@ -988,13 +988,13 @@ async def resolve_promotion(
             # Management lands here too: its posts are never on offer.
             raise ValidationError(
                 f"У групі «{group_label(chosen_group)}» немає посади для цього "
-                "стажування — оберіть іншу групу"
+                "стажування - оберіть іншу групу"
             )
         if not chosen_spec:
             chosen_spec = next((c["code"] for c in in_group if c["is_group_default"]), None)
             if chosen_spec is None:
                 raise ValidationError(
-                    f"У групі «{group_label(chosen_group)}» немає типової посади — "
+                    f"У групі «{group_label(chosen_group)}» немає типової посади - "
                     "оберіть посаду зі списку"
                 )
         elif chosen_spec in {c["code"] for c in choices} and chosen_spec not in {
@@ -1002,7 +1002,7 @@ async def resolve_promotion(
         }:
             raise ValidationError(
                 f"Посада «{post_label(chosen_spec)}» не з групи "
-                f"«{group_label(chosen_group)}» — оберіть посаду цієї групи"
+                f"«{group_label(chosen_group)}» - оберіть посаду цієї групи"
             )
 
     if not chosen_spec:
@@ -1023,13 +1023,13 @@ async def resolve_promotion(
             raise ValidationError("Невідома посада")
         if spec.group_code == MANAGEMENT_GROUP:
             raise ValidationError(
-                "Посади керівництва не призначають на виході зі стажування — "
+                "Посади керівництва не призначають на виході зі стажування - "
                 "їх змінюють у картці працівника"
             )
         if spec.group_code in NON_FLOOR_GROUPS:
             raise ValidationError(
                 f"Посади групи «{group_label(spec.group_code)}» не призначають на виході "
-                "зі стажування — їх змінюють у картці працівника"
+                "зі стажування - їх змінюють у картці працівника"
             )
         raise ValidationError(
             promotion_refusal(
@@ -1052,7 +1052,7 @@ async def resolve_promotion(
         await db.rollback()
         await db.execute(delete(TraineePromotion).where(TraineePromotion.id == promotion_id))
         await db.commit()
-        raise NotFoundError("Картку працівника видалено — питання знято") from None
+        raise NotFoundError("Картку працівника видалено - питання знято") from None
     except Exception:
         await db.rollback()
         raise
@@ -1166,6 +1166,6 @@ async def note_post_change(
             open_row.chosen_spec = new_spec
             return "стажування закінчено, відкрите питання на планшетах закрито цим призначенням"
         await db.delete(open_row)
-        return "стажування закінчено, питання з планшетів знято — посади не лишилось"
+        return "стажування закінчено, питання з планшетів знято - посади не лишилось"
 
     return None

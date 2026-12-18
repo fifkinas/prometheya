@@ -349,11 +349,11 @@ async def send_conflict_notice(
     ).all()
     if not rows:
         raise ConflictError(
-            "Інші бригадири ще не здали відмітку про цю людину — порівнювати нема з чим"
+            "Інші бригадири ще не здали відмітку про цю людину - порівнювати нема з чим"
         )
     if any(att.locked_at is not None for att, _ in rows):
         raise ConflictError(
-            "Явку цієї людини за день уже закріпив директор — повідомляти нема про що"
+            "Явку цієї людини за день уже закріпив директор - повідомляти нема про що"
         )
 
     mine = _normal(
@@ -366,7 +366,7 @@ async def send_conflict_notice(
     ]
     if not differing:
         raise ConflictError(
-            "Ваша відмітка збігається з тим, що здали інші бригадири — розбіжності немає"
+            "Ваша відмітка збігається з тим, що здали інші бригадири - розбіжності немає"
         )
 
     key = f"{NOTICE_PREFIX}:{shift.id}:{worker_id}"

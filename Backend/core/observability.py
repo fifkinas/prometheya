@@ -92,12 +92,12 @@ def _scrub(event: "Event", _hint: "Hint") -> "Event | None":
 
 def init_sentry() -> bool:
     if not SENTRY_DSN:
-        logger.info("[SENTRY] SENTRY_DSN не задано — моніторинг помилок вимкнено.")
+        logger.info("[SENTRY] SENTRY_DSN не задано - моніторинг помилок вимкнено.")
         return False
     if is_quarantined():
         # «И-2a»: a standby's or a laptop's errors are not the plant's, and
         # would land in the plant's project as if they were.
-        logger.info("[SENTRY] QUARANTINE=1 — моніторинг помилок вимкнено.")
+        logger.info("[SENTRY] QUARANTINE=1 - моніторинг помилок вимкнено.")
         return False
 
     try:
@@ -105,7 +105,7 @@ def init_sentry() -> bool:
         from sentry_sdk.integrations.fastapi import FastApiIntegration
         from sentry_sdk.integrations.starlette import StarletteIntegration
     except ImportError:
-        logger.warning("[SENTRY] Пакет sentry-sdk не встановлено — моніторинг вимкнено.")
+        logger.warning("[SENTRY] Пакет sentry-sdk не встановлено - моніторинг вимкнено.")
         return False
 
     sentry_sdk.init(

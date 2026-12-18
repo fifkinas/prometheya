@@ -241,7 +241,7 @@ def test_every_kind_fits_inside_the_one_check():
     or the service would accept a value the database then refuses as a 500."""
     assert (
         CONSTRAINT_MESSAGES["ck_retention_windows_days"]
-        == "Вікно зберігання — від 1 до 3650 днів або назавжди"
+        == "Вікно зберігання - від 1 до 3650 днів або назавжди"
     )
     assert all(k.floor >= 1 and k.ceiling <= 3650 for k in RETENTION_KINDS)
     assert not any(name.startswith("ck_retention_settings_") for name in CONSTRAINT_MESSAGES)
@@ -330,7 +330,7 @@ async def test_the_preview_refuses_a_window_outside_the_kind(client, make_worker
     )
 
     assert below.status_code == 422
-    assert below.json()["detail"] == "„Історія сеансів“ — від 7 до 365 днів або назавжди"
+    assert below.json()["detail"] == "„Історія сеансів“ - від 7 до 365 днів або назавжди"
     assert unknown.status_code == 422
     assert unknown.json()["detail"] == "Невідоме налаштування зберігання: print_logs"
 
@@ -368,7 +368,7 @@ async def test_below_the_floor_is_refused_in_the_kinds_own_words(
     )
 
     assert answer.status_code == 422
-    assert answer.json()["detail"] == "„Журнал працівника“ — від 30 до 3650 днів або назавжди"
+    assert answer.json()["detail"] == "„Журнал працівника“ - від 30 до 3650 днів або назавжди"
     assert await count(db, RetentionWindow) == 0
 
 

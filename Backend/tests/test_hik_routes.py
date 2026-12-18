@@ -327,7 +327,7 @@ async def test_saving_the_settings_journals_them_under_the_actor_and_starts_a_ru
     assert await journal(db) == [
         (
             "Директор Тестовий",
-            "Hik-Connect: налаштування — департамент «Prometeya», "
+            "Hik-Connect: налаштування - департамент «Prometeya», "
             "архів «—», синхронізація увімкнена",
         )
     ]

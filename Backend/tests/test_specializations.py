@@ -754,7 +754,7 @@ async def test_the_days_field_is_a_trainee_posts_alone(client, db, make_worker, 
     assert refused.status_code == 422
     assert "не стажерська" in refused.json()["detail"]
     assert out_of_range.status_code == 422
-    assert out_of_range.json()["detail"] == "Днів стажування — від 1 до 60"
+    assert out_of_range.json()["detail"] == "Днів стажування - від 1 до 60"
     db.expunge_all()
     spec = (
         await db.execute(select(Specialization).where(Specialization.code == code))
@@ -772,7 +772,7 @@ async def test_the_schema_holds_the_days_to_one_through_sixty(db):
 
     from main import CONSTRAINT_MESSAGES
 
-    assert CONSTRAINT_MESSAGES["ck_specializations_trainee_days"] == "Днів стажування — від 1 до 60"
+    assert CONSTRAINT_MESSAGES["ck_specializations_trainee_days"] == "Днів стажування - від 1 до 60"
     db.add(
         Specialization(
             code=f"trial_{uuid.uuid4().hex[:8]}",

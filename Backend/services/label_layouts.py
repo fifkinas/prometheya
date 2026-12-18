@@ -201,7 +201,7 @@ def clean_items(kind: str, raw: Any) -> list[dict[str, Any]]:
     cleaned: list[dict[str, Any]] = []
     for item in raw:
         if not isinstance(item, dict) or item.get("kind") not in ("qr", "text"):
-            raise ValidationError("Невідомий елемент макета — відкрийте макет заново")
+            raise ValidationError("Невідомий елемент макета - відкрийте макет заново")
         field = item.get("field")
         if not isinstance(field, str) or field not in names:
             raise ValidationError(f"Поля «{field}» на {place} немає")
@@ -218,26 +218,26 @@ def clean_items(kind: str, raw: Any) -> list[dict[str, Any]]:
 
         x, y = item.get("x"), item.get("y")
         if not _whole(x) or not _whole(y) or x < 0 or y < 0:
-            raise ValidationError(f"Положення поля «{spec.caption}» — цілі точки від нуля")
+            raise ValidationError(f"Положення поля «{spec.caption}» - цілі точки від нуля")
 
         if field == QR_FIELD:
             mul = item.get("mul")
             if not _whole(mul) or not QR_MIN_MUL <= mul <= QR_MAX_MUL:
-                raise ValidationError(f"Модуль QR-коду — від {QR_MIN_MUL} до {QR_MAX_MUL} точок")
+                raise ValidationError(f"Модуль QR-коду - від {QR_MIN_MUL} до {QR_MAX_MUL} точок")
             cleaned.append({"kind": "qr", "field": QR_FIELD, "x": x, "y": y, "mul": mul})
             continue
 
         font = item.get("font", "D")
         if font not in KNOWN_FONTS:
-            raise ValidationError(f"Шрифт поля «{spec.caption}» — D або G")
+            raise ValidationError(f"Шрифт поля «{spec.caption}» - D або G")
         if font not in label_render.MEASURED_FONTS:
-            raise ValidationError(f"Розмір шрифту {font} ще не виміряно — оберіть D")
+            raise ValidationError(f"Розмір шрифту {font} ще не виміряно - оберіть D")
         mult = item.get("mult", 1)
         if not _whole(mult) or not 1 <= mult <= MAX_MULTIPLIER:
-            raise ValidationError(f"Розмір поля «{spec.caption}» — від 1 до {MAX_MULTIPLIER}")
+            raise ValidationError(f"Розмір поля «{spec.caption}» - від 1 до {MAX_MULTIPLIER}")
         bold = item.get("bold", False)
         if not isinstance(bold, bool):
-            raise ValidationError(f"Жирність поля «{spec.caption}» — так або ні")
+            raise ValidationError(f"Жирність поля «{spec.caption}» - так або ні")
         element: dict[str, Any] = {
             "kind": "text",
             "field": field,
@@ -250,9 +250,9 @@ def clean_items(kind: str, raw: Any) -> list[dict[str, Any]]:
         if field == FREE_FIELD:
             text = item.get("text")
             if not isinstance(text, str) or not text.strip():
-                raise ValidationError("Вільний рядок порожній — впишіть текст або вимкніть рядок")
+                raise ValidationError("Вільний рядок порожній - впишіть текст або вимкніть рядок")
             if "\r" in text or "\n" in text:
-                raise ValidationError("Вільний рядок — один рядок, без переносу")
+                raise ValidationError("Вільний рядок - один рядок, без переносу")
             if len(text.strip()) > FREE_MAX:
                 raise ValidationError(f"Вільний рядок довший за {FREE_MAX} символів")
             element["text"] = text.strip()
@@ -363,7 +363,7 @@ def validate_layout(
         ink: Box = (item["x"], item["y"], item["x"] + side, item["y"] + side)
         if ink[0] < area[0] or ink[1] < area[1] or ink[2] > area[2] or ink[3] > area[3]:
             raise ValidationError(
-                f"QR-код виходить за край рулону {roll} — посуньте його або зменшіть модуль"
+                f"QR-код виходить за край рулону {roll} - посуньте його або зменшіть модуль"
             )
         quiet_dots = QR_QUIET_MODULES * item["mul"]
         quiet = (
@@ -374,7 +374,7 @@ def validate_layout(
         )
         if quiet[0] < 0 or quiet[1] < 0 or quiet[2] > label_w or quiet[3] > label_h:
             warnings.append(
-                f"До краю наклейки менше ніж {QR_QUIET_MODULES} модулі тихої зони — "
+                f"До краю наклейки менше ніж {QR_QUIET_MODULES} модулі тихої зони - "
                 "сканер може читати гірше"
             )
 
@@ -398,8 +398,8 @@ def validate_layout(
         )
         if below[3] > area[3] or any(_overlaps(below, box) for box in others):
             warnings.append(
-                f"«{caption}»: до {room} {_chars(room)} — 1 рядок. Довша назва друкується "
-                "у два рядки, а під цим полем другому рядку місця немає — така назва не "
+                f"«{caption}»: до {room} {_chars(room)} - 1 рядок. Довша назва друкується "
+                "у два рядки, а під цим полем другому рядку місця немає - така назва не "
                 "надрукується, поки поле не посунути вище або не звільнити рядок під ним"
             )
 
@@ -411,12 +411,12 @@ def validate_layout(
         tail = ""
         if quiet is not None and _no_room_beside(text, quiet, area):
             tail = (
-                f" На рулоні {roll} поруч із QR-кодом місця немає — приберіть поле "
+                f" На рулоні {roll} поруч із QR-кодом місця немає - приберіть поле "
                 "або оберіть ширший рулон."
             )
         if x0 < area[0] or y0 < area[1]:
             raise ValidationError(
-                f"Рядок «{text.caption}» заходить на край рулону {roll}, де принтер не друкує — "
+                f"Рядок «{text.caption}» заходить на край рулону {roll}, де принтер не друкує - "
                 f"відсуньте його на {_mm(margin)} мм від краю"
             )
         if x1 > area[2]:
@@ -428,12 +428,12 @@ def validate_layout(
             )
         if y1 > area[3]:
             raise ValidationError(
-                f"Рядок «{text.caption}» не вміщається на рулоні {roll} по висоті — "
+                f"Рядок «{text.caption}» не вміщається на рулоні {roll} по висоті - "
                 f"посуньте його вище або зменшіть розмір.{tail}"
             )
         if quiet is not None and _overlaps(text.box, quiet):
             raise ValidationError(
-                f"Рядок «{text.caption}» заходить у тиху зону QR-коду — відсуньте його "
+                f"Рядок «{text.caption}» заходить у тиху зону QR-коду - відсуньте його "
                 f"на {_mm(quiet_dots)} мм від коду.{tail}"
             )
 
@@ -441,7 +441,7 @@ def validate_layout(
         for second in texts[index + 1 :]:
             if _overlaps(first.box, second.box):
                 raise ValidationError(
-                    f"Рядки «{first.caption}» і «{second.caption}» накладаються — розсуньте їх"
+                    f"Рядки «{first.caption}» і «{second.caption}» накладаються - розсуньте їх"
                 )
     return warnings
 

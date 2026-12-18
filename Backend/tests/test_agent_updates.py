@@ -1014,7 +1014,7 @@ async def test_the_button_s_update_is_journaled_with_the_person(
         body = {"attempt": attempt, "version": NEW, "status": status}
         assert (await client.post(ACK, json=body, headers=bearer(key))).status_code == 200
     assert (await journal(db))[-1] == (
-        f"Агент на ПК «Тестовий ПК 7» оновлено 1.3 → 1.4 (кнопкою — {boss.full_name})"
+        f"Агент на ПК «Тестовий ПК 7» оновлено 1.3 → 1.4 (кнопкою - {boss.full_name})"
     )
 
 
@@ -1051,7 +1051,7 @@ async def test_a_print_that_times_out_while_the_agent_restarts_says_so(
 
     with pytest.raises(agents.AgentPrintError) as caught:
         await agents.dispatch(pc.id, "upd_printer", "Принтер столу", b"^L\nE\n", "Тест")
-    assert str(caught.value) == "ПК «Тестовий ПК 3» саме оновлює агент — повторіть друк за хвилину."
+    assert str(caught.value) == "ПК «Тестовий ПК 3» саме оновлює агент - повторіть друк за хвилину."
 
     agents.clear_updating(pc.id)
     with pytest.raises(agents.AgentPrintError) as caught:

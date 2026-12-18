@@ -49,7 +49,7 @@ PIN_SALT_BYTES = 16
 PIN_HASH_BYTES = 32
 PIN_RE = re.compile(r"^[0-9]{12,32}$")
 
-BAD_PIN = "PIN — лише цифри, від 12 до 32."
+BAD_PIN = "PIN - лише цифри, від 12 до 32."
 WEAK_PIN = "PIN не може складатися з однієї цифри чи йти поспіль (123…): оберіть інший."
 PIN_MISMATCH = "PIN у двох полях різний."
 NO_SUCH_TABLET = "Такого планшета сайт не знає"

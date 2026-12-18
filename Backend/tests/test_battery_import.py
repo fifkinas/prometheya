@@ -464,7 +464,7 @@ class TestPlanningARow:
         row = row_of(await plan(db, one_card(Вес="1,95")), ARTICLE)
         assert row["action"] == "error"
         assert (
-            row["error"] == "вага без одиниці виміру — напишіть її в комірці, наприклад «1,95 кг»"
+            row["error"] == "вага без одиниці виміру - напишіть її в комірці, наприклад «1,95 кг»"
         )
 
     @pytest.mark.asyncio

@@ -425,7 +425,7 @@ async def test_the_probe_waits_for_a_run_that_holds_the_lock(transport, capsys):
     code = await probe.probe(gateway())
 
     assert code == 3
-    assert capsys.readouterr().out.splitlines() == ["звірка виконується — спробуйте пізніше"]
+    assert capsys.readouterr().out.splitlines() == ["звірка виконується - спробуйте пізніше"]
     assert fake.requests == []
     assert await redis_client.get(hik_sync.LOCK_KEY) == "a-run", "never frees a run's lock"
 

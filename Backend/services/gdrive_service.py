@@ -146,7 +146,7 @@ def _credentials() -> tuple[Any | None, DriveKind, str | None]:
         return (
             None,
             kind,
-            f"файл {path.name} не читається ({type(exc).__name__}) — вставте секрет заново "
+            f"файл {path.name} не читається ({type(exc).__name__}) - вставте секрет заново "
             "і запустіть деплой",
         )
     return creds, kind, None
@@ -266,12 +266,12 @@ def _failure(
         mark = f" ({code})" if code else ""
         if account:
             return _Failure(
-                f"ключ сервісного акаунта відхилено Google{mark} — створіть новий ключ "
+                f"ключ сервісного акаунта відхилено Google{mark} - створіть новий ключ "
                 "в IAM і оновіть секрет",
                 False,
             )
         return _Failure(
-            f"особистий токен Google Диску відхилено Google{mark} — випустіть новий токен "
+            f"особистий токен Google Диску відхилено Google{mark} - випустіть новий токен "
             "за docs/backups.md або перейдіть на сервісний акаунт (И-7)",
             False,
         )
@@ -281,7 +281,7 @@ def _failure(
         if status == 403 and _NOT_ON_A_SHARED_DRIVE in reasons:
             if account:
                 return _Failure(
-                    "файл не на спільному диску — папку перенесено або її id неправильний",
+                    "файл не на спільному диску - папку перенесено або її id неправильний",
                     False,
                 )
             return _Failure("на Google Диску власника токена закінчилося місце", False)
@@ -298,9 +298,9 @@ def _failure(
                 return _Failure(f"файл {file_id} на Google Диску не знайдено", False)
             # Drive answers 404, not 403, for a folder the caller cannot see --
             # so for the account a missing membership looks exactly like this.
-            member = " і чи сервісний акаунт — учасник спільного диска" if account else ""
+            member = " і чи сервісний акаунт - учасник спільного диска" if account else ""
             return _Failure(
-                f"папку {folder_id} не знайдено — перевірте GDRIVE_*_FOLDER_ID{member}", False
+                f"папку {folder_id} не знайдено - перевірте GDRIVE_*_FOLDER_ID{member}", False
             )
         if status >= 500:
             return _Failure(f"Google Диск не відповідає (HTTP {status}), спроб: {tries}", True)
@@ -403,7 +403,7 @@ def upload_backup_to_drive(
     if not folder_id:
         logger.error("[GDRIVE] No backup folder id for %s", file_name)
         return DriveUpload(
-            None, None, "не вказано ID папки для копій — задайте GDRIVE_BACKUP_FOLDER_ID", False
+            None, None, "не вказано ID папки для копій - задайте GDRIVE_BACKUP_FOLDER_ID", False
         )
     return _upload(file_buffer, file_name, folder_id, "application/octet-stream", max_retries)
 

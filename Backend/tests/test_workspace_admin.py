@@ -466,7 +466,7 @@ async def test_every_rotation_tells_the_director_without_the_password(
     password = response.json()["data"]["password"]
     lines = [text for chat, text in outbox if chat == "5100001"]
     assert len(lines) == 1
-    assert lines[0].startswith(f"Пароль скриньки {MAILBOX} змінено — Директор Іван, ")
+    assert lines[0].startswith(f"Пароль скриньки {MAILBOX} змінено - Директор Іван, ")
     hhmm = lines[0].rsplit(", ", 1)[1]
     assert len(hhmm) == 5 and hhmm[2] == ":"
     assert not [text for _, text in outbox if password in text]
@@ -538,7 +538,7 @@ async def test_googles_403_leaves_everything_as_it_was(
     )
     assert response.status_code == 409
     assert response.json()["detail"] == (
-        "Google відмовив: адреса не в підрозділі «Спільні скриньки» — пароль особистої "
+        "Google відмовив: адреса не в підрозділі «Спільні скриньки» - пароль особистої "
         "скриньки ERP не змінює"
     )
     assert (await db.get(OffboardingStep, step.id, populate_existing=True)).status == "open"
@@ -794,7 +794,7 @@ async def test_the_address_field_and_the_edit(db, client, make_worker, auth_cook
     said = await _texts(db)
     assert (
         "Змінено доступ «Пошта складу»: назва «Пошта складу» → «Пошта складу (Дніпро)»; "
-        "відповідальний — Бухгалтер Ірина; примітка"
+        "відповідальний - Бухгалтер Ірина; примітка"
     ) in said
     assert "Призначено відповідальною особою за доступ «Пошта складу (Дніпро)»" in said
 
@@ -808,7 +808,7 @@ async def test_the_address_field_and_the_edit(db, client, make_worker, auth_cook
     assert manual.status_code == 200, manual.text
     same = await client.patch(f"{BASE}/{access_id}", json={"rotation": "manual"}, headers=headers)
     assert same.status_code == 422
-    assert same.json()["detail"] == "Нічого не змінено — поля такі самі, як були"
+    assert same.json()["detail"] == "Нічого не змінено - поля такі самі, як були"
 
     await client.post(BASE, json=body | {"name": "Друга", "rotation": "manual"}, headers=headers)
     taken = await client.patch(f"{BASE}/{access_id}", json={"name": "Друга"}, headers=headers)

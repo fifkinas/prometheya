@@ -218,8 +218,8 @@ async def test_two_trucks_across_two_articles_count_sent_shelf_and_left(
     assert len(sent) == 1
     chats, words = sent[0]
     assert "4500001" in chats and "4500003" not in chats
-    assert f"Ч-356р: {first.name} — відправлено 3, залишилось 2" in words
-    assert f"Ч-356р: {second.name} — відправлено 1, залишилось 2" in words
+    assert f"Ч-356р: {first.name} - відправлено 3, залишилось 2" in words
+    assert f"Ч-356р: {second.name} - відправлено 1, залишилось 2" in words
     assert "Нова пошта" in words
 
     lines = await journal(db, "Директор Відправок")
@@ -274,13 +274,13 @@ async def test_the_shelf_caps_a_truck_under_the_full_route_and_under_assembly_al
     empty = await ship(client, auth_cookie, lead, order["id"], [(item, 1)])
     assert empty.status_code == 409
     assert empty.json()["detail"] == (
-        f"{card.name}: готових 4, відправлено 4 — на полиці нічого, 1 відправити не можна; "
+        f"{card.name}: готових 4, відправлено 4 - на полиці нічого, 1 відправити не можна; "
         "спершу скани на етапі «Збірка»"
     )
     page = (await client.get(f"{ORDERS}/{order['id']}", headers=auth_cookie(lead))).json()["data"]
     assert page["acts"]["may_send"] is False
     assert page["acts"]["send_refusal"] == (
-        "На полиці немає готових виробів для відправки — спершу скани на етапі «Збірка»"
+        "На полиці немає готових виробів для відправки - спершу скани на етапі «Збірка»"
     )
 
     # The route grows back to four: fewer packs are done than were sent, and
@@ -311,22 +311,22 @@ async def test_every_refusal_is_one_sentence(db, client, auth_cookie, partner, l
             [(foreign, 1)],
             None,
             422,
-            f"Цього виробу немає в замовленні № {order['id']} — оновіть сторінку",
+            f"Цього виробу немає в замовленні № {order['id']} - оновіть сторінку",
         ),
-        ([(item, 0)], None, 422, f"{card.name}: кількість у відправці — від 1 до 100 000"),
+        ([(item, 0)], None, 422, f"{card.name}: кількість у відправці - від 1 до 100 000"),
         (
             [(item, 1), (item, 1)],
             None,
             422,
-            "Цей виріб уже є у відправці — змініть кількість у його рядку",
+            "Цей виріб уже є у відправці - змініть кількість у його рядку",
         ),
         (
             [(item, 3)],
             None,
             409,
-            f"{card.name}: замовлено 2, відправлено 0 — більше 2 відправити не можна",
+            f"{card.name}: замовлено 2, відправлено 0 - більше 2 відправити не можна",
         ),
-        ([(item, 1)], "x" * 301, 422, "Примітка до відправки — до 300 символів"),
+        ([(item, 1)], "x" * 301, 422, "Примітка до відправки - до 300 символів"),
     ]
     for lines, note, status, sentence in cases:
         answer = await ship(client, auth_cookie, lead, order["id"], lines, note=note)
@@ -339,7 +339,7 @@ async def test_every_refusal_is_one_sentence(db, client, auth_cookie, partner, l
     assert cancelled.status_code == 200
     refused = await ship(client, auth_cookie, lead, other["id"], [(foreign, 1)])
     assert refused.status_code == 409
-    assert refused.json()["detail"] == "Замовлення скасовано — відправити його не можна"
+    assert refused.json()["detail"] == "Замовлення скасовано - відправити його не можна"
     count = await db.scalar(
         select(ProductionOrderShipment.id).where(ProductionOrderShipment.order_id == order["id"])
     )
@@ -364,14 +364,14 @@ async def test_the_last_truck_closes_the_order_with_its_stage(
     assert page["shipped_stage"] == "assembled"
     assert page["remaining"] == 0
     assert (await journal(db, "Директор Відправок"))[-1].endswith(
-        "; усе відправлено — замовлення закрито, готовність за етапом «Збірка»"
+        "; усе відправлено - замовлення закрито, готовність за етапом «Збірка»"
     )
-    assert "Усе замовлене відправлено — замовлення закрито" in sent[-1][1]
+    assert "Усе замовлене відправлено - замовлення закрито" in sent[-1][1]
 
     closed = await ship(client, auth_cookie, lead, order["id"], [(item, 1)])
     assert closed.status_code == 409
     assert closed.json()["detail"] == (
-        "Замовлення вже відправлено повністю — відправляти більше нічого"
+        "Замовлення вже відправлено повністю - відправляти більше нічого"
     )
 
 
@@ -417,17 +417,17 @@ async def test_a_void_reopens_a_closed_order_and_cannot_be_repeated(
     assert "4500001" in chats and "4500003" not in chats
     assert f"<b>Скасовано відправку за замовленням № {order['id']}</b>" in words
     assert "Скасував(ла): Директор Відправок" in words
-    assert f"№ {order['id']}: {card.name} — скасовано 2 від " in words
+    assert f"№ {order['id']}: {card.name} - скасовано 2 від " in words
     assert ", залишилось 2\nПричина: Машина не поїхала\n" in words
     assert words.endswith("\nЗамовлення знову в роботі")
 
     again = await void(client, auth_cookie, lead, order["id"], row["id"], "Ще раз")
     assert again.status_code == 409
-    assert again.json()["detail"].startswith("Цю відправку вже скасовано — Директор Відправок, ")
+    assert again.json()["detail"].startswith("Цю відправку вже скасовано - Директор Відправок, ")
 
     missing = await void(client, auth_cookie, lead, order["id"], row["id"] + 10_000, "Немає")
     assert missing.status_code == 404
-    assert missing.json()["detail"] == "Відправку не знайдено — оновіть сторінку замовлення"
+    assert missing.json()["detail"] == "Відправку не знайдено - оновіть сторінку замовлення"
     # The second void, the missing row and the empty reason before them told nobody.
     assert len(sent) == 1
 
@@ -460,7 +460,7 @@ async def test_a_void_on_an_open_order_leaves_it_open(db, client, auth_cookie, p
     # Their number heads the line, escaped; what is left counts the one live truck.
     assert len(sent) == 1
     words = sent[0][1]
-    assert f"Ч-&lt;12&gt;: {card.name} — скасовано 2 від " in words
+    assert f"Ч-&lt;12&gt;: {card.name} - скасовано 2 від " in words
     assert words.endswith(", залишилось 3\nПричина: Не той рахунок")
     assert "знову в роботі" not in words
 
@@ -500,7 +500,7 @@ async def test_a_correction_stays_above_what_was_sent_and_closes_a_short_order(
     )
     assert removed.status_code == 409
     assert removed.json()["detail"] == (
-        f"Для {card.name} вже є відправки — прибрати виріб із замовлення не можна"
+        f"Для {card.name} вже є відправки - прибрати виріб із замовлення не можна"
     )
 
     # Dnipro takes the short order: 5 becomes the 3 that went, and the
@@ -514,9 +514,9 @@ async def test_a_correction_stays_above_what_was_sent_and_closes_a_short_order(
     assert page["shipped_stage"] == "ready"
     assert page["remaining"] == 0
     assert (await journal(db, "Партнер Відправок"))[-1].endswith(
-        "; усе замовлене відправлено — замовлення закрито"
+        "; усе замовлене відправлено - замовлення закрито"
     )
-    assert any("усе замовлене відправлено — замовлення закрито" in words for _, words in sent)
+    assert any("усе замовлене відправлено - замовлення закрито" in words for _, words in sent)
 
 
 async def test_the_old_whole_order_act_ships_the_rest_and_keeps_its_words(

@@ -438,7 +438,7 @@ async def create_printer(db: AsyncSession, data: PrinterDraft, actor: Worker) ->
     """Add a machine, or a second roll size on a machine that has one."""
     code = (data.code or "").strip().lower()
     if not CODE_PATTERN.match(code):
-        raise ValidationError("Код принтера — латиниця, малими літерами, від 2 символів")
+        raise ValidationError("Код принтера - латиниця, малими літерами, від 2 символів")
 
     exists = (await db.execute(select(Printer).where(Printer.code == code))).scalar_one_or_none()
     if exists:
@@ -493,14 +493,14 @@ async def update_printer(db: AsyncSession, code: str, data: PrinterPatch, actor:
             # mistake for a server one: without it nothing finds the device.
             if field == "usb_serial" and not value and printer.transport == "usb":
                 raise ValidationError(
-                    "Серійний номер USB порожній — без нього сервер не знайде принтер. "
+                    "Серійний номер USB порожній - без нього сервер не знайде принтер. "
                     "Візьміть його з самотесту принтера."
                 )
         if current == value:
             continue
         if field in {"usb_serial", "device_fallback"} and printer.transport == "agent":
             raise ValidationError(
-                "Принтер столу підключений через агент — пристрій обирає ПК столу, не сервер."
+                "Принтер столу підключений через агент - пристрій обирає ПК столу, не сервер."
             )
         if field in {"usb_serial", "device_fallback"} and printer.transport == TRANSPORT_TCP:
             raise ValidationError(NETWORK_HAS_NO_USB)
@@ -540,7 +540,7 @@ async def delete_printer(db: AsyncSession, code: str, actor: Worker) -> None:
         # Deleting it would not remove it: `printer_for` falls back to the map
         # in the image, so the row would come back as a card nobody can edit.
         raise ConflictError(
-            f"Принтер «{printer.label_uk}» вбудований — його можна вимкнути, але не видалити"
+            f"Принтер «{printer.label_uk}» вбудований - його можна вимкнути, але не видалити"
         )
 
     users = list(
@@ -611,23 +611,23 @@ STATION_ROLLS = {
 }
 
 UNKNOWN_ROLL = "Невідомий рулон. Оберіть 30x20, 58x40 або 65x20."
-TABLE_NOT_ASSEMBLY = "Власний принтер ставлять лише столу складання — це стіл «{label}»."
+TABLE_NOT_ASSEMBLY = "Власний принтер ставлять лише столу складання - це стіл «{label}»."
 TABLE_HAS_PRINTER = "У столу «{label}» уже є принтер «{printer}». Спершу відʼєднайте його."
 NO_SUCH_AGENT = "Такого агента принтера немає."
 AGENT_ALREADY_REVOKED = "Цього агента вже відкликано."
 # «ПГ-2»: no stored key, or nothing to undo.
-AGENT_NOT_RESTORABLE = "Цей ПК не зареєстровано — видайте новий код."
+AGENT_NOT_RESTORABLE = "Цей ПК не зареєстровано - видайте новий код."
 
 # «Т-3» (03.10.2026): the printer on the network.
 NETWORK_ADDRESS_RULE = (
-    "Адреса принтера має бути IPv4-адресою в мережі заводу ({networks}) — тією, яку "
+    "Адреса принтера має бути IPv4-адресою в мережі заводу ({networks}) - тією, яку "
     "роутер закріпив за принтером. Її видно на самотесті принтера."
 )
 ADDRESS_TAKEN = "Адресу {address} уже має принтер «{label}»."
 ADDRESS_ONLY_NETWORK = (
-    "Адреса є лише в мережевого принтера — цей підключений по USB або через ПК столу."
+    "Адреса є лише в мережевого принтера - цей підключений по USB або через ПК столу."
 )
-NETWORK_HAS_NO_USB = "Мережевий принтер знаходять за адресою, не за USB — змініть адресу."
+NETWORK_HAS_NO_USB = "Мережевий принтер знаходять за адресою, не за USB - змініть адресу."
 
 
 def _printer_subnets() -> list[ipaddress.IPv4Network]:
@@ -656,7 +656,7 @@ def check_network_address(text: str | None) -> str:
     itself, not the router's public side, not the internet.
     """
     subnets = _printer_subnets()
-    rule = NETWORK_ADDRESS_RULE.format(networks=", ".join(str(n) for n in subnets) or "—")
+    rule = NETWORK_ADDRESS_RULE.format(networks=", ".join(str(n) for n in subnets) or "-")
     try:
         address = ipaddress.IPv4Address((text or "").strip())
     except ValueError as exc:
@@ -811,7 +811,7 @@ async def new_enrollment_code(db: AsyncSession, agent_id: int, actor: Worker) ->
 # Why «Малюнком» cannot be turned on («НЛ-1b», N1 and N4). The panel shows the
 # same two sentences under the switch before anybody presses it.
 DRAWN_NEEDS_PICTURE = "Спершу перемкніть принтер на «Малюнок (рівні поля)»."
-DRAWN_LAYOUT_WINS = "Діє збережений макет — він друкується шрифтом принтера."
+DRAWN_LAYOUT_WINS = "Діє збережений макет - він друкується шрифтом принтера."
 
 
 async def set_label_kind_drawn(db: AsyncSession, code: str, drawn: bool, actor: Worker) -> dict:
@@ -941,7 +941,7 @@ async def assign_label_kind(db: AsyncSession, code: str, printer_code: str, acto
 
     printer = await _load_printer(db, printer_code)
     if not printer.is_active:
-        raise ValidationError(f"Принтер «{printer.label_uk}» вимкнений — увімкніть його спочатку")
+        raise ValidationError(f"Принтер «{printer.label_uk}» вимкнений - увімкніть його спочатку")
 
     was = kind.printer_code
     if was == printer_code:

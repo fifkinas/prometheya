@@ -142,7 +142,7 @@ async def test_a_seat_saved_at_eight_is_told_at_a_quarter_past_and_not_before(
     assert sent == []
 
     assert await seat_notice.notify_seats(db, at(8, 15)) == 1
-    assert sent == [(person.tg_chat_id, "Олена, сьогодні ваш стіл — «Зварка 1».")]
+    assert sent == [(person.tg_chat_id, "Олена, сьогодні ваш стіл - «Зварка 1».")]
 
 
 async def test_a_change_at_nine_is_told_on_the_next_pass_in_its_own_words(db, make_worker, sent):
@@ -644,7 +644,7 @@ async def test_the_whole_sentence_names_zone_room_and_who(db, make_worker, sent)
     await seat_notice.notify_seats(db, at(8, 15))
 
     assert sent[0][1] == (
-        "Олена, сьогодні ваш стіл — «Зварка 1» (Зварювання, Цех 1). Посадив(ла): Бондар Іван."
+        "Олена, сьогодні ваш стіл - «Зварка 1» (Зварювання, Цех 1). Посадив(ла): Бондар Іван."
     )
 
 

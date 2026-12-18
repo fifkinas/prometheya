@@ -246,8 +246,8 @@ async def test_a_refused_upload_names_its_reason_under_the_alarm(
             "https://drive/zvit",
             None,
             None,
-            "папку <worklog> не знайдено — перевірте GDRIVE_*_FOLDER_ID",
-            "\nВиробіток не завантажено: папку &lt;worklog&gt; не знайдено — перевірте "
+            "папку <worklog> не знайдено - перевірте GDRIVE_*_FOLDER_ID",
+            "\nВиробіток не завантажено: папку &lt;worklog&gt; не знайдено - перевірте "
             "GDRIVE_*_FOLDER_ID",
         ),
         (

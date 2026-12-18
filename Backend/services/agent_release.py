@@ -160,7 +160,7 @@ def release() -> Release:
         if _release.signed:
             logger.info(f"[АГЕНТ] Реліз агента {_release.version} ({_release.sha256})")
         else:
-            logger.info("[АГЕНТ] У збірці немає підпису агента — оновлення не пропонуються")
+            logger.info("[АГЕНТ] У збірці немає підпису агента - оновлення не пропонуються")
     return _release
 
 
@@ -231,7 +231,7 @@ REASON_WORDS = {
 # THE SENTENCES (P-175 D12, D13 -- copied, not rephrased)
 # ==========================================
 
-NEWEST = "Агент {v} — найновіший"
+NEWEST = "Агент {v} - найновіший"
 UNSIGNED = "Оновлення агентів вимкнено: у цій збірці сайту немає підпису агента."
 OLD_AGENT = "Агент {v} сам не оновлюється. Його ставлять один раз вручну: bootstrap.sh на цьому ПК."
 NEEDS_INSTALLER = "Версія {n} потребує ручного встановлення: bootstrap.sh на цьому ПК."
@@ -953,7 +953,7 @@ async def ack(
     await db.flush()
 
     if done_now:
-        how = "сам" if row.by == BY_AUTO else f"кнопкою — {row.actor_name or '?'}"
+        how = "сам" if row.by == BY_AUTO else f"кнопкою - {row.actor_name or '?'}"
         db.add(
             AdminActionLog(
                 admin_name=row.actor_name if row.by == BY_BUTTON and row.actor_name else pc,

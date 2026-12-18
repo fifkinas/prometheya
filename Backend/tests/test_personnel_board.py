@@ -321,7 +321,7 @@ async def test_an_unknown_worker_is_refused(client, make_worker, auth_cookie):
 
     assert resp.status_code == 422
     assert resp.json()["detail"] == (
-        "Працівника з карткою №2000000 немає в базі — оновіть сторінку."
+        "Працівника з карткою №2000000 немає в базі - оновіть сторінку."
     )
 
 
@@ -336,7 +336,7 @@ async def test_an_external_partner_is_refused(client, db, make_worker, auth_cook
     )
 
     assert resp.status_code == 422
-    assert resp.json()["detail"] == "Партнер Із Дніпра — зовнішній партнер, не працівник заводу."
+    assert resp.json()["detail"] == "Партнер Із Дніпра - зовнішній партнер, не працівник заводу."
 
 
 async def test_one_person_twice_is_refused(client, make_worker, auth_cookie):
@@ -415,7 +415,7 @@ def broken(item: dict, field: str, value) -> dict:
     return copied
 
 
-CAPS = "таблиця — до 20 рядків і 10 стовпців, комірка до 200 знаків"
+CAPS = "таблиця - до 20 рядків і 10 стовпців, комірка до 200 знаків"
 
 
 @pytest.mark.parametrize(
@@ -469,7 +469,7 @@ async def test_a_board_over_a_megabyte_is_refused(client, db, make_worker, auth_
 
     assert resp.status_code == 422, resp.text
     assert resp.json()["detail"].startswith("Дошка завелика: ")
-    assert resp.json()["detail"].endswith(" КБ понад 1 МБ — зменшіть таблиці або тексти.")
+    assert resp.json()["detail"].endswith(" КБ понад 1 МБ - зменшіть таблиці або тексти.")
     assert await board_version(db) is None
 
 
@@ -750,4 +750,4 @@ async def test_one_code_on_paper_twice_is_refused(client, make_worker, auth_cook
     )
 
     assert resp.status_code == 422, resp.text
-    assert resp.json()["detail"] == "Заготовка «p9_9» стоїть на дошці двічі — залиште одну картку."
+    assert resp.json()["detail"] == "Заготовка «p9_9» стоїть на дошці двічі - залиште одну картку."

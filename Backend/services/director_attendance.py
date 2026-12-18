@@ -52,12 +52,12 @@ from services.own_shift import target_shift_for
 from services.worked_days import CLOSED
 
 OVERRIDE_FUTURE_REFUSAL = (
-    "Явку на майбутню дату перезаписати не можна — відмітьте її в той день, коли він настане"
+    "Явку на майбутню дату перезаписати не можна - відмітьте її в той день, коли він настане"
 )
 
 # «Р-27m»: the card reads a day the panel chose, and a day still ahead has
 # nothing to read — the history and the journal refuse it in one sentence.
-DAY_AHEAD_REFUSAL = "Цей день ще не настав — оберіть сьогодні або раніший день."
+DAY_AHEAD_REFUSAL = "Цей день ще не настав - оберіть сьогодні або раніший день."
 
 # A chosen day's changes are all of them, not the last twenty: a day is short.
 DAY_HISTORY_LIMIT = 50
@@ -429,9 +429,9 @@ async def override_day_attendance(
     # person, the plain fact that the row went into the actor's own shift.
     if not held:
         where = (
-            "у корекції керівництва — ніхто не відмічав"
+            "у корекції керівництва - ніхто не відмічав"
             if own is not None and own.is_management
-            else "у своїй зміні — ніхто не відмічав"
+            else "у своїй зміні - ніхто не відмічав"
         )
     else:
         where = f"у бригадирів: {', '.join(overwritten) or 'бригадир невідомий'}"
@@ -443,7 +443,7 @@ async def override_day_attendance(
                 also = "свою чернетку закрито"
             else:
                 also = "також у своїй зміні"
-            where += f" — зміни не здані, {also}"
+            where += f" - зміни не здані, {also}"
     db.add(
         AttendanceHistory(
             worker_id=worker_id,
@@ -459,7 +459,7 @@ async def override_day_attendance(
             action_type="Явка",
             description=(
                 f"Перезаписав явку: {worker.full_name} за "
-                f"{work_date.strftime('%d.%m.%Y')} — {desc} ({where}; змін: {len(shift_ids)})"
+                f"{work_date.strftime('%d.%m.%Y')} - {desc} ({where}; змін: {len(shift_ids)})"
             ),
         )
     )
@@ -643,7 +643,7 @@ async def reset_worker_attendance(
             action="reset",
             # The dossier's «Журнал» is where the removed marks are read back,
             # so the line names them rather than counting them.
-            details=f"скинув явку — {_what_was_there(voided)}",
+            details=f"скинув явку - {_what_was_there(voided)}",
         )
     )
     db.add(
@@ -734,7 +734,7 @@ async def reset_day_attendance(db: AsyncSession, work_date: date, director: Work
             actor_name=director.full_name,
             action="reset_day",
             details=(
-                f"скинув явку всім за день — {_what_was_there(voided_by_worker.get(wid, []))}"
+                f"скинув явку всім за день - {_what_was_there(voided_by_worker.get(wid, []))}"
             ),
         )
         for wid in sorted(marked_ids)

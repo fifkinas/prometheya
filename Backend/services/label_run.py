@@ -118,18 +118,18 @@ PRINT_BROKE = "Друк перервався через помилку серв�
 CLOSED_AT_NIGHT = "Запуск закрито вночі: ніхто не вирішив, друкувати решту чи ні"
 RUN_UNDECIDED = (
     "На цьому столі є незавершений запуск друку: надруковано {done} із {total}. "
-    "Продовжте його або не друкуйте решту — тоді можна почати новий."
+    "Продовжте його або не друкуйте решту - тоді можна почати новий."
 )
 RUN_UNDECIDED_CODE = "run_undecided"
-RUN_STILL_PRINTING = "Запуск ще друкується — спершу зупиніть його."
+RUN_STILL_PRINTING = "Запуск ще друкується - спершу зупиніть його."
 RUN_NOT_PRINTING = "Цей запуск уже не друкується."
 RUN_IS_CLOSED = "Цей запуск друку вже закрито."
-RUN_IS_WHOLE = "У цьому запуску все надруковано — продовжувати чи закривати нічого."
+RUN_IS_WHOLE = "У цьому запуску все надруковано - продовжувати чи закривати нічого."
 ANSWER_FIRST = "Спершу скажіть, чи вийшла цілою наклейка {number}."
 ANSWER_FIRST_CODE = "run_answer_first"
 
 # «ДР-4»: the refusals of «Надрукувати вибрані ще раз».
-REPRINT_NOT_IN_RUN = "Наклейки {number} немає в цьому запуску — виберіть номери з його списку."
+REPRINT_NOT_IN_RUN = "Наклейки {number} немає в цьому запуску - виберіть номери з його списку."
 REPRINT_NOT_IN_RUN_CODE = "reprint_not_in_run"
 REPRINT_NOTHING = (
     "Серед вибраних немає наклейки, яку можна надрукувати ще раз: відскановані вже є "
@@ -137,10 +137,10 @@ REPRINT_NOTHING = (
 )
 REPRINT_NOTHING_CODE = "reprint_nothing"
 REPRINT_WHILE_PRINTING = (
-    "Запуск ще друкується — дочекайтеся кінця або зупиніть його, тоді виберіть, що не вийшло."
+    "Запуск ще друкується - дочекайтеся кінця або зупиніть його, тоді виберіть, що не вийшло."
 )
 REPRINT_TABLE_PRINTING = (
-    "На цьому столі зараз друкується запуск — дочекайтеся, поки він закінчиться."
+    "На цьому столі зараз друкується запуск - дочекайтеся, поки він закінчиться."
 )
 REPRINT_TABLE_PRINTING_CODE = "table_printing"
 
@@ -222,7 +222,7 @@ async def claim_printer(db: AsyncSession, printer_code: str, workplace_id: int) 
         return
     done = (await _counts(db, busy.id))[PRINTED]
     raise ConflictError(
-        PRINTER_BUSY.format(table=busy.label_uk or "—", done=done, total=busy.requested),
+        PRINTER_BUSY.format(table=busy.label_uk or "-", done=done, total=busy.requested),
         code=PRINTER_BUSY_CODE,
     )
 
@@ -1442,7 +1442,7 @@ async def close_undecided(db: AsyncSession | None = None) -> int:
         outcome = await _close(db, run_id, detail=CLOSED_AT_NIGHT)
         printed = (await _counts(db, run_id))[PRINTED]
         line = (
-            f"• Стіл «{html.escape(table or '—')}», запуск від "
+            f"• Стіл «{html.escape(table or '-')}», запуск від "
             f"{to_kyiv(made_at):%d.%m %H:%M}: надруковано {printed} із {requested}; "
             f"не надруковано й стерто {outcome['dropped']}"
         )

@@ -135,7 +135,7 @@ async def regenerate_slot(db: AsyncSession, slot: AnnouncementSlot) -> None:
     settings = await get_settings(db)
     voice_id = settings.voice_id
     if not voice_id:
-        raise audio_pipeline.SynthesisError("Не обрано голос — оберіть його у налаштуваннях звуку.")
+        raise audio_pipeline.SynthesisError("Не обрано голос - оберіть його у налаштуваннях звуку.")
 
     # The slot's own reading speed when it has one, the plant's when it does
     # not: both the mp3 and the hash beside it are made from the same number,
@@ -278,11 +278,11 @@ async def announce_due_slots() -> None:
         for slot in slots:
             if not slot.audio:
                 logger.warning(
-                    f"[ОГОЛОШЕННЯ] Слот {slot.time:%H:%M} увімкнено, але не озвучено — пропускаємо"
+                    f"[ОГОЛОШЕННЯ] Слот {slot.time:%H:%M} увімкнено, але не озвучено - пропускаємо"
                 )
                 continue
             try:
-                logger.info(f"[ОГОЛОШЕННЯ] {slot.time:%H:%M} — {slot.text[:60]}")
+                logger.info(f"[ОГОЛОШЕННЯ] {slot.time:%H:%M} - {slot.text[:60]}")
                 await play_audio(db, slot.audio, slot.chime, slot.gain)
             except Exception as exc:
                 # One slot that will not play must not take the rest of the

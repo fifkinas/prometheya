@@ -635,7 +635,7 @@ async def callback_login_2fa(call):
         await bot.answer_callback_query(call.id, "⚠️ Виникла помилка.", show_alert=True)
 
 
-_BINDING_STALE = "Запит застарів — нічого не змінилося."
+_BINDING_STALE = "Запит застарів - нічого не змінилося."
 
 
 def _pressed_by(call, chat: str) -> bool:
@@ -756,7 +756,7 @@ async def callback_undo_promotion_password(call):
 
 # «СК-45»: the door from home. The bot only draws; what a press means is
 # `services/home_login.py`, which also checks the press against `tg_chat_id`.
-HOME_STALE = "Запит застарів — нічого не змінилося."
+HOME_STALE = "Запит застарів - нічого не змінилося."
 
 
 def _home_presser(call) -> str | None:
@@ -963,7 +963,7 @@ async def process_appeal_step(message):
             # be given (M2-19-8).
             sender = await _brigade_leader(db, chat_id)
             if sender is None:
-                logger.warning(f"[BOT] Апеляція з чату {chat_id} без прав бригадира — відхилено")
+                logger.warning(f"[BOT] Апеляція з чату {chat_id} без прав бригадира - відхилено")
                 await bot.send_message(chat_id, _APPEAL_REFUSAL, parse_mode="HTML")
                 user_states.pop(chat_id, None)
                 return
@@ -1218,7 +1218,7 @@ def run() -> None:
         # steals the plant's own updates, and its logins start failing at
         # random. The standby never starts this service; this is the floor
         # under a laptop that starts everything with the plant's `.env`.
-        logger.critical(f"[BOT] {QUARANTINE_BANNER} — бот не опитує Telegram.")
+        logger.critical(f"[BOT] {QUARANTINE_BANNER} - бот не опитує Telegram.")
         _stay_dormant()
         return
     logger.info("[BOT] Асинхронний бот запущений...")

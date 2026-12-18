@@ -149,7 +149,7 @@ def token_ttl(expire_time: Any, now_epoch: float) -> int:
 
 
 # Said when the token named a host the token itself must not travel to.
-NOT_HTTPS = "портал назвав адресу без https — запит не надіслано"
+NOT_HTTPS = "портал назвав адресу без https - запит не надіслано"
 
 
 def domain_url(area_domain: str | None, base: str) -> str:

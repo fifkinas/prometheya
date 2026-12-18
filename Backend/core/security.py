@@ -56,7 +56,7 @@ if not SECRET_KEY:
     )
 if len(SECRET_KEY) < 32:
     raise RuntimeError(
-        "КРИТИЧНА ПОМИЛКА: JWT_SECRET_KEY закороткий — потрібно щонайменше 32 символи."
+        "КРИТИЧНА ПОМИЛКА: JWT_SECRET_KEY закороткий - потрібно щонайменше 32 символи."
     )
 
 logger = logging.getLogger("prometheya.security")
@@ -211,7 +211,7 @@ def session_security_warnings() -> list[str]:
         return []
 
     lines = [
-        "[БЕЗПЕКА] COOKIE_SECURE вимкнено — сесійна кука йде мережею заводу "
+        "[БЕЗПЕКА] COOKIE_SECURE вимкнено - сесійна кука йде мережею заводу "
         "відкритим текстом. Так і має бути, поки сайт працює по HTTP; "
         "вмикати разом із сертифікатом (docs/https-runbook.md, крок 4).",
     ]
@@ -219,7 +219,7 @@ def session_security_warnings() -> list[str]:
     if days > LONG_SESSION_WARNING_DAYS:
         lines.append(
             f"[БЕЗПЕКА] Управлінська сесія живе {days} дн. без шифрування. "
-            f"Перехопленої куки вистачить на {days} дн. — поки немає HTTPS, "
+            f"Перехопленої куки вистачить на {days} дн. - поки немає HTTPS, "
             f"варто зменшити MANAGEMENT_SESSION_EXPIRE_MINUTES."
         )
     return lines
@@ -1400,7 +1400,7 @@ def session_id_of(request: Request) -> str | None:
 
 # «СК-24» (P-10/P-11, decided on Fable 30.10.2026): the refusal of a route that
 # acts on the floor to a worker's session no fresh table code has proved today.
-FLOOR_PROOF_REFUSAL = "Спочатку відскануйте код зі столу — так завод бачить, що ви тут"
+FLOOR_PROOF_REFUSAL = "Спочатку відскануйте код зі столу - так завод бачить, що ви тут"
 
 
 def floor_proof_required(user: Worker) -> bool:

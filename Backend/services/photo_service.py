@@ -389,7 +389,7 @@ def _decode(raw: bytes) -> Image.Image:
         ) from exc
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise ValidationError(
-            "Файл не є зображенням. Підійде JPEG, PNG або WebP — "
+            "Файл не є зображенням. Підійде JPEG, PNG або WebP - "
             "фото з iPhone у форматі HEIC потрібно спершу зберегти як JPEG."
         ) from exc
 
@@ -572,7 +572,7 @@ async def save_worker_photo(
             admin_name=current_user.full_name,
             action_type="Фото",
             description=f"Оновлено фото працівника '{worker.full_name}'"
-            + ("" if processed.bg_removed else " (фон не прибрано — збережено як є)"),
+            + ("" if processed.bg_removed else " (фон не прибрано - збережено як є)"),
         )
     )
     await db.commit()
@@ -608,7 +608,7 @@ async def set_photo_crop(
     source = photo.original
     if source is None:
         raise ValidationError(
-            "Це фото завантажене до того, як зʼявилося кадрування — "
+            "Це фото завантажене до того, як зʼявилося кадрування - "
             "щоб змінити кадр, завантажте фото ще раз"
         )
 
@@ -664,7 +664,7 @@ async def get_photo_source(
     )
     row = res.first()
     if row is None or row.original is None:
-        raise NotFoundError("Вихідне фото не збережено — завантажте фото ще раз")
+        raise NotFoundError("Вихідне фото не збережено - завантажте фото ще раз")
     box = (
         CropBox(x=row.crop_x, y=row.crop_y, size=row.crop_size)
         if row.crop_size is not None and row.crop_x is not None and row.crop_y is not None

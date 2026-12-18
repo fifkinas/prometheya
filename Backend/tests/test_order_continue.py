@@ -223,7 +223,7 @@ async def test_a_past_term_is_refused_and_a_cleared_one_accepted(
     )
     assert kept.status_code == 422, kept.text
     assert kept.json()["detail"] == (
-        f"Термін {past.strftime('%d.%m.%Y')} уже минув — вкажіть новий або приберіть його"
+        f"Термін {past.strftime('%d.%m.%Y')} уже минув - вкажіть новий або приберіть його"
     )
     assert kept.json()["where"] == {"field": "due_date"}
 
@@ -298,7 +298,7 @@ async def test_a_cancelled_order_is_not_continued_and_the_right_is_manage_orders
         f"{ORDERS}/{cancelled['id']}", json=correction(card_b, 5), headers=auth_cookie(partner)
     )
     assert again.status_code == 409
-    assert again.json()["detail"] == "Замовлення скасовано — зміни неможливі, оформіть нове"
+    assert again.json()["detail"] == "Замовлення скасовано - зміни неможливі, оформіть нове"
 
 
 async def test_the_continue_form_dates_the_order_by_its_own_scans(

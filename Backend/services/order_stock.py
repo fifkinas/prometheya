@@ -244,7 +244,7 @@ def sentence(status: str, short_words: str, missing: list[str]) -> str:
     if missing:
         words.append(
             f"Для {', '.join(missing)} не заповнено комплектуючі "
-            "(Батареї → картка → Комплектуючі) — перевірку не виконано"
+            "(Батареї → картка → Комплектуючі) - перевірку не виконано"
         )
     return ". ".join(words)
 

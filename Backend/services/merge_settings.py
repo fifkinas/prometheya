@@ -34,7 +34,7 @@ JOURNAL_ACTION = "Система"
 # The sentences `main.CONSTRAINT_MESSAGES` carries for the two CHECKs a person
 # can reach, repeated here rather than imported because `main` imports the
 # routers and the routers import this module. A test asserts the copies match.
-HOURS_RULE_MESSAGE = "Правило годин при розбіжності — менше або більше"
+HOURS_RULE_MESSAGE = "Правило годин при розбіжності - менше або більше"
 ORDER_MESSAGE = "Порядок відсутностей має містити всі чотири причини по одному разу"
 
 # How each hours rule reads inside the journal sentence.
@@ -109,13 +109,13 @@ async def set_rule(
 
     if hours_rule is not None and hours_rule != settings.hours_rule:
         parts.append(
-            f"години — {HOURS_RULE_LABELS[settings.hours_rule]} → {HOURS_RULE_LABELS[hours_rule]}"
+            f"години - {HOURS_RULE_LABELS[settings.hours_rule]} → {HOURS_RULE_LABELS[hours_rule]}"
         )
         settings.hours_rule = hours_rule
 
     if absence_order is not None and list(absence_order) != list(settings.absence_order):
         parts.append(
-            f"порядок відсутностей — {_order_words(settings.absence_order)} → "
+            f"порядок відсутностей - {_order_words(settings.absence_order)} → "
             f"{_order_words(absence_order)}"
         )
         settings.absence_order = list(absence_order)

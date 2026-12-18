@@ -146,7 +146,7 @@ async def test_an_instruction_filed_under_nothing_is_refused_with_the_plans_sent
 
     assert response.status_code == 422
     assert response.json()["detail"] == (
-        "Інструкція має належати посаді або виробу — інакше її ніхто не знайде."
+        "Інструкція має належати посаді або виробу - інакше її ніхто не знайде."
     )
     count = await db.scalar(select(func.count()).where(Instruction.title == "Нікому"))
     assert count == 0
@@ -636,7 +636,7 @@ def test_the_backup_report_warns_past_the_threshold_and_not_before(monkeypatch):
     assert backup_job.size_warning(200 * 1024 * 1024) is None
     warning = backup_job.size_warning(200 * 1024 * 1024 + 1)
     assert warning is not None
-    assert warning.startswith("Дамп більший за 200 МБ. Найважче в ньому — відео інструкцій")
+    assert warning.startswith("Дамп більший за 200 МБ. Найважче в ньому - відео інструкцій")
 
     monkeypatch.setattr(backup_job, "BACKUP_SIZE_WARN_MB", 0)
     assert backup_job.size_warning(10 * 1024 * 1024 * 1024) is None

@@ -213,12 +213,12 @@ async def test_the_waybill_number_added_later_writes_the_journal_only(
 
     too_long = await client.put(url, json={"number": "9" * 41}, headers=auth_cookie(partner))
     assert too_long.status_code == 422
-    assert too_long.json()["detail"] == "Номер ТТН — до 40 символів"
+    assert too_long.json()["detail"] == "Номер ТТН - до 40 символів"
     long_at_sending = await send(
         client, auth_cookie, lead, order["id"], item, 1, waybill_number="9" * 41
     )
     assert long_at_sending.status_code == 422
-    assert long_at_sending.json()["detail"] == "Номер ТТН — до 40 символів"
+    assert long_at_sending.json()["detail"] == "Номер ТТН - до 40 символів"
 
 
 async def test_waybill_scans_hang_on_the_truck_three_at_most_outside_the_ten(
@@ -326,7 +326,7 @@ async def test_another_orders_truck_and_a_cancelled_order_are_refused(
         headers=auth_cookie(lead),
     )
     assert refused.status_code == 409
-    assert refused.json()["detail"] == "Замовлення скасовано — ТТН до нього не додаються"
+    assert refused.json()["detail"] == "Замовлення скасовано - ТТН до нього не додаються"
 
 
 async def test_a_shipped_order_takes_a_waybill_but_keeps_its_scans(
@@ -355,7 +355,7 @@ async def test_a_shipped_order_takes_a_waybill_but_keeps_its_scans(
         headers=auth_cookie(lead),
     )
     assert kept.status_code == 409
-    assert kept.json()["detail"] == "Замовлення вже відвантажено — зміни неможливі, оформіть нове"
+    assert kept.json()["detail"] == "Замовлення вже відвантажено - зміни неможливі, оформіть нове"
 
 
 async def test_a_voided_truck_keeps_its_number_and_waybill_and_is_not_a_debt(

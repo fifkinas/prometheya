@@ -196,7 +196,7 @@ async def test_the_preview_says_how_both_cards_sign_in_and_names_no_secret_among
     )
     assert seen["sign_in_warning"] == (
         f"Увага: на картці-дублі № {removed.unique_code} налаштовано вхід (пароль, Telegram, "
-        f"довірений телефон), а на картці № {kept.unique_code}, що залишається, — ні. Якщо "
+        f"довірений телефон), а на картці № {kept.unique_code}, що залишається, - ні. Якщо "
         f"людина користується карткою № {removed.unique_code}, залиште її."
     )
     raw = json.dumps(seen, ensure_ascii=False)
@@ -315,5 +315,5 @@ async def test_an_empty_cards_tombstone_keeps_its_badges_without_a_hash(db, make
 def test_one_sentence_for_a_card_that_is_gone():
     """E8: the same key fails after a merge and after an empty-card removal."""
     assert CONSTRAINT_MESSAGES["attendances_worker_id_fkey"] == (
-        "Картку цієї людини щойно об’єднано з іншою або видалено — оновіть сторінку"
+        "Картку цієї людини щойно об’єднано з іншою або видалено - оновіть сторінку"
     )

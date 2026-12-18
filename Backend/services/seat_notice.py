@@ -93,14 +93,14 @@ LATEST_START = time(STATION_WATCH_HOURS[1] - 1, 59)
 
 _HH_MM = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
-BAD_TIME = "Початок зміни — час у форматі ГГ:ХХ, наприклад 08:45."
-START_OUT_OF_RANGE = "Початок зміни — від 06:00 до 18:59."
+BAD_TIME = "Початок зміни - час у форматі ГГ:ХХ, наприклад 08:45."
+START_OUT_OF_RANGE = "Початок зміни - від 06:00 до 18:59."
 MINUTES_OUT_OF_RANGE = (
-    f"Повідомляти про стіл можна за {NOTICE_MIN_MINUTES}–{NOTICE_MAX_MINUTES} хвилин "
+    f"Повідомляти про стіл можна за {NOTICE_MIN_MINUTES}-{NOTICE_MAX_MINUTES} хвилин "
     "до початку зміни."
 )
 TOO_EARLY = (
-    "За {minutes} хв до {start} — це раніше 06:00, а раніше повідомлення не йдуть. "
+    "За {minutes} хв до {start} - це раніше 06:00, а раніше повідомлення не йдуть. "
     "Зменшіть хвилини або змініть початок зміни."
 )
 
@@ -188,7 +188,7 @@ def _place(label: str, seat: day_plan.Seat, author: str | None) -> str:
 
 def first_message(name: str, label: str, seat: day_plan.Seat, author: str | None) -> str:
     escape = telegram_service.escape_html
-    return f"{escape(name)}, сьогодні ваш стіл — {_place(label, seat, author)}"
+    return f"{escape(name)}, сьогодні ваш стіл - {_place(label, seat, author)}"
 
 
 def changed_message(label: str, seat: day_plan.Seat, author: str | None) -> str:

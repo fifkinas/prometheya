@@ -58,7 +58,7 @@ HOME_KEY_LABEL = b"home-session-v1"
 # password, a lost chat) is nothing a stranger with a stale cookie needs.
 HOME_SESSION_ENDED = "Вхід з дому закінчився. Увійдіть ще раз."
 HOME_SESSION_EXPIRED = (
-    "Вхід з дому діяв 90 днів — введіть пароль ще раз. Забули пароль — задайте новий "
+    "Вхід з дому діяв 90 днів - введіть пароль ще раз. Забули пароль - задайте новий "
     "на заводі: «Мій профіль» → «Вхід з дому»."
 )
 HOME_NO_COOKIE = "Потрібна авторизація"

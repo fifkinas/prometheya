@@ -264,7 +264,7 @@ async def test_the_open_table_index_answers_a_race_with_its_sentence(
     )
 
     assert resp.status_code == 409
-    assert resp.json()["detail"] == "За цим столом уже хтось закріплений — спершу звільніть місце"
+    assert resp.json()["detail"] == "За цим столом уже хтось закріплений - спершу звільніть місце"
 
 
 async def test_a_switched_off_table_cannot_be_taken(client, db, make_worker, device_cookie):

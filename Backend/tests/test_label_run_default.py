@@ -56,7 +56,7 @@ async def test_the_check_refuses_outside_one_to_two_hundred_with_its_sentence(db
                 )
         assert "ck_production_settings_label_run_default_quantity" in str(caught.value)
     assert CONSTRAINT_MESSAGES["ck_production_settings_label_run_default_quantity"] == (
-        "Кількість етикеток спочатку — від 1 до 200."
+        "Кількість етикеток спочатку - від 1 до 200."
     )
 
 
@@ -92,7 +92,7 @@ async def test_a_number_out_of_range_is_refused_in_ukrainian_and_nothing_changes
     for bad in (0, 201, -5):
         resp = await client.put(API, json={"quantity": bad}, headers=boss)
         assert resp.status_code in (400, 422), resp.text
-        assert "Кількість етикеток спочатку — від 1 до 200." in resp.text
+        assert "Кількість етикеток спочатку - від 1 до 200." in resp.text
     assert (await production_service.ensure_settings(db)).label_run_default_quantity == 10
 
 

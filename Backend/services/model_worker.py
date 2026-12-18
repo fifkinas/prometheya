@@ -100,7 +100,7 @@ NICE = ("nice", "-n", "10")
 # wrapper that reports it the shell's way (137).
 _KILLED = (-9, 137)
 
-TWICE_INTERRUPTED = "Обробка двічі перервалася — модель завелика для сервера; стисніть на ПК"
+TWICE_INTERRUPTED = "Обробка двічі перервалася - модель завелика для сервера; стисніть на ПК"
 
 _OWNER_KINDS = ("battery", "cell", "material")
 
@@ -127,7 +127,7 @@ TUNING_WORDS = "Панель › Каталог › Батареї → карт�
 
 def memory_refusal(step_label: str, limit_gb: int) -> str:
     return (
-        f"Серверу не вистачило пам'яті ({limit_gb} ГБ) на кроці «{step_label}» — "
+        f"Серверу не вистачило пам'яті ({limit_gb} ГБ) на кроці «{step_label}» - "
         "експортуйте без зайвих текстур або стисніть на своєму ПК (scripts/model-pipeline)"
     )
 
@@ -135,7 +135,7 @@ def memory_refusal(step_label: str, limit_gb: int) -> str:
 def timeout_refusal(step_label: str, seconds: float) -> str:
     minutes = max(1, round(seconds / 60))
     return (
-        f"Обробка перевищила {minutes} хв на кроці «{step_label}» — "
+        f"Обробка перевищила {minutes} хв на кроці «{step_label}» - "
         "модель завелика для сервера; стисніть на ПК"
     )
 
@@ -148,7 +148,7 @@ def tool_refusal(step_label: str, returncode: int | None, stderr: str) -> str:
 
 def crash_refusal(exc: BaseException) -> str:
     return (
-        f"Обробник моделей зупинився на помилці ({type(exc).__name__}) — "
+        f"Обробник моделей зупинився на помилці ({type(exc).__name__}) - "
         "скажіть програмісту; модель можна стиснути на ПК (scripts/model-pipeline)"
     )
 
@@ -306,7 +306,7 @@ async def run_passes(
     source = model_jobs.input_path(job.id)
     if not source.is_file():
         raise PassFailedError(
-            "Файл завантаження зник зі сховища до обробки — завантажте модель ще раз"
+            "Файл завантаження зник зі сховища до обробки - завантажте модель ще раз"
         )
     binary = pass_command()
     if deadline is None:
@@ -481,7 +481,7 @@ async def process(job: Claimed) -> str:
             raise PassFailedError(exc.detail) from exc
     except JobGoneError:
         await asyncio.to_thread(model_jobs.delete_files, job.id)
-        logger.info("[МОДЕЛІ] Завдання #%s видалено під час обробки — результат відкинуто", job.id)
+        logger.info("[МОДЕЛІ] Завдання #%s видалено під час обробки - результат відкинуто", job.id)
         return "gone"
     except PassFailedError as exc:
         return await _fail(job, exc.sentence, started)
@@ -500,7 +500,7 @@ async def process(job: Claimed) -> str:
     }
     if not await _finish_ready(job, prepared, report):
         await asyncio.to_thread(model_jobs.delete_files, job.id)
-        logger.info("[МОДЕЛІ] Завдання #%s видалено до кінця обробки — результат відкинуто", job.id)
+        logger.info("[МОДЕЛІ] Завдання #%s видалено до кінця обробки - результат відкинуто", job.id)
         return "gone"
     await asyncio.to_thread(model_jobs.delete_files, job.id)
     logger.info(

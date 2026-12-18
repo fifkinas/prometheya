@@ -355,7 +355,7 @@ def sniff_kind(content: bytes) -> str:
     head = content[:4096]
     if b"\x00" in head:
         raise ValidationError(
-            "Файл не схожий на вивантаження порталу — завантажте Excel (.xlsx) або CSV"
+            "Файл не схожий на вивантаження порталу - завантажте Excel (.xlsx) або CSV"
         )
     return "csv"
 
@@ -366,7 +366,7 @@ def _decode(content: bytes) -> str:
             return content.decode(encoding)
         except UnicodeDecodeError:
             continue
-    raise ValidationError("Не вдалося прочитати CSV — збережіть його в кодуванні UTF-8")
+    raise ValidationError("Не вдалося прочитати CSV - збережіть його в кодуванні UTF-8")
 
 
 def read_table(content: bytes) -> list[list[Any]]:
@@ -391,7 +391,7 @@ def read_table(content: bytes) -> list[list[Any]]:
         raise
     except Exception as e:
         raise ValidationError(
-            "Не вдалося прочитати файл — перевірте, що це вивантаження подій з порталу"
+            "Не вдалося прочитати файл - перевірте, що це вивантаження подій з порталу"
         ) from e
     rows: list[list[Any]] = []
     for values in frame.itertuples(index=False, name=None):
@@ -414,7 +414,7 @@ def find_header(rows: Sequence[Sequence[Any]]) -> tuple[int, dict[str, int]]:
         if "occurred_at" in columns or ("date" in columns and "time_of_day" in columns):
             return number, columns
     raise ValidationError(
-        "У файлі не знайдено колонки з часом події — потрібна «Час події» "
+        "У файлі не знайдено колонки з часом події - потрібна «Час події» "
         "або пара «Дата» і «Час доби»"
     )
 
@@ -513,7 +513,7 @@ class ImportResult:
         if self.unreadable:
             line += f", без часу події {self.unreadable}"
         if self.by_name:
-            line += f"; за ім'ям впізнано {self.by_name} — перевірте"
+            line += f"; за ім'ям впізнано {self.by_name} - перевірте"
         if self.ambiguous:
             line += f"; однакові імена: {self.ambiguous} {plural(self.ambiguous, 'рядок', 'рядки', 'рядків')} не пов'язано"
         if not self.dry_run:
@@ -578,7 +578,7 @@ async def import_file(
     import asyncio
 
     if len(content) > IMPORT_LIMIT_BYTES:
-        raise ValidationError("Файл завеликий — до 5 МБ; вивантажте коротший період")
+        raise ValidationError("Файл завеликий - до 5 МБ; вивантажте коротший період")
     if not content:
         raise ValidationError("Файл порожній")
     rows = await asyncio.to_thread(read_table, content)
@@ -610,7 +610,7 @@ async def import_file(
         AdminActionLog(
             admin_name=actor_name,
             action_type=JOURNAL_ACTION,
-            description=f"Прохідна: імпорт «{filename[:120]}» — {result.message}",
+            description=f"Прохідна: імпорт «{filename[:120]}» - {result.message}",
         )
     )
     await db.commit()

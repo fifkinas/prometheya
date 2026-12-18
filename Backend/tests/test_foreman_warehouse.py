@@ -204,7 +204,7 @@ class TestTheRow:
 
         assert res.status_code == 409
         detail = res.json()["detail"]
-        assert detail == f"Недостатньо «{material.name}» на складі — зверніться до комірника"
+        assert detail == f"Недостатньо «{material.name}» на складі - зверніться до комірника"
         leftover = detail.replace(material.name, "")
         assert not any(ch.isdigit() for ch in leftover), "no remainder, no request"
         assert await rows_of(db, material.id) == []
@@ -366,7 +366,7 @@ class TestTheReturnCap:
         assert second.status_code == 409
         assert second.json()["detail"] == (
             "Повернути можна не більше, ніж узято на вас: 0 м з цього складу"
-            " — повернення оформлює комірник"
+            " - повернення оформлює комірник"
         )
         assert [row.tx_type for row in await rows_of(db, material.id)] == ["OUT", "RETURN"]
 
@@ -413,7 +413,7 @@ class TestTheReturnCap:
         res = await client.post(RETURN, json=body(material, 1), headers=auth_cookie(foreman))
 
         assert res.status_code == 409
-        assert res.json()["detail"].endswith("— повернення оформлює комірник")
+        assert res.json()["detail"].endswith("- повернення оформлює комірник")
 
 
 # --- after the commit -------------------------------------------------------

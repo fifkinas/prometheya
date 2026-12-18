@@ -72,7 +72,7 @@ async def remind_unexported_shifts() -> None:
             more = "" if len(stuck) <= 5 else f" (та інші, всього {len(stuck)})"
             reopened = sum(1 for _, _, reopened_at in stuck if reopened_at is not None)
             correction_note = (
-                f"\n\n<i>З них {reopened} відкрито для виправлення — таку зміну треба "
+                f"\n\n<i>З них {reopened} відкрито для виправлення - таку зміну треба "
                 f"вивантажити заново кнопкою «Фінальне зведення дня».</i>"
                 if reopened
                 else ""
@@ -110,7 +110,7 @@ async def remind_unexported_shifts() -> None:
                 f"🗄 <b>СТАРІ ЗМІНИ БЕЗ ВИВАНТАЖЕННЯ</b>\n\n"
                 f"Знайдено змін, старших за {days} дн., які так і не "
                 f"потрапили у звіт: <b>{len(stuck)}</b>{more}.\nДати: {dates}\n\n"
-                f"<i>Їх не видалено — у них зберігаються явка та виробіток. "
+                f"<i>Їх не видалено - у них зберігаються явка та виробіток. "
                 f"Закрийте зміну, щоб вона потрапила у звіт.</i>{correction_note}",
             )
         except Exception:

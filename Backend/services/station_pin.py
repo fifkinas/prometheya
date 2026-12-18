@@ -46,7 +46,7 @@ from services.removed_numbers import resolve_typed_number
 LOGIN_REFUSED = (
     "Номер або пароль невірні. Пароль для столу задається у «Мій профіль» або у відділі кадрів."
 )
-PIN_RULE = "Пароль для столу — від 4 до 6 цифр."
+PIN_RULE = "Пароль для столу - від 4 до 6 цифр."
 NOT_FOUND = "Співробітника не знайдено"
 
 # ASCII digits only: `\d` would also accept Arabic-Indic and full-width digits,

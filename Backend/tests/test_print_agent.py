@@ -636,7 +636,7 @@ async def test_a_printer_the_pc_does_not_see_names_the_cable(monkeypatch):
         await agents.dispatch(PC, "st_x", LABEL, b"^L\r\nE\r\n", "0000000001", serial="254607F6")
 
     assert str(raised.value) == (
-        f"{LABEL} не підключено до ПК — перевірте кабель USB і живлення принтера."
+        f"{LABEL} не підключено до ПК - перевірте кабель USB і живлення принтера."
     )
     await told
 

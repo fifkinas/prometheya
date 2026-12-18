@@ -312,7 +312,7 @@ async def test_the_empty_preview_counts_the_absences_and_lists_what_a_card_holds
     assert seen["empty"] is True and seen["refusal"] is None
     assert seen["says"] == (
         "На картці немає відпрацьованих годин, виробітку, виплат і проходів. "
-        "Позначок відсутності: 1 — їх буде скасовано разом із карткою."
+        "Позначок відсутності: 1 - їх буде скасовано разом із карткою."
     )
 
     db.add(
@@ -323,7 +323,7 @@ async def test_the_empty_preview_counts_the_absences_and_lists_what_a_card_holds
     await db.flush()
     seen = await worker_merge.empty_preview(db, card.id, actor)
     assert seen["empty"] is False
-    assert seen["says"] == "Видалити не можна — на картці є: виробіток бригадирської книги (1)."
+    assert seen["says"] == "Видалити не можна - на картці є: виробіток бригадирської книги (1)."
 
     own = await worker_merge.empty_preview(db, actor.id, actor)
     assert own["refusal"] == "Власну картку не видаляють"

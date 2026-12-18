@@ -199,8 +199,8 @@ async def test_a_short_shelf_gives_what_it_has_and_never_refuses_the_scan(db, ma
     assert wire.current_stock == Decimal("0")
     (row,) = await spends_of(db, wire)
     assert row.amount == Decimal("-1")
-    assert "списано 1 з 4 шт — на складі 1" in row.comment
-    assert result["stock_shortage"] == [f"{wire.name}: списано 1 з 4 шт — на складі 1"]
+    assert "списано 1 з 4 шт - на складі 1" in row.comment
+    assert result["stock_shortage"] == [f"{wire.name}: списано 1 з 4 шт - на складі 1"]
     unit = (await db.execute(select(BatteryUnit).where(BatteryUnit.serial == serial))).scalar_one()
     assert unit.current_stage == "assembled"
     events = await db.execute(select(StageEvent).where(StageEvent.unit_id == unit.id))
@@ -218,7 +218,7 @@ async def test_an_empty_shelf_still_names_the_pack_in_the_ledger(db, make_worker
 
     (row,) = await spends_of(db, wire)
     assert row.amount == Decimal("0")
-    assert result["stock_shortage"] == [f"{wire.name}: списано 0 з 2 шт — на складі 0"]
+    assert result["stock_shortage"] == [f"{wire.name}: списано 0 з 2 шт - на складі 0"]
 
 
 async def test_no_default_warehouse_writes_nothing_off_and_never_refuses_the_scan(
@@ -271,7 +271,7 @@ async def test_the_book_charges_while_off_and_steps_aside_while_on(db, make_work
         )
     )
     assert list(journal.scalars()) == [
-        f"Списання за сканами увімкнено — книга бригадира склад не списує (зміна #{second.id})"
+        f"Списання за сканами увімкнено - книга бригадира склад не списує (зміна #{second.id})"
     ]
 
 

@@ -154,7 +154,7 @@ async def test_only_the_assembly_table_mints(db, printer, kind):
         await production.create_units(db, table.code, battery.id, 1)
 
     assert refused.value.detail == (
-        f"Номери виробів друкують лише на столі складання — це стіл «{table.label_uk}»."
+        f"Номери виробів друкують лише на столі складання - це стіл «{table.label_uk}»."
     )
 
 
@@ -166,7 +166,7 @@ async def test_the_run_is_one_to_two_hundred_labels(db, printer, quantity):
     with pytest.raises(ValidationError) as refused:
         await production.create_units(db, table.code, battery.id, quantity)
 
-    assert refused.value.detail == "Кількість етикеток — від 1 до 200 за раз."
+    assert refused.value.detail == "Кількість етикеток - від 1 до 200 за раз."
 
 
 async def test_a_printer_that_refuses_leaves_no_packs_behind(db, monkeypatch):

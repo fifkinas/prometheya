@@ -63,28 +63,28 @@ ADDRESS_MAX = 254
 HINT_MAX = 200
 NOTES_MAX = 2000
 
-NO_ACCESS = "Доступ не знайдено — оновіть сторінку і повторіть"
-NO_HOLDER = "Тримача не знайдено — оновіть сторінку і повторіть"
-NO_PERSON = "Людину не знайдено — оновіть список і оберіть її ще раз"
-PERSON_ARCHIVED = "{name} в архіві — доступ можна дати лише тому, хто працює"
+NO_ACCESS = "Доступ не знайдено - оновіть сторінку і повторіть"
+NO_HOLDER = "Тримача не знайдено - оновіть сторінку і повторіть"
+NO_PERSON = "Людину не знайдено - оновіть список і оберіть її ще раз"
+PERSON_ARCHIVED = "{name} в архіві - доступ можна дати лише тому, хто працює"
 NAME_REQUIRED = "Назвіть доступ: наприклад «Пошта відділу кадрів» або «Ключ від складу»"
-NAME_TOO_LONG = f"Назва доступу — до {NAME_MAX} символів"
-HINT_TOO_LONG = f"Назва запису у сховищі паролів — до {HINT_MAX} символів"
-NOTES_TOO_LONG = f"Примітка — до {NOTES_MAX} символів"
+NAME_TOO_LONG = f"Назва доступу - до {NAME_MAX} символів"
+HINT_TOO_LONG = f"Назва запису у сховищі паролів - до {HINT_MAX} символів"
+NOTES_TOO_LONG = f"Примітка - до {NOTES_MAX} символів"
 BAD_KIND = "Оберіть вид доступу: пошта, сервіс, пристрій, ключ або обліковий запис на сайті"
 BAD_ROTATION = "Оберіть, як закривати доступ: через Google, вручну змінити пароль або забрати"
 OWNER_REQUIRED = "Назвіть відповідального за цей доступ"
 DUPLICATE_NAME = "Доступ з такою назвою вже є"
 ALREADY_HOLDS = "Ця людина вже тримає цей доступ"
-ALREADY_CLOSED = "Цього тримача вже закрито — оновіть сторінку"
-ACCESS_OFF = "Доступ «{name}» вимкнено — його не дають новим людям"
-RETRIEVE_NOT_ROTATED = "Доступ «{name}» забирають, а не змінюють — пароля в нього немає"
+ALREADY_CLOSED = "Цього тримача вже закрито - оновіть сторінку"
+ACCESS_OFF = "Доступ «{name}» вимкнено - його не дають новим людям"
+RETRIEVE_NOT_ROTATED = "Доступ «{name}» забирають, а не змінюють - пароля в нього немає"
 # The two sentences of `CONSTRAINT_MESSAGES` for f7c2a9d4b815, said before the
 # database would («И-5c»).
 ADDRESS_REQUIRED = "Для автоматичної зміни пароля вкажіть адресу акаунта Google"
 ADDRESS_FORMAT = "Адреса акаунта має вигляд name@domain"
-ADDRESS_TOO_LONG = f"Адреса акаунта — до {ADDRESS_MAX} символів"
-NOTHING_CHANGED = "Нічого не змінено — поля такі самі, як були"
+ADDRESS_TOO_LONG = f"Адреса акаунта - до {ADDRESS_MAX} символів"
+NOTHING_CHANGED = "Нічого не змінено - поля такі самі, як були"
 
 
 def journal_name(person: Worker | None) -> str:
@@ -330,7 +330,7 @@ async def create_access(
         about=owner,
         plant=(
             f"Додано доступ «{clean_name}» ({KIND_LABELS[kind]}); "
-            f"відповідальний — {journal_name(owner)}"
+            f"відповідальний - {journal_name(owner)}"
         ),
         person=f"Призначено відповідальною особою за доступ «{clean_name}»",
     )
@@ -488,16 +488,16 @@ async def update_access(
         said.append(f"назва «{access.name}» → «{name}»")
         changed.append("name")
     if kind != access.kind:
-        said.append(f"вид — {KIND_LABELS[kind]}")
+        said.append(f"вид - {KIND_LABELS[kind]}")
         changed.append("kind")
     if rotation != access.rotation:
-        said.append(f"закривати — {ROTATION_LABELS[rotation]}")
+        said.append(f"закривати - {ROTATION_LABELS[rotation]}")
         changed.append("rotation")
     if address != access.account_address:
-        said.append(f"адреса акаунта — {address}" if address else "адресу акаунта прибрано")
+        said.append(f"адреса акаунта - {address}" if address else "адресу акаунта прибрано")
         changed.append("account_address")
     if owner is not None:
-        said.append(f"відповідальний — {journal_name(owner)}")
+        said.append(f"відповідальний - {journal_name(owner)}")
         changed.append("owner_worker_id")
     if hint != access.vault_item_hint:
         said.append("запис у сховищі паролів")

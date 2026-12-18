@@ -115,7 +115,7 @@ async def list_voices() -> list[dict[str, str]]:
     key = api_key()
     if not key:
         raise SynthesisError(
-            "Не налаштовано ключ ElevenLabs — зверніться до адміністратора системи."
+            "Не налаштовано ключ ElevenLabs - зверніться до адміністратора системи."
         )
     try:
         response = await http.get_client().get(
@@ -289,7 +289,7 @@ async def synthesize(text: str, voice_id: str, tempo: int = DEFAULT_TEMPO) -> by
     key = api_key()
     if not key:
         raise SynthesisError(
-            "Не налаштовано ключ ElevenLabs — зверніться до адміністратора системи."
+            "Не налаштовано ключ ElevenLabs - зверніться до адміністратора системи."
         )
     if not voice_id:
         raise SynthesisError("Не обрано голос для озвучення.")
@@ -402,7 +402,7 @@ def _filter_from(measured: dict[str, str] | None) -> str:
 
     # The ranges ffmpeg itself enforces on the measured_* options.
     if not (-99 <= input_i <= 0 and -99 <= input_thresh <= 0 and 0 <= input_lra <= 99):
-        logger.info(f"[ЗВУК] Замір поза межами (I={input_i}) — нормалізуємо в один прохід")
+        logger.info(f"[ЗВУК] Замір поза межами (I={input_i}) - нормалізуємо в один прохід")
         return f"{common}:print_format=summary"
 
     return (
@@ -544,7 +544,7 @@ def has_audio_stream(raw: bytes) -> bool:
         except (OSError, subprocess.SubprocessError) as exc:
             logger.error(f"[ЗВУК] ffprobe недоступний ({type(exc).__name__}: {exc})")
             raise SynthesisError(
-                "Не вдалося перевірити файл: на сервері немає ffprobe — потрібен деплой "
+                "Не вдалося перевірити файл: на сервері немає ffprobe - потрібен деплой "
                 "з оновленим образом."
             ) from exc
 

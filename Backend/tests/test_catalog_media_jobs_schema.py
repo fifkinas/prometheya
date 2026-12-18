@@ -147,15 +147,15 @@ async def test_catalog_media_lost_its_status_and_kept_the_confirmation_pair(db):
 
 def test_the_sentences_are_the_plans():
     same_card = (
-        "Для цієї картки вже є модель у черзі або на підтвердженні — "
+        "Для цієї картки вже є модель у черзі або на підтвердженні - "
         "спершу підтвердіть або видаліть її"
     )
 
     assert CONSTRAINT_MESSAGES["ck_catalog_media_jobs_status"] == (
-        "Стан завдання — queued, processing, ready або failed"
+        "Стан завдання - queued, processing, ready або failed"
     )
     assert CONSTRAINT_MESSAGES["ck_catalog_media_jobs_result"] == (
-        "Готове завдання має результат, інші — ні"
+        "Готове завдання має результат, інші - ні"
     )
     for owner in ("battery", "cell", "material"):
         assert CONSTRAINT_MESSAGES[f"uq_catalog_media_jobs_{owner}"] == same_card

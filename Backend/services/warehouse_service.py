@@ -57,19 +57,19 @@ HISTORY_DEFAULT_LIMIT = 200
 JOURNAL_ACTION = "Склад"
 
 RETURN_NEEDS_PERSON = "Вкажіть, хто повертає"
-NO_PERSON = "Людину не знайдено — оновіть список і оберіть її ще раз"
-PERSON_ARCHIVED = "{name} в архіві — оберіть того, хто працює зараз"
-BAD_DAY = "Дата «{value}» не розпізнана — оберіть її в календарі"
+NO_PERSON = "Людину не знайдено - оновіть список і оберіть її ще раз"
+PERSON_ARCHIVED = "{name} в архіві - оберіть того, хто працює зараз"
+BAD_DAY = "Дата «{value}» не розпізнана - оберіть її в календарі"
 BAD_PERIOD = "Початок періоду пізніше за його кінець"
 TOO_LONG = "Період не більше 92 днів"
-DEFAULT_CANNOT_UNSET = "Основний склад не можна зняти — зробіть основним інший склад"
-DEFAULT_CANNOT_SWITCH_OFF = "Основний склад не можна вимкнути — спершу зробіть основним інший"
-DEFAULT_MUST_BE_ON = "Вимкнений склад не може бути основним — спершу увімкніть його"
+DEFAULT_CANNOT_UNSET = "Основний склад не можна зняти - зробіть основним інший склад"
+DEFAULT_CANNOT_SWITCH_OFF = "Основний склад не можна вимкнути - спершу зробіть основним інший"
+DEFAULT_MUST_BE_ON = "Вимкнений склад не може бути основним - спершу увімкніть його"
 STILL_STOCKED = (
-    "На «{name}» ще лежить матеріал ({count} поз.) — перемістіть його на інший склад, "
+    "На «{name}» ще лежить матеріал ({count} поз.) - перемістіть його на інший склад, "
     "перш ніж вимикати"
 )
-NO_WAREHOUSE_ROW = "Склад не знайдено — оновіть сторінку"
+NO_WAREHOUSE_ROW = "Склад не знайдено - оновіть сторінку"
 
 
 def _number(value: Decimal | None) -> float:
@@ -246,10 +246,10 @@ async def process_transaction(
             )
         ).scalar_one_or_none()
         if status is None:
-            raise NotFoundError("Замовлення не знайдено — оновіть список і оберіть його ще раз")
+            raise NotFoundError("Замовлення не знайдено - оновіть список і оберіть його ще раз")
         if status != "placed":
             raise ValidationError(
-                f"Замовлення № {data.order_id} вже відвантажено або скасовано — "
+                f"Замовлення № {data.order_id} вже відвантажено або скасовано - "
                 "оприбуткуйте без замовлення"
             )
 
@@ -422,7 +422,7 @@ async def create_warehouse(db: AsyncSession, data: WarehouseCreate, actor: Worke
     await db.flush()
     text = f"Додано склад «{row.name}»"
     if keeper is not None:
-        text += f", комірник — {keeper.full_name}"
+        text += f", комірник - {keeper.full_name}"
     db.add(_journal(actor, text))
     await db.commit()
     await db.refresh(row)
@@ -466,7 +466,7 @@ async def update_warehouse(
         row.keeper_worker_id = keeper.id if keeper else None
         row.keeper_name = keeper.full_name if keeper else None
         lines.append(
-            f"Склад «{row.name}»: комірник — {keeper.full_name}"
+            f"Склад «{row.name}»: комірник - {keeper.full_name}"
             if keeper
             else f"Склад «{row.name}»: комірника знято"
         )
@@ -857,7 +857,7 @@ async def get_all_specs(db: AsyncSession) -> list[dict]:
 
 
 # The id came in the body, so 422; the sentence says what to do about it.
-UNKNOWN_CARD = "Картки батареї з таким id немає — оберіть батарею зі списку"
+UNKNOWN_CARD = "Картки батареї з таким id немає - оберіть батарею зі списку"
 
 
 async def create_or_update_spec(db: AsyncSession, data: BatterySpecCreate):

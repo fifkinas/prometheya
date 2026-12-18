@@ -466,7 +466,7 @@ async def test_restore_cancels_the_open_checklist_and_keeps_its_steps(db, make_w
             )
         )
     ).scalars()
-    assert "Список офбордингу скасовано — повернувся" in list(lines)
+    assert "Список офбордингу скасовано - повернувся" in list(lines)
 
 
 # --------------------------------------------------------------------------
@@ -514,7 +514,7 @@ async def test_the_assignee_completes_their_step_and_the_holder_row_closes(
     ).scalars()
     assert (
         "Пароль скриньки Пошта складу змінено вручну за посиланням; "
-        "Пішов Петро: «Змінити пароль скриньки Пошта складу» — виконано"
+        "Пішов Петро: «Змінити пароль скриньки Пошта складу» - виконано"
     ) in list(logged)
 
 
@@ -572,7 +572,7 @@ async def test_a_cancelled_checklist_takes_no_more_marks(db, client, make_worker
     response = await client.post(f"{BASE}/steps/{step.id}/done", headers=auth_cookie(boss))
 
     assert response.status_code == 409
-    assert response.json()["detail"] == "Список скасовано — людина повернулася на роботу"
+    assert response.json()["detail"] == "Список скасовано - людина повернулася на роботу"
 
 
 async def test_the_person_card_shows_a_stranger_only_their_own_steps(
@@ -882,7 +882,7 @@ async def test_the_journal_workbook_leaves_access_lines_out_without_the_right(
     await journal_lines(
         db,
         datetime(2009, 3, 13, 10, 0, tzinfo=KYIV_TZ),
-        access_text="Тримач: «Змінити пароль: Пошта складу (файл)» — виконано",
+        access_text="Тримач: «Змінити пароль: Пошта складу (файл)» - виконано",
         other_texts=["Рядок файлу"],
     )
 
@@ -1086,7 +1086,7 @@ async def test_password_changed_records_when_who_and_manual(db, client, make_wor
     )
     assert (
         "Пароль скриньки sklad@prometeya.test змінено вручну за посиланням; Пішов Петро: "
-        "«Змінити пароль скриньки sklad@prometeya.test» — виконано"
+        "«Змінити пароль скриньки sklad@prometeya.test» - виконано"
     ) in logged
     card = (await client.get(BASE, headers=auth_cookie(boss))).json()["data"]["accesses"][0]
     assert card["rotation"] == "manual"

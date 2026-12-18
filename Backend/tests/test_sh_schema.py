@@ -75,7 +75,7 @@ class TestTheCheck:
             )
 
     def test_the_message_is_the_plans(self):
-        assert CONSTRAINT_MESSAGES[NAME] == "Вікно зберігання — від 1 до 3650 днів або назавжди"
+        assert CONSTRAINT_MESSAGES[NAME] == "Вікно зберігання - від 1 до 3650 днів або назавжди"
 
     async def test_head_holds_the_two_technical_rows_and_no_business_one(self, db):
         """What the deploy wrote: sessions and devices at what the code ran on,
@@ -465,9 +465,9 @@ class TestTheVoidedHistoryMigration:
 
     def test_the_messages_are_the_plans(self):
         assert CONSTRAINT_MESSAGES["ck_workers_archive_reason"] == (
-            "Причина архівації — «звільнено», «не пройшов стажування» або «дубль реєстрації»"
+            "Причина архівації - «звільнено», «не пройшов стажування» або «дубль реєстрації»"
         )
-        assert CONSTRAINT_MESSAGES[LIVE_UNIQUE] == "Цей день уже оплачено — оновіть сторінку"
+        assert CONSTRAINT_MESSAGES[LIVE_UNIQUE] == "Цей день уже оплачено - оновіть сторінку"
 
 
 class TestThePayRatesList:

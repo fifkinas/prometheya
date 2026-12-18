@@ -535,7 +535,7 @@ def test_the_spec_sticker_keeps_its_refusal(monkeypatch):
 
 def test_a_drawn_name_reports_its_lines_on_the_panel(monkeypatch):
     card = _switch(monkeypatch, "box", "picture", drawn=True, layout=False)
-    assert printer_service.name_fit_line("box", "АКБ-1", card) == ("one", "65×20 — в один рядок")
+    assert printer_service.name_fit_line("box", "АКБ-1", card) == ("one", "65×20 - в один рядок")
     assert printer_service.name_fit_warning("box", "АКБ-1", card) is None
 
 
@@ -598,7 +598,7 @@ async def test_the_switch_is_refused_while_a_saved_layout_prints(db, make_worker
     monkeypatch.setitem(layouts._layouts, ("box", 65, 20), layouts.LayoutRecord(3, ()))
     with pytest.raises(ValidationError) as refused:
         await printer_admin_service.set_label_kind_drawn(db, "box", True, director)
-    assert str(refused.value) == "Діє збережений макет — він друкується шрифтом принтера."
+    assert str(refused.value) == "Діє збережений макет - він друкується шрифтом принтера."
 
 
 async def _picture_printer(db, director, code: str) -> None:

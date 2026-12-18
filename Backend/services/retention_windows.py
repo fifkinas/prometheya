@@ -70,7 +70,7 @@ BUSINESS = "business"
 TECHNICAL = "technical"
 
 UNKNOWN_KIND = "Невідоме налаштування зберігання: {codes}"
-OUT_OF_BOUNDS = "„{label}“ — від {floor} до {ceiling} днів або назавжди"
+OUT_OF_BOUNDS = "„{label}“ - від {floor} до {ceiling} днів або назавжди"
 REFUSAL = "Вікна зберігання даних змінюють керівник зміни, директор і програміст"
 
 
@@ -409,7 +409,7 @@ async def effective_windows(db: AsyncSession) -> dict[str, Effective]:
     found = {row.kind: (row, name) for row, name in rows}
     for code in sorted(set(found) - set(KINDS_BY_CODE)):
         logger.warning(
-            f"[ЗБЕРІГАННЯ] retention_windows has a row of an unknown kind «{code}» — ignored"
+            f"[ЗБЕРІГАННЯ] retention_windows has a row of an unknown kind «{code}» - ignored"
         )
 
     windows: dict[str, Effective] = {}
@@ -421,7 +421,7 @@ async def effective_windows(db: AsyncSession) -> dict[str, Effective]:
         days = row.days
         if days is not None and days < kind.floor:
             logger.warning(
-                f"[ЗБЕРІГАННЯ] «{kind.code}» = {days} днів, нижче за {kind.floor} — "
+                f"[ЗБЕРІГАННЯ] «{kind.code}» = {days} днів, нижче за {kind.floor} - "
                 f"діє {kind.floor}"
             )
             days = kind.floor

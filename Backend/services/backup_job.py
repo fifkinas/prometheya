@@ -143,7 +143,7 @@ def size_warning(dump_size: int) -> str | None:
     if BACKUP_SIZE_WARN_MB <= 0 or dump_size <= BACKUP_SIZE_WARN_MB * 1024 * 1024:
         return None
     return (
-        f"Дамп більший за {BACKUP_SIZE_WARN_MB} МБ. Найважче в ньому — відео інструкцій: "
+        f"Дамп більший за {BACKUP_SIZE_WARN_MB} МБ. Найважче в ньому - відео інструкцій: "
         "видаліть зайві або стисніть їх, інакше нічний бекап перестане вкладатися у свій час."
     )
 
@@ -310,7 +310,7 @@ async def _dump_database(parsed, dump_env: dict, dump_path: str) -> int:
     dump_path_p = Path(dump_path)
     dump_size = dump_path_p.stat().st_size if dump_path_p.exists() else 0
     if dump_size < 1024:
-        raise RuntimeError(f"Дамп підозріло малий ({dump_size} байт) — вважаємо його непридатним.")
+        raise RuntimeError(f"Дамп підозріло малий ({dump_size} байт) - вважаємо його непридатним.")
     return dump_size
 
 
@@ -796,7 +796,7 @@ _KEPT_PREFIX = "prometheya_db_backup_"
 _KEPT_SUFFIX = ".sql.enc"
 _SIDECAR_SUFFIX = ".json"
 
-KEPT_SENTENCE = "Копію збережено на сервері — після виправлення сервер довантажить її сам."
+KEPT_SENTENCE = "Копію збережено на сервері - після виправлення сервер довантажить її сам."
 
 # One delivery at a time: the minute job and a run that just succeeded must
 # not put one copy on Drive twice.
@@ -977,7 +977,7 @@ def _late_alarm(meta: dict[str, Any]) -> str:
     sentence = (
         f"Копія бази від {_day_clock(_at(meta.get('made_at')))} збережена на сервері, але на "
         f"Google Диск не завантажилась: {str(meta.get('reason') or '').rstrip('.')}. "
-        f"Спроб: {meta.get('tries')}. Сервер пробує далі сам — наступна спроба о "
+        f"Спроб: {meta.get('tries')}. Сервер пробує далі сам - наступна спроба о "
         f"{_clock(_at(meta.get('next_try_at')))}."
     )
     return " ".join([sentence, *map(_evicted_sentence, meta.get("evicted") or [])])
@@ -1179,7 +1179,7 @@ async def _backup_vault(date_str: str) -> tuple[str | None, bool]:
         found = await asyncio.to_thread(_newest_night, folder)
         if found is None:
             raise RuntimeError(
-                "запечатаної копії немає — обробник копій не запущено "
+                "запечатаної копії немає - обробник копій не запущено "
                 "або не задано ключ VAULT_BACKUP_PUBLIC_KEY"
             )
         meta, sealed = found
@@ -1217,7 +1217,7 @@ async def _backup_vault(date_str: str) -> tuple[str | None, bool]:
                 stream.close()
     except Exception as exc:
         logger.error(f"[BACKUP] The vault's copy failed: {exc}", exc_info=True)
-        return f"⚠️ Сховище паролів: копію не вивантажено — {exc}", False
+        return f"⚠️ Сховище паролів: копію не вивантажено - {exc}", False
 
     moment = vault_backup.sealed_at(meta)
     when = f"{moment:%d.%m %H:%M}" if moment else str(meta.get("stamp", "?"))
@@ -1227,7 +1227,7 @@ async def _backup_vault(date_str: str) -> tuple[str | None, bool]:
         f"signing key {sign_fingerprint}."
     )
     return (
-        f"🔐 Сховище паролів: копія від {when} — користувачів {meta.get('users')}, "
+        f"🔐 Сховище паролів: копія від {when} - користувачів {meta.get('users')}, "
         f"записів {meta.get('items')}, файлів {meta.get('files')}, "
         f"{_megabytes(meta.get('size_bytes'))}; ключ підпису {sign_fingerprint}; "
         "перевірку відкриттям робить резервний бокс.",
@@ -1336,7 +1336,7 @@ async def seal_manual_copy() -> tuple[str, str]:
 
     db_url = backup_database_url()
     if not db_url:
-        raise RuntimeError("DATABASE_URL не знайдено — копію не створено.")
+        raise RuntimeError("DATABASE_URL не знайдено - копію не створено.")
     if not BACKUP_ENCRYPTION_KEY:
         raise RuntimeError(DOWNLOAD_NO_KEY_REFUSAL)
 

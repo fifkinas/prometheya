@@ -164,7 +164,7 @@ def top_tier_refusal(label: str) -> str:
     would give after it.
     """
     return (
-        f"«{label}» — ключ обслуговування: його тримає лише людина з набором прав рівня "
+        f"«{label}» - ключ обслуговування: його тримає лише людина з набором прав рівня "
         f"{SUPERVISOR_RANK} і вище. Спершу переведіть її на «Керівник зміни», «Директор» "
         "або «Програміст»."
     )
@@ -325,11 +325,11 @@ class PostBasePlan(NamedTuple):
     on both sides, so nobody's access moves with it."""
 
     ends_sessions: bool
-    """The person would be logged out of everything — only when the press takes
+    """The person would be logged out of everything - only when the press takes
     something away: a right, the rank, the password login («Х-4»)."""
 
     losing: tuple[Permission, ...]
-    """Every right held today that the target base lacks, in matrix order —
+    """Every right held today that the target base lacks, in matrix order -
     the bundle's own and the hand-granted ones alike («Л-0», 12.09.2026)."""
 
     loses_password_login: bool
@@ -339,7 +339,7 @@ class PostBasePlan(NamedTuple):
     post_in_dictionary: bool
     """Whether `worker.specialization` has a row in «Довідник посад». Without
     one the target is «Працівник» by fallback, and the dialog has to say why
-    — the foreman's case, since `c9d5e7f3a8b2` left `sub_admin` out."""
+    - the foreman's case, since `c9d5e7f3a8b2` left `sub_admin` out."""
 
     @property
     def anything_to_give_back(self) -> bool:
@@ -617,7 +617,7 @@ async def set_worker_permission(
         # beside the director.
         raise ForbiddenError(top_tier_refusal(label))
     if not enabled and permission in _locked_for(worker):
-        raise ForbiddenError(f"«Директор» — аварійний доступ, це право незнімне: {label}")
+        raise ForbiddenError(f"«Директор» - аварійний доступ, це право незнімне: {label}")
 
     effective_before = set(permissions_for(worker))
     role = get_role(worker.system_role)
@@ -681,7 +681,7 @@ async def set_worker_permission(
     await db.commit()
 
     logger.info(
-        "[ПРАВА] %s: %s «%s» — %s",
+        "[ПРАВА] %s: %s «%s» - %s",
         worker.full_name,
         "надано" if enabled else "знято",
         permission.value,
@@ -867,11 +867,11 @@ async def apply_post_rights(
         # plant-wide log adds who and where, because there it is one row among
         # everybody's.
         reset = f"Посада змінена: персональні винятки збережено ({overrides})"
-        plant_line = f"{reset} — '{worker.full_name}': {old_spec_label} → {new_spec_label}"
+        plant_line = f"{reset} - '{worker.full_name}': {old_spec_label} → {new_spec_label}"
     else:
         wiped = f", знято винятків: {overrides}" if overrides else ""
         reset = plant_line = (
-            f"Змінено посаду '{worker.full_name}': {old_spec_label} → {new_spec_label} — "
+            f"Змінено посаду '{worker.full_name}': {old_spec_label} → {new_spec_label} - "
             f"застосовано права посади{wiped}"
         )
     db.add(
@@ -1016,7 +1016,7 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
 
     post = post_label(worker.specialization) if worker.specialization else "Без посади"
     overrides = plan.overrides
-    removed = f" — знято винятків: {overrides}" if overrides else ""
+    removed = f" - знято винятків: {overrides}" if overrides else ""
     self_mark = f"; {self_mark_note}" if self_mark_note else ""
     line = f"Повернуто права посади '{worker.full_name}' ({post}){removed}{self_mark}"
     db.add(
@@ -1036,7 +1036,7 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
     await db.commit()
 
     logger.info(
-        "[ПРАВА] %s: права посади повернуто, знято винятків %d — %s",
+        "[ПРАВА] %s: права посади повернуто, знято винятків %d - %s",
         worker.full_name,
         overrides,
         actor.full_name,
