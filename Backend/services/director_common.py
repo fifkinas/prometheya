@@ -35,7 +35,7 @@ async def assert_day_not_exported(db: AsyncSession, work_date: date) -> None:
     )
     if res.scalar_one_or_none() is not None:
         raise ShiftStateError(
-            f"Табель за {work_date.strftime('%d.%m.%Y')} вже експортовано — зміни неможливі"
+            f"Табель за {work_date.strftime('%d.%m.%Y')} вже експортовано - зміни неможливі"
         )
 
 

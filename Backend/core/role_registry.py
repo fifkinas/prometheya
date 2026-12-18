@@ -202,7 +202,7 @@ OWNERS_ONLY_PERMISSIONS: tuple[Permission, ...] = (
 EXTERNAL_ONLY_PERMISSIONS: tuple[Permission, ...] = (Permission.VIEW_FLOOR,)
 
 EXTERNAL_ONLY_REFUSAL = (
-    "Право «Бачить цех наживо» ставиться лише на посаду зовнішнього партнера — "
+    "Право «Бачить цех наживо» ставиться лише на посаду зовнішнього партнера - "
     "завод бачить цех у своїх розділах"
 )
 
@@ -909,7 +909,7 @@ async def refresh_roles(db: AsyncSession) -> dict[str, RoleRecord]:
         return roles_snapshot()
 
     if not loaded:
-        logger.error("[РОЛІ] Таблиця roles порожня — працюємо на зашитій карті прав")
+        logger.error("[РОЛІ] Таблиця roles порожня - працюємо на зашитій карті прав")
         _ROLES = {}
     else:
         await _check_worn_codes(db, loaded)
@@ -943,7 +943,7 @@ async def _check_worn_codes(db: AsyncSession, loaded: dict[str, RoleRecord]) -> 
     for code in worn:
         if code and code not in loaded:
             logger.critical(
-                f"[РОЛІ] КРИТИЧНО: хтось носить набір «{code}», якого немає в таблиці roles — "
+                f"[РОЛІ] КРИТИЧНО: хтось носить набір «{code}», якого немає в таблиці roles - "
                 "ці люди зараз без жодного права"
             )
 

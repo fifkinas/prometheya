@@ -77,17 +77,17 @@ MARK_GUESSED = "guessed"
 
 NOT_A_BATTERY = "Назви й шари деталей налаштовують лише для моделі батареї"
 NO_MODEL = "3D-модель не знайдено"
-NO_SUCH_PART = "Такої деталі в цій моделі немає — оновіть сторінку"
-NOTHING_TO_SAY = "Правило нічого не змінює — оберіть шар або напишіть назву"
-RACED = "Цю деталь щойно змінив хтось інший — оновіть сторінку"
-OTHER_FILE = "Правило на одну деталь зроблено для іншого файлу моделі — оновіть сторінку"
-NO_RULE = "Правило не знайдено — оновіть сторінку"
+NO_SUCH_PART = "Такої деталі в цій моделі немає - оновіть сторінку"
+NOTHING_TO_SAY = "Правило нічого не змінює - оберіть шар або напишіть назву"
+RACED = "Цю деталь щойно змінив хтось інший - оновіть сторінку"
+OTHER_FILE = "Правило на одну деталь зроблено для іншого файлу моделі - оновіть сторінку"
+NO_RULE = "Правило не знайдено - оновіть сторінку"
 ALREADY_RETIRED = "Правило вже знято"
-EMPTY_NAME = "Назва порожня — напишіть, що це за деталь"
-EMPTY_LABEL = "Підпис порожній — напишіть, як називати шар"
+EMPTY_NAME = "Назва порожня - напишіть, що це за деталь"
+EMPTY_LABEL = "Підпис порожній - напишіть, як називати шар"
 # «Р-25g-b»: the tuning screen of a processed model whose job is gone or not
 # ready (queued again, failed, confirmed from another tab, deleted).
-NO_PENDING = "Обробленої моделі немає — оновіть сторінку"
+NO_PENDING = "Обробленої моделі немає - оновіть сторінку"
 
 SUBJECTS = ("live", "pending")
 
@@ -110,9 +110,9 @@ def clean_name(raw: str | None) -> str:
         raise ValidationError(EMPTY_NAME)
     letter = russian_letter(text)
     if letter is not None:
-        raise ValidationError(f"Назва містить російську літеру «{letter}» — напишіть українською")
+        raise ValidationError(f"Назва містить російську літеру «{letter}» - напишіть українською")
     if len(text) > NAME_MAX:
-        raise ValidationError(f"Назва довша за {NAME_MAX} символів ({len(text)}) — скоротіть її")
+        raise ValidationError(f"Назва довша за {NAME_MAX} символів ({len(text)}) - скоротіть її")
     return text
 
 
@@ -123,10 +123,10 @@ def clean_label(raw: str | None) -> str:
         raise ValidationError(EMPTY_LABEL)
     letter = russian_letter(text)
     if letter is not None:
-        raise ValidationError(f"Підпис містить російську літеру «{letter}» — напишіть українською")
+        raise ValidationError(f"Підпис містить російську літеру «{letter}» - напишіть українською")
     if len(text) > LABEL_MAX:
         raise ValidationError(
-            f"Підпис довший за {LABEL_MAX} символів ({len(text)}) — скоротіть його"
+            f"Підпис довший за {LABEL_MAX} символів ({len(text)}) - скоротіть його"
         )
     return text
 
@@ -649,11 +649,11 @@ def _full_view(layers: Mapping[str, Any], labels: Mapping[str, str]) -> dict[str
     """A view as sent: all nine codes, each one of the three states — or the sentence that refuses it."""
     for code in layers:
         if code not in LAYER_CODES:
-            raise ValidationError(f"Такого шару немає: «{code}» — оберіть один із дев'яти")
+            raise ValidationError(f"Такого шару немає: «{code}» - оберіть один із дев'яти")
     missing = [media.label_of(code, labels) for code in LAYER_CODES if code not in layers]
     if missing:
         names = ", ".join(f"«{name}»" for name in missing)
-        raise ValidationError(f"Вигляд має назвати всі дев'ять шарів — бракує: {names}")
+        raise ValidationError(f"Вигляд має назвати всі дев'ять шарів - бракує: {names}")
     view: dict[str, str] = {}
     for code in LAYER_CODES:
         state = layers[code]
@@ -684,7 +684,7 @@ async def put_stage_view(
     owner_name = await media._require_owner(db, "battery", battery_id)
     if stage not in stage_views.STAGES:
         known = ", ".join(stage_views.STAGE_LABELS[code] for code in stage_views.STAGES)
-        raise ValidationError(f"Такого етапу немає: «{stage}» — вигляд буває для етапів {known}")
+        raise ValidationError(f"Такого етапу немає: «{stage}» - вигляд буває для етапів {known}")
     labels = await load_labels(db)
     view = _full_view(layers, labels)
     saved = await load_views(db, battery_id)
@@ -765,7 +765,7 @@ async def put_rule(
         raise ValidationError("Правило шукає деталь за назвою, за виглядом або за однією деталлю")
     layer = payload.layer_code
     if layer is not None and layer not in LAYER_CODES:
-        raise ValidationError(f"Такого шару немає: «{layer}» — оберіть один із дев'яти")
+        raise ValidationError(f"Такого шару немає: «{layer}» - оберіть один із дев'яти")
     name = clean_name(payload.name_uk) if payload.name_uk is not None else None
     if layer is None and name is None:
         raise ValidationError(NOTHING_TO_SAY)
@@ -820,7 +820,7 @@ async def put_rule(
             layer_label = media.label_of(reading.drafted.assignments[pid], labels)
             raise ValidationError(
                 f"Назва «{other}» вже є у цій моделі (шар «{layer_label}»). "
-                "Оберіть іншу — або перенесіть деталь у ту саму групу"
+                "Оберіть іншу - або перенесіть деталь у ту саму групу"
             )
 
     identity = (
@@ -865,7 +865,7 @@ async def put_rule(
     if payload.match_kind == "node":
         cad_name = f"{cad_name}, деталь №{key}"
     what = _what(owner_name, cad_name, len(pids))
-    where = " — для всього заводу" if scope == "plant" else ""
+    where = " - для всього заводу" if scope == "plant" else ""
     before = _side(reading.live, pids, labels)
     after = _side(reading.drafted, pids, labels)
     if name is not None:
@@ -918,7 +918,7 @@ async def retire_card_rule(
     labels = await load_labels(db)
     await _retire(db, rule, actor_name)
     word = "чернетку" if rule.state == "draft" else "правило"
-    where = " — для всього заводу" if rule.scope == "plant" else ""
+    where = " - для всього заводу" if rule.scope == "plant" else ""
     _journal(
         db,
         actor_name,
@@ -942,7 +942,7 @@ def stale_sentence(row: CatalogMedia) -> str:
     at = to_kyiv(row.updated_at).strftime("%H:%M")
     return (
         f"Модель змінили, поки ви налаштовували ({who} о {at}). "
-        "Оновіть сторінку — ваші чернетки збережено"
+        "Оновіть сторінку - ваші чернетки збережено"
     )
 
 
@@ -1309,7 +1309,7 @@ async def set_layer_label(
     db: AsyncSession, code: str, label_uk: str | None, *, actor_name: str
 ) -> dict[str, Any]:
     if code not in LAYER_CODES:
-        raise NotFoundError("Такого шару немає — підписують лише дев'ять шарів")
+        raise NotFoundError("Такого шару немає - підписують лише дев'ять шарів")
     # «Повернути типову назву» («Р-25g-d») sends null: the label `LAYERS` carries.
     label = media.label_of(code, {}) if label_uk is None else clean_label(label_uk)
     labels = await load_labels(db)

@@ -113,7 +113,7 @@ SEED_NAME = "картка батареї"
 SEED_NOTE = "перенесено з картки"
 
 FUTURE_REFUSAL = (
-    "Дата «діє з» не може бути пізнішою за сьогодні — виберіть сьогодні або минулу дату"
+    "Дата «діє з» не може бути пізнішою за сьогодні - виберіть сьогодні або минулу дату"
 )
 
 # The floor of the record («КЯ-18b»): the seed rows run from it, so every day
@@ -230,7 +230,7 @@ async def set_norm(
     if norm is not None and norm <= 0:
         raise ValidationError("Норма має бути більшою за нуль")
     if norm is None and task == "soldering":
-        raise ValidationError("Норму паяння не можна лишити порожньою — вкажіть число")
+        raise ValidationError("Норму паяння не можна лишити порожньою - вкажіть число")
     if valid_from is None:
         # The default rule («КЯ-18c»): a first row runs from the floor, a later one from today.
         has_row = (
@@ -291,7 +291,7 @@ def journal_line(
         return f"{head}, діє від початку обліку"
     line = f"{head}, діє з {starts.strftime('%d.%m.%Y')}"
     if starts < today_kyiv():
-        line += " — виправлення заднім числом"
+        line += " - виправлення заднім числом"
     return line
 
 

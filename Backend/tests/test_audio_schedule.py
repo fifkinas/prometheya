@@ -772,7 +772,7 @@ async def test_the_journal_names_the_half_that_moved(client, director, with_a_vo
     )
     line = res.scalars().first()
     assert line is not None
-    assert "голос оголошень — voice-9" in line
+    assert "голос оголошень - voice-9" in line
     assert "приглушення" not in line, "the slider did not move, so the journal must not say it did"
 
 
@@ -811,7 +811,7 @@ async def test_the_journal_names_the_loudness_that_moved(client, director, with_
     )
     line = res.scalars().first()
     assert line is not None
-    assert "гучність оголошень — 200%" in line
+    assert "гучність оголошень - 200%" in line
     assert "голос" not in line, "the voice did not move, so the journal must not say it did"
 
 
@@ -1126,7 +1126,7 @@ async def test_the_journal_names_the_tempo_that_moved(client, director, with_a_v
     )
     line = res.scalars().first()
     assert line is not None
-    assert "темп мовлення — 85%" in line
+    assert "темп мовлення - 85%" in line
 
 
 @pytest.mark.asyncio

@@ -157,7 +157,7 @@ def test_the_wire_is_what_the_shell_decodes():
 
 
 def test_the_words():
-    assert tablet_screen.days_words(63) == "пн–сб"
+    assert tablet_screen.days_words(63) == "пн-сб"
     assert tablet_screen.days_words(0b0010101) == "пн, ср, пт"
     assert tablet_screen.days_words(0b0000011) == "пн, вт"
     assert tablet_screen.days_words(127) == "щодня"
@@ -171,7 +171,7 @@ def test_the_words():
     )
     assert (
         tablet_screen.state_line(ScreenSettings(by_schedule=False), monday(10))
-        == "Увімкнені весь час — розклад вимкнено"
+        == "Увімкнені весь час - розклад вимкнено"
     )
 
 
@@ -294,7 +294,7 @@ async def test_a_plan_is_saved_journaled_and_refused_in_ukrainian(
     saved = await client.put(SCREENS, json=plan, headers=keeper)
     assert saved.status_code == 200, saved.text
     assert saved.json()["data"]["line"] == "Увімкнені до 18:00"
-    assert await journal(db) == ["Змінив розклад екранів планшетів: 08:00–18:00, пн–пт"]
+    assert await journal(db) == ["Змінив розклад екранів планшетів: 08:00-18:00, пн-пт"]
     again = await client.put(SCREENS, json=plan, headers=keeper)
     assert again.status_code == 200
     assert len(await journal(db)) == 1, "an unchanged plan writes no line"
@@ -356,7 +356,7 @@ async def test_off_holds_until_the_morning_and_on_inside_the_hours_cancels_it(
     assert on.json()["data"]["line"] == "Увімкнені до 19:00"
     assert (await journal(db))[
         -1
-    ] == "Скасував ручне вимкнення екранів планшетів — далі за розкладом"
+    ] == "Скасував ручне вимкнення екранів планшетів - далі за розкладом"
     assert (await beat(client)).json()["data"]["screen"]["want"] == "on"
 
 

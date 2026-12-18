@@ -59,7 +59,7 @@ WAKE_GRACE = timedelta(minutes=5)
 DAY_WORDS = ("пн", "вт", "ср", "чт", "пт", "сб", "нд")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
-BAD_TIME = "Час — у форматі ГГ:ХХ, наприклад 07:00."
+BAD_TIME = "Час - у форматі ГГ:ХХ, наприклад 07:00."
 BAD_HOURS = "Екрани мають вмикатися раніше, ніж вимикаються, в межах одного дня."
 BAD_WEEKDAYS = "Оберіть дні тижня зі списку."
 BAD_ACTION = "Невідома дія з екранами."
@@ -200,7 +200,7 @@ def days_words(weekdays: int) -> str:
     parts = []
     for run in runs:
         if len(run) >= 3:
-            parts.append(f"{DAY_WORDS[run[0]]}–{DAY_WORDS[run[-1]]}")
+            parts.append(f"{DAY_WORDS[run[0]]}-{DAY_WORDS[run[-1]]}")
         else:
             parts.extend(DAY_WORDS[i] for i in run)
     return ", ".join(parts)
@@ -224,13 +224,13 @@ def state_line(settings: ScreenSettings, now: datetime) -> str:
                 return "Увімкнені вручну"
             return f"Увімкнені вручну до {when_words(until, now)}, далі за розкладом"
         if until is None:
-            return "Вимкнені вручну — до ручного ввімкнення"
+            return "Вимкнені вручну - до ручного ввімкнення"
         return f"Вимкнені вручну до {when_words(until, now)}, далі за розкладом"
     if not settings.by_schedule:
-        return "Увімкнені весь час — розклад вимкнено"
+        return "Увімкнені весь час - розклад вимкнено"
     want, until = by_schedule(settings, now)
     if until is None:
-        return "Вимкнені — не вибрано жодного робочого дня"
+        return "Вимкнені - не вибрано жодного робочого дня"
     if want == WANT_ON:
         return f"Увімкнені до {when_words(until, now)}"
     return f"Вимкнені до {when_words(until, now)}"
@@ -239,7 +239,7 @@ def state_line(settings: ScreenSettings, now: datetime) -> str:
 def schedule_words(settings: ScreenSettings) -> str:
     if not settings.by_schedule:
         return "розклад вимкнено, екрани не гаснуть за годинником"
-    return f"{_hhmm(settings.on_at)}–{_hhmm(settings.off_at)}, {days_words(settings.weekdays)}"
+    return f"{_hhmm(settings.on_at)}-{_hhmm(settings.off_at)}, {days_words(settings.weekdays)}"
 
 
 # ==========================================
@@ -456,14 +456,14 @@ async def press(
         journal = (
             f"Вимкнув екрани всіх планшетів до {when_words(until, now)}"
             if until is not None
-            else "Вимкнув екрани всіх планшетів — до ручного ввімкнення"
+            else "Вимкнув екрани всіх планшетів - до ручного ввімкнення"
         )
     else:
         scheduled, _ = by_schedule(settings, now)
         if scheduled == WANT_ON:
             # Inside the hours (or with the schedule off) «on» only cancels a manual «off».
             after = replace(settings, override=None, override_until=None)
-            journal = "Скасував ручне вимкнення екранів планшетів — далі за розкладом"
+            journal = "Скасував ручне вимкнення екранів планшетів - далі за розкладом"
         else:
             until = as_aware(now) + MANUAL_ON_FOR
             after = replace(settings, override=WANT_ON, override_until=until)

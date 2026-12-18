@@ -227,15 +227,15 @@ def refusal(code: str, permissions: set[Permission], rank: int) -> str | None:
     """
     entry = kind(code)
     if entry is None:
-        return f"Невідоме сповіщення «{code}» — оновіть сторінку і спробуйте ще раз."
+        return f"Невідоме сповіщення «{code}» - оновіть сторінку і спробуйте ще раз."
     if not entry.mutable:
         return (
-            f"Сповіщення «{entry.label_uk}» надходить завжди — його не можна вимкнути. "
+            f"Сповіщення «{entry.label_uk}» надходить завжди - його не можна вимкнути. "
             "Зніміть його зі списку вимкнених і збережіть ще раз."
         )
     if not is_eligible(entry, permissions, rank):
         return (
-            f"Сповіщення «{entry.label_uk}» вам не надходить — вимикати нема чого. "
+            f"Сповіщення «{entry.label_uk}» вам не надходить - вимикати нема чого. "
             "Зніміть його зі списку вимкнених і збережіть ще раз."
         )
     if not may_mute(entry, rank):

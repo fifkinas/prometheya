@@ -157,5 +157,5 @@ async def holes_line(now: datetime | None = None) -> str | None:
     times = plural(len(holes), "раз", "рази", "разів")
     return (
         f"⚠️ За добу сервер був без зв'язку {len(holes)} {times}, разом {total} хв "
-        f"(найдовше — {_minutes(lengths[longest])} хв о {at})."
+        f"(найдовше - {_minutes(lengths[longest])} хв о {at})."
     )

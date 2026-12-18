@@ -38,7 +38,7 @@ from services.shared_accesses import JOURNAL_ACTION as ACCESS_ACTION
 
 # The wording of `api/routers/changes.py`, the other period on the panel.
 BAD_DAY = "Дата має бути у форматі РРРР-ММ-ДД: «{value}»."
-BAD_PERIOD = "Початок періоду пізніше за кінець — виправте одну з дат."
+BAD_PERIOD = "Початок періоду пізніше за кінець - виправте одну з дат."
 
 
 def parse_day(value: str | None) -> date | None:

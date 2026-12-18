@@ -354,7 +354,7 @@ async def test_a_second_press_under_the_lock_says_who_started_the_first(
     res = await client.post(RUN, headers=auth_cookie(programmer))
 
     assert res.status_code == 409
-    assert res.json()["detail"] == "Копія вже створюється — почав Програміст Перший о 23:41"
+    assert res.json()["detail"] == "Копія вже створюється - почав Програміст Перший о 23:41"
     assert job["started_by"] == []
     assert await _journal(db) == []
 
@@ -376,7 +376,7 @@ async def test_a_scheduled_run_in_progress_is_named_as_the_schedule(
     res = await client.post(RUN, headers=auth_cookie(programmer))
 
     assert res.status_code == 409
-    assert res.json()["detail"] == "Копія вже створюється за розкладом — почалася о 04:00"
+    assert res.json()["detail"] == "Копія вже створюється за розкладом - почалася о 04:00"
 
 
 async def test_the_standby_makes_no_copies(

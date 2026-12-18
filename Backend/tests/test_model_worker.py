@@ -428,7 +428,7 @@ async def test_two_attempts_over_the_ceiling_fail_with_the_cad_sentence(
     assert await model_worker.process(await claimed(job)) == "failed"
 
     assert await failed_with(worker_db, job) == (
-        "Сервер спростив модель до 520 000 трикутників, але стеля 500 000 — спростіть деталі в CAD"
+        "Сервер спростив модель до 520 000 трикутників, але стеля 500 000 - спростіть деталі в CAD"
     )
     assert len([c for c in stub.calls() if c[0] == "simplify"]) == 2
     # The input stays for the argument, as for every failure.

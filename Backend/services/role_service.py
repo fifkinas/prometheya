@@ -197,7 +197,7 @@ KEEP_SECTIONS: Final = _KeepSections.KEEP
 PanelSectionsEdit = list[str] | None | Literal[_KeepSections.KEEP]
 
 EMPTY_SECTIONS_REFUSAL = (
-    "Позначте хоча б один розділ панелі — або увімкніть «Усі, які відкривають права». "
+    "Позначте хоча б один розділ панелі - або увімкніть «Усі, які відкривають права». "
     "Якщо панель цьому набору не потрібна, зніміть право "
     f"«{PERMISSION_LABELS[Permission.ACCESS_CONTROL_PANEL]}»."
 )
@@ -255,7 +255,7 @@ def _assert_top_tier_only(rank: int, permissions: Iterable[Permission]) -> None:
     if offenders:
         names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in offenders)
         raise ForbiddenError(
-            f"«{names}» — ключ обслуговування: він може стояти лише на наборі прав рівня "
+            f"«{names}» - ключ обслуговування: він може стояти лише на наборі прав рівня "
             f"{SUPERVISOR_RANK} і вище. Зніміть це право або підніміть рівень набору до "
             f"{SUPERVISOR_RANK}."
         )
@@ -264,12 +264,12 @@ def _assert_top_tier_only(rank: int, permissions: Iterable[Permission]) -> None:
 def _assert_deletable(code: str) -> None:
     """Editing the recovery bundle is allowed now; removing it is not."""
     if code == PROTECTED_ROLE_CODE:
-        raise ForbiddenError("«Директор» — аварійний доступ до системи, його не можна видалити")
+        raise ForbiddenError("«Директор» - аварійний доступ до системи, його не можна видалити")
 
 
 def _assert_protected_floor_rank(code: str, current: int, wanted: int) -> None:
     if code == PROTECTED_ROLE_CODE and wanted < current:
-        raise ForbiddenError("«Директор» — аварійний доступ, його рівень не можна знижувати")
+        raise ForbiddenError("«Директор» - аварійний доступ, його рівень не можна знижувати")
 
 
 def _assert_programmer_rank_keeper(actor: Worker, code: str) -> None:
@@ -290,7 +290,7 @@ def _assert_protected_floor_rights(code: str, wanted: Iterable[Permission]) -> N
     missing = [p for p in PROTECTED_PERMISSIONS if p not in kept]
     if missing:
         names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
-        raise ForbiddenError(f"«Директор» — аварійний доступ, ці права незнімні: {names}")
+        raise ForbiddenError(f"«Директор» - аварійний доступ, ці права незнімні: {names}")
 
 
 async def _load_role(db: AsyncSession, code: str, *, lock: bool = False) -> Role:
@@ -496,7 +496,7 @@ async def create_role(db: AsyncSession, data: RoleDraft, current_user: Worker) -
     label = " ".join((data.label or "").split())
     if not CODE_PATTERN.match(code):
         raise ValidationError(
-            "Код набору — лише малі латинські літери, цифри та підкреслення, від 2 символів"
+            "Код набору - лише малі латинські літери, цифри та підкреслення, від 2 символів"
         )
     if len(label) < 2:
         raise ValidationError("Вкажіть назву набору прав")
@@ -585,7 +585,7 @@ async def update_role(
     """
     row = await _load_role(db, code, lock=True)
     if row.is_post_base and not allow_post_base:
-        raise ForbiddenError("Це базові права посади — їх редагують у «Довіднику посад»")
+        raise ForbiddenError("Це базові права посади - їх редагують у «Довіднику посад»")
     # Read off the row, not the cache: a director ticking VIEW_ALL_LOGS onto
     # the partner's bundle would hand Dnipro the plant's floor («У-1»).
     if row.is_external and not holds_external_key(current_user):
@@ -723,10 +723,10 @@ async def delete_role(db: AsyncSession, code: str, current_user: Worker) -> None
         # No route sends this today — the panel never lists post bundles —
         # but the refusal is the rule, not the screen: a post's bundle lives
         # and dies with the post, and posts are never deleted, only retired.
-        raise ForbiddenError("Це базові права посади — окремо від посади їх видалити не можна")
+        raise ForbiddenError("Це базові права посади - окремо від посади їх видалити не можна")
     if row.is_builtin:
         raise ForbiddenError(
-            "Вбудований набір прав видалити не можна — його коди зашиті в перевірки"
+            "Вбудований набір прав видалити не можна - його коди зашиті в перевірки"
         )
     _assert_rank_within_actor(current_user, row.rank)
 
@@ -736,11 +736,11 @@ async def delete_role(db: AsyncSession, code: str, current_user: Worker) -> None
     holders, posts = await _usage(db, code)
     if holders:
         raise ConflictError(
-            f"Набір прав носять {holders} осіб — спочатку переведіть їх на інший набір"
+            f"Набір прав носять {holders} осіб - спочатку переведіть їх на інший набір"
         )
     if posts:
         raise ConflictError(
-            f"Набір прав стоїть за замовчуванням у {posts} посад — спочатку змініть їх"
+            f"Набір прав стоїть за замовчуванням у {posts} посад - спочатку змініть їх"
         )
 
     await db.execute(RolePermission.__table__.delete().where(RolePermission.role_code == code))

@@ -233,7 +233,7 @@ async def test_a_correction_is_a_numbered_difference_in_words(
     assert latest["note"] == "Дніпро додав 8S4P"
     assert f"{first.name}: 10 → 12 шт" in latest["lines"]
     assert f"{second.name}: додано 4 шт" in latest["lines"]
-    assert f"термін: — → {due.strftime('%d.%m.%Y')}" in latest["lines"]
+    assert f"термін: - → {due.strftime('%d.%m.%Y')}" in latest["lines"]
     assert [i["article"] for i in order["items"]] == [first.name, second.name]
 
     assert len(sent) == 1
@@ -263,9 +263,9 @@ async def test_the_form_is_refused_in_sentences(db, client, auth_cookie, partner
         (
             [{"battery_id": card.id, "quantity": 1}, {"battery_id": card.id, "quantity": 2}],
             {},
-            "Цей виріб уже є в замовленні — змініть кількість у його рядку",
+            "Цей виріб уже є в замовленні - змініть кількість у його рядку",
         ),
-        ([{"battery_id": card.id, "quantity": 0}], {}, "Кількість у позиції — від 1 до 100 000"),
+        ([{"battery_id": card.id, "quantity": 0}], {}, "Кількість у позиції - від 1 до 100 000"),
         (
             [{"battery_id": card.id, "quantity": 1}],
             {"due_date": (today_kyiv() - timedelta(days=1)).isoformat()},
@@ -274,7 +274,7 @@ async def test_the_form_is_refused_in_sentences(db, client, auth_cookie, partner
         (
             [{"battery_id": card.id, "quantity": 1}],
             {"customer": "  "},
-            "Вкажіть замовника — від кого це замовлення",
+            "Вкажіть замовника - від кого це замовлення",
         ),
     ]
     for items, fields, sentence in cases:
@@ -284,7 +284,7 @@ async def test_the_form_is_refused_in_sentences(db, client, auth_cookie, partner
 
     missing = await place(client, auth_cookie, partner, [{"battery_id": 9_999_999, "quantity": 1}])
     assert missing.status_code == 404
-    assert missing.json()["detail"] == "Виріб не знайдено — оновіть сторінку і оберіть його ще раз"
+    assert missing.json()["detail"] == "Виріб не знайдено - оновіть сторінку і оберіть його ще раз"
 
 
 async def test_a_quantity_cannot_drop_below_what_is_made(db, client, auth_cookie, partner):
@@ -311,7 +311,7 @@ async def test_a_quantity_cannot_drop_below_what_is_made(db, client, auth_cookie
 
     below = await client.put(f"{ORDERS}/{placed['id']}", json=body(2), headers=auth_cookie(partner))
     assert below.status_code == 409
-    assert below.json()["detail"] == f"Для {card.name} вже виготовлено 3 — менше вказати не можна"
+    assert below.json()["detail"] == f"Для {card.name} вже виготовлено 3 - менше вказати не можна"
 
     removed = await client.put(
         f"{ORDERS}/{placed['id']}", json=body(10, keep_other=False), headers=auth_cookie(partner)
@@ -390,7 +390,7 @@ async def test_the_placer_cancels_only_while_nothing_is_made(
         headers=auth_cookie(partner),
     )
     assert edit.status_code == 409
-    assert edit.json()["detail"] == "Замовлення скасовано — зміни неможливі, оформіть нове"
+    assert edit.json()["detail"] == "Замовлення скасовано - зміни неможливі, оформіть нове"
 
 
 async def test_shipping_is_the_plants_act_and_needs_every_pack_through_vtk(
@@ -407,7 +407,7 @@ async def test_shipping_is_the_plants_act_and_needs_every_pack_through_vtk(
     assert partner_try.status_code == 403
 
     page = (await client.get(f"{ORDERS}/{placed['id']}", headers=auth_cookie(director))).json()
-    refusal = f"{card.name}: готово 2 з 3 — відвантажити можна після ВТК решти"
+    refusal = f"{card.name}: готово 2 з 3 - відвантажити можна після ВТК решти"
     assert page["data"]["acts"]["may_ship"] is False
     assert page["data"]["acts"]["ship_refusal"] == refusal
 

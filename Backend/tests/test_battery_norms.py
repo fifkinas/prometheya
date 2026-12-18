@@ -556,7 +556,7 @@ async def test_create_and_update_keep_the_column_as_today_s_cache(db, make_worke
     )
     assert lines == {
         f"Змінив норму паяння батареї «{name}»: 20 → 24, діє з "
-        f"{ago(4).strftime('%d.%m.%Y')} — виправлення заднім числом",
+        f"{ago(4).strftime('%d.%m.%Y')} - виправлення заднім числом",
         f"Змінив норму зварювання батареї «{name}»: 30 → не задана, діє з "
         f"{today_kyiv().strftime('%d.%m.%Y')}",
     }

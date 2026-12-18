@@ -234,13 +234,13 @@ async def create_request(
         if work_date is not None:
             raise ValidationError("День вказується лише для оскарження")
         if not text:
-            raise ValidationError("Напишіть текст — тоді звернення можна надіслати.")
+            raise ValidationError("Напишіть текст - тоді звернення можна надіслати.")
         if len(text) > WRITTEN_MESSAGE_MAX:
-            raise ValidationError(f"Текст звернення — до {WRITTEN_MESSAGE_MAX} символів.")
+            raise ValidationError(f"Текст звернення - до {WRITTEN_MESSAGE_MAX} символів.")
         if await _written_today(db, worker.id) >= WRITTEN_PER_DAY:
             raise TooSoonError(WRITTEN_DAY_LIMIT)
     elif len(text) > SHORT_MESSAGE_MAX:
-        raise ValidationError(f"Текст запиту — до {SHORT_MESSAGE_MAX} символів.")
+        raise ValidationError(f"Текст запиту - до {SHORT_MESSAGE_MAX} символів.")
     elif kind == "dispute":
         if work_date is None:
             raise ValidationError("Оберіть день, який оскаржуєте")
@@ -260,7 +260,7 @@ async def create_request(
         started = _first_day_at_the_plant(worker)
         if started is not None and work_date < started:
             raise ValidationError(
-                f"Ви працюєте на заводі з {started:%d.%m.%Y} — "
+                f"Ви працюєте на заводі з {started:%d.%m.%Y} - "
                 f"оскаржити можна лише цей день або пізніший. "
                 f"Якщо дата початку роботи у вашій картці неправильна, "
                 f"скажіть про це у відділі кадрів."
@@ -463,7 +463,7 @@ async def hand_over(
     if req.kind not in WRITTEN_KINDS:
         raise ValidationError("Передати можна лише звернення з «Мого профілю»")
     if req.status != "open":
-        raise ConflictError("Звернення вже закрито — передати його не можна")
+        raise ConflictError("Звернення вже закрито - передати його не можна")
     if req.kind == to:
         raise ValidationError("Звернення вже в цій частині")
 
@@ -528,7 +528,7 @@ async def resolve_request(
     if req.kind in WRITTEN_KINDS and not words:
         raise ValidationError("Без тексту відповіді звернення не закривається.")
     if action == "decline" and not words:
-        raise ValidationError("Вкажіть причину відмови — працівник побачить її дослівно")
+        raise ValidationError("Вкажіть причину відмови - працівник побачить її дослівно")
 
     req.status = "resolved" if action == "resolve" else "declined"
     req.resolved_at = now_kyiv()
@@ -548,7 +548,7 @@ async def resolve_request(
     if req.kind == "dispute" and req.work_date:
         line += f", день {req.work_date:%d.%m.%Y}"
     if req.resolution_comment:
-        line += f" — {req.resolution_comment}"
+        line += f" - {req.resolution_comment}"
 
     db.add(
         AdminActionLog(

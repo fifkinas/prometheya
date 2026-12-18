@@ -29,7 +29,7 @@ router = APIRouter(prefix="/api/v1/director/battery-colors", tags=["director"])
 BAD_GROUP_COLOR = "Колір групи задається як #rrggbb"
 BAD_OWN_COLOR = "Свій колір картки задається як #rrggbb"
 BLANK_NAME = "Назва колірної групи не може бути порожньою"
-LONG_NAME = "Назва колірної групи — до 40 символів"
+LONG_NAME = "Назва колірної групи - до 40 символів"
 NOTHING_TO_CHANGE = "Вкажіть нову назву або новий колір групи"
 
 

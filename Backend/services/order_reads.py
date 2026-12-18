@@ -133,11 +133,11 @@ FIELD_WORDS = {
 
 
 def day_words(value: date | None) -> str:
-    return value.strftime("%d.%m.%Y") if value is not None else "—"
+    return value.strftime("%d.%m.%Y") if value is not None else "-"
 
 
 def _day_iso(value: str | None) -> str:
-    return day_words(date.fromisoformat(value)) if value else "—"
+    return day_words(date.fromisoformat(value)) if value else "-"
 
 
 def change_line(change: dict[str, Any]) -> str:
@@ -167,7 +167,7 @@ def change_line(change: dict[str, Any]) -> str:
         # «ЗВ-7» (P-183 C2): the marker a continue opens its revision with.
         return "замовлення продовжено"
     word = FIELD_WORDS.get(str(field), str(field))
-    return f"{word}: {old or '—'} → {new or '—'}"
+    return f"{word}: {old or '-'} → {new or '-'}"
 
 
 def _iso(value: datetime | date | None) -> str | None:
@@ -181,7 +181,7 @@ def _iso(value: datetime | date | None) -> str | None:
 def _route_words(kinds: Any) -> str:
     """A stored route (its ticked kinds) in words; «—» for a malformed one."""
     if not isinstance(kinds, list) or not kinds:
-        return "—"
+        return "-"
     return route_of_flags({kind: kind in kinds for kind in KINDS}).words()
 
 
@@ -316,7 +316,7 @@ async def load_order(db: AsyncSession, order_id: int) -> ProductionOrder:
         )
     ).scalar_one_or_none()
     if order is None:
-        raise NotFoundError("Замовлення не знайдено — можливо, його номер змінився. Оновіть список")
+        raise NotFoundError("Замовлення не знайдено - можливо, його номер змінився. Оновіть список")
     return order
 
 
@@ -559,7 +559,7 @@ def scan_first(ready_stage: str) -> str:
 
 def nothing_to_send(ready_stage: str) -> str:
     """Why the send button is greyed: no pack is both done and still owed."""
-    return f"На полиці немає готових виробів для відправки — {scan_first(ready_stage)}"
+    return f"На полиці немає готових виробів для відправки - {scan_first(ready_stage)}"
 
 
 def shipment_view(
@@ -624,11 +624,11 @@ def ship_sentence(item: dict[str, Any], ready_stage: str = "ready") -> str:
     """Why an order cannot ship yet; «ВТК» as the last stage keeps the old words («ЗВ-0a»)."""
     if ready_stage == "ready":
         return (
-            f"{item['article']}: готово {item['ready']} з {item['quantity']} — "
+            f"{item['article']}: готово {item['ready']} з {item['quantity']} - "
             "відвантажити можна після ВТК решти"
         )
     return (
-        f"{item['article']}: готово {item['ready']} з {item['quantity']} — "
+        f"{item['article']}: готово {item['ready']} з {item['quantity']} - "
         f"відвантажити можна після етапу «{stage_word(ready_stage)}» решти"
     )
 
@@ -756,7 +756,7 @@ async def order_units(
     order = await load_order(db, order_id)
     item = next((i for i in order.items if i.id == item_id), None)
     if item is None:
-        raise NotFoundError("Цього виробу в замовленні немає — оновіть сторінку")
+        raise NotFoundError("Цього виробу в замовленні немає - оновіть сторінку")
     where = [BatteryUnit.order_id == order.id, BatteryUnit.battery_id == item.battery_id]
     if stage is not None:
         where.append(BatteryUnit.current_stage == stage)
@@ -808,7 +808,7 @@ async def order_units(
             elif mask.hides(worker_id):
                 unit["person"] = {"worker_id": None, "full_name": mask.word}
             else:
-                unit["person"] = {"worker_id": worker_id, "full_name": names.get(worker_id, "—")}
+                unit["person"] = {"worker_id": worker_id, "full_name": names.get(worker_id, "-")}
         units.append(unit)
     return {
         "item_id": item.id,
@@ -931,14 +931,14 @@ STATUS_WORDS = {"placed": "у роботі", "shipped": "відвантажен�
 def eta_words(answer: dict[str, Any] | None) -> str:
     """The date in one phrase, for the sheet and the Telegram line alike."""
     if answer is None:
-        return "—"
+        return "-"
     if answer["state"] == "done":
         last = answer.get("last")
         return f"усе пройшло {STAGE_WORDS[last]}" if last else "усе пройшло ВТК"
     if answer["state"] == "unknown":
         return f"темп {STAGE_WORDS[answer['unknown_stage']]} ще не виміряно"
     at = date.fromisoformat(answer["at"]).strftime("%d.%m.%Y")
-    return f"до {at} · вузьке місце — {STAGE_WORDS[answer['bottleneck']]}"
+    return f"до {at} · вузьке місце - {STAGE_WORDS[answer['bottleneck']]}"
 
 
 def sheet_rows(orders: list[dict[str, Any]]) -> tuple[list[str], list[list[Any]]]:

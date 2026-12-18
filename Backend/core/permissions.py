@@ -387,7 +387,7 @@ PERMISSION_LABELS = {
     Permission.EXPORT_SALARY: "Завантажує зарплатну відомість",
     Permission.REGISTER_WORKERS: "Додає нових працівників",
     Permission.DELETE_WORKERS: (
-        "Службовий ключ — нічого не відкриває. Видалення людей вимкнено правилом власника "
+        "Службовий ключ - нічого не відкриває. Видалення людей вимкнено правилом власника "
         "16.10.2026"
     ),
     Permission.ARCHIVE_WORKERS: "Архівує і повертає працівників",
@@ -400,7 +400,7 @@ PERMISSION_LABELS = {
     Permission.ASSIGN_ROLES: "Призначає набори прав людям",
     Permission.MANAGE_SYSTEM: "Керує системою: налаштування, скидання явки за день",
     Permission.ACCESS_CONTROL_PANEL: "Відкриває панель керування",
-    Permission.DELETE_ACTION_LOGS: "Службовий ключ «Програміста» — нічого не відкриває",
+    Permission.DELETE_ACTION_LOGS: "Службовий ключ «Програміста» - нічого не відкриває",
     Permission.PRINT_FOR_OTHERS: "Друкує етикетки за інших",
     Permission.VIEW_PRODUCTION: "Бачить виробництво за сканами",
     Permission.MANAGE_PRODUCTION: "Керує виробництвом: столи, поточний виріб, брак",
@@ -687,10 +687,10 @@ PERMISSION_CONDITIONS: dict[Permission, str] = {
         "Лише посади групи «Інше», крім посади зовнішнього партнера, і не вище за власний рівень."
     ),
     # «Ш-5» (16.10.2026): the one card in «Система» behind a rank, not this right.
-    Permission.MANAGE_SYSTEM: "Вікна зберігання даних — з рівня керівника зміни.",
+    Permission.MANAGE_SYSTEM: "Вікна зберігання даних - з рівня керівника зміни.",
     # «ДЛ-2»: the ladder and the own-card refusal of `worker_merge`, in words.
     Permission.MERGE_WORKERS: (
-        "Діє лише на картки, які людина може редагувати за посадою, — обидві. "
+        "Діє лише на картки, які людина може редагувати за посадою, - обидві. "
         "Власну картку об'єднує інший керівник."
     ),
     # «ЗВ-4»: the refusal `role_registry.EXTERNAL_ONLY_REFUSAL` says, in advance.

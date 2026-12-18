@@ -59,9 +59,9 @@ async def test_add_and_retire_through_the_routes(client, db, make_worker, auth_c
     )
     assert added.status_code == 200
     row = next(b for b in added.json()["data"]["breaks"] if b["name"] == "Чай")
-    assert row["days_label"] == "пн–сб"
+    assert row["days_label"] == "пн-сб"
     assert row["valid_from"] == today_kyiv().isoformat()
-    assert "Перерву 09:00–09:10 «Чай» додано (пн–сб)" in await _journal(db)
+    assert "Перерву 09:00-09:10 «Чай» додано (пн-сб)" in await _journal(db)
 
     retired = await client.post(f"{URL}/{row['id']}/retire", json={}, headers=headers)
     assert retired.status_code == 200
@@ -69,7 +69,7 @@ async def test_add_and_retire_through_the_routes(client, db, make_worker, auth_c
     assert after["retired_on"] == today_kyiv().isoformat()
     assert after["current"] is False
     day_words = today_kyiv().strftime("%d.%m.%Y")
-    assert f"Перерву 09:00–09:10 «Чай» знято з {day_words}" in await _journal(db)
+    assert f"Перерву 09:00-09:10 «Чай» знято з {day_words}" in await _journal(db)
 
     twice = await client.post(f"{URL}/{row['id']}/retire", json={}, headers=headers)
     assert twice.status_code == 422
@@ -151,7 +151,7 @@ async def test_the_checks_refuse_with_their_sentence(db, sql, name):
 
 @pytest.mark.parametrize(
     ("mask", "label"),
-    [(127, "щодня"), (63, "пн–сб"), (31, "пн–пт"), (1 | 4 | 16, "пн, ср, пт"), (64, "нд")],
+    [(127, "щодня"), (63, "пн-сб"), (31, "пн-пт"), (1 | 4 | 16, "пн, ср, пт"), (64, "нд")],
 )
 def test_the_days_label(mask, label):
     assert work_breaks.days_label(mask) == label

@@ -119,7 +119,7 @@ def pc_name(agent: PrintAgent) -> str:
 # sentence the person at the table can act on.
 AGENT_STALLED = "write stalled"
 AGENT_NOT_ATTACHED = "printer not attached"
-NOT_ATTACHED_DETAIL = "{printer} не підключено до ПК — перевірте кабель USB і живлення принтера."
+NOT_ATTACHED_DETAIL = "{printer} не підключено до ПК - перевірте кабель USB і живлення принтера."
 
 
 class AgentPrintError(OSError):
@@ -158,7 +158,7 @@ _steady_since: dict[int, datetime] = {}  # agent id -> polls without a 40 s gap 
 # while the agent restarts says so instead of sending somebody to the cable.
 _updating: dict[int, tuple[str, datetime]] = {}
 UPDATING_FOR_SECONDS = 15 * 60
-UPDATING_DETAIL = "ПК «{pc}» саме оновлює агент — повторіть друк за хвилину."
+UPDATING_DETAIL = "ПК «{pc}» саме оновлює агент - повторіть друк за хвилину."
 
 
 def note_poll(agent_id: int, now: datetime | None = None) -> None:
@@ -417,7 +417,7 @@ AGENT_PENDING_DETAIL = (
 # for a switched-off box and a revoked one.
 AGENT_SILENT_DETAIL = (
     "{printer} не друкує: ПК столу «{pc}» вимкнений або без мережі з {since}. "
-    "Увімкніть ПК столу і перевірте мережевий кабель — друк запрацює за хвилину."
+    "Увімкніть ПК столу і перевірте мережевий кабель - друк запрацює за хвилину."
 )
 AGENT_NEVER_DETAIL = (
     "{printer} не друкує: ПК столу «{pc}» ще жодного разу не вийшов на зв'язок. "
@@ -471,13 +471,13 @@ SHORT_BY_CAUSE = {
 # state enum does not tell apart (a silent PC and a revoked one) has its own
 # repair, so the line is written here and never composed in the browser.
 FOLDED_BY_CAUSE = {
-    CAUSE_PENDING: "ПК столу не зареєстровано — код агента: Принтери → Принтери столів",
-    CAUSE_NO_PC: "Принтер не прикріплено до ПК — прикріпіть: Принтери → Принтери столів",
-    CAUSE_SILENT: "ПК столу вимкнений з {since} — увімкніть ПК, друк запрацює за хвилину",
-    CAUSE_NEVER: "ПК столу не виходив на зв'язок — увімкніть ПК і перевірте кабель",
-    CAUSE_REVOKED: "ПК столу прибрано з системи {day} — покличте адміністратора",
-    CAUSE_NO_DEVICE: "ПК столу не бачить принтер — перевірте кабель USB і живлення",
-    CAUSE_MOCK: "Емуляція (MOCK), папір не вийде — підключіть Godex до ПК столу",
+    CAUSE_PENDING: "ПК столу не зареєстровано - код агента: Принтери → Принтери столів",
+    CAUSE_NO_PC: "Принтер не прикріплено до ПК - прикріпіть: Принтери → Принтери столів",
+    CAUSE_SILENT: "ПК столу вимкнений з {since} - увімкніть ПК, друк запрацює за хвилину",
+    CAUSE_NEVER: "ПК столу не виходив на зв'язок - увімкніть ПК і перевірте кабель",
+    CAUSE_REVOKED: "ПК столу прибрано з системи {day} - покличте адміністратора",
+    CAUSE_NO_DEVICE: "ПК столу не бачить принтер - перевірте кабель USB і живлення",
+    CAUSE_MOCK: "Емуляція (MOCK), папір не вийде - підключіть Godex до ПК столу",
 }
 
 
@@ -755,7 +755,7 @@ async def dispatch(
     if agent_id is None:
         raise AgentPrintError(NO_PC_DETAIL.format(printer=printer_words(label)))
     if run_is_aborted(run_id):
-        raise AgentPrintError(f"{printer_words(label)} не відповідає — решту запуску скасовано.")
+        raise AgentPrintError(f"{printer_words(label)} не відповідає - решту запуску скасовано.")
     if len(ezpl_bytes) > MAX_JOB_BYTES:
         raise AgentPrintError(f"{printer_words(label)}: завдання завелике.")
 

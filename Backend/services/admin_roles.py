@@ -66,9 +66,9 @@ from services.auth_service import (
 )
 
 # «СК-32»: the dossier's clear of a lost phone.
-TELEGRAM_CLEAR_RANK_REFUSAL = "Очищати прив'язку Telegram можуть лише керівник зміни, директор і програміст — і лише людині нижчого рівня"
+TELEGRAM_CLEAR_RANK_REFUSAL = "Очищати прив'язку Telegram можуть лише керівник зміни, директор і програміст - і лише людині нижчого рівня"
 TELEGRAM_CLEAR_SELF_REFUSAL = "Власну прив'язку Telegram очищає інший керівник"
-NOTHING_TO_CLEAR = "Telegram не прив'язано — очищати нічого"
+NOTHING_TO_CLEAR = "Telegram не прив'язано - очищати нічого"
 
 # «СК-54» (P-187.4, 11.12.2026): the one road to a password has one keeper,
 # the reset's: rank 5 and up holding MANAGE_SYSTEM. «Х-4c» named the shift
@@ -514,7 +514,7 @@ async def change_worker_password(
                 action_type="Паролі",
                 description=(
                     f"Невдала спроба змінити пароль '{worker.full_name}' "
-                    f"(№{worker.unique_code}) — поточний пароль невірний."
+                    f"(№{worker.unique_code}) - поточний пароль невірний."
                 ),
             )
         )
@@ -529,7 +529,7 @@ async def change_worker_password(
                     "⚠️ <b>Невдала спроба змінити ваш пароль</b>\n\n"
                     f"Це зробив: {html.escape(current_user.full_name)}, "
                     "поточний пароль введено невірно. Пароль не змінено.\n\n"
-                    "Якщо ви про це не знаєте — негайно повідомте керівництво.",
+                    "Якщо ви про це не знаєте - негайно повідомте керівництво.",
                     context="TG PASSWORD",
                 )
             )
@@ -565,8 +565,8 @@ async def change_worker_password(
             worker.tg_chat_id,
             "🔑 <b>Ваш пароль змінено</b>\n\n"
             f"Це зробив: {html.escape(current_user.full_name)}, разом з вами.\n"
-            "Ваші пристрої лишаються в системі — виходити нікуди не треба.\n\n"
-            "Якщо ви не очікували цього — негайно повідомте керівництво.",
+            "Ваші пристрої лишаються в системі - виходити нікуди не треба.\n\n"
+            "Якщо ви не очікували цього - негайно повідомте керівництво.",
             context="TG PASSWORD",
         )
 
@@ -626,7 +626,7 @@ async def reset_worker_password(
         raise HTTPException(
             status_code=403,
             detail=(
-                "Скидати пароль можуть лише керівник зміни, директор і програміст — "
+                "Скидати пароль можуть лише керівник зміни, директор і програміст - "
                 "і лише людині нижчого рівня"
             ),
         )
@@ -884,7 +884,7 @@ async def clear_telegram_binding(
             old_chat,
             "🔑 <b>Цей Telegram відв'язано від вашого акаунта</b>\n\n"
             f"Це зробив: {html.escape(current_user.full_name)}.\n"
-            "Якщо ви не очікували цього — негайно повідомте керівництво.",
+            "Якщо ви не очікували цього - негайно повідомте керівництво.",
             context="TG PASSWORD",
         )
 

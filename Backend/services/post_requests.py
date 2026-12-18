@@ -86,7 +86,7 @@ async def open_request(
         raise ValidationError("Посаду вже виведено з ужитку")
     text = (reason or "").strip()
     if not text:
-        raise ValidationError("Напишіть, чому посаду варто прибрати — це прочитає той, хто вирішує")
+        raise ValidationError("Напишіть, чому посаду варто прибрати - це прочитає той, хто вирішує")
 
     req = PostDeletionRequest(
         spec_code=spec.code,
@@ -169,7 +169,7 @@ async def decide_request(
         raise ForbiddenError(DECIDE_REFUSAL)
     text = (note or "").strip() or None
     if not accept and text is None:
-        raise ValidationError("Напишіть, чому запит відхилено — автор запиту прочитає це дослівно")
+        raise ValidationError("Напишіть, чому запит відхилено - автор запиту прочитає це дослівно")
 
     req = (
         await db.execute(
@@ -179,7 +179,7 @@ async def decide_request(
         )
     ).scalar_one_or_none()
     if req is None:
-        raise NotFoundError("Запит не знайдено — оновіть сторінку")
+        raise NotFoundError("Запит не знайдено - оновіть сторінку")
     if req.status != "open":
         stamped = f"{to_kyiv(req.decided_at):%d.%m %H:%M}" if req.decided_at else "раніше"
         raise ConflictError(f"Запит уже вирішено ({req.decided_by_name}, {stamped})")
@@ -191,7 +191,7 @@ async def decide_request(
         ).scalar_one_or_none()
         if spec is None:
             raise NotFoundError(
-                "Посади з цього запиту вже немає в довіднику — відхиліть запит із поясненням"
+                "Посади з цього запиту вже немає в довіднику - відхиліть запит із поясненням"
             )
         # The ladder before anything is written: a shift lead does not retire
         # «Директор» by accepting somebody else's request for it. Refreshed
@@ -205,9 +205,9 @@ async def decide_request(
     req.decision_note = text
 
     if accept:
-        line = f"Запит на видалення посади «{req.spec_label}» прийнято — посаду виведено з ужитку"
+        line = f"Запит на видалення посади «{req.spec_label}» прийнято - посаду виведено з ужитку"
     else:
-        line = f"Запит на видалення посади «{req.spec_label}» відхилено — {text}"
+        line = f"Запит на видалення посади «{req.spec_label}» відхилено - {text}"
     if accept and text:
         line += f" ({text})"
     db.add(
@@ -271,7 +271,7 @@ async def _tell_the_asker(
         return
     label = html.escape(req.spec_label)
     if req.status == "accepted":
-        text = f"<b>Ваш запит щодо посади «{label}»: прийнято</b> — посаду виведено з ужитку."
+        text = f"<b>Ваш запит щодо посади «{label}»: прийнято</b> - посаду виведено з ужитку."
     else:
         text = f"<b>Ваш запит щодо посади «{label}»: відхилено</b>"
     if req.decision_note:

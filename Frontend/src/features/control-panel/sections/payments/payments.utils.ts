@@ -220,10 +220,10 @@ export const MAX_PERIOD_DAYS = 92;
  * sentences, word for word, so the screen and the refusal never disagree.
  */
 export function periodProblem(start: string, end: string): string | null {
-    if (!start || !end) return 'Оберіть обидві дати — «від» і «до».';
+    if (!start || !end) return 'Оберіть обидві дати - «від» і «до».';
     if (end < start) return 'Кінець періоду раніше за його початок. Поміняйте дати місцями.';
     if (daysInRange(start, end) > MAX_PERIOD_DAYS) {
-        return `Період — не більше ${MAX_PERIOD_DAYS} днів. Оберіть коротший проміжок або дивіться помісячно.`;
+        return `Період - не більше ${MAX_PERIOD_DAYS} днів. Оберіть коротший проміжок або дивіться помісячно.`;
     }
     return null;
 }
@@ -234,7 +234,7 @@ export function periodLabel(start: string, end: string): string {
         const [year, month, day] = iso.split('-');
         return day && month && year ? `${day}.${month}.${year}` : iso;
     };
-    return `${full(start)} – ${full(end)}`;
+    return `${full(start)} - ${full(end)}`;
 }
 
 /**
@@ -404,7 +404,7 @@ export function daysPhrase(dates: readonly string[]): string {
         .map(([start, end]) =>
             start === end
                 ? shortDate(start, !oneYear)
-                : `${shortDate(start, !oneYear)}–${shortDate(end, !oneYear)}`,
+                : `${shortDate(start, !oneYear)}-${shortDate(end, !oneYear)}`,
         )
         .join(', ');
     if (oneYear) text = `${text}.${first.slice(0, 4)}`;

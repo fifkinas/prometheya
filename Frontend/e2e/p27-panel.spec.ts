@@ -406,7 +406,7 @@ async function shoot(page: Page, name: string): Promise<void> {
 }
 
 test.beforeAll(() => {
-    writeFileSync(FIT, `# p27-panel fit — ${new Date().toISOString()}\n\n`, { flag: 'a' });
+    writeFileSync(FIT, `# p27-panel fit - ${new Date().toISOString()}\n\n`, { flag: 'a' });
 });
 
 test.afterAll(() => {

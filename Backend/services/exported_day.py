@@ -85,7 +85,7 @@ class Correction:
     def message(self) -> str:
         """What the screen says once the press went through."""
         return (
-            f"Явку перезаписано; корекція №{self.revision} формується — файл з’явиться "
+            f"Явку перезаписано; корекція №{self.revision} формується - файл з’явиться "
             "на Drive за хвилину, керівники отримають повідомлення"
         )
 
@@ -287,7 +287,7 @@ async def refuse_exported_day(db: AsyncSession, work_date: date, actor: Worker) 
         raise ShiftStateError(no_right_refusal(work_date))
     raise ShiftStateError(
         f"Табель за {work_date:%d.%m.%Y} вже зведено. Змініть явку з картки людини в "
-        "панелі керування — там зміну після зведення підтверджують одним натисканням"
+        "панелі керування - там зміну після зведення підтверджують одним натисканням"
     )
 
 
@@ -374,7 +374,7 @@ async def _reexport(work_date: date, actor_name: str, revision: int) -> None:
                 action_type="Табель",
                 description=(
                     f"Сформував фінальне зведення за {work_date.strftime('%d.%m.%Y')} "
-                    f"(корекція №{revision}) — після зміни явки"
+                    f"(корекція №{revision}) - після зміни явки"
                 ),
             )
         )

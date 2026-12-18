@@ -17,7 +17,7 @@ describe('periodProblem', () => {
     it('accepts a quarter and refuses a day more, in the server’s words', () => {
         expect(periodProblem('2026-06-01', '2026-08-31')).toBeNull();
         expect(periodProblem('2026-06-01', '2026-09-01')).toBe(
-            'Період — не більше 92 днів. Оберіть коротший проміжок або дивіться помісячно.',
+            'Період - не більше 92 днів. Оберіть коротший проміжок або дивіться помісячно.',
         );
     });
 
@@ -25,7 +25,7 @@ describe('periodProblem', () => {
         expect(periodProblem('2026-09-10', '2026-09-01')).toBe(
             'Кінець періоду раніше за його початок. Поміняйте дати місцями.',
         );
-        expect(periodProblem('', '2026-09-01')).toBe('Оберіть обидві дати — «від» і «до».');
+        expect(periodProblem('', '2026-09-01')).toBe('Оберіть обидві дати - «від» і «до».');
     });
 
     it('accepts a single day', () => {
@@ -35,7 +35,7 @@ describe('periodProblem', () => {
 
 describe('periodLabel and dayHeading', () => {
     it('writes a period as two full dates', () => {
-        expect(periodLabel('2026-08-25', '2026-09-05')).toBe('25.08.2026 – 05.09.2026');
+        expect(periodLabel('2026-08-25', '2026-09-05')).toBe('25.08.2026 - 05.09.2026');
     });
 
     it('names the month only where a day number alone would be ambiguous', () => {
@@ -126,21 +126,21 @@ describe('daysPhrase', () => {
 
     it.each([
         ['one day', nov(14), '14.11.2026'],
-        ['a run', nov(3, 4, 5, 6, 7), '03.11–07.11.2026'],
-        ['three runs', nov(3, 4, 5, 10, 14, 15), '03.11–05.11, 10.11, 14.11–15.11.2026'],
+        ['a run', nov(3, 4, 5, 6, 7), '03.11-07.11.2026'],
+        ['three runs', nov(3, 4, 5, 10, 14, 15), '03.11-05.11, 10.11, 14.11-15.11.2026'],
         [
             'eight runs',
             nov(1, 3, 5, 7, 9, 11, 13, 15),
             '01.11, 03.11, 05.11, 07.11, 09.11, 11.11.2026 … і ще 2 дн. ' +
                 '(усього 8 дн. з 01.11.2026 по 15.11.2026)',
         ],
-        ['a run across the new year', newYear, '30.12.2026–02.01.2027'],
+        ['a run across the new year', newYear, '30.12.2026-02.01.2027'],
         [
             'two years, every date with its year',
             ['2026-12-28', ...newYear],
-            '28.12.2026, 30.12.2026–02.01.2027',
+            '28.12.2026, 30.12.2026-02.01.2027',
         ],
-        ['unsorted, a duplicate', nov(5, 3, 4, 4), '03.11–05.11.2026'],
+        ['unsorted, a duplicate', nov(5, 3, 4, 4), '03.11-05.11.2026'],
         ['nothing', [], ''],
     ])('%s', (_name, dates, phrase) => {
         expect(daysPhrase(dates)).toBe(phrase);

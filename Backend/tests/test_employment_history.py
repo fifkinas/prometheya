@@ -435,7 +435,7 @@ class TestTheDateItCountsFrom:
 
         assert res.status_code == 422
         assert res.json()["detail"] == (
-            f"Раніше, {before:%d.%m.%Y}, оформлення вже змінювали — дата має бути пізнішою"
+            f"Раніше, {before:%d.%m.%Y}, оформлення вже змінювали - дата має бути пізнішою"
         )
 
     async def test_a_save_that_does_not_send_it_leaves_everything_alone(
@@ -574,7 +574,7 @@ class TestTheDateItCountsFrom:
 
         assert today.status_code == 422
         assert today.json()["detail"] == (
-            f"Перший робочий день — {first_day:%d.%m.%Y}: оформлення не може змінитися раніше"
+            f"Перший робочий день - {first_day:%d.%m.%Y}: оформлення не може змінитися раніше"
         )
         assert undated.status_code == 200, undated.text
         assert await rows_of(db, person.id) == [(first_day, "official")]
@@ -803,7 +803,7 @@ class TestTheThreeActs:
             (t, "unofficial"),
         ]
         assert (await office_lines(db, person.id))[-1].endswith(
-            f"оформлення: скасовано зміну на 'Офіційно' з {t:%d.%m.%Y} — "
+            f"оформлення: скасовано зміну на 'Офіційно' з {t:%d.%m.%Y} - "
             f"знову 'Неофіційно' з {t - timedelta(days=30):%d.%m.%Y}"
         )
 
@@ -901,7 +901,7 @@ class TestTheThreeActs:
 
         assert res.status_code == 422
         assert res.json()["detail"] == (
-            f"Раніше, {t - timedelta(days=20):%d.%m.%Y}, оформлення вже змінювали — "
+            f"Раніше, {t - timedelta(days=20):%d.%m.%Y}, оформлення вже змінювали - "
             "дата має бути пізнішою"
         )
 
@@ -981,7 +981,7 @@ class TestCancelTheLastChange:
         line = (await office_lines(db, person.id))[-1]
         assert line == (
             f"Змінено профіль '{person.full_name}': оформлення: скасовано зміну на "
-            f"'Офіційно' з {t - timedelta(days=40):%d.%m.%Y} — знову 'Неофіційно' з "
+            f"'Офіційно' з {t - timedelta(days=40):%d.%m.%Y} - знову 'Неофіційно' з "
             f"{t - timedelta(days=60):%d.%m.%Y}"
         )
         logged = (
@@ -1009,7 +1009,7 @@ class TestCancelTheLastChange:
         assert res.status_code == 200, res.text
         assert res.json()["data"]["employment_kind_since"] is None
         assert (await office_lines(db, person.id))[-1].endswith(
-            f"скасовано зміну на 'Офіційно' з {t - timedelta(days=3):%d.%m.%Y} — знову 'Стажер'"
+            f"скасовано зміну на 'Офіційно' з {t - timedelta(days=3):%d.%m.%Y} - знову 'Стажер'"
         )
 
     async def test_the_first_kind_in_the_history_has_nothing_to_cancel(

@@ -173,7 +173,7 @@ async def test_an_unchecked_pack_is_sent_to_vtk_first(db, ticked):
     with pytest.raises(ConflictError) as refused:
         await production.record_scan(db, unit.serial, packing.code)
 
-    assert refused.value.detail == "Цей виріб ще не пройшов ВТК — спершу ВТК, потім пакування."
+    assert refused.value.detail == "Цей виріб ще не пройшов ВТК - спершу ВТК, потім пакування."
     assert await events_of(db, unit) == []
 
 
@@ -225,7 +225,7 @@ async def test_no_verdict_and_no_defect_at_the_packing_table(db):
     with pytest.raises(ConflictError) as defect:
         await production.record_floor_defect(db, unit.serial, packing.code, "Вм'ятина")
     assert defect.value.detail == (
-        "На столі пакування брак не записують — віднесіть виріб на стіл ВТК, там його перевірять."
+        "На столі пакування брак не записують - віднесіть виріб на стіл ВТК, там його перевірять."
     )
     assert await events_of(db, unit) == []
 
@@ -380,7 +380,7 @@ async def test_a_truck_is_capped_by_packed_packs_and_the_last_closes_by_packing(
     over = await truck(4)
     assert over.status_code == 409
     assert over.json()["detail"] == (
-        f"{card.name}: готових 3, відправлено 0 — ще 3 можна відправити, 1 ні; "
+        f"{card.name}: готових 3, відправлено 0 - ще 3 можна відправити, 1 ні; "
         "спершу скани на етапі «Пакування»"
     )
     assert (await truck(3)).status_code == 200

@@ -64,7 +64,7 @@ NOBODY = "NOBODY-0000"
 
 
 def outside_the_roster(full_name: str) -> str:
-    return f"{full_name} не з вашої ділянки — етикетки для нього друкує бригадир."
+    return f"{full_name} не з вашої ділянки - етикетки для нього друкує бригадир."
 
 
 @pytest.fixture(autouse=True)

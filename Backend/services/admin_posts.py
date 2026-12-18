@@ -155,7 +155,7 @@ def assert_registrable_bundle(actor: Worker, code: str, *, has_contact: bool) ->
         raise ForbiddenError("Не можна зареєструвати людину з правами, рівними вашим або вищими")
     if role.long_session and not has_contact:
         raise ValidationError(
-            f"Посада «{role.label_uk}» входить за паролем — вкажіть телефон або пошту"
+            f"Посада «{role.label_uk}» входить за паролем - вкажіть телефон або пошту"
         )
 
 
@@ -208,7 +208,7 @@ async def _rights_source(
     be refused one «як у Зварник» that grants the very same two rights.
     """
     if from_post is not None and from_worker is not None:
-        raise ValidationError("Оберіть одне джерело прав — посаду або людину, не обидва")
+        raise ValidationError("Оберіть одне джерело прав - посаду або людину, не обидва")
     if from_post is None and from_worker is None:
         return None
 
@@ -224,7 +224,7 @@ async def _rights_source(
         ).scalar_one_or_none()
         role = get_role(spec.default_role_code) if spec and spec.default_role_code else None
         if spec is None or role is None:
-            raise NotFoundError("Такої посади немає в довіднику — оновіть сторінку")
+            raise NotFoundError("Такої посади немає в довіднику - оновіть сторінку")
         source = _RightsSource(
             label=f"посади «{spec.label_uk}»",
             role_code=role.code,
@@ -236,7 +236,7 @@ async def _rights_source(
         ).scalar_one_or_none()
         role = get_role(person.system_role) if person is not None else None
         if person is None or person.archived_at is not None or role is None:
-            raise NotFoundError("Цієї людини немає серед тих, хто працює — оновіть сторінку")
+            raise NotFoundError("Цієї людини немає серед тих, хто працює - оновіть сторінку")
         source = _RightsSource(
             label=f"«{person.full_name}»",
             role_code=role.code,
@@ -246,7 +246,7 @@ async def _rights_source(
     actor_rank = role_rank(actor.system_role)
     if role.rank > actor_rank or (role.rank == actor_rank and actor_rank < FULL_AUTHORITY_RANK):
         raise ForbiddenError(
-            f"Права {source.label} стоять на рівні {role.rank} — не нижче за ваш. "
+            f"Права {source.label} стоять на рівні {role.rank} - не нижче за ваш. "
             "Оберіть інше джерело прав або попросіть того, хто стоїть вище."
         )
     held = set(permissions_for(actor)) | set(permissions_for_role(DEFAULT_ROLE_CODE))
@@ -261,7 +261,7 @@ async def _rights_source(
     if keys and role.rank < SUPERVISOR_RANK:
         names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in keys)
         raise ForbiddenError(
-            f"«{names}» — ключ обслуговування, і посада нижче рівня {SUPERVISOR_RANK} "
+            f"«{names}» - ключ обслуговування, і посада нижче рівня {SUPERVISOR_RANK} "
             "його не отримає. Оберіть інше джерело прав."
         )
     return source
@@ -338,7 +338,7 @@ async def create_specialization(
     if existing:
         if existing.is_retired:
             raise ConflictError(
-                f"Посада «{existing.label_uk}» вже існує, але виведена з ужитку — поверніть її"
+                f"Посада «{existing.label_uk}» вже існує, але виведена з ужитку - поверніть її"
             )
         raise ConflictError(f"Посада «{existing.label_uk}» вже існує")
 
@@ -381,7 +381,7 @@ async def create_specialization(
             admin_name=current_user.full_name,
             action_type="Посади",
             description=(
-                f"Додано посаду «{label}» — {rights_text}; група: {group_label(group)}; "
+                f"Додано посаду «{label}» - {rights_text}; група: {group_label(group)}; "
                 f"ставка: {rate.label_uk}"
             ),
         )
@@ -419,7 +419,7 @@ async def create_specialization(
 # «Р-16» as amended 25.09.2026: the owner's «управляющие смены, директоры».
 RETIRE_REFUSAL = (
     "Вивести посаду з ужитку може керівник зміни або директор. "
-    "Надішліть запит — вони отримають сповіщення."
+    "Надішліть запит - вони отримають сповіщення."
 )
 
 
@@ -450,7 +450,7 @@ def may_retire_posts(actor: Worker) -> bool:
 def assert_post_below(actor: Worker, spec: Specialization) -> None:
     if not may_edit_post(actor, spec):
         raise ForbiddenError(
-            f"Посада «{spec.label_uk}» стоїть на рівні {post_rank(spec)} — не нижче за ваш. "
+            f"Посада «{spec.label_uk}» стоїть на рівні {post_rank(spec)} - не нижче за ваш. "
             "Її змінює той, хто стоїть вище."
         )
 
@@ -538,7 +538,7 @@ async def update_specialization_flags(
                 action_type="Посади",
                 description=(
                     f"Ставка: посада «{spec.label_uk}»: "
-                    f"{was.label_uk if was is not None else '—'} → {rate.label_uk}"
+                    f"{was.label_uk if was is not None else '-'} → {rate.label_uk}"
                 ),
             )
         )
@@ -550,10 +550,10 @@ async def update_specialization_flags(
     if trainee_days is not None and spec.trainee_days != trainee_days:
         if not spec.is_trainee:
             raise ValidationError(
-                f"Посада «{spec.label_uk}» не стажерська — днів стажування в неї немає"
+                f"Посада «{spec.label_uk}» не стажерська - днів стажування в неї немає"
             )
         if not TRAINEE_DAYS_MIN <= trainee_days <= TRAINEE_DAYS_MAX:
-            raise ValidationError(f"Днів стажування — від {TRAINEE_DAYS_MIN} до {TRAINEE_DAYS_MAX}")
+            raise ValidationError(f"Днів стажування - від {TRAINEE_DAYS_MIN} до {TRAINEE_DAYS_MAX}")
         db.add(
             AdminActionLog(
                 admin_name=current_user.full_name,
@@ -614,14 +614,14 @@ async def _apply_group_edits(
             )
             if spec.is_group_default:
                 spec.is_group_default = False
-                journal(f"Посада «{spec.label_uk}» більше не типова для групи — її перенесено")
+                journal(f"Посада «{spec.label_uk}» більше не типова для групи - її перенесено")
             spec.group_code = wanted
             changed = True
 
     if group_default is True and not spec.is_group_default:
         if spec.group_code is None:
             raise ValidationError(
-                "Спершу оберіть групу посади — типовою буває лише посада з групою"
+                "Спершу оберіть групу посади - типовою буває лише посада з групою"
             )
         if spec.group_code == MANAGEMENT_GROUP:
             raise ValidationError(
@@ -633,7 +633,7 @@ async def _apply_group_edits(
             )
         if spec.is_retired:
             raise ValidationError(
-                "Виведену з ужитку посаду не можна зробити типовою — спершу поверніть її в ужиток"
+                "Виведену з ужитку посаду не можна зробити типовою - спершу поверніть її в ужиток"
             )
         previous = (
             await db.execute(
@@ -675,7 +675,7 @@ async def reorder_specializations(
     """
     all_ids = set((await db.execute(select(Specialization.id))).scalars().all())
     if len(ordered_ids) != len(set(ordered_ids)) or set(ordered_ids) != all_ids:
-        raise ValidationError("Список посад застарів — оновіть сторінку і спробуйте ще раз")
+        raise ValidationError("Список посад застарів - оновіть сторінку і спробуйте ще раз")
 
     for position, spec_id in enumerate(ordered_ids, start=1):
         await db.execute(
@@ -698,7 +698,7 @@ async def reorder_specializations(
 # when a foreman narrows a table to a post the dictionary has retired since
 # («О-4», 19.09.2026), and two screens saying it two ways would read as two
 # different rules.
-RETIRED_POST = "Посаду «{label}» виведено з ужитку — призначати її не можна"
+RETIRED_POST = "Посаду «{label}» виведено з ужитку - призначати її не можна"
 
 
 # --------------------------------------------------------------------------
@@ -729,7 +729,7 @@ TRADE_DOOR_NO_TRADE = (
     "Посаду змінює бригадир або відділ кадрів."
 )
 TRADE_DOOR_OFF_SECTION = (
-    "{name} не з вашої ділянки — посаду йому змінює бригадир або відділ кадрів."
+    "{name} не з вашої ділянки - посаду йому змінює бригадир або відділ кадрів."
 )
 TRADE_DOOR_OTHER_POST = (
     "Ви призначаєте лише посади своєї ділянки: {labels}. "
@@ -746,7 +746,7 @@ OFFICE_DOOR_OFF_OFFICE = (
     "Перевести людину з посади цієї групи на іншу може керівник зміни, груп-лідер, директор або програміст."
 )
 TRADE_DOOR_SENIOR_POST = (
-    "Посаду «{label}» призначає бригадир або відділ кадрів — вона старша за робітничу."
+    "Посаду «{label}» призначає бригадир або відділ кадрів - вона старша за робітничу."
 )
 
 

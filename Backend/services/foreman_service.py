@@ -170,7 +170,7 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
         raise HTTPException(status_code=403, detail="Це зміна іншого бригадира")
 
     if shift.status in ("closed", "exported"):
-        raise ShiftStateError("Зміну вже здано — зміни неможливі")
+        raise ShiftStateError("Зміну вже здано - зміни неможливі")
 
     return shift
 
@@ -954,7 +954,7 @@ async def undo_promotion_password(db: AsyncSession, worker_id: int, chat: str) -
         worker,
         tasks,
         heading="Пароль відхилено",
-        how="Людина натиснула «Це не я» у Telegram — пароль знято, Telegram прив'язано "
+        how="Людина натиснула «Це не я» у Telegram - пароль знято, Telegram прив'язано "
         "назад, вхід без пароля знову відчинений лише їй.",
     )
     await db.commit()
@@ -1119,7 +1119,7 @@ async def _assert_marked_self(db: AsyncSession, shift: Shift, foreman: Worker) -
     if await management_row(db, foreman.id, shift.date) is not None:
         return
     raise ShiftStateError(
-        "Ви не відмітили себе — відмітьте, будь ласка, свою явку і здайте зміну ще раз"
+        "Ви не відмітили себе - відмітьте, будь ласка, свою явку і здайте зміну ще раз"
     )
 
 
@@ -1442,7 +1442,7 @@ async def close_shift_and_notify(
     # demoted the status -- after which the boot-time catch-up re-exported the
     # date as a second, partial file under the same Drive filename.
     if shift.status == "exported":
-        raise ShiftStateError("Зміну вже вивантажено у звіт — повторне закриття неможливе")
+        raise ShiftStateError("Зміну вже вивантажено у звіт - повторне закриття неможливе")
 
     now = datetime.now(KYIV_TZ)
     if shift.status in ["closed", "exported"] and shift.submitted_at:
@@ -1504,7 +1504,7 @@ async def close_shift_and_notify(
     # if the foreman had been deleted, closing the shift died with an AttributeError.
     if not foreman:
         logger.warning(
-            f"[ЗМІНА] Зміну {shift.id} закрито, але бригадира {shift.foreman_id} не знайдено — сповіщення пропущено"
+            f"[ЗМІНА] Зміну {shift.id} закрито, але бригадира {shift.foreman_id} не знайдено - сповіщення пропущено"
         )
         return summary
 
@@ -1517,7 +1517,7 @@ async def close_shift_and_notify(
             f"📋 <b>ВАШУ ЗМІНУ ЗДАНО</b>\n\n"
             f"Керівництво (<b>{escape_html(actor.full_name) if actor else ''}</b>) "
             f"здало ваш звіт за {shift.date.strftime('%d.%m.%Y')} замість вас.\n"
-            "Якщо в даних є помилка — відкрийте Панель Бригадира, натисніть "
+            "Якщо в даних є помилка - відкрийте Панель Бригадира, натисніть "
             "«Відкликати звіти», виправте та здайте повторно.",
         )
 
@@ -1582,11 +1582,11 @@ async def reopen_shift(
     was_exported = shift.status == "exported"
     if was_exported and not is_owner:
         raise ShiftStateError(
-            "Зміну вже вивантажено у звіт — відкликати може лише її бригадир. "
+            "Зміну вже вивантажено у звіт - відкликати може лише її бригадир. "
             "Розблокуйте день цілком у панелі керівника"
         )
     if shift.status == "draft":
-        raise ShiftStateError("Зміну ще не здано — відкликати нічого")
+        raise ShiftStateError("Зміну ще не здано - відкликати нічого")
 
     # Closed and never handed in is the self-mark's shift («ДФ-1»): nothing was
     # submitted, so «Відкликано звіт» would name a report nobody wrote. This is
@@ -1602,7 +1602,7 @@ async def reopen_shift(
         shift.reopened_at = now_kyiv()
     if was_exported:
         description = (
-            f"Відкликано вивантажений звіт (зміна #{shift.id}) у чернетку — "
+            f"Відкликано вивантажений звіт (зміна #{shift.id}) у чернетку - "
             f"потрібна корекція за {shift.date.strftime('%d.%m.%Y')}"
         )
     elif self_marked_only:
@@ -1666,8 +1666,8 @@ async def reopen_shift(
                 chat_ids,
                 f"✏️ <b>ЗВІТ ВІДКЛИКАНО ПІСЛЯ ВИВАНТАЖЕННЯ</b>\n\n"
                 f"Бригадир <b>{escape_html(current_user.full_name)}</b> відкликав свою зміну за "
-                f"{shift.date.strftime('%d.%m.%Y')} — табель за цей день уже був на Google Drive.\n\n"
-                f"<i>Після виправлення натисніть «Фінальне зведення дня» — буде створено "
+                f"{shift.date.strftime('%d.%m.%Y')} - табель за цей день уже був на Google Drive.\n\n"
+                f"<i>Після виправлення натисніть «Фінальне зведення дня» - буде створено "
                 f"новий файл (корекцію), а попередній позначено застарілим.</i>",
             )
 
@@ -1899,7 +1899,7 @@ async def _charge_shift_for_output(
         # No default warehouse is a schema-level impossibility today
         # (`uq_warehouses_default` plus a route that never unsets it), and
         # still not a reason to lose the shift's attendance over it.
-        logger.warning("[СКЛАД] Зміна %s: основний склад не визначено — не списано", shift.id)
+        logger.warning("[СКЛАД] Зміна %s: основний склад не визначено - не списано", shift.id)
         return
     author = warehouse_ledger.Party(foreman.id if foreman is not None else None, foreman_name)
 
@@ -1935,7 +1935,7 @@ async def _charge_shift_for_output(
             )
         except (InsufficientStockError, NotFoundError) as refusal:
             logger.warning(
-                "[СКЛАД] Зміна %s: матеріал %s не списано (%s) — %s",
+                "[СКЛАД] Зміна %s: матеріал %s не списано (%s) - %s",
                 shift.id,
                 material_id,
                 delta,
@@ -1948,7 +1948,7 @@ async def _charge_shift_for_output(
 # of it. The draft rule (fork f) still lets the author remove what he has not
 # submitted; once he has, the correction is a supervisor's (or the director's
 # day unlock), and this is what the author's replay is told.
-SUBMITTED_NO_REMOVALS = "Зміну вже здано — виправлення робить керівник зміни"
+SUBMITTED_NO_REMOVALS = "Зміну вже здано - виправлення робить керівник зміни"
 
 
 def _removals_refused(shift: Shift, actor: Worker) -> bool:
@@ -2021,7 +2021,7 @@ async def _own_entry_into_management(
         held.shift.last_activity_at = now_kyiv()
     else:
         logger.warning(
-            "[SYNC] Shift %s: dropped the holder's own replayed mark — his row %s in the "
+            "[SYNC] Shift %s: dropped the holder's own replayed mark - his row %s in the "
             "management shift %s is %s",
             shift.id,
             held.row.id,
@@ -2097,7 +2097,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
     off_roster = sorted(set(by_worker) - on_roster)
     if off_roster:
         logger.warning(
-            "[SYNC] Shift %s: dropped replayed attendance for %s — not on the "
+            "[SYNC] Shift %s: dropped replayed attendance for %s - not on the "
             "roster of foreman %s (hidden, archived, not started yet, or another trade)",
             shift.id,
             off_roster,
@@ -2270,7 +2270,7 @@ async def _delete_rows_the_payload_left_out(
             action_type="Явка",
             description=(
                 f"Повторна здача зміни #{shift.id} за {shift.date.strftime('%d.%m.%Y')}: "
-                f"знято відмітки, яких немає у новій здачі — {listed}"
+                f"знято відмітки, яких немає у новій здачі - {listed}"
             ),
         )
     )
@@ -2299,7 +2299,7 @@ async def _replace_shift_output(db: AsyncSession, shift: Shift, work_logs, forem
     dropped = sorted({w.worker_id for w in work_logs} - on_roster)
     if dropped:
         logger.warning(
-            "[SYNC] Shift %s: dropped replayed output for %s — not on the roster "
+            "[SYNC] Shift %s: dropped replayed output for %s - not on the roster "
             "of foreman %s (hidden, archived, not started yet, or another trade)",
             shift.id,
             dropped,
@@ -2685,7 +2685,7 @@ async def mark_everybody_present(db: AsyncSession, shift_id: int, actor: Worker)
             admin_name=actor.full_name,
             action_type="Явка",
             description=(
-                f"Скинув явку за {day}: усі присутні по 9 годин — {written} осіб"
+                f"Скинув явку за {day}: усі присутні по 9 годин - {written} осіб"
                 + (f", закріплених керівництвом не чіпав: {len(locked)}" if locked else "")
             ),
         )
@@ -2742,7 +2742,7 @@ async def clear_attendance(db: AsyncSession, shift_id: int, worker_id: int, acto
         ).scalar_one_or_none()
         if still_there is not None:
             raise AttendanceLockedError(
-                "Явку цього працівника закріпив керівник — зняти її може лише він"
+                "Явку цього працівника закріпив керівник - зняти її може лише він"
             )
         return
 

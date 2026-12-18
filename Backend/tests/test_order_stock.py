@@ -157,7 +157,7 @@ async def test_a_card_without_components_answers_unknown_and_names_it(
     assert data["missing"] == [bare.name]
     assert data["sentence"] == (
         f"Для {bare.name} не заповнено комплектуючі "
-        "(Батареї → картка → Комплектуючі) — перевірку не виконано"
+        "(Батареї → картка → Комплектуючі) - перевірку не виконано"
     )
 
 
@@ -177,7 +177,7 @@ async def test_a_short_shelf_refuses_the_placement_until_the_partner_says_so(
 
     refused = await place(client, auth_cookie, partner, items)
     assert refused.status_code == 409
-    assert refused.json()["detail"] == "Складу не вистачає — підтвердіть розміщення попри нестачу"
+    assert refused.json()["detail"] == "Складу не вистачає - підтвердіть розміщення попри нестачу"
     assert (await db.execute(select(ProductionOrder))).scalars().all() == []
 
     placed = await place(client, auth_cookie, partner, items, acknowledge_short=True)

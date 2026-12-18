@@ -159,7 +159,7 @@ def table_message(table_label: str, detail: str) -> str:
 def shift_message(lines: list[tuple[str, str]]) -> str:
     """The shift start's one message: a line per dark table, then the errand."""
     rows = "\n".join(
-        f"• «{html.escape(label)}» — {html.escape(_without_prefix(short))}"
+        f"• «{html.escape(label)}» - {html.escape(_without_prefix(short))}"
         for label, short in lines
     )
     return (

@@ -63,8 +63,8 @@ test('a wedge scan at welding is credited to the bound worker, a repeat is refus
     await expect(feedback).toContainText(serialForPeople(blank));
     await expect(feedback).toContainText(
         'Цей номер ще не зібрано: етикетку надруковано, але на столі збирання її не сканували. ' +
-            'Відскануйте пакет на столі збирання — і поверніться сюди. ' +
-            'Якщо номер набрано помилково — перевірте етикетку.',
+            'Відскануйте пакет на столі збирання - і поверніться сюди. ' +
+            'Якщо номер набрано помилково - перевірте етикетку.',
     );
 
     // The other two go through the assembly bench, as a filled holder does.
@@ -82,8 +82,8 @@ test('a wedge scan at welding is credited to the bound worker, a repeat is refus
     await expect(feedback).toContainText(
         new RegExp(
             `Цей номер уже відсканований на цьому етапі о \\d{2}:\\d{2}, ${literal(welder.full_name)}\\. ` +
-                'Якщо це інший акумулятор — скануйте його власну етикетку; ' +
-                'якщо цей пішов на переробку — бригадир відкриває його на повторний прохід\\.',
+                'Якщо це інший акумулятор - скануйте його власну етикетку; ' +
+                'якщо цей пішов на переробку - бригадир відкриває його на повторний прохід\\.',
         ),
     );
 

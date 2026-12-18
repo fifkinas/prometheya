@@ -90,9 +90,10 @@ REGISTRATION_LABELS = {"офіційно": "official", "неофіційно": "
 CHANGE = re.compile(r"оформлення: '([^']*)' на '([^']*)'(?: з (\d\d\.\d\d\.\d{4}))?")
 CORRECTION = re.compile(r"оформлення '([^']*)': діє з (\d\d\.\d\d\.\d{4})")
 BEFORE = re.compile(r"\(було з (\d\d\.\d\d\.\d{4})\)")
-# «Скасувати останню зміну» (P-154 B2, act 3).
+# «Скасувати останню зміну» (P-154 B2, act 3). Lines written before 18.12.2026
+# carry the em dash, later ones a plain hyphen; a re-run reads both.
 CANCEL = re.compile(
-    r"оформлення: скасовано зміну на '([^']*)' з \d\d\.\d\d\.\d{4} — знову '([^']*)'"
+    r"оформлення: скасовано зміну на '([^']*)' з \d\d\.\d\d\.\d{4} [—-] знову '([^']*)'"
 )
 REGISTRATION = re.compile(r", оформлення: ([^,']+)$")
 

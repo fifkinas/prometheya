@@ -230,7 +230,7 @@ async def test_a_run_over_what_the_order_needs_is_refused_with_the_number(db, pr
 
     assert refused.value.code == "run_over_order"
     assert refused.value.detail == (
-        f"Замовленню № {order.id} потрібно ще 3 шт. «{card.name}» — більше за ним не друкуємо. "
+        f"Замовленню № {order.id} потрібно ще 3 шт. «{card.name}» - більше за ним не друкуємо. "
         "Надрукуйте 3 або зверніться до керівника зміни чи старшого."
     )
     assert printer == []
@@ -252,8 +252,8 @@ async def test_a_fully_printed_order_refuses_a_run_and_names_whom_to_ask(db, pri
 
     assert refused.value.code == "order_item_full"
     assert refused.value.detail == (
-        f"Замовлення № {order.id} закрито для друку: «{card.name}» надруковано повністю — "
-        "2 з 2. Потрібно більше — зверніться до керівника зміни або старшого."
+        f"Замовлення № {order.id} закрито для друку: «{card.name}» надруковано повністю - "
+        "2 з 2. Потрібно більше - зверніться до керівника зміни або старшого."
     )
     assert printer == []
 
@@ -541,7 +541,7 @@ async def test_an_article_the_order_does_not_hold_is_refused(db, printer):
         await production.create_units(db, table.code, other.id, 1, order_id=order.id)
 
     assert refused.value.detail == (
-        f"У замовленні № {order.id} немає виробу «{other.name}» — "
+        f"У замовленні № {order.id} немає виробу «{other.name}» - "
         "виберіть позицію зі списку замовлення"
     )
 

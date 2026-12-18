@@ -57,7 +57,7 @@ _TYPED_RE = re.compile(r"[0-9]{1,10}")
 # The two refusals of a typed number, in the words the screens already show.
 # Here rather than in the services so `pad_serial` can raise them; the services
 # re-export them under the names their tests import.
-NOT_A_SERIAL = "Серійний номер — це десять цифр з етикетки виробу."
+NOT_A_SERIAL = "Серійний номер - це десять цифр з етикетки виробу."
 BAD_CHECK_DIGIT = (
     "Номер {serial} не пройшов перевірку контрольної цифри. "
     "Відскануйте етикетку ще раз або введіть номер уважно."

@@ -578,7 +578,7 @@ export default function PersonPageBody({
                                 min={todayLocalISO()}
                                 value={d.editData.starts_on ?? ''}
                                 onChange={(iso) => d.patchEdit({ starts_on: iso ?? '' })}
-                                hint="Людина в архіві до цього дня. Порожньо — вивести на роботу зараз"
+                                hint="Людина в архіві до цього дня. Порожньо - вивести на роботу зараз"
                             />
                         )}
 

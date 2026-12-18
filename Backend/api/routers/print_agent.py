@@ -58,7 +58,7 @@ AGENT_UNKNOWN_KEY_DETAIL = "Ключ агента не діє. Зареєстр�
 AGENT_BAD_CODE_DETAIL = (
     "Код реєстрації невірний або прострочений. Створіть новий у панелі: Принтери → Принтери столів."
 )
-AGENT_ENROLL_UNAVAILABLE_DETAIL = "Реєстрацію принтера зараз не виконати — спробуйте за хвилину."
+AGENT_ENROLL_UNAVAILABLE_DETAIL = "Реєстрацію принтера зараз не виконати - спробуйте за хвилину."
 
 
 def agent_transport_gate(request: Request) -> None:

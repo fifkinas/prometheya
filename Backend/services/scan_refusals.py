@@ -477,16 +477,16 @@ async def keep(
 # The panel's own bound, the one every period read here has («Ж-6», «Р-21»).
 PERIOD_MAX_DAYS = production.MAX_RANGE_DAYS
 PERIOD_TOO_LONG = (
-    f"Період не більше {PERIOD_MAX_DAYS} днів — оберіть коротший проміжок "
+    f"Період не більше {PERIOD_MAX_DAYS} днів - оберіть коротший проміжок "
     "або вивантажте кілька файлів"
 )
 PERIOD_REVERSED = "Початкова дата пізніша за кінцеву"
-UNKNOWN_REASON = "Такого класу відмов немає — оберіть клас зі списку"
+UNKNOWN_REASON = "Такого класу відмов немає - оберіть клас зі списку"
 # The rows the panel draws at most; the totals always cover the whole period.
 ROW_CAP = 500
 # The workbook's ceiling: past it the period is too wide for one file.
 EXPORT_CAP = 20_000
-EXPORT_TOO_MANY = "За цей період понад {cap} відмов — оберіть коротший проміжок або звузьте фільтр"
+EXPORT_TOO_MANY = "За цей період понад {cap} відмов - оберіть коротший проміжок або звузьте фільтр"
 
 # The class and the door in the floor's words, for the workbook. The panel
 # keeps its own copy in `features/production/refusals.ts`.

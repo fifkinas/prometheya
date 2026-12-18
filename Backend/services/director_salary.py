@@ -96,14 +96,14 @@ def _write_premiums(
     for receipt in premiums:
         ws.write_string(row, 0, receipt.full_name, left)
         ws.write_string(row, 1, receipt.post, cell)
-        ws.write_string(row, 2, f"{receipt.date_from:%d.%m.%Y}–{receipt.date_to:%d.%m.%Y}", cell)
+        ws.write_string(row, 2, f"{receipt.date_from:%d.%m.%Y}-{receipt.date_to:%d.%m.%Y}", cell)
         ws.write_number(row, 3, receipt.days_count, cell)
         ws.write_number(row, 4, float(receipt.percent), percent_format)
         ws.write_number(row, 5, float(receipt.base_amount), signed_format)
         ws.write_number(row, 6, float(receipt.coefficient), coefficient_format)
         ws.write_number(row, 7, float(receipt.amount), money_format)
         ws.write_datetime(row, 8, receipt.paid_on, date_format)
-        ws.write_string(row, 9, receipt.paid_by or "—", cell)
+        ws.write_string(row, 9, receipt.paid_by or "-", cell)
         row += 1
     if premiums:
         ws.write_string(row, 0, "ВСЬОГО:", total_format)
@@ -320,7 +320,7 @@ def _amounts_in_period(pricing: Pricing, rate_id: int, start: date, end: date) -
     parts = [per_hour(in_force)]
     for valid_from, amount in pricing.amounts.get(rate_id, []):
         if start < valid_from <= end and amount != in_force:
-            parts.append(f"з {valid_from:%d.%m.%Y} — {per_hour(amount)}")
+            parts.append(f"з {valid_from:%d.%m.%Y} - {per_hour(amount)}")
             in_force = amount
     return ", ".join(parts)
 
@@ -365,7 +365,7 @@ async def _pricing_note(
 
 def _report_stamp(note: str, generated_by: Worker | None) -> str:
     """The line printed under the title: what this copy was priced with, who, when."""
-    who = f" — {generated_by.full_name}" if generated_by is not None else ""
+    who = f" - {generated_by.full_name}" if generated_by is not None else ""
     return f"{note} Сформовано {now_kyiv():%d.%m.%Y %H:%M}{who}"
 
 
@@ -447,7 +447,7 @@ def _premium_only_rows(paid: list[premium.PaidPremium], people: dict) -> list[di
                 "Працівник": receipt.full_name,
                 "Спеціалізація": receipt.post,
                 "Всього год": 0.0,
-                f"Ставка, {PER_HOUR}": "—",
+                f"Ставка, {PER_HOUR}": "-",
                 "Зароблено, ₴": 0.0,
                 PREMIUM_COLUMN: 0.0,
                 "_Посада": receipt.post,

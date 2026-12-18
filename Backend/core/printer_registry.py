@@ -257,7 +257,7 @@ async def refresh_printers(db: AsyncSession) -> None:
         return
 
     if not printer_rows:
-        logger.warning("[ПРИНТЕРИ] Таблиця принтерів порожня — працюємо за картою з образу")
+        logger.warning("[ПРИНТЕРИ] Таблиця принтерів порожня - працюємо за картою з образу")
         return
 
     _printers.clear()

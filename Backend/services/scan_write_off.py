@@ -74,7 +74,7 @@ ZERO = Decimal(0)
 # reads too (`stock_prediction`), and what a person compares a day against.
 SUMMARY_DAYS_MAX = 31
 
-SKIP_JOURNAL = "Списання за сканами увімкнено — книга бригадира склад не списує (зміна #{shift})"
+SKIP_JOURNAL = "Списання за сканами увімкнено - книга бригадира склад не списує (зміна #{shift})"
 
 # Who a scan write-off names when the scan carried nobody (a pack scanned
 # from a station with no worker signed in).
@@ -170,7 +170,7 @@ async def write_off_unit(
         # rule that a scan is never refused over the warehouse holds in this
         # code too, not only in the schema: the pack is recorded, nothing is
         # written off, and the log says why.
-        logger.warning("[СКЛАД] Виріб %s: основний склад не визначено — не списано", unit.serial)
+        logger.warning("[СКЛАД] Виріб %s: основний склад не визначено - не списано", unit.serial)
         return []
     who = warehouse_ledger.party(actor, SCAN_ACTOR)
     short: list[str] = []
@@ -195,7 +195,7 @@ async def write_off_unit(
         if taken < wanted:
             gap = (
                 f"списано {quantity_words(taken)} з {quantity_words(wanted)} {unit_word}"
-                f" — на складі {quantity_words(on_shelf)}"
+                f" - на складі {quantity_words(on_shelf)}"
             )
             comment = f"{comment}; {gap}"
             short.append(f"{name}: {gap}")
@@ -213,7 +213,7 @@ async def write_off_unit(
             unit_id=unit.id,
         )
     if short:
-        logger.warning("[СКЛАД] Виріб %s: не вистачило — %s", unit.serial, "; ".join(short))
+        logger.warning("[СКЛАД] Виріб %s: не вистачило - %s", unit.serial, "; ".join(short))
     return short
 
 

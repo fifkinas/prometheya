@@ -245,7 +245,7 @@ describe('WorkerPaymentsPanel', () => {
 
         await pick('04.08.2026');
         await openTally();
-        expect(screen.getByText('Порожньо — кожен день за своєю ставкою')).toBeInTheDocument();
+        expect(screen.getByText('Порожньо - кожен день за своєю ставкою')).toBeInTheDocument();
         expect(payBar(1)).toBeEnabled();
     });
 
@@ -968,7 +968,7 @@ describe('the calendar is the picker («Щ-7»)', () => {
             ...PAID,
             days: 2,
             total_amount: 2440,
-            period: '03.08.2026–06.08.2026',
+            period: '03.08.2026-06.08.2026',
             days_phrase: '03.08, 06.08.2026',
             rates: 'ставки: Висока 180 ₴/год × 16 год',
         });

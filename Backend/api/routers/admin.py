@@ -2572,7 +2572,7 @@ async def upload_worker_photo(
     """
     raw = await photo.read(MAX_PHOTO_BYTES + 1)
     if len(raw) > MAX_PHOTO_BYTES:
-        raise HTTPException(status_code=413, detail="Файл завеликий — оберіть фото до 10 МБ")
+        raise HTTPException(status_code=413, detail="Файл завеликий - оберіть фото до 10 МБ")
     if not raw:
         raise HTTPException(status_code=422, detail="Файл порожній")
 

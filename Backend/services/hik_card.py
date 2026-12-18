@@ -50,7 +50,7 @@ from services.spec_order import name_sort_key, spec_priority_map, spec_rank, wor
 # The sentence the card shows where the switch would need keys -- one sentence,
 # the repair named, no wizard.
 NO_KEYS_SENTENCE = (
-    "Ключі HIK_APP_KEY / HIK_SECRET_KEY не задані — додайте їх у GitHub Secrets і зробіть деплой"
+    "Ключі HIK_APP_KEY / HIK_SECRET_KEY не задані - додайте їх у GitHub Secrets і зробіть деплой"
 )
 QUARANTINE_SENTENCE = hik_sync.MESSAGES[hik_sync.QUARANTINE]
 AUTH_SENTENCE = hik_sync.MESSAGES[hik_sync.AUTH_ERROR]
@@ -59,7 +59,7 @@ AUTH_SENTENCE = hik_sync.MESSAGES[hik_sync.AUTH_ERROR]
 # `last_error`; the Excel import's sentence of 17.10.2026 is the one observed.
 CAP_PHRASES: tuple[str, ...] = ("максимальное количество людей",)
 CAP_POINTER = (
-    "Ліцензія або звільнене місце в порталі — див. docs/hik-connect.md, «Ліцензія і ліміт»"
+    "Ліцензія або звільнене місце в порталі - див. docs/hik-connect.md, «Ліцензія і ліміт»"
 )
 # The person card's words for the same refusal (design C3): the portal's own
 # sentence is Russian and long; the card names the cause in one clause.

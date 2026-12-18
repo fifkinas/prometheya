@@ -239,7 +239,7 @@ def normalise_name(text: str) -> str:
     The sentence is the person's to read, so it is Ukrainian.
     """
     if "\n" in text or "\r" in text:
-        raise ValueError("Артикул — один рядок: приберіть перенос рядка")
+        raise ValueError("Артикул - один рядок: приберіть перенос рядка")
     return " ".join(text.split())
 
 
@@ -254,9 +254,9 @@ def name_problem(name: str) -> str | None:
     if not name:
         return "Введіть артикул батареї"
     if len(name) > NAME_MAX:
-        return f"Артикул — не довше {NAME_MAX} символів, а тут {len(name)}. Скоротіть його"
+        return f"Артикул - не довше {NAME_MAX} символів, а тут {len(name)}. Скоротіть його"
     if not name.isprintable():
-        return "В артикулі є невидимий символ — введіть його заново з клавіатури"
+        return "В артикулі є невидимий символ - введіть його заново з клавіатури"
     return None
 
 

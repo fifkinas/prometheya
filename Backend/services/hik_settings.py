@@ -80,7 +80,7 @@ async def load(db: AsyncSession) -> HikSettings | None:
 
 def _named(name: str | None, value: str | None) -> str:
     """How a pick reads in the journal: the portal's name, else its id, else a dash."""
-    return name or value or "—"
+    return name or value or "-"
 
 
 async def set_settings(
@@ -129,7 +129,7 @@ async def set_settings(
             admin_name=actor.full_name,
             action_type=JOURNAL_ACTION,
             description=(
-                f"Hik-Connect: налаштування — департамент "
+                f"Hik-Connect: налаштування - департамент "
                 f"«{_named(department_name, department_id)}», архів "
                 f"«{_named(archive_department_name, archive_department_id)}», "
                 f"синхронізація {state}"

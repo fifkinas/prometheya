@@ -188,7 +188,7 @@ function check(kind: Exclude<Answer, 'hold'>, due: string | null) {
             lines: SHORT_LINES,
             missing: [],
             short_words: 'Комірка EVE 50E, Балансувальний провід',
-            sentence: 'Не вистачає: Комірка EVE 50E — 16 200 шт, Балансувальний провід — 400 шт',
+            sentence: 'Не вистачає: Комірка EVE 50E - 16 200 шт, Балансувальний провід - 400 шт',
             eta: eta(early ? AT : null),
             queue,
         };
@@ -201,7 +201,7 @@ function check(kind: Exclude<Answer, 'hold'>, due: string | null) {
             lines: [],
             missing,
             short_words: '',
-            sentence: `Для ${missing.join(', ')} не заповнено комплектуючі (Батареї → картка → Комплектуючі) — перевірку не виконано`,
+            sentence: `Для ${missing.join(', ')} не заповнено комплектуючі (Батареї → картка → Комплектуючі) - перевірку не виконано`,
             eta: eta(early ? AT : null),
             queue,
         };
@@ -451,7 +451,7 @@ function record(name: string, lines: string[]): void {
 }
 
 test.beforeAll(() => {
-    writeFileSync(FIT, `# order-form fit — ${new Date().toISOString()}\n\n`, { flag: 'a' });
+    writeFileSync(FIT, `# order-form fit - ${new Date().toISOString()}\n\n`, { flag: 'a' });
 });
 
 test.describe('before: the form as it was, 375 with a short shelf', () => {
@@ -698,14 +698,14 @@ async function shoot(
         `page sideways overflow: ${m.page}px`,
         `spills: ${m.spills.join(' | ') || 'none'}`,
         `smallest text: ${m.smallest.size}px «${m.smallest.text}»`,
-        `press «${press.text}» at ${press.top}–${press.bottom}px, viewport ${press.vh}px, ${
+        `press «${press.text}» at ${press.top}-${press.bottom}px, viewport ${press.vh}px, ${
             press.bottom <= press.vh && press.top >= 0 ? 'inside' : 'OUTSIDE'
         } the first screen; card ${press.sticky}, top ${press.cardTop}px`,
-        `shelf sentence «${press.sentence}» ends at ${press.sentenceBottom}px — ${
+        `shelf sentence «${press.sentence}» ends at ${press.sentenceBottom}px - ${
             covered ? 'COVERED by the press card' : 'clear of the press card'
         }`,
         press.warning
-            ? `term warning at the press «${press.warning.text}» at ${press.warning.top}–${press.warning.bottom}px, ${
+            ? `term warning at the press «${press.warning.text}» at ${press.warning.top}-${press.warning.bottom}px, ${
                   press.warning.top >= 0 && press.warning.bottom <= press.vh ? 'inside' : 'OUTSIDE'
               } the first screen`
             : 'term warning at the press: none',

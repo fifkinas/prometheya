@@ -322,7 +322,7 @@ async def test_somebody_with_a_password_is_sent_to_it(
     resp = await client.post(PROMOTION_PASSWORD, json=_pw(welder), headers=phone)
 
     assert resp.status_code == 409
-    assert resp.json()["detail"] == "Пароль уже є — увійдіть з ним"
+    assert resp.json()["detail"] == "Пароль уже є - увійдіть з ним"
 
 
 async def test_the_keepers_are_told_of_the_password(

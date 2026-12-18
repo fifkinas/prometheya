@@ -67,7 +67,7 @@ NOT_CONFIGURED = "Вебхук не налаштовано: на сервері 
 BAD_SIGNATURE = "Підпис вебхука відсутній, невірний або застарілий"
 QUARANTINED = "Резервний сервер (QUARANTINE=1) події прохідної не приймає"
 BAD_HANDSHAKE = "Перевірка вебхука: потрібні свіжий час (цифри) і простий номер пакета"
-TOO_LARGE = "Тіло вебхука завелике — до 64 КБ"
+TOO_LARGE = "Тіло вебхука завелике - до 64 КБ"
 BAD_DATE = "Невірний формат дати. Очікується РРРР-ММ-ДД"
 
 _webhook_rate = Depends(RateLimit("hik_webhook", limit=600, window=60))
@@ -198,7 +198,7 @@ async def import_export(
     raw = await file.read(door_ingest.IMPORT_LIMIT_BYTES + 1)
     if len(raw) > door_ingest.IMPORT_LIMIT_BYTES:
         raise HTTPException(
-            status_code=413, detail="Файл завеликий — до 5 МБ; вивантажте коротший період"
+            status_code=413, detail="Файл завеликий - до 5 МБ; вивантажте коротший період"
         )
     result = await door_ingest.import_file(
         db, raw, file.filename or "файл", current_user.full_name, dry_run=dry_run
@@ -236,7 +236,7 @@ async def worker_days(
         raise HTTPException(status_code=422, detail="Кінець періоду раніше за початок")
     if (until - since).days + 1 > DOSSIER_MAX_DAYS:
         raise HTTPException(
-            status_code=422, detail=f"Період — до {DOSSIER_MAX_DAYS} днів; оберіть коротший"
+            status_code=422, detail=f"Період - до {DOSSIER_MAX_DAYS} днів; оберіть коротший"
         )
     return {"status": "success", "data": await presence.worker_days(db, worker_id, since, until)}
 

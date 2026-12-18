@@ -259,7 +259,7 @@ class TestSlotTempo:
 
     def test_the_message_is_the_plans(self):
         assert CONSTRAINT_MESSAGES[self.NAME] == (
-            "Темп мовлення цього оголошення — від 60 до 110 %, або порожньо (як загальний)"
+            "Темп мовлення цього оголошення - від 60 до 110 %, або порожньо (як загальний)"
         )
 
     async def test_the_repair_clamps_into_the_range_and_leaves_the_rest(self, db, slot):
@@ -410,7 +410,7 @@ class TestArchiveReasonAndTrialOutcome:
     def test_the_messages_are_the_plans(self):
         # «Ш-6» added the third reason, and its sentence with it.
         assert CONSTRAINT_MESSAGES[self.REASON] == (
-            "Причина архівації — «звільнено», «не пройшов стажування» або «дубль реєстрації»"
+            "Причина архівації - «звільнено», «не пройшов стажування» або «дубль реєстрації»"
         )
         assert CONSTRAINT_MESSAGES[self.REASON_ARCHIVED] == (
             "Причину архівації вказують лише для архівованого працівника"
@@ -419,7 +419,7 @@ class TestArchiveReasonAndTrialOutcome:
         # «Э-2» added the third result, and the number of days it carries.
         assert CONSTRAINT_MESSAGES[self.RESOLVED] == (
             "Стажування закривають разом: хто, коли і результат; посаду вказують, "
-            "якщо стажера підвищено, а кількість днів — якщо стажування продовжено"
+            "якщо стажера підвищено, а кількість днів - якщо стажування продовжено"
         )
 
     async def test_the_repair_reads_the_words_a_person_types(self, db, make_worker):
@@ -556,7 +556,7 @@ class TestNotificationPrefs:
 
     def test_the_message_is_the_plans(self):
         assert CONSTRAINT_MESSAGES[self.NAME] == (
-            "Режим сповіщень — «усі», «лише важливі» або «вимкнено»"
+            "Режим сповіщень - «усі», «лише важливі» або «вимкнено»"
         )
 
     async def test_the_repair(self, db, make_worker):

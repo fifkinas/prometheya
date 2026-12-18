@@ -168,10 +168,10 @@ export function traineePostHint(
     if (!postIsTrainee || current === null) return null;
     if (current === 'trainee') {
         return suggested
-            ? 'Посада стажерська — оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.'
+            ? 'Посада стажерська - оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.'
             : null;
     }
-    return `Посада стажерська, а оформлення — «${EMPLOYMENT_LABELS[current]}». Це дозволено.`;
+    return `Посада стажерська, а оформлення - «${EMPLOYMENT_LABELS[current]}». Це дозволено.`;
 }
 
 /**
@@ -234,7 +234,7 @@ export function periodButtonLabel(chosen: readonly EmploymentFilter[]): string {
 
 /** Said under the toggles once one is ticked — what the file holds and why. */
 export const EMPLOYMENT_FILTER_HINT =
-    'У файлі лише ті, хто того дня мав одне з обраних оформлень; хто змінив його пізніше — позначено у «Примітці».';
+    'У файлі лише ті, хто того дня мав одне з обраних оформлень; хто змінив його пізніше - позначено у «Примітці».';
 
 /** The run before the current «Оформлення» (P-154 B3); `since` null before the records. */
 export interface EmploymentPrevious {
@@ -280,7 +280,7 @@ export function sinceShiftHint(saved: string | null, typed: string | null): stri
     if (!Number.isFinite(days) || days === 0) return null;
     const count = Math.abs(days);
     return (
-        `Було з ${formatFullDate(saved)} — стане з ${formatFullDate(typed)}: ` +
+        `Було з ${formatFullDate(saved)} - стане з ${formatFullDate(typed)}: ` +
         `на ${count} ${plural(count, 'день', 'дні', 'днів')} ${days < 0 ? 'раніше' : 'пізніше'}`
     );
 }

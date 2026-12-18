@@ -169,9 +169,9 @@ def _route(flags: dict[str, bool]) -> Route:
 
 
 def _customer(value: str | None) -> str:
-    customer = _text(value, CUSTOMER_MAX, f"Замовник — до {CUSTOMER_MAX} символів", "customer")
+    customer = _text(value, CUSTOMER_MAX, f"Замовник - до {CUSTOMER_MAX} символів", "customer")
     if not customer:
-        raise ValidationError("Вкажіть замовника — від кого це замовлення", extra=where("customer"))
+        raise ValidationError("Вкажіть замовника - від кого це замовлення", extra=where("customer"))
     return customer
 
 
@@ -179,14 +179,14 @@ def _external_number(value: str | None) -> str | None:
     number = _text(
         value,
         EXTERNAL_NUMBER_MAX,
-        f"Номер замовника — до {EXTERNAL_NUMBER_MAX} символів",
+        f"Номер замовника - до {EXTERNAL_NUMBER_MAX} символів",
         "external_number",
     )
     return number or None
 
 
 def _note(value: str | None) -> str:
-    return _text(value, NOTE_MAX, f"Примітка — до {NOTE_MAX} символів", "note")
+    return _text(value, NOTE_MAX, f"Примітка - до {NOTE_MAX} символів", "note")
 
 
 def _due(value: date | None) -> date | None:
@@ -207,13 +207,13 @@ async def _checked_items(
     for battery_id, quantity in items:
         if battery_id in seen:
             raise ValidationError(
-                "Цей виріб уже є в замовленні — змініть кількість у його рядку",
+                "Цей виріб уже є в замовленні - змініть кількість у його рядку",
                 extra=where("items", battery_id),
             )
         seen.add(battery_id)
         if not 1 <= quantity <= QUANTITY_MAX:
             raise ValidationError(
-                "Кількість у позиції — від 1 до 100 000", extra=where("items", battery_id)
+                "Кількість у позиції - від 1 до 100 000", extra=where("items", battery_id)
             )
     cards = (
         (await db.execute(select(BatteryConfig).where(BatteryConfig.id.in_(seen)))).scalars().all()
@@ -222,7 +222,7 @@ async def _checked_items(
     missing = next((battery_id for battery_id, _ in items if battery_id not in found), None)
     if missing is not None:
         raise NotFoundError(
-            "Виріб не знайдено — оновіть сторінку і оберіть його ще раз",
+            "Виріб не знайдено - оновіть сторінку і оберіть його ще раз",
             extra=where("items", missing),
         )
     return found
@@ -248,15 +248,15 @@ async def _locked_order(db: AsyncSession, order_id: int) -> ProductionOrder:
         )
     ).scalar_one_or_none()
     if order is None:
-        raise NotFoundError("Замовлення не знайдено — можливо, його номер змінився. Оновіть список")
+        raise NotFoundError("Замовлення не знайдено - можливо, його номер змінився. Оновіть список")
     return order
 
 
 def _assert_placed(order: ProductionOrder) -> None:
     if order.status == "shipped":
-        raise ConflictError("Замовлення вже відвантажено — зміни неможливі, оформіть нове")
+        raise ConflictError("Замовлення вже відвантажено - зміни неможливі, оформіть нове")
     if order.status == "cancelled":
-        raise ConflictError("Замовлення скасовано — зміни неможливі, оформіть нове")
+        raise ConflictError("Замовлення скасовано - зміни неможливі, оформіть нове")
 
 
 def _journal(db: AsyncSession, actor: Worker, description: str) -> None:
@@ -328,7 +328,7 @@ async def place_order(
     cards = await _checked_items(db, items)
     stock = await order_stock.check(db, _rows(items, cards))
     if stock["status"] == order_stock.SHORT and not acknowledge_short:
-        raise ConflictError("Складу не вистачає — підтвердіть розміщення попри нестачу")
+        raise ConflictError("Складу не вистачає - підтвердіть розміщення попри нестачу")
 
     now = now_kyiv()
     inserted = (
@@ -417,7 +417,7 @@ async def place_order(
 
 
 ONE_PRESS_KEY = "uq_production_orders_client_token"
-ALREADY_PLACED = "Це замовлення вже розміщено — оновіть список"
+ALREADY_PLACED = "Це замовлення вже розміщено - оновіть список"
 
 
 async def _placed_by_token(db: AsyncSession, actor: Worker, token: str) -> ProductionOrder | None:
@@ -492,12 +492,12 @@ async def update_order(
     """
     order = await _locked_order(db, order_id)
     if order.status == "cancelled":
-        raise ConflictError("Замовлення скасовано — зміни неможливі, оформіть нове")
+        raise ConflictError("Замовлення скасовано - зміни неможливі, оформіть нове")
     continuing = order.status == "shipped"
     customer = _customer(customer)
     external = _external_number(external_number)
     note_text = _note(note)
-    reason = _text(change_note, REASON_MAX, f"Пояснення до зміни — до {REASON_MAX} символів")
+    reason = _text(change_note, REASON_MAX, f"Пояснення до зміни - до {REASON_MAX} символів")
     old_route = order_route(order)
     new_route = _route(route) if route is not None else old_route
     cards = await _checked_items(db, items)
@@ -514,7 +514,7 @@ async def update_order(
     kept_past = due_date is not None and due_date == order.due_date and due_date < today_kyiv()
     if continuing and kept_past:
         raise ValidationError(
-            f"Термін {day_words(due_date)} уже минув — вкажіть новий або приберіть його",
+            f"Термін {day_words(due_date)} уже минув - вкажіть новий або приберіть його",
             extra=where("due_date"),
         )
     if due_date != order.due_date:
@@ -544,7 +544,7 @@ async def update_order(
         new_quantity = wanted.get(battery_id)
         if new_quantity is None and item.id in with_rows:
             raise ConflictError(
-                f"Для {article(item)} вже є відправки — прибрати виріб із замовлення не можна",
+                f"Для {article(item)} вже є відправки - прибрати виріб із замовлення не можна",
                 extra=where("items", battery_id),
             )
         n_sent = sent.get(item.id, 0)
@@ -558,12 +558,12 @@ async def update_order(
         new_quantity = wanted.get(battery_id)
         if new_quantity is None and n:
             raise ConflictError(
-                f"Для {article(item)} вже виготовлено {n} — прибрати виріб із замовлення не можна",
+                f"Для {article(item)} вже виготовлено {n} - прибрати виріб із замовлення не можна",
                 extra=where("items", battery_id),
             )
         if new_quantity is not None and new_quantity < n:
             raise ConflictError(
-                f"Для {article(item)} вже виготовлено {n} — менше вказати не можна",
+                f"Для {article(item)} вже виготовлено {n} - менше вказати не можна",
                 extra=where("items", battery_id),
             )
     for battery_id, item in current.items():
@@ -610,7 +610,7 @@ async def update_order(
             raise ValidationError(CONTINUE_OWES_NOTHING, extra=where("items"))
         changes.insert(0, {"field": "status", "old": "shipped", "new": "placed"})
     if not changes:
-        raise ValidationError("Нічого не змінено — виправте кількість, термін чи примітку")
+        raise ValidationError("Нічого не змінено - виправте кількість, термін чи примітку")
 
     order.customer = customer
     order.external_number = external
@@ -714,7 +714,7 @@ async def set_shortage(
     Both empty clears it. The date may not be in the past: a promise already
     broken is not a promise to write down.
     """
-    text = _text(note, SHORTAGE_NOTE_MAX, f"Примітка до нестачі — до {SHORTAGE_NOTE_MAX} символів")
+    text = _text(note, SHORTAGE_NOTE_MAX, f"Примітка до нестачі - до {SHORTAGE_NOTE_MAX} символів")
     if eta is not None and eta < today_kyiv():
         raise ValidationError("Дата довезення не може бути в минулому")
     order = await _locked_order(db, order_id)
@@ -817,7 +817,7 @@ async def cancel_order(
     """
     if cancel_kind != CANCEL_OTHER and cancel_kind not in CANCEL_PHRASES:
         raise ValidationError("Оберіть причину скасування зі списку")
-    text = _text(reason, REASON_MAX, f"Причина — до {REASON_MAX} символів")
+    text = _text(reason, REASON_MAX, f"Причина - до {REASON_MAX} символів")
     text = text or CANCEL_PHRASES.get(cancel_kind, "")
     if not text:
         raise ValidationError("Вкажіть причину скасування")
@@ -832,7 +832,7 @@ async def cancel_order(
         made = sum((await live_units(db, order.id)).values())
         if made:
             raise ConflictError(
-                f"За замовленням уже виготовлено {made} шт — скасувати його тепер можуть "
+                f"За замовленням уже виготовлено {made} шт - скасувати його тепер можуть "
                 "лише керівник зміни, директор і програміст"
             )
 
@@ -912,7 +912,7 @@ async def ship_order(
         f"<b>Замовлення {order_title(order)} відвантажено</b> ({html.escape(order.customer)}), "
         f"відправка № {truck.number}\n"
         f"Відвантажив(ла): {html.escape(actor.full_name)}\n"
-        f"{html.escape(_items_line(order))} — разом {total} шт",
+        f"{html.escape(_items_line(order))} - разом {total} шт",
         background_tasks,
     )
     return order
@@ -927,7 +927,7 @@ async def ship_order(
 
 SHIPMENT_NOTE_MAX = 300
 VOID_REASON_MAX = 300
-CLOSED_BY_CORRECTION = "усе замовлене відправлено — замовлення закрито"
+CLOSED_BY_CORRECTION = "усе замовлене відправлено - замовлення закрито"
 
 
 def _close(order: ProductionOrder, actor: Worker, stage: str, at: datetime | None = None) -> None:
@@ -1061,7 +1061,7 @@ WAYBILL_MAX = 40
 # written while it is loaded, and a refused press at the gate is worse than a
 # visible debt («ТТН не додано»). Setting this True makes it a refusal.
 WAYBILL_REQUIRED = False
-WAYBILL_MISSING = "Вкажіть номер ТТН — без нього відправку не записано"
+WAYBILL_MISSING = "Вкажіть номер ТТН - без нього відправку не записано"
 TRUCK_NOT_FOUND = "Відправку не знайдено в цьому замовленні"
 
 
@@ -1069,7 +1069,7 @@ def _waybill(value: str | None) -> str | None:
     """The waybill number as typed, trimmed; blank is none."""
     number = (value or "").strip()
     if len(number) > WAYBILL_MAX:
-        raise ValidationError(f"Номер ТТН — до {WAYBILL_MAX} символів")
+        raise ValidationError(f"Номер ТТН - до {WAYBILL_MAX} символів")
     return number or None
 
 
@@ -1141,9 +1141,9 @@ def _assert_sendable(order: ProductionOrder) -> None:
     if order.closed_short:
         raise ConflictError(CLOSED_BY_HAND_SEND)
     if order.status == "shipped":
-        raise ConflictError("Замовлення вже відправлено повністю — відправляти більше нічого")
+        raise ConflictError("Замовлення вже відправлено повністю - відправляти більше нічого")
     if order.status == "cancelled":
-        raise ConflictError("Замовлення скасовано — відправити його не можна")
+        raise ConflictError("Замовлення скасовано - відправити його не можна")
 
 
 def refusal_over_shelf(name: str, ready: int, shipped: int, asked: int, ready_stage: str) -> str:
@@ -1152,11 +1152,11 @@ def refusal_over_shelf(name: str, ready: int, shipped: int, asked: int, ready_st
     head = f"{name}: готових {grouped(ready)}, відправлено {grouped(shipped)}"
     if on_shelf == 0:
         return (
-            f"{head} — на полиці нічого, {grouped(asked)} відправити не можна; "
+            f"{head} - на полиці нічого, {grouped(asked)} відправити не можна; "
             f"{scan_first(ready_stage)}"
         )
     return (
-        f"{head} — ще {grouped(on_shelf)} можна відправити, {grouped(asked - on_shelf)} ні; "
+        f"{head} - ще {grouped(on_shelf)} можна відправити, {grouped(asked - on_shelf)} ні; "
         f"{scan_first(ready_stage)}"
     )
 
@@ -1182,7 +1182,7 @@ async def send_shipment(
     answer can name it and the form can hang the waybill's file on it.
     """
     note_text = _text(
-        note, SHIPMENT_NOTE_MAX, f"Примітка до відправки — до {SHIPMENT_NOTE_MAX} символів"
+        note, SHIPMENT_NOTE_MAX, f"Примітка до відправки - до {SHIPMENT_NOTE_MAX} символів"
     )
     waybill = _waybill(waybill_number)
     if WAYBILL_REQUIRED and waybill is None:
@@ -1195,7 +1195,7 @@ async def send_shipment(
     if len(lines) > ITEMS_MAX:
         raise ValidationError(f"У відправці до {ITEMS_MAX} позицій")
     if len({item_id for item_id, _ in lines}) != len(lines):
-        raise ValidationError("Цей виріб уже є у відправці — змініть кількість у його рядку")
+        raise ValidationError("Цей виріб уже є у відправці - змініть кількість у його рядку")
 
     order = await _locked_order(db, order_id)
     _assert_sendable(order)
@@ -1208,16 +1208,16 @@ async def send_shipment(
         item = items.get(item_id)
         if item is None:
             raise ValidationError(
-                f"Цього виробу немає в замовленні {order_title(order)} — оновіть сторінку"
+                f"Цього виробу немає в замовленні {order_title(order)} - оновіть сторінку"
             )
         if not 1 <= quantity <= QUANTITY_MAX:
-            raise ValidationError(f"{article(item)}: кількість у відправці — від 1 до 100 000")
+            raise ValidationError(f"{article(item)}: кількість у відправці - від 1 до 100 000")
         shipped = sent.get(item.id, 0)
         owed = item.quantity - shipped
         if quantity > owed:
             raise ConflictError(
                 f"{article(item)}: замовлено {grouped(item.quantity)}, "
-                f"відправлено {grouped(shipped)} — більше {grouped(max(0, owed))} "
+                f"відправлено {grouped(shipped)} - більше {grouped(max(0, owed))} "
                 "відправити не можна"
             )
         ready = route.done(counts.get(item.battery_id, {}))
@@ -1238,7 +1238,7 @@ async def send_shipment(
         left = item.quantity - sent[item.id]
         words.append(f"{grouped(quantity)} × {article(item)} (залишилось {grouped(left)})")
         told.append(
-            f"{label}: {article(item)} — відправлено {grouped(quantity)}, "
+            f"{label}: {article(item)} - відправлено {grouped(quantity)}, "
             f"залишилось {grouped(left)}"
         )
     closes = all(item.quantity <= sent.get(item.id, 0) for item in order.items)
@@ -1251,7 +1251,7 @@ async def send_shipment(
     if note_text:
         description += f"; примітка: {note_text}"
     if closes:
-        description += f"; усе відправлено — замовлення закрито{by_stage}"
+        description += f"; усе відправлено - замовлення закрито{by_stage}"
     _journal(db, actor, description)
     await db.commit()
 
@@ -1266,7 +1266,7 @@ async def send_shipment(
     if note_text:
         message.append(f"Примітка: {html.escape(note_text)}")
     if closes:
-        message.append("Усе замовлене відправлено — замовлення закрито")
+        message.append("Усе замовлене відправлено - замовлення закрито")
     await announce(db, "order_shipped", actor, "\n".join(message), background_tasks)
     return order, truck
 
@@ -1287,12 +1287,12 @@ async def void_shipment(
     the truck (`order_shipped`) is told it was cancelled and what is left, so
     the chat keeps no number that no longer exists. A refusal tells nobody.
     """
-    text = _text(reason, VOID_REASON_MAX, f"Причина — до {VOID_REASON_MAX} символів")
+    text = _text(reason, VOID_REASON_MAX, f"Причина - до {VOID_REASON_MAX} символів")
     if not text:
         raise ValidationError("Вкажіть причину скасування відправки")
     order = await _locked_order(db, order_id)
     if order.status == "cancelled":
-        raise ConflictError("Замовлення скасовано — його відправки не змінюються")
+        raise ConflictError("Замовлення скасовано - його відправки не змінюються")
     row = (
         await db.execute(
             select(ProductionOrderShipment)
@@ -1304,10 +1304,10 @@ async def void_shipment(
         )
     ).scalar_one_or_none()
     if row is None:
-        raise NotFoundError("Відправку не знайдено — оновіть сторінку замовлення")
+        raise NotFoundError("Відправку не знайдено - оновіть сторінку замовлення")
     if row.voided_at is not None:
         raise ConflictError(
-            f"Цю відправку вже скасовано — {row.voided_by_name or 'хтось інший'}, "
+            f"Цю відправку вже скасовано - {row.voided_by_name or 'хтось інший'}, "
             f"{day_words(to_kyiv(row.voided_at).date())}"
         )
     row.voided_at = now_kyiv()
@@ -1342,7 +1342,7 @@ async def void_shipment(
         f"({html.escape(order.customer)})",
         f"Скасував(ла): {html.escape(actor.full_name)}",
         html.escape(
-            f"{label}: {name} — скасовано {grouped(row.quantity)} від {day}, "
+            f"{label}: {name} - скасовано {grouped(row.quantity)} від {day}, "
             f"залишилось {grouped(left)}"
         ),
         f"Причина: {html.escape(text)}",
@@ -1409,7 +1409,7 @@ async def add_file(
 ) -> ProductionOrderFile:
     """An invoice or another paper beside the order; the type is read from the bytes."""
     if file_kind not in FILE_KINDS:
-        raise ValidationError("Невідомий вид файлу — накладна або інший документ")
+        raise ValidationError("Невідомий вид файлу - накладна або інший документ")
     if not data:
         raise ValidationError("Файл порожній")
     if len(data) > ORDER_FILE_MAX_BYTES:
@@ -1419,7 +1419,7 @@ async def add_file(
         raise ValidationError("Файл має бути PDF, зображенням або документом Office")
     order = await _locked_order(db, order_id)
     if order.status == "cancelled":
-        raise ConflictError("Замовлення скасовано — файли до нього не додаються")
+        raise ConflictError("Замовлення скасовано - файли до нього не додаються")
     # A truck's waybill scans («ЗВ-6») have their own three and are not counted here.
     count = (
         await db.execute(
@@ -1433,7 +1433,7 @@ async def add_file(
     ).scalar_one()
     if count >= ORDER_FILES_MAX:
         raise ConflictError(
-            f"До замовлення можна прикріпити до {ORDER_FILES_MAX} файлів — видаліть зайвий"
+            f"До замовлення можна прикріпити до {ORDER_FILES_MAX} файлів - видаліть зайвий"
         )
     name = safe_filename(filename, content_type)
     row = ProductionOrderFile(
@@ -1466,7 +1466,7 @@ async def _order_file(db: AsyncSession, order_id: int, file_id: int) -> Producti
         )
     ).scalar_one_or_none()
     if row is None:
-        raise NotFoundError("Файл не знайдено — можливо, його вже видалили. Оновіть сторінку")
+        raise NotFoundError("Файл не знайдено - можливо, його вже видалили. Оновіть сторінку")
     return row
 
 
@@ -1512,7 +1512,7 @@ async def _order_truck(
 
 def _assert_waybill_open(order: ProductionOrder) -> None:
     if order.status == "cancelled":
-        raise ConflictError("Замовлення скасовано — ТТН до нього не додаються")
+        raise ConflictError("Замовлення скасовано - ТТН до нього не додаються")
 
 
 async def set_waybill(
@@ -1537,7 +1537,7 @@ async def set_waybill(
     if old is None:
         description = f"{head}: ТТН № «{waybill}»"
     else:
-        description = f"{head}: ТТН: «{old}» → " + (f"«{waybill}»" if waybill else "—")
+        description = f"{head}: ТТН: «{old}» → " + (f"«{waybill}»" if waybill else "-")
     _journal(db, actor, description)
     await db.commit()
     return order
@@ -1610,7 +1610,7 @@ async def _truck_file(
         )
     ).scalar_one_or_none()
     if row is None:
-        raise NotFoundError("Файл не знайдено — можливо, його вже видалили. Оновіть сторінку")
+        raise NotFoundError("Файл не знайдено - можливо, його вже видалили. Оновіть сторінку")
     return row
 
 

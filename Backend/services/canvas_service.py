@@ -182,70 +182,70 @@ _LETTER_RE = re.compile(r"[a-z]{1,3}")
 
 UNKNOWN_DOCUMENT = "Такої схеми немає."
 NOT_A_LIST = "{nom} має надійти списком елементів."
-TOO_MANY_ITEMS = "На {loc} щонайбільше {limit} елементів — зараз {count}."
+TOO_MANY_ITEMS = "На {loc} щонайбільше {limit} елементів - зараз {count}."
 BAD_ITEM = "Елемент №{n} {gen} має неправильну будову: {why}."
 DUPLICATE_ITEM_ID = "Два елементи {gen} мають однаковий ідентифікатор «{item_id}»."
 UNKNOWN_KIND = "невідомий вид «{kind}»"
 NO_SUCH_TABLE = "Столу №{workplace_id} немає - оновіть сторінку, його могли вимкнути чи змінити."
-TABLE_TWICE = "Стіл «{label}» стоїть на схемі двічі — залиште одне місце."
+TABLE_TWICE = "Стіл «{label}» стоїть на схемі двічі - залиште одне місце."
 # «Я-19»: a table on paper no longer exists. A page that still draws one is
 # older than the server.
 NO_PAPER_TABLES = (
-    "заготовок більше немає — кожен стіл на схемі справжній; оновіть сторінку "
+    "заготовок більше немає - кожен стіл на схемі справжній; оновіть сторінку "
     "й додайте стіл кнопкою «Стіл»"
 )
 # «Я-19» D7: where a new table goes, and what stops it.
-NO_SUCH_ZONE = "Такої зони на збереженій схемі немає — збережіть схему й спробуйте ще раз."
+NO_SUCH_ZONE = "Такої зони на збереженій схемі немає - збережіть схему й спробуйте ще раз."
 NO_CODE_NO_ZONE = "Введіть код столу або додайте стіл на схемі, усередині потрібної зони."
 OFF_SCHEME = (
-    "Стіл створено поза схемою: на схемі немає зони з його літерою — поставте його на схему."
+    "Стіл створено поза схемою: на схемі немає зони з його літерою - поставте його на схему."
 )
 ZONE_WITHOUT_LETTER = "У зони «{zone}» немає літери - введіть код столу."
-CODE_TAKEN = "Код «{code}» уже має стіл «{label}» — оберіть інший код."
-PUT_IN_CORNER = "Стіл поставлено в кут зони — переставте його на схемі."
+CODE_TAKEN = "Код «{code}» уже має стіл «{label}» - оберіть інший код."
+PUT_IN_CORNER = "Стіл поставлено в кут зони - переставте його на схемі."
 # «Я-19» D8: taking a table away.
-TABLE_HAS_DEVICE = "На столі стоїть {device} — спершу зніміть його."
-TABLE_PLANNED = "За цим столом заплановано людей на {dates} — спершу пересадіть їх."
-TABLE_SEATED_REMOVE = "За столом працює {name}. Звільніть стіл — тоді його можна прибрати."
+TABLE_HAS_DEVICE = "На столі стоїть {device} - спершу зніміть його."
+TABLE_PLANNED = "За цим столом заплановано людей на {dates} - спершу пересадіть їх."
+TABLE_SEATED_REMOVE = "За столом працює {name}. Звільніть стіл - тоді його можна прибрати."
 # «Я-20» D4: «Повернути на схему» from «Прибрані».
 TABLE_ALREADY_PLACED = "Стіл «{label}» уже стоїть на схемі залу."
 DEFAULT_PLAN_WORDS = "«Типовий план»"
 STALE_VERSION = (
-    "{acc} вже зберіг {name} о {time} (версія {version}). Ваші зміни не записано — "
+    "{acc} вже зберіг {name} о {time} (версія {version}). Ваші зміни не записано - "
     "завантажте нову версію й повторіть."
 )
 STALE_VERSION_NAMELESS = (
-    "{acc} вже зберегли о {time} (версія {version}). Ваші зміни не записано — "
+    "{acc} вже зберегли о {time} (версія {version}). Ваші зміни не записано - "
     "завантажте нову версію й повторіть."
 )
-BOARD_GONE = "Дошки ще немає — оновіть сторінку й почніть з порожньої."
+BOARD_GONE = "Дошки ще немає - оновіть сторінку й почніть з порожньої."
 HALL_NOT_EMPTY = (
     "Схема залу вже не порожня: {count} {items}. З книги залу її заповнюють лише порожньою."
 )
 HALL_TOO_BIG = (
-    "Схема завелика: {kb} КБ понад 1 МБ — приберіть частину елементів або скоротіть написи."
+    "Схема завелика: {kb} КБ понад 1 МБ - приберіть частину елементів або скоротіть написи."
 )
-BOARD_TOO_BIG = "Дошка завелика: {kb} КБ понад 1 МБ — зменшіть таблиці або тексти."
-NO_SUCH_WORKER = "Працівника з карткою №{worker_id} немає в базі — оновіть сторінку."
-EXTERNAL_WORKER = "{name} — зовнішній партнер, не працівник заводу."
+BOARD_TOO_BIG = "Дошка завелика: {kb} КБ понад 1 МБ - зменшіть таблиці або тексти."
+NO_SUCH_WORKER = "Працівника з карткою №{worker_id} немає в базі - оновіть сторінку."
+EXTERNAL_WORKER = "{name} - зовнішній партнер, не працівник заводу."
 # A table card naming somebody archived or hidden since, or an id nobody holds.
 # Never the name: the hidden are not named even in a refusal.
 OFF_THE_FLOOR_ON_CARD = (
     "На картці столу «{label}» є людина, якої немає в списку працівників - приберіть її"
 )
 PERSON_TWICE = "{name} уже на дошці."
-BOARD_TABLE_TWICE = "Стіл «{label}» стоїть на дошці двічі — залиште одну картку."
-BOARD_STUB_TWICE = "Заготовка «{code}» стоїть на дошці двічі — залиште одну картку."
+BOARD_TABLE_TWICE = "Стіл «{label}» стоїть на дошці двічі - залиште одну картку."
+BOARD_STUB_TWICE = "Заготовка «{code}» стоїть на дошці двічі - залиште одну картку."
 STUB_WORDS = "{code} (заготовка)"
 BOARD_TABLE_OFF = (
-    "Стіл «{label}» вимкнено — увімкніть його на «Столи» або приберіть картку з дошки."
+    "Стіл «{label}» вимкнено - увімкніть його на «Столи» або приберіть картку з дошки."
 )
 PERSON_ON_TWO_TABLES = (
-    "{name} закріплено і за столом «{first}», і за столом «{second}» — залиште один."
+    "{name} закріплено і за столом «{first}», і за столом «{second}» - залиште один."
 )
-BOARD_UNKNOWN_POST = "Посади «{code}» немає в довіднику — оберіть посаду зі списку."
+BOARD_UNKNOWN_POST = "Посади «{code}» немає в довіднику - оберіть посаду зі списку."
 TABLE_CAPS = (
-    f"таблиця — до {TABLE_MAX_ROWS} рядків і {TABLE_MAX_COLS} стовпців, "
+    f"таблиця - до {TABLE_MAX_ROWS} рядків і {TABLE_MAX_COLS} стовпців, "
     f"комірка до {CELL_MAX} знаків"
 )
 
@@ -562,7 +562,7 @@ def _hall_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     if kind == "zone":
         letter = payload.get("letter")
         if letter is not None and (not isinstance(letter, str) or not _LETTER_RE.fullmatch(letter)):
-            raise ValueError("літера ділянки — від однієї до трьох малих латинських літер")
+            raise ValueError("літера ділянки - від однієї до трьох малих латинських літер")
         return {
             "label": _text(payload, "label", LABEL_MAX, required=True),
             "letter": letter,
@@ -646,7 +646,7 @@ def _workplace_card(payload: dict[str, Any]) -> dict[str, Any]:
     if (workplace_id is None) == (planned is None):
         raise ValueError("стіл має або посилатися на стіл із бази, або мати код заготовки")
     if planned is not None and (not isinstance(planned, str) or not _CODE_RE.fullmatch(planned)):
-        raise ValueError("код заготовки — латиниця, цифри й підкреслення, до 16 символів")
+        raise ValueError("код заготовки - латиниця, цифри й підкреслення, до 16 символів")
     people = payload.get("people")
     if people is None:
         people = []
@@ -685,7 +685,7 @@ def _item(n: int, raw: Any, profile: CanvasProfile | None = None) -> dict[str, A
     try:
         item_id = raw.get("id")
         if not isinstance(item_id, str) or not _ITEM_ID_RE.fullmatch(item_id):
-            raise ValueError("ідентифікатор — до 40 латинських літер, цифр, «_» чи «-»")
+            raise ValueError("ідентифікатор - до 40 латинських літер, цифр, «_» чи «-»")
         kind = raw.get("kind")
         if kind not in profile.kinds:
             raise ValueError(UNKNOWN_KIND.format(kind=kind))
@@ -782,7 +782,7 @@ async def _check_people(
         worker_id = item["payload"]["worker_id"]
         row = by_id.get(worker_id)
         kept = stored.get(worker_id)
-        name = row.full_name if row is not None else (kept or {}).get("name_copy") or "—"
+        name = row.full_name if row is not None else (kept or {}).get("name_copy") or "-"
         if worker_id in seen:
             raise ValidationError(PERSON_TWICE.format(name=name))
         seen.add(worker_id)
@@ -981,7 +981,7 @@ async def _notify(reason: str) -> None:
 def _stale(document: CanvasDocument, profile: CanvasProfile | None = None) -> ConflictError:
     profile = profile or PROFILES[HALL]
     stamp = to_kyiv(document.updated_at)
-    time = stamp.strftime("%H:%M %d.%m") if stamp else "—"
+    time = stamp.strftime("%H:%M %d.%m") if stamp else "-"
     template = STALE_VERSION if document.updated_by_name else STALE_VERSION_NAMELESS
     return ConflictError(
         template.format(

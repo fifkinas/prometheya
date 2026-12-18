@@ -117,27 +117,27 @@ STATE_OFFLINE = "offline"
 
 NO_SUCH_TABLE = "Столу «{code}» немає - перевірте адресу сторінки столу."
 BAD_DEVICE_ID = "Сторінка столу назвала себе невідомим ідентифікатором - перезавантажте її."
-TOO_MANY = "Записано вже {n} планшетів — забудьте старі на «Пристрої», щоб записати новий."
-NO_SUCH_TABLET = "Такого планшета немає — оновіть сторінку «Пристрої»."
+TOO_MANY = "Записано вже {n} планшетів - забудьте старі на «Пристрої», щоб записати новий."
+NO_SUCH_TABLET = "Такого планшета немає - оновіть сторінку «Пристрої»."
 UNKNOWN_KIND = "Невідома команда для планшета."
 TABLET_NOT_ONLINE = (
-    "Планшет «{name}» не на зв'язку — команду нікому забрати. Перевірте живлення і Wi-Fi."
+    "Планшет «{name}» не на зв'язку - команду нікому забрати. Перевірте живлення і Wi-Fi."
 )
 # D2.5: a reboot is offered for our shell as for Fully; only a bare browser has no way.
 TABLET_NOT_FULLY = (
-    "Планшет «{name}» показує стіл у звичайному браузері — перезавантажити його з сайту "
+    "Планшет «{name}» показує стіл у звичайному браузері - перезавантажити його з сайту "
     "неможливо. Перезапустити сторінку можна."
 )
-SHELL_ONLY = "Планшет «{name}» показує стіл не в оболонці «Прометея» — «{what}» уміє лише вона."
+SHELL_ONLY = "Планшет «{name}» показує стіл не в оболонці «Прометея» - «{what}» уміє лише вона."
 TABLET_BUSY = (
-    "Попередню команду для планшета «{name}» ще не виконано — вона чекає відповіді "
+    "Попередню команду для планшета «{name}» ще не виконано - вона чекає відповіді "
     "до {until}, тоді можна надіслати нову."
 )
-FORGET_ONLINE = "Планшет «{name}» на зв'язку — забути можна лише той, що мовчить."
+FORGET_ONLINE = "Планшет «{name}» на зв'язку - забути можна лише той, що мовчить."
 # The PC page's three refusals (`station_pages`), in the tablet's words.
 MOVE_OCCUPIED = "Спершу звільніть стіл «{label}», потім переносьте планшет."
 MOVE_ALREADY_THERE = "Планшет уже стоїть за столом «{label}»."
-MOVE_TABLE_OFF = "Стіл «{label}» вимкнено — планшет на нього не перенести."
+MOVE_TABLE_OFF = "Стіл «{label}» вимкнено - планшет на нього не перенести."
 
 _WHAT = {
     RELOAD_PAGE: "Перезапустити сторінку",
@@ -494,7 +494,7 @@ async def send(db: AsyncSession, tablet_id: int, kind: str, actor: Worker) -> di
         )
     )
     await db.commit()
-    logger.info(f"[ПРИСТРОЇ] {actor.full_name}: {_WHAT[kind]} — планшет «{name}»")
+    logger.info(f"[ПРИСТРОЇ] {actor.full_name}: {_WHAT[kind]} - планшет «{name}»")
     await _nudge(command.workplace_code)
     await _repaint()
     return {"status": "sent", "kind": kind}
@@ -523,12 +523,12 @@ async def send_shell(db: AsyncSession, tablet: StationTablet, kind: str, actor: 
     description = (
         f"Відкрив планшет «{name}»{_where(table)} на {OPEN_MINUTES} хвилин"
         if kind == OPEN_TABLET
-        else f"Надіслав «Зняти кіоск» на планшет «{name}»{_where(table)} — "
+        else f"Надіслав «Зняти кіоск» на планшет «{name}»{_where(table)} - "
         "чекає підтвердження на самому планшеті"
     )
     db.add(AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL, description=description))
     await db.commit()
-    logger.info(f"[ПРИСТРОЇ] {actor.full_name}: {kind} — планшет {tablet.id}")
+    logger.info(f"[ПРИСТРОЇ] {actor.full_name}: {kind} - планшет {tablet.id}")
     await _nudge(command.workplace_code)
     await _repaint()
     return {"status": "sent", "kind": kind}
@@ -673,7 +673,7 @@ async def answer(
     elif command.status == "declined":
         text = f"На планшеті «{name}» відмовилися: «{_WHAT[command.kind]}» не виконано"
     elif command.status == "expired":
-        text = f"Планшет «{name}»: час вийшов — «{_WHAT[command.kind]}» не виконано"
+        text = f"Планшет «{name}»: час вийшов - «{_WHAT[command.kind]}» не виконано"
     else:
         text = (
             f"Планшет «{name}» не виконав «{_WHAT[command.kind]}»: "
@@ -1038,7 +1038,7 @@ async def rename_tablet(db: AsyncSession, tablet_id: int, label_uk: str, actor: 
         description = (
             f"Перейменував планшет «{was}» на «{label}»"
             if label
-            else f"Прибрав назву планшета «{was}» — показується модель"
+            else f"Прибрав назву планшета «{was}» - показується модель"
         )
         db.add(
             AdminActionLog(admin_name=actor.full_name, action_type=JOURNAL, description=description)

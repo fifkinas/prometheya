@@ -62,7 +62,7 @@ async def create_defect_reason(db: AsyncSession, name: str, current_user: Worker
     if existing:
         if existing.is_retired:
             raise ConflictError(
-                f"Причина «{existing.code}» вже існує, але виведена з ужитку — поверніть її"
+                f"Причина «{existing.code}» вже існує, але виведена з ужитку - поверніть її"
             )
         raise ConflictError(f"Причина «{existing.code}» вже існує")
 
@@ -252,7 +252,7 @@ async def get_quality_analytics(db: AsyncSession, date_from: date, date_to: date
                 "is_defect": is_defect,
                 "worker_key": worker_key,
                 "worker_name": name or "Видалений працівник",
-                "specialization": post_label(spec or role) or "—",
+                "specialization": post_label(spec or role) or "-",
                 "battery_name": battery or "Невідомо",
             }
         )

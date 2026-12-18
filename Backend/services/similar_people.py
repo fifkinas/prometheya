@@ -214,7 +214,7 @@ def similar_sentence(people: list[SimilarPerson]) -> str:
     if len(visible) == 1:
         person = visible[0]
         if person.kind == "same":
-            return f"«{person.full_name}» вже є в системі — табельний номер {person.unique_code}"
+            return f"«{person.full_name}» вже є в системі - табельний номер {person.unique_code}"
         return f"{UNNAMED_MATCH}: «{person.full_name}», табельний номер {person.unique_code}"
     listed = ", ".join(f"«{person.full_name}» (№ {person.unique_code})" for person in visible)
     return f"Схожі люди вже є в системі: {listed}"

@@ -271,7 +271,7 @@ async def test_the_reserved_refusal_names_nobody_concealed(db, make_worker, stat
     assert refused.value.code == "table_reserved_occupied"
     assert refused.value.detail == (
         f"Стіл «{table.label_uk}» зайнятий. "
-        "Пересадити може керівник зміни — з панелі або з плану на день"
+        "Пересадити може керівник зміни - з панелі або з плану на день"
     )
     assert holder.full_name not in refused.value.detail
 
@@ -323,5 +323,5 @@ async def test_the_241st_read_in_the_window_is_refused(client, db, make_worker, 
     assert last_allowed.status_code == 200, last_allowed.text
     assert refused.status_code == 429, refused.text
     wait = refused.headers["Retry-After"]
-    assert refused.json()["detail"] == f"Забагато запитів до столів — зачекайте {wait} с"
+    assert refused.json()["detail"] == f"Забагато запитів до столів - зачекайте {wait} с"
     assert int(refused.headers["Retry-After"]) > 0

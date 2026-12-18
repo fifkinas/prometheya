@@ -210,7 +210,7 @@ async def test_the_day_reads_every_figure_from_its_reader(db, make_worker, make_
     assert len(text.splitlines()) <= 14
     assert (
         line(text, "Виготовлено:")
-        == "Виготовлено: 4 пакети — зібрано 0, зварено 4, запаяно 2, перевірено 1"
+        == "Виготовлено: 4 пакети - зібрано 0, зварено 4, запаяно 2, перевірено 1"
     )
     # One defect over seven work scans and itself: 1 of 8, `defect_rate`'s rule.
     assert line(text, "Брак:") == "Брак: 1 (12,5 %)"
@@ -286,10 +286,10 @@ async def test_the_week_sums_monday_to_saturday_and_heads_with_its_dates(
 
     text = await day_digest.compose(db, TUESDAY, period="week")
 
-    assert text.splitlines()[0] == "<b>Підсумок тижня 09.03–14.03</b>"
+    assert text.splitlines()[0] == "<b>Підсумок тижня 09.03-14.03</b>"
     assert (
         line(text, "Виготовлено:")
-        == "Виготовлено: 8 пакетів — зібрано 0, зварено 8, запаяно 4, перевірено 2"
+        == "Виготовлено: 8 пакетів - зібрано 0, зварено 8, запаяно 4, перевірено 2"
     )
     assert line(text, "Брак:") == "Брак: 2 (12,5 %)"
     assert line(text, "Відмови сканів:") == "Відмови сканів: 4"
@@ -337,7 +337,7 @@ async def test_a_second_pass_inside_the_grace_sends_nothing(db, make_worker, sen
     assert len(sent) == 1
     # The week has a key of its own: the day's send does not silence it.
     assert await day_digest.send_digest(db, now=at(NEXT_MONDAY, 8), period="week") >= 1
-    assert sent[1][1].startswith("<b>Підсумок тижня 09.03–14.03</b>")
+    assert sent[1][1].startswith("<b>Підсумок тижня 09.03-14.03</b>")
 
 
 async def test_redis_down_sends_the_digest_anyway(db, make_worker, sent, monkeypatch):

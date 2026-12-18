@@ -196,7 +196,7 @@ async def test_the_owners_run_is_one_run_and_is_credited_in_one_act(
         await db.refresh(event)
         assert (event.worker_id, event.scanned_at.minute) == (welder.id, event.scanned_at.minute)
     [line] = await journal_of(db, lead)
-    assert line.startswith("Зараховано 13 сканів столу «w1_0» 08:51–09:56 28.10.2026: вироби ")
+    assert line.startswith("Зараховано 13 сканів столу «w1_0» 08:51-09:56 28.10.2026: вироби ")
     assert line.endswith(f", з нікого на {welder.full_name}; причина: {REASON}")
     assert quiet_topics == [("production", "recredit")]
     # Nothing at the table is nobody's any more.
@@ -265,8 +265,8 @@ async def test_a_paid_day_inside_the_run_refuses_that_scan_and_credits_the_rest(
     assert events[4].worker_id is None
     assert len(await corrections_of(db, events)) == 12
     [line] = await journal_of(db, lead)
-    assert line.startswith("Зараховано 12 сканів столу «w1_0» 08:51–09:56 28.10.2026")
-    assert line.endswith(f"; не зараховано 1: {data['rows'][4]['serial']} — {paid}")
+    assert line.startswith("Зараховано 12 сканів столу «w1_0» 08:51-09:56 28.10.2026")
+    assert line.endswith(f"; не зараховано 1: {data['rows'][4]['serial']} - {paid}")
 
 
 async def test_the_actor_as_the_person_refuses_every_scan_and_writes_nothing(

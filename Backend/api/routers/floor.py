@@ -34,7 +34,7 @@ router = APIRouter(prefix="/api/v1/floor", tags=["floor"])
 # reload doubles it. 240 in ten minutes leaves room for both and no more.
 _LIMIT = Depends(RateLimit("floor_live", limit=240, window=600))
 
-STAFF_REFUSAL = "Цей розділ — для зовнішнього партнера; завод бачить цех у своїх розділах"
+STAFF_REFUSAL = "Цей розділ - для зовнішнього партнера; завод бачить цех у своїх розділах"
 
 
 async def floor_reader(

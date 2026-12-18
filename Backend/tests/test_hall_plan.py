@@ -361,8 +361,8 @@ def bad(field: str, value, item: dict | None = None) -> dict:
 @pytest.mark.parametrize(
     ("item", "why"),
     [
-        (bad("id", None), "ідентифікатор — до 40 латинських літер, цифр, «_» чи «-»"),
-        (bad("id", "a b"), "ідентифікатор — до 40 латинських літер, цифр, «_» чи «-»"),
+        (bad("id", None), "ідентифікатор - до 40 латинських літер, цифр, «_» чи «-»"),
+        (bad("id", "a b"), "ідентифікатор - до 40 латинських літер, цифр, «_» чи «-»"),
         (bad("kind", "sofa"), "невідомий вид «sofa»"),
         (bad("x", 1.5), "«x» має бути цілим числом"),
         (bad("y", True), "«y» має бути цілим числом"),
@@ -372,7 +372,7 @@ def bad(field: str, value, item: dict | None = None) -> dict:
         (bad("h", 0, WALL), "лінія без довжини"),
         (bad("payload.label", ""), "немає «label»"),
         (bad("payload.label", "Д" * 61), "«label» довший за 60 символів"),
-        (bad("payload.letter", "S"), "літера ділянки — від однієї до трьох малих латинських літер"),
+        (bad("payload.letter", "S"), "літера ділянки - від однієї до трьох малих латинських літер"),
         ({**PLANNED, "payload": {}}, "стіл має посилатися на стіл із бази"),
         (bad("payload.text", "т" * 301, NOTE), "«text» довший за 300 символів"),
         (bad("payload.color", "red"), "невідомий колір зони «red»"),
@@ -462,7 +462,7 @@ async def test_a_table_placed_twice_is_refused(client, db, make_worker, auth_coo
     )
 
     assert resp.status_code == 422
-    assert resp.json()["detail"] == "Стіл «Стіл s9_3» стоїть на схемі двічі — залиште одне місце."
+    assert resp.json()["detail"] == "Стіл «Стіл s9_3» стоїть на схемі двічі - залиште одне місце."
 
 
 async def test_a_hall_save_with_a_table_on_paper_is_refused(client, db, make_worker, auth_cookie):
@@ -477,7 +477,7 @@ async def test_a_hall_save_with_a_table_on_paper_is_refused(client, db, make_wor
 
     assert resp.status_code == 422
     assert resp.json()["detail"] == (
-        "Елемент №2 схеми має неправильну будову: заготовок більше немає — кожен стіл на "
+        "Елемент №2 схеми має неправильну будову: заготовок більше немає - кожен стіл на "
         "схемі справжній; оновіть сторінку й додайте стіл кнопкою «Стіл»."
     )
     assert await hall_version(db) == version
@@ -769,7 +769,7 @@ async def test_a_zone_post_outside_the_directory_is_refused(client, db, make_wor
 
     assert resp.status_code == 422, resp.text
     assert resp.json()["detail"] == (
-        "Посади «astronaut» немає в довіднику — оберіть посаду зі списку."
+        "Посади «astronaut» немає в довіднику - оберіть посаду зі списку."
     )
     assert await hall_version(db) == version
 
@@ -934,7 +934,7 @@ async def test_a_full_zone_gives_its_corner_and_the_sentence(client, db, make_wo
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
     assert (data["item"]["x"], data["item"]["y"]) == (0, 0)
-    assert data["notice"] == "Стіл поставлено в кут зони — переставте його на схемі."
+    assert data["notice"] == "Стіл поставлено в кут зони - переставте його на схемі."
 
 
 async def test_a_table_at_a_given_place_lands_on_the_grid(client, db, make_worker, auth_cookie):
@@ -1068,7 +1068,7 @@ async def test_removal_is_refused_while_a_tablet_stands_on_the_table(
 
     assert resp.status_code == 409
     assert resp.json()["detail"] == (
-        "На столі стоїть планшет «Планшет пайки» — спершу зніміть його."
+        "На столі стоїть планшет «Планшет пайки» - спершу зніміть його."
     )
     assert (await db.execute(select(Workplace.id).where(Workplace.id == row.id))).scalar_one()
 
@@ -1108,7 +1108,7 @@ async def test_removal_is_refused_while_a_day_plan_seats_somebody_there(
 
     assert resp.status_code == 409
     assert resp.json()["detail"] == (
-        "За цим столом заплановано людей на 14.03.2031 — спершу пересадіть їх."
+        "За цим столом заплановано людей на 14.03.2031 - спершу пересадіть їх."
     )
 
 

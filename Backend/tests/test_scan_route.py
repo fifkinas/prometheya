@@ -165,7 +165,7 @@ async def test_a_pack_that_skipped_an_unticked_stage_is_told_where_it_stands(db)
     with pytest.raises(ConflictError) as refused:
         await production.record_scan(db, unit.serial, welding.code)
 
-    assert refused.value.detail == "Цей виріб уже пройшов далі — зараз він «Спаяно»."
+    assert refused.value.detail == "Цей виріб уже пройшов далі - зараз він «Спаяно»."
     assert refused.value.detail not in production.CHAIN_REFUSALS
 
 
@@ -347,7 +347,7 @@ async def test_an_order_of_assembled_packs_ships_by_assembly_and_stays_whole(
     page = (await client.get(f"{ORDERS}/{order.id}", headers=auth_cookie(director))).json()["data"]
     assert page["acts"]["may_ship"] is False
     assert page["acts"]["ship_refusal"] == (
-        f"{card.name}: готово 2 з 3 — відвантажити можна після етапу «Збірка» решти"
+        f"{card.name}: готово 2 з 3 - відвантажити можна після етапу «Збірка» решти"
     )
     assert page["ready_stage"] == "assembled"
     assert page["ready_stage_word"] == "Збірка"

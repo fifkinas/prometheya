@@ -50,8 +50,8 @@ ID_MAX = 64
 NAME_MAX = 120
 ARCHIVE_NAME_MAX = 200
 
-SYNC_STARTED = "Звірку запущено — результат з'явиться в рядку «Остання звірка»"
-SYNC_OFF = "Синхронізацію вимкнено — увімкніть перемикач, щоб звірити"
+SYNC_STARTED = "Звірку запущено - результат з'явиться в рядку «Остання звірка»"
+SYNC_OFF = "Синхронізацію вимкнено - увімкніть перемикач, щоб звірити"
 
 
 class SettingsBody(BaseModel):
@@ -272,12 +272,12 @@ async def retry_all(
             .where(HikPerson.id.in_(ids))
         )
     ).all()
-    names = {row.id: (name or row.synced_name or row.hik_code or "—") for row, name in found}
+    names = {row.id: (name or row.synced_name or row.hik_code or "-") for row, name in found}
     retried = 0
     refused: list[dict] = []
     for row_id in ids:
         if row_id not in names:
-            refused.append({"id": row_id, "name": "—", "reason": NOT_FOUND})
+            refused.append({"id": row_id, "name": "-", "reason": NOT_FOUND})
             continue
         try:
             await hik_sync.retry(db, row_id)

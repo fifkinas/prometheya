@@ -611,7 +611,7 @@ async def test_mode_delete_answers_the_rule_and_touches_nothing(
 
     assert res.status_code == 422, res.text
     assert res.json()["detail"] == (
-        "Людей не видаляють — архівуйте з причиною. Архівна картка зберігає всю історію людини"
+        "Людей не видаляють - архівуйте з причиною. Архівна картка зберігає всю історію людини"
     )
     db.expire_all()
     row = (await db.execute(select(Worker).where(Worker.id == person_id))).scalar_one()

@@ -1168,4 +1168,4 @@ async def test_the_title_fit_route_tells_the_editor_how_a_name_prints(
     data = answer.json()["data"]
     assert (data["chars"], data["by_scheme"], data["problem"]) == (32, False, None)
     assert [label["lines"] for label in data["labels"]] == [2, 2, 2, 2]
-    assert too_long.json()["data"]["problem"].startswith("Артикул — не довше 48 символів")
+    assert too_long.json()["data"]["problem"].startswith("Артикул - не довше 48 символів")

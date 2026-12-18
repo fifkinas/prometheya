@@ -44,7 +44,7 @@ from services.excel_service import SAFE_STRINGS
 SHEET = "Журнал дій"
 HEADERS = ["Дата і час", "Хто", "Дія", "Опис"]
 WIDTHS = [17, 28, 20, 100]
-TITLE = "Журнал дій за {start} – {end}"
+TITLE = "Журнал дій за {start} - {end}"
 SUMMARY = "Записів: {total}."
 # Said only when at least one line lost a value, so a file that hides nothing
 # does not send its reader to the site for nothing.
@@ -66,8 +66,8 @@ SUMMARY_MASKED = " Контакти та причини приховування
 # pre-28.08 «Видано тимчасовий пароль для '…' (№…)» (`9c1261d9`) included --
 # so hiding those lines hid what the office reads and protected nothing.
 MASKED_ACTIONS: frozenset[str] = frozenset({"Профіль"})
-CONTACTS_HIDDEN = "(контакти приховано — дивіться на сайті)"
-REASON_HIDDEN = "(причину приховано — дивіться на сайті)"
+CONTACTS_HIDDEN = "(контакти приховано - дивіться на сайті)"
+REASON_HIDDEN = "(причину приховано - дивіться на сайті)"
 # «телефон: '<old>' на '<new>'», up to the separator the two writers join with.
 _CONTACT = re.compile(r"(телефон|пошту): '.*?' на '.*?'(?=, |; |$)")
 # Greedy to the last «»»: only «термін стелсу: до …» or «стелс безстроково» can
@@ -84,8 +84,8 @@ def _count(n: int) -> str:
 
 
 TOO_MANY = (
-    "За цей період {total} записів — забагато для одного файлу. "
-    f"Звузьте період (ліміт — {_count(MAX_EXPORT_ROWS)} рядків)."
+    "За цей період {total} записів - забагато для одного файлу. "
+    f"Звузьте період (ліміт - {_count(MAX_EXPORT_ROWS)} рядків)."
 )
 
 
@@ -205,7 +205,7 @@ async def record(db: AsyncSession, export: Export, actor: Worker) -> None:
             action_type=JOURNAL_ACTION,
             description=(
                 f"{actor.full_name} вивантажив журнал дій за "
-                f"{_words(export.start)}–{_words(export.end)}: "
+                f"{_words(export.start)}-{_words(export.end)}: "
                 f"{_count(n)} {plural(n, 'рядок', 'рядки', 'рядків')}"
             ),
         )

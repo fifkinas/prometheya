@@ -36,9 +36,9 @@ def days_label(mask: int) -> str:
     if mask == EVERY_DAY:
         return "щодня"
     if mask == WORKDAYS_SIX:
-        return "пн–сб"
+        return "пн-сб"
     if mask == WORKDAYS_FIVE:
-        return "пн–пт"
+        return "пн-пт"
     return ", ".join(name for bit, name in enumerate(DAY_NAMES) if mask & (1 << bit))
 
 
@@ -47,7 +47,7 @@ def clock(value: time) -> str:
 
 
 def span_label(row: WorkBreak) -> str:
-    return f"{clock(row.starts)}–{clock(row.ends)}"
+    return f"{clock(row.starts)}-{clock(row.ends)}"
 
 
 def as_dict(row: WorkBreak, today: date) -> dict[str, Any]:
@@ -86,7 +86,7 @@ async def list_breaks(db: AsyncSession) -> dict[str, Any]:
 def _check_from(day: date, today: date) -> None:
     if day < today:
         raise ValidationError(
-            "Зміна перерв діє від сьогодні або пізніше — минулі дні не переписуються"
+            "Зміна перерв діє від сьогодні або пізніше - минулі дні не переписуються"
         )
 
 
@@ -106,7 +106,7 @@ async def add_break(
     if not label:
         raise ValidationError("Вкажіть назву перерви, наприклад «Перерва» або «Обід»")
     if len(label) > NAME_LIMIT:
-        raise ValidationError(f"Назва перерви — до {NAME_LIMIT} символів")
+        raise ValidationError(f"Назва перерви - до {NAME_LIMIT} символів")
     if ends <= starts:
         raise ValidationError("Кінець перерви має бути пізніше за початок")
     if not 1 <= days_mask <= EVERY_DAY:

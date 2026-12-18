@@ -372,7 +372,7 @@ async def test_the_article_share_goes_to_production_with_its_two_causes(
 
     [line] = [body for body in to(told, foreman.tg_chat_id) if battery.name in body]
     assert f"Брак по {battery.name} за 7 дн.: 3 з 20 (15,0 %), поріг 10 %." in line
-    assert "Причини: Пробій — 2, не вказано — 1." in line
+    assert "Причини: Пробій - 2, не вказано - 1." in line
     assert not [body for body in to(told, senior.tg_chat_id) if battery.name in body]
     [row] = await alerts_of(db, "article", battery_id=battery.id)
     assert (row.defects, row.total, row.worker_id) == (3, 20, None)
@@ -459,8 +459,8 @@ async def test_three_refusals_in_a_row_tell_the_holders_foremen_once(
     assert await quality_alerts.check_streak(table.id, db=db) == 0
 
     [line] = to(told, senior.tg_chat_id)
-    assert line.startswith(f"Стіл «{table.label_uk}»: 3 відмови поспіль (дублікат — 2, ")
-    assert "не той етап — 1). Остання: «Виріб уже відскановано" in line
+    assert line.startswith(f"Стіл «{table.label_uk}»: 3 відмови поспіль (дублікат - 2, ")
+    assert "не той етап - 1). Остання: «Виріб уже відскановано" in line
     assert line.endswith("». Підійдіть.")
     assert to(told, other.tg_chat_id) == []
     [row] = await alerts_of(db, "streak", workplace_id=table.id)

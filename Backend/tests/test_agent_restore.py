@@ -136,7 +136,7 @@ async def test_a_pc_without_a_stored_key_is_a_409_with_the_sentence(
 
     assert answer.status_code == 409
     assert answer.json()["detail"] == AGENT_NOT_RESTORABLE
-    assert AGENT_NOT_RESTORABLE == "Цей ПК не зареєстровано — видайте новий код."
+    assert AGENT_NOT_RESTORABLE == "Цей ПК не зареєстровано - видайте новий код."
     await db.refresh(agent)
     assert agent.revoked_at is not None
     assert await printers_journal(db) == []

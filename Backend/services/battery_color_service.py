@@ -28,8 +28,8 @@ from core.battery_colors import color_of
 from core.plural import plural
 from database.models import AdminActionLog, BatteryColorGroup, BatteryConfig, Worker
 
-GROUP_GONE = "Колірну групу не знайдено — оновіть сторінку"
-CARD_GONE = "Картку батареї не знайдено — оновіть сторінку"
+GROUP_GONE = "Колірну групу не знайдено - оновіть сторінку"
+CARD_GONE = "Картку батареї не знайдено - оновіть сторінку"
 DUPLICATE = "Колірна група з такою назвою вже є"
 
 
@@ -181,7 +181,7 @@ async def delete_group(db: AsyncSession, group_id: int, director: Worker) -> dic
         db,
         director,
         "Видалення",
-        f"Видалив колірну групу батарей «{name}» — без кольору лишилось: {_cards_word(cards)}",
+        f"Видалив колірну групу батарей «{name}» - без кольору лишилось: {_cards_word(cards)}",
     )
     await _commit(db)
     # Cards already in this session still hold the old key in memory. Say what

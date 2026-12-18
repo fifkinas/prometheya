@@ -32,7 +32,7 @@ from services.ws_manager import manager
 pytestmark = pytest.mark.db
 
 IN_DEFECT = "Виріб у браку. Бригадир відкриває його на повторний прохід."
-SCRAPPED = "Виріб списаний — сканування не зараховується."
+SCRAPPED = "Виріб списаний - сканування не зараховується."
 
 
 @pytest.fixture(autouse=True)
@@ -247,7 +247,7 @@ async def test_a_verdict_is_given_only_at_the_testing_table(db):
     with pytest.raises(ConflictError) as at_welding:
         await production.record_test_result(db, unit.serial, welding.code, "ok")
     assert at_welding.value.detail == (
-        f"Результат перевірки ставлять лише на столі ВТК — це стіл «{welding.label_uk}»."
+        f"Результат перевірки ставлять лише на столі ВТК - це стіл «{welding.label_uk}»."
     )
 
     # Assembly answers the same sentence as welding since «П-1» (20.09.2026):
@@ -256,7 +256,7 @@ async def test_a_verdict_is_given_only_at_the_testing_table(db):
     with pytest.raises(ConflictError) as at_assembly:
         await production.record_test_result(db, unit.serial, assembly.code, "ok")
     assert at_assembly.value.detail == (
-        f"Результат перевірки ставлять лише на столі ВТК — це стіл «{assembly.label_uk}»."
+        f"Результат перевірки ставлять лише на столі ВТК - це стіл «{assembly.label_uk}»."
     )
 
 

@@ -99,7 +99,7 @@ CardValidator = Callable[[dict[str, Any]], None]
 REFUSED = "workbook_refused"
 
 NOT_A_WORKBOOK = (
-    "Файл не є книгою Excel (.xlsx). Збережіть його як «Книга Excel (.xlsx)» — не .xls і не .csv"
+    "Файл не є книгою Excel (.xlsx). Збережіть його як «Книга Excel (.xlsx)» - не .xls і не .csv"
 )
 NO_ARTICLE_COLUMN = (
     "У жодному аркуші немає колонки «Артикул». Перевірте, що заголовок таблиці "
@@ -187,7 +187,7 @@ ALIASES: dict[str, tuple[str, ...]] = {
 # such — so that «my connector column did nothing» is answered on the screen
 # instead of in a support conversation.
 IGNORED: dict[str, tuple[str, ...]] = {
-    "Комплектація — редагується в картці, а не у файлі": (
+    "Комплектація - редагується в картці, а не у файлі": (
         "коннектор",
         "конектор",
         "балансир",
@@ -197,7 +197,7 @@ IGNORED: dict[str, tuple[str, ...]] = {
         "калібр",
     ),
     "Це той самий артикул": ("спецификация", "специфікація"),
-    "Довідник елементів — заповнюється у вкладці «Елементи»": ("datasheet", "даташит"),
+    "Довідник елементів - заповнюється у вкладці «Елементи»": ("datasheet", "даташит"),
 }
 
 # What a field is called on screen, for the «поле: старе → нове» lines of the
@@ -469,10 +469,10 @@ def whole_number(value: object) -> int | None:
         return None
     found = _LEADING_NUMBER.match(text.replace(" ", ""))
     if not found:
-        raise ValueError(f"«{text}» — тут має бути ціле число")
+        raise ValueError(f"«{text}» - тут має бути ціле число")
     amount = float(found.group(1).replace(",", "."))
     if amount != int(amount):
-        raise ValueError(f"«{text}» — тут має бути ціле число, без дробової частини")
+        raise ValueError(f"«{text}» - тут має бути ціле число, без дробової частини")
     return int(amount)
 
 
@@ -524,7 +524,7 @@ def length_in_mm(value: object) -> int | None:
         return None
     found = _LEADING_NUMBER.match(text)
     if not found:
-        raise ValueError(f"«{text}» — довжина починається з числа, наприклад «7,5 см»")
+        raise ValueError(f"«{text}» - довжина починається з числа, наприклад «7,5 см»")
     amount = float(found.group(1).replace(",", "."))
     unit = text[found.end() :].strip()
     # Longest prefix first: «мм» has to be read before «м», or every
@@ -536,10 +536,10 @@ def length_in_mm(value: object) -> int | None:
     elif unit.startswith(("м", "m")):
         millimetres = amount * 1000
     else:
-        raise ValueError(f"«{unit}» — невідома одиниця довжини; пишіть «мм», «см» або «м»")
+        raise ValueError(f"«{unit}» - невідома одиниця довжини; пишіть «мм», «см» або «м»")
     rounded = round(millimetres)
     if rounded <= 0:
-        raise ValueError(f"«{text}» — довжина має бути більшою за нуль")
+        raise ValueError(f"«{text}» - довжина має бути більшою за нуль")
     return rounded
 
 
@@ -550,7 +550,7 @@ def weight_and_unit(value: object) -> tuple[str | None, str | None]:
         return None, None
     found = re.match(r"\s*(\d+(?:[.,]\d{1,3})?)\s*(.*)$", text)
     if not found:
-        raise ValueError(f"«{text}» — вага починається з числа, наприклад «1,95 кг»")
+        raise ValueError(f"«{text}» - вага починається з числа, наприклад «1,95 кг»")
     number = found.group(1).replace(".", ",")
     unit = found.group(2).strip() or None
     return number, unit
@@ -565,7 +565,7 @@ def flag(value: object) -> bool | None:
         return True
     if text in {"ні", "нет", "no", "n", "0", "false", "-", "неактивна", "неактивен"}:
         return False
-    raise ValueError(f"«{text}» — тут пишеться «так» або «ні»")
+    raise ValueError(f"«{text}» - тут пишеться «так» або «ні»")
 
 
 # --------------------------------------------------------------------------
@@ -644,7 +644,7 @@ def _decode_row(cells: dict[str, Any], units: set[str]) -> tuple[dict[str, Any],
             # a smaller loss than refusing the row that carries the article's
             # weight and norms. The warning is what makes it visible.
             warnings.append(
-                f"опції довші за {OPTIONS_MAX} символів — записано початок, решту обрізано"
+                f"опції довші за {OPTIONS_MAX} символів - записано початок, решту обрізано"
             )
             text = text[:OPTIONS_MAX].rstrip()
         if text:
@@ -670,7 +670,7 @@ def _decode_row(cells: dict[str, Any], units: set[str]) -> tuple[dict[str, Any],
             if unit:
                 if unit not in units:
                     raise ValueError(
-                        f"одиниці ваги «{unit}» немає в довіднику — додайте її в картці "
+                        f"одиниці ваги «{unit}» немає в довіднику - додайте її в картці "
                         "батареї або виправте комірку"
                     )
                 values["weight_unit"] = unit
@@ -791,7 +791,7 @@ def plan_row(
     current = _card_values(card)
     if card is None and "norm" not in values:
         values["norm"] = 1
-        warnings.append("норму паяння не задано — записано 1")
+        warnings.append("норму паяння не задано - записано 1")
 
     merged = {**current, **values, "name": canonical}
 
@@ -809,7 +809,7 @@ def plan_row(
             row=number,
             article=canonical,
             action="error",
-            error="вага без одиниці виміру — напишіть її в комірці, наприклад «1,95 кг»",
+            error="вага без одиниці виміру - напишіть її в комірці, наприклад «1,95 кг»",
         )
 
     # And everything else is judged by the whole card as it would stand after
@@ -951,7 +951,7 @@ async def _plan(
                     row=number,
                     article=article,
                     action="error",
-                    error=f"цей артикул уже є в рядку {claimed[article]} — "
+                    error=f"цей артикул уже є в рядку {claimed[article]} - "
                     "залиште один рядок на артикул",
                 )
             )

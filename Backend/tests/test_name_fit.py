@@ -144,7 +144,7 @@ def test_an_empty_name_says_nothing():
 def test_the_card_line_names_the_roll_and_the_lines_or_the_estimate():
     assert printer_service.name_fit_line("battery_spec", MIDDLE, SPEC) == (
         "one",
-        "58×40 — в один рядок",
+        "58×40 - в один рядок",
     )
     state, line = printer_service.name_fit_line("battery_spec", LONG, SPEC)
     assert state == "warn"
@@ -163,7 +163,7 @@ def test_title_fit_report_carries_the_line_per_sticker():
     fits = {label["kind"]: (label["fit_state"], label["fit"]) for label in report["labels"]}
     assert set(fits) == {"battery_spec", "unit_qr", "battery_small", "box"}
     assert fits["battery_spec"][0] == "warn"
-    assert fits["battery_small"] == ("one", "65×20 — в один рядок")
+    assert fits["battery_small"] == ("one", "65×20 - в один рядок")
 
 
 # ── The print lists ──────────────────────────────────────────────────────────

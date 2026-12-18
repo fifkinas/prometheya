@@ -13,7 +13,7 @@ const UNATTRIBUTED =
     'Записано, але нікому не зараховано - за столом нікого. Увійдіть бейджем або QR';
 const ASSEMBLED_AGAIN = new RegExp(
     'Цей пакет зібрали \\d{2}\\.\\d{2} о \\d{2}:\\d{2}, стіл не був закріплений\\. ' +
-        'Якщо це інший акумулятор — скануйте його власну етикетку\\.',
+        'Якщо це інший акумулятор - скануйте його власну етикетку\\.',
 );
 
 test('the assembly table turns a printed blank into a pack, and refuses the same label twice', async ({

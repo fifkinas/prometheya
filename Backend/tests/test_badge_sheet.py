@@ -204,7 +204,7 @@ async def test_one_bad_id_refuses_the_whole_sheet_and_issues_nothing(
 
     assert resp.status_code == status, resp.text
     detail = resp.json()["detail"]
-    assert detail.startswith("Аркуш не видано, жодного бейджа не створено: 1 — ")
+    assert detail.startswith("Аркуш не видано, жодного бейджа не створено: 1 - ")
     assert reason in detail
     assert await all_badges(db) == before
     assert await badges_of(db, fine) == []
@@ -222,9 +222,9 @@ async def test_the_refusal_counts_every_reason_at_once(client, make_worker, auth
 
     assert resp.status_code == 403
     detail = resp.json()["detail"]
-    assert "1 — рівні або вищі за вас рангом" in detail
-    assert "1 — таких співробітників не знайдено" in detail
-    assert f"1 — в архіві ({gone.full_name})" in detail
+    assert "1 - рівні або вищі за вас рангом" in detail
+    assert "1 - таких співробітників не знайдено" in detail
+    assert f"1 - в архіві ({gone.full_name})" in detail
 
 
 async def test_three_hundred_and_one_ids_is_a_422(client, make_worker, auth_cookie, codes):

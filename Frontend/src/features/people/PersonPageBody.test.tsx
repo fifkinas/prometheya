@@ -950,7 +950,7 @@ describe('the person page rights matrix', () => {
                             });
                     }),
             )
-            .mockRejectedValueOnce(new Error('Людина в архіві — права не змінюються'));
+            .mockRejectedValueOnce(new Error('Людина в архіві - права не змінюються'));
         renderDossier({ canManageSystem: true });
         await showTab('Права');
 
@@ -960,7 +960,7 @@ describe('the person page rights matrix', () => {
         // The grant is still on its way, so the burst cannot have ended — and
         // the refusal is on screen all the same, in the server's words.
         expect(
-            await screen.findByText('Людина в архіві — права не змінюються'),
+            await screen.findByText('Людина в архіві - права не змінюються'),
         ).toBeInTheDocument();
         expect(screen.queryByText(/Права оновлено/)).not.toBeInTheDocument();
 
@@ -1414,7 +1414,7 @@ describe('the person page override-all correction', () => {
             )
             .mockResolvedValueOnce({
                 status: 'success',
-                message: 'Корекцію №1 записано — файл з’явиться на Drive за хвилину.',
+                message: 'Корекцію №1 записано - файл з’явиться на Drive за хвилину.',
             });
         renderDossier({ attDate: '2026-11-16' });
         await showTab('Явка');
@@ -1442,7 +1442,7 @@ describe('the person page override-all correction', () => {
             });
         });
         expect(
-            await screen.findByText('Корекцію №1 записано — файл з’явиться на Drive за хвилину.'),
+            await screen.findByText('Корекцію №1 записано - файл з’явиться на Drive за хвилину.'),
         ).toBeInTheDocument();
     });
 
@@ -2022,7 +2022,7 @@ describe('the person page photograph', () => {
 
     it('says a refused upload out loud instead of showing a face that is not there', async () => {
         vi.mocked(adminApi.uploadWorkerPhoto).mockRejectedValue(
-            new Error('Файл завеликий — оберіть фото до 10 МБ'),
+            new Error('Файл завеликий - оберіть фото до 10 МБ'),
         );
         renderDossier({ canEditContacts: true });
         await screen.findByLabelText('ID-код');
@@ -2103,7 +2103,7 @@ describe('the person page employment', () => {
      */
     describe('and a trainee post', () => {
         const SUGGESTED =
-            'Посада стажерська — оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.';
+            'Посада стажерська - оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.';
 
         beforeEach(() => {
             vi.mocked(staffApi.getSpecializations).mockResolvedValue({
@@ -2135,7 +2135,7 @@ describe('the person page employment', () => {
 
             expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
             expect(
-                screen.getByText('Посада стажерська, а оформлення — «Офіційно». Це дозволено.'),
+                screen.getByText('Посада стажерська, а оформлення - «Офіційно». Це дозволено.'),
             ).toBeInTheDocument();
         });
 
@@ -2571,7 +2571,7 @@ describe('PersonPageBody and the date of the kind', () => {
 
     it('says the refusal in the server words and keeps what was typed', async () => {
         // Invariant 29: a write the server refused is never reported as done.
-        const refusal = 'Раніше, 01.09.2026, оформлення вже змінювали — дата має бути пізнішою';
+        const refusal = 'Раніше, 01.09.2026, оформлення вже змінювали - дата має бути пізнішою';
         vi.mocked(adminApi.updateWorkerProfile).mockRejectedValue(
             new ApiError(422, { detail: refusal }),
         );
@@ -2677,7 +2677,7 @@ describe('PersonPageBody «Оформлення» history', () => {
         enterDay(await screen.findByLabelText('Офіційно з'), '2026-11-06');
 
         expect(
-            screen.getByText('Було з 07.10.2026 — стане з 06.11.2026: на 30 днів пізніше'),
+            screen.getByText('Було з 07.10.2026 - стане з 06.11.2026: на 30 днів пізніше'),
         ).toBeInTheDocument();
     });
 

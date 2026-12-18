@@ -266,7 +266,7 @@ async def test_a_count_over_the_shelf_or_over_the_order_is_the_sendings_refusal(
     over_order = refusal(await shipped.correct(51, reason=REASON), 409)
 
     assert over_shelf.startswith(
-        f"{article}: готових 30, відправлено 20 — ще 10 можна відправити, 1 ні"
+        f"{article}: готових 30, відправлено 20 - ще 10 можна відправити, 1 ні"
     )
     assert over_order == (
         f"{article}: замовлено 50, відправлено 20, у цій відправці 20. Більше 50 поставити не можна"

@@ -318,7 +318,7 @@ async def test_a_ticket_that_was_never_issued_reads_as_an_expired_page(client):
     # so the page is told it is stale — which says nothing about whether the
     # contact behind the ticket was ever an account — and nothing is counted.
     assert res.status_code == 410, res.text
-    assert res.json()["detail"] == "Сторінка застаріла — введіть номер телефону ще раз."
+    assert res.json()["detail"] == "Сторінка застаріла - введіть номер телефону ще раз."
 
 
 async def test_the_wall_tablet_still_signs_in_by_payroll_number(client, make_worker):

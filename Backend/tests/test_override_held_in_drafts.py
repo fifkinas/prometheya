@@ -168,7 +168,7 @@ async def test_held_only_in_another_foremans_draft_lands_in_the_actors_shift_too
     assert own.foreman_id == director.id and own.status == "closed"
     assert (await _shift(db, draft.id)).status == "draft"
     assert (
-        "у бригадирів: Бригадир Чернетки — зміни не здані, також у своїй зміні; змін: 2"
+        "у бригадирів: Бригадир Чернетки - зміни не здані, також у своїй зміні; змін: 2"
         in await _journal(db, director)
     )
 

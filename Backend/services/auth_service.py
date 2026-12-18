@@ -270,7 +270,7 @@ async def issue_login_ticket(worker: Worker) -> str:
 # The password step behind a ticket that has expired or never existed
 # («СК-51»): the page is older than its ticket, and only the phone step mints a
 # new one. Said before any number is read, so it costs no budget.
-PAGE_OUTLIVED_ITS_TICKET = "Сторінка застаріла — введіть номер телефону ще раз."
+PAGE_OUTLIVED_ITS_TICKET = "Сторінка застаріла - введіть номер телефону ще раз."
 
 
 async def resolve_login_ticket(ticket: str) -> str | None:
@@ -359,7 +359,7 @@ async def set_first_password(
     code = await resolve_login_ticket(ticket)
     if not code:
         raise HTTPException(
-            status_code=403, detail="Термін дії посилання минув — введіть номер ще раз"
+            status_code=403, detail="Термін дії посилання минув - введіть номер ще раз"
         )
 
     res = await db.execute(select(Worker).where(Worker.unique_code == code))
@@ -409,7 +409,7 @@ async def set_first_password(
         raise HTTPException(status_code=403, detail=FIRST_WINDOW_CODE_REFUSAL)
     if not await spend_login_ticket(ticket):
         raise HTTPException(
-            status_code=403, detail="Термін дії посилання минув — введіть номер ще раз"
+            status_code=403, detail="Термін дії посилання минув - введіть номер ще раз"
         )
 
     # Bound under another credential, so no second factor for this one («СК-32»).
@@ -507,9 +507,9 @@ async def tell_the_keepers_of_a_password(
                 telegram_service.send_message,
                 keeper.tg_chat_id,
                 f"🔑 <b>{heading}</b>\n\n"
-                f"{html.escape(worker.full_name)} (№{html.escape(worker.unique_code or '—')}) "
-                f"— {html.escape(role_label(worker.system_role))}\n\n"
-                f"{how} Якщо це не вона — негайно скиньте пароль у картці.",
+                f"{html.escape(worker.full_name)} (№{html.escape(worker.unique_code or '-')}) "
+                f"- {html.escape(role_label(worker.system_role))}\n\n"
+                f"{how} Якщо це не вона - негайно скиньте пароль у картці.",
                 context="TG PASSWORD",
             )
 
@@ -750,7 +750,7 @@ async def resolve_login_worker(
         raise HTTPException(
             status_code=403,
             detail="Для облікового запису керівництва вхід через QR недоступний. "
-            "Введіть номер телефону на сторінці входу — система запитає пароль.",
+            "Введіть номер телефону на сторінці входу - система запитає пароль.",
         )
     return worker
 

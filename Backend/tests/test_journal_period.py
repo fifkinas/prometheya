@@ -323,7 +323,7 @@ async def test_every_download_is_a_line_in_the_journal(client, db, make_worker, 
         .all()
     )
     assert [row.description for row in trail] == [
-        "Керівник Вивантаження вивантажив журнал дій за 10.03.2009–14.03.2009: 4 рядки"
+        "Керівник Вивантаження вивантажив журнал дій за 10.03.2009-14.03.2009: 4 рядки"
     ]
 
 

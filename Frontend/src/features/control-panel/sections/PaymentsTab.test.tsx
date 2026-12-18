@@ -564,7 +564,7 @@ describe('a period that is not a month', () => {
         await user.clear(from);
         await user.type(from, '01.01.2020');
 
-        expect(await screen.findByText(/Період — не більше 92 днів/)).toBeInTheDocument();
+        expect(await screen.findByText(/Період - не більше 92 днів/)).toBeInTheDocument();
         expect(directorApi.getPaymentsPeriod).toHaveBeenCalledTimes(1);
     });
 

@@ -85,41 +85,41 @@ JOURNAL_SERIALS = 5
 
 UNIT_CHANGE_NOTHING = "Оберіть хоча б один виріб."
 UNIT_CHANGE_TOO_MANY = "За один раз можна змінити не більше 200 виробів. Розділіть на кілька разів."
-UNIT_CHANGE_REASON_SHORT = "Напишіть причину зміни виробу — щонайменше 5 символів."
-UNIT_CHANGE_REASON_LONG = "Причина зміни виробу — не довше 300 символів."
-UNIT_CHANGE_NO_BATTERY = "Такої батареї немає в довіднику — виберіть картку зі списку."
+UNIT_CHANGE_REASON_SHORT = "Напишіть причину зміни виробу - щонайменше 5 символів."
+UNIT_CHANGE_REASON_LONG = "Причина зміни виробу - не довше 300 символів."
+UNIT_CHANGE_NO_BATTERY = "Такої батареї немає в довіднику - виберіть картку зі списку."
 UNIT_CHANGE_INACTIVE = (
-    "Картку «{name}» знято з виробництва — виберіть іншу батарею або поверніть картку в довіднику."
+    "Картку «{name}» знято з виробництва - виберіть іншу батарею або поверніть картку в довіднику."
 )
 UNIT_CHANGE_NONE_PASSED = "Жоден виріб не змінено. {first}"
 # The refusals, one per pack.
-UNIT_CHANGE_GONE = "Виріб з номером {serial} не знайдено — оновіть сторінку."
-UNIT_CHANGE_DISCARDED = "Етикетку викинуто {date} — виріб не змінюють, поки її не повернуто."
-UNIT_CHANGE_SHIPPED = "Виріб відвантажено із замовленням № {n} — його виріб уже не змінити."
-UNIT_CHANGE_SAME = "Виріб уже цей — змінювати нічого."
+UNIT_CHANGE_GONE = "Виріб з номером {serial} не знайдено - оновіть сторінку."
+UNIT_CHANGE_DISCARDED = "Етикетку викинуто {date} - виріб не змінюють, поки її не повернуто."
+UNIT_CHANGE_SHIPPED = "Виріб відвантажено із замовленням № {n} - його виріб уже не змінити."
+UNIT_CHANGE_SAME = "Виріб уже цей - змінювати нічого."
 UNIT_CHANGE_SELF = "Свої вироби змінює бригадир або керівник зміни."
-UNIT_CHANGE_PAID_DAY = "{day} у {name} вже оплачено — зміна виробу змінила б оплачений день."
-UNIT_CHANGE_ORDER = "Виріб у замовленні № {n} (вироби: {names}) — спочатку змініть замовлення."
+UNIT_CHANGE_PAID_DAY = "{day} у {name} вже оплачено - зміна виробу змінила б оплачений день."
+UNIT_CHANGE_ORDER = "Виріб у замовленні № {n} (вироби: {names}) - спочатку змініть замовлення."
 UNIT_CHANGE_WRITTEN_OFF = (
-    "Комплектацію списано зі складу за старим виробом — спочатку поверніть її на складі."
+    "Комплектацію списано зі складу за старим виробом - спочатку поверніть її на складі."
 )
-UNIT_CHANGE_RACED = "Виріб щойно змінив інший — оновіть сторінку й перегляньте ще раз."
-REPRINT_GONE = "Виріб з номером {serial} не знайдено — оновіть сторінку."
-REPRINT_DISCARDED = "Етикетку {serial} викинуто — її не передруковують."
+UNIT_CHANGE_RACED = "Виріб щойно змінив інший - оновіть сторінку й перегляньте ще раз."
+REPRINT_GONE = "Виріб з номером {serial} не знайдено - оновіть сторінку."
+REPRINT_DISCARDED = "Етикетку {serial} викинуто - її не передруковують."
 # «КЯ-14» review: a pack nobody is named on is nobody's section, so only the
 # plant-wide reach may move it -- failing open let any senior change it.
 UNIT_CHANGE_NO_MAKER = (
-    "Виконавця цього виробу в обліку не визначено — змінити його може лише керівник усього заводу."
+    "Виконавця цього виробу в обліку не визначено - змінити його може лише керівник усього заводу."
 )
 REPRINT_NOT_CHANGED = (
-    "Виріб {serial} не змінювали — передрук після зміни виробу лише для змінених виробів."
+    "Виріб {serial} не змінювали - передрук після зміни виробу лише для змінених виробів."
 )
 REPRINT_NOT_YOURS = (
-    "Виріб {serial} змінив інший — передрукувати етикетки після зміни може той, хто її зробив."
+    "Виріб {serial} змінив інший - передрукувати етикетки після зміни може той, хто її зробив."
 )
 REPRINT_REFUSED = "Виріб {serial}: {detail}"
 REPRINT_PRINTER_INACTIVE = (
-    "Принтер «{label}» вимкнено в «Принтери та формати» — оберіть інший принтер."
+    "Принтер «{label}» вимкнено в «Принтери та формати» - оберіть інший принтер."
 )
 
 
@@ -225,13 +225,13 @@ async def _paid_refusal(
         if worker_id is None or (worker_id, work_date) not in pairs:
             continue
         person = people.get(worker_id) or await db.get(Worker, worker_id)
-        name = mask_person(ctx.actor, person)["full_name"] if person is not None else "—"
+        name = mask_person(ctx.actor, person)["full_name"] if person is not None else "-"
         return UNIT_CHANGE_PAID_DAY.format(day=f"{work_date:%d.%m.%Y}", name=name)
     found = await premium.premium_paid_day(db, pairs)
     if found is not None:
         worker_id, day, receipt = found
         person = people.get(worker_id) or await db.get(Worker, worker_id)
-        name = mask_person(ctx.actor, person)["full_name"] if person is not None else "—"
+        name = mask_person(ctx.actor, person)["full_name"] if person is not None else "-"
         return premium.paid_day_refusal(day, receipt, name)
     return None
 
@@ -268,7 +268,7 @@ async def _maker_refusal(
 async def _refusal(db: AsyncSession, ctx: _Context, unit: BatteryUnit) -> str | None:
     """Why this pack may not move to `ctx.target`, or None when it may."""
     if unit.current_stage == "discarded" or unit.discarded_at is not None:
-        when = to_kyiv(unit.discarded_at).strftime("%d.%m.%Y") if unit.discarded_at else "—"
+        when = to_kyiv(unit.discarded_at).strftime("%d.%m.%Y") if unit.discarded_at else "-"
         return UNIT_CHANGE_DISCARDED.format(date=when)
     order = await db.get(ProductionOrder, unit.order_id) if unit.order_id is not None else None
     if order is not None and order.shipped_at is not None:
@@ -295,7 +295,7 @@ async def _refusal(db: AsyncSession, ctx: _Context, unit: BatteryUnit) -> str | 
             )
         ).all()
         if ctx.target.id not in {battery_id for battery_id, _ in lines}:
-            names = ", ".join(dict.fromkeys(name for _, name in lines)) or "—"
+            names = ", ".join(dict.fromkeys(name for _, name in lines)) or "-"
             return UNIT_CHANGE_ORDER.format(n=order.id, names=names)
 
     written_off = (
@@ -405,7 +405,7 @@ async def change_battery(
             )
             continue
         from_id = unit.battery_id
-        from_name = names.get(from_id, "—")
+        from_name = names.get(from_id, "-")
         detail = await _refusal(db, ctx, unit)
         if detail is None and not preview:
             if await _retarget(db, unit.id, from_id, target.id):

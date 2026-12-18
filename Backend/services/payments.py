@@ -608,7 +608,7 @@ async def pay_days(
     period = (
         f"{first_day:%d.%m.%Y}"
         if first_day == last_day
-        else f"{first_day:%d.%m.%Y}–{last_day:%d.%m.%Y}"
+        else f"{first_day:%d.%m.%Y}-{last_day:%d.%m.%Y}"
     )
     named = days_phrase(wanted)
     hours = sum((day.hours for day, _, _ in priced), Decimal(0))
@@ -713,7 +713,7 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
         line.voided_at = stamp
     voided = (
         f"Скасував виплату №{payout_id} «{worker_name}»: "
-        f"{days_count} дн., {hryvnia(total)} — {returned}"
+        f"{days_count} дн., {hryvnia(total)} - {returned}"
     )
     db.add(
         AdminActionLog(
@@ -754,7 +754,7 @@ def check_period(first: date, last: date) -> None:
         raise ValidationError("Кінець періоду раніше за його початок. Поміняйте дати місцями.")
     if (last - first).days + 1 > MAX_PERIOD_DAYS:
         raise ValidationError(
-            f"Період — не більше {MAX_PERIOD_DAYS} днів. Оберіть коротший проміжок "
+            f"Період - не більше {MAX_PERIOD_DAYS} днів. Оберіть коротший проміжок "
             "або дивіться помісячно."
         )
 

@@ -653,7 +653,7 @@ async def test_a_senior_resets_own_people_only_and_never_himself(
     assert own.status_code == 200, own.text
     assert other.status_code == 403
     assert other.json()["detail"] == (
-        "Паяльщик Іван — не ваша дільниця; баланс скидає бригадир або керівник зміни."
+        "Паяльщик Іван - не ваша дільниця; баланс скидає бригадир або керівник зміни."
     )
     assert himself.status_code == 403
     assert himself.json()["detail"] == norm_balance.RESET_SELF

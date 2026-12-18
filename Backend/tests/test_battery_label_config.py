@@ -606,7 +606,7 @@ def test_the_payload_refuses_a_unit_typed_into_the_number():
     with pytest.raises(PydanticValidationError) as refusal:
         BatteryConfigPayload(name="PRO-6S3P", weight="1,95 кг", weight_unit="кг")
 
-    assert "Вага — саме число" in str(refusal.value)
+    assert "Вага - саме число" in str(refusal.value)
 
 
 def test_the_payload_refuses_a_number_with_no_unit_chosen():

@@ -536,7 +536,7 @@ async def test_the_table_session_ends_with_the_seat_by_its_code(client, db, make
 # Freeing the table by one's own badge, twice («КЯ-7»)
 # --------------------------------------------------------------------------
 
-BADGE_HELD = "Ви вже за цим столом. Щоб звільнити стіл — скануйте бейдж ще раз протягом 15 с."
+BADGE_HELD = "Ви вже за цим столом. Щоб звільнити стіл - скануйте бейдж ще раз протягом 15 с."
 
 
 async def bindings_at(db, table: Workplace) -> list[WorkplaceBinding]:

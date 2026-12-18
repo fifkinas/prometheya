@@ -197,7 +197,7 @@ async def test_104_percent_pays_nothing_and_carries_and_105_exactly_is_not_above
     first = await period_of(db, person, ago(3))
     assert (first["percent"], first["base"], first["amount"]) == ("104.0", "60.00", None)
     assert first["payable"] is False
-    assert first["reason"].startswith("Період не вище 105 % — премії немає")
+    assert first["reason"].startswith("Період не вище 105 % - премії немає")
     assert first["reason"].endswith("переходить далі")
 
     # +60 and +90 over 3 000 ₴ are 105 % exactly: the gate is «above», not «at».
@@ -310,7 +310,7 @@ async def test_a_day_without_marked_hours_holds_the_period(db, make_worker, floo
 
     assert period["payable"] is False
     assert period["waiting_days"] == 1
-    assert period["reason"] == f"Явку не відмічено за 1 день — премія чекає ({ago(1):%d.%m})"
+    assert period["reason"] == f"Явку не відмічено за 1 день - премія чекає ({ago(1):%d.%m})"
     waiting = next(d for d in period["days"] if d["date"] == ago(1).isoformat())
     assert (waiting["kind"], waiting["note"]) == ("no_hours", "явку не відмічено")
     with pytest.raises(ConflictError) as refused:
@@ -702,7 +702,7 @@ async def test_a_coefficient_outside_one_to_three_is_refused(db, make_worker, co
     boss = await make_worker("super_admin")
     with pytest.raises(ValidationError) as refused:
         await premium.set_settings(db, Decimal(coefficient), 105, None, boss)
-    assert str(refused.value) == "Коефіцієнт премії — від 1,00 до 3,00"
+    assert str(refused.value) == "Коефіцієнт премії - від 1,00 до 3,00"
 
 
 @pytest.mark.parametrize("threshold", [99, 201])

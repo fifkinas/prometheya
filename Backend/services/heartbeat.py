@@ -45,14 +45,14 @@ HEARTBEAT_TIMEOUT_S = 10.0
 # saying «redis» tells the owner nothing he can act on.
 COMPONENT_NAMES = {
     "database": "база даних",
-    "redis": "Redis — сесії входу та захист від підбору пароля",
-    "scheduler": "планувальник — експорт о 17:40 і нічні копії",
+    "redis": "Redis - сесії входу та захист від підбору пароля",
+    "scheduler": "планувальник - експорт о 17:40 і нічні копії",
     # «Р-25». Watched only while a model has waited in the queue for two
     # minutes (`model_jobs.worker_check`): a plant with nothing to compress
     # never hears about a worker that is not running.
-    "model_worker": "обробник 3D-моделей — стискає завантажені експорти",
+    "model_worker": "обробник 3D-моделей - стискає завантажені експорти",
     # «И-5a». Watched wherever VAULT_ALIVE_URL is set (docker-compose.yml).
-    "vault": "сховище паролів (Vaultwarden) — спільні паролі заводу",
+    "vault": "сховище паролів (Vaultwarden) - спільні паролі заводу",
     # «В-32». The night's sealed copy, watched beside the vault itself; the
     # words carry the stamp (`_vault_copy_words`), so this is the fallback.
     "vault_copy": "нічна копія сховища паролів",
@@ -109,10 +109,10 @@ async def report_component_changes(checks: dict[str, bool]) -> None:
         message = (
             "🔴 <b>ЧАСТИНА СИСТЕМИ НЕ ВІДПОВІДАЄ</b>\n\n"
             f"{html.escape(listed)}\n\n"
-            "<i>Сайт може працювати далі, але ця частина — ні.</i>"
+            "<i>Сайт може працювати далі, але ця частина - ні.</i>"
         )
     else:
-        message = "🟢 <b>Все відновилося</b> — усі частини системи знову відповідають."
+        message = "🟢 <b>Все відновилося</b> - усі частини системи знову відповідають."
 
     logger.warning("[HEALTH] components changed: down=%s", sorted(down) or "none")
     chat_ids = await management_chat_ids("component_down")
@@ -189,7 +189,7 @@ async def vault_check() -> bool | None:
 # in, not an outage: yellow on the card, no alarm.
 VAULT_COPY_NOT_CONFIGURED = (
     "Копії сховища паролів не налаштовано: немає ключа VAULT_BACKUP_PUBLIC_KEY. "
-    "Крок Ш-15 — ключ на резервному боксі, його відкритий рядок у змінну GitHub, деплой."
+    "Крок Ш-15 - ключ на резервному боксі, його відкритий рядок у змінну GitHub, деплой."
 )
 
 
@@ -217,7 +217,7 @@ def vault_copy_state() -> tuple[str, str] | None:
         if not (folder / vault_backup.SIDECAR_STARTED).is_file():
             return "not_configured", VAULT_COPY_NOT_CONFIGURED
         return "down", (
-            "копії сховища паролів немає — обробник копій запущено, але жодної копії він "
+            "копії сховища паролів немає - обробник копій запущено, але жодної копії він "
             "не зробив (docker logs prometheya_vault_backup)"
         )
     if now_kyiv() - moment > vault_backup.STALE_AFTER:

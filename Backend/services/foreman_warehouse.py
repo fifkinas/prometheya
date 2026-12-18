@@ -93,19 +93,19 @@ TOO_MUCH = Decimal("1e14")
 MAX_NOTE = 500
 
 QUANTITY_NOT_POSITIVE = "Вкажіть кількість, більшу за нуль"
-QUANTITY_PLACES = "Кількість — не більше чотирьох знаків після коми"
-QUANTITY_TOO_BIG = "Кількість завелика — перевірте число"
-NOTE_TOO_LONG = f"Примітка — не більше {MAX_NOTE} символів"
+QUANTITY_PLACES = "Кількість - не більше чотирьох знаків після коми"
+QUANTITY_TOO_BIG = "Кількість завелика - перевірте число"
+NOTE_TOO_LONG = f"Примітка - не більше {MAX_NOTE} символів"
 NOTE_STAMP = (
-    f"Примітка не може містити «{CONFIRMED_STAMP}» — цю позначку ставить комірник, "
+    f"Примітка не може містити «{CONFIRMED_STAMP}» - цю позначку ставить комірник, "
     "коли підтверджує рух у Telegram"
 )
-NO_MATERIAL = "Матеріал не знайдено — оновіть список і оберіть його ще раз"
+NO_MATERIAL = "Матеріал не знайдено - оновіть список і оберіть його ще раз"
 # An overdraw said without the remainder, to whoever may not read the stock.
-SHORTAGE_WITHOUT_STOCK = "Недостатньо «{material}» на складі — зверніться до комірника"
+SHORTAGE_WITHOUT_STOCK = "Недостатньо «{material}» на складі - зверніться до комірника"
 # A phone return above what is out on the person; {left} is his own number.
 RETURN_OVER = "Повернути можна не більше, ніж узято на вас: {left} з цього складу"
-RETURN_NOTHING_OUT = RETURN_OVER + " — повернення оформлює комірник"
+RETURN_NOTHING_OUT = RETURN_OVER + " - повернення оформлює комірник"
 
 
 def checked(data: ForemanMoveCreate) -> tuple[Decimal, str | None]:

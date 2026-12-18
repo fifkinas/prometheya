@@ -55,7 +55,7 @@ const created: CreatedWorker = {
 /** The 409 the server answers with, tag and all. */
 const namesake = () =>
     new ApiError(409, {
-        detail: '«Петренко Іван» вже є в системі — табельний номер 014',
+        detail: '«Петренко Іван» вже є в системі - табельний номер 014',
         code: 'duplicate_name',
     });
 
@@ -200,7 +200,7 @@ describe('RegisterWorkerPanel and the similar people («ДЛ-1a»)', () => {
         vi.mocked(staffApi.createWorker)
             .mockRejectedValueOnce(
                 new ApiError(409, {
-                    detail: '«Петренко Іван» вже є в системі — табельний номер 014',
+                    detail: '«Петренко Іван» вже є в системі - табельний номер 014',
                     code: 'duplicate_name',
                     matches: [similarCard({ kind: 'same', full_name: 'Петренко Іван' })],
                 }),
@@ -424,7 +424,7 @@ describe('RegisterWorkerPanel and the photograph', () => {
         const user = userEvent.setup();
         vi.mocked(staffApi.createWorker).mockResolvedValueOnce(created);
         vi.mocked(adminApi.uploadWorkerPhoto).mockRejectedValueOnce(
-            new Error('Файл завеликий — оберіть фото до 10 МБ'),
+            new Error('Файл завеликий - оберіть фото до 10 МБ'),
         );
         renderPanel();
 
@@ -798,7 +798,7 @@ describe('RegisterWorkerPanel and the date of the kind', () => {
  */
 describe('RegisterWorkerPanel and a trainee post', () => {
     const SUGGESTED =
-        'Посада стажерська — оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.';
+        'Посада стажерська - оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.';
 
     beforeEach(() => {
         vi.mocked(staffApi.getSpecializations).mockResolvedValue({
@@ -845,7 +845,7 @@ describe('RegisterWorkerPanel and a trainee post', () => {
 
         expect(screen.getByLabelText('Оформлення')).toHaveValue('official');
         expect(
-            screen.getByText('Посада стажерська, а оформлення — «Офіційно». Це дозволено.'),
+            screen.getByText('Посада стажерська, а оформлення - «Офіційно». Це дозволено.'),
         ).toBeInTheDocument();
         expect(screen.queryByText(SUGGESTED)).not.toBeInTheDocument();
     });

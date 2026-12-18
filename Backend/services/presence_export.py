@@ -50,7 +50,7 @@ HEADERS = [
     "Подій",
 ]
 WEEKDAYS = ("пн", "вт", "ср", "чт", "пт", "сб", "нд")
-DASH = "—"
+DASH = "-"
 
 
 def file_name(date_from: date, date_to: date) -> str:
@@ -61,7 +61,7 @@ def check_period(date_from: date, date_to: date) -> None:
     if date_to < date_from:
         raise ValidationError("Кінець періоду раніше за початок")
     if (date_to - date_from).days + 1 > MAX_DAYS:
-        raise ValidationError(f"Період вивантаження — до {MAX_DAYS} днів; оберіть коротший")
+        raise ValidationError(f"Період вивантаження - до {MAX_DAYS} днів; оберіть коротший")
 
 
 def duration(minutes: int | None) -> str:
@@ -138,11 +138,11 @@ async def collect(db: AsyncSession, date_from: date, date_to: date, author_name:
             ]
         )
     title = (
-        f"Прохідна за {date_from.strftime('%d.%m.%Y')} — {date_to.strftime('%d.%m.%Y')}"
+        f"Прохідна за {date_from.strftime('%d.%m.%Y')} - {date_to.strftime('%d.%m.%Y')}"
         if date_from != date_to
         else f"Прохідна за {date_from.strftime('%d.%m.%Y')}"
     )
-    stamp = f"Сформовано {now_kyiv():%d.%m.%Y %H:%M} — {author_name}"
+    stamp = f"Сформовано {now_kyiv():%d.%m.%Y %H:%M} - {author_name}"
     return Export(title, stamp, rows)
 
 

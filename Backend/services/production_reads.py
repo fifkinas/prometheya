@@ -2041,7 +2041,7 @@ UNCONFIRMED_ITEM = "unconfirmed"
 # Not a pack and not paper on a table: a label somebody threw in the bin.
 _BINNED = "discarded"
 
-SEARCH_DIGITS_REFUSAL = "Номер наклейки — від трьох до десяти цифр."
+SEARCH_DIGITS_REFUSAL = "Номер наклейки - від трьох до десяти цифр."
 
 
 def _short_form(column: Any) -> Any:
@@ -2386,7 +2386,7 @@ RACK_AGE_WARN_DAYS = 7
 # A rack list longer than this is cut, and the answer says how many it held.
 RACK_LIST_LIMIT = 500
 
-UNIT_NOT_FOUND = "Виріб {serial} не знайдено — перевірте цифри на етикетці."
+UNIT_NOT_FOUND = "Виріб {serial} не знайдено - перевірте цифри на етикетці."
 
 
 def _since(unit: Any = BatteryUnit) -> ColumnElement[datetime]:

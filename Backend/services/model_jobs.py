@@ -79,15 +79,15 @@ WRITE_CHUNK_BYTES = MIB
 
 JOB_STATUSES = ("queued", "processing", "ready", "failed")
 
-NO_JOB = "Завдання на стиснення для цієї картки немає — завантажте файл ще раз"
+NO_JOB = "Завдання на стиснення для цієї картки немає - завантажте файл ще раз"
 STILL_PROCESSING = "Модель ще обробляється"
-FAILED_JOB = "Модель не пройшла обробку — видаліть завдання й завантажте інший файл"
+FAILED_JOB = "Модель не пройшла обробку - видаліть завдання й завантажте інший файл"
 # «Р-25g-b»: «Підтвердити» from the tuning screen carries the version it tuned;
 # another upload replaced the job meanwhile.
 PENDING_CHANGED = (
-    "Обробили іншу модель, поки ви налаштовували — оновіть сторінку. Ваші чернетки збережено"
+    "Обробили іншу модель, поки ви налаштовували - оновіть сторінку. Ваші чернетки збережено"
 )
-NO_READY = "Обробленої моделі немає — завдання ще в черзі або його видалено"
+NO_READY = "Обробленої моделі немає - завдання ще в черзі або його видалено"
 EMPTY_FILE = "Файл порожній"
 
 _JOB_OWNER_COLUMNS: dict[str, InstrumentedAttribute[int | None]] = {
@@ -120,7 +120,7 @@ class SpoolFullError(DomainError):
 
 def upload_too_large_refusal(byte_count: int) -> str:
     return (
-        f"Файл {media._megabytes(byte_count)} МБ — більше за "
+        f"Файл {media._megabytes(byte_count)} МБ - більше за "
         f"{MAX_MODEL_UPLOAD_BYTES // MIB} МБ. Експортуйте модель без зайвих вузлів "
         "або стисніть на ПК (scripts/model-pipeline)."
     )
@@ -135,7 +135,7 @@ def spool_full_refusal(used_bytes: int) -> str:
 
 def json_too_large_refusal(declared: int) -> str:
     return (
-        f"JSON-частина файлу {media._megabytes(declared)} МБ — більша за "
+        f"JSON-частина файлу {media._megabytes(declared)} МБ - більша за "
         f"{MAX_GLB_JSON_BYTES // MIB} МБ; це не модель, яку можна показати"
     )
 
@@ -338,7 +338,7 @@ async def receive_upload(
                 f"Завантажено 3D-модель {_label(original_name)} "
                 f"({media._megabytes(size)} МБ) для {media._OWNER_GENITIVE[owner_kind]} "
                 f"«{owner_name}» у чергу на стиснення"
-                + (" — попереднє завдання замінено" if replaced_id is not None else "")
+                + (" - попереднє завдання замінено" if replaced_id is not None else "")
             ),
         )
     )

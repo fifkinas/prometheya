@@ -101,12 +101,12 @@ MINUS = "−"
 JOURNAL_ACTION = "Баланс норми"
 RESET_REASON_MIN = 3
 RESET_REASON_MAX = 200
-RESET_REASON_SHORT = "Напишіть причину скидання балансу — щонайменше 3 символи"
-RESET_REASON_LONG = "Причина скидання балансу — не довше 200 символів"
-RESET_TOO_LATE = "Скинути баланс можна з дати не пізніше завтрашньої — виберіть іншу дату"
-RESET_SELF = "Скинути власний баланс не можна — попросіть іншого, хто виправляє облік."
-RESET_OFF_SECTION = "{name} — не ваша дільниця; баланс скидає бригадир або керівник зміни."
-RESET_PERSON_NOT_FOUND = "Картку працівника не знайдено — її могли видалити. Оновіть список людей."
+RESET_REASON_SHORT = "Напишіть причину скидання балансу - щонайменше 3 символи"
+RESET_REASON_LONG = "Причина скидання балансу - не довше 200 символів"
+RESET_TOO_LATE = "Скинути баланс можна з дати не пізніше завтрашньої - виберіть іншу дату"
+RESET_SELF = "Скинути власний баланс не можна - попросіть іншого, хто виправляє облік."
+RESET_OFF_SECTION = "{name} - не ваша дільниця; баланс скидає бригадир або керівник зміни."
+RESET_PERSON_NOT_FOUND = "Картку працівника не знайдено - її могли видалити. Оновіть список людей."
 
 
 def _number(value: float, digits: int = 1) -> str:
@@ -137,7 +137,7 @@ def short_name(full_name: str) -> str:
     """«Шевченко О.» from «Шевченко Олена Петрівна» — the surname is stored first."""
     words = (full_name or "").split()
     if not words:
-        return "—"
+        return "-"
     if len(words) == 1:
         return words[0]
     return f"{words[0]} {words[1][0]}."

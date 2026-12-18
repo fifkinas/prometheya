@@ -251,7 +251,7 @@ async def test_5_every_device_silent_within_a_minute_is_one_message(db, told):
     assert len(hall.sent) == 1
     assert hall.sent[0][1] == (
         "Одночасно замовкли 3 пристрої (о 10:00): ПК «station-1» (стіл «Збирання 1»), "
-        "ПК «station-2», планшет «SM-X200». Схоже на спільну причину — Wi-Fi цеху, роутер "
+        "ПК «station-2», планшет «SM-X200». Схоже на спільну причину - Wi-Fi цеху, роутер "
         "або живлення. Перевірте їх, а не кожен пристрій окремо."
     )
     assert all(d.row.offline_notified_at == hall.sent[0][0] for d in devices)
@@ -403,7 +403,7 @@ async def test_11_the_holes_are_counted_and_said_once_in_the_backup_message(hole
 
     line = await uplink.holes_line(at(18, 10))
 
-    assert line == "⚠️ За добу сервер був без зв'язку 2 рази, разом 7 хв (найдовше — 5 хв о 14:05)."
+    assert line == "⚠️ За добу сервер був без зв'язку 2 рази, разом 7 хв (найдовше - 5 хв о 14:05)."
     assert line in backup_job._report_lines(None, holes=line)
     assert backup_job._report_lines(None, holes=None) == []
 
@@ -425,7 +425,7 @@ async def test_the_backup_success_message_carries_the_holes_line(db, holes_clean
     await backup_job._notify_backup_success(1024, "https://drive.example/1", "ok", 0)
 
     assert sent, "the success message went out"
-    line = "⚠️ За добу сервер був без зв'язку 1 раз, разом 3 хв (найдовше — 3 хв о 14:00)."
+    line = "⚠️ За добу сервер був без зв'язку 1 раз, разом 3 хв (найдовше - 3 хв о 14:00)."
     assert line in sent[0]
 
 

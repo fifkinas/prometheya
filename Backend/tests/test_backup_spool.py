@@ -26,7 +26,7 @@ from services.gdrive_service import DriveUpload
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
 TIMEOUT = "Google Диск не відповідає (тайм-аут), спроб: 3"
-DEAD_KEY = "ключ сервісного акаунта відхилено Google — створіть новий ключ в IAM і оновіть секрет"
+DEAD_KEY = "ключ сервісного акаунта відхилено Google - створіть новий ключ в IAM і оновіть секрет"
 # Thursday 27.11.2026, 18:10 Kyiv: the run of the night this was written for.
 EVENING = datetime(2026, 11, 27, 18, 10, tzinfo=KYIV_TZ)
 
@@ -224,7 +224,7 @@ async def test_a_drive_that_never_answers_is_told_once_at_twenty_minutes(drive, 
     assert [(minute) for minute, _ in alarms] == [20], "no alarm before 20 minutes, one after"
     assert alarms[0][1] == (
         f"Копія бази від 27.11 18:10 збережена на сервері, але на Google Диск не завантажилась: "
-        f"{TIMEOUT}. Спроб: 5. Сервер пробує далі сам — наступна спроба о 18:50."
+        f"{TIMEOUT}. Спроб: 5. Сервер пробує далі сам - наступна спроба о 18:50."
     )
     ((_, meta),) = _waiting(spool)
     assert meta["alerted"] is True and meta["tries"] == 9
@@ -239,7 +239,7 @@ async def test_a_cause_that_cannot_heal_alarms_at_once_and_the_copy_still_waits(
         await backup_job.auto_backup_database()
     assert str(raised.value) == (
         f"Дамп створено, але завантажити його на Google Диск не вдалося: {DEAD_KEY}. "
-        "Копію збережено на сервері — після виправлення сервер довантажить її сам."
+        "Копію збережено на сервері - після виправлення сервер довантажить її сам."
     )
 
     # Told already: the 20-minute mark is silent, and the steps go on.
@@ -289,7 +289,7 @@ async def test_the_seventh_copy_deletes_the_oldest_and_says_so(drive, spool, clo
         await backup_job.auto_backup_database()
 
     assert str(raised.value).endswith(
-        "Копію збережено на сервері — після виправлення сервер довантажить її сам. "
+        "Копію збережено на сервері - після виправлення сервер довантажить її сам. "
         "Найстарішу збережену копію від 27.11 18:10 видалено: на сервері лишаються останні 6."
     )
     names = [path.name for path, _ in _waiting(spool)]

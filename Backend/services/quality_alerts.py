@@ -379,7 +379,7 @@ async def _article(
     key = f"quality_alert:article:{unit.battery_id}:{today.isoformat()}"
     if not await _first_time(key, _DAY_SECONDS):
         return 0
-    causes = ", ".join(f"{reason} — {count}" for reason, count in reasons[:2])
+    causes = ", ".join(f"{reason} - {count}" for reason, count in reasons[:2])
     text = (
         f"Брак по {article} за {days} дн.: {defects} з {total} "
         f"({_share_text(share)} %), поріг {percent} %. Причини: {causes}."
@@ -483,7 +483,7 @@ async def _check_streak(db: AsyncSession, workplace_id: int, now: datetime) -> i
     ).scalar_one()
     holder = await db.get(Worker, last.worker_id) if last.worker_id is not None else None
     classes = ", ".join(
-        f"{REASON_WORDS.get(reason, reason)} — {n}"
+        f"{REASON_WORDS.get(reason, reason)} - {n}"
         for reason, n in sorted(by_reason.items(), key=lambda item: (-item[1], item[0]))
     )
     # The station's sentence can name a person («… о 10:14, Тихий Остап»), and

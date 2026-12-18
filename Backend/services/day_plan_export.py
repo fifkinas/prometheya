@@ -206,7 +206,7 @@ async def collect(db: AsyncSession, day: date | None, author: Worker) -> Export:
         title = f"План на {_day_words(day)}"
         if document.get("from_default"):
             title += " (за типовим планом)"
-    stamp = f"Сформовано {now_kyiv():%d.%m.%Y %H:%M} — {author.full_name}"
+    stamp = f"Сформовано {now_kyiv():%d.%m.%Y %H:%M} - {author.full_name}"
     return Export(sheet, title, stamp, plan, unplaced, free)
 
 

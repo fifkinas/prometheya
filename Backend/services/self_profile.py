@@ -133,7 +133,7 @@ async def update_own_contacts(
             conflict = await contact_conflict_detail(db, field, value, worker.id)
             if conflict:
                 raise HTTPException(status_code=409, detail=conflict)
-        changes.append(f"{label}: '{getattr(worker, field) or '—'}' на '{value or '—'}'")
+        changes.append(f"{label}: '{getattr(worker, field) or '-'}' на '{value or '-'}'")
         setattr(worker, field, value)
 
     if changes:

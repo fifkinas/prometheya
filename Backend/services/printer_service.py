@@ -312,7 +312,7 @@ def unreachable_sentence(label: str, address: str | None) -> str:
     """
     subject = label if label.strip().lower().startswith("принтер") else f"Принтер «{label}»"
     return (
-        f"{subject} ({address}) не відповідає на порту {TCP_PORT} — "
+        f"{subject} ({address}) не відповідає на порту {TCP_PORT} - "
         "перевірте кабель Ethernet і живлення принтера."
     )
 
@@ -1000,7 +1000,7 @@ async def _attempt_print(
         if isinstance(exc, FileNotFoundError):
             message = (
                 f"Принтер «{printer.label_uk}»: пристрій {port} не існує на сервері. "
-                f"Це не кабель — потрібне правило udev."
+                f"Це не кабель - потрібне правило udev."
             )
         elif isinstance(exc, NotAPrinterDeviceError):
             message = (
@@ -1083,7 +1083,7 @@ async def _assert_on_roster(db: AsyncSession, current_user: Worker, target: Work
     if not may_print_for(current_user, target, reach, own_posts):
         raise HTTPException(
             status_code=403,
-            detail=f"{target.full_name} не з вашої ділянки — етикетки для нього друкує бригадир.",
+            detail=f"{target.full_name} не з вашої ділянки - етикетки для нього друкує бригадир.",
         )
 
 
@@ -1998,8 +1998,8 @@ def _name_lines(items: Sequence[LabelItem]) -> int:
 
 def _lines_word(roll: str, lines: int) -> tuple[str, str]:
     if lines <= 1:
-        return "one", f"{roll} — в один рядок"
-    return "two", f"{roll} — у два рядки"
+        return "one", f"{roll} - в один рядок"
+    return "two", f"{roll} - у два рядки"
 
 
 def name_fit_line(
@@ -2028,7 +2028,7 @@ def name_fit_line(
                 if drawn.title_lines() == 0:
                     return (
                         "none",
-                        f"{roll} — артикул не друкується: на цьому рулоні йому немає місця",
+                        f"{roll} - артикул не друкується: на цьому рулоні йому немає місця",
                     )
                 return _lines_word(roll, drawn.title_lines())
             # Too long to draw even at the floor: this card prints by the
@@ -2041,7 +2041,7 @@ def name_fit_line(
     if fallback and lines:
         return "warn", f"Приблизно: {fit_warning_sentence(printer)}"
     if lines == 0:
-        return "none", f"{roll} — артикул не друкується: на цьому рулоні йому немає місця"
+        return "none", f"{roll} - артикул не друкується: на цьому рулоні йому немає місця"
     if title_may_overflow(items, printer):
         return "warn", f"Приблизно: {fit_warning_sentence(printer)}"
     return _lines_word(roll, lines)
@@ -2082,7 +2082,7 @@ def _title_fit_labels(
             )
             continue
         if not lines:
-            note = f"{caption} {roll}: артикул не друкується — на цьому рулоні йому немає місця"
+            note = f"{caption} {roll}: артикул не друкується - на цьому рулоні йому немає місця"
         else:
             note = f"{caption} {roll}: {_shape_note(name, font, lines)}"
             if rows is not None:
@@ -2161,7 +2161,7 @@ def measured_title_fonts() -> list[str]:
 # Unreachable while C and B carry their bounds; it guards the day one is
 # withdrawn with cards still holding it.
 FONT_UNSUPPORTED = (
-    "Шрифт {font} для артикула не підтримується — оберіть «Автоматично» або "
+    "Шрифт {font} для артикула не підтримується - оберіть «Автоматично» або "
     "перенесення на другий рядок."
 )
 
@@ -2328,7 +2328,7 @@ async def submit_battery_spec_print_job(db: AsyncSession, request, current_user:
     if not card.rows:
         raise HTTPException(
             status_code=422,
-            detail="У картці батареї немає жодного заповненого рядка — друкувати нічого",
+            detail="У картці батареї немає жодного заповненого рядка - друкувати нічого",
         )
 
     printer = printer_for_kind("battery_spec")
@@ -2979,7 +2979,7 @@ async def queue_test_print(
         )
     if kind is not None and (not picture or kind not in PICTURE_TEST_KINDS):
         raise HTTPException(
-            status_code=422, detail="Пробна наклейка малюнком — лише для виду наклейок"
+            status_code=422, detail="Пробна наклейка малюнком - лише для виду наклейок"
         )
     if unit_qr_mode is not None and unit_qr_mode not in UNIT_QR_MODES:
         # The route types the parameter, so reaching this is a caller bug.
@@ -2994,7 +2994,7 @@ async def queue_test_print(
             status_code=422,
             detail=(
                 "Лінійка шрифтів друкується на рулонах 58 × 40 і 65 × 20, а в картці "
-                f"«{printer.label_uk}» — {printer.width_mm} × {printer.height_mm}"
+                f"«{printer.label_uk}» - {printer.width_mm} × {printer.height_mm}"
             ),
         )
 

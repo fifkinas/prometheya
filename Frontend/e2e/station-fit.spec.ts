@@ -175,7 +175,7 @@ const VTK_DEFECT_OPTIONS = {
 };
 // `production_service.NOT_SOLDERED`, the chain rule's refusal at the testing
 // table, verbatim.
-const NOT_SOLDERED = 'Цей виріб ще не пройшов паяння — відправте його на ділянку паяння.';
+const NOT_SOLDERED = 'Цей виріб ще не пройшов паяння - відправте його на ділянку паяння.';
 
 /** The testing table's verdict as the server answers it (`record_test_result`). */
 function verdictResult(
@@ -426,7 +426,7 @@ async function measure(page: Page, rootTestId: string): Promise<Measure> {
                 const text = (element.textContent ?? '').trim().slice(0, 40);
                 outside.push(
                     `${element.tagName.toLowerCase()}${id ? `[${id}]` : ''} «${text}» ` +
-                        `${String(Math.round(left))},${String(Math.round(top))}–` +
+                        `${String(Math.round(left))},${String(Math.round(top))}-` +
                         `${String(Math.round(right))},${String(Math.round(bottom))}`,
                 );
             }
@@ -678,7 +678,7 @@ for (const viewport of VIEWPORTS) {
                         ok(scanOk('0000000017')),
                         refused(
                             409,
-                            'Цей номер уже відсканований на цьому етапі о 09:12, Коваленко Олег. Якщо це інший акумулятор — скануйте його власну етикетку.',
+                            'Цей номер уже відсканований на цьому етапі о 09:12, Коваленко Олег. Якщо це інший акумулятор - скануйте його власну етикетку.',
                         ),
                     ],
                 });
@@ -894,7 +894,7 @@ const EYE_VIEWPORTS = [
 ] as const;
 
 const REFUSAL =
-    'Цей номер уже відсканований на цьому етапі о 09:12, Коваленко Олег. Якщо це інший акумулятор — скануйте його власну етикетку.';
+    'Цей номер уже відсканований на цьому етапі о 09:12, Коваленко Олег. Якщо це інший акумулятор - скануйте його власну етикетку.';
 
 /** A pause the person watching the recording needs; nothing in the page waits on it. */
 const hold = (ms: number) =>
@@ -1276,13 +1276,13 @@ const PRINTER_OFF: NonNullable<StationView['printer']> = {
     label_uk: 'Принтер столу «Місце Збирання 1_1»',
     own: true,
     state: 'agent_offline',
-    detail: 'Принтер столу «Місце Збирання 1_1» не друкує: ПК столу «Збирання 1_1» вимкнений або без мережі з 29.11 о 15:36. Увімкніть ПК столу і перевірте мережевий кабель — друк запрацює за хвилину.',
+    detail: 'Принтер столу «Місце Збирання 1_1» не друкує: ПК столу «Збирання 1_1» вимкнений або без мережі з 29.11 о 15:36. Увімкніть ПК столу і перевірте мережевий кабель - друк запрацює за хвилину.',
     short: 'Принтер: ПК вимкнений з 29.11 о 15:36',
-    folded: 'ПК столу вимкнений з 29.11 о 15:36 — увімкніть ПК, друк запрацює за хвилину',
+    folded: 'ПК столу вимкнений з 29.11 о 15:36 - увімкніть ПК, друк запрацює за хвилину',
     last_seen_at: '2026-11-29T13:36:00Z',
 };
 const RUN_REFUSAL =
-    'Принтер столу «Місце Збирання 1_1» (192.0.2.17) не відповідає на порту 9100 — перевірте живлення принтера і мережевий кабель.';
+    'Принтер столу «Місце Збирання 1_1» (192.0.2.17) не відповідає на порту 9100 - перевірте живлення принтера і мережевий кабель.';
 const FIT_WARNING =
     'Назва може не влізти на наклейку 58×40: у режимі «Шрифт принтера» літери різної ширини.';
 
@@ -1405,7 +1405,7 @@ async function measureConfirm(page: Page): Promise<ConfirmMeasure> {
                 box.bottom > bottom + 1
             ) {
                 cut.push(
-                    `${label(element)} ${String(Math.round(box.top))}–${String(Math.round(box.bottom))} in ${String(Math.round(top))}–${String(Math.round(bottom))}`,
+                    `${label(element)} ${String(Math.round(box.top))}-${String(Math.round(box.bottom))} in ${String(Math.round(top))}-${String(Math.round(bottom))}`,
                 );
             }
             if (element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1) {

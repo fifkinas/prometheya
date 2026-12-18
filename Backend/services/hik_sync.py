@@ -184,14 +184,14 @@ MESSAGES = {
     BUSY: "Звірка вже виконується",
 }
 # The gate before any add (amendment I, H-1): the level is the department's.
-NO_LEVEL_LINE = "підрозділ «{name}» не має рівня доступу — призначте його в порталі"
+NO_LEVEL_LINE = "підрозділ «{name}» не має рівня доступу - призначте його в порталі"
 # Until «ХК-2b» fills `upload_face` (amendment F): no attempt, no failure.
 FACES_AT_TERMINAL = "обличчя: завантажено мостом / реєструється на терміналі"
 FACE_NO_PHOTO = "обличчя: немає фото на сайті"
 FACE_KEPT = "обличчя в порталі залишено (фото на сайті видалено)"
 NO_WAY = "немає способу зняти доступ: потрібен підрозділ «Архів» або термін дії особи"
-REOPENED = "Hik-Connect: доступ знову відкрито порталом — знімаю ({name})"
-PARTIAL_LIST = "портал повернув неповний список: {missing} з {known} відомих відсутні — пропускаю"
+REOPENED = "Hik-Connect: доступ знову відкрито порталом - знімаю ({name})"
+PARTIAL_LIST = "портал повернув неповний список: {missing} з {known} відомих відсутні - пропускаю"
 LOCK_LOST = "Звірку зупинено: блокування перейшло до іншого запуску"
 
 # The two ways a door is taken away, in the order tried; the restore undoes
@@ -302,7 +302,7 @@ async def last_report() -> dict[str, Any] | None:
 
 
 def _ref_label(ref: HikRef) -> str:
-    return ref.code or ref.person_id or "—"
+    return ref.code or ref.person_id or "-"
 
 
 class PreviewGateway:
@@ -439,7 +439,7 @@ class _Run:
     acts: list[PreviewAct] = field(default_factory=list)
     # The departments by id, each with the level it carries (the reads).
     departments: dict[str, PortalDepartment] = field(default_factory=dict)
-    department_name: str = "—"
+    department_name: str = "-"
     # The list lost too many known people to be acted on (M-3).
     partial_list: bool = False
     # Doors owed but not taken: the read side cannot yet say how (H-2).
@@ -461,7 +461,7 @@ class _Run:
 
     @property
     def level_name(self) -> str:
-        return self.settings.access_level_name or self.settings.access_level_id or "—"
+        return self.settings.access_level_name or self.settings.access_level_id or "-"
 
     async def row(self, row_id: int) -> HikPerson:
         # From the identity map when fresh; one SELECT after a rollback expired it.
@@ -484,7 +484,7 @@ def _journal(run: _Run, worker_id: int | None, sentence: str) -> None:
 
 def _label(row: HikPerson) -> str:
     """How a sentence names a portal person: the code, else the platform's id."""
-    return row.hik_code or row.hik_person_id or "—"
+    return row.hik_code or row.hik_person_id or "-"
 
 
 def _portal_name(person: PortalPerson) -> str:
@@ -1017,7 +1017,7 @@ async def _face(run: _Run, person: _Person, row: HikPerson, ref: HikRef) -> bool
     row.face_version = version
     row.face_seen = True
     label = _label(row)
-    sentence = f"Hik-Connect: обличчя надіслано — {person.full_name} (фото v{version})"
+    sentence = f"Hik-Connect: обличчя надіслано - {person.full_name} (фото v{version})"
     _journal(run, person.id, sentence)
     run.note(
         "face",
@@ -1098,7 +1098,7 @@ async def _desired_acts(run: _Run, person: _Person, row_id: int) -> list[str]:
     row = await run.row(row_id)
     surname, given = hik_codes.split_name(person.full_name)
     if not given:
-        raise HikRefused("ERP", "у картці порожнє ім'я — нічого надсилати")
+        raise HikRefused("ERP", "у картці порожнє ім'я - нічого надсилати")
     portal_person = run.matched.get(row_id)
     acts: list[str] = []
 
@@ -1127,7 +1127,7 @@ async def _desired_acts(run: _Run, person: _Person, row_id: int) -> list[str]:
             if row.revoked_via is None and _in_archive(run, portal_person):
                 row.revoked_via = VIA_ARCHIVE
             await _restore(run, ref, row)
-            sentence = f"Hik-Connect: доступ повернуто — {person.full_name} ({label})"
+            sentence = f"Hik-Connect: доступ повернуто - {person.full_name} ({label})"
             _journal(run, person.id, sentence)
             run.note(
                 "restore", label, person.id, f"+ {person.full_name} ({label}) → повернути доступ"
@@ -1320,7 +1320,7 @@ async def _revoke_walk(run: _Run) -> None:
         row = await run.row(row_id)
         row.revoked_via = way
         words = _way_words(run, way)
-        sentence = f"Hik-Connect: доступ знято — {person.full_name} ({words}), {label}, {reason}"
+        sentence = f"Hik-Connect: доступ знято - {person.full_name} ({words}), {label}, {reason}"
         _journal(run, person.id, sentence)
         run.note(
             "revoke",
@@ -1450,7 +1450,7 @@ async def _read_departments(run: _Run) -> None:
     wanted = run.settings.department_id
     department = run.departments.get(wanted) if wanted else None
     run.department_name = (
-        department.name if department is not None else run.settings.department_name or "—"
+        department.name if department is not None else run.settings.department_name or "-"
     )
     level_id: str | None = None
     level_name: str | None = None
@@ -1501,7 +1501,7 @@ def _message(run: _Run) -> tuple[str, str]:
     text = summary(report)
     if run.revoke_waiting:
         text = (
-            f"{text}; доступ не знято — {run.revoke_waiting} "
+            f"{text}; доступ не знято - {run.revoke_waiting} "
             f"{plural(run.revoke_waiting, 'особа', 'особи', 'осіб')}: {WAY_UNKNOWN}"
         )
     if run.partial_list:
@@ -1568,7 +1568,7 @@ async def _reconcile(
             await _alert_once(
                 ALERT_AUTH_KEY,
                 today_kyiv(),
-                "<b>Hik-Connect</b>: ключ API недійсний або відкликаний — "
+                "<b>Hik-Connect</b>: ключ API недійсний або відкликаний - "
                 "синхронізація проходу зупинена. "
                 f"{escape_html(str(e))}",
             )
@@ -1576,7 +1576,7 @@ async def _reconcile(
         await run.rollback()
         report.state = OUTAGE
         report.message = (
-            f"Hik-Connect не відповідає ({e}); зроблене збережено, решта — наступною звіркою. "
+            f"Hik-Connect не відповідає ({e}); зроблене збережено, решта - наступною звіркою. "
             f"{summary(report)}"
         )
         logger.warning("[HIK] The portal is unreachable: %s", e)
@@ -1715,7 +1715,7 @@ async def _alert_failed_rows(db: AsyncSession) -> None:
         ALERT_FAILED_KEY,
         today_kyiv(),
         f"<b>Hik-Connect</b>: {total} {plural(total, 'особу', 'особи', 'осіб')} "
-        f"не синхронізовано — {'; '.join(parts)}",
+        f"не синхронізовано - {'; '.join(parts)}",
     )
 
 
@@ -1786,7 +1786,7 @@ async def ignore(db: AsyncSession, row_id: int, actor: Worker) -> HikPerson:
         raise ValidationError("Ігнорувати можна лише невідомий у порталі запис")
     row.status = IGNORED
     row.updated_at = now_kyiv()
-    name = row.synced_name or "—"
+    name = row.synced_name or "-"
     db.add(
         AdminActionLog(
             admin_name=actor.full_name,

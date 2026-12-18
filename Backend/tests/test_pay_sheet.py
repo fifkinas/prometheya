@@ -223,7 +223,7 @@ async def test_a_day_paid_at_another_rate_shows_both(client, db, make_worker, au
     assert paid[4] == 1440
     assert paid[5] == f"{now_kyiv():%d.%m.%Y}"
     assert unpaid[0].date() == open_day
-    assert (unpaid[3], unpaid[4], unpaid[5]) == (180, 720, "—")
+    assert (unpaid[3], unpaid[4], unpaid[5]) == (180, 720, "-")
     total = next(row for row in rows if row[0] == "ВСЬОГО:")
     assert total[4] == 2160 and total[5] == "оплачено 1 з 2 дн."
 
@@ -333,7 +333,7 @@ async def test_every_sheet_leaves_a_run_and_a_journal_line_but_not_on_the_run_li
     assert (run.period_start, run.period_end) == (date(2019, 9, 1), date(2019, 9, 30))
     assert run.generated_by_name == "Кадри Тест"
     assert (run.row_count, run.total_hours) == (2, Decimal("14.00"))
-    sentence = "Відомість за період для Слід Відомості: 01.09.2019–30.09.2019"
+    sentence = "Відомість за період для Слід Відомості: 01.09.2019-30.09.2019"
     assert run.pricing_note == f"{sentence}."
     journal = (
         await db.execute(select(AdminActionLog).where(AdminActionLog.description == sentence))

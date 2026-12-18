@@ -270,7 +270,7 @@ for (const [width, height] of [
             return { top: r.top, bottom: r.bottom, inner: window.innerHeight };
         });
         note(
-            `attendance ${width}x${height}: selection bar ${barBox.top.toFixed(0)}–${barBox.bottom.toFixed(0)} px of ${barBox.inner}`,
+            `attendance ${width}x${height}: selection bar ${barBox.top.toFixed(0)}-${barBox.bottom.toFixed(0)} px of ${barBox.inner}`,
         );
         expect(barBox.top).toBeGreaterThanOrEqual(0);
         expect(barBox.bottom).toBeLessThanOrEqual(barBox.inner);

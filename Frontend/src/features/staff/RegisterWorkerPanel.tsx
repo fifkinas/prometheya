@@ -376,7 +376,7 @@ export default function RegisterWorkerPanel({
             setRefusalMatches(null);
             setAcknowledged(false);
             setTickError(null);
-            toast.success(`${worker.full_name} — табельний № ${worker.unique_code}`, 6000);
+            toast.success(`${worker.full_name} - табельний № ${worker.unique_code}`, 6000);
 
             // The second request, and only now: until the first answered there
             // was no id to hang a photograph on. Fired, not awaited — awaiting
@@ -576,7 +576,7 @@ export default function RegisterWorkerPanel({
                             );
                         }}
                         options={specOptions}
-                        hint="Посада сама несе базові права. Можна залишити порожнім — людина отримає номер і буде без посади"
+                        hint="Посада сама несе базові права. Можна залишити порожнім - людина отримає номер і буде без посади"
                         disabled={specsLoading}
                     />
 
@@ -590,7 +590,7 @@ export default function RegisterWorkerPanel({
                             setCodeError(null);
                         }}
                         error={codeError || undefined}
-                        hint="Порожнє поле — номер призначиться автоматично"
+                        hint="Порожнє поле - номер призначиться автоматично"
                         autoComplete="off"
                     />
 
@@ -642,7 +642,7 @@ export default function RegisterWorkerPanel({
                         min={todayLocalISO()}
                         value={startsOn}
                         onChange={(iso) => setStartsOn(iso ?? '')}
-                        hint="Порожнє поле — людина вже працює. З майбутньою датою вона чекатиме в архіві й вийде в усі списки того ранку"
+                        hint="Порожнє поле - людина вже працює. З майбутньою датою вона чекатиме в архіві й вийде в усі списки того ранку"
                     />
 
                     {showContacts ? (
@@ -703,7 +703,7 @@ export default function RegisterWorkerPanel({
                 </form>
 
                 <p className="mt-4 text-xs leading-relaxed text-ink-subtle">
-                    Контакти потрібні лише для входу з власного телефона — їх можна заповнити
+                    Контакти потрібні лише для входу з власного телефона - їх можна заповнити
                     пізніше.
                 </p>
             </FormFrame>

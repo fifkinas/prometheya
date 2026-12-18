@@ -55,8 +55,8 @@ _logs = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 # does not shadow the type it is annotated with.
 _day = Query(None, alias="date")
 
-WORKER_NOT_FOUND = "Картку працівника не знайдено — її могли видалити. Оновіть список людей."
-RACK_UNKNOWN = "Стелаж — це «чекає на зварювання», «чекає на паяння» або «чекає на ВТК»."
+WORKER_NOT_FOUND = "Картку працівника не знайдено - її могли видалити. Оновіть список людей."
+RACK_UNKNOWN = "Стелаж - це «чекає на зварювання», «чекає на паяння» або «чекає на ВТК»."
 
 _start = Query(None, alias="start")
 _end = Query(None, alias="end")
@@ -253,7 +253,7 @@ _workplace = Query(None, alias="workplace_id")
 
 
 REFUSALS_OUTSIDE_SCOPE = (
-    "Ця людина не з вашої ділянки — її відмови бачить той, хто веде її дільницю. "
+    "Ця людина не з вашої ділянки - її відмови бачить той, хто веде її дільницю. "
     "Без вибраної людини звіт показує ваших людей"
 )
 

@@ -62,12 +62,12 @@ MOVES_HEADERS = [
 ]
 MOVES_WIDTHS = [12, 7, 13, 34, 7, 11, 18, 30, 24, 24, 50, 13, 12]
 STOCK_TITLE = "Залишки на {at}"
-MOVES_TITLE = "Рухи складу за {start} – {end}"
+MOVES_TITLE = "Рухи складу за {start} - {end}"
 ALL_WAREHOUSES = "усі склади"
 ONE_WAREHOUSE = "склад «{name}»"
 
 NEED_BOTH_DAYS = "Оберіть період: дату початку і дату кінця"
-NO_WAREHOUSE = "Склад не знайдено — оновіть сторінку"
+NO_WAREHOUSE = "Склад не знайдено - оновіть сторінку"
 
 
 def _count(n: int) -> str:
@@ -76,8 +76,8 @@ def _count(n: int) -> str:
 
 
 TOO_MANY = (
-    "За цей період {total} рухів — забагато для одного файлу. "
-    f"Звузьте період (ліміт — {_count(MAX_EXPORT_ROWS)} рядків)."
+    "За цей період {total} рухів - забагато для одного файлу. "
+    f"Звузьте період (ліміт - {_count(MAX_EXPORT_ROWS)} рядків)."
 )
 
 

@@ -327,8 +327,8 @@ async def test_saving_the_settings_journals_them_under_the_actor_and_starts_a_ru
     assert await journal(db) == [
         (
             "Директор Тестовий",
-            "Hik-Connect: налаштування — департамент «Prometeya», "
-            "архів «—», синхронізація увімкнена",
+            "Hik-Connect: налаштування - департамент «Prometeya», "
+            "архів «-», синхронізація увімкнена",
         )
     ]
     assert runs == ["run"]
@@ -982,7 +982,7 @@ async def test_retry_all_names_the_rows_it_refused_and_retries_the_rest(
                 "name": "Хтось",
                 "reason": "Повторити можна лише запис з помилкою",
             },
-            {"id": 999999, "name": "—", "reason": "Запис Hik-Connect не знайдено"},
+            {"id": 999999, "name": "-", "reason": "Запис Hik-Connect не знайдено"},
         ],
     }
     assert runs == ["run"]

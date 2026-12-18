@@ -445,7 +445,7 @@ async def test_the_confirmed_press_unlocks_writes_and_starts_the_correction(
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["message"] == (
-        "Явку перезаписано; корекція №1 формується — файл з’явиться на Drive за хвилину, "
+        "Явку перезаписано; корекція №1 формується - файл з’явиться на Drive за хвилину, "
         "керівники отримають повідомлення"
     )
 

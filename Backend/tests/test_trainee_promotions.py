@@ -1600,7 +1600,7 @@ class TestTheRuleOnItsOwn:
                 is_retired=False,
                 default_role_code=base,
             )
-            assert refusal == "Ця посада дає права керівника — призначає її панель керування", code
+            assert refusal == "Ця посада дає права керівника - призначає її панель керування", code
 
     def test_and_a_post_that_grants_nothing_is_allowed_however_it_is_spelled(self, loaded_registry):
         """The other half of dropping the name checks, said out loud.
@@ -1669,7 +1669,7 @@ class TestTheRuleOnItsOwn:
                 is_retired=True,
                 default_role_code=POST_PACKER,
             )
-            == "Ця посада виведена з ужитку — оберіть чинну"
+            == "Ця посада виведена з ужитку - оберіть чинну"
         )
 
 
@@ -1929,7 +1929,7 @@ class TestTheThirdAnswer:
         assert no_reason.status_code == 422
         assert "причину" in no_reason.json()["detail"]
         assert too_long.status_code == 422
-        assert "1–30" in too_long.json()["detail"]
+        assert "1-30" in too_long.json()["detail"]
         assert [r.id for r in await open_rows(db)] == [row.id]
 
     async def test_a_foreman_below_the_question_is_refused_on_the_tablet(

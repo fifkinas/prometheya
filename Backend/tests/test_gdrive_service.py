@@ -267,7 +267,7 @@ def test_a_broken_account_file_never_falls_back_to_the_token(secrets_dir, token,
 
     assert (creds, kind) == (None, "service_account")
     assert reason.startswith("файл service-account.json не читається (")
-    assert reason.endswith(") — вставте секрет заново і запустіть деплой")
+    assert reason.endswith(") - вставте секрет заново і запустіть деплой")
     assert upload_backup() == DriveUpload(None, None, reason, False)
     assert drive.built == []
 
@@ -386,7 +386,7 @@ def test_a_workbook_goes_up_as_a_spreadsheet_under_the_token(token, drive):
     [
         (
             gdrive_service.upload_backup_to_drive,
-            "не вказано ID папки для копій — задайте GDRIVE_BACKUP_FOLDER_ID",
+            "не вказано ID папки для копій - задайте GDRIVE_BACKUP_FOLDER_ID",
         ),
         (gdrive_service.upload_excel_to_drive, "не вказано ID папки Google Диску"),
     ],
@@ -421,13 +421,13 @@ NOT_A_MEMBER = "сервісний акаунт не є учасником сп�
     [
         pytest.param(
             refused_grant(),
-            "ключ сервісного акаунта відхилено Google (invalid_grant) — створіть новий ключ "
+            "ключ сервісного акаунта відхилено Google (invalid_grant) - створіть новий ключ "
             "в IAM і оновіть секрет",
             id="dead-key",
         ),
         pytest.param(
             http_error(403, "storageQuotaExceeded"),
-            "файл не на спільному диску — папку перенесено або її id неправильний",
+            "файл не на спільному диску - папку перенесено або її id неправильний",
             id="folder-in-my-drive",
         ),
         pytest.param(
@@ -436,8 +436,8 @@ NOT_A_MEMBER = "сервісний акаунт не є учасником сп�
         pytest.param(http_error(403, "cannotAddParent"), NOT_A_MEMBER, id="cannot-add-parent"),
         pytest.param(
             http_error(404, "notFound"),
-            f"папку {FOLDER} не знайдено — перевірте GDRIVE_*_FOLDER_ID і чи сервісний "
-            "акаунт — учасник спільного диска",
+            f"папку {FOLDER} не знайдено - перевірте GDRIVE_*_FOLDER_ID і чи сервісний "
+            "акаунт - учасник спільного диска",
             id="folder-not-found",
         ),
         pytest.param(
@@ -459,7 +459,7 @@ def test_the_accounts_refusal_is_named_and_never_repeated(account, drive, error,
     [
         pytest.param(
             refused_grant(),
-            "особистий токен Google Диску відхилено Google (invalid_grant) — випустіть новий "
+            "особистий токен Google Диску відхилено Google (invalid_grant) - випустіть новий "
             "токен за docs/backups.md або перейдіть на сервісний акаунт (И-7)",
             id="dead-token",
         ),
@@ -475,7 +475,7 @@ def test_the_accounts_refusal_is_named_and_never_repeated(account, drive, error,
         ),
         pytest.param(
             http_error(404, "notFound"),
-            f"папку {FOLDER} не знайдено — перевірте GDRIVE_*_FOLDER_ID",
+            f"папку {FOLDER} не знайдено - перевірте GDRIVE_*_FOLDER_ID",
             id="folder-not-found",
         ),
     ],
@@ -527,7 +527,7 @@ def test_a_list_shaped_error_body_is_read_by_its_first_element(account, drive):
     drive.answer("create", raw_http_error(403, json.dumps([{"error": error}]).encode()))
 
     assert upload_backup() == DriveUpload(
-        None, None, "файл не на спільному диску — папку перенесено або її id неправильний", False
+        None, None, "файл не на спільному диску - папку перенесено або її id неправильний", False
     )
     assert len(drive.made("create")) == 1
 

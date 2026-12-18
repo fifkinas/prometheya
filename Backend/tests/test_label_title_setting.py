@@ -236,7 +236,7 @@ def test_past_the_last_face_the_refusal_names_it(room, roll, length, fits):
     with pytest.raises(TitleSettingError) as refused:
         label_render.fit_title("X" * length, room, NARROWER, roll)
     assert str(refused.value) == (
-        f"Артикул шрифтом B — {length} символів, на наклейці {roll} входить {fits}. "
+        f"Артикул шрифтом B - {length} символів, на наклейці {roll} входить {fits}. "
         "Оберіть перенесення на другий рядок."
     )
 
@@ -279,7 +279,7 @@ def test_thirty_four_characters_with_the_choice_are_refused_at_the_save():
     name = "PRO-6S3P-21700-EVE50E-01 (стрлк)XX"
     assert len(name) == 34
     assert title_setting_refusal(name, NARROWER) == (
-        "Артикул шрифтом B — 34 символів, на наклейці 58×40 входить 33. "
+        "Артикул шрифтом B - 34 символів, на наклейці 58×40 входить 33. "
         "Оберіть перенесення на другий рядок."
     )
 
@@ -320,7 +320,7 @@ def test_the_guard_refuses_a_b_line_past_the_roll():
 
 def test_a_letter_with_no_cell_is_refused_at_the_save(no_cell_for_c):
     assert title_setting_refusal(STARLINK, NARROWER) == (
-        "Шрифт C для артикула не підтримується — оберіть «Автоматично» або перенесення "
+        "Шрифт C для артикула не підтримується - оберіть «Автоматично» або перенесення "
         "на другий рядок."
     )
 
@@ -399,7 +399,7 @@ def test_the_report_carries_the_refusal_of_a_setting():
 def test_the_payload_refuses_a_break_outside_one_to_seven(value):
     with pytest.raises(PayloadRefused) as refused:
         BatteryConfigPayload(name=STARLINK, label_title_break=value)
-    assert "1–7-го слова" in str(refused.value)
+    assert "1-7-го слова" in str(refused.value)
 
 
 def test_the_payload_refuses_a_face_that_is_not_b_or_c():
@@ -411,7 +411,7 @@ def test_the_payload_refuses_a_face_that_is_not_b_or_c():
 def test_every_title_constraint_has_its_sentence():
     from main import CONSTRAINT_MESSAGES
 
-    assert "1–7-го слова" in CONSTRAINT_MESSAGES["ck_battery_configs_label_title_break"]
+    assert "1-7-го слова" in CONSTRAINT_MESSAGES["ck_battery_configs_label_title_break"]
     assert "B або C" in CONSTRAINT_MESSAGES["ck_battery_configs_label_title_font"]
 
 
@@ -547,7 +547,7 @@ async def test_the_save_keeps_a_break_and_a_narrower_face_and_refuses_what_no_fa
             db, BatteryConfigPayload(name=past_b, label_title_font="C"), director
         )
     assert str(refused_b.value).startswith(
-        "Артикул шрифтом B — 34 символів, на наклейці 58×40 входить 33"
+        "Артикул шрифтом B - 34 символів, на наклейці 58×40 входить 33"
     )
 
 

@@ -142,11 +142,11 @@ MEDIA_KINDS = ("photo", "model3d")
 # a broken index, the big door's JSON-only read («Р-25»): the repair is the same
 # re-export whichever check caught it.
 NOT_A_GLB_REFUSAL = (
-    "Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj"
+    "Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb - не .gltf з папкою і не .obj"
 )
 
 # A .glb with no mesh at all: it loads, and the viewer draws an empty box.
-NO_MESHES_REFUSAL = "У файлі немає жодної деталі з геометрією — експортуйте модель із CAD ще раз"
+NO_MESHES_REFUSAL = "У файлі немає жодної деталі з геометрією - експортуйте модель із CAD ще раз"
 
 # The longest edge a stored photograph keeps. A phone writes 4000 px; a card in
 # the panel is never shown wider than a laptop screen, and 1600 is the same
@@ -305,7 +305,7 @@ def stored_too_large_refusal(byte_count: int) -> str:
     was just done. What is left to them is the export itself, or the PC.
     """
     return (
-        f"Після стиснення {_megabytes(byte_count)} МБ — більше за "
+        f"Після стиснення {_megabytes(byte_count)} МБ - більше за "
         f"{MAX_STORED_MODEL_BYTES // (1024 * 1024)} МБ; спростіть експорт "
         "(менше деталей або текстур) або стисніть на ПК"
     )
@@ -322,14 +322,14 @@ def too_heavy_to_simplify_refusal(triangles: int) -> str:
     """Over `MAX_TRIANGLES_UPLOAD`: the export itself has to change."""
     return (
         f"Модель завелика навіть для спрощення на сервері: {_grouped(triangles)} трикутників, "
-        f"стеля {_grouped(MAX_TRIANGLES_UPLOAD)} — спростіть деталі в CAD"
+        f"стеля {_grouped(MAX_TRIANGLES_UPLOAD)} - спростіть деталі в CAD"
     )
 
 
 def heavy_model_notice(triangles: int) -> str:
     """The queue's word for an upload the worker will simplify."""
     return (
-        f"Модель важка: {_grouped(triangles)} трикутників — сервер спростить її до "
+        f"Модель важка: {_grouped(triangles)} трикутників - сервер спростить її до "
         f"{_grouped(MAX_TRIANGLES)}; картка оновиться за кілька хвилин"
     )
 
@@ -343,7 +343,7 @@ def heavy_model_refusal(triangles: int) -> str:
     """
     return (
         f"Забагато трикутників для миттєвого збереження: {_grouped(triangles)}, "
-        f"дозволено {_grouped(MAX_TRIANGLES)}. Завантажте модель у «Медіа» картки — "
+        f"дозволено {_grouped(MAX_TRIANGLES)}. Завантажте модель у «Медіа» картки - "
         "сервер спростить її сам"
     )
 
@@ -352,7 +352,7 @@ def simplified_too_heavy_refusal(triangles: int) -> str:
     """The worker's answer when two `simplify` attempts left it over `MAX_TRIANGLES`."""
     return (
         f"Сервер спростив модель до {_grouped(triangles)} трикутників, але стеля "
-        f"{_grouped(MAX_TRIANGLES)} — спростіть деталі в CAD"
+        f"{_grouped(MAX_TRIANGLES)} - спростіть деталі в CAD"
     )
 
 
@@ -583,7 +583,7 @@ def _refuse_by_measurement(glb: Glb) -> dict[str, Any]:
     used = _strings(gltf, "extensionsUsed")
     if SPEC_GLOSS_EXTENSION in required or SPEC_GLOSS_EXTENSION in used:
         raise ValidationError(
-            f"Модель ще використовує {SPEC_GLOSS_EXTENSION} — увесь метал буде матовим. "
+            f"Модель ще використовує {SPEC_GLOSS_EXTENSION} - увесь метал буде матовим. "
             "Виконайте gltf-transform metalrough"
         )
 
@@ -653,7 +653,7 @@ def _refuse_a_scene_that_is_not_a_pack(
             ratio = _longest_side(scene_box) / cells_side
             if ratio > MAX_SCENE_TO_CELLS_RATIO:
                 raise ValidationError(
-                    f"Сцена в {_decimal(ratio)} разів ширша за блок комірок — "
+                    f"Сцена в {_decimal(ratio)} разів ширша за блок комірок - "
                     "поруч експортовано розкладку. Експортуйте лише зібраний пакет"
                 )
 
@@ -1381,7 +1381,7 @@ async def load_thumb(
         raise NotFoundError(_MEDIA_MISSING[kind])
     if row.thumb is None or row.thumb_sha256 is None:
         raise NotFoundError(
-            "Мініатюру ще не збережено — відкрийте модель у переглядачі, щоб панель зробила знімок"
+            "Мініатюру ще не збережено - відкрийте модель у переглядачі, щоб панель зробила знімок"
         )
     return row.thumb, row.thumb_sha256
 

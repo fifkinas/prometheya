@@ -44,9 +44,9 @@ const UNKNOWN_QUANTITY = 5;
 const DRAFT_QUANTITY = 30;
 const ORDERS = '/api/v1/orders';
 const CHECK = '/api/v1/orders/check';
-const ALREADY_PLACED = 'Це замовлення вже розміщено — оновіть список';
+const ALREADY_PLACED = 'Це замовлення вже розміщено - оновіть список';
 const NO_COMPONENTS =
-    'не заповнено комплектуючі (Батареї → картка → Комплектуючі) — перевірку не виконано';
+    'не заповнено комплектуючі (Батареї → картка → Комплектуючі) - перевірку не виконано';
 const UNREADABLE = 'Дата - день.місяць.рік, наприклад 12.12.2026';
 const DRAFT_LINE = /^Чернетка від \d{2}\.\d{2} \d{2}:\d{2}/;
 

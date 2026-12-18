@@ -61,7 +61,7 @@ LOCKED = "Стіл заблоковано. Введіть пароль план�
 PAIR_SENTENCE = (
     "Пароль для входу за столом збережено неповно. Задайте пароль заново у картці працівника."
 )
-PIN_RULE = "Пароль для столу — від 4 до 6 цифр."
+PIN_RULE = "Пароль для столу - від 4 до 6 цифр."
 
 # Six digits nothing else in the suite would print, so «not in the log» means it.
 PIN = "730519"

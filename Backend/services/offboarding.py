@@ -101,7 +101,7 @@ CANCELLED = "cancelled"
 # The step titles. None of them says «архів»: a checklist is opened for a
 # trainee who did not pass too, and the owner's rule of 12.09.2026 is that the
 # word is never written about those people.
-SESSIONS_TITLE = "Вхід на сайт закрито: завершено сесій — {count}"
+SESSIONS_TITLE = "Вхід на сайт закрито: завершено сесій - {count}"
 BADGE_TITLE = "Бейдж відкликано"
 SEAT_TITLE = "Звільнено стіл {code}"
 HIK_TITLE = "Закрити прохід у Hik-Connect"
@@ -115,37 +115,37 @@ GOOGLE_TITLE = "Призупинити акаунт Google: {email}"
 GOOGLE_TITLE_HIDDEN = "Призупинити акаунт Google"
 # Said on a restore when the person's Workspace account step was closed: the
 # site never un-suspends it («И-5c»), the director does in the console.
-STILL_SUSPENDED = "; акаунт Google лишається призупиненим — увімкніть його в консолі Google"
+STILL_SUSPENDED = "; акаунт Google лишається призупиненим - увімкніть його в консолі Google"
 
 # What a step closed by Google says in its note («И-5c»).
 ROTATED_NOTE = "змінено автоматично"
-NOT_THIS_STEP = "Цей крок не про цей доступ — оновіть сторінку"
-NOT_AUTOMATIC = "Цей доступ закривають вручну — автоматично змінюють лише акаунти Google Workspace"
+NOT_THIS_STEP = "Цей крок не про цей доступ - оновіть сторінку"
+NOT_AUTOMATIC = "Цей доступ закривають вручну - автоматично змінюють лише акаунти Google Workspace"
 
 # «И-5f»: the hand rotation of a shared mailbox.
 MAILBOX = "mailbox"
-NOT_A_MAILBOX = "Цей крок не про спільну скриньку — пароль для нього тут не генерується"
+NOT_A_MAILBOX = "Цей крок не про спільну скриньку - пароль для нього тут не генерується"
 HAND_ROTATED = "Пароль скриньки {address} змінено вручну за посиланням"
 # The users list of the admin console: the link when the access names no address.
 CONSOLE_USERS = "https://admin.google.com/ac/users"
 
 # «И-5c-fix»: the second pair of eyes on every rotation, and never the password.
-ROTATED_TELEGRAM = "Пароль скриньки {address} змінено — {who}, {time}"
+ROTATED_TELEGRAM = "Пароль скриньки {address} змінено - {who}, {time}"
 
 # The journal's contact-edit lines name the e-mail as «пошту: 'old' на 'new'»,
 # both from «Мій профіль» (`self_profile.update_own_contacts`) and from the
 # card (`admin_people`): the hand step's provenance is the newest such line.
 EMAIL_EDIT_MARK = "пошту: '"
 
-CANCELLED_LINE = "скасовано — повернувся"
+CANCELLED_LINE = "скасовано - повернувся"
 
-NO_STEP = "Крок не знайдено — оновіть сторінку"
-NOT_YOURS = "Цей крок призначено іншій людині — відмітити його може вона або той, хто веде доступи"
-STEP_CLOSED = "Цей крок уже закрито — оновіть сторінку"
-LIST_CANCELLED = "Список скасовано — людина повернулася на роботу"
+NO_STEP = "Крок не знайдено - оновіть сторінку"
+NOT_YOURS = "Цей крок призначено іншій людині - відмітити його може вона або той, хто веде доступи"
+STEP_CLOSED = "Цей крок уже закрито - оновіть сторінку"
+LIST_CANCELLED = "Список скасовано - людина повернулася на роботу"
 NOTE_REQUIRED = "Поясніть, чому крок пропущено"
 NOTE_MAX = 2000
-NOTE_TOO_LONG = f"Пояснення — до {NOTE_MAX} символів"
+NOTE_TOO_LONG = f"Пояснення - до {NOTE_MAX} символів"
 
 # The door statuses (`hik_card.doors`) that mean the portal no longer lets
 # this person in.
@@ -446,7 +446,7 @@ async def complete_step(
 
     person = await db.get(Worker, offboarding.worker_id)
     outcome = f"пропущено: {reason}" if skip else "виконано"
-    plant = f"{journal_name(person)}: «{step.title}» — {outcome}"
+    plant = f"{journal_name(person)}: «{step.title}» - {outcome}"
     access = await db.get(SharedAccess, step.access_id) if step.access_id is not None else None
     if not skip and access is not None and access.kind == MAILBOX:
         # «И-5f»: the line names the mailbox and the person, never the password.
@@ -457,7 +457,7 @@ async def complete_step(
         actor=actor,
         about=person,
         plant=plant,
-        person=f"Офбординг: «{step.title}» — {outcome}",
+        person=f"Офбординг: «{step.title}» - {outcome}",
     )
     await db.commit()
     return {"status": SKIPPED if skip else DONE, "checklist_closed": bool(finished)}
@@ -673,11 +673,11 @@ async def rotate_access(
     person = await db.get(Worker, offboarding.worker_id)
     plant = f"Пароль акаунта {address} змінено автоматично"
     if result.signed_out:
-        plant += f"; офбординг {journal_name(person)}: «{step.title}» — виконано"
-        said = f"Офбординг: «{step.title}» — {ROTATED_NOTE}"
+        plant += f"; офбординг {journal_name(person)}: «{step.title}» - виконано"
+        said = f"Офбординг: «{step.title}» - {ROTATED_NOTE}"
     else:
-        plant += "; завершити сесії не вдалося — крок лишився відкритим"
-        said = f"Офбординг: «{step.title}» — пароль {ROTATED_NOTE}, сесії не завершено"
+        plant += "; завершити сесії не вдалося - крок лишився відкритим"
+        said = f"Офбординг: «{step.title}» - пароль {ROTATED_NOTE}, сесії не завершено"
     journal(db, actor=actor, about=person, plant=plant, person=said)
     await db.commit()
     await _tell_the_second_eyes(db, actor, address, moment)
@@ -1010,9 +1010,9 @@ async def send_overdue_reminders(db: AsyncSession, *, moment: datetime | None = 
     for who, steps in by_assignee.values():
         if not await filter_chats(db, NOTIFICATION_KIND, [who]):
             continue
-        lines = [f"<b>Офбординг: прострочені кроки — {len(steps)}</b>", ""]
+        lines = [f"<b>Офбординг: прострочені кроки - {len(steps)}</b>", ""]
         lines += [
-            f"• {escape_html(leaver_name(person, who))} — {escape_html(step.title)} "
+            f"• {escape_html(leaver_name(person, who))} - {escape_html(step.title)} "
             f"(строк {_short(step.due_at)})"
             for step, person in steps
         ]
@@ -1028,9 +1028,9 @@ async def send_overdue_reminders(db: AsyncSession, *, moment: datetime | None = 
     for reader in readers:
         if reader.tg_chat_id not in chats:
             continue
-        summary = [f"<b>Офбординг: прострочено кроків — {len(overdue)}</b>", ""]
+        summary = [f"<b>Офбординг: прострочено кроків - {len(overdue)}</b>", ""]
         summary += [
-            f"• {escape_html(leaver_name(person, reader))} — {escape_html(step.title)}; "
+            f"• {escape_html(leaver_name(person, reader))} - {escape_html(step.title)}; "
             f"відповідає {escape_html(leaver_name(who, reader))} (строк {_short(step.due_at)})"
             for step, person, who in overdue
         ]

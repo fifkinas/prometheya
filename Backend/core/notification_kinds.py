@@ -286,7 +286,7 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         mutable=True,
         sent_by="conflict_watch._warn_involved_foremen,conflict_watch.send_conflict_notice",
         audience_note=(
-            "only the foremen who disagree about a person's day -- from the 17:00 "
+            "only the foremen who disagree about a person's day - from the 17:00 "
             "job, or at once when one of them presses «Повідомити про розбіжність»"
         ),
     ),
@@ -301,7 +301,7 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
     ),
     NotificationKind(
         code="trainee_prompt",
-        label_uk="Закінчилось стажування — треба обрати посаду",
+        label_uk="Закінчилось стажування - треба обрати посаду",
         importance=ROUTINE,
         offered_to=Permission.SUBMIT_REPORTS,
         mutable=True,
@@ -400,7 +400,7 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         offered_to=Permission.ACCESS_CONTROL_PANEL,
         mutable=True,
         sent_by="day_digest.send_digest",
-        audience_note="the emitter also requires VIEW_ALL_LOGS; 18:00 Mon–Sat, Monday 08:00 the week",
+        audience_note="the emitter also requires VIEW_ALL_LOGS; 18:00 Mon-Sat, Monday 08:00 the week",
     ),
     # ---- The office.
     NotificationKind(
@@ -678,7 +678,7 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         offered_to=Permission.MANAGE_SYSTEM,
         mutable=True,
         sent_by="station_watch.watch_stations",
-        audience_note="MANAGE_SYSTEM holders; 5 min silent, 06–19 Mon–Sat, once per silence",
+        audience_note="MANAGE_SYSTEM holders; 5 min silent, 06-19 Mon-Sat, once per silence",
     ),
     # «ПГ-1» (P-168 D3): the alert follows the need, not the silence -- a person
     # at a table whose own printer cannot print. The floor's errand as much as
@@ -697,7 +697,7 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
             "MANAGE_SYSTEM and MANAGE_PRODUCTION holders, one chat once; a seat or a refused "
             "print at a table with its own printer card, queued 5 min and read again by "
             "check_pending (a seat before the shift check is left to the list), once per table "
-            "and cause in 2 h; start of shift + 10 min, Mon–Sat, one list a day that marks "
+            "and cause in 2 h; start of shift + 10 min, Mon-Sat, one list a day that marks "
             "each listed table for 2 h"
         ),
     ),
@@ -763,7 +763,7 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         offered_to=Permission.MANAGE_SYSTEM,
         mutable=False,
         sent_by="scheduler_service._alert_admins_job_failed",
-        audience_note="MANAGE_SYSTEM holders — «Директор» and «Програміст»",
+        audience_note="MANAGE_SYSTEM holders - «Директор» and «Програміст»",
     ),
     NotificationKind(
         code="component_down",

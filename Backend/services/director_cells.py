@@ -145,7 +145,7 @@ def _text(value: str | None, limit: int, title: str) -> str | None:
     if not cleaned:
         return None
     if len(cleaned) > limit:
-        raise ValidationError(f"{title} — не більше {limit} символів")
+        raise ValidationError(f"{title} - не більше {limit} символів")
     return cleaned
 
 
@@ -285,7 +285,7 @@ async def _manufacturer(db: AsyncSession, code: str | None) -> CellManufacturer 
     ).scalar_one_or_none()
     if row is None:
         raise ValidationError(
-            f"Виробника «{code}» немає в довіднику — додайте його або оберіть іншого"
+            f"Виробника «{code}» немає в довіднику - додайте його або оберіть іншого"
         )
     return row
 
@@ -360,7 +360,7 @@ def _apply_cell_fields(cell: BatteryCell, data: CellDraft) -> None:
     form_factor = " ".join((data.form_factor or "").split())
     if not _reads_back(code=_PROBE_CODE, form_factor=form_factor):
         raise ValidationError(
-            "Форм-фактор — 3–8 великих латинських літер і цифр, наприклад «21700» або «SHP320»"
+            "Форм-фактор - 3-8 великих латинських літер і цифр, наприклад «21700» або «SHP320»"
         )
     cell.form_factor = form_factor
     cell.model = _text(data.model, 60, "Модель елемента")
@@ -373,13 +373,13 @@ def _apply_cell_fields(cell: BatteryCell, data: CellDraft) -> None:
     # factory, it is a factory nobody has written down yet.
     cell.chemistry = _text(data.chemistry, 20, "Хімія елемента")
     cell.capacity_mah = _positive(
-        data.capacity_mah, "Ємність елемента — ціле число мАг, більше за нуль"
+        data.capacity_mah, "Ємність елемента - ціле число мАг, більше за нуль"
     )
     cell.nominal_voltage_mv = _positive(
-        data.nominal_voltage_mv, "Напруга елемента — ціле число мВ, більше за нуль"
+        data.nominal_voltage_mv, "Напруга елемента - ціле число мВ, більше за нуль"
     )
     cell.max_discharge_ma = _positive(
-        data.max_discharge_ma, "Струмовіддача елемента — ціле число мА, більше за нуль"
+        data.max_discharge_ma, "Струмовіддача елемента - ціле число мА, більше за нуль"
     )
     cell.datasheet_url = _datasheet(data.datasheet_url)
 
@@ -432,7 +432,7 @@ async def create_cell(
     code = " ".join((data.code or "").split())
     if not _reads_back(code=code, form_factor=_PROBE_FORM_FACTOR):
         raise ValidationError(
-            "Код елемента — до 7 великих латинських літер і цифр, наприклад «EVE50E»"
+            "Код елемента - до 7 великих латинських літер і цифр, наприклад «EVE50E»"
         )
 
     # Unlike `create_weight_unit`, a retired row here is NOT quietly revived,
@@ -451,7 +451,7 @@ async def create_cell(
         if existing.is_active:
             raise ConflictError(f"Елемент «{code}» уже є в довіднику")
         raise ConflictError(
-            f"Елемент «{code}» уже є в довіднику, але виведений з ужитку — поверніть його"
+            f"Елемент «{code}» уже є в довіднику, але виведений з ужитку - поверніть його"
         )
 
     maker = await _manufacturer(db, _text(data.manufacturer_code, 40, "Код виробника"))
@@ -530,7 +530,7 @@ async def update_cell(
         used = await _cards_using(db, str(cell.code))
         clauses.append(
             f"форм-фактор: {was_form_factor} → {cell.form_factor}, "
-            f"карток із цим елементом: {used} — їхні артикули лишаються зі старим форм-фактором"
+            f"карток із цим елементом: {used} - їхні артикули лишаються зі старим форм-фактором"
         )
 
     db.add(
@@ -592,7 +592,7 @@ async def delete_cell(db: AsyncSession, cell_id: int, director: Worker) -> dict:
     code = str(cell.code)
 
     if await _cards_using(db, code):
-        raise ConflictError("Елемент використовується в картках батарей — виведіть його з ужитку")
+        raise ConflictError("Елемент використовується в картках батарей - виведіть його з ужитку")
 
     await db.delete(cell)
     db.add(

@@ -114,16 +114,16 @@ describe('employmentAfterPost', () => {
 describe('traineePostHint', () => {
     it('says the form filled the field in, and how to undo it', () => {
         expect(traineePostHint(true, 'trainee', true)).toBe(
-            'Посада стажерська — оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.',
+            'Посада стажерська - оформлення підставлено як «Стажер». Змініть, якщо на папері інакше.',
         );
     });
 
     it('names the filed value when the two disagree, and says that is allowed', () => {
         expect(traineePostHint(true, 'official', false)).toBe(
-            'Посада стажерська, а оформлення — «Офіційно». Це дозволено.',
+            'Посада стажерська, а оформлення - «Офіційно». Це дозволено.',
         );
         expect(traineePostHint(true, 'unofficial', false)).toBe(
-            'Посада стажерська, а оформлення — «Неофіційно». Це дозволено.',
+            'Посада стажерська, а оформлення - «Неофіційно». Це дозволено.',
         );
     });
 
@@ -164,13 +164,13 @@ describe('employmentHistoryLine', () => {
 describe('sinceShiftHint', () => {
     it('counts the days between the saved and the typed date, either way', () => {
         expect(sinceShiftHint('2026-11-06', '2026-10-07')).toBe(
-            'Було з 06.11.2026 — стане з 07.10.2026: на 30 днів раніше',
+            'Було з 06.11.2026 - стане з 07.10.2026: на 30 днів раніше',
         );
         expect(sinceShiftHint('2026-10-07', '2026-10-08')).toBe(
-            'Було з 07.10.2026 — стане з 08.10.2026: на 1 день пізніше',
+            'Було з 07.10.2026 - стане з 08.10.2026: на 1 день пізніше',
         );
         expect(sinceShiftHint('2026-10-07', '2026-10-10')).toBe(
-            'Було з 07.10.2026 — стане з 10.10.2026: на 3 дні пізніше',
+            'Було з 07.10.2026 - стане з 10.10.2026: на 3 дні пізніше',
         );
     });
 

@@ -284,7 +284,7 @@ async def test_a_heavy_export_is_queued_for_the_server_to_simplify(
     # The worker decides the `simplify` pass on this count, never re-reading the file.
     assert job_view["report"]["precheck"]["triangles"] == 851_183
     assert job_view["notice"] == (
-        "Модель важка: 851 183 трикутників — сервер спростить її до 500 000; "
+        "Модель важка: 851 183 трикутників - сервер спростить її до 500 000; "
         "картка оновиться за кілька хвилин"
     )
     assert await jobs_for_cell(db, cell_id) == 1
@@ -338,7 +338,7 @@ async def test_a_second_upload_replaces_the_job_and_its_file(
     assert await jobs_for_cell(db, cell_id) == 1
     assert spool_files(spool) == [f"{second_id}.in.glb"]
     [line] = await journal_lines(db, name)
-    assert line.endswith("у чергу на стиснення — попереднє завдання замінено")
+    assert line.endswith("у чергу на стиснення - попереднє завдання замінено")
 
 
 async def test_a_declared_size_past_the_cap_is_refused_before_a_byte_is_read(
@@ -478,7 +478,7 @@ def _too_many_nodes() -> bytes:
         (
             make_glb(a_scene("Part", triangles=media.MAX_TRIANGLES_UPLOAD + 1)),
             "Модель завелика навіть для спрощення на сервері: 4 000 001 трикутників, "
-            "стеля 4 000 000 — спростіть деталі в CAD",
+            "стеля 4 000 000 - спростіть деталі в CAD",
         ),
         (_too_many_nodes(), "Забагато деталей: "),
     ],
@@ -674,7 +674,7 @@ async def test_the_preview_is_served_only_for_a_ready_job(
 
     assert response.status_code == 404
     assert response.json()["detail"] == (
-        "Обробленої моделі немає — завдання ще в черзі або його видалено"
+        "Обробленої моделі немає - завдання ще в черзі або його видалено"
     )
     assert job.id
 

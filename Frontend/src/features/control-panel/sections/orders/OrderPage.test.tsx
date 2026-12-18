@@ -87,7 +87,7 @@ function renderPage(detail: OrderDetail, notes: string[] = []) {
 }
 
 const SHIP_REFUSAL =
-    'PRO-3S4P-21700-EVE50E: готово 312 з 1500 — відвантажити можна після ВТК решти';
+    'PRO-3S4P-21700-EVE50E: готово 312 з 1500 - відвантажити можна після ВТК решти';
 
 describe('OrderPage', () => {
     it('«Повторити замовлення» stands on an order of any status and asks nothing', async () => {
@@ -462,7 +462,7 @@ describe('OrderPage', () => {
 
     describe('«ЗВ-2b»: the stage table counts what the bar counts', () => {
         const COLUMN_LINE =
-            'Кожна колонка — скільки пакетів пройшло цей етап. Де пакети зараз — на смузі вище.';
+            'Кожна колонка - скільки пакетів пройшло цей етап. Де пакети зараз - на смузі вище.';
 
         /** The items table's headers, and each body or foot row as header → number. */
         async function itemsTable() {
@@ -882,7 +882,7 @@ describe('OrderPage — shipments («ЗВ-1»)', () => {
     it('a refused truck keeps the form as typed and says the server sentence', async () => {
         const user = userEvent.setup();
         const sentence =
-            'PRO-3S4P-21700-EVE50E: готових 500, відправлено 300 — ще 200 можна відправити, 50 ні; спершу скани ВТК';
+            'PRO-3S4P-21700-EVE50E: готових 500, відправлено 300 - ще 200 можна відправити, 50 ні; спершу скани ВТК';
         vi.mocked(ordersApi.sendShipment).mockRejectedValue(
             new ApiError(409, { detail: sentence }),
         );
@@ -956,7 +956,7 @@ describe('OrderPage — shipments («ЗВ-1»)', () => {
     });
 
     it('says why nothing can leave, in the server words', async () => {
-        const refusal = 'На полиці немає готових виробів для відправки — спершу скани ВТК';
+        const refusal = 'На полиці немає готових виробів для відправки - спершу скани ВТК';
         renderPage(
             shippingDetail({
                 acts: {

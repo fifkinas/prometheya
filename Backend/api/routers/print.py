@@ -283,7 +283,7 @@ async def create_box_print_job(
     result = await printer_service.submit_box_print_job(db, request, current_user)
     return {
         "status": "success",
-        "message": f"Черга коробкових наклейок «{result['name']}» — {result['labels']} шт.",
+        "message": f"Черга коробкових наклейок «{result['name']}» - {result['labels']} шт.",
         **result,
     }
 

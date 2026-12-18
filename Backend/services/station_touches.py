@@ -48,7 +48,7 @@ PHONE_OPEN_WINDOW_SECONDS = 300
 TOUCHES = "touches"
 PHONE_OPENS = "phone_opens"
 
-UNAVAILABLE = "Дотики недоступні — Redis недоступний"
+UNAVAILABLE = "Дотики недоступні - Redis недоступний"
 
 
 def key(kind: str, code: str, day: date) -> str:

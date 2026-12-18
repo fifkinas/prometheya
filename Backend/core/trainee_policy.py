@@ -115,7 +115,7 @@ def promotion_refusal(
     of two service files to save one unused name.
     """
     if is_retired:
-        return "Ця посада виведена з ужитку — оберіть чинну"
+        return "Ця посада виведена з ужитку - оберіть чинну"
     if is_trainee_post:
         return "Стажування не може закінчитися ще одним стажуванням"
     if not known_role(default_role_code):
@@ -136,7 +136,7 @@ def promotion_refusal(
         # cost is a minute of refusals on a process that has not loaded the
         # registry yet (ROLE_CACHE_TTL_SECONDS), against a tablet minting a
         # director; the refusal names the wait.
-        return "Права цієї посади зараз не прочитати — спробуйте ще раз за хвилину"
+        return "Права цієї посади зараз не прочитати - спробуйте ще раз за хвилину"
     if role_rank(default_role_code) > role_rank(DEFAULT_ROLE_CODE):
-        return "Ця посада дає права керівника — призначає її панель керування"
+        return "Ця посада дає права керівника - призначає її панель керування"
     return None

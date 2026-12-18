@@ -369,12 +369,12 @@ class TestPayingThem:
 
         first, second, third, last = chosen
         if first.year == last.year:
-            named = f"{first:%d.%m}–{second:%d.%m}, {third:%d.%m}, {last:%d.%m}.{last.year}"
+            named = f"{first:%d.%m}-{second:%d.%m}, {third:%d.%m}, {last:%d.%m}.{last.year}"
         else:
-            named = f"{first:%d.%m.%Y}–{second:%d.%m.%Y}, {third:%d.%m.%Y}, {last:%d.%m.%Y}"
+            named = f"{first:%d.%m.%Y}-{second:%d.%m.%Y}, {third:%d.%m.%Y}, {last:%d.%m.%Y}"
         assert result["days_phrase"] == named
         # The route keeps first–last for the callers that read it.
-        assert result["period"] == f"{first:%d.%m.%Y}–{last:%d.%m.%Y}"
+        assert result["period"] == f"{first:%d.%m.%Y}-{last:%d.%m.%Y}"
         entry = (
             (
                 await db.execute(

@@ -672,7 +672,7 @@ async def test_a_mark_saved_between_the_preview_and_the_press_refuses_the_merge(
 
     with pytest.raises(ConflictError) as refused:
         await worker_merge.merge(db, removed.id, kept.id, seen["digest"], actor)
-    assert refused.value.detail == "Дані змінилися — перегляньте ще раз"
+    assert refused.value.detail == "Дані змінилися - перегляньте ще раз"
     assert not await gone(db, removed.id)
 
 
@@ -1050,7 +1050,7 @@ async def test_the_programmer_previews_and_merges_through_the_routes(
         headers=headers,
     )
     assert stale.status_code == 409
-    assert stale.json()["detail"] == "Дані змінилися — перегляньте ще раз"
+    assert stale.json()["detail"] == "Дані змінилися - перегляньте ще раз"
 
     done = await client.post(
         f"{ADMIN}/workers/{removed.id}/merge",
@@ -1085,5 +1085,5 @@ async def test_a_panel_opened_across_a_merge_answers_the_sentence_not_a_500(
 
     assert resp.status_code == 409, resp.text
     assert resp.json() == {
-        "detail": "Картку цієї людини щойно об’єднано з іншою або видалено — оновіть сторінку"
+        "detail": "Картку цієї людини щойно об’єднано з іншою або видалено - оновіть сторінку"
     }

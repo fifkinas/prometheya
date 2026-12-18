@@ -242,34 +242,34 @@ _KIND_LABELS = KIND_WORDS
 # --- The contract's sentences (verbatim; the frontend shows `detail` as is) ---
 
 UNATTRIBUTED_MESSAGE = (
-    "Стіл не закріплений — виробіток нікому не зараховано. Відскануйте QR зі столу своїм телефоном."
+    "Стіл не закріплений - виробіток нікому не зараховано. Відскануйте QR зі столу своїм телефоном."
 )
 NOT_WELDED = "Цей виріб ще не зварений. Спершу зварювання."
-NOT_SOLDERED = "Цей виріб ще не пройшов паяння — відправте його на ділянку паяння."
+NOT_SOLDERED = "Цей виріб ще не пройшов паяння - відправте його на ділянку паяння."
 # «ЗВ-3»: the packing table with «ВТК» ticked before it takes only a checked pack.
-NOT_TESTED = "Цей виріб ще не пройшов ВТК — спершу ВТК, потім пакування."
+NOT_TESTED = "Цей виріб ще не пройшов ВТК - спершу ВТК, потім пакування."
 # A packing table gives no verdict and puts nothing aside: a bad pack goes back to «ВТК».
 NO_DEFECT_AT_PACKING = (
-    "На столі пакування брак не записують — віднесіть виріб на стіл ВТК, там його перевірять."
+    "На столі пакування брак не записують - віднесіть виріб на стіл ВТК, там його перевірять."
 )
 ALREADY_READY = "Цей виріб уже готовий. Для повторної перевірки скануйте на столі ВТК."
 IN_DEFECT = "Виріб у браку. Бригадир відкриває його на повторний прохід."
-SCRAPPED = "Виріб списаний — сканування не зараховується."
+SCRAPPED = "Виріб списаний - сканування не зараховується."
 # Batch «П-1» (20.09.2026): what a blank and the assembly table say to each
 # other. A label nobody scanned on a pack is paper, so every refusal names the
 # repair — walk to the assembly table, or look at the label again.
 NOT_ASSEMBLED = (
     "Цей номер ще не зібрано: етикетку надруковано, але на столі збирання її не сканували. "
-    "Відскануйте пакет на столі збирання — і поверніться сюди. "
-    "Якщо номер набрано помилково — перевірте етикетку."
+    "Відскануйте пакет на столі збирання - і поверніться сюди. "
+    "Якщо номер набрано помилково - перевірте етикетку."
 )
 PAST_ASSEMBLY = (
-    "Цей пакет уже зібрано — він пішов далі по лінії. "
+    "Цей пакет уже зібрано - він пішов далі по лінії. "
     "На столі збирання сканують лише щойно наклеєну етикетку. "
-    "Якщо номер набрано помилково — перевірте етикетку."
+    "Якщо номер набрано помилково - перевірте етикетку."
 )
 DEFECT_AT_ASSEMBLY = (
-    "Цей пакет у браку. На столі збирання його не сканують — бригадир відкриває його "
+    "Цей пакет у браку. На столі збирання його не сканують - бригадир відкриває його "
     "на повторний прохід, і тоді він повертається сюди."
 )
 # The assembly duplicate. Unlike the welding and soldering one it carries a date
@@ -277,14 +277,14 @@ DEFECT_AT_ASSEMBLY = (
 # bare «о 14:32» would name a moment nobody can place.
 ASSEMBLED_ALREADY = (
     "Цей пакет зібрали {date} о {time}, {name}. "
-    "Якщо це інший акумулятор — скануйте його власну етикетку."
+    "Якщо це інший акумулятор - скануйте його власну етикетку."
 )
 # What «{name}» reads when nobody held the table at the moment of that scan.
 UNBOUND_SCANNER = "стіл не був закріплений"
 DEFECT_ON_A_BLANK = (
-    "Номер {serial} — ще не зібраний пакет: етикетку надруковано, але на столі збирання "
+    "Номер {serial} - ще не зібраний пакет: етикетку надруковано, але на столі збирання "
     "її не сканували. Брак ставлять на зібраний пакет; "
-    "якщо номер набрано помилково — перевірте етикетку."
+    "якщо номер набрано помилково - перевірте етикетку."
 )
 # Batch «П-8» (20.09.2026), the two ends of a thrown-away label. The soft one
 # names the panel that takes the number back; the hard one says it is gone for
@@ -294,21 +294,21 @@ DISCARDED_SERIAL = (
     "номер у панелі: Столи → Надруковано етикеток → Викинуті."
 )
 ERASED_SERIAL = (
-    "Етикетку {serial} стерто назавжди {date} ({name}). Цього номера більше немає — "
+    "Етикетку {serial} стерто назавжди {date} ({name}). Цього номера більше немає - "
     "візьміть на столі збирання нову етикетку для цього пакета."
 )
 DUPLICATE_SCAN = (
     "Цей номер уже відсканований на цьому етапі о {time}, {name}. "
-    "Якщо це інший акумулятор — скануйте його власну етикетку; "
-    "якщо цей пішов на переробку — бригадир відкриває його на повторний прохід."
+    "Якщо це інший акумулятор - скануйте його власну етикетку; "
+    "якщо цей пішов на переробку - бригадир відкриває його на повторний прохід."
 )
 UNKNOWN_SCANNER = "невідомо ким"
-MALFORMED_SERIAL = "Номер виробу — рівно 10 цифр. Відскануйте етикетку ще раз."
+MALFORMED_SERIAL = "Номер виробу - рівно 10 цифр. Відскануйте етикетку ще раз."
 UNKNOWN_SERIAL = "Виріб з номером {serial} не знайдено. Перевірте етикетку."
 # «Р-27p» (P-163 D4): the printer's test label (`ALL_ZERO_SERIAL`) scanned at a
 # table. Not a refusal: the scanner read it and the screen answered, which is
 # all a person scanning it wants to know.
-SCANNER_WORKS = "Сканер працює. Це тестова етикетка принтера — виробу за нею немає."
+SCANNER_WORKS = "Сканер працює. Це тестова етикетка принтера - виробу за нею немає."
 UNKNOWN_WORKPLACE = "Стіл «{code}» не знайдено. Перевірте QR на столі."
 INACTIVE_WORKPLACE = "Стіл «{label}» вимкнено. Попросіть керівника зміни увімкнути його."
 # Seating somebody else («Р-18»). One sentence for every reason a person cannot
@@ -319,24 +319,24 @@ SEAT_NOBODY = (
     "Оновіть список і оберіть людину з нього."
 )
 TABLE_ALREADY_FREE = "За столом «{label}» уже нікого немає."
-IDLE_OUT_OF_RANGE = "Поріг простою — від 15 хвилин до 8 годин. Введіть число хвилин від 15 до 480."
+IDLE_OUT_OF_RANGE = "Поріг простою - від 15 хвилин до 8 годин. Введіть число хвилин від 15 до 480."
 DEFECT_ALERT_PERCENT_OUT_OF_RANGE = (
-    "Поріг частки браку — від 1 до 50 %. Введіть ціле число відсотків."
+    "Поріг частки браку - від 1 до 50 %. Введіть ціле число відсотків."
 )
 DEFECT_ALERT_WINDOW_OUT_OF_RANGE = (
-    "Період для частки браку — від 1 до 31 дня. Введіть ціле число днів."
+    "Період для частки браку - від 1 до 31 дня. Введіть ціле число днів."
 )
-REFUSAL_STREAK_OUT_OF_RANGE = "Відмов поспіль для сигналу — від 2 до 10. Введіть ціле число."
-RETIRED_NO_STICKER = "Стіл вимкнено — наклейка не друкується."
+REFUSAL_STREAK_OUT_OF_RANGE = "Відмов поспіль для сигналу - від 2 до 10. Введіть ціле число."
+RETIRED_NO_STICKER = "Стіл вимкнено - наклейка не друкується."
 # «Я-19» D1/D9: what may change on a table, and when.
 CODE_FROZEN = (
-    "Стіл {code} уже працював — його код надруковано на наклейці й записано в скануваннях, "
+    "Стіл {code} уже працював - його код надруковано на наклейці й записано в скануваннях, "
     "тож змінити його не можна."
 )
-CODE_TAKEN_BY = "Код «{code}» уже має стіл «{label}» — оберіть інший код."
-STAGE_UNDER_SOMEBODY = "За столом працює {name}. Звільніть стіл — тоді етап можна змінити."
+CODE_TAKEN_BY = "Код «{code}» уже має стіл «{label}» - оберіть інший код."
+STAGE_UNDER_SOMEBODY = "За столом працює {name}. Звільніть стіл - тоді етап можна змінити."
 PRINTER_TAKEN_OFF = "Принтер «{label}» знято зі столу: друкує лише стіл збирання."
-NO_STAGES_HERE = "На цьому столі не сканують етапи — це стіл «{label}»."
+NO_STAGES_HERE = "На цьому столі не сканують етапи - це стіл «{label}»."
 NO_CURRENT_BATTERY = (
     "Поточний виріб не вибрано. "
     "Виберіть батарею зі списку або попросіть керівника зміни встановити поточну."
@@ -344,9 +344,9 @@ NO_CURRENT_BATTERY = (
 
 # Copies of CONSTRAINT_MESSAGES lines (main.py), for the places this module
 # must refuse before the database would: main.py cannot be imported from here.
-NO_SUCH_BATTERY = "Такої батареї немає в довіднику — виберіть картку зі списку"
+NO_SUCH_BATTERY = "Такої батареї немає в довіднику - виберіть картку зі списку"
 ALREADY_PASSED = "Цей етап для цього номера вже відсканований"
-WORKPLACE_CODE_RULE = "Код столу — латиниця, цифри й підкреслення, до 16 символів"
+WORKPLACE_CODE_RULE = "Код столу - латиниця, цифри й підкреслення, до 16 символів"
 UNKNOWN_STATION_KIND = "Невідомий етап столу"
 
 # --- Sentences this lane wrote (reported to the owner as NEW COPY) ---
@@ -365,13 +365,13 @@ NOBODY_AT_TABLE = "нікого"
 # «СК-20c» («В-65» ★ a): a trusted bench time on a date already exported. The
 # scan is written backdated and the day marked; the credit line gains the
 # tail, and with no credit line to carry it the scan gets a line of its own.
-EXPORTED_DAY_TAIL = "; день {date} уже вивантажено — позначено «змінено після вивантаження»"
+EXPORTED_DAY_TAIL = "; день {date} уже вивантажено - позначено «змінено після вивантаження»"
 EXPORTED_DAY_LINE = (
     "Скан {serial} записано на {at} {date} ({name}); пристрій надіслав о {sent}; "
-    "день уже вивантажено — позначено «змінено після вивантаження»"
+    "день уже вивантажено - позначено «змінено після вивантаження»"
 )
-EXPORTED_DAY_REASON = "скан {serial} із черги пристрою на {at} — змінено після вивантаження"
-READY_REPEAT = "Виріб уже готовий о {time} — повторний тест можливий через {minutes} хв"
+EXPORTED_DAY_REASON = "скан {serial} із черги пристрою на {at} - змінено після вивантаження"
+READY_REPEAT = "Виріб уже готовий о {time} - повторний тест можливий через {minutes} хв"
 # The refusals a queued scan may be meeting only because its previous stage is
 # still in another device's queue («СК-20», `scan_replay.ChainWaitError`).
 # «ЗВ-3»: a packing scan may wait on a «ВТК» verdict still in the testing
@@ -386,13 +386,13 @@ _MISSING_STAGE = {
 }
 # A pack already past this table that skipped its stage, unticked on the route:
 # there is no earlier scan to name, so the sentence says where the pack is.
-PASSED_ON = "Цей виріб уже пройшов далі — зараз він «{stage}»."
+PASSED_ON = "Цей виріб уже пройшов далі - зараз він «{stage}»."
 
 TESTING_NEEDS_VERDICT = (
     "Це стіл ВТК: скан на екрані столу записує «Готово», а для браку спершу натисніть «Брак»."
 )
-VERDICT_ONLY_AT_TESTING = "Результат перевірки ставлять лише на столі ВТК — це стіл «{label}»."
-MINT_ONLY_AT_ASSEMBLY = "Номери виробів друкують лише на столі складання — це стіл «{label}»."
+VERDICT_ONLY_AT_TESTING = "Результат перевірки ставлять лише на столі ВТК - це стіл «{label}»."
+MINT_ONLY_AT_ASSEMBLY = "Номери виробів друкують лише на столі складання - це стіл «{label}»."
 # Batch «КЯ-1» (25.10.2026): «Брак» at a work table. The testing bench gives
 # its defect as a verdict on its own screen -- «Брак» first, then the scan
 # («СК-15», 29.10.2026) -- so its own button is named; a stage the table could
@@ -401,25 +401,25 @@ FLOOR_DEFECT_AT_TESTING = (
     "На столі ВТК брак ставлять на екрані столу: спершу «Брак», потім скан виробу."
 )
 FLOOR_DEFECT_STAGE = (
-    "На цьому столі етап браку — лише: {allowed}. Виберіть етап, на якому пакет зіпсували."
+    "На цьому столі етап браку - лише: {allowed}. Виберіть етап, на якому пакет зіпсували."
 )
 FLOOR_DEFECT_PAST_TABLE = (
-    "Пакет {serial} уже пройшов цей стіл — брак ставить стіл, на якому пакет зараз, "
-    "а після ВТК — ВТК або панель «Виробництво»."
+    "Пакет {serial} уже пройшов цей стіл - брак ставить стіл, на якому пакет зараз, "
+    "а після ВТК - ВТК або панель «Виробництво»."
 )
 FLOOR_DEFECT_NOT_REACHED = (
-    "Пакет {serial} ще не пройшов етап «{stage}» — виберіть етап, який він уже пройшов."
+    "Пакет {serial} ще не пройшов етап «{stage}» - виберіть етап, який він уже пройшов."
 )
-FLOOR_DEFECT_DONE = "Брак записано: {serial}, {reason}, етап {stage}. Пакет — на полицю браку."
+FLOOR_DEFECT_DONE = "Брак записано: {serial}, {reason}, етап {stage}. Пакет - на полицю браку."
 FLOOR_DEFECT_NO_REASON = "без причини"
 # Batch «КЯ-7» (25.10.2026): the holder frees the table by their own badge, in
 # two scans — one beep never frees a table, so a double read cannot either.
-BADGE_HELD = "Ви вже за цим столом. Щоб звільнити стіл — скануйте бейдж ще раз протягом 15 с."
+BADGE_HELD = "Ви вже за цим столом. Щоб звільнити стіл - скануйте бейдж ще раз протягом 15 с."
 BADGE_RELEASED = "Стіл «{label}» звільнено."
 INACTIVE_BATTERY = (
     "Картку «{name}» знято з виробництва. Виберіть іншу батарею або поверніть картку в довіднику."
 )
-QUANTITY_RANGE = "Кількість етикеток — від 1 до 200 за раз."
+QUANTITY_RANGE = "Кількість етикеток - від 1 до 200 за раз."
 TABLE_TAKEN = "Ваш стіл зайняв інший працівник. Відскануйте код столу ще раз."
 # What the wall says when the table changed hands between the page it drew
 # and the button somebody pressed on it.
@@ -430,17 +430,17 @@ TABLE_FREED = "Стіл уже нікому не закріплений. Оно�
 # «лише замовлення»; the two words are `ck_production_settings_pick_mode`'s.
 PICK_MODES = ("both", "order")
 PICK_MODE_UNKNOWN = (
-    "Режим вибору на збиранні — «за замовленням і за виробом» або «лише за замовленням»"
+    "Режим вибору на збиранні - «за замовленням і за виробом» або «лише за замовленням»"
 )
 # «ДР-7» (P-176 D5): the number a run by order offers first, and its bounds --
 # `ck_production_settings_label_run_default_quantity`'s, and its sentence.
 LABEL_RUN_DEFAULT_MIN = 1
 LABEL_RUN_DEFAULT_MAX = 200
-LABEL_RUN_DEFAULT_OUT_OF_RANGE = "Кількість етикеток спочатку — від 1 до 200."
+LABEL_RUN_DEFAULT_OUT_OF_RANGE = "Кількість етикеток спочатку - від 1 до 200."
 ORDER_NOT_PLACED = "Замовлення № {n} вже відвантажено або скасовано"
-NO_SUCH_ORDER = "Замовлення не знайдено — оновіть список замовлень"
+NO_SUCH_ORDER = "Замовлення не знайдено - оновіть список замовлень"
 ITEM_NOT_IN_ORDER = (
-    "У замовленні № {n} немає виробу «{name}» — виберіть позицію зі списку замовлення"
+    "У замовленні № {n} немає виробу «{name}» - виберіть позицію зі списку замовлення"
 )
 ORDERS_ONLY = (
     "Друк лише за замовленням: виберіть замовлення у списку «Замовлення» на екрані столу складання"
@@ -451,18 +451,18 @@ ORDERS_ONLY = (
 # station branches on — a full order closes its card, an over-large run is
 # only said on it.
 ORDER_ITEM_FULL = (
-    "Замовлення № {n} закрито для друку: «{name}» надруковано повністю — {q} з {q}. "
-    "Потрібно більше — зверніться до керівника зміни або старшого."
+    "Замовлення № {n} закрито для друку: «{name}» надруковано повністю - {q} з {q}. "
+    "Потрібно більше - зверніться до керівника зміни або старшого."
 )
 ORDER_ITEM_FULL_CODE = "order_item_full"
 RUN_OVER_ORDER = (
-    "Замовленню № {n} потрібно ще {r} шт. «{name}» — більше за ним не друкуємо. "
+    "Замовленню № {n} потрібно ще {r} шт. «{name}» - більше за ним не друкуємо. "
     "Надрукуйте {r} або зверніться до керівника зміни чи старшого."
 )
 RUN_OVER_ORDER_CODE = "run_over_order"
 NO_SUCH_RUN = "Такого запуску друку немає."
-RUN_ALREADY_WHOLE = "Цей запуск уже завершено — ненадрукованих етикеток немає."
-NOTHING_PRINTED = "Жодної етикетки не надруковано. {cause} Номери не створено — спробуйте ще раз."
+RUN_ALREADY_WHOLE = "Цей запуск уже завершено - ненадрукованих етикеток немає."
+NOTHING_PRINTED = "Жодної етикетки не надруковано. {cause} Номери не створено - спробуйте ще раз."
 RANGE_TOO_LONG = "Проміжок довший за {days} днів. Виберіть коротший проміжок або відкрийте два."
 TOO_MANY_LABELS = "За один раз можна взяти не більше {limit} етикеток. Розділіть на кілька разів."
 # «П-8» (owner, 19.09.2026): «нужно добавить и мягкое списание и твердое».
@@ -473,23 +473,23 @@ DISCARD_TOO_OLD = (
     "Викинути можна лише за сьогодні або вчора. "
     "Давніші етикетки повертає або списує бригадир у панелі."
 )
-DISCARD_NOTHING = "Невикористаних етикеток тут немає — викидати нічого."
+DISCARD_NOTHING = "Невикористаних етикеток тут немає - викидати нічого."
 DISCARD_COUNT_CHANGED_PHONE = (
-    "Кількість змінилася: невикористаних етикеток зараз {found}, а не {expected} — "
+    "Кількість змінилася: невикористаних етикеток зараз {found}, а не {expected} - "
     "одну щойно відсканували. Оновіть екран і спробуйте ще раз."
 )
 DISCARD_COUNT_CHANGED = (
     "Кількість змінилася: зараз невикористаних етикеток {found}, а не {expected}. "
     "Відкрийте ще раз і підтвердіть."
 )
-RESTORE_NOTHING = "Ці номери не у «Викинутих» — повертати нічого."
+RESTORE_NOTHING = "Ці номери не у «Викинутих» - повертати нічого."
 ERASE_NOTHING = (
     "Стирати нічого: у цьому проміжку немає етикеток, які викинули "
     "понад {days} днів тому і жодного разу не сканували.{next_one}"
 )
 ERASE_NEXT_ONE = " Найстарішу з них можна буде стерти {date}."
 ERASE_RANGE_TOO_YOUNG = (
-    "У цьому проміжку є етикетки, викинуті менш як {days} днів тому — їх ще не можна "
+    "У цьому проміжку є етикетки, викинуті менш як {days} днів тому - їх ще не можна "
     "стерти. Звузьте проміжок до {date} або зачекайте."
 )
 ERASE_COUNT_CHANGED = (
@@ -502,18 +502,18 @@ REWORK_ONLY_DEFECT = "На повторний прохід відкривают�
 SCRAP_ONLY_DEFECT = "Списати можна лише виріб у браку."
 # «Зарахувати іншому» («КЯ-4»).
 RECREDIT_EVENT_NOT_FOUND = "Такого сканування немає. Оновіть сторінку виробу."
-RECREDIT_NOT_WORK = "Зарахувати іншому можна лише сканування роботи. Передрук етикетки — не робота."
+RECREDIT_NOT_WORK = "Зарахувати іншому можна лише сканування роботи. Передрук етикетки - не робота."
 RECREDIT_PERSON_NOT_FOUND = (
     "Цю людину не можна зарахувати: її немає серед тих, хто працює зараз "
     "(картку архівовано або вона ще не вийшла)."
 )
 RECREDIT_SAME_PERSON = "Це сканування вже зараховано цій людині."
-RECREDIT_REASON_SHORT = "Напишіть причину виправлення — щонайменше 5 символів."
-RECREDIT_REASON_LONG = "Причина виправлення — не довше 300 символів."
-RECREDIT_SELF = "Зарахувати скан собі не можна — попросіть іншого, хто виправляє облік."
-RECREDIT_PAID_DAY = "{day} у {name} вже оплачено — виправлення змінило б оплачений день."
+RECREDIT_REASON_SHORT = "Напишіть причину виправлення - щонайменше 5 символів."
+RECREDIT_REASON_LONG = "Причина виправлення - не довше 300 символів."
+RECREDIT_SELF = "Зарахувати скан собі не можна - попросіть іншого, хто виправляє облік."
+RECREDIT_PAID_DAY = "{day} у {name} вже оплачено - виправлення змінило б оплачений день."
 CORRECTION_OFF_SECTION = (
-    "{name} — не ваша дільниця; виправлення робить бригадир або керівник зміни."
+    "{name} - не ваша дільниця; виправлення робить бригадир або керівник зміни."
 )
 # «КЯ-17»: a nobody's scan has no «before» side to reach, so it is the
 # senior's only by its stage -- his trade's stage, never another's, and
@@ -525,20 +525,20 @@ RECREDIT_NOBODYS_SHARED_STAGE = (
     "Нічий скан збирання чи ВТК зараховує лише керівник зміни або директор"
 )
 WORKPLACE_LABEL_EMPTY = "Вкажіть назву столу."
-WORKPLACE_LABEL_LONG = "Назва столу — не довше 80 символів."
+WORKPLACE_LABEL_LONG = "Назва столу - не довше 80 символів."
 WORKPLACE_NOT_FOUND = "Стіл не знайдено. Оновіть сторінку."
-PRINTER_NOT_FOUND = "Такого принтера немає — оберіть принтер зі списку."
+PRINTER_NOT_FOUND = "Такого принтера немає - оберіть принтер зі списку."
 PRINTER_NOT_AGENT = (
     "Принтер «{label}» підключений до сервера по USB. Столу призначають принтер "
     "з агентом на ПК столу або мережевий принтер."
 )
 TABLE_PRINTS_NOTHING = (
-    "Стіл «{label}» не друкує етикеток виробів — власний принтер ставлять столу збирання."
+    "Стіл «{label}» не друкує етикеток виробів - власний принтер ставлять столу збирання."
 )
-NO_SUCH_PAGE = "Аркуша {page} немає — усього {pages}. Відкрийте аркуш зі списку столів."
+NO_SUCH_PAGE = "Аркуша {page} немає - усього {pages}. Відкрийте аркуш зі списку столів."
 NOT_BOUND = "Ви не закріплені за жодним столом. Відскануйте QR столу своїм телефоном."
-PHONE_NOT_ASSEMBLY = "Стіл «{label}» не збирає пакети — етикетки друкують лише за столом збирання."
-NOT_YOUR_UNIT = "Цей виріб друкували не ви — передрукувати може лише той, хто його зробив."
+PHONE_NOT_ASSEMBLY = "Стіл «{label}» не збирає пакети - етикетки друкують лише за столом збирання."
+NOT_YOUR_UNIT = "Цей виріб друкували не ви - передрукувати може лише той, хто його зробив."
 NO_LABEL_PRINTER = (
     "Принтер для етикеток виробів не налаштовано. "
     "Попросіть директора призначити принтер у розділі «Принтери»."
@@ -547,39 +547,39 @@ NO_LABEL_PRINTER = (
 NO_LABEL_PRINTER_SHORT = "Принтер: не налаштовано"
 UNREACHABLE_SHORT = "Принтер: немає зв'язку"
 # «Р-27t»: the same two on one line with their repair, for a short station screen.
-NO_LABEL_PRINTER_FOLDED = "Принтер етикеток не налаштовано — попросіть директора призначити"
-UNREACHABLE_FOLDED = "Принтер не відповідає — перевірте його живлення і мережевий кабель"
+NO_LABEL_PRINTER_FOLDED = "Принтер етикеток не налаштовано - попросіть директора призначити"
+UNREACHABLE_FOLDED = "Принтер не відповідає - перевірте його живлення і мережевий кабель"
 # The refusal a person outside a table's list reads on both doors -- the phone
 # scanning the sticker and the PIN keypad at the table. It names the posts the
 # foreman allowed, the post the person wears, and the two ways out: ask for the
 # table to be opened, or take another one. A refusal that named only the rule
 # would send him looking for somebody who could explain it.
 TABLE_RESTRICTED = (
-    "За столом «{label}» працюють лише: {allowed}. Ваша посада — «{post}». "
+    "За столом «{label}» працюють лише: {allowed}. Ваша посада - «{post}». "
     "Бригадир може відкрити стіл для вас у панелі («Столи» → «Хто працює за столом») "
     "або оберіть інший стіл."
 )
 # The day plan («И-6d»): the board's table card names who may sit here today.
 # Both name the leader who can change it, because the person standing at the
 # table cannot -- and a refusal that named only the rule would send him looking.
-TABLE_RESERVED = "Стіл «{label}» сьогодні закріплено за {names} — зверніться до керівника зміни"
-TABLE_RESERVED_POSTS = "Стіл «{label}» сьогодні лише для: {posts} — зверніться до керівника зміни"
+TABLE_RESERVED = "Стіл «{label}» сьогодні закріплено за {names} - зверніться до керівника зміни"
+TABLE_RESERVED_POSTS = "Стіл «{label}» сьогодні лише для: {posts} - зверніться до керівника зміни"
 # «Я-4»: the table's own card names nobody, and its zone on the hall's scheme
 # names the posts it is for («Посади за замовчуванням»).
-TABLE_ZONE_POSTS = "Зона «{zone}» сьогодні лише для: {posts} — зверніться до керівника зміни"
+TABLE_ZONE_POSTS = "Зона «{zone}» сьогодні лише для: {posts} - зверніться до керівника зміни"
 # A reserved table somebody already holds: no «Пересісти сюди» here, the move
 # is the shift lead's -- the panel's seat, or the day's plan, which reaches the
 # table in seconds. The owner's word of 11.10.2026 (badges deferred).
 TABLE_RESERVED_OCCUPIED = (
     "За столом «{label}» зараз працює {name} (з {since}). "
-    "Пересадити може керівник зміни — з панелі або з плану на день"
+    "Пересадити може керівник зміни - з панелі або з плану на день"
 )
 RESERVED_NOBODY = "іншою людиною"
 # The same refusal when the holder is hidden, or archived and not yet released
 # («И-6j», «В-29»): no name and no time, in the `SEAT_NOBODY` style -- naming
 # them would tell whoever scanned who sits there unseen.
 TABLE_RESERVED_OCCUPIED_NAMELESS = (
-    "Стіл «{label}» зайнятий. Пересадити може керівник зміни — з панелі або з плану на день"
+    "Стіл «{label}» зайнятий. Пересадити може керівник зміни - з панелі або з плану на день"
 )
 # The cabinet's table list («П-10») names nobody the plan reserves a table for;
 # the single table's `/bind` refusal keeps the names («И-6» review).
@@ -1104,7 +1104,7 @@ async def _assert_plan_admits(
             TABLE_RESERVED_OCCUPIED.format(
                 label=workplace.label_uk,
                 name=holder.full_name if holder is not None else RESERVED_NOBODY,
-                since=since.strftime("%H:%M") if since else "—",
+                since=since.strftime("%H:%M") if since else "-",
             ),
             code="table_reserved_occupied",
         )
@@ -1490,7 +1490,7 @@ def _assert_live(unit: BatteryUnit) -> None:
     raise ConflictError(
         DISCARDED_SERIAL.format(
             serial=unit.serial,
-            date=to_kyiv(unit.discarded_at).strftime("%d.%m") if unit.discarded_at else "—",
+            date=to_kyiv(unit.discarded_at).strftime("%d.%m") if unit.discarded_at else "-",
             name=unit.discarded_by_name or UNKNOWN_SCANNER,
         )
     )
@@ -2330,7 +2330,7 @@ async def close_label_run(
     return {**view, "erased": outcome["erased"]}
 
 
-NO_TABLE_FOR_RUN = "Стіл цього запуску видалено — надрукувати його наклейки ніде."
+NO_TABLE_FOR_RUN = "Стіл цього запуску видалено - надрукувати його наклейки ніде."
 
 
 async def _reprint_at(
@@ -2751,7 +2751,7 @@ async def discard_labels(
         db,
         actor,
         f"Викинуто невикористані етикетки за {start_day.strftime('%d.%m.%Y')}"
-        f"–{end_day.strftime('%d.%m.%Y')}: {len(units)} ({_split_text(rows)})",
+        f"-{end_day.strftime('%d.%m.%Y')}: {len(units)} ({_split_text(rows)})",
     )
     await db.commit()
     await _notify(["production"], "printed")
@@ -3091,7 +3091,7 @@ async def erase_labels(
         db,
         actor,
         f"Стерто назавжди {len(ids)} {_labels(len(ids))}, викинутих "
-        f"{discarded_from.strftime('%d.%m.%Y')}–{discarded_to.strftime('%d.%m.%Y')} "
+        f"{discarded_from.strftime('%d.%m.%Y')}-{discarded_to.strftime('%d.%m.%Y')} "
         f"({_split_text(rows)}). Повернути неможливо.",
     )
     await db.commit()
@@ -3109,7 +3109,7 @@ async def erase_labels(
 # A test pack deleted for good: «КЯ-8», 25.10.2026
 # =============================================================================
 
-TEST_UNIT_CONFIRM_MISMATCH = "Введіть номер виробу ще раз — цифри не збігаються"
+TEST_UNIT_CONFIRM_MISMATCH = "Введіть номер виробу ще раз - цифри не збігаються"
 
 # The journal says the stage in the panel's words (`features/production/stageLabels.ts`).
 _UNIT_STAGE_WORDS = UNIT_STAGE_WORDS  # kept in `core.route` since «ЗВ-0a»
@@ -4299,7 +4299,7 @@ async def recredit_event(
         db,
         actor,
         f"Зараховано іншому: виріб {unit.serial} («{battery_name}»), "
-        f"етап «{STAGE_WORDS[event.stage]}» {to_kyiv(event.scanned_at):%d.%m.%Y %H:%M} — "
+        f"етап «{STAGE_WORDS[event.stage]}» {to_kyiv(event.scanned_at):%d.%m.%Y %H:%M} - "
         f"з {before_name or 'нікого'} на {person.full_name}, причина: {text}",
     )
     await db.flush()
@@ -4320,11 +4320,11 @@ async def recredit_event(
 # one table credited to one person in one act, every scan under the «КЯ-4» rule.
 RECREDIT_BATCH_MAX = 200
 RECREDIT_BATCH_TOO_MANY = (
-    f"Забагато сканів ({{n}}) — звузьте проміжок, за раз не більше {RECREDIT_BATCH_MAX}"
+    f"Забагато сканів ({{n}}) - звузьте проміжок, за раз не більше {RECREDIT_BATCH_MAX}"
 )
-RECREDIT_ALREADY_CREDITED = "Цей скан тим часом уже зараховано — відкрийте список ще раз."
-RECREDIT_RUN_REVERSED = "Кінець проміжку раніше за початок — виправте час."
-RECREDIT_RUN_TOO_LONG = "Проміжок — не довше доби. Зарахуйте кожен день окремо."
+RECREDIT_ALREADY_CREDITED = "Цей скан тим часом уже зараховано - відкрийте список ще раз."
+RECREDIT_RUN_REVERSED = "Кінець проміжку раніше за початок - виправте час."
+RECREDIT_RUN_TOO_LONG = "Проміжок - не довше доби. Зарахуйте кожен день окремо."
 RECREDIT_RUN_TABLE_NOT_FOUND = "Стіл не знайдено. Оновіть сторінку."
 
 
@@ -4495,12 +4495,12 @@ def _run_journal_line(
     serials = ", ".join(units[event.unit_id].serial for event in passed)
     line = (
         f"Зараховано {count} {plural(count, 'скан', 'скани', 'сканів')} столу "
-        f"«{workplace.label_uk}» {first:%H:%M}–{last:%H:%M} {first:%d.%m.%Y}: "
+        f"«{workplace.label_uk}» {first:%H:%M}-{last:%H:%M} {first:%d.%m.%Y}: "
         f"вироби {serials}, з нікого на {person.full_name}; причина: {reason}"
     )
     refused = [(event, refusal) for event, refusal in verdicts if refusal is not None]
     if refused:
-        told = "; ".join(f"{units[event.unit_id].serial} — {refusal}" for event, refusal in refused)
+        told = "; ".join(f"{units[event.unit_id].serial} - {refusal}" for event, refusal in refused)
         line += f"; не зараховано {len(refused)}: {told}"
     return line
 

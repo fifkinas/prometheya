@@ -212,7 +212,7 @@ class TestTheResetsKeepTheMarks:
             )
         ).scalar_one()
         assert line.details == (
-            "скинув явку — було: Бригадир Перший: присутній 9 год; "
+            "скинув явку - було: Бригадир Перший: присутній 9 год; "
             "Бригадир Другий: відсутній (Лікарняний)"
         )
 
@@ -245,7 +245,7 @@ class TestTheResetsKeepTheMarks:
                 select(AttendanceHistory).where(AttendanceHistory.worker_id == person.id)
             )
         ).scalar_one()
-        assert line.details == "скинув явку — відміток не було"
+        assert line.details == "скинув явку - відміток не було"
 
     async def test_a_day_reset_copies_every_mark_as_reset_day(self, db, make_worker):
         foreman = await make_worker("sub_admin", full_name="Бригадир Денний")
@@ -284,7 +284,7 @@ class TestTheResetsKeepTheMarks:
             .all()
         }
         assert lines[two.id] == (
-            "скинув явку всім за день — було: Бригадир Денний: присутній 7 год 30 хв"
+            "скинув явку всім за день - було: Бригадир Денний: присутній 7 год 30 хв"
         )
 
     async def test_the_reason_check_refuses_a_third_button(self, db, make_worker):

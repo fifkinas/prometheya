@@ -287,7 +287,7 @@ if (MODE === 'before') {
             );
             for (const e of edges) {
                 note(
-                    `  ${e.card ?? '?'}: ${String(e.left)}–${String(e.right)} × ${String(e.top)}–${String(e.bottom)}`,
+                    `  ${e.card ?? '?'}: ${String(e.left)}-${String(e.right)} × ${String(e.top)}-${String(e.bottom)}`,
                 );
             }
             // A card's list may scroll inside it only where the brief allows it
