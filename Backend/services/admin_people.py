@@ -686,7 +686,9 @@ async def _cancel_last_change(
     if previous is None or first is None:
         raise HTTPException(status_code=409, detail=NOTHING_TO_UNDO)
     cancelled_since = runs.since or first
-    assert_employment_backdate(current_user, min(first, cancelled_since), run_started=cancelled_since)
+    assert_employment_backdate(
+        current_user, min(first, cancelled_since), run_started=cancelled_since
+    )
     back_since = employment_history.shown_since(previous.valid_from)
     sentence = (
         f"оформлення: скасовано зміну на '{_kind_label(worker.employment_kind)}' "

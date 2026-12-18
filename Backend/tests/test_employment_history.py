@@ -280,7 +280,9 @@ class TestTheDateItCountsFrom:
         boss = await make_worker("super_admin")
         person = await make_worker("worker", specialization="solderer")
         earlier = today_kyiv() - timedelta(days=13)
-        await employment_history.record(db, person, "unofficial", earlier - timedelta(days=30), boss)
+        await employment_history.record(
+            db, person, "unofficial", earlier - timedelta(days=30), boss
+        )
         person.employment_kind = "unofficial"
         person.employment_kind_since = earlier - timedelta(days=30)
         await db.commit()

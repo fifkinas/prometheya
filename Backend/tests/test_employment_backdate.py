@@ -215,9 +215,9 @@ class TestTheRuleItself:
     async def test_the_reach_back_sentence_names_when_the_run_started(self, db, make_worker):
         hr = await make_worker("hr")
         started = today_kyiv() - timedelta(days=30)
-        assert employment_backdate_refusal(
-            hr, started, run_started=started
-        ) == reach_back_refusal(started)
+        assert employment_backdate_refusal(hr, started, run_started=started) == reach_back_refusal(
+            started
+        )
 
 
 # --- registration ----------------------------------------------------------------
@@ -319,7 +319,9 @@ async def test_act_two_moved_earlier(client, db, make_worker, auth_cookie, role,
     actor = await make_worker(role)
     person = await make_worker("worker", specialization="solderer")
     t = today_kyiv()
-    await filed(db, person, (t - timedelta(days=100), "unofficial"), (t - timedelta(days=3), "official"))
+    await filed(
+        db, person, (t - timedelta(days=100), "unofficial"), (t - timedelta(days=3), "official")
+    )
     day = days()[which]
 
     res = await client.put(
@@ -343,7 +345,9 @@ async def test_act_two_moved_later_within_a_fresh_run(client, db, make_worker, a
     actor = await make_worker(role)
     person = await make_worker("worker", specialization="solderer")
     t = today_kyiv()
-    await filed(db, person, (t - timedelta(days=100), "unofficial"), (t - timedelta(days=3), "official"))
+    await filed(
+        db, person, (t - timedelta(days=100), "unofficial"), (t - timedelta(days=3), "official")
+    )
 
     res = await client.put(
         CARD.format(id=person.id),
@@ -469,7 +473,9 @@ async def test_the_cancel_inside_act_one(client, db, make_worker, auth_cookie, r
 async def test_nobody_changes_their_own_kind(client, db, make_worker, auth_cookie, role):
     me = await make_worker(role)
     t = today_kyiv()
-    await filed(db, me, (t - timedelta(days=100), "unofficial"), (t - timedelta(days=2), "official"))
+    await filed(
+        db, me, (t - timedelta(days=100), "unofficial"), (t - timedelta(days=2), "official")
+    )
     before = await rows_of(db, me.id)
 
     change = await client.put(
@@ -545,8 +551,14 @@ class TestWhatTheScreensAreTold:
         await db.commit()
         floor = (today_kyiv() - timedelta(days=7)).isoformat()
 
-        hers = {row["id"]: row for row in (await client.get(ROSTER, headers=auth_cookie(hr))).json()["data"]}
-        his = {row["id"]: row for row in (await client.get(ROSTER, headers=auth_cookie(boss))).json()["data"]}
+        hers = {
+            row["id"]: row
+            for row in (await client.get(ROSTER, headers=auth_cookie(hr))).json()["data"]
+        }
+        his = {
+            row["id"]: row
+            for row in (await client.get(ROSTER, headers=auth_cookie(boss))).json()["data"]
+        }
 
         assert hers[person.id]["employment_earliest_since"] == floor
         assert hers[person.id]["employment_locked_reason"] is None
@@ -560,12 +572,17 @@ class TestWhatTheScreensAreTold:
         hr = await make_worker("hr")
         person = await make_worker("worker", specialization="solderer")
         t = today_kyiv()
-        await filed(db, person, (t - timedelta(days=100), "unofficial"), (t - timedelta(days=2), "official"))
+        await filed(
+            db, person, (t - timedelta(days=100), "unofficial"), (t - timedelta(days=2), "official")
+        )
         floor = (t - timedelta(days=7)).isoformat()
 
         saved = await client.put(
             CARD.format(id=person.id),
-            json={"specialization": "solderer", "employment_kind_since": (t - timedelta(days=1)).isoformat()},
+            json={
+                "specialization": "solderer",
+                "employment_kind_since": (t - timedelta(days=1)).isoformat(),
+            },
             headers=auth_cookie(hr),
         )
         undone = await client.post(UNDO.format(id=person.id), headers=auth_cookie(hr))
@@ -644,7 +661,10 @@ class TestTheStageAndTheKindShareOneStart:
 
         res = await client.put(
             CARD.format(id=person.id),
-            json={"specialization": "solderer", "employment_kind_since": (t - timedelta(days=5)).isoformat()},
+            json={
+                "specialization": "solderer",
+                "employment_kind_since": (t - timedelta(days=5)).isoformat(),
+            },
             headers=auth_cookie(hr),
         )
 

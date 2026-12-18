@@ -2891,9 +2891,7 @@ describe('PersonPageBody «Оформлення» for an HR-shaped reader («Ж-
         });
 
         const field = await screen.findByLabelText('Офіційно з');
-        expect(field.parentElement?.querySelector('input[type="date"]')).not.toHaveAttribute(
-            'min',
-        );
+        expect(field.parentElement?.querySelector('input[type="date"]')).not.toHaveAttribute('min');
         expect(screen.queryByText(FLOOR_LINE, { exact: false })).not.toBeInTheDocument();
     });
 
