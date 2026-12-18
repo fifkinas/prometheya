@@ -86,6 +86,10 @@ const BEFORE: Record<
         ['people.todo'],
         ['people.posts', 'manage_posts'],
         ['people.payments', 'export_salary'],
+        // Born after the move («Ж-14», 18.12.2026): «Журнал» of the acts with
+        // people, on either journal right; one screen, so either line adds it.
+        ['people.journal', 'view_people_logs'],
+        ['people.journal', 'view_action_logs'],
     ],
     production: [
         ['production.flow'],
@@ -249,6 +253,8 @@ const SHAPES: Record<string, PanelRights> = {
             'manage_posts',
             'assign_roles',
             'lead_everyone',
+            // «Ж-14»: the journal of acts with people.
+            'view_people_logs',
         ],
         allowed: null,
         rank: 4,
@@ -357,8 +363,10 @@ describe('R8: every shape opens after the move exactly what it opened before', (
         ]);
     });
 
-    it('draws HR «Люди» alone, five tabs, without the door', () => {
-        expect(drawn(SHAPES.HR!)).toEqual(['Люди: Список, Явка, Стажування, Оплати, Посади']);
+    it('draws HR «Люди» alone, six tabs, without the door', () => {
+        expect(drawn(SHAPES.HR!)).toEqual([
+            'Люди: Список, Явка, Стажування, Оплати, Журнал, Посади',
+        ]);
     });
 
     it('keeps the group leader’s foreman tabs: printing, «Столи» and his moves', () => {
@@ -478,6 +486,21 @@ describe('what the HR page carried without the door', () => {
         expect(noDoor(['manage_posts'])?.tabs.map((t) => t.key)).toContain('posts');
         expect(noDoor(['export_salary'])?.tabs.map((t) => t.key)).toContain('payments');
         expect(noDoor([])?.tabs.map((t) => t.key)).not.toContain('payments');
+    });
+
+    it('opens «Журнал» on either journal right beside view_all_logs («Ж-14»)', () => {
+        expect(noDoor(['view_people_logs'])?.tabs.find((t) => t.key === 'journal')?.open).toEqual([
+            'people',
+        ]);
+        expect(noDoor(['view_action_logs'])?.tabs.find((t) => t.key === 'journal')?.open).toEqual([
+            'actions',
+        ]);
+        expect(noDoor([])?.tabs.map((t) => t.key)).not.toContain('journal');
+        // Without view_all_logs neither right opens it: the server asks for both.
+        const people = openSections({ permissions: ['view_people_logs'], rank: 4 }).find(
+            (s) => s.path === 'people',
+        );
+        expect(people).toBeUndefined();
     });
 
     it('never opens «Розподіл» or «Прохідна» without the door', () => {

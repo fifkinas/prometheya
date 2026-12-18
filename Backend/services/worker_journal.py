@@ -11,10 +11,11 @@ everything for all time).
 
 What deliberately does NOT land here:
 
-- **Stealth.** The tab is behind VIEW_ALL_LOGS, which foremen hold, and the
-  stealth papers are director-only by the audit of 26.08.2026 (H-3). A journal
-  line saying somebody was hidden would leak through the weaker gate, so
-  stealth stays in the plant-wide journal and the dossier's own gated fields.
+- **Stealth.** The tab is behind VIEW_ALL_LOGS and a journal right, which the
+  HR manager holds since «Ж-14», and the stealth papers are director-only by
+  the audit of 26.08.2026 (H-3). A journal line saying somebody was hidden
+  would leak through the weaker gate, so stealth stays in the plant-wide
+  journal and the dossier's own gated fields.
 - **Attendance edits.** They already have a per-person table
   (`attendance_history`) with its own vocabulary; the read merges it rather
   than copying it, so one decision is one row.
@@ -22,15 +23,25 @@ What deliberately does NOT land here:
 What lands here but is not handed to everybody: money, employment kind and
 contact history. Those lines ARE written — a director's tab would be missing
 its most important half otherwise — and the read drops them for a caller
-without EXPORT_SALARY. See `SENSITIVE_ACTION_TYPES` and `include_sensitive`.
+without EXPORT_SALARY. See `SENSITIVE_ACTION_TYPES` and `journal_reach`.
+
+«Ж-14» (P-239, 18.12.2026) adds a second reader and a second read: the right
+VIEW_PEOPLE_LOGS reads every kind but «rights», and `people_journal` (its own
+module) lists the lines across people by period. `journal_reach` is the one
+place that says which kinds each reader receives; both routes and the card's
+last three lines ask it.
 """
 
 import datetime as dt
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
+from core.permissions import Permission
 from core.timeutils import start_of_day_kyiv, to_kyiv
 from database.models import AttendanceHistory, WorkerJournalEntry
 
@@ -80,6 +91,79 @@ SENSITIVE_ACTION_TYPES = ("payout", "registration", "profile")
 # without that right never receives these lines.
 ACCESS_ACTION_TYPES = ("access",)
 
+# «Ж-14» (P-239): what VIEW_PEOPLE_LOGS reads, before the two office filters
+# above take their share. «rights» is not here: roles, single rights,
+# passwords, Telegram and the sign-in standing stay VIEW_ACTION_LOGS's.
+PEOPLE_LOG_KINDS = ("registration", "post", "profile", "archive", "other", "payout", "access")
+
+
+@dataclass(frozen=True)
+class JournalReach:
+    """The kinds of `worker_journal` one reader may see, and nothing else.
+
+    `kinds` are codes of `JOURNAL_ACTION_TYPES`; `unknown` says whether a code
+    outside that tuple is shown. The CHECK `ck_worker_journal_action` keeps
+    the table inside the tuple today, so `unknown` matters on the day the
+    constraint gains a code before this module hears of it: then only a
+    reader of the whole journal sees the new lines (fail closed).
+    """
+
+    kinds: frozenset[str]
+    unknown: bool
+
+    def admits(self, kind: str) -> bool:
+        """Whether one line of this kind reaches the reader."""
+        if kind in JOURNAL_ACTION_TYPES:
+            return kind in self.kinds
+        return self.unknown
+
+    def clause(self) -> ColumnElement[bool]:
+        """The same answer as `admits`, as SQL, so the page limit counts shown lines."""
+        known = WorkerJournalEntry.action_type.in_(sorted(self.kinds))
+        if not self.unknown:
+            return known
+        return or_(known, WorkerJournalEntry.action_type.notin_(JOURNAL_ACTION_TYPES))
+
+
+def journal_reach(held: Iterable[Permission]) -> JournalReach | None:
+    """«Ж-14»: the one place that names the kinds a reader of other people may see.
+
+    None when the reader reads no one else's journal at all: both doors need
+    VIEW_ALL_LOGS and one of the two journal rights, the gate of
+    `GET /admin/worker/{id}/journal` and `GET /admin/people-journal` and the
+    rule `person_profile._journal` draws the card's lines by.
+
+    - VIEW_ACTION_LOGS reads every kind, an unknown one included.
+    - VIEW_PEOPLE_LOGS alone reads `PEOPLE_LOG_KINDS`: never «rights», never
+      a code this module does not know.
+    - Either way the money, registration and contact lines need EXPORT_SALARY
+      and the «Доступи» lines MANAGE_ACCESSES, exactly as the per-person route
+      filtered them before «Ж-14».
+
+    Read off the reader's EFFECTIVE rights (`security.permissions_for`), so a
+    right handed out in the dossier opens what a bundle row would.
+    """
+    rights = set(held)
+    if Permission.VIEW_ALL_LOGS not in rights:
+        return None
+    everything = Permission.VIEW_ACTION_LOGS in rights
+    if not everything and Permission.VIEW_PEOPLE_LOGS not in rights:
+        return None
+    kinds = set(JOURNAL_ACTION_TYPES if everything else PEOPLE_LOG_KINDS)
+    if Permission.EXPORT_SALARY not in rights:
+        kinds -= set(SENSITIVE_ACTION_TYPES)
+    if Permission.MANAGE_ACCESSES not in rights:
+        kinds -= set(ACCESS_ACTION_TYPES)
+    return JournalReach(kinds=frozenset(kinds), unknown=everything)
+
+
+# One's own lines on one's own card (`person_profile._journal`, VIEW_OWN_LOGS):
+# everything but the office and «Доступи» lines, as before «Ж-14».
+OWN_REACH = JournalReach(
+    kinds=frozenset(JOURNAL_ACTION_TYPES) - set(SENSITIVE_ACTION_TYPES) - set(ACCESS_ACTION_TYPES),
+    unknown=True,
+)
+
 
 def record(
     db: AsyncSession,
@@ -111,8 +195,7 @@ async def worker_journal(
     db: AsyncSession,
     worker_id: int,
     *,
-    include_sensitive: bool,
-    include_accesses: bool,
+    reach: JournalReach,
     limit: int = JOURNAL_READ_LIMIT,
     day: dt.date | None = None,
 ) -> list[dict[str, Any]]:
@@ -125,15 +208,13 @@ async def worker_journal(
     (worker_id, created_at) and capped, and the cap on the merged list is
     what bounds the answer.
 
-    `include_sensitive` is the caller's answer to «does this reader hold
-    EXPORT_SALARY». False drops the `SENSITIVE_ACTION_TYPES` rows above and
-    keeps everything else, attendance history included. No default on purpose:
-    a reader's rights are not a thing this module can guess, and a forgotten
-    argument must fail here rather than quietly hand a foreman the pay lines.
-    Dropped in SQL, so the limit counts the rows that will actually be shown.
-
-    `include_accesses` is the same answer for MANAGE_ACCESSES and the
-    `ACCESS_ACTION_TYPES` rows («И-5b»), and has no default for the same reason.
+    `reach` is the reader's answer from `journal_reach` (or `OWN_REACH` for
+    one's own card): the kinds of journal line this reader receives. The
+    attendance history is merged for every reader the caller let in. No
+    default on purpose: a reader's rights are not a thing this module can
+    guess, and a forgotten argument must fail here rather than quietly hand a
+    foreman the pay lines. Filtered in SQL, so the limit counts the rows that
+    will actually be shown.
 
     `limit` is how many of the newest lines the reader wants: the dossier's
     screen, or the person card's last three («Р-27» pass 3).
@@ -154,14 +235,7 @@ async def worker_journal(
         marks_query = marks_query.where(
             AttendanceHistory.created_at >= start, AttendanceHistory.created_at < end
         )
-    if not include_sensitive:
-        entries_query = entries_query.where(
-            WorkerJournalEntry.action_type.notin_(SENSITIVE_ACTION_TYPES)
-        )
-    if not include_accesses:
-        entries_query = entries_query.where(
-            WorkerJournalEntry.action_type.notin_(ACCESS_ACTION_TYPES)
-        )
+    entries_query = entries_query.where(reach.clause())
     entries = (
         (
             await db.execute(

@@ -9,6 +9,7 @@ import { NetworkError } from '@/api/client';
 import { directorKeys } from '@/api/queryKeys';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
+import PersonPage from '@/features/people/PersonPage';
 
 import PanelApp from './PanelApp';
 
@@ -116,7 +117,8 @@ class FakeSocket {
 
 /**
  * The HR bundle `hr` as the plant holds it: «Люди» without the panel's door.
- * `assign_roles` left it with «Ж-13» (P-239, migration f5a2c8e1d473).
+ * `assign_roles` left it with «Ж-13» (P-239, migration f5a2c8e1d473), and
+ * `view_people_logs` came with «Ж-14» (migration a7c4e2f9d318).
  */
 const HR_BUNDLE = [
     'answer_staff_requests',
@@ -131,6 +133,7 @@ const HR_BUNDLE = [
     'register_workers',
     'view_all_logs',
     'view_own_logs',
+    'view_people_logs',
 ];
 
 function withSession(permissions: string[]) {
@@ -175,7 +178,17 @@ function renderList(path = '/panel/people/list') {
                 <ConfirmProvider>
                     <BrowserRouter>
                         <Routes>
-                            <Route path="/panel/*" element={<PanelApp />} />
+                            {/* The person page as `App.tsx` lends it to the panel. */}
+                            <Route
+                                path="/panel/*"
+                                element={
+                                    <PanelApp
+                                        renderPerson={(workerId) => (
+                                            <PersonPage workerId={workerId} inPanel />
+                                        )}
+                                    />
+                                }
+                            />
                         </Routes>
                     </BrowserRouter>
                 </ConfirmProvider>
@@ -295,8 +308,9 @@ describe('«Люди › Список» behind the panel’s door', () => {
  * tabs of «Люди» she sees ask the server for nothing behind a right she does
  * not hold. Every request is recorded at `fetch`;
  * the patterns below are the routes behind `assign_roles` (the bundle list,
- * a person's rights, the single right, «Повернути права посади», the role)
- * and behind `view_action_logs` (the per-person journal).
+ * a person's rights, the single right, «Повернути права посади», the role).
+ * The per-person journal left this list with «Ж-14»: she reads it on
+ * `view_people_logs` (the block below).
  */
 describe('the HR officer’s screens after «Ж-13»', () => {
     const REFUSED_TO_HER = [
@@ -304,7 +318,6 @@ describe('the HR officer’s screens after «Ж-13»', () => {
         /\/api\/v1\/admin\/worker\/\d+\/permissions/,
         /\/api\/v1\/admin\/worker\/\d+\/rights/,
         /\/api\/v1\/admin\/worker\/\d+\/role$/,
-        /\/api\/v1\/admin\/worker\/\d+\/journal/,
     ];
     let requested: string[];
 
@@ -353,5 +366,122 @@ describe('the HR officer’s screens after «Ж-13»', () => {
         // (export_salary), specializations/manage and post-requests
         // (manage_posts). The card's own walk is in PersonPageBody.test.tsx.
         expect(refused()).toEqual([]);
+    });
+});
+
+/**
+ * «Ж-14» (P-239): the HR officer reads the journal of acts with people, on
+ * «Люди › Журнал» and on a card's «Журнал» tab, without the panel's door.
+ * The answers below are the server's shapes; the routes she is refused
+ * («Права» of a card, the plant-wide journal) are recorded and must not be
+ * asked.
+ */
+describe('the HR officer’s journal of acts with people («Ж-14»)', () => {
+    const freshPage = () => ({
+        status: 'success',
+        data: [
+            {
+                id: 7,
+                at: '2026-12-18T10:05:00+02:00',
+                kind: 'post',
+                actor: 'Кадровичка Ольга',
+                worker_id: 1,
+                worker_name: 'Бондар Іван',
+                worker_archived: false,
+                details: 'Посаду змінено: Зварник → Збирач',
+            },
+            {
+                id: 6,
+                at: '2026-12-17T09:00:00+02:00',
+                kind: 'archive',
+                actor: 'Кадровичка Ольга',
+                worker_id: null,
+                worker_name: null,
+                worker_archived: false,
+                details: 'Переведено в архів',
+            },
+        ] as unknown[],
+        next: null,
+        from: '2026-11-19',
+        to: '2026-12-18',
+        kinds: ['registration', 'post', 'profile', 'archive', 'payout', 'other'],
+    });
+    let page: ReturnType<typeof freshPage>;
+    const NEVER_HERS = [
+        /\/api\/v1\/admin\/roles(\?|$)/,
+        /\/api\/v1\/admin\/worker\/\d+\/permissions/,
+        /\/api\/v1\/director\/action-logs/,
+    ];
+    let requested: string[];
+
+    beforeEach(() => {
+        requested = [];
+        page = freshPage();
+        vi.stubGlobal(
+            'fetch',
+            vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+                const url =
+                    typeof input === 'string'
+                        ? input
+                        : input instanceof URL
+                          ? input.href
+                          : input.url;
+                requested.push(`${init?.method ?? 'GET'} ${url}`);
+                const body = url.includes('/api/v1/admin/people-journal')
+                    ? page
+                    : { status: 'success', data: [] };
+                return Promise.resolve(
+                    new Response(JSON.stringify(body), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    }),
+                );
+            }),
+        );
+    });
+
+    const asked = (pattern: RegExp) => requested.filter((line) => pattern.test(line));
+
+    it('opens «Люди › Журнал»: her chips, the lines, and the person behind a line', async () => {
+        const user = userEvent.setup();
+        withSession(HR_BUNDLE);
+        renderList('/panel/people/journal');
+
+        expect(await screen.findByText('Посаду змінено: Зварник → Збирач')).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: 'Журнал' })).toHaveAttribute(
+            'aria-selected',
+            'true',
+        );
+        const chips = within(screen.getByRole('group', { name: 'Які дії показати' }))
+            .getAllByRole('button')
+            .map((chip) => chip.textContent);
+        // «Доступи» is manage_accesses', which she does not hold.
+        expect(chips).toEqual(['Усі', 'Додано', 'Дані', 'Посада', 'Архів', 'Виплати']);
+        expect(screen.getByText('Картку видалено')).toBeInTheDocument();
+        expect(asked(/\/api\/v1\/admin\/people-journal\?date_from=/)).toHaveLength(1);
+
+        // The name is the way to the card; she reads the page, not the drawer.
+        await user.click(screen.getByRole('button', { name: 'Бондар Іван' }));
+        expect(await screen.findByRole('heading', { name: 'Бондар Іван' })).toBeInTheDocument();
+        const card = screen.getByRole('tablist', { name: 'Про людину' });
+        await user.click(within(card).getByRole('tab', { name: 'Журнал' }));
+        await settled();
+
+        expect(asked(/\/api\/v1\/admin\/worker\/1\/journal/)).toHaveLength(1);
+        expect(requested.filter((line) => NEVER_HERS.some((p) => p.test(line)))).toEqual([]);
+    });
+
+    it('narrows to one kind by its chip and says an empty period with the dates', async () => {
+        const user = userEvent.setup();
+        withSession(HR_BUNDLE);
+        renderList('/panel/people/journal');
+        expect(await screen.findByText('Посаду змінено: Зварник → Збирач')).toBeInTheDocument();
+
+        page.data = [];
+        await user.click(screen.getByRole('button', { name: 'Посада' }));
+
+        expect(await screen.findByText('За цей період таких записів немає')).toBeInTheDocument();
+        expect(asked(/kind=post/)).toHaveLength(1);
+        expect(screen.getByText('Період: 19.11.2026 - 18.12.2026.')).toBeInTheDocument();
     });
 });

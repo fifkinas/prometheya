@@ -515,6 +515,16 @@ export const PostRightsSchema = z.object({
      */
     editable: z.boolean().default(true),
     refusal: z.string().nullable().default(null),
+    /**
+     * Rule 10 («Ж-14», P-239): who may give this post, as the doors decide it.
+     * `plain` is the server's plain-post test (`is_plain_post`), the one the
+     * HR officer's post door asks; `text` is the line printed under it.
+     */
+    appointed_by: z.object({ plain: z.boolean(), text: z.string() }).optional(),
+    /** People on this post now, archived cards left out. */
+    on_post: z.number().default(0),
+    /** The plain worker's rights: a post whose bundle stays inside them stays plain. */
+    plain_rights: z.array(z.string()).default([]),
 });
 export type PostRights = z.infer<typeof PostRightsSchema>;
 

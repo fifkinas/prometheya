@@ -561,7 +561,7 @@ function CalendarWithCard({
                     key={open.id}
                     worker={open}
                     canManageSystem={false}
-                    canViewActionLogs={false}
+                    canReadJournal={false}
                     canAssignRoles={false}
                     canOverrideAttendance={false}
                     canEditContacts={false}

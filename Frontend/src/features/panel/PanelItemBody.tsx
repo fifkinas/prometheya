@@ -28,6 +28,7 @@ import PeopleTab, {
     type PeopleSectionId,
 } from '@/features/control-panel/sections/people/PeopleTab';
 import PeopleRoster from '@/features/control-panel/sections/people/PeopleRoster';
+import PeopleJournal from '@/features/control-panel/sections/people/PeopleJournal';
 import PaymentsTab from '@/features/control-panel/sections/PaymentsTab';
 import LabelRunsTab from '@/features/production/LabelRunsTab';
 import PrintPanel, { type PrintTab } from '@/features/staff/PrintPanel';
@@ -549,6 +550,9 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
                             {has('staff') && hr(['hr-trainees'])}
                         </Stack>
                     );
+                // «Ж-14»: either journal right opens the one screen.
+                case 'journal':
+                    return <PeopleJournal onOpenPerson={(workerId) => openPerson(workerId)} />;
                 case 'payments':
                     return (
                         <PaymentsTab

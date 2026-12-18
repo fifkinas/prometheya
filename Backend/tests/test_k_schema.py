@@ -645,12 +645,13 @@ class TestViewAsOther:
         two on 07.10.2026, «И-5b» one on 23.10.2026 and «КЯ-4» one on
         25.10.2026, «Х-9» one on 29.10.2026, «БХ-1» one on 13.11.2026 and
         «ДЛ-1b» one on 25.11.2026, «ЗК-1» two on 07.12.2026, «ЗВ-4» one and
-        «ПМ-1a» two and «БХ-2a» one on 10.12.2026 — the same rule applied every time. So
+        «ПМ-1a» two and «БХ-2a» one on 10.12.2026, «Ж-14» one on 18.12.2026 - the
+        same rule applied every time. So
         the pin is no longer «view-as is last» but «view-as kept its column and
         nothing was inserted in front of it»: every right added since is behind
         it, each where the day it was added put it.
         """
-        assert list(Permission)[-20:] == [
+        assert list(Permission)[-21:] == [
             Permission.VIEW_AS_OTHER,
             Permission.ERASE_LABELS,
             Permission.ASSIGN_TRADE_POSTS,
@@ -681,6 +682,8 @@ class TestViewAsOther:
             Permission.MANAGE_ASSISTANT,
             # «БХ-2a», 10.12.2026.
             Permission.MANAGE_PAY_RATES,
+            # «Ж-14», 18.12.2026.
+            Permission.VIEW_PEOPLE_LOGS,
         ]
 
     async def test_only_the_bundles_of_rank_five_and_up_hold_it(self, db):

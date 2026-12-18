@@ -106,7 +106,7 @@ function renderDossier(
         canOverrideAttendance?: boolean;
         canSeePay?: boolean;
         canViewProduction?: boolean;
-        canViewActionLogs?: boolean;
+        canReadJournal?: boolean;
         canArchive?: boolean;
         viewerRole?: string;
         /** Set to the subject's own code to render their own dossier. */
@@ -149,7 +149,7 @@ function renderDossier(
             canArchive={next.canArchive ?? true}
             viewerCode={next.viewerCode ?? null}
             viewerRole={next.viewerRole ?? 'super_admin'}
-            canViewActionLogs={next.canViewActionLogs ?? false}
+            canReadJournal={next.canReadJournal ?? false}
             onClosed={onClosed}
             loadData={loadData}
             liveAttendance={next.liveAttendance ?? liveAttendance}
@@ -2322,7 +2322,7 @@ describe('the person page and the fields the HR card carried', () => {
  */
 describe('the person page tab row', () => {
     it('draws «Дані · Явка · Виробіток · Сканування · Оплати · Права · Журнал» for every right', () => {
-        renderDossier({ canSeePay: true, canViewProduction: true, canViewActionLogs: true });
+        renderDossier({ canSeePay: true, canViewProduction: true, canReadJournal: true });
 
         expect(
             within(screen.getByRole('tablist', { name: 'Про людину' }))
@@ -2332,7 +2332,7 @@ describe('the person page tab row', () => {
     });
 
     it('leaves out only the tabs behind a right the reader lacks', () => {
-        renderDossier({ canSeePay: false, canViewProduction: false, canViewActionLogs: false });
+        renderDossier({ canSeePay: false, canViewProduction: false, canReadJournal: false });
 
         expect(
             within(screen.getByRole('tablist', { name: 'Про людину' }))
@@ -2404,7 +2404,7 @@ describe('the person page keeps a grant through a refetch', () => {
             <PersonPageBody
                 worker={{ ...worker }}
                 canManageSystem={false}
-                canViewActionLogs={false}
+                canReadJournal={false}
                 canAssignRoles
                 canEditContacts={false}
                 canOverrideAttendance

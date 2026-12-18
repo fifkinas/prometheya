@@ -172,6 +172,9 @@ DIRECTOR_ONE_RUNG_LOWER = (
     # 10.12.2026, e4b8c2f6a917 («БХ-2a»): the rates and the rules of «Оплати»,
     # split off EXPORT_SALARY — this bundle held that, so it holds both.
     Permission.MANAGE_PAY_RATES,
+    # 18.12.2026, a7c4e2f9d318 («Ж-14»): the journal of acts with people,
+    # seeded on every bundle holding VIEW_ACTION_LOGS, this one among them.
+    Permission.VIEW_PEOPLE_LOGS,
 )
 
 # What stays out of this bundle since «Х-1»: the programmer's two keys and
@@ -217,7 +220,11 @@ def migration():
 
 
 def test_the_shift_lead_holds_exactly_the_directors_set_one_rung_lower():
-    """Thirty-five rights, in order, and not a thirty-sixth.
+    """Thirty-seven rights, in order, and not a thirty-eighth.
+
+    Thirty-seven since 18.12.2026 («Ж-14»): `view_people_logs`.
+
+    Thirty-six since 10.12.2026 («БХ-2a»): `manage_pay_rates`.
 
     Thirty-five since 10.12.2026 («ПМ-1a»): `use_assistant`.
 
@@ -409,13 +416,16 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
 
     Thirty-nine since 10.12.2026 («БХ-2a»): `manage_pay_rates`, the rates and
     the rules of «Оплати», split off `export_salary`.
+
+    Forty since 18.12.2026 («Ж-14»): `view_people_logs`, the journal of acts
+    with people, on every bundle that already read the whole journal.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 39
+    assert len(director.permissions) == 40
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 
@@ -550,6 +560,17 @@ def assistant_migration():
 
 
 @pytest.fixture(scope="module")
+def people_journal_migration():
+    """`a7c4e2f9d318` («Ж-14»), loaded the same way and for the same reason."""
+    path = MIGRATION.parent / "a7c4e2f9d318_people_journal_right.py"
+    spec = importlib.util.spec_from_file_location("a7c4e2f9d318_people_journal", path)
+    assert spec and spec.loader, path
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
 def pay_rates_migration():
     """`e4b8c2f6a917` («БХ-2a»), loaded the same way and for the same reason."""
     path = MIGRATION.parent / "e4b8c2f6a917_manage_pay_rates_right.py"
@@ -572,6 +593,7 @@ def test_the_migrations_freeze_the_same_rights(
     merge_rights_migration,
     assistant_migration,
     pay_rates_migration,
+    people_journal_migration,
 ):
     """The copies of shape A, compared as text.
 
@@ -604,7 +626,9 @@ def test_the_migrations_freeze_the_same_rights(
     10.12.2026: c5e9a3d71f24 seeds `use_assistant` the same way («ПМ-1a»).
     Eleven deep the same day: e4b8c2f6a917 seeds `manage_pay_rates` on every
     bundle holding `export_salary` but the builtin accountant («БХ-2a»), by
-    condition rather than by a list of holders.
+    condition rather than by a list of holders. Twelve deep since 18.12.2026:
+    a7c4e2f9d318 seeds `view_people_logs` on every bundle holding
+    `view_action_logs` («Ж-14»), by condition as well.
     """
     shipped = [permission.value for permission in BUILTIN_ROLES[SHIFT_LEAD].permissions]
 
@@ -626,6 +650,7 @@ def test_the_migrations_freeze_the_same_rights(
     assert SHIFT_LEAD in assistant_migration.BUILTIN_HOLDERS
     assert SHIFT_LEAD != pay_rates_migration.ACCOUNTANT
     assert pay_rates_migration.EXPORT_SALARY in shipped
+    assert people_journal_migration.VIEW_ACTION_LOGS in shipped
     assert shipped == declared(
         [
             *migration.SHIFT_LEAD_PERMISSIONS,
@@ -643,6 +668,7 @@ def test_the_migrations_freeze_the_same_rights(
             merge_rights_migration.MERGE_WORKERS,
             assistant_migration.USE_ASSISTANT,
             pay_rates_migration.MANAGE_PAY_RATES,
+            people_journal_migration.VIEW_PEOPLE_LOGS,
         ]
     )
 

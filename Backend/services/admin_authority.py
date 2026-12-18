@@ -10,11 +10,13 @@ authority had nobody able to correct either of them. Since 07.10.2026
 programmer's to edit, and the bundle is a programmer's to grant.
 """
 
+from typing import Any
+
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.permissions import Permission
-from core.post_groups import NON_FLOOR_GROUPS, OFFICE_GROUP
+from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions
+from core.post_groups import NON_FLOOR_GROUPS, OFFICE_GROUP, group_label
 from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
@@ -317,6 +319,56 @@ def is_plain_post(code: str | None) -> bool:
     if fact.group_code in NON_FLOOR_GROUPS:
         return False
     return is_plain_bundle(fact.default_role_code)
+
+
+# Rule 10 («Ж-14», P-239): «Права посади» says on every post who may give it,
+# from the same test `post_grant_refusal` asks, so the line and the door
+# cannot disagree.
+APPOINTED_BY_HR = "Призначає кадровик"
+APPOINTED_BY_LEADERS = "Призначають лише керівники: посада дає права {rights}"
+APPOINTED_BY_LEADERS_FOR = "Призначають лише керівники: {reasons}"
+
+
+def who_gives_post(code: str) -> dict[str, Any]:
+    """Who may give this post, in the words «Права посади» prints (rule 10).
+
+    `plain` is `is_plain_post`'s verdict, the very test the doors ask. When it
+    is not plain, the sentence lists the rights the bundle holds above the
+    plain worker's set; a post that is not plain for another reason -- its
+    group, its level, a management or a password bundle, panel sections --
+    names that reason instead, so the line never ends on an empty list. Call
+    `refresh_post_facts` first.
+    """
+    if is_plain_post(code):
+        return {"plain": True, "text": APPOINTED_BY_HR}
+    fact = spec_facts().get(code)
+    role = roles_snapshot().get(fact.default_role_code) if fact is not None else None
+    if fact is None or role is None:
+        return {
+            "plain": False,
+            "text": APPOINTED_BY_LEADERS_FOR.format(reasons="набір прав посади не знайдено"),
+        }
+    beyond = ordered_permissions(set(role.permissions) - PLAIN_RIGHTS)
+    if beyond:
+        rights = ", ".join(f"«{PERMISSION_LABELS[right]}»" for right in beyond)
+        return {"plain": False, "text": APPOINTED_BY_LEADERS.format(rights=rights)}
+    reasons: list[str] = []
+    if fact.group_code in NON_FLOOR_GROUPS:
+        reasons.append(f"посада в групі «{group_label(fact.group_code)}»")
+    if role.rank > 0:
+        reasons.append(f"рівень посади {role.rank}")
+    if role.is_management:
+        reasons.append("керівна посада")
+    if role.long_session:
+        reasons.append("вхід із паролем і Telegram")
+    if role.is_external:
+        reasons.append("посада партнера")
+    if role.control_panel_sections:
+        reasons.append("розділи панелі керування")
+    return {
+        "plain": False,
+        "text": APPOINTED_BY_LEADERS_FOR.format(reasons=", ".join(reasons) or "набір прав посади"),
+    }
 
 
 def post_bundle(code: str | None) -> str:

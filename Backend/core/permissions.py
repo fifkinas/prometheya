@@ -362,6 +362,19 @@ class Permission(str, Enum):
     # holding EXPORT_SALARY on the day except the builtin «Бухгалтер»: she pays
     # by the rules, she does not write them.
     MANAGE_PAY_RATES = "manage_pay_rates"
+    # «Ж-14» (P-239, 18.12.2026; the owner asked for the HR officer to get a
+    # journal of acts with people only: who added, changed, moved a post):
+    # reading the per-person journal of acts with people -- registration,
+    # post, data, archive and «Інше», the pay lines with EXPORT_SALARY and the
+    # «Доступи» lines with MANAGE_ACCESSES -- on «Люди › Журнал» and in a
+    # card's «Журнал» tab. Never the «Права» lines (roles, single rights,
+    # passwords, Telegram): those stay VIEW_ACTION_LOGS's. Needs VIEW_ALL_LOGS
+    # and NOT the panel's door: the plant's HR officer has none.
+    # `worker_journal.journal_reach` is the one place that says which kinds
+    # each right reads. Seeded to «HR-Менеджер», the post «HR-менеджер»'s
+    # bundle and every bundle holding VIEW_ACTION_LOGS (migration
+    # a7c4e2f9d318).
+    VIEW_PEOPLE_LOGS = "view_people_logs"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -433,6 +446,7 @@ PERMISSION_LABELS = {
     Permission.USE_ASSISTANT: "Питає асистента панелі",
     Permission.MANAGE_ASSISTANT: "Налаштовує асистента: модель, ліміти, бюджет",
     Permission.MANAGE_PAY_RATES: "Ставки та правила оплати",
+    Permission.VIEW_PEOPLE_LOGS: "Читає журнал дій з людьми",
 }
 
 
@@ -578,6 +592,9 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             # «ДЛ-2»: out of «Лише програміст» — the other end of a card's life,
             # beside its archive.
             Permission.MERGE_WORKERS,
+            # «Ж-14»: reading back what was done to people, beside the rights
+            # that do it.
+            Permission.VIEW_PEOPLE_LOGS,
             # Not named by the owner: rewriting somebody else's attendance.
             Permission.OVERRIDE_ATTENDANCE,
             # «Х-9»: the same correction on a day already on Drive.
@@ -631,6 +648,9 @@ PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
     Permission.MANAGE_PRINTERS: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.MANAGE_DEVICES: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.VIEW_ACTION_LOGS: (Permission.ACCESS_CONTROL_PANEL, Permission.VIEW_ALL_LOGS),
+    # «Ж-14»: «Люди › Журнал» and the card's tab are the people list's, which
+    # opens on VIEW_ALL_LOGS without the door.
+    Permission.VIEW_PEOPLE_LOGS: (Permission.VIEW_ALL_LOGS,),
     # The card «Доступи та офбординг» is drawn on «Система».
     Permission.MANAGE_ACCESSES: (Permission.ACCESS_CONTROL_PANEL, Permission.MANAGE_SYSTEM),
     # «ПМ-1a» S3: the card «Асистент» is drawn on «Система» too.
