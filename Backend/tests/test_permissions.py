@@ -364,8 +364,9 @@ def test_choosing_a_bundle_is_a_narrower_right_than_editing_one():
     """
     assigners = {r for r, p in ROLE_PERMISSIONS.items() if Permission.ASSIGN_ROLES in p}
     # «Керівник зміни» since 07.10.2026 («Х-1»), below the director and the
-    # programmer by the ladder.
-    assert assigners == {"super_admin", "programmer", "hr", "shift_lead"}
+    # programmer by the ladder. HR held it from 27.08.2026 until «Ж-13»
+    # (P-239, 18.12.2026): she gives plain posts only, and a bundle is not one.
+    assert assigners == {"super_admin", "programmer", "shift_lead"}
     assert Permission.MANAGE_SYSTEM not in ROLE_PERMISSIONS["hr"]
     # The foreman registers people; he does not decide what they may do.
     assert Permission.ASSIGN_ROLES not in ROLE_PERMISSIONS["sub_admin"]

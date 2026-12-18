@@ -427,12 +427,17 @@ async def test_a_keepers_promotion_opens_the_road_from_outside(
 async def test_a_promotion_below_the_keeper_opens_nothing(client, db, make_worker, auth_cookie):
     phone = _phone()
     welder = await make_worker("worker", phone=phone)
-    hr = await make_worker("hr")
+    # HR was this actor until «Ж-13» took `assign_roles` off her bundle and
+    # made a senior bundle the key's: a foreman handed both rights by name is
+    # the same shape, below the keeper (rank 5 and MANAGE_SYSTEM).
+    lead = await make_worker(
+        "sub_admin", granted_permissions=["assign_roles", "assign_office_posts"]
+    )
 
     resp = await client.put(
         f"/api/v1/admin/worker/{welder.id}/role",
         json={"system_role": "senior"},
-        headers=auth_cookie(hr),
+        headers=auth_cookie(lead),
     )
 
     assert resp.status_code == 200, resp.text

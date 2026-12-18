@@ -45,6 +45,7 @@ from core.role_registry import refresh_roles
 from core.security import create_session_token
 from core.sessions import open_session
 from database.models import AdminActionLog, Role, RolePermission, Worker
+from services.admin_authority import PLAIN_POST_REFUSAL
 from services.admin_rights import set_worker_permission
 from services.admin_service import update_worker_role
 from services.role_service import PROGRAMMER_RANK_REFUSAL
@@ -170,11 +171,20 @@ async def test_below_the_top_tier_nobody_mints_an_equal_role(db, make_worker):
     keeps a middle role from minting its own peers the day one of them is
     granted the right to touch roles at all.
     """
-    supervisor = await make_worker("sub_admin")
+    # «Ж-13» (P-239): a bundle that is not plain is the key's to give, so a
+    # key-less foreman meets that rule first, and the ladder is now the key
+    # holder's: the shift lead may not mint another shift lead.
+    foreman = await make_worker("sub_admin")
+    supervisor = await make_worker("shift_lead")
     target = await make_worker("worker", tg_chat_id="1000010")
 
     with pytest.raises(HTTPException) as exc:
-        await update_worker_role(db, target.id, "sub_admin", supervisor)
+        await update_worker_role(db, target.id, "sub_admin", foreman)
+    assert exc.value.status_code == 403
+    assert exc.value.detail == PLAIN_POST_REFUSAL
+
+    with pytest.raises(HTTPException) as exc:
+        await update_worker_role(db, target.id, "shift_lead", supervisor)
     assert exc.value.status_code == 403
     assert "рівну вашій або вищу" in exc.value.detail
 

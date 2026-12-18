@@ -41,6 +41,7 @@ from services import premium
 from services.admin_authority import (
     EXTERNAL_POST_REFUSAL,
     OFFICE_POST_REFUSAL,
+    PLAIN_POST_REFUSAL,
     SIGN_IN_FIRST_REFUSAL,
     assert_can_manage,
     can_manage,
@@ -181,11 +182,24 @@ async def test_the_sixth_group_and_its_posts(db, office):
     assert POST_GROUP_LABELS[OFFICE_GROUP] == "Інше"
     assert OFFICE_GROUP in NON_FLOOR_GROUPS and OFFICE_GROUP not in TRADE_GROUPS
     assert "«Інше»" in CONSTRAINT_MESSAGES["ck_specializations_group"]
-    # The partner's bundle is the other key's; the three are this one's.
+    # The partner's bundle is the other key's; the three are this one's, and
+    # since «Ж-13» (f5a2c8e1d473) the two engineers' posts stand in «Інше» too.
+    engineers = set(
+        (
+            await db.execute(
+                text(
+                    "SELECT default_role_code FROM specializations "
+                    "WHERE code IN ('industrial_engineer', 'product_engineer')"
+                )
+            )
+        ).scalars()
+    )
+    assert len(engineers) == 2
     assert office_role_codes() == {
         office["accountant"],
         office["hr_manager"],
         office["order_clerk"],
+        *engineers,
     }
     assert office["accountant"] == "accountant"
 
@@ -285,8 +299,9 @@ async def test_the_right_is_catalogued_beside_the_other_post_key():
         Permission.ASSIGN_OFFICE_POSTS
     )
     assert sum(Permission.ASSIGN_OFFICE_POSTS in g.members for g in PERMISSION_GROUPS) == 1
-    assert PERMISSION_LABELS[Permission.ASSIGN_OFFICE_POSTS] == "Призначає офісні посади"
-    assert "«Інше»" in PERMISSION_CONDITIONS[Permission.ASSIGN_OFFICE_POSTS]
+    # «Ж-13» (P-239) widened the key past «Інше» to every post that is not plain.
+    assert PERMISSION_LABELS[Permission.ASSIGN_OFFICE_POSTS] == "Призначає посади з правами"
+    assert "поза цехом" in PERMISSION_CONDITIONS[Permission.ASSIGN_OFFICE_POSTS]
 
 
 async def test_the_new_posts_read_right_after_hr_and_never_mark_themselves(db, office):
@@ -353,9 +368,11 @@ async def test_hr_is_refused_the_office_posts_at_the_card_with_the_sentence(
     for post in ("accountant", "hr_manager", "order_clerk"):
         res = await save_post(client, auth_cookie, people["hr"], pid, specialization=post)
         assert res.status_code == 403, res.text
-        assert res.json()["detail"] == OFFICE_POST_REFUSAL
+        # «Ж-13» (P-239): the rule of who gives which post answers first, with
+        # its own sentence; «БХ-1»'s stays for a key-less holder of the rest.
+        assert res.json()["detail"] == PLAIN_POST_REFUSAL
     assert (await fresh(db, pid)).specialization == "solderer"
-    # Every other post is still hers.
+    # Every plain post is still hers.
     res = await save_post(client, auth_cookie, people["hr"], pid, specialization="welder")
     assert res.status_code == 200, res.text
 
@@ -374,7 +391,7 @@ async def test_hr_is_refused_the_office_posts_at_registration_with_the_sentence(
             headers=auth_cookie(people["hr"]),
         )
         assert res.status_code == 403, res.text
-        assert res.json()["detail"] == OFFICE_POST_REFUSAL
+        assert res.json()["detail"] == PLAIN_POST_REFUSAL
 
 
 async def test_registration_onto_an_equal_rank_office_post_waits_for_the_sign_in(

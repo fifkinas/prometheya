@@ -214,9 +214,11 @@ async def test_the_posts_bundles_need_the_right_that_edits_them(
     shorter list, which would read as «this plant has no post bundles».
     """
     await a_post_bundle(db, "post_933")
-    hr = await make_worker("hr")
+    # HR was this reader until «Ж-13» took ASSIGN_ROLES off her bundle; a
+    # foreman handed the right by name is the same shape today.
+    keeper = await make_worker("sub_admin", granted_permissions=["assign_roles"])
 
-    res = await client.get("/api/v1/admin/roles?include_posts=true", headers=auth_cookie(hr))
+    res = await client.get("/api/v1/admin/roles?include_posts=true", headers=auth_cookie(keeper))
 
     assert res.status_code == 403, res.text
     assert res.json()["detail"] == "Набори посад бачить той, хто має право «Керує системою»."

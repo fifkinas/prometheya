@@ -390,19 +390,24 @@ async def test_a_keepers_promotion_opens_the_hour_and_answers_the_code(
 
 async def test_a_promotion_below_the_keeper_opens_nothing(client, db, make_worker, auth_cookie):
     person = await make_worker("worker", phone=_phone())
-    hr = await make_worker("hr")
+    # HR was this actor until «Ж-13» took `assign_roles` off her bundle and
+    # made a senior bundle the key's: a foreman handed both rights by name is
+    # the same shape, below the keeper (rank 5 and MANAGE_SYSTEM).
+    lead = await make_worker(
+        "sub_admin", granted_permissions=["assign_roles", "assign_office_posts"]
+    )
 
     resp = await client.put(
         f"/api/v1/admin/worker/{person.id}/role",
         json={"system_role": "senior"},
-        headers=auth_cookie(hr),
+        headers=auth_cookie(lead),
     )
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["first_password"] is None
     row = await _reload(db, person.id)
     assert row.first_password_open_until is None
-    card = await sis.card(db, row, hr)
+    card = await sis.card(db, row, lead)
     assert card["road"] == "window_shut"
     assert card["next_step"] == {"actor": "keeper", "text": sis.STEP_WINDOW_SHUT_OTHER}
 

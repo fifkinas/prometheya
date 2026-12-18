@@ -495,7 +495,9 @@ export function useWorkerDossier({
     const specOptions = useMemo(() => {
         const options: SelectOption[] = [
             { value: '', label: 'Без посади' },
-            ...postOptions(directory, 'assign'),
+            // «Ж-13»: the post the person holds now, kept as a disabled row
+            // for a reader who cannot move them off it.
+            ...postOptions(directory, 'assign', normalizeRoleKey(worker.specialization)),
         ];
         // A worker may hold a post the dictionary does not offer. It stays in
         // the list so the field shows what he actually holds and a rates-only
@@ -518,7 +520,7 @@ export function useWorkerDossier({
             });
         }
         return options;
-    }, [directory, editData.specialization]);
+    }, [directory, editData.specialization, worker.specialization]);
 
     // A SNAPSHOT, not a live view: the dashboard pushes a fresh liveAttendance
     // array every few seconds, and this modal used to reseed the correction

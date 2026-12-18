@@ -1591,7 +1591,7 @@ The raise is one number and four consequences, and each one had to be built:
 3. **«Програміст» — `programmer`, rank 6**, holding every right «Директор» holds plus `DELETE_ACTION_LOGS`, which was the right to erase one row of the audit journal and nothing else in it. Since «Р-9» (20.09.2026) it opens no route and stays as the marker of that one difference — see «`DELETE_ACTION_LOGS` — a key that no longer opens a door» below. The bundle stands at full authority *on purpose*: that is the tier where equals manage equals —
 **except that since «Х-3» (07.10.2026) the programmer stands above the director** (see «Who may
 edit whom» below) — and a bundle nobody can demote is a bundle the person paying for the plant cannot remove. The code is seeded here and to no other bundle — not to «Директор», who is who the journal is a record **of**. Like every right it is data, so the owner can still tick it elsewhere from «Системні ролі»; a migration may not.
-4. **HR may hand «Програміст» out, and may not take it back.** The one upward grant in the system, so she can onboard whoever keeps the plant running without waiting for the owner to be at a computer. It is *named*, not computed — `UPWARD_GRANTABLE_ROLES` in `services/admin_authority.py` — so it cannot spread to a foreman by arithmetic. The one-way-ness is not a second rule: `assert_can_manage` runs before `role_grant_refusal` in `set_worker_role`, so the moment the bundle lands the person is rank 6, and their role, their post, their card and their deletion are all out of her reach. `TestGivingItAndNotTakingItBack`.
+4. **Withdrawn 18.12.2026 («Ж-13», below): HR no longer hands «Програміст» out, and `UPWARD_GRANTABLE_ROLES` is empty.** What follows is the rule as it stood. **HR may hand «Програміст» out, and may not take it back.** The one upward grant in the system, so she can onboard whoever keeps the plant running without waiting for the owner to be at a computer. It is *named*, not computed - `UPWARD_GRANTABLE_ROLES` in `services/admin_authority.py` - so it cannot spread to a foreman by arithmetic. The one-way-ness is not a second rule: `assert_can_manage` runs before `role_grant_refusal` in `set_worker_role`, so the moment the bundle lands the person is rank 6, and their role, their post, their card and their deletion are all out of her reach. `TestGivingItAndNotTakingItBack`.
 
     **And since 04.09.2026 the appointee has to be somebody already** (M2-19-1). Every argument above is about who holds the bundle *afterwards*, and none of them noticed that HR can create the card first. A brand-new card has no password and no bound chat, so nothing about it can sign in as itself; the only way in is the phone number written on it, and the person who wrote that number is the one making the grant. She signs in as the programmer, binds her own Telegram, and the grant that only went one way has come back to her with full authority attached. The bounded first-password window narrows this to an hour and does not close it — she is the one who starts the clock. So an upward grant is refused unless the target already holds a credential (`password_hash` or `pin_code`) **and** a `tg_chat_id`, with a Ukrainian sentence naming which half is missing. The check is scoped to the carve-out branch and is deliberately **not** conditioned on `password_2fa_roles()`: that reads the registry, which falls back to `BUILTIN_ROLES` after a database blip, and a fallback answering «not a password bundle» would skip the check on exactly the grant it exists for.
 
@@ -2343,7 +2343,8 @@ not the whole map: the census of 11.12.2026 found `hr` and «Груп лідер
 rights without the door by design. The routes and the panel:
 `docs/shifts-and-exports.md`, «Who changes how the plant pays».
 
-**Who appoints.** `Permission.ASSIGN_OFFICE_POSTS` («Призначає офісні посади»)
+**Who appoints.** `Permission.ASSIGN_OFFICE_POSTS` («Призначає офісні посади»,
+relabelled «Призначає посади з правами» and widened by «Ж-13», below)
 is held by «Директор», «Програміст», «Керівник зміни» and the post «Груп лідер»
 (seeded by code on the three builtins, on the group leader's post bundle, and on
 every other non-external post bundle at rank ≥ 5, because the supervisor rule
@@ -2412,6 +2413,83 @@ grants above its holder and `POWER_RANK` already watches every rank-4 account.
 options under those headings (`<optgroup>` through `Select`'s `group`), keeps
 the drag-order inside a heading, and greys an office post with the note for a
 reader without the key. `tests/test_office_posts.py`.
+
+### HR gives plain posts only, the key opens the rest («Ж-13», P-239, 18.12.2026)
+
+The owner, 18.12.2026: the HR manager appoints the shop-floor posts; a post
+that hands out rights in the system is given by the shift lead, the group
+leader, the director or the programmer.
+
+**Plain.** A post is plain when its group is neither «Керівництво» nor «Інше»
+and its bundle is the plain worker's: rank 0, not management, not external, no
+long session, no panel sections, and no right outside the SHIPPED «Працівник»
+set (`BUILTIN_ROLES["worker"]`, not the live row). Computed at the moment of the
+write from the bundles and the posts read afresh (`refresh_post_facts`), never
+stored: the day somebody ticks a right onto a floor post's bundle, that post
+stops being plain by itself. A code the snapshot cannot name is not plain (no
+fallback to «Працівник» here); no post at all is plain.
+
+**The one rule.** `services/admin_authority.post_grant_refusal(actor, target,
+new_post=, new_role=)` decides every write of a person's post or bundle. A
+change is plain when the person's post AND bundle before it and after it are
+plain (at registration: after it, and the bundle must be the post's own). A
+plain change needs what it always did, REGISTER_WORKERS (or a foreman's trade
+line) and the ladder over the person, asked by the door. Anything else needs
+the key `assign_office_posts`, then the ladder for the bundle
+(`role_grant_refusal`, «БХ-1»'s reach for the office posts unchanged; at
+registration `assert_registrable_bundle`). Without the key the refusal is
+«Цю посаду призначає керівник зміни, груп-лідер, директор або програміст -
+вона дає права в системі. Ви призначаєте цехові посади.», or, when only the
+person's present post or bundle is not plain, «Посаду цієї людини змінює …».
+The system itself (`actor is None`) holds no key and makes plain moves only.
+
+**The doors.** The registration (`create_worker_manually`), the card's post
+change (`update_worker_profile`: before its other doors for a holder of
+`register_workers`, after the trade door's own sentences for the foreman's
+narrow door), `apply_post_rights`
+(before its early returns, so a repoint between two bundles of equal rights
+cannot skip it; the trainee promotions go through it), `apply_post_base` and
+the role route (`update_worker_role`). `tests/test_post_grant_doors.py` reads
+`services/` and `api/` and fails on a function that writes
+`Worker.specialization` or `Worker.system_role` without calling the rule,
+unless it stands on its allow-list with the caller that asks it.
+
+**The key.** The code stays `assign_office_posts`, so no grant moved; the label
+is «Призначає посади з правами», the condition «Усі посади поза цехом і ті, чий
+набір прав більший за робітничий; не вище за власний рівень.» Holders as before:
+«Директор», «Програміст», «Керівник зміни», the post «Груп лідер». A foreman
+without the key is narrowed exactly as HR is; his trade line rule stays on top.
+
+**`assign_roles` left HR.** Migration `f5a2c8e1d473` takes it off the builtin
+`hr` and off the bundle of the post `hr_manager` (found by the post's code),
+bumps `token_version` of every holder of a bundle it actually left and stamps
+their open device rows «Змінено набір прав», the pair a revoked right does in
+the API, so her session ends once at that deploy. `BUILTIN_ROLES["hr"]` agrees.
+She keeps plain post changes through REGISTER_WORKERS and loses the role route,
+the single-right switch and «Повернути права посади». The same migration files
+`industrial_engineer` and `product_engineer` under «Інше» while their group is
+empty.
+
+**The withdrawn exception.** `UPWARD_GRANTABLE_ROLES` is empty: the owner's
+word of 18.12.2026 replaces his decision of 27.08.2026, and nobody hands
+«Програміст» upward any more. Two programmers stand on the plant.
+
+**The dictionary.** With MANAGE_POSTS and no key, creating a post in
+«Керівництво» or «Інше», or moving a post into or out of them, is refused:
+«Посади керівництва та групи «Інше» створює і переносить той, хто призначає
+посади з правами.» (`post_group_refusal`). A post moved into a trade group or
+cloned «Права як у …» a richer post stays non-plain while its bundle carries
+anything above the worker's set, because the rule reads the bundle.
+
+**What the browser is told.** `GET /admin/specializations` still names every
+post and adds `assignable` per post for the reader (`assignable_post`: plain,
+or the key held) and `present_post_note`. `staffApi.postOptions(directory,
+grant, current)` drops the rows a reader without the key cannot give, except
+the person's present post, kept disabled as «{посада} (змінює керівник зміни,
+груп-лідер, директор або програміст)»; a reader with the key keeps today's
+greyed rows with their reasons. «Нова посада» of the trainee promotions is
+filtered on the server the same way (`_choices_for(viewer=)`).
+`tests/test_hr_plain_posts.py`.
 
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 

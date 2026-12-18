@@ -271,17 +271,20 @@ async def test_own_rights_are_refused_even_at_the_top(client, make_worker, auth_
 
 async def test_nobody_hands_out_a_right_they_do_not_hold(client, make_worker, auth_cookie):
     """
-    HR holds ASSIGN_ROLES but not MANAGE_SYSTEM: the checkbox passes on what
+    A holder of ASSIGN_ROLES without MANAGE_SYSTEM: the checkbox passes on what
     the granter carries, it does not mint rights out of thin air. Without
     this rule ASSIGN_ROLES alone would be a road to the whole system.
+
+    HR was this holder until «Ж-13» (P-239) took ASSIGN_ROLES off her bundle;
+    a foreman handed the right by name is the same shape today.
     """
-    hr = await make_worker(role="hr")
+    keeper = await make_worker(role="sub_admin", granted_permissions=["assign_roles"])
     target = await make_worker(role="worker")
 
     resp = await client.put(
         f"/api/v1/admin/worker/{target.id}/permissions",
         json={"permission": "manage_system", "enabled": True},
-        headers=auth_cookie(hr),
+        headers=auth_cookie(keeper),
     )
     assert resp.status_code == 403
     assert "немає у вас" in resp.json()["detail"]

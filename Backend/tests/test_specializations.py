@@ -28,6 +28,7 @@ from sqlalchemy.future import select
 from core.permissions import Permission
 from core.security import permissions_for
 from database.models import AdminActionLog, Role, Specialization, Worker
+from services.admin_authority import PLAIN_POST_REFUSAL
 from services.admin_posts import POST_RATE_REFUSAL
 from services.pay_rates import payroll_settings
 from services.spec_order import _MANAGEMENT_HEAD
@@ -258,7 +259,10 @@ async def test_a_foreman_is_refused_the_top_job_titles_by_the_ladder(
     )
 
     assert res.status_code == 403, res.text
-    assert "рівну вашій або вищу" in res.json()["detail"]
+    # «Ж-13» (P-239): a post that hands out rights is the key's, and the
+    # foreman holds no key, so that rule answers before the ladder does; its
+    # sentence says who gives the post, which is the repair.
+    assert res.json()["detail"] == PLAIN_POST_REFUSAL
     row = (await db.execute(select(Worker).where(Worker.id == worker.id))).scalar_one()
     assert row.specialization != "shift_supervisor", "відмова все одно записала посаду"
 
@@ -568,12 +572,12 @@ async def test_the_hr_manager_keeps_the_dictionary_without_the_rights_matrix(
     manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(hr))
     assert manage.status_code == 200, manage.text
 
-    # What did NOT come with it. She may now READ the bundles — since
-    # 27.08.2026 she assigns them, and a Select cannot be filled from a list
-    # she is refused — but the matrix is a screen for EDITING what a bundle
-    # contains, and that stayed behind MANAGE_SYSTEM.
+    # What did NOT come with it. From 27.08.2026 she read the bundles, because
+    # she assigned them; «Ж-13» (P-239) took ASSIGN_ROLES off her bundle, so
+    # the list is closed to her again. The matrix, the screen for EDITING
+    # what a bundle contains, stayed behind MANAGE_SYSTEM throughout.
     matrix = await client.get("/api/v1/admin/roles", headers=auth_cookie(hr))
-    assert matrix.status_code == 200, matrix.text
+    assert matrix.status_code == 403, matrix.text
 
     rewritten = await client.put(
         "/api/v1/admin/roles/sub_admin",

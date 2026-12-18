@@ -463,7 +463,6 @@ def test_the_default_is_the_three_posts_the_owner_named():
         ("shift_supervisor", False),
         ("hr_manager", False),
         ("solderer", False),
-        ("director", False),
         (None, False),
     ],
 )
@@ -480,6 +479,23 @@ async def test_a_new_card_starts_with_its_posts_default(db, make_worker, post, e
     )
 
     assert card.can_mark_self is expected
+
+
+async def test_a_director_card_is_not_minted_at_the_door(db, make_worker):
+    """«Директор» stood in the list above with False, and passed only on the
+    «Працівник» floor an empty role snapshot gives every post bundle. Since
+    «Ж-13» the door reads the bundles afresh, so post «Директор» is its real
+    rank 6, which no registrar mints at the door, the programmer included. Its
+    default stays covered by `test_the_default_is_the_three_posts_the_owner_named`."""
+    from services.admin_people import create_worker_manually
+
+    registrar = await make_worker("programmer")
+    phone = f"+38050{uuid.uuid4().int % 10_000_000:07d}"
+
+    with pytest.raises(ForbiddenError):
+        await create_worker_manually(
+            db, _NewCard("Новий Директор", "director", phone=phone), registrar
+        )
 
 
 async def test_hr_stays_refused_with_the_switch_on_whatever_its_post_says(db, make_worker):

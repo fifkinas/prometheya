@@ -39,9 +39,11 @@ from services.admin_authority import (
     OFFICE_POST_REFUSAL,
     assert_can_manage,
     assert_may_change_post,
+    assert_post_grant,
     has_supervisor_authority,
     holds_office_key,
     is_office_post,
+    refresh_post_facts,
 )
 from services.admin_posts import (
     OFFICE_DOOR_OFF_OFFICE,
@@ -434,6 +436,10 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     # post additionally demands a contact — the password login is found by
     # phone or e-mail, and an account with neither can never sign in.
     granted_role = await default_role_for_specialization(db, specialization)
+    # «Ж-13»: a post that is not plain is the key's, whoever registers; read
+    # the bundles and the posts afresh first, the rule is the write's moment.
+    await refresh_post_facts(db)
+    assert_post_grant(current_user, None, new_post=specialization, new_role=granted_role)
     # «БХ-1»: the office key's guard reads the post dictionary snapshot.
     await ensure_specs_fresh(db)
     assert_registrable_bundle(current_user, granted_role, has_contact=bool(phone or email))
@@ -850,6 +856,29 @@ async def update_worker_profile(
     # «БХ-1»: the office doors below read the post dictionary.
     await ensure_specs_fresh(db)
 
+    # «Ж-13» (P-239): who gives which post. A post that is not plain, on
+    # either side of the move, or a person whose bundle is not plain, is the
+    # key's; `apply_post_rights` asks the same again for the bundle it lands.
+    # Through the wide door (REGISTER_WORKERS) it is asked before every door
+    # below, so the refusal is the rule's own sentence; through the narrow
+    # trade door it is asked after that door, whose refusals name the post
+    # and the section and are the more exact repair.
+    post_moves = (worker.specialization or None) != (data.specialization or None)
+    wide_door = Permission.REGISTER_WORKERS in permissions_for(current_user)
+
+    async def ask_the_post_rule() -> None:
+        await refresh_post_facts(db)
+        moved_to = data.specialization or None
+        assert_post_grant(
+            current_user,
+            worker,
+            new_post=moved_to,
+            new_role=await default_role_for_specialization(db, moved_to),
+        )
+
+    if post_moves and wide_door:
+        await ask_the_post_rule()
+
     # «БХ-1» (13.11.2026): the posts of «Інше» are the office key's, onto a
     # person and off them -- the HR manager's REGISTER_WORKERS opens every
     # other post and not these, so she cannot make the accountant who pays her.
@@ -907,6 +936,8 @@ async def update_worker_profile(
             )
         else:
             await assert_may_assign_trade_post(db, current_user, worker, data.specialization, sent)
+        if post_moves:
+            await ask_the_post_rule()
 
     # Stealth is the DIRECTOR'S switch: it used to sit inside a super_admin-only
     # branch, so a director toggling it in the dossier had the change silently

@@ -38,8 +38,10 @@ from core.role_registry import (
 )
 from database.models import Role
 from services.admin_authority import (
+    PLAIN_POST_REFUSAL,
     PROGRAMMER_ONLY_REFUSAL,
     assert_can_manage,
+    post_grant_refusal,
     role_grant_refusal,
 )
 
@@ -280,15 +282,19 @@ class TestHandingOutABundle:
 
         assert role_grant_refusal(hr, somebody, "super_admin") is not None
 
-    async def test_the_programmer_is_the_one_exception(self, make_worker):
-        # The owner's decision, 27.08.2026: HR onboards whoever keeps the
-        # system running, without waiting for him to be at a computer. The
-        # appointee is somebody who already signs in as themselves — which is
-        # the precondition below, and the ordinary case.
+    async def test_the_programmer_is_no_exception_any_more(self, make_worker):
+        # The owner's decision of 27.08.2026 let HR onboard whoever keeps the
+        # system running. His word of 18.12.2026 («Ж-13», P-239) replaces it:
+        # she gives plain posts only, `UPWARD_GRANTABLE_ROLES` is empty, and
+        # an engineer who already signs in as himself is refused like anybody.
         hr = await make_worker(role="hr")
         engineer = await make_worker(role="worker", pin_code="1234", tg_chat_id="900001")
 
-        assert role_grant_refusal(hr, engineer, "programmer") is None
+        assert role_grant_refusal(hr, engineer, "programmer") is not None
+        assert (
+            post_grant_refusal(hr, engineer, new_post=None, new_role="programmer")
+            == PLAIN_POST_REFUSAL
+        )
 
     async def test_but_not_onto_a_card_that_cannot_sign_in_as_itself(self, make_worker):
         # The hole the carve-out's three original arguments all missed. They
@@ -303,10 +309,11 @@ class TestHandingOutABundle:
         refusal = role_grant_refusal(hr, fresh, "programmer")
 
         assert refusal is not None
-        # The sentence names what to do, not just that it was refused: the
-        # repair is to let the person log in first, and HR reading a bare
-        # «не можна» would go and ask the owner instead of finishing her job.
-        assert "пароль" in refusal
+        # Since «Ж-13» the exception this guarded is gone, so the ladder
+        # answers before the sign-in precondition does; the precondition's
+        # own sentence is still asserted for the office key's reach
+        # (`test_office_posts.py`, SIGN_IN_FIRST_REFUSAL).
+        assert "рівну вашій або вищу" in refusal
 
     async def test_nor_onto_one_that_has_a_password_but_no_telegram(self, make_worker):
         # Both halves are load-bearing, and the second is the one that actually
@@ -320,7 +327,8 @@ class TestHandingOutABundle:
         refusal = role_grant_refusal(hr, half, "programmer")
 
         assert refusal is not None
-        assert "Telegram" in refusal
+        # The ladder's sentence since «Ж-13», for the reason given above.
+        assert "рівну вашій або вищу" in refusal
 
     async def test_and_it_is_hers_alone(self, make_worker):
         # Named by code rather than derived from a rank comparison, so it
@@ -334,7 +342,11 @@ class TestHandingOutABundle:
 class TestGivingItAndNotTakingItBack:
     ROUTE = "/api/v1/admin/worker/{id}/role"
 
-    async def test_hr_can_make_somebody_the_programmer(self, client, db, make_worker, auth_cookie):
+    async def test_hr_cannot_make_somebody_the_programmer(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """Asserted the opposite from 27.08.2026 until «Ж-13» (P-239, 18.12):
+        ASSIGN_ROLES left her bundle and the exception left the ladder."""
         hr = await make_worker(role="hr")
         # A credential as well as the chat, since 04.09.2026: the route refuses
         # an upward grant onto a card that cannot sign in as itself. `pin_code`
@@ -349,9 +361,9 @@ class TestGivingItAndNotTakingItBack:
             headers=auth_cookie(hr),
         )
 
-        assert res.status_code == 200, res.text
+        assert res.status_code == 403, res.text
         await db.refresh(person)
-        assert person.system_role == "programmer"
+        assert person.system_role == "worker"
 
     async def test_but_not_a_card_she_has_just_minted(self, client, db, make_worker, auth_cookie):
         """The escalation the carve-out's own comment did not see (M2-19-1).
@@ -433,13 +445,14 @@ class TestGivingItAndNotTakingItBack:
 
 
 class TestTheDoorTheRaiseNeeded:
-    async def test_assign_roles_is_held_by_exactly_four_bundles(self):
+    async def test_assign_roles_is_held_by_exactly_three_bundles(self):
         holders = [
             code for code in BUILTIN_ROLES if Permission.ASSIGN_ROLES in permissions_for_role(code)
         ]
 
-        # «Керівник зміни» joined on 07.10.2026 («Х-1», the director's set).
-        assert sorted(holders) == ["hr", "programmer", "shift_lead", "super_admin"]
+        # «Керівник зміни» joined on 07.10.2026 («Х-1», the director's set);
+        # «hr» left on 18.12.2026 («Ж-13», migration f5a2c8e1d473).
+        assert sorted(holders) == ["programmer", "shift_lead", "super_admin"]
 
     async def test_and_it_did_not_bring_manage_system_with_it(self):
         # The point of the split. MANAGE_SYSTEM was the audit log, the printer
@@ -450,19 +463,18 @@ class TestTheDoorTheRaiseNeeded:
         assert Permission.VIEW_ACTION_LOGS not in permissions_for_role("hr")
         assert Permission.MANAGE_PRINTERS not in permissions_for_role("hr")
 
-    async def test_hr_can_read_the_list_of_bundles_to_choose_from(
+    async def test_hr_no_longer_reads_the_list_of_bundles(
         self, client, db, make_worker, auth_cookie
     ):
-        # GET /admin/roles moved to the same right. A Select with nothing in it
-        # is not a lesser version of the feature, it is the feature missing.
+        # GET /admin/roles moved to ASSIGN_ROLES on 27.08.2026 and HR read it
+        # to fill her bundle Select. «Ж-13» took the right and the Select away
+        # together: her card draws no bundle field, so nothing asks for this.
         hr = await make_worker(role="hr")
         await db.commit()
 
         res = await client.get("/api/v1/admin/roles", headers=auth_cookie(hr))
 
-        assert res.status_code == 200
-        codes = {row["role"] for row in res.json()["data"]}
-        assert "programmer" in codes
+        assert res.status_code == 403
 
     async def test_a_foreman_still_cannot(self, client, db, make_worker, auth_cookie):
         foreman = await make_worker(role="sub_admin")

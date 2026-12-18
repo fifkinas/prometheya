@@ -304,7 +304,10 @@ class Permission(str, Enum):
     # rank-4 «Бухгалтер»; asked at the four doors the external key is asked at
     # (`services/admin_authority.office_refusal`). Seeded to the three builtins
     # at rank 5 and up, the post bundles at rank 5 and up, and the group
-    # leader's post bundle.
+    # leader's post bundle. «Ж-13» (P-239, 18.12.2026) widened it to every
+    # post that is not plain -- outside the trade groups, or with a bundle
+    # above the worker's set (`admin_authority.post_grant_refusal`) -- under
+    # the label «Призначає посади з правами»; the code stays, so no grant moves.
     ASSIGN_OFFICE_POSTS = "assign_office_posts"
     # «ДЛ-1b» (P-159 D10): merging two cards of one person into the one that
     # stays, and removing a card typed by mistake that holds nothing a person
@@ -422,7 +425,7 @@ PERMISSION_LABELS = {
     Permission.CORRECT_EXPORTED_DAY: (
         "Виправляє явку після зведення дня: розблоковує, переписує, формує корекцію"
     ),
-    Permission.ASSIGN_OFFICE_POSTS: "Призначає офісні посади",
+    Permission.ASSIGN_OFFICE_POSTS: "Призначає посади з правами",
     Permission.MERGE_WORKERS: "Об'єднує дублі карток і видаляє порожні картки",
     Permission.ANSWER_STAFF_REQUESTS: "Звернення працівників",
     Permission.ANSWER_BUG_REPORTS: "Повідомлення про помилки",
@@ -683,8 +686,11 @@ PERMISSION_CONDITIONS: dict[Permission, str] = {
         "Діє лише на посаді, що веде ділянку, і лише для людей цієї ділянки; хто має "
         "«Додає нових працівників», змінює посаду в картці людини."
     ),
+    # «Ж-13» (P-239, 18.12.2026): the key widened from the posts of «Інше» to
+    # every post that is not plain (`admin_authority.is_plain_post`).
     Permission.ASSIGN_OFFICE_POSTS: (
-        "Лише посади групи «Інше», крім посади зовнішнього партнера, і не вище за власний рівень."
+        "Усі посади поза цехом і ті, чий набір прав більший за робітничий; "
+        "не вище за власний рівень."
     ),
     # «Ш-5» (16.10.2026): the one card in «Система» behind a rank, not this right.
     Permission.MANAGE_SYSTEM: "Вікна зберігання даних - з рівня керівника зміни.",

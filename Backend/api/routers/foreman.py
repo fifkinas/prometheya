@@ -1055,8 +1055,9 @@ async def get_trainee_promotions(
     the plant's, brigades swap, and one that only a single tablet could answer
     would wait for that tablet. Behind SUBMIT_REPORTS because it is the tablet
     right, and because the answer is a post change the shop floor makes.
+    «Ж-13»: a reader without the key is offered the plain posts alone.
     """
-    return await trainee_promotions.list_open_promotions(db)
+    return await trainee_promotions.list_open_promotions(db, current_user)
 
 
 @router.post("/trainee-promotions/{promotion_id}/resolve")

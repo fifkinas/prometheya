@@ -233,6 +233,118 @@ describe('postOptions, grouped, with the office key', () => {
     });
 });
 
+describe('postOptions, «Ж-13»: a reader without the key sees the plain posts', () => {
+    const headings = [
+        { key: 'solderer', label: 'Паяльщики' },
+        { key: 'welder', label: 'Зварники' },
+        { key: 'management', label: 'Керівництво' },
+        { key: 'office', label: 'Інше' },
+    ];
+    const posts = [
+        {
+            value: 'solderer',
+            label: 'Паяльщик',
+            default_role_rank: 0,
+            heading: 'solderer',
+            assignable: true,
+        },
+        {
+            value: 'senior_welder',
+            label: 'Старший зварник',
+            default_role_rank: 1,
+            heading: 'welder',
+            assignable: false,
+        },
+        {
+            value: 'welder',
+            label: 'Зварник',
+            default_role_rank: 0,
+            heading: 'welder',
+            assignable: true,
+        },
+        {
+            value: 'accountant',
+            label: 'Бухгалтер',
+            default_role_rank: 4,
+            heading: 'office',
+            office: true,
+            assignable: false,
+        },
+        {
+            value: 'director',
+            label: 'Директор',
+            default_role_rank: 6,
+            heading: 'management',
+            assignable: false,
+        },
+    ];
+    const presentPostNote = 'змінює керівник зміни, груп-лідер, директор або програміст';
+    const withoutKey = {
+        posts,
+        viewerRank: 4,
+        headings,
+        assignsOffice: false,
+        officeNote: 'призначає керівник зміни або груп-лідер',
+        presentPostNote,
+    };
+
+    it('drops every post she cannot give from the registration list', () => {
+        const options = postOptions(withoutKey, 'register');
+
+        expect(options.map((o) => o.value)).toEqual(['solderer', 'welder']);
+        expect(options.every((o) => o.disabled === undefined)).toBe(true);
+    });
+
+    it("keeps the person's present post as a disabled row that says who changes it", () => {
+        const options = postOptions(withoutKey, 'assign', 'senior_welder');
+
+        expect(options.map((o) => o.value)).toEqual(['solderer', 'senior_welder', 'welder']);
+        expect(options.find((o) => o.value === 'senior_welder')).toMatchObject({
+            label: `Старший зварник (${presentPostNote})`,
+            disabled: true,
+            group: 'Зварники',
+        });
+    });
+
+    it('keeps the greyed rows and their reasons for a holder of the key', () => {
+        const options = postOptions({ ...withoutKey, assignsOffice: true }, 'assign');
+
+        expect(options.map((o) => o.value)).toEqual([
+            'solderer',
+            'senior_welder',
+            'welder',
+            'director',
+            'accountant',
+        ]);
+        expect(options.find((o) => o.value === 'senior_welder')!.disabled).toBeUndefined();
+        expect(options.find((o) => o.value === 'director')).toMatchObject({
+            label: 'Директор (вище за ваші права)',
+            disabled: true,
+        });
+    });
+
+    it('leaves the list alone when the server sent no flag', () => {
+        const bare = posts.map((post) => ({ ...post, assignable: undefined }));
+        const options = postOptions({ ...withoutKey, posts: bare }, 'assign');
+
+        expect(options.map((o) => o.value)).toContain('senior_welder');
+    });
+
+    it('reads the flag and the note off the payload', async () => {
+        vi.mocked(api.get).mockResolvedValue({
+            status: 'success',
+            data: [{ value: 'welder', label: 'Зварник', assignable: true }],
+            assigns_office: false,
+            present_post_note: presentPostNote,
+        });
+
+        const directory = await staffApi.getSpecializations();
+
+        expect(directory.posts[0]!.assignable).toBe(true);
+        expect(directory.presentPostNote).toBe(presentPostNote);
+    });
+});
+
 describe('getSpecializationDictionary', () => {
     it('returns the rows that match the schema, retired ones included', async () => {
         vi.mocked(api.get).mockResolvedValue({

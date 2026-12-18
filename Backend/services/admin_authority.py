@@ -11,19 +11,23 @@ programmer's to edit, and the bundle is a programmer's to grant.
 """
 
 from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import Permission
-from core.post_groups import OFFICE_GROUP
+from core.post_groups import NON_FLOOR_GROUPS, OFFICE_GROUP
 from core.role_registry import (
+    BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
     EXTERNAL_ONLY_PERMISSIONS,
     FULL_AUTHORITY_RANK,
     SUPERVISOR_RANK,
     is_external_role,
+    refresh_roles,
     role_rank,
+    roles_snapshot,
 )
 from core.security import permissions_for
-from core.spec_registry import spec_facts
+from core.spec_registry import refresh_specs, spec_facts
 from database.models import (
     Worker,
 )
@@ -42,38 +46,15 @@ from database.models import (
 # rank 5 and never the director or the programmer.
 
 
-# The one place a bundle may be handed out ABOVE the giver's own rank, keyed by
-# who may do it.
-#
-# «Програміст» is whoever keeps this system running, and the owner's decision
-# of 27.08.2026 is that HR onboards them the way she onboards anybody: makes
-# the card, gives it the bundle, without the owner having to be at a computer.
-#
-# Handing out authority you do not hold is normally the definition of
-# escalation, and this is one — an HR manager can put full authority on a card
-# she just created. It is a decision rather than a hole because it only goes
-# one way, and the carve-out is a single code rather than a rank comparison so
-# that it stays that way:
-#
-# - once the bundle lands the target is rank 6, and `assert_can_manage` then
-#   refuses her everything about them: the role back, the post, the card, the
-#   deletion. She can give it and never take it.
-# - she cannot aim it at herself. `self_role_change_refusal` refuses any change
-#   to your own role below the top tier, and `assert_can_manage` runs before
-#   this check, so the target has to be somebody she may already edit.
-# - the grant is journalled under her name like every other role change, and
-#   the victim's sessions are revoked by the same writer.
-# - **and the appointee has to be somebody already, not a card she just made.**
-#   The three arguments above are all about who holds the bundle afterwards,
-#   and none of them noticed that the card can be empty. HR creates a person,
-#   puts «Програміст» on them, and that account now has full authority, no
-#   password and no Telegram — so the next thing to happen is that somebody
-#   sets its first password and binds a chat to it, and the only person who
-#   knows the phone number on that card is the person who typed it in. The
-#   grant went one way; the authority came straight back. `role_grant_refusal`
-#   therefore refuses an upward grant onto anybody who cannot already sign in
-#   as themselves (04.09.2026 audit, M2-19-1).
-UPWARD_GRANTABLE_ROLES: dict[str, frozenset[str]] = {"hr": frozenset({"programmer"})}
+# The one place a bundle could be handed out ABOVE the giver's own rank, keyed
+# by who may do it. Empty since «Ж-13» (P-239, the owner's word of 18.12.2026
+# replacing his decision of 27.08.2026): HR used to give «Програміст» upward,
+# once and one way; now nobody does, and the programmer's bundle is a
+# programmer's to grant like any other at the top. Two programmers stand on
+# the plant, so nobody is stranded. The mapping stays as the shape of the rule
+# so that a future exception is named here rather than computed, and
+# `role_grant_refusal` still asks M2-19-1 of anything listed in it.
+UPWARD_GRANTABLE_ROLES: dict[str, frozenset[str]] = {}
 
 
 def has_full_authority(actor: Worker) -> bool:
@@ -260,6 +241,164 @@ def assert_may_change_post(actor: Worker, target: Worker, *, post_only: bool) ->
     assert_can_manage(actor, target)
 
 
+# «Ж-13» (P-239, the owner, 18.12.2026): who may give which post.
+#
+# A post is PLAIN when its group is neither «Керівництво» nor «Інше» and its
+# bundle is the plain worker's: rank 0, not management, not external, no long
+# session, no panel sections, and no right outside the shipped «Працівник» set
+# (BUILTIN_ROLES, not the live row: a director who widens «Працівник» has not
+# thereby widened what counts as plain). Computed at the moment of the write
+# and never stored, so the day somebody ticks a right onto a floor post's
+# bundle, that post stops being plain by itself.
+#
+# A plain change -- registering onto a plain post, moving a person from one
+# plain post to another -- needs what it always needed: REGISTER_WORKERS (or
+# a foreman's trade line) and the ladder over the person, asked by each door.
+# It is plain only when the person's post AND bundle before it and after it
+# are plain, so a welder who wears «Старший» by a separate role is not moved
+# by HR, and a registration whose bundle is not the post's own plain one is
+# not hers. Anything else needs the key `assign_office_posts`
+# («Призначає посади з правами»), held by the shift lead, the group leader,
+# the director and the programmer, and the ladder (`role_grant_refusal`, with «БХ-1»'s
+# reach for the office posts as before).
+#
+# `post_grant_refusal` is the one function every writer of a person's post or
+# bundle asks: the registration (`admin_people.create_worker_manually`), the
+# card's post change and the trainee promotions (both through
+# `admin_rights.apply_post_rights`), the post's base (`apply_post_base`) and
+# the role route (`admin_roles.update_worker_role`).
+# `tests/test_post_grant_doors.py` fails on a writer that does not.
+PLAIN_POST_REFUSAL = (
+    "Цю посаду призначає керівник зміни, груп-лідер, директор або програміст - "
+    "вона дає права в системі. Ви призначаєте цехові посади."
+)
+# The same rule seen from the person's side: the post or the bundle they wear
+# NOW is not plain, so moving them off it, even onto a plain post, is the key's.
+PRESENT_POST_REFUSAL = (
+    "Посаду цієї людини змінює керівник зміни, груп-лідер, директор або програміст - "
+    "її теперішня посада дає права в системі. Ви призначаєте цехові посади."
+)
+# Beside the person's present post in a picker, for a reader without the key
+# who cannot move them off it (rule 5): «{посада} (змінює ...)».
+PRESENT_POST_NOTE = "змінює керівник зміни, груп-лідер, директор або програміст"
+# Rule 9: the dictionary cannot open what the rule closed.
+POST_GROUP_KEY_REFUSAL = (
+    "Посади керівництва та групи «Інше» створює і переносить той, хто призначає посади з правами."
+)
+
+# The shipped «Працівник» set, the ceiling of a plain bundle.
+PLAIN_RIGHTS: frozenset[Permission] = frozenset(BUILTIN_ROLES[DEFAULT_ROLE_CODE].permissions)
+
+
+def is_plain_bundle(code: str | None) -> bool:
+    """Whether a bundle is the plain worker's. Fails closed: a code the
+    snapshot cannot name is not plain (no fallback to «Працівник» here)."""
+    role = roles_snapshot().get(code or "")
+    if role is None:
+        return False
+    return (
+        role.rank == 0
+        and not role.is_management
+        and not role.is_external
+        and not role.long_session
+        and not role.control_panel_sections
+        and set(role.permissions) <= PLAIN_RIGHTS
+    )
+
+
+def is_plain_post(code: str | None) -> bool:
+    """Whether a post is plain. No post at all is plain (a postless person is a
+    worker); a post the dictionary snapshot cannot name is not."""
+    if code is None:
+        return True
+    fact = spec_facts().get(code)
+    if fact is None:
+        return False
+    if fact.group_code in NON_FLOOR_GROUPS:
+        return False
+    return is_plain_bundle(fact.default_role_code)
+
+
+def post_bundle(code: str | None) -> str:
+    """The post's own bundle as the snapshot has it, «Працівник» for no post."""
+    if code is None:
+        return DEFAULT_ROLE_CODE
+    fact = spec_facts().get(code)
+    return fact.default_role_code if fact is not None else ""
+
+
+async def refresh_post_facts(db: AsyncSession) -> None:
+    """Read the bundles and the posts afresh before a door decides: the rule is
+    computed at the moment of the write, not from a minute-old snapshot."""
+    await refresh_roles(db)
+    await refresh_specs(db)
+
+
+def post_grant_refusal(
+    actor: Worker | None,
+    target: Worker | None,
+    *,
+    new_post: str | None,
+    new_role: str,
+) -> str | None:
+    """Why the actor may not put this post and this bundle on this person, or None.
+
+    `target is None` is a registration: there is no «before», and the bundle
+    has to be the post's own. `actor is None` is the system itself, which
+    holds no key, so it makes plain changes only. Call `refresh_post_facts`
+    first.
+
+    A plain change returns None here and leaves REGISTER_WORKERS and the
+    ladder over the person to the door, as before. A change that is not plain
+    needs the key, then the ladder for the bundle (`role_grant_refusal`); at
+    registration that ladder is `admin_posts.assert_registrable_bundle`'s, which
+    the registration asks right after.
+    """
+    after = is_plain_post(new_post) and is_plain_bundle(new_role)
+    if target is None:
+        after = after and new_role == post_bundle(new_post)
+        before = True
+    else:
+        before = is_plain_post(target.specialization) and is_plain_bundle(target.system_role)
+    if after and before:
+        return None
+    if actor is None or not holds_office_key(actor):
+        return PLAIN_POST_REFUSAL if not after else PRESENT_POST_REFUSAL
+    if target is None:
+        return None
+    return role_grant_refusal(actor, target, new_role)
+
+
+def assert_post_grant(
+    actor: Worker | None,
+    target: Worker | None,
+    *,
+    new_post: str | None,
+    new_role: str,
+) -> None:
+    """`post_grant_refusal` as a 403, for the doors that raise."""
+    refusal = post_grant_refusal(actor, target, new_post=new_post, new_role=new_role)
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
+
+
+def assignable_post(actor: Worker, code: str) -> bool:
+    """What a picker may offer this reader (rule 5): a plain post to anybody
+    who registers, every post to a holder of the key, who keeps today's greyed
+    rows with their reasons (ladder, partner, office)."""
+    return holds_office_key(actor) or is_plain_post(code)
+
+
+def post_group_refusal(actor: Worker, *groups: str | None) -> str | None:
+    """Rule 9: creating a post in «Керівництво» or «Інше», or moving one into or
+    out of them, needs the key as well as MANAGE_POSTS."""
+    if not any(group in NON_FLOOR_GROUPS for group in groups if group):
+        return None
+    if holds_office_key(actor):
+        return None
+    return POST_GROUP_KEY_REFUSAL
+
+
 # M2-19-1's first sentence, also the answer to registering somebody straight
 # onto an office post at the registrar's own rank.
 SIGN_IN_FIRST_REFUSAL = (
@@ -312,7 +451,12 @@ def role_grant_refusal(actor: Worker, target: Worker, new_role: str) -> str | No
     One exception, and it is named rather than computed — UPWARD_GRANTABLE_ROLES
     — and since 04.09.2026 the exception has a precondition, which is the only
     reason this function needs the target at all. The ladder itself still does
-    not care who the person is.
+    not care who the person is. The map is empty since 18.12.2026 («Ж-13»):
+    the branch stays so a named pair, if the owner ever names one, keeps its
+    sign-in precondition.
+
+    Who may give a post that is not plain at all is asked before this, by
+    `post_grant_refusal`; this function is the ladder for a holder of the key.
 
     The partner's post is asked first, both ways: onto him, and off him.
     """

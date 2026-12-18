@@ -118,10 +118,12 @@ export function AdminDashboard({
     // and since «Ж-1b» the dictionary he is offered contains «Директор» and
     // «Керівник зміни» — a save through this panel goes through the same
     // `role_grant_refusal` as the dossier's and would come back 403.
-    const specOptions = useMemo(
-        () => [{ value: '', label: 'Без посади' }, ...postOptions(directory, 'assign')],
-        [directory],
-    );
+    // «Ж-13»: per card, because the person's present post stays in the list as
+    // a disabled row for a reader who cannot move them off it.
+    const specOptionsFor = (current: string | null | undefined) => [
+        { value: '', label: 'Без посади' },
+        ...postOptions(directory, 'assign', current),
+    ];
 
     /** Current value of a field: the unsaved edit if there is one, else the server's. */
     const valueOf = (worker: StaffMember, field: EditableField): string | number =>
@@ -283,7 +285,7 @@ export function AdminDashboard({
                                 valueOf={valueOf}
                                 setDraft={setDraft}
                                 isSaving={savingWorkerId === w.id}
-                                specOptions={specOptions}
+                                specOptions={specOptionsFor(normalizeRoleKey(w.specialization))}
                                 onSave={(worker) => void handleSave(worker)}
                                 onPrint={(code) => onPrintClick(code, w.full_name)}
                             />

@@ -64,7 +64,13 @@ from database.models import (
 )
 from services import worker_journal
 from services.admin_archive import archive as archive_worker
-from services.admin_authority import assert_can_manage, has_supervisor_authority
+from services.admin_authority import (
+    assert_can_manage,
+    has_supervisor_authority,
+    holds_office_key,
+    is_plain_bundle,
+    refresh_post_facts,
+)
 from services.admin_rights import apply_post_rights
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
@@ -194,7 +200,9 @@ async def finished_trials(db: AsyncSession) -> list[Row[Any]]:
 UNGROUPED_LABEL = "Інші посади"
 
 
-async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, Any]]:
+async def _choices_for(
+    db: AsyncSession, trial_code: str, viewer: Worker | None = None
+) -> list[dict[str, Any]]:
     """What this trial period may end in, as the tablet will offer it.
 
     The dictionary's `trainee_next_posts` narrows the list and never widens it:
@@ -215,7 +223,15 @@ async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, Any]
     off it, and the group says the same thing one step earlier, for a
     management post a director cloned from «Працівник». Each row carries its
     group so the screen can ask for the group first.
+
+    «Ж-13» (P-239): for a `viewer` without the key `assign_office_posts` the
+    list holds plain posts only (`admin_authority.is_plain_bundle`), the ones
+    `apply_post_rights` lets him give; a holder of the key, and the old
+    callers that name no viewer, read it as before.
     """
+    narrow = viewer is not None and not holds_office_key(viewer)
+    if narrow:
+        await refresh_post_facts(db)
     posts = list(
         (
             await db.execute(
@@ -242,6 +258,7 @@ async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, Any]
         for p in candidates
         # «БХ-1»: «Інше» is the office, and no internship ends in it either.
         if p.group_code not in NON_FLOOR_GROUPS
+        and not (narrow and not is_plain_bundle(p.default_role_code))
         and promotion_refusal(
             p.code,
             is_trainee_post=bool(p.is_trainee),
@@ -472,7 +489,9 @@ async def _tell_the_foremen(db: AsyncSession, to_ask: list[TraineePromotion]) ->
     )
 
 
-async def list_open_promotions(db: AsyncSession) -> list[dict[str, Any]]:
+async def list_open_promotions(
+    db: AsyncSession, viewer: Worker | None = None
+) -> list[dict[str, Any]]:
     """Every unanswered question, oldest first — the tablet's blocking list.
 
     Not filtered to the asking foreman's own roster, and that is the point: a
@@ -524,7 +543,7 @@ async def list_open_promotions(db: AsyncSession) -> list[dict[str, Any]]:
     )
     result: list[dict[str, Any]] = []
     for promotion in rows:
-        choices = await _choices_for(db, promotion.spec_code)
+        choices = await _choices_for(db, promotion.spec_code, viewer)
         result.append(
             {
                 "id": promotion.id,
@@ -979,7 +998,7 @@ async def resolve_promotion(
             "chosen_label": INTERNSHIP_FAILED_LABEL,
         }
 
-    choices = await _choices_for(db, promotion.spec_code)
+    choices = await _choices_for(db, promotion.spec_code, actor)
     if chosen_group is not None:
         if chosen_group not in POST_GROUP_LABELS:
             raise ValidationError(f"Невідома група посади: {chosen_group}")

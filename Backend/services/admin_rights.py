@@ -73,6 +73,8 @@ from services.admin_authority import (
     assert_may_change_post,
     can_manage,
     grantable_rights,
+    post_grant_refusal,
+    refresh_post_facts,
     role_grant_refusal,
     self_role_change_refusal,
     wears_programmer,
@@ -810,6 +812,14 @@ async def apply_post_rights(
     deviations kept).
     """
     target = await default_role_for_specialization(db, new_spec)
+    # «Ж-13» (P-239): the one rule of who gives which post, asked before every
+    # early return below -- a move between two bundles of equal rights skips
+    # the other guards, and a post that is not plain must not slip through it.
+    # The nightly pass (`actor is None`) holds no key: plain moves only.
+    await refresh_post_facts(db)
+    refusal = post_grant_refusal(actor, worker, new_post=new_spec, new_role=target)
+    if refusal:
+        raise ForbiddenError(refusal)
     overrides = _override_count(worker)
     if target == worker.system_role and (not overrides or keep_overrides):
         # Nothing to repoint, and either nothing to wipe or the answer was to
@@ -950,6 +960,13 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
         # The switch is not part of that flag: the dossier shows its deviation
         # beside it («За посадою: …») and the card's own save moves it.
         return {"changed": False, "removed_overrides": 0, "sessions_ended": 0}
+
+    # «Ж-13» (P-239): the post's base is a write of the person's bundle, so the
+    # one rule is asked here too, before the quiet repoint below skips the rest.
+    await refresh_post_facts(db)
+    refusal = post_grant_refusal(actor, worker, new_post=worker.specialization, new_role=target)
+    if refusal:
+        raise ForbiddenError(refusal)
 
     if plan.quiet:
         # The sibling's branch, for the same reason (`apply_post_rights`): the

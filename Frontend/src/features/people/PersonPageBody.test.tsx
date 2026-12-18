@@ -2765,3 +2765,77 @@ describe('PersonPageBody «Оформлення» history', () => {
         ).not.toBeInTheDocument();
     });
 });
+
+/**
+ * «Ж-13» (P-239): the plant's HR officer after `assign_roles` left her bundle.
+ * Her card opens on every tab it draws for her without one request behind
+ * `assign_roles` (GET /admin/roles, the rights payload, the single-right
+ * switch, «Повернути права посади»), and the post field offers the plain
+ * posts alone, the person's present post kept as a disabled row.
+ */
+describe('the card for a reader shaped like the plant’s HR officer', () => {
+    const presentPostNote = 'змінює керівник зміни, груп-лідер, директор або програміст';
+    const senior = { ...worker, specialization: 'senior_welder', system_role: 'post_11' };
+
+    beforeEach(() => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: [
+                { value: 'solderer', label: 'Паяльщик', default_role_rank: 0, assignable: true },
+                { value: 'welder', label: 'Зварник', default_role_rank: 0, assignable: true },
+                {
+                    value: 'senior_welder',
+                    label: 'Старший зварник',
+                    default_role_rank: 1,
+                    assignable: false,
+                },
+                { value: 'director', label: 'Директор', default_role_rank: 6, assignable: false },
+            ],
+            viewerRank: 4,
+            assignsOffice: false,
+            presentPostNote,
+        });
+    });
+
+    function renderForHr(subject: StaffMember = worker) {
+        return renderDossier({
+            worker: subject,
+            canAssignRoles: false,
+            canEditContacts: true,
+            canOverrideAttendance: true,
+            canArchive: true,
+            viewerRole: 'hr',
+        });
+    }
+
+    it('opens every tab without asking for anything behind assign_roles', async () => {
+        renderForHr();
+
+        await screen.findByRole('option', { name: 'Паяльщик' });
+        await showTab('Явка');
+        await showTab('Права');
+        await showTab('Дані');
+
+        expect(staffApi.getSystemRoles).not.toHaveBeenCalled();
+        expect(adminApi.getWorkerRights).not.toHaveBeenCalled();
+        expect(adminApi.setWorkerPermission).not.toHaveBeenCalled();
+        expect(adminApi.applyPostBaseRights).not.toHaveBeenCalled();
+    });
+
+    it('offers the plain posts alone on a plain person', async () => {
+        renderForHr();
+
+        expect(await screen.findByRole('option', { name: 'Зварник' })).toBeEnabled();
+        expect(screen.queryByRole('option', { name: /Старший зварник/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('option', { name: /Директор/ })).not.toBeInTheDocument();
+    });
+
+    it('keeps a senior’s present post as a disabled row that says who changes it', async () => {
+        renderForHr(senior);
+
+        expect(
+            await screen.findByRole('option', { name: `Старший зварник (${presentPostNote})` }),
+        ).toBeDisabled();
+        expect(screen.getByRole('option', { name: 'Паяльщик' })).toBeEnabled();
+        expect(screen.queryByRole('option', { name: /Директор/ })).not.toBeInTheDocument();
+    });
+});

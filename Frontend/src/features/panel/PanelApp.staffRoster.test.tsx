@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { NetworkError } from '@/api/client';
 import { directorKeys } from '@/api/queryKeys';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 
 import PanelApp from './PanelApp';
@@ -113,11 +114,13 @@ class FakeSocket {
     }
 }
 
-/** The HR bundle `hr` as the plant holds it: «Люди» without the panel's door. */
+/**
+ * The HR bundle `hr` as the plant holds it: «Люди» without the panel's door.
+ * `assign_roles` left it with «Ж-13» (P-239, migration f5a2c8e1d473).
+ */
 const HR_BUNDLE = [
     'answer_staff_requests',
     'archive_workers',
-    'assign_roles',
     'download_excel',
     'export_salary',
     'lead_everyone',
@@ -164,15 +167,19 @@ const PLANT = [person(1, 'Бондар Іван'), person(2, 'Коваль Ма�
 
 let client: QueryClient;
 
-function renderList() {
-    window.history.replaceState(null, '', '/panel/people/list');
+function renderList(path = '/panel/people/list') {
+    window.history.replaceState(null, '', path);
     return render(
         <QueryClientProvider client={client}>
-            <BrowserRouter>
-                <Routes>
-                    <Route path="/panel/*" element={<PanelApp />} />
-                </Routes>
-            </BrowserRouter>
+            <ToastProvider>
+                <ConfirmProvider>
+                    <BrowserRouter>
+                        <Routes>
+                            <Route path="/panel/*" element={<PanelApp />} />
+                        </Routes>
+                    </BrowserRouter>
+                </ConfirmProvider>
+            </ToastProvider>
         </QueryClientProvider>,
     );
 }
@@ -280,5 +287,71 @@ describe('«Люди › Список» behind the panel’s door', () => {
             screen.getByText("Сервер не відповідає. Перевірте зв'язок і спробуйте ще раз."),
         ).toBeInTheDocument();
         expect(screen.queryByRole('list', { name: 'roster' })).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Ж-13» (P-239): the HR officer after `assign_roles` left her bundle. The
+ * tabs of «Люди» she sees ask the server for nothing behind a right she does
+ * not hold. Every request is recorded at `fetch`;
+ * the patterns below are the routes behind `assign_roles` (the bundle list,
+ * a person's rights, the single right, «Повернути права посади», the role)
+ * and behind `view_action_logs` (the per-person journal).
+ */
+describe('the HR officer’s screens after «Ж-13»', () => {
+    const REFUSED_TO_HER = [
+        /\/api\/v1\/admin\/roles(\?|$)/,
+        /\/api\/v1\/admin\/worker\/\d+\/permissions/,
+        /\/api\/v1\/admin\/worker\/\d+\/rights/,
+        /\/api\/v1\/admin\/worker\/\d+\/role$/,
+        /\/api\/v1\/admin\/worker\/\d+\/journal/,
+    ];
+    let requested: string[];
+
+    beforeEach(() => {
+        requested = [];
+        vi.stubGlobal(
+            'fetch',
+            vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+                const url =
+                    typeof input === 'string'
+                        ? input
+                        : input instanceof URL
+                          ? input.href
+                          : input.url;
+                requested.push(`${init?.method ?? 'GET'} ${url}`);
+                return Promise.resolve(
+                    new Response(JSON.stringify({ status: 'success', data: [] }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    }),
+                );
+            }),
+        );
+    });
+
+    const refused = () =>
+        requested.filter((line) => REFUSED_TO_HER.some((pattern) => pattern.test(line)));
+
+    it('opens every tab of «Люди» she sees: list, registration, archive, internships', async () => {
+        const user = userEvent.setup();
+        withSession(HR_BUNDLE);
+        renderList();
+
+        expect(await screen.findByText('Бондар Іван')).toBeInTheDocument();
+        await settled();
+        const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent ?? '');
+        for (const name of tabs) {
+            await user.click(screen.getByRole('tab', { name }));
+            await settled();
+        }
+
+        expect(tabs).toEqual(expect.arrayContaining(['Список', 'Стажування']));
+        expect(requested).toEqual(expect.arrayContaining(['GET /api/v1/admin/trainee-promotions']));
+        // What it asked for on 18.12.2026, each behind a right she holds:
+        // trainee-promotions (register_workers), pay-rates and payments
+        // (export_salary), specializations/manage and post-requests
+        // (manage_posts). The card's own walk is in PersonPageBody.test.tsx.
+        expect(refused()).toEqual([]);
     });
 });

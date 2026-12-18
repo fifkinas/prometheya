@@ -41,7 +41,6 @@ from core.security import (
     session_expire_minutes,
     session_id_of,
 )
-from core.spec_registry import ensure_specs_fresh
 from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import PayRate, Worker
@@ -76,11 +75,14 @@ from services import (
 from services.admin_archive import PEOPLE_ARE_NOT_DELETED
 from services.admin_authority import (
     OFFICE_PICKER_NOTE,
+    PRESENT_POST_NOTE,
     assert_can_manage,
+    assignable_post,
     can_manage,
     grantable_rights,
     holds_office_key,
     is_office_post,
+    refresh_post_facts,
 )
 from services.director_attendance import DAY_AHEAD_REFUSAL
 from services.excel_service import create_excel_response, generate_shift_report_buffer
@@ -280,7 +282,8 @@ async def list_specializations(
     rows = await admin_service.get_specializations(db)
     # «БХ-1»: whether a post is one of «Інше» is the door's own question
     # (`admin_authority.is_office_post`), asked off the same snapshot.
-    await ensure_specs_fresh(db)
+    # «Ж-13»: and whether it is plain, off the bundles read afresh.
+    await refresh_post_facts(db)
     return {
         "status": "success",
         "data": [
@@ -307,13 +310,22 @@ async def list_specializations(
                 "group_code": row.group_code,
                 "heading": picker_heading(row.group_code, is_trainee=bool(row.is_trainee)),
                 "office": is_office_post(row.code),
+                # «Ж-13» rule 5: whether THIS reader may give the post. Every
+                # post is still named (rosters and filters draw their labels
+                # from here); an assignment picker drops the rows that say
+                # false for a reader without the key, and the server refuses
+                # them regardless (`admin_authority.post_grant_refusal`).
+                "assignable": assignable_post(current_user, row.code),
             }
             for row in rows
         ],
+        # «Ж-13»: the words beside the person's present post when the reader
+        # cannot move them off it -- «{посада} ({present_post_note})».
+        "present_post_note": PRESENT_POST_NOTE,
         # The grouped pickers' headings in their order, names included, so the
         # client keeps no copy of a group's name (`core.post_groups`).
         "headings": [{"key": key, "label": label} for key, label in PICKER_HEADINGS],
-        # Whether the reader holds «Призначає офісні посади», and the reason
+        # Whether the reader holds «Призначає посади з правами», and the reason
         # printed beside an office post when he does not. Sent from here
         # because /admin/specializations/manage, which ships the groups, is
         # behind MANAGE_POSTS -- a right the group leader does not hold.
@@ -2369,9 +2381,10 @@ async def admin_trainee_promotions(
     the office door to the same list, and the office right that already covers
     putting somebody onto a post is the right that covers finishing their
     internship. The payload is shared with the foreman route on purpose —
-    one list, two doors, no way for them to disagree.
+    one list, two doors, no way for them to disagree. «Ж-13»: «Нова посада»
+    offers a reader without the key the plain posts alone.
     """
-    return await trainee_promotions.list_open_promotions(db)
+    return await trainee_promotions.list_open_promotions(db, current_user)
 
 
 @router.post("/trainee-promotions/{promotion_id}/resolve")

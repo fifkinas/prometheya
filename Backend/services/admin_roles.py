@@ -53,7 +53,9 @@ from services import telegram_service  # isort: skip
 from services import power_watch, telegram_binding, worker_journal
 from services.admin_authority import (
     assert_can_manage,
+    assert_post_grant,
     has_supervisor_authority,
+    refresh_post_facts,
     role_grant_refusal,
     self_role_change_refusal,
 )
@@ -342,6 +344,11 @@ async def update_worker_role(
     # «БХ-1»: the office key's guards read the post dictionary snapshot.
     await ensure_specs_fresh(db)
     assert_can_manage(current_user, worker)
+
+    # «Ж-13» (P-239): a bundle that is not plain, put on or taken off, is the
+    # key's whoever holds ASSIGN_ROLES; the post stays as it is.
+    await refresh_post_facts(db)
+    assert_post_grant(current_user, worker, new_post=worker.specialization, new_role=new_role)
 
     refusal = role_grant_refusal(current_user, worker, new_role)
     if refusal:

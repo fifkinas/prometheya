@@ -44,6 +44,7 @@ from services.admin_authority import (
     external_refusal,
     office_reach,
     office_refusal,
+    post_group_refusal,
 )
 from services.foreman_service import print_reach_of, reaches
 from services.notification_prefs import filter_chats
@@ -307,6 +308,11 @@ async def create_specialization(
     if len(label) < 2:
         raise ValidationError("Вкажіть назву посади")
     group = _clean_group(group_code)
+    # «Ж-13» rule 9: a post of «Керівництво» or «Інше» is the key's to create,
+    # or MANAGE_POSTS alone would mint a post that the key gives.
+    group_refusal = post_group_refusal(current_user, group)
+    if group_refusal:
+        raise ForbiddenError(group_refusal)
     # Resolved before anything is written: a refused source must leave no
     # half-made post behind.
     source = await _rights_source(db, current_user, rights_from_post, rights_from_worker)
@@ -608,6 +614,11 @@ async def _apply_group_edits(
     if not isinstance(group, _KeepGroup):
         wanted = _clean_group(group)
         if wanted != spec.group_code:
+            # «Ж-13» rule 9: into «Керівництво» or «Інше», or out of them, is
+            # the key's as well as MANAGE_POSTS's.
+            group_refusal = post_group_refusal(current_user, wanted, spec.group_code)
+            if group_refusal:
+                raise ForbiddenError(group_refusal)
             journal(
                 f"Посада «{spec.label_uk}»: група «{group_label(spec.group_code)}» → "
                 f"«{group_label(wanted)}»"
@@ -746,7 +757,8 @@ OFFICE_DOOR_OFF_OFFICE = (
     "Перевести людину з посади цієї групи на іншу може керівник зміни, груп-лідер, директор або програміст."
 )
 TRADE_DOOR_SENIOR_POST = (
-    "Посаду «{label}» призначає бригадир або відділ кадрів - вона старша за робітничу."
+    "Посаду «{label}» призначає керівник зміни, груп-лідер, директор або програміст - "
+    "вона старша за робітничу."
 )
 
 

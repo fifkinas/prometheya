@@ -49,6 +49,12 @@ export const SpecializationSchema = z.object({
     group_code: z.string().nullable().optional(),
     heading: z.string().optional(),
     office: z.boolean().optional(),
+    // «Ж-13» (P-239): whether THIS reader may give the post
+    // (`admin_authority.assignable_post`): a plain post to anybody who
+    // registers, every post to the holder of «Призначає посади з правами».
+    // Optional: absent leaves the row to the rules below, and the server
+    // refuses regardless.
+    assignable: z.boolean().optional(),
 });
 export type Specialization = z.infer<typeof SpecializationSchema>;
 
@@ -72,6 +78,9 @@ const SpecializationsResponseSchema = z.object({
     headings: z.array(PostHeadingSchema).optional(),
     assigns_office: z.boolean().optional(),
     office_note: z.string().optional(),
+    // «Ж-13»: the words beside the person's present post when the reader
+    // cannot move them off it.
+    present_post_note: z.string().optional(),
 });
 
 /**
@@ -90,10 +99,12 @@ export interface SpecializationDirectory {
     viewerRank?: number | undefined;
     /** The grouped picker's headings in order; absent or empty = no groups. */
     headings?: PostHeading[] | undefined;
-    /** Whether the reader holds «Призначає офісні посади»; absent = not said. */
+    /** Whether the reader holds «Призначає посади з правами»; absent = not said. */
     assignsOffice?: boolean | undefined;
     /** Why an office post is greyed for a reader without the key. */
     officeNote?: string | undefined;
+    /** «Ж-13»: said beside a present post the reader cannot move a person off. */
+    presentPostNote?: string | undefined;
 }
 
 /**
@@ -139,14 +150,33 @@ const OUT_OF_REACH = {
  * not defensive noise: the payload is validated in report-only mode, so a
  * renamed field arrives as `undefined` rather than as an exception, and a
  * dropdown that greys everything out is far worse than one that greys nothing.
+ *
+ * «Ж-13» (P-239, rule 5): a reader WITHOUT the key does not see the posts she
+ * cannot give at all (`assignable: false`) -- except `current`, the person's
+ * present post, kept as a disabled row «{посада} ({presentPostNote})» so the
+ * field still shows what the person holds. A reader WITH the key keeps the
+ * greyed rows and their reasons below.
  */
 export function postOptions(
     directory: SpecializationDirectory | undefined,
     grant: PostGrant,
+    current?: string | null,
 ): { value: string; label: string; disabled?: boolean; group?: string }[] {
     const viewerRank = directory?.viewerRank;
-    const options = (directory?.posts ?? []).map((post) => {
+    const withoutKey = directory?.assignsOffice === false;
+    const shown = (directory?.posts ?? []).filter(
+        (post) => !(withoutKey && post.assignable === false && post.value !== current),
+    );
+    const options = shown.map((post) => {
         const baseRank = post.default_role_rank;
+        if (withoutKey && post.assignable === false) {
+            const note = directory?.presentPostNote;
+            return {
+                value: post.value,
+                label: note ? `${post.label} (${note})` : post.label,
+                disabled: true,
+            };
+        }
         // «БХ-1»: an office post is the key's, whoever registers or assigns
         // everything else. Without the key it is greyed with the server's
         // reason; with it the ladder is lifted up to the reader's own rank, as
@@ -176,7 +206,7 @@ export function postOptions(
             ? { value: post.value, label: post.label }
             : { value: post.value, label: `${post.label} ${OUT_OF_REACH[grant]}`, disabled: true };
     });
-    return groupedByHeading(directory, options);
+    return groupedByHeading(directory, shown, options);
 }
 
 /**
@@ -187,13 +217,13 @@ export function postOptions(
  */
 function groupedByHeading<T extends { value: string }>(
     directory: SpecializationDirectory | undefined,
+    posts: Specialization[],
     options: T[],
 ): (T & { group?: string })[] {
     const headings = directory?.headings ?? [];
     if (headings.length === 0) return options;
     const last = headings.length - 1;
     const place = new Map(headings.map((heading, index) => [heading.key, index]));
-    const posts = directory?.posts ?? [];
     return options
         .map((option, index) => {
             const at = place.get(posts[index]?.heading ?? '') ?? last;
@@ -1153,6 +1183,7 @@ export const staffApi = {
             headings: res.headings,
             assignsOffice: res.assigns_office,
             officeNote: res.office_note,
+            presentPostNote: res.present_post_note,
         };
     },
 

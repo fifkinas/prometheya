@@ -675,11 +675,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # reach either way.
             Permission.ARCHIVE_WORKERS,
             Permission.MANAGE_POSTS,
-            # The door the rank raise needed. She keeps a foreman's card, and
-            # the bundle is part of it; the ladder still refuses her anything
-            # at rank 4 or above, «Програміст» excepted by name in
-            # services/admin_authority.UPWARD_GRANTABLE_ROLES.
-            Permission.ASSIGN_ROLES,
+            # `assign_roles` left this bundle on 18.12.2026 («Ж-13», P-239,
+            # migration f5a2c8e1d473): she gives plain posts through
+            # REGISTER_WORKERS, and the role route, the single-right switch
+            # and «Повернути права посади» are the key holders'.
             # 07.10.2026, «Х-6»: she held VIEW_ALL_LOGS, so the seed gives her
             # the right that replaced it in the roster. It is inert here: she
             # holds neither SUBMIT_REPORTS nor PRINT_FOR_OTHERS, so there is no
