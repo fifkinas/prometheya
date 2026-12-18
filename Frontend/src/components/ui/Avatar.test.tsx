@@ -132,7 +132,27 @@ describe('Avatar, opened full screen', () => {
         render(<Avatar name="Бражник Станіслав" src={src} fullSrc={fullSrc} size="xl" />);
 
         const control = screen.getByRole('button', { name: 'Фото: Бражник Станіслав' });
-        expect(control.querySelector('img')!.className).toContain('h-24');
+        expect(control.className).toContain('h-24');
+        expect(control.className).toContain('w-24');
+        expect(control.querySelector('img')!.className).toContain('h-full');
+    });
+
+    /**
+     * «Зміни бригадирів» shrinks its faces to `h-6 w-6` when the rows get
+     * tight. The picture kept its own `h-8 w-8` inside that 24px button;
+     * `max-width: 100%` cut only its width, and the face became an upright
+     * oval (owner's screenshot, 18.12.2026). The size the caller asks for has
+     * to govern both sides, so the picture carries no size of its own.
+     */
+    it('lets a size the caller gives govern both sides of the photograph', () => {
+        render(<Avatar name="Бражник Станіслав" src={src} fullSrc={fullSrc} className="h-6 w-6" />);
+
+        const control = screen.getByRole('button', { name: 'Фото: Бражник Станіслав' });
+        expect(control.className).toContain('h-6 w-6');
+        expect(control.className).toContain('overflow-hidden');
+        const picture = control.querySelector('img')!;
+        expect(picture.className).toContain('h-full w-full');
+        expect(picture.className).not.toMatch(/\bh-8\b|\bw-8\b/);
     });
 
     it('opens the big photograph when the face is clicked', async () => {

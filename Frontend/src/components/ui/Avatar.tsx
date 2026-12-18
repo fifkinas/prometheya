@@ -38,6 +38,12 @@ export interface AvatarProps {
 
 // Tailwind's scale, not `w-[Npx]` — a hard pixel width is what pushed the «+»
 // off the kiosk on a 360px phone (see test/responsive.test.ts).
+// A photograph's circle is drawn by a hairline, not by the picture: a cut-out
+// on white with dark clothes at the bottom melts into a dark card and reads as
+// a white arch rather than a face in a circle. Outside the clipped element, so
+// `overflow-hidden` never cuts it. Initials circles have their own tint.
+const RING = 'ring-1 ring-line-strong';
+
 const sizes: Record<AvatarSize, string> = {
     sm: 'h-8 w-8 text-xs',
     md: 'h-12 w-12 text-sm',
@@ -140,9 +146,18 @@ export const Avatar: React.FC<AvatarProps> = ({
                 loading="lazy"
                 decoding="async"
                 onError={() => setBrokenSrc(src)}
-                // The caller's classes only when this img is what the caller
-                // sees; with `fullSrc` the button below is the outer element.
-                className={`${shape} bg-surface-raised object-cover ${fullSrc ? '' : className}`}
+                // With `fullSrc` the button below is the outer element and owns
+                // the shape, size and caller's classes; the picture only fills
+                // it. It used to keep its own `h-8 w-8` inside a button the
+                // caller had shrunk to `h-6 w-6`: `max-width: 100%` cut the
+                // width to 24px, the height stayed 32px, and the circle became
+                // an upright oval («Зміни бригадирів» in tight mode, owner,
+                // 18.12.2026).
+                className={
+                    fullSrc
+                        ? 'block h-full w-full bg-surface-raised object-cover'
+                        : `${shape} ${RING} bg-surface-raised object-cover ${className}`
+                }
             />
         );
 
@@ -160,7 +175,7 @@ export const Avatar: React.FC<AvatarProps> = ({
                     title={name}
                     aria-label={`Фото: ${name}`}
                     onClick={() => setExpanded(true)}
-                    className={`shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className}`}
+                    className={`${shape} ${RING} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className}`}
                 >
                     {picture}
                 </button>
