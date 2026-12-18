@@ -158,15 +158,24 @@ function TodayDashboard({
 /**
  * A failed FIRST read: the chrome stays, and the tab says what happened and
  * offers the retry. Later failures keep the last data on screen and the
- * connection badge says it is stale.
+ * connection badge says it is stale. «Список» says its own failed read here
+ * too («Ж-12»), with the reason the request was given.
  */
-function DashboardFailed({ reload }: { reload: () => void }) {
+function DashboardFailed({
+    reload,
+    title = 'Не вдалося завантажити панель',
+    reason = "Немає зв'язку із сервером. Перевірте мережу та спробуйте ще раз.",
+}: {
+    reload: () => void;
+    title?: string;
+    reason?: string;
+}) {
     return (
         <Card padding="md" className="w-full max-w-md">
             <EmptyState
                 icon={<AlertTriangle size={20} aria-hidden="true" />}
-                title="Не вдалося завантажити панель"
-                description="Немає зв'язку із сервером. Перевірте мережу та спробуйте ще раз."
+                title={title}
+                description={reason}
                 action={
                     <Button variant="primary" onClick={reload}>
                         Спробувати ще раз
@@ -174,6 +183,22 @@ function DashboardFailed({ reload }: { reload: () => void }) {
                 }
             />
         </Card>
+    );
+}
+
+/**
+ * «Список» over a staff read that failed («Ж-12»): the failure and its
+ * reason, never an empty plant. The read falls back to an empty list so the
+ * other blocks still draw, and on 18.12.2026 that empty list read as «nobody
+ * works here».
+ */
+function StaffFailed({ reason, reload }: { reason: string; reload: () => void }) {
+    return (
+        <DashboardFailed
+            title="Не вдалося завантажити список людей"
+            reason={reason}
+            reload={reload}
+        />
     );
 }
 
@@ -191,14 +216,25 @@ function StaffRoster({
     shape: SkeletonShape;
     children: (workers: DashboardData['workers']) => ReactNode;
 }) {
-    const { data, isLoading } = useDirectorData(ctx.workerId, todayLocalISO(), ctx.permissions);
+    const { data, isLoading, refetch } = useDirectorData(
+        ctx.workerId,
+        todayLocalISO(),
+        ctx.permissions,
+    );
     const staff = useMemo(
         () => (data?.workers ?? []).filter((w) => !w.is_hidden && !w.is_external),
         [data],
     );
+    const failure = data?.failed?.workers;
     return (
         <PanelWait waiting={isLoading && !data} shape={shape}>
-            {() => children(staff)}
+            {() =>
+                failure === undefined ? (
+                    children(staff)
+                ) : (
+                    <StaffFailed reason={failure} reload={() => void refetch()} />
+                )
+            }
         </PanelWait>
     );
 }
@@ -459,7 +495,17 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
                     if (has('panel')) {
                         return withStaffAsks(
                             <NeedsDashboard dashboard={ctx.dashboard} shape={shape}>
-                                {(data) => roster(data.workers)}
+                                {(data) => {
+                                    const failure = data.failed?.workers;
+                                    return failure === undefined ? (
+                                        roster(data.workers)
+                                    ) : (
+                                        <StaffFailed
+                                            reason={failure}
+                                            reload={ctx.dashboard.reload}
+                                        />
+                                    );
+                                }}
                             </NeedsDashboard>,
                         );
                     }

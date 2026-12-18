@@ -28,6 +28,31 @@ export interface DashboardData {
     phasesData: PhasePoint[];
     materials: Material[];
     specs: BatterySpec[];
+    /**
+     * The reads that failed, each with the sentence its error carried
+     * («Ж-12»). A failed read still falls back to its empty value, so one dead
+     * panel cannot blank the other six; a screen where that empty value would
+     * read as a fact («Список» with nobody on it) looks here and says the
+     * failure instead. Absent when every read answered.
+     */
+    failed?: Partial<Record<DashboardRead, string>>;
+}
+
+/** The reads the dashboard is made of, by the field each one fills. */
+export type DashboardRead =
+    | 'liveShifts'
+    | 'analytics'
+    | 'liveAttendance'
+    | 'workers'
+    | 'phasesData'
+    | 'materials'
+    | 'specs';
+
+/** What a failed read says on the screen: the error's own sentence when it has one. */
+function failureReason(error: unknown): string {
+    return error instanceof Error && error.message
+        ? error.message
+        : 'Сервер не відповів на запит. Спробуйте ще раз.';
 }
 
 /**
@@ -54,7 +79,14 @@ export const useDirectorData = (
     permissions: readonly string[],
     showDrafts = false,
 ) => {
-    const queryKey = directorKeys.dashboard(attDate, showDrafts);
+    // One query function per key («Ж-12»). Without a session the function
+    // below answers null, so that reader gets a key of its own: on the shared
+    // one TanStack Query refetched with the options of whichever reader had
+    // rendered last, and the panel outside its door (`workerCode` null)
+    // emptied the HR officer's «Список» at every push and every save.
+    const queryKey = workerCode
+        ? directorKeys.dashboard(attDate, showDrafts)
+        : directorKeys.dashboardIdle();
     const seesTheFloor = permissions.includes('view_all_logs');
     const seesTheWarehouse = permissions.includes('view_warehouse');
 
@@ -70,23 +102,46 @@ export const useDirectorData = (
             if (!workerCode) return null;
 
             // Each request falls back to an empty result on its own, so one
-            // dead panel cannot blank the other six.
-            const floor = <T>(read: () => Promise<T>, empty: T): Promise<T> =>
-                seesTheFloor ? read().catch(() => empty) : Promise.resolve(empty);
-            const warehouse = <T>(read: () => Promise<T>, empty: T): Promise<T> =>
-                seesTheWarehouse ? read().catch(() => empty) : Promise.resolve(empty);
+            // dead panel cannot blank the other six; the failure is kept
+            // beside it, so an empty result is never mistaken for an answer.
+            const failed: Partial<Record<DashboardRead, string>> = {};
+            const guarded = <T>(
+                held: boolean,
+                name: DashboardRead,
+                read: () => Promise<T>,
+                empty: T,
+            ): Promise<T> =>
+                held
+                    ? read().catch((error: unknown) => {
+                          failed[name] = failureReason(error);
+                          return empty;
+                      })
+                    : Promise.resolve(empty);
+            const floor = <T>(name: DashboardRead, read: () => Promise<T>, empty: T) =>
+                guarded(seesTheFloor, name, read, empty);
+            const warehouse = <T>(name: DashboardRead, read: () => Promise<T>, empty: T) =>
+                guarded(seesTheWarehouse, name, read, empty);
             const [shifts, analytics, attendance, workers, phases, materials, specs] =
                 await Promise.all([
-                    floor(() => directorApi.getLiveShifts(attDate), [] as ShiftLiveStatus[]),
-                    floor<DirectorAnalytics | null>(() => directorApi.getAnalytics(), null),
                     floor(
+                        'liveShifts',
+                        () => directorApi.getLiveShifts(attDate),
+                        [] as ShiftLiveStatus[],
+                    ),
+                    floor<DirectorAnalytics | null>(
+                        'analytics',
+                        () => directorApi.getAnalytics(),
+                        null,
+                    ),
+                    floor(
+                        'liveAttendance',
                         () => directorApi.getLiveAttendance(attDate, showDrafts),
                         [] as LiveAttendanceRow[],
                     ),
-                    floor(() => adminApi.getStaff(), [] as StaffMember[]),
-                    floor(() => directorApi.getPhasesAnalytics(), [] as PhasePoint[]),
-                    warehouse(() => directorApi.getMaterials(), [] as Material[]),
-                    warehouse(() => directorApi.getSpecs(), [] as BatterySpec[]),
+                    floor('workers', () => adminApi.getStaff(), [] as StaffMember[]),
+                    floor('phasesData', () => directorApi.getPhasesAnalytics(), [] as PhasePoint[]),
+                    warehouse('materials', () => directorApi.getMaterials(), [] as Material[]),
+                    warehouse('specs', () => directorApi.getSpecs(), [] as BatterySpec[]),
                 ]);
 
             return {
@@ -97,6 +152,7 @@ export const useDirectorData = (
                 phasesData: phases,
                 materials,
                 specs,
+                ...(Object.keys(failed).length > 0 ? { failed } : {}),
             };
         },
         enabled: !!workerCode, // The query does not fire until there is a session (guards against a flood of 401s)

@@ -382,6 +382,15 @@ export const directorKeys = {
     dashboard: (attDate: string, showDrafts: boolean) =>
         ['director', 'dashboard', attDate, showDrafts] as const,
     /**
+     * The dashboard of a reader with nobody to ask for («Ж-12»): the panel
+     * outside its door mounts `useDirectorData` with no session, and that
+     * query function answers null. One key never carries two functions:
+     * TanStack Query refetches a key with the options of whichever observer
+     * rendered last, so on `dashboard` the panel's null replaced the HR
+     * officer's «Список» at every push and every save (18.12.2026).
+     */
+    dashboardIdle: () => ['director', 'dashboard-idle'] as const,
+    /**
      * «Журнал»: the newest 500 lines, or those of a period («Ж-7»). No
      * arguments is the no-period answer the overview's «Останні зміни» shares
      * with the tab; every period is its own cache entry, an open end an empty
