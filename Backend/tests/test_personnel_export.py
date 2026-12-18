@@ -126,7 +126,7 @@ async def test_the_day_workbook_has_the_plan_the_unplaced_and_the_free_tables(
     plan = book["План 14.03.2031"]
     title = plan["A1"].value
     assert title.startswith("План на 14.03.2031. Сформовано ")
-    assert title.endswith("— Керівник Зміни")
+    assert title.endswith("- Керівник Зміни")
     assert [c.value for c in plan[2]] == [
         "№",
         "Зона",

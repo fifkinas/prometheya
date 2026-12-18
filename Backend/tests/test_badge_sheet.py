@@ -204,7 +204,7 @@ async def test_one_bad_id_refuses_the_whole_sheet_and_issues_nothing(
 
     assert resp.status_code == status, resp.text
     detail = resp.json()["detail"]
-    assert detail.startswith("Аркуш не видано, жодного бейджа не створено: 1 — ")
+    assert detail.startswith("Аркуш не видано, жодного бейджа не створено: 1 - ")
     assert reason in detail
     assert await all_badges(db) == before
     assert await badges_of(db, fine) == []

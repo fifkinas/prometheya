@@ -541,7 +541,7 @@ async def test_an_article_the_order_does_not_hold_is_refused(db, printer):
         await production.create_units(db, table.code, other.id, 1, order_id=order.id)
 
     assert refused.value.detail == (
-        f"У замовленні № {order.id} немає виробу «{other.name}» — "
+        f"У замовленні № {order.id} немає виробу «{other.name}» - "
         "виберіть позицію зі списку замовлення"
     )
 

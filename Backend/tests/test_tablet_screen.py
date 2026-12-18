@@ -157,7 +157,7 @@ def test_the_wire_is_what_the_shell_decodes():
 
 
 def test_the_words():
-    assert tablet_screen.days_words(63) == "пн–сб"
+    assert tablet_screen.days_words(63) == "пн-сб"
     assert tablet_screen.days_words(0b0010101) == "пн, ср, пт"
     assert tablet_screen.days_words(0b0000011) == "пн, вт"
     assert tablet_screen.days_words(127) == "щодня"
@@ -294,7 +294,7 @@ async def test_a_plan_is_saved_journaled_and_refused_in_ukrainian(
     saved = await client.put(SCREENS, json=plan, headers=keeper)
     assert saved.status_code == 200, saved.text
     assert saved.json()["data"]["line"] == "Увімкнені до 18:00"
-    assert await journal(db) == ["Змінив розклад екранів планшетів: 08:00–18:00, пн–пт"]
+    assert await journal(db) == ["Змінив розклад екранів планшетів: 08:00-18:00, пн-пт"]
     again = await client.put(SCREENS, json=plan, headers=keeper)
     assert again.status_code == 200
     assert len(await journal(db)) == 1, "an unchanged plan writes no line"

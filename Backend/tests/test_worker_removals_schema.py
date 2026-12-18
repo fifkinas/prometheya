@@ -20,7 +20,7 @@ pytestmark = pytest.mark.db
 
 VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 STEM = "c8e3f1a7d529_worker_removals_and_distinct_pairs"
-NOTE = "Стас, програміст - дубль картки № {code}, видалено вручну 18.11.2026"
+NOTE = "Стас, програміст — дубль картки № {code}, видалено вручну 18.11.2026"
 
 
 def load() -> ModuleType:

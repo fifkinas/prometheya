@@ -380,7 +380,7 @@ async def test_a_truck_is_capped_by_packed_packs_and_the_last_closes_by_packing(
     over = await truck(4)
     assert over.status_code == 409
     assert over.json()["detail"] == (
-        f"{card.name}: готових 3, відправлено 0 — ще 3 можна відправити, 1 ні; "
+        f"{card.name}: готових 3, відправлено 0 - ще 3 можна відправити, 1 ні; "
         "спершу скани на етапі «Пакування»"
     )
     assert (await truck(3)).status_code == 200

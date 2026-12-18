@@ -244,7 +244,7 @@ def test_the_route_line_words_both_routes_and_survives_a_malformed_one():
     assert change_line({"field": "route", "old": ["assembly"], "new": ["assembly", "packing"]}) == (
         "етапи: Збірка → Збірка · Пакування"
     )
-    assert change_line({"field": "route", "old": None, "new": ["testing"]}) == "етапи: — → ВТК"
+    assert change_line({"field": "route", "old": None, "new": ["testing"]}) == "етапи: - → ВТК"
 
 
 # ── The date and the queue ──────────────────────────────────────────────────

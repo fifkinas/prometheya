@@ -1012,7 +1012,7 @@ class TestTheStamp:
         pricing = await pay_rates.load_pricing(db, None, start + timedelta(days=9))
         note = await _pricing_note(db, pricing, start, start + timedelta(days=9), 0)
         assert (
-            f"Висока {per_hour(Decimal(180))}, з {raised:%d.%m.%Y} — {per_hour(Decimal(200))} ("
+            f"Висока {per_hour(Decimal(180))}, з {raised:%d.%m.%Y} - {per_hour(Decimal(200))} ("
             in note
         )
         assert f"з {first:%d.%m.%Y}" not in note

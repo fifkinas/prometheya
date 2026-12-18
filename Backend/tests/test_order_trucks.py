@@ -207,7 +207,7 @@ async def test_the_waybill_number_added_later_writes_the_journal_only(
     assert lines[-3:] == [
         f"{head}: ТТН № «ТТН-77»",
         f"{head}: ТТН: «ТТН-77» → «ТТН-78»",
-        f"{head}: ТТН: «ТТН-78» → —",
+        f"{head}: ТТН: «ТТН-78» → -",
     ]
     assert sent == [], "a waybill added later is housekeeping, not news"
 

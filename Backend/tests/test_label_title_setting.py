@@ -236,7 +236,7 @@ def test_past_the_last_face_the_refusal_names_it(room, roll, length, fits):
     with pytest.raises(TitleSettingError) as refused:
         label_render.fit_title("X" * length, room, NARROWER, roll)
     assert str(refused.value) == (
-        f"Артикул шрифтом B — {length} символів, на наклейці {roll} входить {fits}. "
+        f"Артикул шрифтом B - {length} символів, на наклейці {roll} входить {fits}. "
         "Оберіть перенесення на другий рядок."
     )
 
@@ -279,7 +279,7 @@ def test_thirty_four_characters_with_the_choice_are_refused_at_the_save():
     name = "PRO-6S3P-21700-EVE50E-01 (стрлк)XX"
     assert len(name) == 34
     assert title_setting_refusal(name, NARROWER) == (
-        "Артикул шрифтом B — 34 символів, на наклейці 58×40 входить 33. "
+        "Артикул шрифтом B - 34 символів, на наклейці 58×40 входить 33. "
         "Оберіть перенесення на другий рядок."
     )
 
@@ -547,7 +547,7 @@ async def test_the_save_keeps_a_break_and_a_narrower_face_and_refuses_what_no_fa
             db, BatteryConfigPayload(name=past_b, label_title_font="C"), director
         )
     assert str(refused_b.value).startswith(
-        "Артикул шрифтом B — 34 символів, на наклейці 58×40 входить 33"
+        "Артикул шрифтом B - 34 символів, на наклейці 58×40 входить 33"
     )
 
 

@@ -232,7 +232,7 @@ async def test_a_wake_goes_out_through_the_waker_and_is_remembered_for_five_minu
     assert record["via"] == ["server"]
     assert 290 < await redis_client.ttl(f"wake:{agent.id}") <= 300
     assert shown["settled"] is False
-    assert shown["line"].endswith("— із сервера. ПК вмикається до двох хвилин.")
+    assert shown["line"].endswith("- із сервера. ПК вмикається до двох хвилин.")
     assert await journal(db) == ["Увімкнути ПК «station-3»: сигнал із сервера"]
 
 
@@ -261,7 +261,7 @@ async def test_with_the_waker_down_a_live_neighbour_relays_and_is_named(
 
     assert agents._wakeups[neighbour.id].is_set(), "its held poll returns at once"
     assert pc_wake._relays[neighbour.id] == [{"mac": TARGET_MAC}]
-    assert "— через ПК «station-1». ПК вмикається до двох хвилин." in shown["line"]
+    assert "- через ПК «station-1». ПК вмикається до двох хвилин." in shown["line"]
 
 
 @pytest.mark.asyncio
@@ -272,7 +272,7 @@ async def test_both_senders_are_named_in_the_line(db, make_worker, waker_up):
 
     shown = await pc_wake.wake(db, agent, pc_wake.SOURCE_PANEL, boss)
 
-    assert "— із сервера і через ПК «station-1». ПК вмикається до двох хвилин." in shown["line"]
+    assert "- із сервера і через ПК «station-1». ПК вмикається до двох хвилин." in shown["line"]
 
 
 @pytest.mark.asyncio
@@ -324,7 +324,7 @@ def test_a_poll_at_149_seconds_is_an_answer_and_none_by_151_is_silence():
     waiting = pc_wake.verdict(record, "station-3", at + timedelta(seconds=149))
     assert waiting is not None and waiting["settled"] is False
     assert waiting["line"] == (
-        "Сигнал надіслано о 22:15 — із сервера. ПК вмикається до двох хвилин."
+        "Сигнал надіслано о 22:15 - із сервера. ПК вмикається до двох хвилин."
     )
 
     gone = pc_wake.verdict(record, "station-3", at + timedelta(seconds=151))

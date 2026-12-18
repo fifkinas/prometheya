@@ -471,8 +471,8 @@ async def test_the_shift_start_lists_planned_and_seated_dark_tables_once(db, mak
     assert len(sent) == 1
     text = sent[0][1]
     assert "Зміна почалась: принтери 2 столів не готові" in text
-    assert "• «Місце Збирання 1_0» — ПК вимкнений з " in text
-    assert "• «Місце Збирання 1_1» — ПК вимкнений з " in text
+    assert "• «Місце Збирання 1_0» - ПК вимкнений з " in text
+    assert "• «Місце Збирання 1_1» - ПК вимкнений з " in text
     assert "1_2" not in text
     assert "1_3" not in text
     assert "Увімкніть ПК цих столів." in text

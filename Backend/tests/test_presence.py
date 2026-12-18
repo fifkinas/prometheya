@@ -340,7 +340,7 @@ class TestExcel:
                 "9 г 56 хв",
                 "1 г 10 хв",
                 "8 г 46 хв",
-                "—",
+                "-",
                 2,
             ]
         ]
@@ -504,7 +504,7 @@ class TestReviewDatabase:
             "Прохідна"
         ]
         mine = next(r for r in sheet.iter_rows(min_row=3) if r[2].value == "Всередині Тест")
-        assert mine[5].value == "—"
+        assert mine[5].value == "-"
 
     @pytest.mark.parametrize("role", ["sub_admin", "hr"])
     async def test_the_right_alone_below_rank_5_is_refused(

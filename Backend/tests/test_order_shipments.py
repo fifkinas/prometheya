@@ -263,7 +263,7 @@ async def test_the_shelf_caps_a_truck_under_the_full_route_and_under_assembly_al
     over = await ship(client, auth_cookie, lead, order["id"], [(item, 3)])
     assert over.status_code == 409
     assert over.json()["detail"] == (
-        f"{card.name}: готових 2, відправлено 0 — ще 2 можна відправити, 1 ні; спершу скани ВТК"
+        f"{card.name}: готових 2, відправлено 0 - ще 2 можна відправити, 1 ні; спершу скани ВТК"
     )
 
     # Assembly alone: every assembled pack is on the shelf.
@@ -293,7 +293,7 @@ async def test_the_shelf_caps_a_truck_under_the_full_route_and_under_assembly_al
 
 async def test_the_shelf_sentence_groups_thousands_as_the_owner_wrote_it():
     assert refusal_over_shelf("3S4P", 2000, 1500, 1200, "ready") == (
-        "3S4P: готових 2 000, відправлено 1 500 — ще 500 можна відправити, 700 ні; спершу скани ВТК"
+        "3S4P: готових 2 000, відправлено 1 500 - ще 500 можна відправити, 700 ні; спершу скани ВТК"
     )
 
 
@@ -531,7 +531,7 @@ async def test_the_old_whole_order_act_ships_the_rest_and_keeps_its_words(
     short = await client.post(f"{ORDERS}/{order['id']}/ship", headers=auth_cookie(lead))
     assert short.status_code == 409
     assert short.json()["detail"] == (
-        f"{card.name}: готово 2 з 3 — відвантажити можна після ВТК решти"
+        f"{card.name}: готово 2 з 3 - відвантажити можна після ВТК решти"
     )
     await units(db, order["id"], card, "ready", 1)
     whole = await client.post(f"{ORDERS}/{order['id']}/ship", headers=auth_cookie(lead))

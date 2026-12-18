@@ -236,7 +236,7 @@ async def test_a_past_term_is_refused_and_a_cleared_one_accepted(
     page = cleared.json()["data"]
     assert page["due_date"] is None
     assert page["revisions"][0]["lines"] == [
-        f"Замовлення продовжено: термін: {past.strftime('%d.%m.%Y')} → —; {card.name}: 5 → 8 шт"
+        f"Замовлення продовжено: термін: {past.strftime('%d.%m.%Y')} → -; {card.name}: 5 → 8 шт"
     ]
 
 

@@ -233,7 +233,7 @@ async def test_a_correction_is_a_numbered_difference_in_words(
     assert latest["note"] == "Дніпро додав 8S4P"
     assert f"{first.name}: 10 → 12 шт" in latest["lines"]
     assert f"{second.name}: додано 4 шт" in latest["lines"]
-    assert f"термін: — → {due.strftime('%d.%m.%Y')}" in latest["lines"]
+    assert f"термін: - → {due.strftime('%d.%m.%Y')}" in latest["lines"]
     assert [i["article"] for i in order["items"]] == [first.name, second.name]
 
     assert len(sent) == 1
@@ -407,7 +407,7 @@ async def test_shipping_is_the_plants_act_and_needs_every_pack_through_vtk(
     assert partner_try.status_code == 403
 
     page = (await client.get(f"{ORDERS}/{placed['id']}", headers=auth_cookie(director))).json()
-    refusal = f"{card.name}: готово 2 з 3 — відвантажити можна після ВТК решти"
+    refusal = f"{card.name}: готово 2 з 3 - відвантажити можна після ВТК решти"
     assert page["data"]["acts"]["may_ship"] is False
     assert page["data"]["acts"]["ship_refusal"] == refusal
 

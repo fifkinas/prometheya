@@ -276,7 +276,7 @@ class TestVoiding:
         data = await card(client, auth_cookie, boss, person)
         assert [d["pay_state"] for d in data["unpaid"]] == ["owed"]
         assert data["debt"]["days"] == 1
-        assert (await self._journal(db)).endswith("— дні повернуто в борг")
+        assert (await self._journal(db)).endswith("- дні повернуто в борг")
 
     async def test_a_day_before_the_date_returns_untracked(self, client, db, floor, auth_cookie):
         person, boss, worked = await floor("bh5_h")
@@ -290,7 +290,7 @@ class TestVoiding:
         data = await card(client, auth_cookie, boss, person)
         assert [d["pay_state"] for d in data["unpaid"]] == ["untracked"]
         assert data["debt"]["days"] == 0
-        assert (await self._journal(db)).endswith("— запис про виплату знято, дні до обліку виплат")
+        assert (await self._journal(db)).endswith("- запис про виплату знято, дні до обліку виплат")
         assert (await db.execute(select(PaidDay))).scalars().first().voided_at is not None
 
     async def test_one_owed_day_of_several_is_enough_for_the_debt_line(self, db, floor):
@@ -301,7 +301,7 @@ class TestVoiding:
 
         await payments.void_payout(db, paid["payout_id"], boss)
 
-        assert (await self._journal(db)).endswith("— дні повернуто в борг")
+        assert (await self._journal(db)).endswith("- дні повернуто в борг")
 
 
 class TestTheSetting:

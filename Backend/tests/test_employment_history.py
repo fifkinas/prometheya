@@ -803,7 +803,7 @@ class TestTheThreeActs:
             (t, "unofficial"),
         ]
         assert (await office_lines(db, person.id))[-1].endswith(
-            f"оформлення: скасовано зміну на 'Офіційно' з {t:%d.%m.%Y} — "
+            f"оформлення: скасовано зміну на 'Офіційно' з {t:%d.%m.%Y} - "
             f"знову 'Неофіційно' з {t - timedelta(days=30):%d.%m.%Y}"
         )
 
@@ -981,7 +981,7 @@ class TestCancelTheLastChange:
         line = (await office_lines(db, person.id))[-1]
         assert line == (
             f"Змінено профіль '{person.full_name}': оформлення: скасовано зміну на "
-            f"'Офіційно' з {t - timedelta(days=40):%d.%m.%Y} — знову 'Неофіційно' з "
+            f"'Офіційно' з {t - timedelta(days=40):%d.%m.%Y} - знову 'Неофіційно' з "
             f"{t - timedelta(days=60):%d.%m.%Y}"
         )
         logged = (
@@ -1009,7 +1009,7 @@ class TestCancelTheLastChange:
         assert res.status_code == 200, res.text
         assert res.json()["data"]["employment_kind_since"] is None
         assert (await office_lines(db, person.id))[-1].endswith(
-            f"скасовано зміну на 'Офіційно' з {t - timedelta(days=3):%d.%m.%Y} — знову 'Стажер'"
+            f"скасовано зміну на 'Офіційно' з {t - timedelta(days=3):%d.%m.%Y} - знову 'Стажер'"
         )
 
     async def test_the_first_kind_in_the_history_has_nothing_to_cancel(

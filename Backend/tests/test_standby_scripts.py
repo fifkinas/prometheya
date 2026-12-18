@@ -927,7 +927,7 @@ def test_a_bot_that_cannot_start_never_stops_the_switch(box: Box, tmp_path: Path
     log = box.log("failover")
     assert done.returncode == 0, done.out + done.err + log
     assert (
-        "бот: перезапускається — токен відкликано? Новий токен - у GitHub Secrets,"
+        "бот: перезапускається — токен відкликано? Новий токен — у GitHub Secrets,"
         " далі деплой на цей сервер"
     ) in log
     assert (box.home / "run" / "PROMOTED").is_file()

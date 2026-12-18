@@ -161,7 +161,7 @@ async def test_the_journal_says_what_moved_from_whom_to_whom_and_why(
     )
     assert lines == [
         f"Зараховано іншому: виріб {weld['unit'].serial} («{weld['card'].name}»), "
-        f"етап «Зварено» {at(5):%d.%m.%Y %H:%M} — "
+        f"етап «Зварено» {at(5):%d.%m.%Y %H:%M} - "
         f"з {weld['scanned_as'].full_name} на {weld['did_it'].full_name}, причина: {REASON}"
     ]
 
@@ -186,7 +186,7 @@ async def test_an_unbound_scan_is_credited_from_nobody(client, db, make_worker, 
         .scalars()
         .all()
     )
-    assert f"— з нікого на {did_it.full_name}," in line
+    assert f"- з нікого на {did_it.full_name}," in line
 
 
 async def test_the_timeline_lists_the_correction_under_its_scan(

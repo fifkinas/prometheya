@@ -23,9 +23,9 @@ def stretch(first: date, last: date) -> list[date]:
     ("dates", "phrase"),
     [
         pytest.param(nov(14), "14.11.2026", id="one day"),
-        pytest.param(nov(3, 4, 5, 6, 7), "03.11–07.11.2026", id="a run"),
+        pytest.param(nov(3, 4, 5, 6, 7), "03.11-07.11.2026", id="a run"),
         pytest.param(
-            nov(3, 4, 5, 10, 14, 15), "03.11–05.11, 10.11, 14.11–15.11.2026", id="three runs"
+            nov(3, 4, 5, 10, 14, 15), "03.11-05.11, 10.11, 14.11-15.11.2026", id="three runs"
         ),
         pytest.param(
             nov(1, 3, 5, 7, 9, 11, 13, 15),
@@ -35,15 +35,15 @@ def stretch(first: date, last: date) -> list[date]:
         ),
         pytest.param(
             stretch(date(2026, 12, 30), date(2027, 1, 2)),
-            "30.12.2026–02.01.2027",
+            "30.12.2026-02.01.2027",
             id="a run across the new year",
         ),
         pytest.param(
             [date(2026, 12, 28), *stretch(date(2026, 12, 30), date(2027, 1, 2))],
-            "28.12.2026, 30.12.2026–02.01.2027",
+            "28.12.2026, 30.12.2026-02.01.2027",
             id="two years, every date with its year",
         ),
-        pytest.param(nov(5, 3, 4, 4), "03.11–05.11.2026", id="unsorted, a duplicate"),
+        pytest.param(nov(5, 3, 4, 4), "03.11-05.11.2026", id="unsorted, a duplicate"),
         pytest.param([], "", id="nothing"),
     ],
 )

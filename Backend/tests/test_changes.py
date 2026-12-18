@@ -117,7 +117,7 @@ def test_the_rewrite_lost_nothing_the_long_ones_keep_their_detail():
 
 def test_ju_writes_its_own_entry():
     texts = [e.text for e in changes.entries()]
-    assert any(t.startswith("«Нововведення» — окремий розділ панелі") for t in texts)
+    assert any(t.startswith("«Нововведення» - окремий розділ панелі") for t in texts)
 
 
 @pytest.mark.parametrize(
@@ -411,7 +411,7 @@ async def test_the_workbook_has_the_title_the_summary_and_the_table(
     assert book is not None
     assert book.sheetnames == ["Нововведення"]
     sheet = book["Нововведення"]
-    assert sheet["A1"].value == "Нововведення сайту за 16.10.2026 – 16.10.2026"
+    assert sheet["A1"].value == "Нововведення сайту за 16.10.2026 - 16.10.2026"
     rows = changes.select_entries(date(2026, 10, 16), date(2026, 10, 16))
     assert sheet["A2"].value.startswith(
         f"Версія на момент вивантаження: dev · записів: {len(rows)}"
@@ -456,7 +456,7 @@ async def test_without_a_period_the_title_runs_from_the_first_entry_to_today(
 
     first = changes.entries()[0].at.strftime("%d.%m.%Y")
     today = now_kyiv().strftime("%d.%m.%Y")
-    assert book["Нововведення"]["A1"].value == f"Нововведення сайту за {first} – {today}"
+    assert book["Нововведення"]["A1"].value == f"Нововведення сайту за {first} - {today}"
     rows = list(book["Нововведення"].iter_rows(min_row=4, values_only=True))
     assert len(rows) == len(changes.entries())
 

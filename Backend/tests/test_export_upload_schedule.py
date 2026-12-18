@@ -476,7 +476,7 @@ async def test_the_pause_starts_today_and_names_its_range_in_the_journal(db, mak
         .scalars()
         .one()
     )
-    assert f"{first} — {last}" in line.description
+    assert f"{first} - {last}" in line.description
     assert "3 дні" in line.description
 
 

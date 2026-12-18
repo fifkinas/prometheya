@@ -171,7 +171,7 @@ async def test_the_default_plan_rules_a_day_without_its_own(db, make_worker):
         await production.bind_worker(db, stranger, table.code)
 
     assert refused.value.detail == (
-        f"Стіл «{table.label_uk}» сьогодні закріплено за Іваненко Іван — "
+        f"Стіл «{table.label_uk}» сьогодні закріплено за Іваненко Іван - "
         "зверніться до керівника зміни"
     )
     assert refused.value.code == "table_reserved"
@@ -212,7 +212,7 @@ async def test_two_named_people_are_joined_in_the_sentence(db, make_worker):
     with pytest.raises(ConflictError) as refused:
         await production.bind_worker(db, other, table.code)
 
-    assert "закріплено за Бойко Олег, Мельник Ганна і Савчук Петро —" in refused.value.detail
+    assert "закріплено за Бойко Олег, Мельник Ганна і Савчук Петро -" in refused.value.detail
 
 
 async def test_a_post_rule_refuses_another_post_with_the_labels(db, make_worker):
@@ -225,7 +225,7 @@ async def test_a_post_rule_refuses_another_post_with_the_labels(db, make_worker)
         await production.bind_worker(db, solderer, table.code)
 
     assert refused.value.detail == (
-        f"Стіл «{table.label_uk}» сьогодні лише для: Зварник, Старший зварник — "
+        f"Стіл «{table.label_uk}» сьогодні лише для: Зварник, Старший зварник - "
         "зверніться до керівника зміни"
     )
     assert (await production.bind_worker(db, welder, table.code))["result"] == "bound"

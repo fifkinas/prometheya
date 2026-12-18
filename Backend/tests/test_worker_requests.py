@@ -258,7 +258,7 @@ class TestAsking:
         # The refusal names the reason AND what to do about it — the date in
         # the card is the thing a person can actually get corrected.
         assert str(raised.value) == (
-            f"Ви працюєте на заводі з {started:%d.%m.%Y} — "
+            f"Ви працюєте на заводі з {started:%d.%m.%Y} - "
             f"оскаржити можна лише цей день або пізніший. "
             f"Якщо дата початку роботи у вашій картці неправильна, "
             f"скажіть про це у відділі кадрів."

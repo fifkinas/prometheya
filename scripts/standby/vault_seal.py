@@ -140,7 +140,7 @@ def load_public(text: str) -> X25519PublicKey:
     try:
         raw = base64.b64decode("".join(text.split()), validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise VaultSealError("публічний ключ копій сховища — не base64") from exc
+        raise VaultSealError("публічний ключ копій сховища - не base64") from exc
     if len(raw) != PUBLIC_LEN:
         raise VaultSealError(
             f"публічний ключ копій сховища має {len(raw)} байтів замість {PUBLIC_LEN}"
@@ -154,7 +154,7 @@ def load_private(pem: bytes) -> X25519PrivateKey:
     except (ValueError, TypeError) as exc:
         raise VaultSealError("приватний ключ копій сховища не читається") from exc
     if not isinstance(key, X25519PrivateKey):
-        raise VaultSealError("приватний ключ копій сховища — не X25519")
+        raise VaultSealError("приватний ключ копій сховища - не X25519")
     return key
 
 
@@ -168,7 +168,7 @@ def keygen(directory: Path) -> tuple[Path, Path]:
     key_path, pub_path = directory / KEY_FILE, directory / PUB_FILE
     for path in (key_path, pub_path):
         if path.exists():
-            raise VaultSealError(f"{path} уже існує — старий ключ не перезаписується")
+            raise VaultSealError(f"{path} уже існує - старий ключ не перезаписується")
     pem = private.private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
@@ -237,7 +237,7 @@ def open_stream(src: BinaryIO, dst: BinaryIO, private: X25519PrivateKey) -> int:
         raise VaultSealError("заголовок копії сховища пошкоджено")
     recipient = private.public_key()
     if sealed_to != key_id(recipient):
-        raise VaultSealError("копію запечатано іншим ключем — цей приватний ключ її не відкриє")
+        raise VaultSealError("копію запечатано іншим ключем - цей приватний ключ її не відкриє")
     try:
         shared = private.exchange(X25519PublicKey.from_public_bytes(ephemeral_raw))
     except ValueError as exc:
@@ -335,7 +335,7 @@ def load_sign_public(text: str) -> Ed25519PublicKey:
     try:
         raw = base64.b64decode("".join(text.split()), validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise VaultSealError("ключ підпису копій сховища — не base64") from exc
+        raise VaultSealError("ключ підпису копій сховища - не base64") from exc
     if len(raw) != PUBLIC_LEN:
         raise VaultSealError(
             f"ключ підпису копій сховища має {len(raw)} байтів замість {PUBLIC_LEN}"
@@ -349,7 +349,7 @@ def load_sign_private(pem: bytes) -> Ed25519PrivateKey:
     except (ValueError, TypeError) as exc:
         raise VaultSealError("закритий ключ підпису копій сховища не читається") from exc
     if not isinstance(key, Ed25519PrivateKey):
-        raise VaultSealError("закритий ключ підпису копій сховища — не Ed25519")
+        raise VaultSealError("закритий ключ підпису копій сховища - не Ed25519")
     return key
 
 
@@ -504,7 +504,7 @@ def _main(argv: list[str] | None = None) -> int:
                 f"закритий ключ: {key_path} (0600; лише на цьому боксі й в офлайн-копії)\n"
             )
             sys.stdout.write(
-                f"відкритий ключ: {pub_path} — у GitHub Variable VAULT_BACKUP_PUBLIC_KEY\n"
+                f"відкритий ключ: {pub_path} - у GitHub Variable VAULT_BACKUP_PUBLIC_KEY\n"
             )
             return 0
         if args.command == "seal":

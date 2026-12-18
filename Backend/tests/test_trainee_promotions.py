@@ -1929,7 +1929,7 @@ class TestTheThirdAnswer:
         assert no_reason.status_code == 422
         assert "причину" in no_reason.json()["detail"]
         assert too_long.status_code == 422
-        assert "1–30" in too_long.json()["detail"]
+        assert "1-30" in too_long.json()["detail"]
         assert [r.id for r in await open_rows(db)] == [row.id]
 
     async def test_a_foreman_below_the_question_is_refused_on_the_tablet(

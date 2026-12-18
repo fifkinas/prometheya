@@ -259,7 +259,7 @@ async def test_a_later_change_files_the_person_in_the_old_list_with_the_note(
     sheet = Sheet(unofficial.content)
     assert sheet.headers == [*PLAIN_COLUMNS, "Примітка"]
     assert sheet.column("Працівник") == ["Кравець Ніна", "Лисенко Ганна"]
-    assert sheet.column("Примітка") == ["з 14.03.2018 — Офіційно", ""]
+    assert sheet.column("Примітка") == ["з 14.03.2018 - Офіційно", ""]
     assert official.status_code == 404
 
 
@@ -297,7 +297,7 @@ async def test_nobody_of_the_kinds_is_a_404_sentence_and_no_line(
 
     assert one.status_code == 404
     assert one.json()["detail"] == (
-        "За 06.03.2018 у явці немає людей з оформленням «Офіційно» — "
+        "За 06.03.2018 у явці немає людей з оформленням «Офіційно» - "
         "оберіть інше оформлення або дату"
     )
     assert two.status_code == 404
@@ -465,7 +465,7 @@ async def test_a_period_with_a_change_inside_it_files_each_day_by_its_own_kind(
     sheet = Sheet(trainee.content)
     assert sheet.headers == ["Дата", *PLAIN_COLUMNS, "Примітка"]
     assert [(row[0].date(), row[1], row[-1]) for row in sheet.rows] == [
-        (before, "Олійник Тарас", "з 09.05.2018 — Офіційно")
+        (before, "Олійник Тарас", "з 09.05.2018 - Офіційно")
     ]
     assert Sheet(official.content).headers == ["Дата", *PLAIN_COLUMNS]
     assert [row[0].date() for row in Sheet(official.content).rows] == [after]
@@ -474,7 +474,7 @@ async def test_a_period_with_a_change_inside_it_files_each_day_by_its_own_kind(
     assert combined.title == "ЯВКА З 08.05.2018 ПО 10.05.2018 · ОФІЦІЙНІ І СТАЖЕРИ"
     assert combined.headers == ["Дата", *PLAIN_COLUMNS, "Оформлення", "Примітка"]
     assert [(row[0].date(), row[1], row[6], row[7]) for row in combined.rows] == [
-        (before, "Олійник Тарас", "Стажер", "з 09.05.2018 — Офіційно"),
+        (before, "Олійник Тарас", "Стажер", "з 09.05.2018 - Офіційно"),
         (after, "Олійник Тарас", "Офіційно", ""),
     ]
     lines = [line.description for line in await journal_lines(db)]
@@ -549,7 +549,7 @@ async def test_two_kinds_are_the_two_lists_merged_in_the_house_order(
     assert by_name == {
         "Бондар Олена": ("Офіційно", ""),
         "Євтух Роман": ("Офіційно", ""),
-        "Гнатюк Марта": ("Стажер", "з 20.04.2018 — Офіційно"),
+        "Гнатюк Марта": ("Стажер", "з 20.04.2018 - Офіційно"),
     }
     assert combined.title == "ЯВКА ЗА 02.04.2018 · ОФІЦІЙНІ І СТАЖЕРИ"
     assert combined.lines["Разом присутні"] == "2 чол."
