@@ -22,7 +22,7 @@ Google Drive has its own autouse guard, `no_outbound_drive` («И-7a»): the con
 
 ## Structural checks
 
-Twelve checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type:
+Thirteen checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type:
 
 1. Query-key literals may appear only in `queryKeys.ts`.
 2. The two themes must declare the same tokens.
@@ -36,6 +36,7 @@ Twelve checks are structural rather than behavioural, because the properties the
 10. Typed text stays text in every xlsx the server writes (`test_excel_formulas.py`, «M2-20c»).
 11. Every workflow action is GitHub's own on a tag, or pinned by a full SHA (`test_workflow_actions.py`, «M2-20m»; below).
 12. Every function that gives a worker a Telegram chat also stamps `tg_bound_at` (`test_chat_bind_stamp.py`, P-154 A2; the rule in `docs/auth.md` «Вхід з дому»).
+13. No string, template or JSX text in `Frontend/src`, and no JSON string value there, carries a long dash U+2014 or U+2013 (`src/test/long-dashes.test.ts`, the owner's rule of 10.12.2026; read through the TypeScript parser, so comments and regular expressions are not its business; its `NOT_YET` list holds the files busy on 18.12.2026 until the second pass empties it).
 
 ## The workflows' actions
 

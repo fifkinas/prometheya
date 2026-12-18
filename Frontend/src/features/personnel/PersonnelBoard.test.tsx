@@ -216,7 +216,7 @@ describe('PersonnelBoard and its door', () => {
         renderBoard();
 
         expect(
-            await screen.findByText('На дошці ще нікого. «Додати людину» — перша картка.'),
+            await screen.findByText('На дошці ще нікого. «Додати людину» - перша картка.'),
         ).toBeInTheDocument();
         expect(
             screen.getByRole('application', { name: /Дошка розподілу персоналу/ }),
@@ -662,7 +662,7 @@ describe('PersonnelBoard and its days', () => {
             expect(container.querySelector('[data-hall-item="person-1"]')).not.toBeNull(),
         );
         expect(
-            screen.getByText('Цей день іде за типовим планом — перша зміна збереже його окремо'),
+            screen.getByText('Цей день іде за типовим планом - перша зміна збереже його окремо'),
         ).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Скинути день до типового' })).toBeDisabled();
     });
@@ -759,12 +759,12 @@ describe('PersonnelBoard and its days', () => {
         const sheet = document.body.querySelector('.personnel-print');
         expect(sheet).not.toBeNull();
         // «Я-6»: «Четвер, 16.10.2026», the counts, the scale, the legend.
-        expect(sheet).toHaveTextContent(`Розподіл персоналу — ${printDayWords(todayKyivISO())}`);
-        expect(sheet).toHaveTextContent(/^Розподіл персоналу — \S+, \d{2}\.\d{2}\.\d{4}/);
+        expect(sheet).toHaveTextContent(`Розподіл персоналу - ${printDayWords(todayKyivISO())}`);
+        expect(sheet).toHaveTextContent(/^Розподіл персоналу - \S+, \d{2}\.\d{2}\.\d{4}/);
         expect(sheet).toHaveTextContent('Розставлено 1 з 2; без столу: 1');
         expect(sheet).toHaveTextContent('1 клітинка = 0,5 м');
         expect(sheet).toHaveTextContent('Стіл вимкнено');
-        expect(sheet).toHaveTextContent('Заготовка — ще немає в книзі залу');
+        expect(sheet).toHaveTextContent('Заготовка - ще немає в книзі залу');
         expect(document.body.querySelectorAll('[data-testid="print-page"]')).toHaveLength(1);
 
         act(() => {
@@ -991,7 +991,7 @@ describe('PersonnelBoard over the hall’s scheme', () => {
         const { container } = renderBoard();
 
         expect(await screen.findByTestId('off-scheme')).toHaveTextContent(
-            'Поза схемою: 1 — Пайка 1_1',
+            'Поза схемою: 1 - Пайка 1_1',
         );
         expect(container.querySelector('[data-hall-item="workplace-1"]')?.getAttribute('x')).toBe(
             '1200',
@@ -1129,8 +1129,8 @@ describe('PersonnelBoard over the hall’s scheme', () => {
 
         const pages = [...document.body.querySelectorAll('[data-testid="print-page"]')];
         expect(pages).toHaveLength(2);
-        expect(pages[0]).toHaveTextContent('— Пайка');
-        expect(pages[1]).toHaveTextContent('— Зварка');
+        expect(pages[0]).toHaveTextContent('- Пайка');
+        expect(pages[1]).toHaveTextContent('- Зварка');
         const zonesOf = (page: Element) =>
             within(page as HTMLElement)
                 .getByRole('list', { name: 'Зони' })
@@ -1183,7 +1183,7 @@ describe('PersonnelBoard over the hall’s scheme', () => {
 
         const pages = [...document.body.querySelectorAll('[data-testid="print-page"]')];
         expect(pages).toHaveLength(2);
-        expect(pages.every((page) => page.textContent?.includes('— Пайка'))).toBe(true);
+        expect(pages.every((page) => page.textContent?.includes('- Пайка'))).toBe(true);
         act(() => {
             window.dispatchEvent(new Event('afterprint'));
         });
@@ -1228,7 +1228,7 @@ describe('PersonnelBoard over the hall’s scheme', () => {
         const { container } = renderBoard();
 
         expect(await screen.findByText(DRAFT_DROPPED)).toBeInTheDocument();
-        expect(DRAFT_DROPPED).toBe('Схему змінили після вашої чернетки — чернетку не відновлено');
+        expect(DRAFT_DROPPED).toBe('Схему змінили після вашої чернетки - чернетку не відновлено');
         fireEvent.click(screen.getByRole('button', { name: 'Схема' }));
         expect(screen.queryByText(/Схему не збережено/)).not.toBeInTheDocument();
         expect(container.querySelector('[data-hall-item="rack-1"]')).toBeNull();
@@ -1255,7 +1255,7 @@ describe('PersonnelBoard over the hall’s scheme', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: 'Заповнити схему' }));
 
         expect(await screen.findByTestId('seed-note')).toHaveTextContent(
-            'Схему заповнено: 100 столів — 56 у списку столів (створено вимкненими 56), 44 заготовки.',
+            'Схему заповнено: 100 столів - 56 у списку столів (створено вимкненими 56), 44 заготовки.',
         );
         expect(productionApi.seedHall).toHaveBeenCalledWith(undefined);
     });

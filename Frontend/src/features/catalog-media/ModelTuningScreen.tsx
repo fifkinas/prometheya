@@ -72,12 +72,12 @@ const DAY_MONTH = new Intl.DateTimeFormat('uk-UA', {
 
 /** «08.11» in the plant's time — the version a header names. */
 function dayMonth(iso: string | null | undefined): string {
-    if (!iso) return '—';
+    if (!iso) return '-';
     const at = new Date(iso);
     return Number.isNaN(at.getTime()) ? iso : DAY_MONTH.format(at);
 }
 
-const NO_LINK = 'Немає звʼязку з сервером — спробуйте ще раз.';
+const NO_LINK = 'Немає звʼязку з сервером - спробуйте ще раз.';
 
 const failureWords = (failure: unknown): string =>
     failure instanceof ApiError ? failure.message : errorMessage(failure, NO_LINK);
@@ -203,7 +203,7 @@ export default function ModelTuningScreen({
                 truth={
                     <p className="text-sm text-ink-muted">
                         {screen.hasLive
-                            ? 'На столах — попередня підтверджена модель'
+                            ? 'На столах - попередня підтверджена модель'
                             : 'Ще не на столах'}
                     </p>
                 }
@@ -281,7 +281,7 @@ function Processing({ name, onBack, job, hasLive, workerAlive }: ProcessingProps
         job.status === 'queued'
             ? `У черзі з ${sinceWords(job.created_at)}`
             : progress
-              ? `Стискається: крок ${progress.step} з ${progress.of} — ${progress.label}, ${minutesWords(job.started_at)}`
+              ? `Стискається: крок ${progress.step} з ${progress.of} - ${progress.label}, ${minutesWords(job.started_at)}`
               : `Стискається, ${minutesWords(job.started_at)}`;
 
     return (
@@ -290,7 +290,7 @@ function Processing({ name, onBack, job, hasLive, workerAlive }: ProcessingProps
             onBack={onBack}
             truth={
                 <p className="text-sm text-ink-muted">
-                    {hasLive ? 'На столах — попередня підтверджена модель' : 'Ще не на столах'}
+                    {hasLive ? 'На столах - попередня підтверджена модель' : 'Ще не на столах'}
                 </p>
             }
         >
@@ -304,12 +304,12 @@ function Processing({ name, onBack, job, hasLive, workerAlive }: ProcessingProps
                         {job.notice && <p className="text-sm text-ink-muted">{job.notice}</p>}
                         {!workerAlive && (
                             <p role="alert" className="text-sm text-warning">
-                                Обробник моделей не на звʼязку — завдання чекає; скажіть програмісту
+                                Обробник моделей не на звʼязку - завдання чекає; скажіть програмісту
                             </p>
                         )}
                         <p className="text-sm text-ink">
-                            Коли обробка закінчиться, модель відкриється тут сама — нічого натискати
-                            не треба. Закрили сторінку — посилання прийде в Telegram.
+                            Коли обробка закінчиться, модель відкриється тут сама - нічого натискати
+                            не треба. Закрили сторінку - посилання прийде в Telegram.
                         </p>
                     </div>
                     <p className="text-sm text-ink-muted">Перевірки зʼявляться разом із моделлю</p>
@@ -689,7 +689,7 @@ function TuningView({
           ? countsLine(stateCounts(states))
           : `Показано ${shownCount(states)} із ${total} ${total % 10 === 1 && total % 100 !== 11 ? 'деталі' : 'деталей'}`;
     const selectionLine = selectedGroup
-        ? `Виділено: ${selectedGroup.name_uk} ×${selectedGroup.count} — решта бліда`
+        ? `Виділено: ${selectedGroup.name_uk} ×${selectedGroup.count} - решта бліда`
         : null;
 
     const busy = acting !== null;
@@ -721,7 +721,7 @@ function TuningView({
                 )}
                 {hasLive && (
                     <p className="text-sm text-ink-muted">
-                        Поки ви не підтвердите, на столах — попередня підтверджена модель.
+                        Поки ви не підтвердите, на столах - попередня підтверджена модель.
                     </p>
                 )}
             </div>
@@ -735,7 +735,7 @@ function TuningView({
                 </p>
                 {state.stale && state.draft_count === 0 && waiting.length === 0 && (
                     <p className="text-sm text-ink-muted">
-                        Файл на столах ще без чинних назв і шарів — його треба оновити.
+                        Файл на столах ще без чинних назв і шарів - його треба оновити.
                     </p>
                 )}
             </div>
@@ -757,7 +757,7 @@ function TuningView({
                     isLoading={acting === 'confirm'}
                     onClick={() => void confirmPending()}
                 >
-                    Підтвердити — показувати на столах
+                    Підтвердити - показувати на столах
                 </Button>
             </>
         ) : (
@@ -823,7 +823,7 @@ function TuningView({
                                 Вигляд «{stageName}» для {name}
                             </h3>
                             <p className="text-sm text-ink-muted">
-                                Так модель відкривається на столах «{stageName}». «Фоном» — видно,
+                                Так модель відкривається на столах «{stageName}». «Фоном» - видно,
                                 але блідо й не натискається.
                             </p>
                         </div>
@@ -877,7 +877,7 @@ function TuningView({
                         {fullTree.unnamedParts > 0 && (
                             <div className="rounded-md border border-danger/40 bg-danger/10 p-3 text-sm">
                                 <p className="font-semibold text-danger">
-                                    {partsWord(fullTree.unnamedParts)} без назви —{' '}
+                                    {partsWord(fullTree.unnamedParts)} без назви -{' '}
                                     {groupsWord(fullTree.unnamedGroups)}.
                                 </p>
                                 <p className="text-ink">
@@ -1090,7 +1090,7 @@ function draftWords(draft: TuningDraft, labelOf: ReadonlyMap<string, string>): s
     ]
         .filter(Boolean)
         .join(', ');
-    return `${target}: ${values || 'без змін'} — у цьому файлі таких деталей немає`;
+    return `${target}: ${values || 'без змін'} - у цьому файлі таких деталей немає`;
 }
 
 function Drafts({

@@ -131,7 +131,7 @@ export const PROGRAMMER_ONLY_REASON = 'Це право тримає лише «�
 
 /** «ЗВ-4»: the server's own sentence (`role_registry.EXTERNAL_ONLY_REFUSAL`). */
 export const EXTERNAL_ONLY_REASON =
-    'Право «Бачить цех наживо» ставиться лише на посаду зовнішнього партнера — завод бачить цех у своїх розділах';
+    'Право «Бачить цех наживо» ставиться лише на посаду зовнішнього партнера - завод бачить цех у своїх розділах';
 
 /**
  * Why a bundle editor may not tick this right on the bundle it is editing,

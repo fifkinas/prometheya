@@ -111,7 +111,7 @@ describe('ReconciliationView', () => {
 
         expect(
             screen.getByText(
-                'Дві книги ведуться паралельно. Поки не зійдуться — платить табель бригадира.',
+                'Дві книги ведуться паралельно. Поки не зійдуться - платить табель бригадира.',
             ),
         ).toBeInTheDocument();
         expect(screen.getByText('93%')).toBeInTheDocument();

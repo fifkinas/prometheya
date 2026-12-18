@@ -81,7 +81,7 @@ export default function ShiftScheduleCard() {
                     <p className="m-0 text-sm text-ink">
                         Зміна починається о{' '}
                         <span className="font-semibold tabular-nums">{data.shift_start}</span>.
-                        Понеділок–субота о{' '}
+                        Понеділок-субота о{' '}
                         <span className="font-semibold tabular-nums">{data.notice_at}</span> кожен,
                         хто підключив Telegram і має стіл у плані дня, отримує повідомлення зі своїм
                         столом. Якщо план змінять пізніше, людина дізнається за хвилину.

@@ -58,7 +58,7 @@ describe('ProductivityTable', () => {
         renderTable([stage({ tempo: null })]);
         const cell = screen.getByTitle('Темп рахується від двох сканувань підряд');
         expect(cell).toHaveTextContent(/^мало даних$/);
-        expect(screen.queryByText('—')).not.toBeInTheDocument();
+        expect(screen.queryByText('-')).not.toBeInTheDocument();
     });
 
     it('prints «За день» whole and groups the count', () => {

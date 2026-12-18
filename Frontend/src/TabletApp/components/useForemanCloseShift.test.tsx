@@ -181,7 +181,7 @@ describe('a report the server took', () => {
 
 // «ДФ-3» C2 (P-154): a supervisor's book is told what went in and what did not.
 describe('a book that hands in only decided rows', () => {
-    const SENTENCE = 'Зміну здано: відміток — 2. Типових рядків, які не пішли у звіт, — 108.';
+    const SENTENCE = 'Зміну здано: відміток - 2. Типових рядків, які не пішли у звіт, - 108.';
 
     it('says the server’s two numbers, and keeps them while the shift is handed in', async () => {
         syncShift.mockResolvedValue({ status: 'success', handed_in: 2, left_out: 108 });

@@ -26,7 +26,7 @@ function owedCell(row: PremiumPersonRow) {
     if (row.amount !== null) {
         return <span className="text-ink-muted">{moneyOf(row.amount)}, чекає</span>;
     }
-    return <span className="text-ink-muted">—</span>;
+    return <span className="text-ink-muted">-</span>;
 }
 
 /**
@@ -147,7 +147,7 @@ export default function PremiumPanel({ canEditSettings }: { canEditSettings: boo
                                         </div>
                                     </td>
                                     <td className="px-3 py-1.5 whitespace-nowrap">
-                                        {row.start ? `з ${dayMonth(row.start)}` : '—'}
+                                        {row.start ? `з ${dayMonth(row.start)}` : '-'}
                                         {row.waiting_days > 0 && (
                                             <div className="text-xs text-warning">
                                                 {`днів без явки ${row.waiting_days}`}
@@ -159,7 +159,7 @@ export default function PremiumPanel({ canEditSettings }: { canEditSettings: boo
                                         {percentText(row.percent)}
                                     </td>
                                     <td className="px-3 py-1.5 text-right whitespace-nowrap">
-                                        {row.counted_days > 0 ? signedOf(row.base) : '—'}
+                                        {row.counted_days > 0 ? signedOf(row.base) : '-'}
                                     </td>
                                     <td className="px-3 py-1.5 text-right whitespace-nowrap">
                                         {owedCell(row)}
@@ -167,7 +167,7 @@ export default function PremiumPanel({ canEditSettings }: { canEditSettings: boo
                                     <td className="px-3 py-1.5 text-xs whitespace-nowrap text-ink-muted">
                                         {row.last_receipt
                                             ? `${moneyOf(row.last_receipt.amount)} за ${row.last_receipt.span}, ${dayOf(row.last_receipt.paid_at)}`
-                                            : '—'}
+                                            : '-'}
                                     </td>
                                 </tr>
                             ))}

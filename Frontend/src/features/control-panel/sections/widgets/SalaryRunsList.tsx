@@ -11,7 +11,7 @@ const period = (run: SalaryRun) => {
         const [, month, day] = iso.split('-');
         return day && month ? `${day}.${month}` : iso;
     };
-    return `${short(run.period_start)} — ${short(run.period_end)}`;
+    return `${short(run.period_start)} - ${short(run.period_end)}`;
 };
 
 /**
@@ -78,7 +78,7 @@ export default function SalaryRunsList() {
                     <li key={run.id} className="text-sm">
                         <p className="font-semibold text-ink">
                             {period(run)}
-                            {runPair(run) ? ` — ${runPair(run)}` : ''}
+                            {runPair(run) ? ` - ${runPair(run)}` : ''}
                         </p>
                         {run.pricing_note && <p className="text-xs text-ink">{run.pricing_note}</p>}
                         <p className="text-xs text-ink-muted">

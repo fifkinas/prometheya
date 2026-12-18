@@ -195,7 +195,7 @@ export default function OrderStockLines({
                                                 : 'text-ink-muted'
                                         }`}
                                     >
-                                        {line.short > 0 ? amount(line.short, line.unit) : '—'}
+                                        {line.short > 0 ? amount(line.short, line.unit) : '-'}
                                     </td>
                                 </tr>
                             ))}
@@ -204,7 +204,7 @@ export default function OrderStockLines({
                 </div>
             )}
             <p className="m-0 text-[13px] text-ink-muted sm:text-xs">
-                Залишки — з обліку «Склад»: прихід там записують вручну, а списання за сканами ще
+                Залишки - з обліку «Склад»: прихід там записують вручну, а списання за сканами ще
                 вимкнене. Відповідь точна настільки, наскільки точний цей облік.
             </p>
         </div>

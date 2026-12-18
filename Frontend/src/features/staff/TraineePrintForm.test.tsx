@@ -144,7 +144,7 @@ describe('trainee label printing', () => {
         await user.clear(start);
         await user.type(start, '7');
 
-        expect(screen.getByText('Показано першу з 4. Номери 7–10.')).toBeInTheDocument();
+        expect(screen.getByText('Показано першу з 4. Номери 7-10.')).toBeInTheDocument();
     });
 
     it('closes the dialog it was opened in once the job is queued', async () => {

@@ -41,7 +41,7 @@ function QuantityField({
                     type="text"
                     inputMode="numeric"
                     autoComplete="off"
-                    aria-label={`Кількість, шт — ${line.article}`}
+                    aria-label={`Кількість, шт - ${line.article}`}
                     aria-invalid={error ? true : undefined}
                     aria-describedby={error ? errorId : undefined}
                     value={line.quantity}
@@ -135,7 +135,7 @@ export default function OrderLines({
     else if ((articles.data ?? []).length === 0)
         entry = (
             <p className="m-0 text-sm text-ink-muted">
-                У довіднику ще немає жодної батареї — картки створює завод у «Батареї».
+                У довіднику ще немає жодної батареї - картки створює завод у «Батареї».
             </p>
         );
     else
@@ -185,7 +185,7 @@ export default function OrderLines({
                                     )}
                                     {line.made > 0 && (
                                         <span className="text-[13px] text-ink-muted">
-                                            уже виготовлено {pieces(line.made)} — менше вказати не
+                                            уже виготовлено {pieces(line.made)} - менше вказати не
                                             можна
                                         </span>
                                     )}
@@ -261,7 +261,7 @@ export default function OrderLines({
                                         )}
                                         {line.made > 0 && (
                                             <span className="text-sm text-ink-muted">
-                                                уже виготовлено {pieces(line.made)} — менше вказати
+                                                уже виготовлено {pieces(line.made)} - менше вказати
                                                 не можна
                                             </span>
                                         )}

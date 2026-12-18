@@ -20,7 +20,7 @@ interface PayoutsFromFormProps {
 
 /** The sentence that stands where «Борг заводу» would, while no date is named. */
 export const NO_DEBT_SENTENCE =
-    'Борг не рахується: виплати в системі не ведуться. Вкажіть дату, з якої вносите кожну виплату, — борг рахуватиметься з неї.';
+    'Борг не рахується: виплати в системі не ведуться. Вкажіть дату, з якої вносите кожну виплату, - борг рахуватиметься з неї.';
 
 /**
  * «Виплати ведуться з» («БХ-5», plan P-131): the date the plant's debt is
@@ -49,7 +49,7 @@ export default function PayoutsFromForm({ payoutsFrom, canSave }: PayoutsFromFor
             toast.success(
                 saved.payouts_from
                     ? `Борг рахується з ${formatFullDate(saved.payouts_from)}`
-                    : 'Дату прибрано — борг не рахується',
+                    : 'Дату прибрано - борг не рахується',
             );
             void queryClient.invalidateQueries({ queryKey: directorKeys.allPayments });
         },
@@ -76,7 +76,7 @@ export default function PayoutsFromForm({ payoutsFrom, canSave }: PayoutsFromFor
                             hint={
                                 from
                                     ? 'Дні до цієї дати боргом не вважаються'
-                                    : 'Порожньо — борг не рахується'
+                                    : 'Порожньо - борг не рахується'
                             }
                         />
                     </div>

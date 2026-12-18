@@ -113,7 +113,7 @@ const CHECKLIST: OffboardingChecklist = {
     steps: [
         step({
             id: 100,
-            title: 'Вхід на сайт закрито: завершено сесій — 2',
+            title: 'Вхід на сайт закрито: завершено сесій - 2',
             kind: 'sessions',
             status: 'done',
             done_at: '2026-10-23T10:00:00+03:00',
@@ -173,7 +173,7 @@ describe('AccessesCard («И-5b»)', () => {
 
         const key = screen.getByText('Ключ від складу').closest('li') as HTMLElement;
         expect(within(key).getByText('нікого не записано')).toBeInTheDocument();
-        expect(within(key).getByText('пароля немає — забирають')).toBeInTheDocument();
+        expect(within(key).getByText('пароля немає - забирають')).toBeInTheDocument();
         expect(
             within(key).queryByRole('button', { name: 'Відмічено: пароль змінено' }),
         ).not.toBeInTheDocument();
@@ -272,7 +272,7 @@ describe('AccessesCard («И-5b»)', () => {
 
         const list = await screen.findByRole('region', { name: 'Офбординг: Пішов Петро' });
         expect(
-            within(list).getByText('Вхід на сайт закрито: завершено сесій — 2'),
+            within(list).getByText('Вхід на сайт закрито: завершено сесій - 2'),
         ).toBeInTheDocument();
         expect(within(list).getByText('прострочено')).toBeInTheDocument();
         expect(within(list).getAllByRole('button', { name: 'Виконано' })).toHaveLength(1);
@@ -302,7 +302,7 @@ describe('AccessesCard («И-5b»)', () => {
         const user = userEvent.setup();
         renderCard();
 
-        await user.click(await screen.findByRole('button', { name: 'Пропустити — чому?' }));
+        await user.click(await screen.findByRole('button', { name: 'Пропустити - чому?' }));
         const send = screen.getByRole('button', { name: 'Пропустити крок' });
         expect(send).toBeDisabled();
         expect(screen.getByText('Без причини крок не пропустити')).toBeInTheDocument();
@@ -325,18 +325,18 @@ describe('AccessesCard («И-5b»)', () => {
 
     it('a refused step keeps the reason and says why', async () => {
         vi.mocked(accessesApi.skipStep).mockRejectedValue(
-            new ApiError(409, { detail: 'Список скасовано — людина повернулася на роботу' }),
+            new ApiError(409, { detail: 'Список скасовано - людина повернулася на роботу' }),
         );
         const user = userEvent.setup();
         renderCard();
 
-        await user.click(await screen.findByRole('button', { name: 'Пропустити — чому?' }));
+        await user.click(await screen.findByRole('button', { name: 'Пропустити - чому?' }));
         const field = screen.getByLabelText('Чому пропущено «Змінити пароль: Пошта складу»');
         await user.type(field, 'Причина');
         await user.click(screen.getByRole('button', { name: 'Пропустити крок' }));
 
         expect(
-            await screen.findByText('Список скасовано — людина повернулася на роботу'),
+            await screen.findByText('Список скасовано - людина повернулася на роботу'),
         ).toBeInTheDocument();
         expect(field).toHaveValue('Причина');
     });
@@ -379,7 +379,7 @@ describe('AccessesCard: Workspace address, editing, automatic steps («И-5c»)'
             within(rotation).queryByRole('option', { name: 'Закривати через Google Workspace' }),
         ).not.toBeInTheDocument();
         expect(
-            within(dialog).getByText(/ротація — вручну за посиланням \(рішення В-45\)/),
+            within(dialog).getByText(/ротація - вручну за посиланням \(рішення В-45\)/),
         ).toBeInTheDocument();
 
         await user.type(within(dialog).getByLabelText('Назва'), 'Пошта офісу');
@@ -422,7 +422,7 @@ describe('AccessesCard: Workspace address, editing, automatic steps («И-5c»)'
         renderCard();
 
         expect(
-            await screen.findByText(/Спільні скриньки Google: ротація — вручну за посиланням/),
+            await screen.findByText(/Спільні скриньки Google: ротація - вручну за посиланням/),
         ).toBeInTheDocument();
     });
 
@@ -520,7 +520,7 @@ describe('AccessesCard: Workspace address, editing, automatic steps («И-5c»)'
         );
         expect(
             within(dialog).getByText(
-                'Скопіюйте у сховище паролів зараз — більше його ніхто не покаже',
+                'Скопіюйте у сховище паролів зараз - більше його ніхто не покаже',
             ),
         ).toBeInTheDocument();
         // Nothing is re-read while the password is on screen.
@@ -534,7 +534,7 @@ describe('AccessesCard: Workspace address, editing, automatic steps («И-5c»)'
         await user.keyboard('{Escape}');
         expect(screen.getByLabelText('Новий пароль')).toBeInTheDocument();
 
-        await user.click(screen.getByRole('button', { name: 'Пароль у сховищі — закрити' }));
+        await user.click(screen.getByRole('button', { name: 'Пароль у сховищі - закрити' }));
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
         expect(screen.queryByText('Kx7#mP2q-Lw9+Zt4@Rb8')).not.toBeInTheDocument();
         expect(
@@ -711,7 +711,7 @@ describe('AccessesCard: a shared mailbox rotated by hand behind a link («И-5f�
 
     it('a refused generation says the server sentence and shows no password', async () => {
         vi.mocked(accessesApi.mailboxPassword).mockRejectedValue(
-            new ApiError(409, { detail: 'Цей крок уже закрито — оновіть сторінку' }),
+            new ApiError(409, { detail: 'Цей крок уже закрито - оновіть сторінку' }),
         );
         const user = userEvent.setup();
         renderCard();
@@ -719,7 +719,7 @@ describe('AccessesCard: a shared mailbox rotated by hand behind a link («И-5f�
         await user.click(await screen.findByRole('button', { name: 'Згенерувати пароль' }));
 
         expect(
-            await screen.findByText('Цей крок уже закрито — оновіть сторінку'),
+            await screen.findByText('Цей крок уже закрито - оновіть сторінку'),
         ).toBeInTheDocument();
         expect(screen.queryByLabelText('Новий пароль')).not.toBeInTheDocument();
     });

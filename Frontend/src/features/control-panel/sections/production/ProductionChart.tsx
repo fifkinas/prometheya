@@ -74,7 +74,7 @@ export default function ProductionChart({ spec }: { spec: ChartSpec }) {
             ? valueText(value, spec.unit)
             : typeof value === 'string'
               ? value
-              : '—';
+              : '-';
     const tick = (value: unknown) => axisTick(value, spec.unit);
     const legend = spec.series.length >= 2;
     const reference =

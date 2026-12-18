@@ -116,11 +116,11 @@ function pickHint(
     defaultLabel: string,
 ): string | null {
     if (!hasChoices || chosen) return null;
-    if (!group) return 'Оберіть групу, потім — посаду в ній.';
+    if (!group) return 'Оберіть групу, потім - посаду в ній.';
     if (group.default_code) {
-        return `Посаду можна не обирати: буде «${defaultLabel}» — типова посада групи.`;
+        return `Посаду можна не обирати: буде «${defaultLabel}» - типова посада групи.`;
     }
-    if (group.code !== null) return 'Оберіть посаду — типової посади в цій групі немає.';
+    if (group.code !== null) return 'Оберіть посаду - типової посади в цій групі немає.';
     return null;
 }
 
@@ -169,7 +169,7 @@ function PromotionQuestion({
                 answer,
             });
             onAnswered();
-            toast.success(`${result.worker_name} — тепер «${result.chosen_label}»`);
+            toast.success(`${result.worker_name} - тепер «${result.chosen_label}»`);
         } catch (e) {
             // A 409 here is not this tablet failing: it means another foreman
             // answered a second earlier. The refetch behind the mutation is
@@ -198,7 +198,7 @@ function PromotionQuestion({
             title: `${promotion.worker_name} не пройшов стажування?`,
             message:
                 `Людина зникне з явки на всіх планшетах, і вхід у систему для неї закриється. ` +
-                `Картка залишиться в «Люди → Не пройшли стажування» — звідти її можна ` +
+                `Картка залишиться в «Люди → Не пройшли стажування» - звідти її можна ` +
                 `повернути на стажування.`,
             requireText: surnameOf(promotion.worker_name),
             confirmLabel: 'Так, зняти з роботи',
@@ -208,7 +208,7 @@ function PromotionQuestion({
         try {
             const result = await failMut.mutateAsync(promotion.id);
             onAnswered();
-            toast.success(`${result.worker_name} — стажування не пройдено.`);
+            toast.success(`${result.worker_name} - стажування не пройдено.`);
         } catch (e) {
             // Same reading as the promoted path: a 409 is another foreman
             // answering a second earlier, and the refetch is what takes the
@@ -229,7 +229,7 @@ function PromotionQuestion({
                 extension,
             });
             onAnswered();
-            toast.success(`${result.worker_name} — стажування ${result.chosen_label}.`);
+            toast.success(`${result.worker_name} - стажування ${result.chosen_label}.`);
         } catch (e) {
             toast.error(e instanceof Error ? e.message : 'Не вдалося продовжити стажування', 6000);
         }
@@ -261,7 +261,7 @@ function PromotionQuestion({
                 </span>
             }
             description={
-                total > 1 ? `Питання ${position} з ${total} — відповідайте по черзі` : undefined
+                total > 1 ? `Питання ${position} з ${total} - відповідайте по черзі` : undefined
             }
             footer={
                 // While the extension's fields are open they carry their own
@@ -396,7 +396,7 @@ function PromotionQuestion({
                         {/* The cross is the only way out that is not an answer, and
                         what it does is not obvious from a cross. */}
                         <p className="mt-3 text-sm text-ink-muted">
-                            Можна закрити хрестиком — питання повернеться через годину.
+                            Можна закрити хрестиком - питання повернеться через годину.
                         </p>
                         {promotion.choices.length === 0 && (
                             // The dictionary named posts that no longer qualify —
@@ -405,7 +405,7 @@ function PromotionQuestion({
                             // so is better than an empty box with a dead button.
                             <p className="text-sm text-danger">
                                 У довіднику немає жодної придатної посади для цього стажування.
-                                Зверніться до керівництва — посаду міняють у панелі керування.
+                                Зверніться до керівництва - посаду міняють у панелі керування.
                             </p>
                         )}
                     </div>

@@ -233,7 +233,7 @@ function EditorForm({
                     />
                 </div>
                 <p className="-mt-2 text-xs text-ink-muted">
-                    Потрібна посада, виріб або обидва — за ними інструкцію й шукають.
+                    Потрібна посада, виріб або обидва - за ними інструкцію й шукають.
                 </p>
 
                 <div className="grid gap-4 lg:grid-cols-2">

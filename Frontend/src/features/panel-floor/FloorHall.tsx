@@ -39,7 +39,7 @@ function TableTile({ table }: { table: FloorTable }) {
             >
                 {table.person ?? 'вільно'}
             </span>
-            <span className="truncate text-[13px] text-ink tabular-nums">{made ?? '—'}</span>
+            <span className="truncate text-[13px] text-ink tabular-nums">{made ?? '-'}</span>
             {table.article && (
                 <span className="truncate text-[12px] text-ink-muted">{table.article}</span>
             )}

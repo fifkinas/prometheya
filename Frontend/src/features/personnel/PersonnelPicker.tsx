@@ -53,7 +53,7 @@ export default function PersonnelPicker({
                 </Button>
             </div>
             <p className="m-0 text-xs text-ink-muted">
-                Картка стає туди, де ви востаннє клацнули на дошці, наступна — під нею.
+                Картка стає туди, де ви востаннє клацнули на дошці, наступна - під нею.
             </p>
             {counts && (
                 <p className="m-0 text-sm font-semibold text-ink tnum">

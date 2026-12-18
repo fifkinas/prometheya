@@ -24,7 +24,7 @@ import { BASE_URL, type Person, type SeedState } from './stack.ts';
 const CODE_USED = 'Код уже використано - відскануйте новий код з екрана';
 
 /** What the station draws when a phone sat down (`features/stations/stationLogin.ts`). */
-const seatedLine = (name: string): string => `Вхід виконано — ${name} за столом`;
+const seatedLine = (name: string): string => `Вхід виконано - ${name} за столом`;
 
 interface Frame {
     type?: unknown;

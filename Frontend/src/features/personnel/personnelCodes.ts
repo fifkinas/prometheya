@@ -36,7 +36,7 @@ export const PEOPLE_MAX = 3;
 export const WORKPLACE_NOTE_MAX = 120;
 
 /** The table caps as the server words them. */
-export const TABLE_CAPS = 'Таблиця — до 20 рядків і 10 стовпців, комірка до 200 знаків';
+export const TABLE_CAPS = 'Таблиця - до 20 рядків і 10 стовпців, комірка до 200 знаків';
 
 /**
  * Where a new item lands, in grid cells. A person card is two cells by one

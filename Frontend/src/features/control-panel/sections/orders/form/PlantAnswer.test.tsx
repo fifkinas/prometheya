@@ -42,14 +42,14 @@ describe('PlantAnswer — the date (amendment A)', () => {
     it('clean: the date and the slowest stage, no act', () => {
         draw(check(), '2026-12-14');
         expect(screen.getByText(/Завод закінчить це замовлення ≈ 12\.12/)).toBeInTheDocument();
-        expect(screen.getByText('найповільніший етап — паяння')).toBeInTheDocument();
+        expect(screen.getByText('найповільніший етап - паяння')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Поставити термін/ })).not.toBeInTheDocument();
     });
 
     it('a term the plant cannot make names the nearest clean one and offers it', async () => {
         const onSetDue = draw(check({}, '2026-12-15'), '2026-12-01');
         expect(screen.getByRole('status')).toHaveTextContent(
-            'До 01.12 завод не встигне.Найближчий термін без запізнень — 15.12.',
+            'До 01.12 завод не встигне.Найближчий термін без запізнень - 15.12.',
         );
         await userEvent.click(screen.getByRole('button', { name: 'Поставити термін 15.12' }));
         expect(onSetDue).toHaveBeenCalledWith('2026-12-15');
@@ -60,7 +60,7 @@ describe('PlantAnswer — the date (amendment A)', () => {
         expect(
             screen.getByText(/Без терміну замовлення стає в кінець черги: ≈ 12\.12/),
         ).toBeInTheDocument();
-        expect(screen.getByText('найповільніший етап — паяння')).toBeInTheDocument();
+        expect(screen.getByText('найповільніший етап - паяння')).toBeInTheDocument();
         // No term is not a warning: no tone box anywhere in the answer.
         expect(screen.queryByRole('status')).not.toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Поставити термін 12.12' }));
@@ -83,11 +83,11 @@ describe('PlantAnswer — the date (amendment A)', () => {
         expect(
             screen.getByText(
                 sentence(
-                    'З терміном 14.12 замовлення № 40 буде готове ≈ 04.12 — пізніше свого терміну 01.12.',
+                    'З терміном 14.12 замовлення № 40 буде готове ≈ 04.12 - пізніше свого терміну 01.12.',
                 ),
             ),
         ).toBeInTheDocument();
-        expect(screen.getByText('Найближчий термін без запізнень — 18.12.')).toBeInTheDocument();
+        expect(screen.getByText('Найближчий термін без запізнень - 18.12.')).toBeInTheDocument();
         expect(screen.getAllByRole('button', { name: 'Поставити термін 18.12' })).toHaveLength(1);
     });
 });
@@ -111,7 +111,7 @@ describe('PlantAnswer — the shelf (amendment C)', () => {
             check({
                 status: 'short',
                 lines: [stockLine({ needed: 5400, in_stock: 5000, short: 400 })],
-                sentence: 'Не вистачає: Балансувальний провід — 400 шт',
+                sentence: 'Не вистачає: Балансувальний провід - 400 шт',
             }),
             '2026-12-14',
         );
@@ -134,7 +134,7 @@ describe('PlantAnswer — the shelf (amendment C)', () => {
             check({
                 status: 'short',
                 lines: [stockLine({ needed: 5400, in_stock: 5000, short: 400 })],
-                sentence: 'Не вистачає: Балансувальний провід — 400 шт',
+                sentence: 'Не вистачає: Балансувальний провід - 400 шт',
             }),
             '2026-12-14',
         );
@@ -155,7 +155,7 @@ describe('PlantAnswer — the shelf (amendment C)', () => {
 });
 
 describe('PlantAnswer — counted by the cells alone («Ж-10» E5)', () => {
-    const PARTIAL = 'Перевірено тільки елементи — решту складу виробу не внесено.';
+    const PARTIAL = 'Перевірено тільки елементи - решту складу виробу не внесено.';
 
     it('a card counted by its cells line alone: the form says only the cells were checked', () => {
         draw(check({ partial: true }), '2026-12-14');

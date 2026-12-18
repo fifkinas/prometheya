@@ -67,7 +67,7 @@ describe('ForemanNewPhones', () => {
         renderBlock();
         const user = userEvent.setup();
         expect(
-            await screen.findByText('Нові телефони: Коваль Ірина — Android · Chrome, стіл A-1'),
+            await screen.findByText('Нові телефони: Коваль Ірина - Android · Chrome, стіл A-1'),
         ).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: 'Це він/вона' }));
         await user.click(screen.getByRole('button', { name: 'Замінити телефон' }));

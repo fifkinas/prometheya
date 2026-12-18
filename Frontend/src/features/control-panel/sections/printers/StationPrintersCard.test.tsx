@@ -201,7 +201,7 @@ describe('StationPrintersCard', () => {
         ).toEqual([
             'Оберіть стіл',
             'Складання 1 (1_2)',
-            'Складання 2 (1_3) — зараз «Принтер столу «Складання 2»»',
+            'Складання 2 (1_3) - зараз «Принтер столу «Складання 2»»',
         ]);
     });
 
@@ -234,7 +234,7 @@ describe('StationPrintersCard', () => {
         renderCard();
 
         expect(
-            await screen.findByText('емуляція (MOCK) — етикетки не друкуються'),
+            await screen.findByText('емуляція (MOCK) - етикетки не друкуються'),
         ).toBeInTheDocument();
         expect(screen.getByText(/ПК столу налаштовано на MOCK/)).toBeInTheDocument();
     });

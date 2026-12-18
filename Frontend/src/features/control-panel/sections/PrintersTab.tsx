@@ -95,7 +95,7 @@ function drawnBlockedReason(
 ): string | null {
     if (printer?.print_mode !== 'picture')
         return 'Спершу перемкніть принтер на «Малюнок (рівні поля)».';
-    if (kind.layout_active) return 'Діє збережений макет — він друкується шрифтом принтера.';
+    if (kind.layout_active) return 'Діє збережений макет - він друкується шрифтом принтера.';
     return null;
 }
 
@@ -121,7 +121,7 @@ const probeText = (probe: PrinterProbe): string => {
         case 'fallback':
             return `Пристрій: ${probe.device}`;
         case 'missing':
-            return `Пристрою ${probe.device} немає — не створено правило udev`;
+            return `Пристрою ${probe.device} немає - не створено правило udev`;
         case 'mock':
             return 'Емуляція: наклейка не виходить із принтера';
         // The three below are a station printer, where the answer comes from
@@ -131,17 +131,17 @@ const probeText = (probe: PrinterProbe): string => {
         case 'agent_pending':
             return 'Очікує реєстрації: агент на ПК столу ще не ввів код';
         case 'agent_offline':
-            return 'ПК столу не на зв’язку — перевірте живлення і мережу ПК';
+            return 'ПК столу не на зв’язку - перевірте живлення і мережу ПК';
         case 'agent_no_device':
             return `ПК столу на зв’язку, але не бачить принтер (${probe.device || 'пристрій не названо'})`;
         // «С-2»: the 26.09 silence, now a state. A run to it is refused.
         case 'agent_mock':
-            return 'Емуляція: ПК столу налаштовано на MOCK — етикетки не друкуються';
+            return 'Емуляція: ПК столу налаштовано на MOCK - етикетки не друкуються';
         // «Т-3»: what the poller last found at the card's address.
         case 'network':
             return `У мережі: ${probe.device}`;
         case 'unreachable':
-            return `Не відповідає в мережі: ${probe.device} — перевірте кабель Ethernet і живлення`;
+            return `Не відповідає в мережі: ${probe.device} - перевірте кабель Ethernet і живлення`;
     }
 };
 
@@ -265,7 +265,7 @@ export default function PrintersTab() {
             const lines = ahead
                 ? layouts.map(
                       (layout) =>
-                          `Для рулону ${ahead.roll.w} × ${ahead.roll.h} уже є збережений макет: ${layout.label_uk}, версія ${layout.version} — друкуватиметься він.`,
+                          `Для рулону ${ahead.roll.w} × ${ahead.roll.h} уже є збережений макет: ${layout.label_uk}, версія ${layout.version} - друкуватиметься він.`,
                   )
                 : [];
             if (lines.length > 0) toast.success(['Збережено.', ...lines].join(' '), 10000);
@@ -469,7 +469,7 @@ export default function PrintersTab() {
                                     {printer.transport === 'agent'
                                         ? 'Пристрій обирає ПК столу'
                                         : printer.transport === 'tcp'
-                                          ? `Адреса ${printer.address ?? '—'}, порт 9100`
+                                          ? `Адреса ${printer.address ?? '-'}, порт 9100`
                                           : `Серійний ${printer.usb_serial} · ${printer.device_fallback}`}
                                 </span>
                                 {printer.probe && (
@@ -581,7 +581,7 @@ export default function PrintersTab() {
                         Що на якому принтері друкується
                     </h3>
                     <p className="mb-4 text-sm text-ink-muted">
-                        Кожен принтер має свій рулон. Наклейка, надрукована не на тому рулоні, —
+                        Кожен принтер має свій рулон. Наклейка, надрукована не на тому рулоні, -
                         зіпсований рулон, а не врятований друк.
                     </p>
                     <div className="flex flex-col gap-4">
@@ -707,7 +707,7 @@ export default function PrintersTab() {
 
                     {editing?.transport === 'agent' ? (
                         <p className="m-0 text-sm text-ink-muted">
-                            Пристрій і серійний номер обирає ПК столу — тут їх не змінюють. Змінюйте
+                            Пристрій і серійний номер обирає ПК столу - тут їх не змінюють. Змінюйте
                             розмір рулону, насиченість і швидкість.
                         </p>
                     ) : editing?.transport === 'tcp' ? (
@@ -718,7 +718,7 @@ export default function PrintersTab() {
                             autoComplete="off"
                             onChange={(e) => setAddress(e.target.value)}
                             placeholder="192.168.0.60"
-                            hint="Нова адреса — лише якщо принтер отримав її на роутері. Друк піде на неї одразу після «Зберегти»."
+                            hint="Нова адреса - лише якщо принтер отримав її на роутері. Друк піде на неї одразу після «Зберегти»."
                         />
                     ) : (
                         <Input
@@ -756,7 +756,7 @@ export default function PrintersTab() {
                             {discovered && discovered.length > 1 && (
                                 <div className="flex flex-col gap-2">
                                     <p className="m-0 text-sm text-ink-muted">
-                                        Знайдено кілька нових — оберіть серійник цього принтера:
+                                        Знайдено кілька нових - оберіть серійник цього принтера:
                                     </p>
                                     <div className="flex flex-wrap gap-2">
                                         {discovered.map((p) => (
@@ -786,7 +786,7 @@ export default function PrintersTab() {
                                 setDraft({ ...draft, device_fallback: e.target.value })
                             }
                             placeholder="MOCK"
-                            hint="MOCK — друк лише емулюється"
+                            hint="MOCK - друк лише емулюється"
                         />
                     )}
 
@@ -835,7 +835,7 @@ export default function PrintersTab() {
                             onChange={(e) =>
                                 setDraft({ ...draft, darkness: clampNumber(e.target.value, 0, 20) })
                             }
-                            hint="0–20"
+                            hint="0-20"
                         />
                         <Input
                             label="Швидкість"
@@ -845,7 +845,7 @@ export default function PrintersTab() {
                             onChange={(e) =>
                                 setDraft({ ...draft, speed: clampNumber(e.target.value, 1, 10) })
                             }
-                            hint="1–10"
+                            hint="1-10"
                         />
                     </div>
 
@@ -858,7 +858,7 @@ export default function PrintersTab() {
 
                     <Switch
                         label="Інвертувати малюнок"
-                        description="Якщо тестова наклейка вийшла суцільно чорною — увімкніть"
+                        description="Якщо тестова наклейка вийшла суцільно чорною - увімкніть"
                         checked={draft.graphic_invert}
                         onChange={(on) => setDraft({ ...draft, graphic_invert: on })}
                     />
@@ -880,7 +880,7 @@ export default function PrintersTab() {
                             <p className="m-0 max-w-prose text-sm text-ink">
                                 Спершу надрукуйте одну наклейку малюнком і подивіться: поля з усіх
                                 боків однакові, літери чіткі, нічого не обрізано. Вийшла суцільно
-                                чорна — увімкніть «Інвертувати малюнок». Тоді натисніть «Зберегти».
+                                чорна - увімкніть «Інвертувати малюнок». Тоді натисніть «Зберегти».
                             </p>
                             {editing ? (
                                 <Button
@@ -938,7 +938,7 @@ export default function PrintersTab() {
                         )}
                         {editing?.is_builtin && (
                             <span className="self-center text-xs text-ink-subtle">
-                                Вбудований принтер — його можна вимкнути, але не видалити.
+                                Вбудований принтер - його можна вимкнути, але не видалити.
                             </span>
                         )}
                     </div>

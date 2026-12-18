@@ -98,7 +98,7 @@ export default function StockPanel({
                 </div>
                 {canWrite && !canTransfer && (
                     <p className="m-0 text-sm text-ink-muted">
-                        «Перемістити» запрацює, коли буде другий склад — додайте його на вкладці
+                        «Перемістити» запрацює, коли буде другий склад - додайте його на вкладці
                         «Склади».
                     </p>
                 )}
@@ -169,7 +169,7 @@ export default function StockPanel({
                                             {mat.name}
                                         </th>
                                         <td className="px-3 py-2 text-ink-muted">
-                                            {mat.kind ? (kindLabel.get(mat.kind) ?? mat.kind) : '—'}
+                                            {mat.kind ? (kindLabel.get(mat.kind) ?? mat.kind) : '-'}
                                         </td>
                                         <td className="px-3 py-2 text-ink-muted">{mat.unit}</td>
                                         {warehouses.map((w) => (

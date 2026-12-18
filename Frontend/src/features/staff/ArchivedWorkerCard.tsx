@@ -171,14 +171,14 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
                             <>
                                 Стажування не пройдено {formatStamp(data.archived_at)}
                                 {data.archived_by ? ` · ${data.archived_by}` : ''}. Табельний номер{' '}
-                                {data.unique_code} закріплений за цією людиною назавжди — новачку
+                                {data.unique_code} закріплений за цією людиною назавжди - новачку
                                 його видати не можна.
                             </>
                         ) : (
                             <>
                                 В архіві з {formatStamp(data.archived_at)}
                                 {data.archived_by ? ` · ${data.archived_by}` : ''}. Табельний номер{' '}
-                                {data.unique_code} закріплений за цією людиною назавжди — новачку
+                                {data.unique_code} закріплений за цією людиною назавжди - новачку
                                 його видати не можна.
                             </>
                         )}

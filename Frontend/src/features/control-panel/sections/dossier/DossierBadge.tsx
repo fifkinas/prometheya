@@ -78,7 +78,7 @@ export default function DossierBadge({ workerId, fullName }: DossierBadgeProps) 
     const askRevoke = async () => {
         const ok = await confirm({
             title: 'Бейдж загублено?',
-            message: `Бейдж ${fullName} перестане діяти зараз. Сісти за стіл бейджем можна буде лише з новим — «Видати новий бейдж».`,
+            message: `Бейдж ${fullName} перестане діяти зараз. Сісти за стіл бейджем можна буде лише з новим - «Видати новий бейдж».`,
             confirmLabel: 'Вимкнути бейдж',
             danger: true,
         });

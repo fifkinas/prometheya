@@ -51,7 +51,7 @@ export default function NameFitLine({
             <details>
                 <summary className="flex cursor-pointer items-center gap-1.5 font-semibold">
                     <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0 text-warning" />
-                    {cure ? `${count} — ${CURE_WORDS[cure]}` : count}
+                    {cure ? `${count} - ${CURE_WORDS[cure]}` : count}
                 </summary>
                 <ul className="mt-2 flex flex-col gap-1">
                     {names.map((card) => (

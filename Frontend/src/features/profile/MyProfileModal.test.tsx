@@ -434,7 +434,7 @@ describe('MyProfileModal Telegram', () => {
         renderModal();
 
         expect(
-            await screen.findByText("Telegram відв'язано разом із телефоном — підключіть знову"),
+            await screen.findByText("Telegram відв'язано разом із телефоном - підключіть знову"),
         ).toBeInTheDocument();
         expect(screen.queryByText('Telegram не підключено.')).toBeNull();
         expect(screen.getByRole('button', { name: 'Підключити Telegram' })).toBeInTheDocument();

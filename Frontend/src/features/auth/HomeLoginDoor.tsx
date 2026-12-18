@@ -151,7 +151,7 @@ export function HomeLoginDoor({
                     role="status"
                     className="mb-6 text-center text-base leading-relaxed text-ink-muted"
                 >
-                    {`Запит надіслано о ${formatKyivMoment(pending.sentAt)}. Натисніть «Так, це я» в чаті з ботом — кабінет відкриється тут сам. Запит діє 5 хвилин.`}
+                    {`Запит надіслано о ${formatKyivMoment(pending.sentAt)}. Натисніть «Так, це я» в чаті з ботом - кабінет відкриється тут сам. Запит діє 5 хвилин.`}
                 </p>
                 <Button variant="ghost" className="w-full" onClick={() => backToForm(null)}>
                     <ArrowLeft size={16} aria-hidden="true" />

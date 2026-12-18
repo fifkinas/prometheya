@@ -120,7 +120,7 @@ function ServerGroup({
                                 </span>
                                 <span className="text-sm text-ink-muted">
                                     Сервер його бачить, але нічого на нього не друкує. Картку з
-                                    рулоном створюють у «Принтери» — там він стоїть із кнопкою
+                                    рулоном створюють у «Принтери» - там він стоїть із кнопкою
                                     «Створити картку».
                                 </span>
                                 {onOpenPrinters && (
@@ -243,7 +243,7 @@ export default function DevicesTab({
             <Card padding="lg" className="min-w-0">
                 <CardHeader
                     title="Пристрої цеху"
-                    subtitle="Кожен ПК столу і все, що в нього підключено. ПК повідомляє про себе сам кожні 25 секунд — серійні номери і порти нікому не треба вводити."
+                    subtitle="Кожен ПК столу і все, що в нього підключено. ПК повідомляє про себе сам кожні 25 секунд - серійні номери і порти нікому не треба вводити."
                     action={onOpenPrinters && <OpenPrinters onOpen={onOpenPrinters} />}
                 />
                 {onOpenPrinters && (

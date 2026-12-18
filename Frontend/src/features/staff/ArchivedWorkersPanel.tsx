@@ -144,7 +144,7 @@ export default function ArchivedWorkersPanel({
                 )}
                 <p className="text-sm leading-relaxed text-ink-muted">
                     Ці люди більше не працюють, але їхні табельні номери закріплені за ними назавжди
-                    — видати такий номер новачку не можна.
+                    - видати такий номер новачку не можна.
                 </p>
 
                 <Input
@@ -170,7 +170,7 @@ export default function ArchivedWorkersPanel({
                 {!isLoading && archived.length > 0 && found.length === 0 && (
                     <EmptyState
                         title="Нікого не знайдено"
-                        description={`За запитом «${query.trim()}» в архіві немає нікого. В архіві ${String(archived.length)} — спробуйте частину прізвища або номер.`}
+                        description={`За запитом «${query.trim()}» в архіві немає нікого. В архіві ${String(archived.length)} - спробуйте частину прізвища або номер.`}
                     />
                 )}
 

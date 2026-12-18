@@ -48,7 +48,7 @@ vi.mock('@/api/production.api', async (importOriginal) => {
 });
 
 const WAKE = 'Увімкнути ПК';
-const SENT = 'Сигнал надіслано о 22:15 — із сервера. ПК вмикається до двох хвилин.';
+const SENT = 'Сигнал надіслано о 22:15 - із сервера. ПК вмикається до двох хвилин.';
 
 function Harness({ pc }: { pc: StationPc }) {
     const actions = usePcActions();
@@ -84,8 +84,8 @@ describe('the readiness line', () => {
     it.each([
         ['armed', 'Вмикання по мережі: готове'],
         ['off', 'Вмикання по мережі: не налаштоване'],
-        ['unknown', 'Вмикання по мережі: невідомо — ПК цього не повідомив'],
-        ['old_agent', 'Вмикання по мережі: невідомо — це показує агент від 1.2'],
+        ['unknown', 'Вмикання по мережі: невідомо - ПК цього не повідомив'],
+        ['old_agent', 'Вмикання по мережі: невідомо - це показує агент від 1.2'],
     ] as const)('%s reads «%s»', (ready, text) => {
         renderRow(stationPc({ wake_ready: ready }));
         expect(screen.getByText(text)).toBeInTheDocument();
@@ -110,7 +110,7 @@ describe('the button', () => {
 
     it('is disabled with the reason beside it where it cannot work', () => {
         const reason =
-            'ПК «Збирання 1» ще не повідомляв свою мережеву адресу — перший раз його вмикають кнопкою на корпусі.';
+            'ПК «Збирання 1» ще не повідомляв свою мережеву адресу - перший раз його вмикають кнопкою на корпусі.';
         renderRow(silent({ wake_ready: 'old_agent', agent_version: '1.1', wake_blocked: reason }));
 
         const button = screen.getByRole('button', { name: WAKE });
@@ -131,7 +131,7 @@ describe('the button', () => {
     });
 
     it('a refused press says the sentence and reports nothing done', async () => {
-        const refusal = 'Сигнал уже надіслано о 22:15 — зачекайте хвилину.';
+        const refusal = 'Сигнал уже надіслано о 22:15 - зачекайте хвилину.';
         vi.mocked(devicesApi.wakePc).mockRejectedValue(new ApiError(409, { detail: refusal }));
         const user = userEvent.setup();
         renderRow(silent());
@@ -177,7 +177,7 @@ describe('the row after a press', () => {
         unmount();
 
         const silence =
-            'ПК «Збирання 1» не відповів на сигнал о 22:15 — перевірте живлення і мережевий кабель.';
+            'ПК «Збирання 1» не відповів на сигнал о 22:15 - перевірте живлення і мережевий кабель.';
         renderRow(
             silent({
                 wake: {

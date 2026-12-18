@@ -91,7 +91,7 @@ export default function RecreditRunModal({ table, run, onClose }: RecreditRunMod
     const [preview, setPreview] = useState<{ key: string; result: RecreditRunResult } | null>(null);
     const [done, setDone] = useState<RecreditRunResult | null>(null);
 
-    const label = table.workplace_label ?? table.workplace_code ?? '—';
+    const label = table.workplace_label ?? table.workplace_code ?? '-';
     const text = cleanReason(reason);
     const length = text.length;
     const reasonOk = length >= REASON_MIN && length <= REASON_MAX;
@@ -129,7 +129,7 @@ export default function RecreditRunModal({ table, run, onClose }: RecreditRunMod
                 onClose={onClose}
                 size="lg"
                 title={`Нічиї скани столу «${label}»`}
-                description={`${kyivDate(run.start)}, ${from}–${to}`}
+                description={`${kyivDate(run.start)}, ${from}-${to}`}
                 footer={
                     <div className="flex justify-end">
                         <Button onClick={onClose}>Закрити</Button>
@@ -139,12 +139,12 @@ export default function RecreditRunModal({ table, run, onClose }: RecreditRunMod
                 <div className="flex flex-col gap-3">
                     <p className="m-0 text-sm font-semibold text-ink">
                         {done.credited > 0
-                            ? `Зараховано ${scans(done.credited)}: ${done.to_worker_name ?? ''}. Запис — у журналі й під кожним скануванням.`
+                            ? `Зараховано ${scans(done.credited)}: ${done.to_worker_name ?? ''}. Запис - у журналі й під кожним скануванням.`
                             : 'Жодного скану не зараховано.'}
                     </p>
                     {done.refused > 0 && (
                         <p className="m-0 text-sm text-warning">
-                            {`Не зараховано ${scans(done.refused)} — вони лишилися нічиїми. Причина — біля кожного.`}
+                            {`Не зараховано ${scans(done.refused)} - вони лишилися нічиїми. Причина - біля кожного.`}
                         </p>
                     )}
                     <VerdictList result={done} done />
@@ -159,7 +159,7 @@ export default function RecreditRunModal({ table, run, onClose }: RecreditRunMod
             onClose={onClose}
             size="lg"
             title={`Нічиї скани столу «${label}»`}
-            description={`${kyivDate(run.start)}: ${scans(run.count)} без людини за столом — ${stagesLine(run.stages)}.`}
+            description={`${kyivDate(run.start)}: ${scans(run.count)} без людини за столом - ${stagesLine(run.stages)}.`}
             footer={
                 <div className="flex flex-wrap justify-end gap-2">
                     <Button variant="ghost" onClick={onClose}>
@@ -200,7 +200,7 @@ export default function RecreditRunModal({ table, run, onClose }: RecreditRunMod
                             type="time"
                             label="До"
                             value={to}
-                            error={timesOk ? undefined : 'Кінець — не раніше початку'}
+                            error={timesOk ? undefined : 'Кінець - не раніше початку'}
                             onChange={(e) => setTo(e.target.value)}
                         />
                     </div>
@@ -251,7 +251,7 @@ export default function RecreditRunModal({ table, run, onClose }: RecreditRunMod
                 )}
                 {!fresh && chosen && (
                     <p className="m-0 text-sm text-ink-muted">
-                        {`«Переглянути» покаже кожен скан: чи зарахується він людині ${chosen.full_name}, а якщо ні — чому.`}
+                        {`«Переглянути» покаже кожен скан: чи зарахується він людині ${chosen.full_name}, а якщо ні - чому.`}
                     </p>
                 )}
                 {look.isError && (

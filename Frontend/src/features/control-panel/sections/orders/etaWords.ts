@@ -76,7 +76,7 @@ export function etaSentence(eta: OrderEta): string {
     if (eta.state === 'unknown') {
         return `Термін ще не порахувати: темп ${WORK_STAGE_WORDS[eta.unknown_stage]} ще не виміряно`;
     }
-    return `≈ ${durationWords(eta.hours)} — до ${formatFullDate(eta.at)} · вузьке місце — ${
+    return `≈ ${durationWords(eta.hours)} - до ${formatFullDate(eta.at)} · вузьке місце - ${
         WORK_STAGE_WORDS[eta.bottleneck]
     }`;
 }

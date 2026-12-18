@@ -74,7 +74,7 @@ export function phoneError(raw: string): string | null {
 
     const tail = subscriberDigits(digits);
     if (tail.length !== PHONE_DIGITS) {
-        return `Введіть ${PHONE_DIGITS} цифр після ${PHONE_PREFIX} — зараз ${tail.length}`;
+        return `Введіть ${PHONE_DIGITS} цифр після ${PHONE_PREFIX} - зараз ${tail.length}`;
     }
     return null;
 }

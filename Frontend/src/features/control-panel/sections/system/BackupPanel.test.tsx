@@ -33,7 +33,7 @@ const RULES = {
 
 // The backend's sentence (heartbeat.VAULT_COPY_NOT_CONFIGURED), as the card receives it.
 const VAULT_NOT_CONFIGURED =
-    'Копії сховища паролів не налаштовано: немає ключа VAULT_BACKUP_PUBLIC_KEY. Крок Ш-15 — ключ на резервному боксі, його відкритий рядок у змінну GitHub, деплой.';
+    'Копії сховища паролів не налаштовано: немає ключа VAULT_BACKUP_PUBLIC_KEY. Крок Ш-15 - ключ на резервному боксі, його відкритий рядок у змінну GitHub, деплой.';
 
 const NO_KEY =
     'BACKUP_ENCRYPTION_KEY не задано. Бекап скасовано: без ключа дамп з ПІБ, телефонами, хешами PIN і ставками поїхав би на Google Drive у відкритому вигляді.';
@@ -74,17 +74,17 @@ describe('BackupPanel («И-1»: four states, no spinner)', () => {
 
         expect(
             await screen.findByText(
-                'Остання копія невідома: у Redis немає запису про жодну копію — так буває після перезапуску сервера і до першої копії. Звіт про кожну копію за розкладом (04:00 і 18:10) приходить у Telegram.',
+                'Остання копія невідома: у Redis немає запису про жодну копію - так буває після перезапуску сервера і до першої копії. Звіт про кожну копію за розкладом (04:00 і 18:10) приходить у Telegram.',
             ),
         ).toBeInTheDocument();
         // The rules in words, from the server's own numbers.
-        expect(screen.getByText('За розкладом — щодня о 04:00 і 18:10.')).toBeInTheDocument();
+        expect(screen.getByText('За розкладом - щодня о 04:00 і 18:10.')).toBeInTheDocument();
         expect(
             screen.getByText('На Диску зберігається 30 днів, не менше 7 копій.'),
         ).toBeInTheDocument();
         expect(
             screen.getByText(
-                'Старіші копії переносяться в кошик Диску — Google видаляє їх звідти через 30 днів.',
+                'Старіші копії переносяться в кошик Диску - Google видаляє їх звідти через 30 днів.',
             ),
         ).toBeInTheDocument();
     });
@@ -198,7 +198,7 @@ describe('the Drive identity («И-7a»): which credential the uploads use', () 
         renderPanel();
 
         expect(
-            await screen.findByText('Google Диск: особистий токен (застарілий спосіб — див. И-7)'),
+            await screen.findByText('Google Диск: особистий токен (застарілий спосіб - див. И-7)'),
         ).toBeInTheDocument();
     });
 
@@ -210,7 +210,7 @@ describe('the Drive identity («И-7a»): which credential the uploads use', () 
 
         expect(
             await screen.findByText(
-                'Google Диск: облікових даних немає — копії на Диск не завантажаться, доки ключ не вставлено в секрет GDRIVE_SERVICE_ACCOUNT_JSON і не зроблено деплой.',
+                'Google Диск: облікових даних немає - копії на Диск не завантажаться, доки ключ не вставлено в секрет GDRIVE_SERVICE_ACCOUNT_JSON і не зроблено деплой.',
             ),
         ).toBeInTheDocument();
     });
@@ -223,7 +223,7 @@ describe('the Drive identity («И-7a»): which credential the uploads use', () 
 
         expect(
             await screen.findByText(
-                'Google Диск: файл ключа сервісного акаунта не читається — вставте ключ у секрет GDRIVE_SERVICE_ACCOUNT_JSON заново і зробіть деплой.',
+                'Google Диск: файл ключа сервісного акаунта не читається - вставте ключ у секрет GDRIVE_SERVICE_ACCOUNT_JSON заново і зробіть деплой.',
             ),
         ).toBeInTheDocument();
         expect(screen.queryByText(/сервісний акаунт null/)).not.toBeInTheDocument();
@@ -308,7 +308,7 @@ describe('the two buttons', () => {
         vi.mocked(directorApi.getBackupState).mockResolvedValue(state({}));
         vi.mocked(directorApi.runBackupNow).mockRejectedValue(
             new ApiError(409, {
-                detail: 'Копія вже створюється — почав Програміст о 23:41',
+                detail: 'Копія вже створюється - почав Програміст о 23:41',
             }),
         );
         renderPanel();
@@ -317,7 +317,7 @@ describe('the two buttons', () => {
         await user.click(await screen.findByRole('button', { name: 'Зробити копію зараз' }));
 
         expect(
-            await screen.findByText('Копія вже створюється — почав Програміст о 23:41'),
+            await screen.findByText('Копія вже створюється - почав Програміст о 23:41'),
         ).toBeInTheDocument();
         expect(screen.queryByText(/Копію запущено/)).not.toBeInTheDocument();
     });

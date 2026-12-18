@@ -358,7 +358,7 @@ describe('OrderPage', () => {
             await screen.findByText('Готовність рахується за етапом «Збірка».'),
         ).toBeInTheDocument();
         // The quarter-a-stage sentence is not true of this route.
-        expect(screen.queryByText(/Кожен етап — чверть пакета/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/Кожен етап - чверть пакета/)).not.toBeInTheDocument();
     });
 
     it('«ЗВ-2a»: a short route names every stage it scans, and the thin bar sits on each article', async () => {
@@ -406,7 +406,7 @@ describe('OrderPage', () => {
 
     it('«ЗВ-0a»: the full route keeps the old page, with no stage line', async () => {
         renderPage(orderDetail({ percent: 0 }));
-        expect(await screen.findByText(/Кожен етап — чверть пакета/)).toBeInTheDocument();
+        expect(await screen.findByText(/Кожен етап - чверть пакета/)).toBeInTheDocument();
         expect(screen.queryByText(/Готовність рахується за етапом/)).not.toBeInTheDocument();
     });
 

@@ -46,7 +46,7 @@ export default function FloorFrame({
                 станом на {asOf}
                 {live.isError && (
                     <span className="ml-2 font-semibold text-warning">
-                        Сервер не відповів — показано дані на {asOf}
+                        Сервер не відповів - показано дані на {asOf}
                     </span>
                 )}
             </p>

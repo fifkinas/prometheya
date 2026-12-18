@@ -64,9 +64,9 @@ beforeEach(() => {
 
 describe('WorkBreaksCard («ХК-7»)', () => {
     it('says a break in one line', () => {
-        expect(breakLine(row({}))).toBe('10:20–10:25 · Перерва · щодня · віднімається');
-        expect(breakLine(row({ deducted: false, days_label: 'пн–пт' }))).toBe(
-            '10:20–10:25 · Перерва · пн–пт · не віднімається',
+        expect(breakLine(row({}))).toBe('10:20-10:25 · Перерва · щодня · віднімається');
+        expect(breakLine(row({ deducted: false, days_label: 'пн-пт' }))).toBe(
+            '10:20-10:25 · Перерва · пн-пт · не віднімається',
         );
     });
 
@@ -74,15 +74,15 @@ describe('WorkBreaksCard («ХК-7»)', () => {
         vi.mocked(doorApi.getBreaks).mockResolvedValue(LIST);
         renderCard();
 
-        const first = await screen.findByText('10:20–10:25 · Перерва · щодня · віднімається');
-        const lunch = screen.getByText('12:00–12:40 · Обід · щодня · віднімається');
+        const first = await screen.findByText('10:20-10:25 · Перерва · щодня · віднімається');
+        const lunch = screen.getByText('12:00-12:40 · Обід · щодня · віднімається');
         expect(
             first.compareDocumentPosition(lunch) & Node.DOCUMENT_POSITION_FOLLOWING,
         ).toBeTruthy();
         expect(
             screen.getByText('Перерв на день: 45 хв, з них віднімається 45 хв'),
         ).toBeInTheDocument();
-        expect(screen.getByText('Оголошення перерв — на вкладці «Звук»')).toBeInTheDocument();
+        expect(screen.getByText('Оголошення перерв - на вкладці «Звук»')).toBeInTheDocument();
 
         expect(screen.queryByText(/Стара/)).not.toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Колишні перерви (1)' }));
@@ -115,7 +115,7 @@ describe('WorkBreaksCard («ХК-7»)', () => {
     it('adds a break with the chosen days and says the server’s refusal', async () => {
         vi.mocked(doorApi.getBreaks).mockResolvedValue(LIST);
         vi.mocked(doorApi.addBreak).mockRejectedValue(
-            new Error('Перерва 10:20–10:25 перетинається з «Перерва»'),
+            new Error('Перерва 10:20-10:25 перетинається з «Перерва»'),
         );
         renderCard();
 
@@ -140,7 +140,7 @@ describe('WorkBreaksCard («ХК-7»)', () => {
             deducted: false,
         });
         expect(
-            await screen.findByText('Перерва 10:20–10:25 перетинається з «Перерва»'),
+            await screen.findByText('Перерва 10:20-10:25 перетинається з «Перерва»'),
         ).toBeInTheDocument();
         // The refused break stays in the form, not cleared as if it were saved.
         expect(screen.getByLabelText('Назва')).toHaveValue('Чай');

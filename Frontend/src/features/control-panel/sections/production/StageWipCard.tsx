@@ -47,7 +47,7 @@ function Cell({
     onOpen: (rack: RackChoice) => void;
 }) {
     const value = row[stage];
-    if (value === 0) return <span className="text-ink-subtle">—</span>;
+    if (value === 0) return <span className="text-ink-subtle">-</span>;
     if (stage === 'defect') {
         return (
             <Badge tone="danger" size="sm">

@@ -64,7 +64,7 @@ describe('ComponentsEditor — the cells line («Ж-10» E4)', () => {
         const onChange = draw([{ material_id: 7, quantity: '1,5' }], LINKED);
 
         expect(
-            screen.getByText('Елементи EVE50E — 18 шт на виріб (за артикулом 6S3P)'),
+            screen.getByText('Елементи EVE50E - 18 шт на виріб (за артикулом 6S3P)'),
         ).toBeInTheDocument();
         expect(screen.queryByText(/Задано вручну/)).not.toBeInTheDocument();
 

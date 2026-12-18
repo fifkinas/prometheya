@@ -29,7 +29,7 @@ describe('refusalLine', () => {
                 by_reason: { duplicate: 3, stage: 2, badge: 1 },
             }),
         ).toEqual({
-            text: 'відмов сьогодні: 6 — дублікат 3, не той етап 2, бейдж не діє 1',
+            text: 'відмов сьогодні: 6 - дублікат 3, не той етап 2, бейдж не діє 1',
             unavailable: false,
         });
     });

@@ -85,7 +85,7 @@ function commandConfirm(pc: StationPc, kind: PcCommandKind): { title: string; me
         message:
             'ПК вимкнеться і ввімкнеться знову. ' +
             (who
-                ? `Поки він завантажується, ${who} ${all.length === 1 ? 'не працює' : 'не працюють'} — ні сканування, ні етикеток. `
+                ? `Поки він завантажується, ${who} ${all.length === 1 ? 'не працює' : 'не працюють'} - ні сканування, ні етикеток. `
                 : 'Поки він завантажується, з нього нічого не працює. ') +
             'Якщо на ПК саме друкуються етикетки, сервер команду не надішле і скаже чому.',
     };
@@ -506,14 +506,14 @@ export default function PcGroup({
                 <h4 className="m-0 text-sm font-semibold text-ink">Підключено</h4>
                 {!pc.agent_version ? (
                     <p className="m-0 mt-1 text-sm text-ink-muted">
-                        ПК ще не виходив на зв&apos;язок — пристрої з&apos;являться після
+                        ПК ще не виходив на зв&apos;язок - пристрої з&apos;являться після
                         реєстрації.
                     </p>
                 ) : !pc.reports_devices ? (
                     // A 1.0 agent reports its one printer and nothing else; an
                     // empty list here would read as «nothing is plugged in».
                     <p className="m-0 mt-1 text-sm font-semibold text-warning">
-                        Агент {pc.agent_version} не повідомляє про пристрої. Оновіть його до 1.1 —
+                        Агент {pc.agent_version} не повідомляє про пристрої. Оновіть його до 1.1 -
                         запустіть bootstrap.sh на цьому ПК ще раз.
                     </p>
                 ) : pc.devices.length === 0 ? (

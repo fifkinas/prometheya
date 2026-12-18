@@ -107,7 +107,7 @@ export default function TabletPinBlock() {
             </form>
             <p className="m-0 text-sm text-ink-muted">
                 Планшет, який у цей час не на зв'язку, відкриватиметься попереднім PIN, доки не
-                вийде на зв'язок — запам'ятайте обидва.
+                вийде на зв'язок - запам'ятайте обидва.
             </p>
         </section>
     );

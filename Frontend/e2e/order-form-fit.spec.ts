@@ -685,7 +685,7 @@ test.describe('the new form', () => {
                 await expect(page.getByText(/^Перед ним у черзі: №\s38, №\s40/)).toBeVisible();
                 if (kind === 'late')
                     await expect(
-                        page.getByText(/Найближчий термін без запізнень — 10\.12/).first(),
+                        page.getByText(/Найближчий термін без запізнень - 10\.12/).first(),
                     ).toBeVisible();
                 else
                     await expect(
@@ -712,7 +712,7 @@ test.describe('the new form', () => {
             await search.fill('3s');
             const options = page.getByRole('listbox').getByRole('option');
             await expect(options.first()).toHaveAttribute('aria-selected', 'true');
-            await expect(page.getByText(/^Очікуйте — рахуємо/)).toBeVisible({ timeout: 5000 });
+            await expect(page.getByText(/^Очікуйте - рахуємо/)).toBeVisible({ timeout: 5000 });
             const names = await options.evaluateAll((els) =>
                 els.map((el) => (el.textContent ?? '').trim().slice(0, 60)),
             );
@@ -741,7 +741,7 @@ test.describe('the new form', () => {
                 `smallest text: ${m.smallest.size}px «${m.smallest.text}»`,
                 `matches of «3s»: ${names.join(' | ')}`,
                 `rows: ${rows.join(' | ')}`,
-                'answer: «Очікуйте — рахуємо комплектуючі й перевіряємо склад…» (check held)',
+                'answer: «Очікуйте - рахуємо комплектуючі й перевіряємо склад…» (check held)',
             ]);
             await page.screenshot({ path: path.join(OUT, `search-${width.name}.png`) });
         });
@@ -883,7 +883,7 @@ test.describe('the new form', () => {
             await expect(kept).toContainText('Чернетка від 25.11 12:05');
             await expect(kept).toContainText('Файли доведеться вибрати знову');
             await expect(kept).toContainText(
-                'PRO-2S1P-18650-OLD більше не замовляється — рядок пропущено',
+                'PRO-2S1P-18650-OLD більше не замовляється - рядок пропущено',
             );
             // The plant is asked 600 ms after the form opens with lines.
             await expect(page.getByText('Складу вистачає').first()).toBeVisible();
@@ -1032,7 +1032,7 @@ test.describe('the new form', () => {
             await field.fill('31.02.2026');
             await field.blur();
             await expect(
-                page.getByText('Дата — день.місяць.рік, наприклад 12.12.2026'),
+                page.getByText('Дата - день.місяць.рік, наприклад 12.12.2026'),
             ).toBeVisible();
             let posted = 0;
             page.on('request', (request) => {

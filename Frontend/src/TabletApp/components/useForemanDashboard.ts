@@ -56,7 +56,7 @@ export const LINGER_MS = 1200;
  * not. Both numbers are the server's answer, never counted here.
  */
 export const handInSentence = (handedIn: number, leftOut: number): string =>
-    `Зміну здано: відміток — ${handedIn}. Типових рядків, які не пішли у звіт, — ${leftOut}.`;
+    `Зміну здано: відміток - ${handedIn}. Типових рядків, які не пішли у звіт, - ${leftOut}.`;
 
 /**
  * How long a supervisor's book waits after the last settled mark before it
@@ -284,7 +284,7 @@ export function useForemanDashboard({
     const refuseIfLocked = useCallback(
         (workerId: number) => {
             if (!attendance[workerId]?.lockedAt) return false;
-            showStatus('Відмітку закріпило керівництво — змінити не можна', 'warning');
+            showStatus('Відмітку закріпило керівництво - змінити не можна', 'warning');
             return true;
         },
         [attendance, showStatus],
@@ -356,7 +356,7 @@ export function useForemanDashboard({
         (workerId: number) => {
             if (!currentShiftId || refuseIfLocked(workerId)) return;
             if (shiftStatus === 'closed' || shiftStatus === 'exported') {
-                showStatus('Зміну вже здано — спершу відкличте звіт', 'warning');
+                showStatus('Зміну вже здано - спершу відкличте звіт', 'warning');
                 return;
             }
             queryClient.setQueryData<CurrentShift>(foremanKeys.currentShift(), (oldData) =>
@@ -398,14 +398,14 @@ export function useForemanDashboard({
     const markEverybodyPresent = useCallback(() => {
         if (!currentShiftId) return;
         if (shiftStatus === 'closed' || shiftStatus === 'exported') {
-            showStatus('Зміну вже здано — спершу відкличте звіт', 'warning');
+            showStatus('Зміну вже здано - спершу відкличте звіт', 'warning');
             return;
         }
         void (async () => {
             const ok = await confirm({
                 title: 'Скинути явку?',
                 message:
-                    'Усі працівники стануть присутніми по 9 годин — уже проставлені години ' +
+                    'Усі працівники стануть присутніми по 9 годин - уже проставлені години ' +
                     'та відсутності буде перезаписано. Вашу власну відмітку і ті, що ' +
                     'закріпило керівництво, це не чіпає.',
                 confirmLabel: 'Скинути явку',
@@ -472,7 +472,7 @@ export function useForemanDashboard({
                 try {
                     await reopenShiftMut.mutateAsync(payload.shiftId);
                     updateAttMut.mutate(payload, markOptions);
-                    showStatus('Звіт відкликано — не забудьте здати його знову', 'warning');
+                    showStatus('Звіт відкликано - не забудьте здати його знову', 'warning');
                 } catch (e) {
                     showStatus(
                         e instanceof Error ? e.message : 'Не вдалося відкликати звіт',
@@ -547,9 +547,9 @@ export function useForemanDashboard({
      */
     const applyToMany = useCallback(
         async (ids: number[], choice: BatchChoice): Promise<BatchOutcome> => {
-            if (!currentShiftId) return { refused: 'Зміну ще не відкрито — оновіть сторінку' };
+            if (!currentShiftId) return { refused: 'Зміну ще не відкрито - оновіть сторінку' };
             if (shiftStatus === 'closed' || shiftStatus === 'exported') {
-                return { refused: 'Зміну вже здано — спершу відкличте звіт' };
+                return { refused: 'Зміну вже здано - спершу відкличте звіт' };
             }
             const open = ids.filter((id) => !attendance[id]?.lockedAt);
             const writes: Promise<unknown>[] = [];

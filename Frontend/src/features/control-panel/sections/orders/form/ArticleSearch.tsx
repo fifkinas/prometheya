@@ -52,7 +52,7 @@ export default function ArticleSearch({
             error={error}
             onBlur={onBlur}
             empty={`Нічого не знайдено за «${value.trim()}». Картки виробів створює завод у «Батареї».`}
-            footer={inline ? undefined : '↑ ↓ — вибір · Enter — додати · Esc — закрити'}
+            footer={inline ? undefined : '↑ ↓ - вибір · Enter - додати · Esc - закрити'}
             renderOption={(article) => (
                 <span className="flex items-center gap-3">
                     <CatalogThumb
@@ -79,13 +79,13 @@ export default function ArticleSearch({
                         </span>
                         {inline && taken.has(article.id) && (
                             <span className="text-[13px] text-ink-muted sm:text-xs">
-                                уже в замовленні · Enter — до кількості
+                                уже в замовленні · Enter - до кількості
                             </span>
                         )}
                     </span>
                     {!inline && taken.has(article.id) && (
                         <span className="shrink-0 text-xs text-ink-muted">
-                            уже в замовленні · Enter — до кількості
+                            уже в замовленні · Enter - до кількості
                         </span>
                     )}
                 </span>

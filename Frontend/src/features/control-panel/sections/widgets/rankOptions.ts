@@ -30,7 +30,7 @@ export function rankOptions(
         const peers = namesByRank.get(rank) ?? [];
         options.push({
             value: String(rank),
-            label: peers.length ? `Рівень ${rank} — як «${peers.join('», «')}»` : `Рівень ${rank}`,
+            label: peers.length ? `Рівень ${rank} - як «${peers.join('», «')}»` : `Рівень ${rank}`,
             // Out of the viewer's reach, or below the floor a protected bundle
             // may not sink under.
             disabled: !canAssignRank(viewerRank, rank) || rank < floor,

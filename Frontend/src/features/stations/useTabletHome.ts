@@ -38,7 +38,7 @@ export type TabletHome =
 
 /** What an unbound tablet says, for the person standing in front of it. */
 export function unboundTabletText(name: string): string {
-    return `Планшет «${name}» ще не закріплений за столом — закріпіть його на «Пристрої → Планшети»`;
+    return `Планшет «${name}» ще не закріплений за столом - закріпіть його на «Пристрої → Планшети»`;
 }
 
 export function useTabletHome(): { home: TabletHome; askAgain: () => void } {

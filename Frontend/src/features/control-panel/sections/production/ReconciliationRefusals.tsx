@@ -21,7 +21,7 @@ export default function ReconciliationRefusals({
     if (!refusals.kept) {
         body = (
             <p className="text-sm text-ink-muted">
-                Відмови сканування зберігаються 7 днів — за цю дату їх уже немає.
+                Відмови сканування зберігаються 7 днів - за цю дату їх уже немає.
             </p>
         );
     } else if (!refusals.available) {

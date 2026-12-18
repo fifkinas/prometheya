@@ -92,7 +92,7 @@ export default function AddRollLayoutForm({
                 const roll = chosenRoll();
                 if (!roll) {
                     setError(
-                        `Ширина й висота рулону — цілі міліметри від ${ROLL_MIN_MM} до ${ROLL_MAX_MM}.`,
+                        `Ширина й висота рулону - цілі міліметри від ${ROLL_MIN_MM} до ${ROLL_MAX_MM}.`,
                     );
                     return;
                 }
@@ -125,7 +125,7 @@ export default function AddRollLayoutForm({
                         options={[
                             ...rolls.map((roll) => ({
                                 value: rollValue(roll),
-                                label: `${roll.w} × ${roll.h} — ${roll.printers
+                                label: `${roll.w} × ${roll.h} - ${roll.printers
                                     .map((printer) => printer.label_uk)
                                     .join(', ')}`,
                             })),

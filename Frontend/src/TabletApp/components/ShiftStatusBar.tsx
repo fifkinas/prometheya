@@ -70,7 +70,7 @@ const LOOKS: Record<LookKey, Look> = {
     },
     closed: {
         title: 'здана',
-        next: 'Звіт піде у зведення о 17:40. Щось виправити — спершу «Відкликати звіти».',
+        next: 'Звіт піде у зведення о 17:40. Щось виправити - спершу «Відкликати звіти».',
         icon: <CheckCircle2 size={18} aria-hidden="true" />,
         chip: 'bg-success/15 text-success',
         accent: 'text-success',
@@ -84,7 +84,7 @@ const LOOKS: Record<LookKey, Look> = {
     },
     exported: {
         title: 'вивантажена',
-        next: 'Табель уже на Google Drive. Правки — тільки через «Відкликати звіт», і тоді знадобиться нова корекція.',
+        next: 'Табель уже на Google Drive. Правки - тільки через «Відкликати звіт», і тоді знадобиться нова корекція.',
         icon: <CloudUpload size={18} aria-hidden="true" />,
         chip: 'bg-info/15 text-info',
         accent: 'text-info',

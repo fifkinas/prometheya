@@ -89,7 +89,7 @@ describe('LatestScanCard — the phone after a scan («У-4»)', () => {
         renderCard();
 
         expect(await screen.findByText('Перевірте: той самий виріб?')).toBeInTheDocument();
-        expect(screen.getByText(/^№ 41 — /)).toBeInTheDocument();
+        expect(screen.getByText(/^№ 41 - /)).toBeInTheDocument();
         expect(await screen.findByTestId('model-viewer')).toHaveTextContent(
             '/api/v1/catalog/battery/5/model3d?v=abc',
         );

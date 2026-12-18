@@ -80,7 +80,7 @@ export function NormSince({ task, changed, since, correction, value, onChange }:
                 onChange={(iso) => onChange(iso ?? '')}
                 hint={
                     chosen < today
-                        ? 'Виправлення заднім числом: дні з цієї дати перерахуються за новою нормою, раніші — ні'
+                        ? 'Виправлення заднім числом: дні з цієї дати перерахуються за новою нормою, раніші - ні'
                         : 'З сьогодні; минулі дні рахуються за старою нормою'
                 }
             />
@@ -119,7 +119,7 @@ export function NormHistory({ history }: NormHistoryProps) {
                         {row.valid_from === null
                             ? FROM_THE_START
                             : `з ${formatFullDate(row.valid_from)}`}{' '}
-                        — норма {NORM_TASK_LABEL[row.task]}{' '}
+                        - норма {NORM_TASK_LABEL[row.task]}{' '}
                         <span className="font-semibold">
                             {row.norm === null ? 'не задана' : `${row.norm} шт.`}
                         </span>

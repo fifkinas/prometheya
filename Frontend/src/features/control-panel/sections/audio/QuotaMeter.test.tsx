@@ -69,7 +69,7 @@ describe('QuotaMeter («К-N14»)', () => {
         renderMeter();
 
         expect(
-            await screen.findByText("Немає зв'язку з ElevenLabs — залишок невідомий"),
+            await screen.findByText("Немає зв'язку з ElevenLabs - залишок невідомий"),
         ).toBeInTheDocument();
         expect(screen.queryByRole('meter')).not.toBeInTheDocument();
     });

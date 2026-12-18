@@ -43,12 +43,12 @@ export function doorLine(door: Door | null | undefined): string | null {
         case 'revoke_waiting':
             // A leaver whose door is still open: nobody can yet say which way
             // takes it («ХК-1b»), and the card says so instead of a guess.
-            return 'Прохід: доступ ще не знято — спосіб визначить проба';
+            return 'Прохід: доступ ще не знято - спосіб визначить проба';
         case 'failed':
-            return door.error ? `Прохід: помилка — ${door.error}` : 'Прохід: помилка';
+            return door.error ? `Прохід: помилка - ${door.error}` : 'Прохід: помилка';
         case 'gone':
             // A leaver the portal no longer holds: nothing to take, nothing owed.
-            return 'Прохід: у порталі запису немає — доступу немає';
+            return 'Прохід: у порталі запису немає - доступу немає';
         case 'off':
             // The portal still opens the door; only the site stopped writing.
             return 'Прохід: синхронізацію вимкнено';

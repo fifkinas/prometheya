@@ -94,7 +94,7 @@ const FROM_POST_PREFIX = 'post:';
 
 /** Why a post cannot be its group's default, or null when it can. */
 function defaultRefusal(spec: ManagedSpecialization): string | null {
-    if (!spec.group_code) return 'Спершу оберіть групу — типовою буває лише посада з групою.';
+    if (!spec.group_code) return 'Спершу оберіть групу - типовою буває лише посада з групою.';
     if (spec.group_code === MANAGEMENT_GROUP) {
         return 'У керівництва немає типової посади: стажування завершується посадою з ділянки.';
     }
@@ -104,7 +104,7 @@ function defaultRefusal(spec: ManagedSpecialization): string | null {
 
 /** «Висока — 180 ₴/год»: one rate as a Select offers it. */
 function rateOptionLabel(label: string, amount: number | null): string {
-    return amount === null ? label : `${label} — ${perHour(amount)}`;
+    return amount === null ? label : `${label} - ${perHour(amount)}`;
 }
 
 /**
@@ -559,7 +559,7 @@ export default function SpecializationsPanel({
         onSuccess: (_res, { label, payRateId }) => {
             const rate = payRates.find((r) => r.id === payRateId);
             toast.success(
-                `Посаду «${label}» переведено на ставку «${rate?.label ?? payRateId}» — неоплачені дні перераховано`,
+                `Посаду «${label}» переведено на ставку «${rate?.label ?? payRateId}» - неоплачені дні перераховано`,
             );
             refresh();
         },
@@ -672,7 +672,7 @@ export default function SpecializationsPanel({
         : undefined;
     const sourceHint =
         newSource === FROM_PERSON
-            ? 'Посада отримає всі права цієї людини разом з її особистими винятками; рівень і вхід за паролем — як у її набору.'
+            ? 'Посада отримає всі права цієї людини разом з її особистими винятками; рівень і вхід за паролем - як у її набору.'
             : sourcePost
               ? `Посада отримає рівень і всі права посади «${sourcePost.label}».`
               : 'Посада отримає два базові права «Працівника»; решту додають у «Права посади».';
@@ -686,7 +686,7 @@ export default function SpecializationsPanel({
                         Довідник посад
                     </span>
                 }
-                subtitle="Перетягніть посади у потрібному порядку — саме так вони сортуються у табелях, звітах і списках. Виведена з ужитку посада лишається в людей, які її мають."
+                subtitle="Перетягніть посади у потрібному порядку - саме так вони сортуються у табелях, звітах і списках. Виведена з ужитку посада лишається в людей, які її мають."
             />
 
             {/* Name, group, and where the rights come from («Р-20»). The copy
@@ -740,7 +740,7 @@ export default function SpecializationsPanel({
                             setNewPerson('');
                         }}
                         options={[
-                            { value: '', label: 'Працівник — базові права' },
+                            { value: '', label: 'Працівник - базові права' },
                             ...dictionary
                                 .filter((s) => !s.is_retired)
                                 .map((s) => ({
@@ -872,7 +872,7 @@ export default function SpecializationsPanel({
                     </div>
                     <p className="mb-4 text-xs text-ink-muted">
                         Права доступу, не посади. Натисніть набір, щоб побачити і змінити його
-                        права. Кому саме дати набір — вирішується у досьє працівника.
+                        права. Кому саме дати набір - вирішується у досьє працівника.
                     </p>
                     <div className="flex flex-col gap-2">
                         {systemBundles.map((role) => (
@@ -910,7 +910,7 @@ export default function SpecializationsPanel({
                         {systemBundles.length === 0 && (
                             <EmptyState
                                 title="Набори прав не завантажилися"
-                                description="Оновіть сторінку — система працює на зашитій карті прав."
+                                description="Оновіть сторінку - система працює на зашитій карті прав."
                             />
                         )}
                     </div>
@@ -986,7 +986,7 @@ export default function SpecializationsPanel({
                             <span className="text-ink-muted">Ставка</span>
                             <span className="shrink-0 font-semibold">
                                 {rateOptionLabel(
-                                    infoRow.pay_rate_label ?? '—',
+                                    infoRow.pay_rate_label ?? '-',
                                     infoRow.pay_rate_amount,
                                 )}
                             </span>

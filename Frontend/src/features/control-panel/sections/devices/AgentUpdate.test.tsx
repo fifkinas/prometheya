@@ -94,7 +94,7 @@ describe('every state reads its sentence', () => {
             'newest',
             update({ state: 'newest', version: '1.4' }),
             release(),
-            'Агент 1.4 — найновіший',
+            'Агент 1.4 - найновіший',
         ],
         [
             'waits, switch on',
@@ -131,7 +131,7 @@ describe('every state reads its sentence', () => {
             'deferred by the network',
             update({ state: 'deferred', at: AT, reason: 'network' }),
             release(),
-            "Оновлення до 1.4 відкладено 28.11 о 14:05: не було зв'язку із сервером. Наступна спроба — сама.",
+            "Оновлення до 1.4 відкладено 28.11 о 14:05: не було зв'язку із сервером. Наступна спроба - сама.",
         ],
         [
             'halted elsewhere',
@@ -266,7 +266,7 @@ describe('the strip above the PCs', () => {
 
         const picker = screen.getByRole('combobox');
         expect(
-            screen.getByRole('option', { name: 'ПК з найменшим номером — «Тестовий ПК 0»' }),
+            screen.getByRole('option', { name: 'ПК з найменшим номером - «Тестовий ПК 0»' }),
         ).toBeInTheDocument();
         expect(screen.queryByRole('option', { name: 'Старий ПК' })).not.toBeInTheDocument();
         await user.selectOptions(picker, '2');

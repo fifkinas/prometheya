@@ -76,8 +76,8 @@ export default function PostChangeRightsDialog({
             <p className="text-sm leading-relaxed text-ink-muted">
                 {`${fullName}: ${fromLabel} → ${toLabel}. `}
                 {isSelf
-                    ? 'Це ваш власний профіль — ваша сесія завершиться, увійти доведеться заново.'
-                    : 'Активні сесії людини буде завершено — увійти доведеться заново.'}
+                    ? 'Це ваш власний профіль - ваша сесія завершиться, увійти доведеться заново.'
+                    : 'Активні сесії людини буде завершено - увійти доведеться заново.'}
             </p>
 
             {exceptions && exceptions.length > 0 && (

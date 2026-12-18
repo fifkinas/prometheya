@@ -61,7 +61,7 @@ function useAfterWrite() {
 const failure = (error: unknown): string =>
     error instanceof Error && error.message
         ? error.message
-        : 'Сервер не відповів — спробуйте ще раз';
+        : 'Сервер не відповів - спробуйте ще раз';
 
 // --- the models that lag ---------------------------------------------------------
 
@@ -131,7 +131,7 @@ function LaggingModels() {
             )}
             {lagging?.cut && (
                 <p className="m-0 text-xs text-ink-muted">
-                    Перевірено {lagging.examined} найдавніше змінених моделей — решту покаже
+                    Перевірено {lagging.examined} найдавніше змінених моделей - решту покаже
                     наступна перевірка
                 </p>
             )}

@@ -137,7 +137,7 @@ describe('a typed name', () => {
 
     it('refuses an invisible character in the words the server uses', () => {
         expect(nameProblem('PRO-6S3P\u200b-21700')).toBe(
-            'В артикулі є невидимий символ — введіть його заново з клавіатури',
+            'В артикулі є невидимий символ - введіть його заново з клавіатури',
         );
         expect(nameProblem('PRO-6S3P-21700-EVE50E-01 (стрлк)')).toBeNull();
     });

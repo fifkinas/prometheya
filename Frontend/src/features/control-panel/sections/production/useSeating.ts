@@ -88,7 +88,7 @@ export function useSeating(setFailure: (text: string | null) => void) {
                 title: `За столом «${table.label_uk}» зараз ${occupant?.full_name ?? 'інша людина'}`,
                 message: `Посадити сюди ${person.full_name}? ${
                     occupant?.full_name ?? 'Той, хто зараз за столом,'
-                } звільнить місце — щоб повернутися, треба буде закріпитися знову.`,
+                } звільнить місце - щоб повернутися, треба буде закріпитися знову.`,
                 confirmLabel: 'Пересадити',
             });
             if (!yes) return;
@@ -116,7 +116,7 @@ export function useSeating(setFailure: (text: string | null) => void) {
         if (!name) return;
         const yes = await confirm({
             title: `Звільнити стіл «${table.label_uk}»?`,
-            message: `${name} більше не за цим столом: сканування тут нікому не зараховуватимуться, доки хтось не закріпиться. Повернутися — знову відсканувати наклейку або посадити через «Посадити».`,
+            message: `${name} більше не за цим столом: сканування тут нікому не зараховуватимуться, доки хтось не закріпиться. Повернутися - знову відсканувати наклейку або посадити через «Посадити».`,
             confirmLabel: 'Звільнити стіл',
         });
         if (!yes) return;

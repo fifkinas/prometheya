@@ -191,7 +191,7 @@ export default function ModelsPanel({
                 <EmptyState
                     icon={<BatteryCharging size={20} aria-hidden="true" />}
                     title="Виріб не знайдено"
-                    description="Картки з таким номером немає в базі батарей — можливо, її видалили."
+                    description="Картки з таким номером немає в базі батарей - можливо, її видалили."
                     action={
                         <Button variant="secondary" size="sm" onClick={() => leaveTuning(false)}>
                             До списку батарей
@@ -241,7 +241,7 @@ export default function ModelsPanel({
                 <EmptyState
                     icon={<BatteryCharging size={20} aria-hidden="true" />}
                     title="Батарей ще немає"
-                    description="Додайте першу модель — бригадири обиратимуть її у виробітку."
+                    description="Додайте першу модель - бригадири обиратимуть її у виробітку."
                 />
             )}
 

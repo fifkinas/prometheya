@@ -342,7 +342,7 @@ describe('MediaPanel — the server queue («Р-25»)', () => {
 
         expect(await screen.findByText(/У черзі з .+: export\.glb, 139,1 МБ/)).toBeInTheDocument();
         expect(screen.getByRole('alert')).toHaveTextContent(
-            "Обробник моделей не на зв'язку — завдання чекає; скажіть програмісту",
+            "Обробник моделей не на зв'язку - завдання чекає; скажіть програмісту",
         );
     });
 
@@ -373,7 +373,7 @@ describe('MediaPanel — the server queue («Р-25»)', () => {
         show();
 
         expect(
-            await screen.findByText('Стискається: крок 3 з 7 — зайве, 5 хв'),
+            await screen.findByText('Стискається: крок 3 з 7 - зайве, 5 хв'),
         ).toBeInTheDocument();
     });
 
@@ -432,7 +432,7 @@ describe('MediaPanel — the server queue («Р-25»)', () => {
         const { onChanged } = show();
 
         await userEvent.click(
-            await screen.findByRole('button', { name: 'Підтвердити — показувати на столах' }),
+            await screen.findByRole('button', { name: 'Підтвердити - показувати на столах' }),
         );
 
         await waitFor(() => expect(catalogApi.confirmPending).toHaveBeenCalledWith('battery', 12));
@@ -453,7 +453,7 @@ describe('MediaPanel — the server queue («Р-25»)', () => {
     it('shows the refusal of a failed job and removes it without a question', async () => {
         // Nothing of value is lost by deleting a failure, so nothing is asked.
         const refusal =
-            "Серверу не вистачило пам'яті (3 ГБ) на кроці «текстури 512» — експортуйте без зайвих текстур або стисніть на своєму ПК (scripts/model-pipeline)";
+            "Серверу не вистачило пам'яті (3 ГБ) на кроці «текстури 512» - експортуйте без зайвих текстур або стисніть на своєму ПК (scripts/model-pipeline)";
         vi.mocked(catalogApi.getPending).mockResolvedValue(
             waiting(
                 aJob({
@@ -513,7 +513,7 @@ describe('MediaPanel — the server queue («Р-25»)', () => {
 
     it('says the server will simplify a heavy upload while it waits', async () => {
         const notice =
-            'Модель важка: 851 183 трикутників — сервер спростить її до 500 000; картка оновиться за кілька хвилин';
+            'Модель важка: 851 183 трикутників - сервер спростить її до 500 000; картка оновиться за кілька хвилин';
         vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(aJob({ notice })));
         show();
 
@@ -545,7 +545,7 @@ describe('MediaPanel — the server queue («Р-25»)', () => {
         );
         expect(
             screen.getByText(
-                'export.glb: 7,0 МБ — модель стиснеться на сервері (кілька хвилин), потім ви її підтвердите',
+                'export.glb: 7,0 МБ - модель стиснеться на сервері (кілька хвилин), потім ви її підтвердите',
             ),
         ).toBeInTheDocument();
 
@@ -584,7 +584,7 @@ describe('MediaPanel — the server queue («Р-25»)', () => {
 
     it('toasts the server sentence when the queue refuses the file', async () => {
         const sentence =
-            'Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj';
+            'Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb - не .gltf з папкою і не .obj';
         vi.mocked(catalogApi.uploadPending).mockRejectedValue(
             new ApiError(422, { detail: sentence }),
         );
@@ -676,7 +676,7 @@ describe('MediaPanel — «Налаштування моделі» («Р-25g-b»
 
     // «b2-fix-1»: the screen replaces the battery card, so it stays shut while
     // the card holds unsaved fields.
-    const UNSAVED = 'Спершу збережіть зміни картки — інакше вони загубляться';
+    const UNSAVED = 'Спершу збережіть зміни картки - інакше вони загубляться';
 
     it('disables «Налаштувати модель» with the reason while the card is unsaved', () => {
         const onOpenTuning = vi.fn();
@@ -726,7 +726,7 @@ describe('MediaPanel — «Налаштування моделі» («Р-25g-b»
         show({ ownerKind: 'cell', onOpenTuning: vi.fn() });
 
         expect(
-            await screen.findByRole('button', { name: 'Підтвердити — показувати на столах' }),
+            await screen.findByRole('button', { name: 'Підтвердити - показувати на столах' }),
         ).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Відкрити налаштування моделі' })).toBeNull();
     });

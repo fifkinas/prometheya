@@ -98,7 +98,7 @@ describe('PhonesCard', () => {
         });
         const user = userEvent.setup();
         expect(
-            await screen.findByText('Нові телефони: Коваль Ірина — iPhone · Safari, стіл B-2'),
+            await screen.findByText('Нові телефони: Коваль Ірина - iPhone · Safari, стіл B-2'),
         ).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: 'Це він/вона' }));
         await user.click(screen.getByRole('button', { name: 'Додати другий' }));

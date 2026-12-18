@@ -89,7 +89,7 @@ function verdicts(preview: boolean): RecreditRunResult {
                 battery_name: 'ПА-48',
                 stage: 'welded',
                 scanned_at: '2026-10-28T06:58:00Z',
-                refusal: 'День уже виплачено — зарахування закрите.',
+                refusal: 'День уже виплачено - зарахування закрите.',
             },
         ],
     };
@@ -129,7 +129,7 @@ describe('«Нічиї скани» — a run credited to one person («КЯ-13�
         const panel = await screen.findByRole('region', { name: 'Нічиї скани' });
         expect(productionApi.getUnattributed).toHaveBeenCalledWith(DAY);
         expect(within(panel).getByText('Стіл «w1_0»')).toBeInTheDocument();
-        expect(within(panel).getByText('08:51–09:56')).toBeInTheDocument();
+        expect(within(panel).getByText('08:51-09:56')).toBeInTheDocument();
     });
 
     it('keeps the line plain for a reader who cannot correct', () => {
@@ -169,7 +169,7 @@ describe('«Нічиї скани» — a run credited to one person («КЯ-13�
         const list = await within(dialog).findByRole('list', { name: 'Що буде зараховано' });
         expect(within(list).getByText('зарахується')).toBeInTheDocument();
         expect(
-            within(list).getByText('День уже виплачено — зарахування закрите.'),
+            within(list).getByText('День уже виплачено - зарахування закрите.'),
         ).toBeInTheDocument();
         expect(within(dialog).getByRole('button', { name: 'Зарахувати 1' })).toBeEnabled();
     });
@@ -191,7 +191,7 @@ describe('«Нічиї скани» — a run credited to one person («КЯ-13�
     });
 
     it('says the server’s refusal of the whole call and reports nothing done', async () => {
-        const sentence = 'Забагато сканів (201) — звузьте проміжок, за раз не більше 200';
+        const sentence = 'Забагато сканів (201) - звузьте проміжок, за раз не більше 200';
         vi.mocked(productionApi.recreditRun)
             .mockResolvedValueOnce(verdicts(true))
             .mockRejectedValueOnce(new ApiError(422, { detail: sentence }));

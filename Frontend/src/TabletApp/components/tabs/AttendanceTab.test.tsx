@@ -297,7 +297,7 @@ describe('AttendanceTab comments', () => {
         // No mark, no textarea — a note attaches to a mark, never creates one.
         expect(screen.queryByLabelText('Текст коментаря')).not.toBeInTheDocument();
         expect(
-            screen.getByText('Спочатку відмітьте працівника — коментар додається до відмітки.'),
+            screen.getByText('Спочатку відмітьте працівника - коментар додається до відмітки.'),
         ).toBeInTheDocument();
         expect(screen.getByText('Бригадир Два:')).toBeInTheDocument();
         expect(screen.getByText('хворіє')).toBeInTheDocument();
@@ -1512,7 +1512,7 @@ describe('AttendanceTab after «Р-27» pass 2', () => {
         const user = userEvent.setup();
         const applyToMany = vi
             .fn()
-            .mockResolvedValue({ refused: 'Зміну вже здано — спершу відкличте звіт' });
+            .mockResolvedValue({ refused: 'Зміну вже здано - спершу відкличте звіт' });
         renderTab({ workers: [worker], applyToMany });
 
         await user.click(screen.getByRole('checkbox', { name: 'Вибрати: Іван Коментований' }));
@@ -1521,7 +1521,7 @@ describe('AttendanceTab after «Р-27» pass 2', () => {
         await user.click(within(popup).getByRole('button', { name: 'Застосувати до 1 людини' }));
 
         expect(await within(popup).findByRole('alert')).toHaveTextContent(
-            'Зміну вже здано — спершу відкличте звіт',
+            'Зміну вже здано - спершу відкличте звіт',
         );
         expect(screen.getByRole('dialog', { name: 'Явка для 1 людини' })).toBeInTheDocument();
     });

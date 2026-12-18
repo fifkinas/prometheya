@@ -143,7 +143,7 @@ function ChargeLines({ day }: { day: StationDay }) {
 function NoNormLine() {
     return (
         <span className="text-st-body text-balance text-ink-muted">
-            {'Цей виріб без норми — у\u00a0відсоток дня не входить.'}
+            {'Цей виріб без норми - у\u00a0відсоток дня не входить.'}
         </span>
     );
 }
@@ -267,7 +267,7 @@ function Runs({ day, fitKey }: { day: StationDay; fitKey: string }) {
                             <span
                                 className={`whitespace-nowrap @max-[520px]:col-start-1 @max-[520px]:row-start-1 ${now ? 'text-ink' : 'text-ink-muted'}`}
                             >
-                                {`${run.from}–${run.to ?? 'зараз'}`}
+                                {`${run.from}-${run.to ?? 'зараз'}`}
                             </span>
                             <span
                                 className={`whitespace-nowrap @max-[520px]:col-[2/-1] @max-[520px]:row-start-1`}
@@ -285,7 +285,7 @@ function Runs({ day, fitKey }: { day: StationDay; fitKey: string }) {
                             <span
                                 className={`whitespace-nowrap text-right @max-[520px]:col-start-4 @max-[520px]:row-start-2`}
                             >
-                                {run.percent === null ? '—' : `${decimalUk(run.percent)} %`}
+                                {run.percent === null ? '-' : `${decimalUk(run.percent)} %`}
                             </span>
                         </li>
                     );

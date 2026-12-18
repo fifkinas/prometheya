@@ -141,7 +141,7 @@ export function useConfirm(): ConfirmFn {
     const ctx = use(ConfirmContext);
     if (!ctx) {
         throw new Error(
-            'useConfirm викликано поза ConfirmProvider — оберніть застосунок у <ConfirmProvider>.',
+            'useConfirm викликано поза ConfirmProvider - оберніть застосунок у <ConfirmProvider>.',
         );
     }
     return ctx;

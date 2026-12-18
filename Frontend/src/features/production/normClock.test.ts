@@ -22,7 +22,7 @@ describe('the norm clock in words («У-5»)', () => {
     it('says what is left, the hour it lands on and the tempo it is counted at', () => {
         const { main, details } = clockLines(clock(), true);
 
-        expect(main).toBe('До норми ≈ 1 год 5 хв — о 16:40');
+        expect(main).toBe('До норми ≈ 1 год 5 хв - о 16:40');
         expect(details).toEqual(['ще 28 шт 8S4P · ваш темп 2,3 хв/шт']);
     });
 
@@ -53,11 +53,11 @@ describe('the norm clock in words («У-5»)', () => {
 
     it('says assembly and testing carry no norm at all, not a missing one («У-5b»)', () => {
         expect(clockLines(clock({ task: 'assembly', norm: null }), true)).toEqual({
-            main: 'Для збирання норми немає — рахуються вироби',
+            main: 'Для збирання норми немає - рахуються вироби',
             details: [],
         });
         expect(clockLines(clock({ task: 'testing', norm: null }), false).main).toBe(
-            'Для ВТК норми немає — рахуються вироби',
+            'Для ВТК норми немає - рахуються вироби',
         );
         const run = {
             task: 'assembly' as const,
@@ -68,9 +68,9 @@ describe('the norm clock in words («У-5»)', () => {
             packs: 60,
             fraction: null,
         };
-        expect(segmentText(run)).toBe('08:05–14:30 · 8S4P × 60 · без норми');
+        expect(segmentText(run)).toBe('08:05-14:30 · 8S4P × 60 · без норми');
         expect(segmentText({ ...run, task: 'soldering' })).toBe(
-            '08:05–14:30 · 8S4P × 60 · норму не задано',
+            '08:05-14:30 · 8S4P × 60 · норму не задано',
         );
     });
 
@@ -98,8 +98,8 @@ describe('the norm clock in words («У-5»)', () => {
         expect(boardCell(clock())).toBe('≈ 1 год 5 хв');
         expect(boardCell(clock({ seconds_left: null }))).toBe('28 шт');
         expect(boardCell(clock({ packs_left: 0 }))).toBe('виконано');
-        expect(boardCell(clock({ norm: null }))).toBe('—');
-        expect(boardCell(null)).toBe('—');
+        expect(boardCell(clock({ norm: null }))).toBe('-');
+        expect(boardCell(null)).toBe('-');
     });
 
     it('writes a segment as the span, the article, the count and its share', () => {
@@ -113,7 +113,7 @@ describe('the norm clock in words («У-5»)', () => {
                 packs: 60,
                 fraction: 0.4,
             }),
-        ).toBe('08:05–14:30 · 3S4P × 60 · 0,40 норми');
+        ).toBe('08:05-14:30 · 3S4P × 60 · 0,40 норми');
         expect(fractionText(1)).toBe('1,00 норми');
     });
 });

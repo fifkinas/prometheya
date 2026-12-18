@@ -156,7 +156,7 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                     line would point at nothing. */}
                 {!reads.home && (
                     <p className="text-xs text-ink-muted">
-                        Вище — за табелем бригадира, тут — за сканами.
+                        Вище - за табелем бригадира, тут - за сканами.
                     </p>
                 )}
             </div>

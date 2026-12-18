@@ -107,7 +107,7 @@ export default function LiveShiftsPanel({
         const ok = await confirm({
             title: `Здати зміну за ${shortenName(shift.foreman_name)}?`,
             message:
-                'Зміну буде здано в тому вигляді, в якому бригадир залишив її зараз — ' +
+                'Зміну буде здано в тому вигляді, в якому бригадир залишив її зараз - ' +
                 'явка і виробіток підуть у зведення о 17:40. Бригадир отримає ' +
                 'сповіщення в Telegram, що звіт здали за нього, і зможе його відкликати.',
             confirmLabel: 'Здати',
@@ -120,7 +120,7 @@ export default function LiveShiftsPanel({
             // numbers, and the line stays as it was.
             const counts =
                 answer.handed_in !== undefined && answer.left_out !== undefined
-                    ? `: відміток — ${answer.handed_in}. Типових рядків, які не пішли у звіт, — ${answer.left_out}.`
+                    ? `: відміток - ${answer.handed_in}. Типових рядків, які не пішли у звіт, - ${answer.left_out}.`
                     : '';
             toast.success(`Зміну здано за ${shortenName(shift.foreman_name)}${counts}`);
         } catch {

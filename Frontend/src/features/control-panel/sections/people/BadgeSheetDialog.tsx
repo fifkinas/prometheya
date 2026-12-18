@@ -84,7 +84,7 @@ export default function BadgeSheetDialog({ onClose }: { onClose: () => void }) {
         if (holders.length > 0) {
             const ok = await confirm({
                 title: `Надрукувати ${ids.length} ${plural(ids.length, 'новий бейдж', 'нові бейджі', 'нових бейджів')}?`,
-                message: `У ${holders.length} з них бейдж уже є — він перестане діяти одразу, ще до друку. Сісти за стіл можна буде лише з новим.`,
+                message: `У ${holders.length} з них бейдж уже є - він перестане діяти одразу, ще до друку. Сісти за стіл можна буде лише з новим.`,
                 confirmLabel: `Видати й надрукувати ${ids.length}`,
                 cancelLabel: 'Не друкувати',
                 danger: true,
@@ -121,7 +121,7 @@ export default function BadgeSheetDialog({ onClose }: { onClose: () => void }) {
             >
                 <div className="flex flex-col gap-3 text-sm">
                     <p role="alert" className="font-semibold text-warning">
-                        Коди на цьому аркуші дійсні — не залишайте роздруківку без нагляду.
+                        Коди на цьому аркуші дійсні - не залишайте роздруківку без нагляду.
                     </p>
                     <p className="text-ink">
                         {`Видано ${sheet.items.length}, на ${pagesFor(sheet.items.length)}. Попередні бейджі цих людей більше не діють. Після закриття аркуш показати знову не можна.`}
@@ -227,7 +227,7 @@ export default function BadgeSheetDialog({ onClose }: { onClose: () => void }) {
             isOpen
             onClose={onClose}
             title="Бейджі на A4"
-            description={`Кожному позначеному — новий бейдж; по ${CARDS_PER_PAGE} на аркуш, для звичайного паперу чи самоклейних аркушів 3 × 7.`}
+            description={`Кожному позначеному - новий бейдж; по ${CARDS_PER_PAGE} на аркуш, для звичайного паперу чи самоклейних аркушів 3 × 7.`}
             size="lg"
             footer={
                 <div className="flex w-full flex-col items-end gap-1">
@@ -245,7 +245,7 @@ export default function BadgeSheetDialog({ onClose }: { onClose: () => void }) {
                     </div>
                     <p className="text-xs text-ink-muted">
                         {tooMany
-                            ? `На один раз — не більше ${MAX_PER_SHEET} людей; позначено ${count}.`
+                            ? `На один раз - не більше ${MAX_PER_SHEET} людей; позначено ${count}.`
                             : count > 0
                               ? `${pagesFor(count)}. ${REISSUE_NOTE}`
                               : REISSUE_NOTE}

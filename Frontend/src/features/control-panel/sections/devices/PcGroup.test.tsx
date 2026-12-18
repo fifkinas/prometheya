@@ -155,7 +155,7 @@ describe('PcGroup: the page and its move', () => {
         renderRow(stationPc({ page: aPage({ move_to: 'sold_1', move_to_label: 'Паяння 1' }) }));
 
         expect(screen.getByRole('status')).toHaveTextContent(
-            'Перенесення надіслано — сторінка перейде за хвилину',
+            'Перенесення надіслано - сторінка перейде за хвилину',
         );
         expect(screen.getByLabelText(MOVE)).toBeDisabled();
         expect(screen.queryByRole('combobox', { name: MOVE })).toBeNull();
@@ -165,7 +165,7 @@ describe('PcGroup: the page and its move', () => {
         renderRow(stationPc({ page: null }));
 
         expect(
-            screen.getByText('Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі'),
+            screen.getByText('Сторінку не бачили понад 3 хв - ПК вимкнений або на іншій адресі'),
         ).toBeInTheDocument();
         expect(screen.getByLabelText(PUT)).toBeDisabled();
     });
@@ -173,7 +173,7 @@ describe('PcGroup: the page and its move', () => {
     it('disables the move with the reason when Redis cannot say where the page is', () => {
         renderRow(stationPc({ page: null }), false);
 
-        expect(screen.getByText('Стіл сторінки невідомий — Redis недоступний')).toBeInTheDocument();
+        expect(screen.getByText('Стіл сторінки невідомий - Redis недоступний')).toBeInTheDocument();
         expect(screen.getByLabelText(PUT)).toBeDisabled();
     });
 
@@ -305,7 +305,7 @@ describe('PcGroup: the kiosk cookie bound to the table («СК-28»)', () => {
 
         expect(screen.getByText('Закріплений за столом «Складання 1»')).toBeInTheDocument();
         expect(
-            screen.queryByText('Не закріплений за столом — час стенда після збою не зараховується'),
+            screen.queryByText('Не закріплений за столом - час стенда після збою не зараховується'),
         ).toBeNull();
         expect(bindButton()).toBeNull();
     });
@@ -316,7 +316,7 @@ describe('PcGroup: the kiosk cookie bound to the table («СК-28»)', () => {
         renderRow(stationPc({ page: aPage({ bound_to: 'sold_1', bound_label: 'Паяння 1' }) }));
 
         expect(
-            screen.getByText('Не закріплений за столом — час стенда після збою не зараховується'),
+            screen.getByText('Не закріплений за столом - час стенда після збою не зараховується'),
         ).toBeInTheDocument();
         await user.click(bindButton()!);
 
@@ -341,7 +341,7 @@ describe('PcGroup: the kiosk cookie bound to the table («СК-28»)', () => {
         renderRow(stationPc({ page: aPage({ move_to: '1_2', move_to_label: 'Складання 1' }) }));
 
         expect(screen.getByRole('status')).toHaveTextContent(
-            'Закріплення надіслано — ПК закріпиться за хвилину',
+            'Закріплення надіслано - ПК закріпиться за хвилину',
         );
         expect(bindButton()).toBeNull();
     });
@@ -350,7 +350,7 @@ describe('PcGroup: the kiosk cookie bound to the table («СК-28»)', () => {
         renderRow(stationPc({ page: aPage({ code: null, label_uk: null }) }));
 
         expect(
-            screen.queryByText('Не закріплений за столом — час стенда після збою не зараховується'),
+            screen.queryByText('Не закріплений за столом - час стенда після збою не зараховується'),
         ).toBeNull();
         expect(screen.queryByRole('button', { name: /Закріпити за столом/ })).toBeNull();
     });
@@ -392,7 +392,7 @@ describe('PcGroup: the kiosk identity the admin compares («СК-29»)', () => {
 
     it('says the server sentence for a row that changed, and re-reads the row', async () => {
         const refusal =
-            'Рядок ПК оновився — за цим номером тепер інший пристрій або інший стіл; перегляньте рядок і натисніть ще раз';
+            'Рядок ПК оновився - за цим номером тепер інший пристрій або інший стіл; перегляньте рядок і натисніть ще раз';
         vi.mocked(devicesApi.bindPage).mockRejectedValue(new ApiError(422, { detail: refusal }));
         const reread = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
         const user = userEvent.setup();

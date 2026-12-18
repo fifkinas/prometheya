@@ -74,7 +74,7 @@ export default function PostRequestBand({
         const waitLine = !mayRetire
             ? 'Чекає на рішення керівника зміни або директора.'
             : !mayEdit
-              ? 'Посада стоїть не нижче за вас — рішення за тим, хто стоїть вище.'
+              ? 'Посада стоїть не нижче за вас - рішення за тим, хто стоїть вище.'
               : null;
         const submitDecline = (e: SyntheticEvent) => {
             e.preventDefault();
@@ -112,7 +112,7 @@ export default function PostRequestBand({
                 {!waitLine && declining && (
                     <form onSubmit={submitDecline} className="mt-2 flex flex-col gap-2">
                         <Input
-                            label="Чому відхилено — автор запиту прочитає це дослівно"
+                            label="Чому відхилено - автор запиту прочитає це дослівно"
                             value={note}
                             maxLength={300}
                             onChange={(e) => setNote(e.target.value)}

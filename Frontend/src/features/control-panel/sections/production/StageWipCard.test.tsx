@@ -126,7 +126,7 @@ describe('StageWipCard', () => {
         // clean day would be the loudest thing on the board.
         render(<StageWipCard rows={[row({ ready: 5 })]} />);
 
-        expect(figures('ПА-48')).toEqual(['—', '—', '—', '5', '—']);
+        expect(figures('ПА-48')).toEqual(['-', '-', '-', '5', '-']);
     });
 
     it('adds every article into the line «Разом»', () => {

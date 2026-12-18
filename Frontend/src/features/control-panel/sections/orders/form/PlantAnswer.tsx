@@ -65,7 +65,7 @@ function Shelf({ check }: { check: OrderCheck }) {
                 not let «Складу вистачає» stand for what was never checked. */}
             {check.partial === true && (
                 <p className="m-0 text-sm text-ink-muted">
-                    Перевірено тільки елементи — решту складу виробу не внесено.
+                    Перевірено тільки елементи - решту складу виробу не внесено.
                 </p>
             )}
             {check.lines.length > 0 && (
@@ -103,7 +103,7 @@ function PlainDate({ sentence, stage }: { sentence: string; stage: string }) {
                 {sentence}
                 <span className="sr-only"> · </span>
             </span>
-            <span className="text-ink-muted">найповільніший етап — {stage}</span>
+            <span className="text-ink-muted">найповільніший етап - {stage}</span>
         </p>
     );
 }
@@ -154,7 +154,7 @@ function DateAndQueue({
                             {clean !== null && (
                                 <>
                                     <br />
-                                    Найближчий термін без запізнень — {day(clean)}.
+                                    Найближчий термін без запізнень - {day(clean)}.
                                 </>
                             )}
                         </p>
@@ -169,7 +169,7 @@ function DateAndQueue({
                         {actAtDate && clean !== null && (
                             <>
                                 <p role="status" className={WARNING_BOX}>
-                                    Найближчий термін без запізнень — {day(clean)}.
+                                    Найближчий термін без запізнень - {day(clean)}.
                                 </p>
                                 <SetTerm iso={clean} onSetDue={onSetDue} />
                             </>
@@ -189,13 +189,13 @@ function DateAndQueue({
                             {late.map((order) => (
                                 <p key={order.id} className="m-0">
                                     З терміном {day(due)} замовлення <OrderNo id={order.id} /> буде
-                                    готове ≈ {day(order.at)} — пізніше свого терміну{' '}
+                                    готове ≈ {day(order.at)} - пізніше свого терміну{' '}
                                     {day(order.due_date)}.
                                 </p>
                             ))}
                             {actAtQueue && clean !== null && (
                                 <p className="m-0 mt-1">
-                                    Найближчий термін без запізнень — {day(clean)}.
+                                    Найближчий термін без запізнень - {day(clean)}.
                                 </p>
                             )}
                         </div>
@@ -226,7 +226,7 @@ export default function PlantAnswer({
             </h3>
             {state.kind === 'idle' && (
                 <p id={PLANT_FIRST_LINE} className="m-0 text-sm text-ink-muted">
-                    Додайте виріб і кількість — завод одразу відповість, чи вистачає складу і коли
+                    Додайте виріб і кількість - завод одразу відповість, чи вистачає складу і коли
                     буде готово.
                 </p>
             )}
@@ -238,7 +238,7 @@ export default function PlantAnswer({
                     role="status"
                     className="m-0 text-sm font-semibold text-ink"
                 >
-                    Очікуйте — рахуємо комплектуючі й перевіряємо склад…
+                    Очікуйте - рахуємо комплектуючі й перевіряємо склад…
                 </p>
             )}
             {state.kind === 'failed' && (

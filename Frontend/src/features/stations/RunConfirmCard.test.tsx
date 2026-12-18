@@ -53,8 +53,8 @@ describe('checkRows — what the bench ticks («У-4a»)', () => {
         expect(
             checkRows({ ...SUBJECT, media: { photo: 'p', model3d: 'm', model3d_thumb: null } }),
         ).toEqual([
-            'Комірки на столі — EVE50E',
-            'Холдер — 13S4P, 52 комірки',
+            'Комірки на столі - EVE50E',
+            'Холдер - 13S4P, 52 комірки',
             'Виріб на вигляд як модель',
         ]);
     });
@@ -67,16 +67,16 @@ describe('checkRows — what the bench ticks («У-4a»)', () => {
 
     it('asks about the article itself when the card names no cell and no scheme', () => {
         expect(checkRows({ ...SUBJECT, cellCode: null, series: null, parallel: null })).toEqual([
-            'Виріб — PRO-13S4P-21700-EVE50E-01',
+            'Виріб - PRO-13S4P-21700-EVE50E-01',
         ]);
     });
 
     it('counts the holder in the right plural', () => {
         expect(checkRows({ ...SUBJECT, cellCode: null, series: 1, parallel: 1 })).toEqual([
-            'Холдер — 1S1P, 1 комірка',
+            'Холдер - 1S1P, 1 комірка',
         ]);
         expect(checkRows({ ...SUBJECT, cellCode: null, series: 3, parallel: 4 })).toEqual([
-            'Холдер — 3S4P, 12 комірок',
+            'Холдер - 3S4P, 12 комірок',
         ]);
     });
 
@@ -198,14 +198,14 @@ describe('RunConfirmCard', () => {
         expect(print).toBeDisabled();
         expect(screen.getByText('Підтвердіть 2 пункти вище')).toBeInTheDocument();
 
-        const cells = screen.getByRole('checkbox', { name: 'Комірки на столі — EVE50E' });
+        const cells = screen.getByRole('checkbox', { name: 'Комірки на столі - EVE50E' });
         await user.click(cells);
         await user.click(cells);
         expect(cells).toHaveAttribute('aria-checked', 'false');
         expect(screen.getByText('Підтвердіть 2 пункти вище')).toBeInTheDocument();
 
         await user.click(cells);
-        await user.click(screen.getByRole('checkbox', { name: 'Холдер — 13S4P, 52 комірки' }));
+        await user.click(screen.getByRole('checkbox', { name: 'Холдер - 13S4P, 52 комірки' }));
         expect(screen.queryByText(/Підтвердіть/)).not.toBeInTheDocument();
         await user.click(print);
 
@@ -285,7 +285,7 @@ describe('RunConfirmCard', () => {
         // A larger number typed in holds the button and says why, in words.
         fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '5' } });
         expect(screen.getByRole('alert')).toHaveTextContent(
-            'Замовленню потрібно ще 3 — більше за ним не друкуємо.',
+            'Замовленню потрібно ще 3 - більше за ним не друкуємо.',
         );
         expect(screen.getByLabelText('Кількість етикеток')).toHaveAttribute('aria-invalid', 'true');
         const print = screen.getByRole('button', { name: 'Друкувати етикетки' });

@@ -188,7 +188,7 @@ export default function PrintPanel({
         const count = clampAmount(amount);
         const first = clampAmount(startFrom);
         if (count === 1) return `Одна етикетка, № ${first}.`;
-        return `Показано першу з ${count}. Номери ${first}–${first + count - 1}.`;
+        return `Показано першу з ${count}. Номери ${first}-${first + count - 1}.`;
     })();
 
     const submitWorker = (e: React.SyntheticEvent) => {
@@ -218,7 +218,7 @@ export default function PrintPanel({
     // because the person reading it is not the person who enters them.
     const noBatteries = (
         <p className="m-0 text-sm text-ink-muted">
-            Жодної батареї не заведено. Картки батарей створює «Директор» у розділі «Батареї» — там
+            Жодної батареї не заведено. Картки батарей створює «Директор» у розділі «Батареї» - там
             же вказують вагу, кількість у коробці та рядки наклейки.
         </p>
     );
@@ -312,7 +312,7 @@ export default function PrintPanel({
                                             setAmount(e.target.value.replace(/\D/g, ''))
                                         }
                                         onBlur={() => setAmount(String(clampAmount(amount)))}
-                                        hint="1–1000"
+                                        hint="1-1000"
                                     />
                                     <Input
                                         label="Почати з №"
@@ -352,7 +352,7 @@ export default function PrintPanel({
                         Етикетки для стажерів
                     </h2>
                     <p className="mb-5 text-sm text-ink-muted">
-                        Для того, хто ще не оформлений — номер вписують від руки.
+                        Для того, хто ще не оформлений - номер вписують від руки.
                     </p>
                     <TraineePrintForm />
                 </Card>
@@ -364,7 +364,7 @@ export default function PrintPanel({
                         Наклейки на батарею
                     </h2>
                     <p className="mb-5 text-sm text-ink-muted">
-                        Мала 65 × 20 — назва, вага і дата. Велика 58 × 40 — усе, що заповнено в
+                        Мала 65 × 20 - назва, вага і дата. Велика 58 × 40 - усе, що заповнено в
                         картці батареї; порожній рядок не друкується.
                     </p>
                     {batteries.length === 0 ? (

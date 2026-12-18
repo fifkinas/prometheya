@@ -315,7 +315,7 @@ export const audioApi = {
             file,
             {
                 field: 'recording',
-                tooLarge: 'Файл завеликий — оберіть запис до 10 МБ',
+                tooLarge: 'Файл завеликий - оберіть запис до 10 МБ',
                 timeoutMs: 60_000,
             },
         ),
@@ -410,7 +410,7 @@ export const audioApi = {
         api.upload<{ status: string; message: string }>('/api/v1/audio/gong', file, {
             method: 'PUT',
             field: 'gong',
-            tooLarge: 'Файл завеликий — оберіть запис до 10 МБ',
+            tooLarge: 'Файл завеликий - оберіть запис до 10 МБ',
             timeoutMs: 60_000,
         }),
 

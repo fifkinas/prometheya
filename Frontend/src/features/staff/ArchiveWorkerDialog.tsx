@@ -12,7 +12,7 @@ const CHOICES: { value: ArchiveChoice; label: string; hint: string }[] = [
     {
         value: 'duplicate',
         label: 'Дубль реєстрації',
-        hint: 'Ту саму людину зареєстрували двічі — ця картка зайва.',
+        hint: 'Ту саму людину зареєстрували двічі - ця картка зайва.',
     },
 ];
 

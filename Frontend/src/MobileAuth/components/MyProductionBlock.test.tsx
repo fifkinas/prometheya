@@ -292,10 +292,10 @@ describe('MyProductionBlock', () => {
         );
         renderBlock();
 
-        expect(await screen.findByText('До норми ≈ 1 год 5 хв — о 16:40')).toBeInTheDocument();
+        expect(await screen.findByText('До норми ≈ 1 год 5 хв - о 16:40')).toBeInTheDocument();
         expect(screen.getByText('ще 28 шт 8S4P · ваш темп 2,3 хв/шт')).toBeInTheDocument();
-        expect(screen.getByText('08:05–14:30 · 3S4P × 60 · 0,40 норми')).toBeInTheDocument();
-        expect(screen.getByText('14:32–15:35 · 8S4P × 27 · 0,30 норми')).toBeInTheDocument();
+        expect(screen.getByText('08:05-14:30 · 3S4P × 60 · 0,40 норми')).toBeInTheDocument();
+        expect(screen.getByText('14:32-15:35 · 8S4P × 27 · 0,30 норми')).toBeInTheDocument();
     });
 
     it('says which of the two books it is reading', async () => {
@@ -308,7 +308,7 @@ describe('MyProductionBlock', () => {
         // The counters above come from the foreman's table, these from the
         // scanner, and the two are allowed to differ.
         expect(
-            screen.getByText('Вище — за табелем бригадира, тут — за сканами.'),
+            screen.getByText('Вище - за табелем бригадира, тут - за сканами.'),
         ).toBeInTheDocument();
     });
 
@@ -426,7 +426,7 @@ describe('MyProductionBlock', () => {
                 {
                     premium: {
                         lines: [
-                            'Премія: 390\u00A0₴ за 25–31.10 · виплачено 01.11',
+                            'Премія: 390\u00A0₴ за 25-31.10 · виплачено 01.11',
                             'Премії за період немає: 97,0 %',
                         ],
                     },
@@ -436,7 +436,7 @@ describe('MyProductionBlock', () => {
         renderBlock();
 
         const lines = await screen.findByTestId('premium-lines');
-        expect(lines).toHaveTextContent('Премія: 390 ₴ за 25–31.10 · виплачено 01.11');
+        expect(lines).toHaveTextContent('Премія: 390 ₴ за 25-31.10 · виплачено 01.11');
         expect(lines).toHaveTextContent('Премії за період немає: 97,0 %');
     });
 

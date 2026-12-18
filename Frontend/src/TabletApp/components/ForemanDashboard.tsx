@@ -316,7 +316,7 @@ export default function ForemanDashboard({
                   title: 'Відкрити зміну для бригади?',
                   message:
                       'Зміна відкриється як чернетка з усіма вашими людьми за замовчуванням ' +
-                      '(9 год). Здайте її наприкінці дня — інакше ваша відмітка не потрапить ' +
+                      '(9 год). Здайте її наприкінці дня - інакше ваша відмітка не потрапить ' +
                       'у зведення.',
                   confirmLabel: 'Відкрити',
               })
@@ -326,7 +326,7 @@ export default function ForemanDashboard({
                       ? 'Табель за цей день уже вивантажено на Google Drive. Зміна повернеться у ' +
                         'чернетку, керівництво отримає сповіщення, і після ваших правок знадобиться ' +
                         'нова корекція звіту.'
-                      : 'Зміна повернеться у чернетку — її треба буде здати повторно.',
+                      : 'Зміна повернеться у чернетку - її треба буде здати повторно.',
                   confirmLabel: 'Відкликати',
                   danger: true,
               });
@@ -335,8 +335,8 @@ export default function ForemanDashboard({
             await reopenShiftMut.mutateAsync(state.currentShiftId);
             toast.success(
                 selfMarkedOnly
-                    ? 'Зміну відкрито — бригада у чернетці'
-                    : 'Звіти відкликано — зміна знову у чернетці',
+                    ? 'Зміну відкрито - бригада у чернетці'
+                    : 'Звіти відкликано - зміна знову у чернетці',
             );
         } catch (e) {
             toast.error(e instanceof Error ? e.message : 'Не вдалося відкликати звіти', 6000);
@@ -629,7 +629,7 @@ export default function ForemanDashboard({
                         {showUndecidedLine && (
                             <p className="w-full text-right text-sm text-ink-muted">
                                 У звіт підуть лише люди, яких ви відмітили. Ще{' '}
-                                {state.undecidedCount} ви не чіпали — їх здають їхні бригадири; щоб
+                                {state.undecidedCount} ви не чіпали - їх здають їхні бригадири; щоб
                                 здати людину самому, відмітьте її.
                             </p>
                         )}

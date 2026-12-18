@@ -170,7 +170,7 @@ describe('one «Батареї» tab, the size from the card («Р-19»)', () =>
 
         expect(sizeButton(card, /Мала 65 × 20/)).toHaveAttribute('aria-pressed', 'true');
         expect(sizeButton(card, /Велика 58 × 40/)).toHaveAttribute('aria-pressed', 'false');
-        expect(card.getByText(/Розмір — з картки батареї/)).toBeInTheDocument();
+        expect(card.getByText(/Розмір - з картки батареї/)).toBeInTheDocument();
 
         await user.click(card.getByRole('button', { name: /Друкувати малі наклейки/ }));
 
@@ -409,7 +409,7 @@ describe('the box labels', () => {
         await user.selectOptions(screen.getByLabelText('Батарея', { selector: 'select' }), '7');
         await user.type(screen.getByLabelText(/Всього батарей/), '100');
 
-        expect(screen.getByText(/100 батарей по 9 у коробці — 12 наклейок/)).toBeInTheDocument();
+        expect(screen.getByText(/100 батарей по 9 у коробці - 12 наклейок/)).toBeInTheDocument();
         expect(screen.getByText('11 × «Кількість: 9»')).toBeInTheDocument();
         expect(screen.getByText('1 × «Кількість: 1»')).toBeInTheDocument();
     });
@@ -421,7 +421,7 @@ describe('the box labels', () => {
         await user.selectOptions(screen.getByLabelText('Батарея', { selector: 'select' }), '7');
         await user.type(screen.getByLabelText(/Всього батарей/), '99');
 
-        expect(screen.getByText(/99 батарей по 9 у коробці — 11 наклейок/)).toBeInTheDocument();
+        expect(screen.getByText(/99 батарей по 9 у коробці - 11 наклейок/)).toBeInTheDocument();
         expect(screen.queryByText(/× «Кількість: 1»/)).not.toBeInTheDocument();
     });
 
@@ -470,7 +470,7 @@ describe('the box labels', () => {
         await user.selectOptions(screen.getByLabelText('Батарея', { selector: 'select' }), '8');
         await user.type(screen.getByLabelText(/Всього батарей/), '3');
 
-        expect(screen.getByText(/3 батареї по 6 у коробці — 1 наклейка/)).toBeInTheDocument();
+        expect(screen.getByText(/3 батареї по 6 у коробці - 1 наклейка/)).toBeInTheDocument();
     });
 
     it('sends the total, not the boxes, in the mode that does the arithmetic', async () => {

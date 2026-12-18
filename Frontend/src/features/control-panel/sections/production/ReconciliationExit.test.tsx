@@ -121,7 +121,7 @@ describe('ReconciliationExit', () => {
 
         const row = await screen.findByTestId('exit-day');
         expect(
-            within(row).getByText('закріплено 94,9% — потрібно щонайменше 95%'),
+            within(row).getByText('закріплено 94,9% - потрібно щонайменше 95%'),
         ).toBeInTheDocument();
         expect(within(row).getByText('не виконано')).toBeInTheDocument();
     });
@@ -154,7 +154,7 @@ describe('ReconciliationExit', () => {
         const row = await screen.findByTestId('exit-day');
         expect(
             within(row).getByText(
-                'найбільша розбіжність: Шпак Жанна, PRO-6S3P (Зварювання) — 101 проти 99 у бригадира, 2,1%; ще 2 рядки понад 2%',
+                'найбільша розбіжність: Шпак Жанна, PRO-6S3P (Зварювання) - 101 проти 99 у бригадира, 2,1%; ще 2 рядки понад 2%',
             ),
         ).toBeInTheDocument();
     });

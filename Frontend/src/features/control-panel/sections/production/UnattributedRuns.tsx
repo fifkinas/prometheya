@@ -49,7 +49,7 @@ export default function UnattributedRuns({ day }: { day: string }) {
             {data.tables.map((table) => (
                 <div key={table.workplace_id} className="rounded-md border border-line">
                     <h4 className="m-0 border-b border-line px-3 py-2 text-sm font-semibold text-ink">
-                        {`Стіл «${table.workplace_label ?? table.workplace_code ?? '—'}»`}
+                        {`Стіл «${table.workplace_label ?? table.workplace_code ?? '-'}»`}
                         <span className="ml-2 font-normal text-ink-muted">
                             {`${table.count} ${plural(table.count, 'скан', 'скани', 'сканів')}`}
                         </span>
@@ -61,7 +61,7 @@ export default function UnattributedRuns({ day }: { day: string }) {
                                 className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm"
                             >
                                 <span className="tnum font-semibold text-ink">
-                                    {`${kyivClock(run.start)}–${kyivClock(run.end)}`}
+                                    {`${kyivClock(run.start)}-${kyivClock(run.end)}`}
                                 </span>
                                 <span className="tnum text-ink">
                                     {`${run.count} ${plural(run.count, 'скан', 'скани', 'сканів')}`}
@@ -82,11 +82,11 @@ export default function UnattributedRuns({ day }: { day: string }) {
             ))}
             {data.without_table > 0 && (
                 <p className="m-0 text-sm text-ink-muted">
-                    {`Без столу: ${data.without_table} — їх зараховують по одному на сторінці виробу («Знайти виріб»).`}
+                    {`Без столу: ${data.without_table} - їх зараховують по одному на сторінці виробу («Знайти виріб»).`}
                 </p>
             )}
             <p className="m-0 text-xs text-ink-muted">
-                {`Скани одного столу з перервою не довше ${data.gap_minutes} хв — один проміжок.`}
+                {`Скани одного столу з перервою не довше ${data.gap_minutes} хв - один проміжок.`}
             </p>
             {open && (
                 <RecreditRunModal table={open.table} run={open.run} onClose={() => setOpen(null)} />

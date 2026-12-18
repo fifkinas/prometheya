@@ -122,7 +122,7 @@ export function OrderPacks({ orderId, itemId }: { orderId: number; itemId: numbe
                                     </td>
                                     {data.shows_people && (
                                         <td className="px-2 py-1.5 text-ink">
-                                            {unit.person?.full_name ?? '—'}
+                                            {unit.person?.full_name ?? '-'}
                                         </td>
                                     )}
                                 </tr>

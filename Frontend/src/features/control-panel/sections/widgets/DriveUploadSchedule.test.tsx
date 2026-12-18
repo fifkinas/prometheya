@@ -168,7 +168,7 @@ describe('DriveUploadSchedule pause', () => {
 
         await user.type(await screen.findByLabelText('Пауза на N днів'), '15');
 
-        expect(screen.getByText('Пауза — від 1 до 14 днів')).toBeInTheDocument();
+        expect(screen.getByText('Пауза - від 1 до 14 днів')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Призупинити' })).toBeDisabled();
         expect(directorApi.saveExportSettings).not.toHaveBeenCalled();
     });
@@ -235,7 +235,7 @@ describe('DriveUploadSchedule pause', () => {
 
         expect(
             await screen.findByText(
-                'Нічні резервні копії це не зупиняє — вони вивантажуються завжди.',
+                'Нічні резервні копії це не зупиняє - вони вивантажуються завжди.',
             ),
         ).toBeInTheDocument();
     });

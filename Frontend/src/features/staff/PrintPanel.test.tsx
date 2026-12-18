@@ -204,7 +204,7 @@ describe('the sticker series the post suggests', () => {
         await user.click(card(/Петренко Іван/));
 
         expect(roleBox()).toHaveValue('welder');
-        expect(screen.getByText(/Роль підставлено з посади — «Зварник»\./)).toBeInTheDocument();
+        expect(screen.getByText(/Роль підставлено з посади - «Зварник»\./)).toBeInTheDocument();
     });
 
     it('re-reads on every pick rather than carrying the last man’s answer', async () => {
@@ -310,7 +310,7 @@ describe('when this session prints for nobody but itself', () => {
  */
 describe('the holder’s own row', () => {
     const SELF = { name: 'Старший Степан', printRole: 'solderer' as const };
-    const selfRow = () => screen.getByRole('button', { name: /Я — Старший Степан.*№ 090/ });
+    const selfRow = () => screen.getByRole('button', { name: /Я - Старший Степан.*№ 090/ });
 
     it('comes first, above the roster', () => {
         renderPanel(SENIOR, 'trade', SELF);
@@ -319,7 +319,7 @@ describe('the holder’s own row', () => {
             .getAllByRole('button')
             .filter((b) => b.hasAttribute('aria-pressed'))
             .map((b) => b.textContent ?? '');
-        expect(rows[0]).toMatch(/^Я — Старший Степан/);
+        expect(rows[0]).toMatch(/^Я - Старший Степан/);
         expect(rows.slice(1).some((t) => t.includes('Петренко Іван'))).toBe(true);
     });
 
@@ -363,7 +363,7 @@ describe('the holder’s own row', () => {
 
         await user.click(selfRow());
         expect(roleBox()).toHaveValue('welder');
-        expect(screen.getByText(/Роль підставлено з посади — «Зварник»\./)).toBeInTheDocument();
+        expect(screen.getByText(/Роль підставлено з посади - «Зварник»\./)).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: 'Друкувати етикетки' }));
 
         await waitFor(() => expect(staffApi.printWorkerLabels).toHaveBeenCalledTimes(1));

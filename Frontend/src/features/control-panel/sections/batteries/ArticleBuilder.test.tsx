@@ -127,7 +127,7 @@ describe('the article field («Ж-1e»)', () => {
         await userEvent.type(field(), ' (стрлк)');
 
         expect(field().value).toBe(STARLINK);
-        expect(screen.getByText('Не за схемою — дозволено')).toBeInTheDocument();
+        expect(screen.getByText('Не за схемою - дозволено')).toBeInTheDocument();
         expect(screen.getByText('32 / 48')).toBeInTheDocument();
         expect(seen.draft?.series).toBe('6');
         expect(seen.draft?.cellCode).toBe('EVE50E');
@@ -178,7 +178,7 @@ describe('the article field («Ж-1e»)', () => {
 
         expect(screen.getByText('49 / 48')).toBeInTheDocument();
         expect(
-            screen.getByText('Артикул — не довше 48 символів, а тут 49. Скоротіть його'),
+            screen.getByText('Артикул - не довше 48 символів, а тут 49. Скоротіть його'),
         ).toBeInTheDocument();
     });
 
@@ -189,7 +189,7 @@ describe('the article field («Ж-1e»)', () => {
 
         expect(
             screen.getByText(
-                'Є картка «PRO-6S3P-21700-EVE50E-01 (СТРЛК)» — назви відрізняються лише великими й малими літерами. Змініть назву або відкрийте наявну',
+                'Є картка «PRO-6S3P-21700-EVE50E-01 (СТРЛК)» - назви відрізняються лише великими й малими літерами. Змініть назву або відкрийте наявну',
             ),
         ).toBeInTheDocument();
     });

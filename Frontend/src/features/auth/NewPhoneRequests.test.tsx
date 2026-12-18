@@ -51,7 +51,7 @@ describe('NewPhoneRequests', () => {
     it('names the person, the phone and the place, and offers the two first answers', () => {
         renderList([request()]);
         expect(
-            screen.getByText('Нові телефони: Коваль Ірина — Android · Chrome, стіл A-1'),
+            screen.getByText('Нові телефони: Коваль Ірина - Android · Chrome, стіл A-1'),
         ).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Це він/вона' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Відхилити' })).toBeInTheDocument();
@@ -140,7 +140,7 @@ describe('NewPhoneRequests', () => {
     it('a row with no place yet does not end on a stray comma', () => {
         renderList([request({ place: null })]);
         expect(
-            screen.getByText('Нові телефони: Коваль Ірина — Android · Chrome'),
+            screen.getByText('Нові телефони: Коваль Ірина - Android · Chrome'),
         ).toBeInTheDocument();
     });
 });

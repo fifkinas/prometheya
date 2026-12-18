@@ -269,7 +269,7 @@ function TableCard({
         if (!active && row.binding) {
             const yes = await confirm({
                 title: `Вимкнути стіл «${row.label_uk}», за яким стоїть ${row.binding.full_name}?`,
-                message: `${row.binding.full_name} втратить це місце: закріплення закриється, а сеанс за столом завершиться. Увімкнення столу назад його не поверне — він закріплюється заново.`,
+                message: `${row.binding.full_name} втратить це місце: закріплення закриється, а сеанс за столом завершиться. Увімкнення столу назад його не поверне - він закріплюється заново.`,
                 confirmLabel: 'Вимкнути стіл',
             });
             if (!yes) return;
@@ -290,7 +290,7 @@ function TableCard({
         const yes = await confirm({
             title: `Зняти принтер зі столу «${row.label_uk}»?`,
             message: fallbackLabel
-                ? `Етикетки столу «${row.label_uk}» друкуватиме «${fallbackLabel}» у серверній — по них треба буде ходити.`
+                ? `Етикетки столу «${row.label_uk}» друкуватиме «${fallbackLabel}» у серверній - по них треба буде ходити.`
                 : `Етикетки столу «${row.label_uk}» не буде на чому друкувати: жодному принтеру не призначено наклейку «Етикетка виробу».`,
             confirmLabel: 'Зняти принтер',
         });

@@ -116,12 +116,12 @@ function MailboxSteps({ step, mailbox }: { step: OffboardingStep; mailbox: Mailb
                     {password !== null
                         ? 'Показано один раз: через 60 с пароль зникне, і сайт його більше не покаже'
                         : shownOnce
-                          ? 'Пароль сховано. Якщо ще не вставили його в Google — згенеруйте новий'
+                          ? 'Пароль сховано. Якщо ще не вставили його в Google - згенеруйте новий'
                           : '20 знаків. Сайт пароль не зберігає'}
                 </p>
                 {copied === 'failed' && (
                     <p role="alert" className="m-0 text-sm text-danger">
-                        Браузер не дав скопіювати — виділіть пароль і скопіюйте вручну
+                        Браузер не дав скопіювати - виділіть пароль і скопіюйте вручну
                     </p>
                 )}
                 <ErrorText error={generate.error} />
@@ -137,13 +137,13 @@ function MailboxSteps({ step, mailbox }: { step: OffboardingStep; mailbox: Mailb
                         ? `Відкрити ${mailbox.address} у консолі Google`
                         : 'Відкрити список акаунтів у консолі Google'}
                 </a>{' '}
-                — відкрийте {where}, «Скинути пароль», вставте новий
+                - відкрийте {where}, «Скинути пароль», вставте новий
             </li>
             <li>
                 Збережіть той самий пароль у сховищі паролів
                 {mailbox.vault_item_hint ? `: запис «${mailbox.vault_item_hint}»` : ''}
             </li>
-            <li>Натисніть «Пароль змінено» — сайт запише, коли і хто змінив</li>
+            <li>Натисніть «Пароль змінено» - сайт запише, коли і хто змінив</li>
         </ol>
     );
 }
@@ -169,7 +169,7 @@ function GoogleAccountFacts({ account }: { account: GoogleAccount }) {
                 >
                     Знайти акаунт у консолі Google
                 </a>{' '}
-                — відкрийте його, натисніть «Призупинити», потім тут «Виконано»
+                - відкрийте його, натисніть «Призупинити», потім тут «Виконано»
             </p>
         </div>
     );
@@ -282,7 +282,7 @@ function StepRow({
                             disabled={busy}
                             onClick={() => setSkipping(true)}
                         >
-                            Пропустити — чому?
+                            Пропустити - чому?
                         </Button>
                     </div>
                 )}
@@ -384,11 +384,11 @@ function RotateDialog({ target, onClose }: { target: AutoTarget; onClose: () => 
                 ? {}
                 : {
                       description:
-                          'Google задасть акаунту новий пароль із 20 знаків і вийде з нього на всіх пристроях. Старий пароль перестане працювати одразу — натискайте, коли можете одразу покласти новий у сховище паролів.',
+                          'Google задасть акаунту новий пароль із 20 знаків і вийде з нього на всіх пристроях. Старий пароль перестане працювати одразу - натискайте, коли можете одразу покласти новий у сховище паролів.',
                   })}
             footer={
                 result ? (
-                    <Button onClick={finish}>Пароль у сховищі — закрити</Button>
+                    <Button onClick={finish}>Пароль у сховищі - закрити</Button>
                 ) : (
                     <>
                         <Button variant="ghost" onClick={finish} disabled={rotate.isPending}>
@@ -423,11 +423,11 @@ function RotateDialog({ target, onClose }: { target: AutoTarget; onClose: () => 
                     </div>
                     {copied === 'failed' && (
                         <p role="alert" className="m-0 text-sm text-danger">
-                            Браузер не дав скопіювати — виділіть пароль і скопіюйте вручну
+                            Браузер не дав скопіювати - виділіть пароль і скопіюйте вручну
                         </p>
                     )}
                     <p className="m-0 text-sm font-semibold text-ink">
-                        Скопіюйте у сховище паролів зараз — більше його ніхто не покаже
+                        Скопіюйте у сховище паролів зараз - більше його ніхто не покаже
                     </p>
                     {!result.signed_out && (
                         <p className="m-0 text-sm text-ink">
@@ -448,7 +448,7 @@ function ErrorText({ error }: { error: Error | null }) {
     if (!error) return null;
     return (
         <p role="alert" className="m-0 text-sm text-danger">
-            {error.message || 'Сервер не відповів — нічого не змінено, спробуйте ще раз'}
+            {error.message || 'Сервер не відповів - нічого не змінено, спробуйте ще раз'}
         </p>
     );
 }

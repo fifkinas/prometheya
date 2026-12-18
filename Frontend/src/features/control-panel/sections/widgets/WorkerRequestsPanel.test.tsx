@@ -337,7 +337,7 @@ describe('WorkerRequestsPanel — the written requests', () => {
         await waitFor(() => expect(directorApi.seeWorkerRequest).toHaveBeenCalledWith(31));
         expect(await screen.findByText('прочитано')).toBeInTheDocument();
         expect(
-            screen.getByText('Ви відкрили звернення 03.12 о 09:40 — працівник бачить «Прочитано».'),
+            screen.getByText('Ви відкрили звернення 03.12 о 09:40 - працівник бачить «Прочитано».'),
         ).toBeInTheDocument();
     });
 
@@ -359,7 +359,7 @@ describe('WorkerRequestsPanel — the written requests', () => {
 
         expect(
             screen.getByText(
-                'Відкрито 03.12 о 09:40, Тестова І. О. — працівник бачить «Прочитано».',
+                'Відкрито 03.12 о 09:40, Тестова І. О. - працівник бачить «Прочитано».',
             ),
         ).toBeInTheDocument();
         expect(directorApi.seeWorkerRequest).not.toHaveBeenCalled();
@@ -401,7 +401,7 @@ describe('WorkerRequestsPanel — the written requests', () => {
             ),
         );
         expect(
-            await screen.findByText(/«Інше» — погоджено\. Вигадана Олена побачить/),
+            await screen.findByText(/«Інше» - погоджено\. Вигадана Олена побачить/),
         ).toBeInTheDocument();
     });
 
@@ -472,12 +472,12 @@ describe('WorkerRequestsPanel — the written requests', () => {
         await user.click(screen.getByRole('button', { name: /Вигадана Олена/ }));
 
         expect(
-            screen.getByText('Передано програмісту 05.12 о 09:20 — Шевченко Н. М.'),
+            screen.getByText('Передано програмісту 05.12 о 09:20 - Шевченко Н. М.'),
         ).toBeInTheDocument();
         expect(screen.getByText('Що надіслала програма')).toBeInTheDocument();
         expect(screen.getByText('1.02.55')).toBeInTheDocument();
         expect(screen.getByText('є')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Виправлено — відповісти' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Виправлено - відповісти' })).toBeDisabled();
         expect(
             screen.getByRole('button', { name: 'Передати тим, хто веде оплату' }),
         ).toBeInTheDocument();

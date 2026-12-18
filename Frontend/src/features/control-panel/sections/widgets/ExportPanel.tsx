@@ -291,7 +291,7 @@ export default function ExportPanel({
             title: 'Розблокувати вивантажений табель?',
             message:
                 'Зміни за цю дату повернуться у стан «здано», і табель знову можна буде правити. ' +
-                'Файл на Google Drive залишиться на місці — після виправлень треба сформувати ' +
+                'Файл на Google Drive залишиться на місці - після виправлень треба сформувати ' +
                 'корекцію, і тоді старий файл буде позначено застарілим.',
             confirmLabel: 'Розблокувати',
             danger: true,
@@ -330,7 +330,7 @@ export default function ExportPanel({
                         Зведення та вивантаження
                     </span>
                 }
-                subtitle="Миттєве злиття звітів дня — файл одразу на комп'ютер, без Google Drive."
+                subtitle="Миттєве злиття звітів дня - файл одразу на комп'ютер, без Google Drive."
             />
 
             <div className="flex flex-col gap-5">
@@ -398,7 +398,7 @@ export default function ExportPanel({
                 <p className="text-xs text-ink-muted">
                     {withDrafts
                         ? 'Проміжний файл: у нього потраплять і незакриті зміни бригадирів.'
-                        : 'У зведення потраплять лише здані зміни — незакриті ні.'}
+                        : 'У зведення потраплять лише здані зміни - незакриті ні.'}
                 </p>
                 {byDayKind && (
                     <p className="-mt-3 text-xs text-ink-muted">{EMPLOYMENT_FILTER_HINT}</p>
@@ -439,8 +439,8 @@ export default function ExportPanel({
                     </div>
                     <p className="text-xs text-ink-muted">
                         {byBookKind
-                            ? 'До 92 днів, лише здані зміни: один аркуш «Явка», кожен день — під своєю датою.'
-                            : 'До 92 днів, лише здані зміни: два аркуші, кожен день — під своєю датою.'}
+                            ? 'До 92 днів, лише здані зміни: один аркуш «Явка», кожен день - під своєю датою.'
+                            : 'До 92 днів, лише здані зміни: два аркуші, кожен день - під своєю датою.'}
                     </p>
                     {byBookKind && (
                         <p className="text-xs text-ink-muted">{EMPLOYMENT_FILTER_HINT}</p>
@@ -463,7 +463,7 @@ export default function ExportPanel({
                         <p className="mt-1 text-xs text-ink-muted">
                             {exportState && exportState.closed_shifts > 0
                                 ? 'Автоекспорт цю дату більше не чіпає. Після правок сформуйте ' +
-                                  `корекцію №${String(nextRevision)} — на Google Drive ляже новий ` +
+                                  `корекцію №${String(nextRevision)} - на Google Drive ляже новий ` +
                                   'файл, а попередній буде позначено застарілим.'
                                 : 'Автоекспорт цю дату більше не чіпає. Зведення стане можливим, ' +
                                   'коли бригадир здасть зміну заново.'}
@@ -603,7 +603,7 @@ export default function ExportPanel({
                                         </Button>
                                         <p className="mt-2 text-xs text-ink-muted">
                                             Табель за цю дату вивантажено, і правки заблоковано.
-                                            Розблокування повертає зміни у стан «здано» — файл на
+                                            Розблокування повертає зміни у стан «здано» - файл на
                                             Диску залишається до корекції.
                                         </p>
                                     </div>
@@ -657,7 +657,7 @@ export default function ExportPanel({
                         </p>
                     ) : (
                         <p className="text-sm text-ink-muted">
-                            Всі бригадири здали звіти — чернеток немає.
+                            Всі бригадири здали звіти - чернеток немає.
                         </p>
                     )}
                     <Input
@@ -698,7 +698,7 @@ export default function ExportPanel({
                     <p className="text-sm text-ink-muted">
                         Після розблокування бригадир може повернути свою зміну в чернетку й здати
                         заново, або ви перепишете явку з картки людини. Потім сформуйте корекцію №
-                        {nextRevision} — інакше автоекспорт цю дату більше не чіпає.
+                        {nextRevision} - інакше автоекспорт цю дату більше не чіпає.
                     </p>
                     <Input
                         label="Причина розблокування"

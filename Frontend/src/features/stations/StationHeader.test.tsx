@@ -261,7 +261,7 @@ describe('StationHeader strip («Р-27»)', () => {
     });
 
     it('names the last print by its first and last numbers', () => {
-        expect(lastPrintText(BATCH)).toBe('Останній друк 11:52 — № 2893–2912, 20 етикеток');
+        expect(lastPrintText(BATCH)).toBe('Останній друк 11:52 - № 2893-2912, 20 етикеток');
     });
 
     it('draws the last print and the break, and no time estimate, at a seated table', () => {
@@ -280,7 +280,7 @@ describe('StationHeader strip («Р-27»)', () => {
         });
 
         expect(
-            screen.getByText('Останній друк 11:52 — № 2893–2912, 20 етикеток'),
+            screen.getByText('Останній друк 11:52 - № 2893-2912, 20 етикеток'),
         ).toBeInTheDocument();
         expect(screen.getByTestId('station-break')).toHaveTextContent('До перерви 42 хв');
         expect(screen.getByText('EVE')).toBeInTheDocument();
@@ -422,7 +422,7 @@ describe('StationHeader and the day plan', () => {
             ),
         );
 
-        expect(screen.getByText('Сьогодні цей стіл — для: Зварник')).toBeInTheDocument();
+        expect(screen.getByText('Сьогодні цей стіл - для: Зварник')).toBeInTheDocument();
     });
 
     it('draws no plan line while somebody sits there', () => {
@@ -434,7 +434,7 @@ describe('StationHeader and the day plan', () => {
     it('shows the reserved table’s refusal and offers no «Пересісти сюди»', async () => {
         const sentence =
             'За столом «Зварювання 1» зараз працює Іваненко Іван (з 08:12). ' +
-            'Пересадити може керівник зміни — з панелі або з плану на день';
+            'Пересадити може керівник зміни - з панелі або з плану на день';
         vi.mocked(authApi.stationBadge).mockRejectedValue(
             new ApiError(409, { detail: sentence, code: 'table_reserved_occupied' }),
         );
@@ -449,7 +449,7 @@ describe('StationHeader and the day plan', () => {
 
 /** «КЯ-7»: the holder frees the table with their own badge, in two steps. */
 describe('StationHeader «Звільнити стіл» by badge', () => {
-    const HELD = 'Ви вже за цим столом. Щоб звільнити стіл — скануйте бейдж ще раз протягом 15 с.';
+    const HELD = 'Ви вже за цим столом. Щоб звільнити стіл - скануйте бейдж ще раз протягом 15 с.';
     const ASK = 'Відскануйте свій бейдж, щоб звільнити стіл';
     const WITHOUT = 'Без бейджа: «Звільнити стіл» на телефоні або в панелі';
 
@@ -647,7 +647,7 @@ describe('the printer strip («ПГ-1»)', () => {
     });
 
     it('carries the folded line for a short screen, and marks the strip («Р-27t»)', () => {
-        const folded = 'ПК столу прибрано з системи 21.11 — покличте адміністратора';
+        const folded = 'ПК столу прибрано з системи 21.11 - покличте адміністратора';
         renderHeader(assembly({ ...notReady, folded }));
 
         const strip = screen.getByTestId('printer-strip');

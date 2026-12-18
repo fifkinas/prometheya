@@ -126,7 +126,7 @@ describe('StationApp on a tablet', () => {
         kiosk_id: 'abc123xyz',
     };
     const SENTENCE =
-        'Планшет «Планшет № 4» ще не закріплений за столом — закріпіть його на «Пристрої → Планшети»';
+        'Планшет «Планшет № 4» ще не закріплений за столом - закріпіть його на «Пристрої → Планшети»';
 
     beforeEach(() => {
         window.localStorage.clear();
@@ -393,7 +393,7 @@ describe('StationApp', () => {
         const tile = screen.getByRole('region', LOGIN_CARD);
         expect(tile).toHaveTextContent('Стіл «Зварювання 1» вільний');
         expect(tile).toHaveTextContent(
-            'Наведіть камеру телефона на цей код — ви увійдете і сядете за цей стіл.',
+            'Наведіть камеру телефона на цей код - ви увійдете і сядете за цей стіл.',
         );
         // The code is on screen, so the header does not offer it a second time.
         expect(screen.queryByRole('button', { name: 'QR входу' })).toBeNull();
@@ -451,7 +451,7 @@ describe('StationApp', () => {
 
         expect(
             within(screen.getByRole('region', LOGIN_CARD)).getByRole('status'),
-        ).toHaveTextContent(/^Вхід виконано — Коваленко Олег за столом$/);
+        ).toHaveTextContent(/^Вхід виконано - Коваленко Олег за столом$/);
         // The spent code is replaced at once.
         expect(channel.sent).toEqual([GET_TABLE_QR('weld_1'), GET_TABLE_QR('weld_1')]);
     });
@@ -488,7 +488,7 @@ describe('StationApp', () => {
         expect(
             screen
                 .getAllByRole('status')
-                .some((node) => node.textContent === 'Вхід виконано — Коваленко Олег за столом'),
+                .some((node) => node.textContent === 'Вхід виконано - Коваленко Олег за столом'),
         ).toBe(true);
     });
 
@@ -509,7 +509,7 @@ describe('StationApp', () => {
 
         expect(
             within(screen.getByRole('region', LOGIN_CARD)).getByRole('status'),
-        ).toHaveTextContent(/^Вхід виконано — ви за столом$/);
+        ).toHaveTextContent(/^Вхід виконано - ви за столом$/);
     });
 
     it("puts the server's sentence where the code would be when it draws none", async () => {
@@ -581,7 +581,7 @@ describe('StationApp', () => {
         ).toBeInTheDocument();
         expect(
             screen.getByText(
-                'Відскануйте наклейку столу сканером цього ПК — і екран відкриє цей стіл.',
+                'Відскануйте наклейку столу сканером цього ПК - і екран відкриє цей стіл.',
             ),
         ).toBeInTheDocument();
         // Nothing is asked of the server: there is no table to ask about.
@@ -685,7 +685,7 @@ describe('StationApp', () => {
         // Twice: the strip above the table, and the red flash over the whole
         // screen («СК-14»), which a refused sticker raises on a work screen too.
         expect(
-            await screen.findAllByText('Стіл «sold_9» не знайдено — перевірте наклейку.'),
+            await screen.findAllByText('Стіл «sold_9» не знайдено - перевірте наклейку.'),
         ).toHaveLength(2);
         expect(screen.getByTestId('scan-flash')).toHaveAttribute('data-tone', 'refused');
         expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
@@ -742,7 +742,7 @@ describe('StationApp: the PC that knows no table yet («О-4c», «О-4d»)', ()
         await scanWithoutEnter('https://svarog.net.ua/w/sold_1');
 
         expect(screen.getByRole('status')).toHaveTextContent(
-            'Сканер надрукував «https://svarog.net.ua/w/…», але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) — стандарт сканерів, розділ «Суфікс».',
+            'Сканер надрукував «https://svarog.net.ua/w/…», але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) - стандарт сканерів, розділ «Суфікс».',
         );
         expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
     });
@@ -943,7 +943,7 @@ describe('StationApp: the whole screen flashes on every scan («СК-14»)', () 
 
         const overlay = await screen.findByTestId('scan-flash');
         expect(overlay).toHaveAttribute('data-tone', 'refused');
-        expect(overlay).toHaveTextContent('Стіл «sold_9» не знайдено — перевірте наклейку.');
+        expect(overlay).toHaveTextContent('Стіл «sold_9» не знайдено - перевірте наклейку.');
     });
 });
 

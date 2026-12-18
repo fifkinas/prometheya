@@ -62,7 +62,7 @@ describe('OutputCards', () => {
         strip(<OutputCards floor={failed(fx.productionToday())} seatedByKind={null} />);
         expect(screen.getByText('214')).toBeInTheDocument();
         expect(screen.getByRole('status')).toHaveTextContent(
-            'Сервер не відповів — показано дані на 12:31',
+            'Сервер не відповів - показано дані на 12:31',
         );
     });
 

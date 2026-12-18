@@ -237,7 +237,7 @@ export default function PeopleRoster({
                 view_all_logs (`PERMISSION_LABELS`), the right «Люди» opens on. */}
             {workers === null && offerNewWorker && (
                 <p className="max-w-[640px] text-sm text-ink-muted">
-                    Список людей вам не відкрито — його бачить той, хто має право «Бачить явку і
+                    Список людей вам не відкрито - його бачить той, хто має право «Бачить явку і
                     виробіток усіх». Тут ви додаєте нового працівника.
                 </p>
             )}

@@ -103,7 +103,7 @@ export function PasswordChangeGate() {
                     <span id="password-gate-title">Придумайте свій пароль</span>
                 </span>
                 <p className="text-sm leading-relaxed text-ink-muted">
-                    Пароль, який вам видали, тимчасовий — його знає ще одна людина. Замініть його на
+                    Пароль, який вам видали, тимчасовий - його знає ще одна людина. Замініть його на
                     власний, і тільки після цього відкриється панель.
                 </p>
 

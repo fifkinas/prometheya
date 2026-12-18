@@ -110,7 +110,7 @@ describe('HomeCabinet', () => {
                 .map((tab) => tab.textContent),
         ).toEqual(['Виплати', 'Виробіток і норма', 'Профіль']);
         expect(
-            screen.getByText('Ви вдома — лише перегляд. Вхід діє до 14.02.2027.'),
+            screen.getByText('Ви вдома - лише перегляд. Вхід діє до 14.02.2027.'),
         ).toBeInTheDocument();
     });
 
@@ -214,7 +214,7 @@ describe('HomeCabinet', () => {
         expect(
             screen.getByText('Написати керівництву можна із заводу: увійдіть через код на столі.'),
         ).toBeInTheDocument();
-        expect(screen.getByText('2 файли — відкриваються на заводі')).toBeInTheDocument();
+        expect(screen.getByText('2 файли - відкриваються на заводі')).toBeInTheDocument();
         expect(screen.getByText('Прочитано 05.12 о 15:10')).toBeInTheDocument();
         // The pay ask is «Виплати»'s; nothing on this card writes or opens a file.
         expect(screen.queryByText('Виплата')).toBeNull();

@@ -255,7 +255,7 @@ function RadioCard() {
     const removeStation = async (station: RadioStation) => {
         const ok = await confirm({
             title: `Видалити «${station.name}»?`,
-            message: 'Станція зникне зі списку. Якщо вона зараз грає — грати не перестане.',
+            message: 'Станція зникне зі списку. Якщо вона зараз грає - грати не перестане.',
             confirmLabel: 'Видалити',
             danger: true,
         });
@@ -288,7 +288,7 @@ function RadioCard() {
             {!isLoading && !available && (
                 <p className="mb-4 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">
                     {radio?.reason ??
-                        'Радіосервер недоступний — станцію не перемкнути з панелі. Оголошення це не зачіпає.'}
+                        'Радіосервер недоступний - станцію не перемкнути з панелі. Оголошення це не зачіпає.'}
                 </p>
             )}
 
@@ -459,10 +459,10 @@ const previewHint = (
     const here = 'Звучить лише тут, у цех не піде.';
     const speed =
         tempo !== null
-            ? `Темп цього оголошення — ${tempo}%.`
+            ? `Темп цього оголошення - ${tempo}%.`
             : globalTempo === null
-              ? 'Темп — загальний.'
-              : `Темп — загальний, ${globalTempo}%.`;
+              ? 'Темп - загальний.'
+              : `Темп - загальний, ${globalTempo}%.`;
     return isUploaded ? `${here} ${speed} Ваш запис темп не змінює.` : `${here} ${speed}`;
 };
 
@@ -673,7 +673,7 @@ function ScheduleCard() {
             const ok = await confirm({
                 title: `Замінити ваш запис о ${slot.time}?`,
                 message:
-                    'Оголошення прочитає синтезатор. Ваш запис зникне — повернути його можна лише завантаживши файл ще раз.',
+                    'Оголошення прочитає синтезатор. Ваш запис зникне - повернути його можна лише завантаживши файл ще раз.',
                 confirmLabel: 'Замінити синтезом',
                 danger: true,
             });
@@ -715,7 +715,7 @@ function ScheduleCard() {
 
             {!isLoading && slots.length === 0 && (
                 <p className="text-sm text-ink-muted">
-                    Розклад порожній. Додайте час і текст — і о цій годині цех це почує.
+                    Розклад порожній. Додайте час і текст - і о цій годині цех це почує.
                 </p>
             )}
 
@@ -916,7 +916,7 @@ function ScheduleCard() {
                         label="Озвучити після збереження"
                         description={
                             willSynthesize
-                                ? 'Синтезатор перечитає текст — це кілька секунд і платний виклик.'
+                                ? 'Синтезатор перечитає текст - це кілька секунд і платний виклик.'
                                 : 'Слова збережуться, запис лишиться той, що є.'
                         }
                     />
@@ -934,7 +934,7 @@ function ScheduleCard() {
                         </div>
                         {editingSlot === null ? (
                             <p className="text-sm text-ink-subtle">
-                                Спочатку збережіть оголошення — тоді сюди можна прикріпити готовий
+                                Спочатку збережіть оголошення - тоді сюди можна прикріпити готовий
                                 запис замість синтезованого.
                             </p>
                         ) : (
@@ -970,7 +970,7 @@ function ScheduleCard() {
                             <span className="font-medium text-ink">Гучність цього оголошення</span>
                             <span className="font-semibold text-ink">
                                 {draft.gain === null
-                                    ? `як загальна — ${globalGain}%`
+                                    ? `як загальна - ${globalGain}%`
                                     : `${draft.gain}%`}
                             </span>
                         </div>
@@ -1023,7 +1023,7 @@ function ScheduleCard() {
                             )}
                         </div>
                         <p className="mt-2 text-sm text-ink-subtle">
-                            Порожнє поле — оголошення звучить на загальній гучності й далі йтиме за
+                            Порожнє поле - оголошення звучить на загальній гучності й далі йтиме за
                             нею, коли її змінять.
                         </p>
                     </div>
@@ -1038,7 +1038,7 @@ function ScheduleCard() {
                             <span className="font-medium text-ink">Темп цього оголошення</span>
                             <span className="font-semibold text-ink">
                                 {draft.tempo === null
-                                    ? `як загальний — ${globalTempo}%`
+                                    ? `як загальний - ${globalTempo}%`
                                     : `${draft.tempo}%`}
                             </span>
                         </div>
@@ -1095,13 +1095,13 @@ function ScheduleCard() {
                             row does not keep. */}
                         {editingSlot?.audio_source === 'upload' ? (
                             <p className="mt-2 text-sm text-ink-subtle">
-                                Порожнє поле — оголошення читатиметься із загальним темпом. Ваш
+                                Порожнє поле - оголошення читатиметься із загальним темпом. Ваш
                                 запис темп не змінює: обраний темп почне діяти лише після кнопки
                                 «Озвучити».
                             </p>
                         ) : (
                             <p className="mt-2 text-sm text-ink-subtle">
-                                Порожнє поле — оголошення читається із загальним темпом і далі йтиме
+                                Порожнє поле - оголошення читається із загальним темпом і далі йтиме
                                 за ним, коли його змінять. Темп записується в озвучення, тож зміна
                                 темпу озвучує оголошення наново.
                             </p>
@@ -1315,8 +1315,8 @@ function SettingsCard() {
                             audible as a flatter, harder voice, and is the
                             trade the person moving this slider is making. */}
                         <p className="mt-2 text-sm text-ink-subtle">
-                            Наскільки гучніше за сам запис лунає оголошення. 100% — як записано,
-                            250% — заводське значення. Вище ≈120% починає працювати обмежувач: голос
+                            Наскільки гучніше за сам запис лунає оголошення. 100% - як записано,
+                            250% - заводське значення. Вище ≈120% починає працювати обмежувач: голос
                             стає гучнішим, але пласкішим.
                         </p>
                     </div>
@@ -1337,7 +1337,7 @@ function SettingsCard() {
                             onChange={(e) => setDuckDraft(Number(e.target.value))}
                         />
                         <p className="mt-2 text-sm text-ink-subtle">
-                            Наскільки тихішає радіо, поки звучить оголошення. 10% — і музику ще
+                            Наскільки тихішає радіо, поки звучить оголошення. 10% - і музику ще
                             чути, і слова розбірливі. Вище 50% оголошення знову потоне в музиці.
                         </p>
                     </div>
@@ -1380,7 +1380,7 @@ function SettingsCard() {
                             ones that follow this number, which is no longer all
                             of them. */}
                         <p className="mt-2 text-sm text-ink-subtle">
-                            Наскільки повільніше за свій звичайний темп читає синтезатор. 100% — як
+                            Наскільки повільніше за свій звичайний темп читає синтезатор. 100% - як
                             він читає сам; 85% чутно повільніше. Темп записується разом із голосом:
                             оголошення, які йдуть за загальним темпом, позначаться як застарілі,
                             доки їх не озвучити наново. Оголошень із власним темпом це не зачіпає.
@@ -1437,7 +1437,7 @@ function SettingsCard() {
                                     done:
                                         speechTempo === savedTempo
                                             ? 'Гучність оголошень і приглушення радіо збережено'
-                                            : `Темп мовлення — ${speechTempo}%. Записи, що йдуть за загальним темпом, доведеться озвучити наново`,
+                                            : `Темп мовлення - ${speechTempo}%. Записи, що йдуть за загальним темпом, доведеться озвучити наново`,
                                 })
                             }
                             isLoading={saveMutation.isPending}

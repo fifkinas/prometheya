@@ -24,7 +24,7 @@ function BalanceLine({ balance }: { balance: Balance }) {
         return (
             <p className="m-0 text-sm text-ink-muted">
                 {balance.paid_days > 0
-                    ? 'Усі дні з нормою за цей час оплачено — балансу немає.'
+                    ? 'Усі дні з нормою за цей час оплачено - балансу немає.'
                     : 'За цей час днів з нормою не було.'}
             </p>
         );
@@ -67,7 +67,7 @@ function doneText(day: Balance['days'][number]): string {
  * of `correct_production` without `manage_pay_rates`.
  */
 const RESET_LOCKED_REASON =
-    'Скидання балансу змінює премію — його робить директор або керівник зміни';
+    'Скидання балансу змінює премію - його робить директор або керівник зміни';
 
 /**
  * «Баланс норми» in a person's card («КЯ-5», «КЯ-6»): the balance over the
@@ -178,7 +178,7 @@ export default function PersonNormBalance({
                                     <td className="px-2 py-2">{doneText(day)}</td>
                                     <td className="px-2 py-2 text-right">
                                         {day.percent === null
-                                            ? '—'
+                                            ? '-'
                                             : `${Math.round(day.percent)} %`}
                                     </td>
                                     <td

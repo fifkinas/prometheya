@@ -140,7 +140,7 @@ export default function OrdersTab({
             ordersApi.exportList(one, one === 'placed' ? {} : filter),
         onError: (error: Error) =>
             toast.error(
-                error.message || 'Таблицю замовлень не вивантажено — спробуйте ще раз',
+                error.message || 'Таблицю замовлень не вивантажено - спробуйте ще раз',
                 6000,
             ),
     });

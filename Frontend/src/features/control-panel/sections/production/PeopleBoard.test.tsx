@@ -87,7 +87,7 @@ describe('PeopleBoard', () => {
         expect(cell(rows[0]!, 'Брак')).toHaveClass('text-danger');
         // The tester found them: ten verdicts in all, and no defect of their own.
         expect(cell(rows[1]!, 'Перевірено')).toHaveTextContent('10');
-        expect(cell(rows[1]!, 'Брак')).toHaveTextContent('—');
+        expect(cell(rows[1]!, 'Брак')).toHaveTextContent('-');
     });
 
     it('reads each person’s tempo, and says why a row has none', () => {
@@ -120,7 +120,7 @@ describe('PeopleBoard', () => {
 
         expect(first).toHaveTextContent('4,2 хв/шт');
         expect(first).toHaveAttribute('title', 'Зварювання: медіана з 14 проміжків між сканами');
-        expect(second).toHaveTextContent('—');
+        expect(second).toHaveTextContent('-');
         expect(second).toHaveAttribute('title', 'Замало сканів поспіль, щоб порахувати темп');
     });
 
@@ -179,8 +179,8 @@ describe('PeopleBoard', () => {
         const second = within(rows[1]!).getAllByRole('cell')[column - 1]!;
 
         expect(first).toHaveTextContent('≈ 1 год 5 хв');
-        expect(first).toHaveAttribute('title', 'До норми ≈ 1 год 5 хв — о 16:40');
-        expect(second).toHaveTextContent('—');
+        expect(first).toHaveAttribute('title', 'До норми ≈ 1 год 5 хв - о 16:40');
+        expect(second).toHaveTextContent('-');
         expect(second).toHaveAttribute('title', 'Сьогодні ще не сканував');
     });
 
@@ -190,7 +190,7 @@ describe('PeopleBoard', () => {
         );
         expect(
             screen.getByText(
-                'Брак без винуватця: 2 — етап не вказано або стіл не був закріплений.',
+                'Брак без винуватця: 2 - етап не вказано або стіл не був закріплений.',
             ),
         ).toBeInTheDocument();
 
@@ -277,7 +277,7 @@ describe('PeopleBoard', () => {
         expect(screen.getByText('+1,2 дня')).toHaveClass('text-success');
         // No norm day and no answer at all both read «—», never a zero.
         const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
-        expect(within(row('Ткач Петро')).getAllByText('—').length).toBeGreaterThan(0);
+        expect(within(row('Ткач Петро')).getAllByText('-').length).toBeGreaterThan(0);
         expect(within(row('Шевченко Олена')).queryByText(/дня|днів/)).not.toBeInTheDocument();
     });
 

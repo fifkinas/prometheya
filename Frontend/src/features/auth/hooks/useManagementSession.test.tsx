@@ -42,7 +42,7 @@ function renderSession(requiredPermission?: string, refusal?: string) {
 const rateLimited = () => new ApiError(429, { detail: 'Забагато запитів. Зачекайте хвилину.' });
 
 const RATE_LIMIT_TOAST =
-    'Сервер просить зачекати: забагато запитів з цього пристрою. Сторінка лишається відкритою — спробуйте за хвилину.';
+    'Сервер просить зачекати: забагато запитів з цього пристрою. Сторінка лишається відкритою - спробуйте за хвилину.';
 
 const DIRECTOR = {
     status: 'success' as const,
@@ -178,7 +178,7 @@ describe('useManagementSession', () => {
         setPromotionPendingHandler((pending) => seen.push(pending));
         vi.mocked(foremanApi.checkSession).mockResolvedValue({
             status: 'error',
-            detail: 'Вас підвищено — придумайте пароль',
+            detail: 'Вас підвищено - придумайте пароль',
             code: 'promotion_pending',
             step: 'password',
             post: 'Старший зварник',
@@ -191,7 +191,7 @@ describe('useManagementSession', () => {
         expect(seen[0]).toEqual({ step: 'password', post: 'Старший зварник', reset: false });
         expect(result.current.isReady).toBe(false);
         expect(navigateMock).not.toHaveBeenCalled();
-        expect(screen.queryByText('Вас підвищено — придумайте пароль')).not.toBeInTheDocument();
+        expect(screen.queryByText('Вас підвищено - придумайте пароль')).not.toBeInTheDocument();
         setPromotionPendingHandler(null);
     });
 

@@ -205,7 +205,7 @@ export default function DoorTab({ canImport }: { canImport: boolean }) {
             : to < from
               ? 'Кінець періоду раніше за початок'
               : span > MAX_EXCEL_DAYS
-                ? `Період — до ${MAX_EXCEL_DAYS} днів, зараз ${span}`
+                ? `Період - до ${MAX_EXCEL_DAYS} днів, зараз ${span}`
                 : null;
 
     const excel = useMutation({
@@ -304,13 +304,13 @@ export default function DoorTab({ canImport }: { canImport: boolean }) {
                                         >
                                             <td className="px-3 py-2 text-ink">{row.full_name}</td>
                                             <td className="px-3 py-2 text-ink-muted">
-                                                {row.post || '—'}
+                                                {row.post || '-'}
                                             </td>
                                             <td className="px-3 py-2 tabular-nums">
-                                                {p ? clockOf(p.first_in) : '—'}
+                                                {p ? clockOf(p.first_in) : '-'}
                                             </td>
                                             <td className="px-3 py-2 tabular-nums">
-                                                {p?.status === 'closed' ? clockOf(p.last_out) : '—'}
+                                                {p?.status === 'closed' ? clockOf(p.last_out) : '-'}
                                             </td>
                                             <td className="px-3 py-2 tabular-nums">
                                                 {duration(p?.span_minutes)}
@@ -365,12 +365,12 @@ export default function DoorTab({ canImport }: { canImport: boolean }) {
                                         <td className="px-3 py-2 tabular-nums">
                                             {person.first_at
                                                 ? `${dayWords(person.first_at.slice(0, 10))} ${clockOf(person.first_at)}`
-                                                : '—'}
+                                                : '-'}
                                         </td>
                                         <td className="px-3 py-2 tabular-nums">
                                             {person.last_at
                                                 ? `${dayWords(person.last_at.slice(0, 10))} ${clockOf(person.last_at)}`
-                                                : '—'}
+                                                : '-'}
                                         </td>
                                     </tr>
                                 ))}

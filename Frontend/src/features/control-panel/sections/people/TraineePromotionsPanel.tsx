@@ -95,7 +95,7 @@ export default function TraineePromotionsPanel({
                         )}
                     </span>
                 }
-                subtitle="Відпрацювали випробувальний термін. Оберіть посаду — питання зникне і з планшетів"
+                subtitle="Відпрацювали випробувальний термін. Оберіть посаду - питання зникне і з планшетів"
             />
 
             {isError ? (
@@ -183,7 +183,7 @@ function PromotionRow({
             // The post decides where somebody stands in every roster
             // (invariant 28), so the list beside this panel has moved.
             loadData();
-            toast.success(`${result.worker_name} — тепер «${result.chosen_label}»`);
+            toast.success(`${result.worker_name} - тепер «${result.chosen_label}»`);
         },
         // A 409 here is another door answering a second earlier, and a 404 is
         // a card deleted under the question. Neither is this screen failing,
@@ -201,7 +201,7 @@ function PromotionRow({
             void queryClient.invalidateQueries({ queryKey: directorKeys.failedTrainees() });
             loadData();
             toast.success(
-                `${result.worker_name} — стажування не пройдено. Картка у вкладці «Не пройшли стажування».`,
+                `${result.worker_name} - стажування не пройдено. Картка у вкладці «Не пройшли стажування».`,
             );
         },
         onError: (e: Error) => toast.error(e.message || 'Не вдалося зберегти відповідь', 6000),
@@ -217,7 +217,7 @@ function PromotionRow({
             void queryClient.invalidateQueries({ queryKey: staffKeys.traineePromotions() });
             // The roster's «день N з M» restarts at «0 з N».
             loadData();
-            toast.success(`${result.worker_name} — стажування ${result.chosen_label}`);
+            toast.success(`${result.worker_name} - стажування ${result.chosen_label}`);
         },
         onError: (e: Error) => toast.error(e.message || 'Не вдалося продовжити стажування', 6000),
     });
@@ -239,7 +239,7 @@ function PromotionRow({
             title: `${promotion.worker_name} не пройшов стажування?`,
             message:
                 `Людина зникне з явки й з планшетів бригадирів, вхід у систему для неї ` +
-                `закриється. Картка залишиться у вкладці «Не пройшли стажування» — звідти ` +
+                `закриється. Картка залишиться у вкладці «Не пройшли стажування» - звідти ` +
                 `її можна повернути на стажування.`,
             requireText: surnameOf(promotion.worker_name),
             // Names the act rather than the place: the place is no longer an
@@ -258,7 +258,7 @@ function PromotionRow({
             title: 'Змінити посаду?',
             message:
                 `${promotion.worker_name}: посада зміниться з «${promotion.spec_label}» на ` +
-                `«${label}», а права стануть базовими для нової посади — особисті галочки буде знято. ` +
+                `«${label}», а права стануть базовими для нової посади - особисті галочки буде знято. ` +
                 'Питання зникне з планшетів усіх бригадирів.',
             confirmLabel: 'Так, змінити посаду',
         });
@@ -337,7 +337,7 @@ function PromotionRow({
                                 {...(group.default_code ? {} : { placeholder: 'Оберіть посаду' })}
                                 options={[
                                     ...(group.default_code
-                                        ? [{ value: '', label: `Типова — ${defaultLabel}` }]
+                                        ? [{ value: '', label: `Типова - ${defaultLabel}` }]
                                         : []),
                                     ...posts
                                         .filter((c) => c.code !== group.default_code)
@@ -432,7 +432,7 @@ export function TraineeStagesPanel({
                         </span>
                     </span>
                 }
-                subtitle="Рахуються відмічені дні з годиною роботи на стажерській посаді — вихідні теж, якщо людину відмітили"
+                subtitle="Рахуються відмічені дні з годиною роботи на стажерській посаді - вихідні теж, якщо людину відмітили"
             />
             <ul className="m-0 flex list-none flex-col gap-3 p-0">
                 {running.map((worker) => (
@@ -460,7 +460,7 @@ function StageRow({ worker, loadData }: { worker: StaffMember; loadData: () => v
             void queryClient.invalidateQueries({ queryKey: staffKeys.traineePromotions() });
             loadData();
             toast.success(
-                `${result.worker_name}: стажування завершено достроково — питання на планшетах і в «Стажування закінчилось»`,
+                `${result.worker_name}: стажування завершено достроково - питання на планшетах і в «Стажування закінчилось»`,
             );
         },
         // A 409 is a question that already opened — the night, or another
@@ -511,8 +511,8 @@ function StageRow({ worker, loadData }: { worker: StaffMember; loadData: () => v
                     />
                     <p className="text-sm text-ink-muted">
                         {text
-                            ? 'Питання «ким тепер буде ця людина» відкриється сьогодні — на планшетах і тут, вище.'
-                            : 'Вкажіть причину — вона піде в журнал і в повідомлення.'}
+                            ? 'Питання «ким тепер буде ця людина» відкриється сьогодні - на планшетах і тут, вище.'
+                            : 'Вкажіть причину - вона піде в журнал і в повідомлення.'}
                     </p>
                     <div className="flex flex-wrap justify-end gap-2">
                         <Button

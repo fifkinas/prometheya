@@ -125,7 +125,7 @@ export default function WorkplacesCard({
             className="cursor-pointer border-t border-line align-middle hover:bg-surface-hover"
             onClick={() => setOpenId(table.id)}
         >
-            <td className={`${CELL} text-ink-muted`}>{facts?.zone?.label ?? '—'}</td>
+            <td className={`${CELL} text-ink-muted`}>{facts?.zone?.label ?? '-'}</td>
             <td className={`${CELL} font-mono text-ink`}>
                 <button
                     type="button"
@@ -149,7 +149,7 @@ export default function WorkplacesCard({
                 </Badge>
             </td>
             <td className={`${CELL} text-ink-muted`}>
-                {facts && facts.devices.length > 0 ? standsLine(facts) : '—'}
+                {facts && facts.devices.length > 0 ? standsLine(facts) : '-'}
             </td>
             <td className={CELL}>
                 {table.binding ? (
@@ -248,7 +248,7 @@ export default function WorkplacesCard({
                         Столи
                     </span>
                 }
-                subtitle="Кожен стіл цеху. Рядок відкриває картку столу — ту саму, що на схемі залу."
+                subtitle="Кожен стіл цеху. Рядок відкриває картку столу - ту саму, що на схемі залу."
                 action={
                     <div className="flex flex-wrap items-center gap-2">
                         {sheets.map((page) => (

@@ -107,7 +107,7 @@ export default function ResetNormBalanceModal({ workerId, onClose }: ResetNormBa
                     </p>
                 </div>
                 <p className="m-0 text-sm text-ink-muted">
-                    Помилилися з датою — скиньте ще раз з ранішої дати: рахується останнє скидання.
+                    Помилилися з датою - скиньте ще раз з ранішої дати: рахується останнє скидання.
                 </p>
                 {save.isError && (
                     <p role="alert" className="m-0 text-sm text-danger">

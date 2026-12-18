@@ -98,7 +98,7 @@ const SHORT: Partial<OrderCheck> = {
     status: 'short',
     lines: [stockLine({ name: 'Комірка EVE 50E', needed: 32400, in_stock: 21000, short: 11400 })],
     short_words: 'Комірка EVE 50E',
-    sentence: 'Не вистачає: Комірка EVE 50E — 11 400 шт',
+    sentence: 'Не вистачає: Комірка EVE 50E - 11 400 шт',
 };
 
 function renderForm(props: Partial<Parameters<typeof OrderForm>[0]> = {}) {
@@ -135,7 +135,7 @@ async function typeTerm(user: User, text: string) {
     await user.tab();
 }
 const quantityOf = (article: string) =>
-    screen.getByRole('textbox', { name: `Кількість, шт — ${article}` });
+    screen.getByRole('textbox', { name: `Кількість, шт - ${article}` });
 
 /** «type, Enter, type, Enter» — one line. */
 async function addLine(user: User, text: string, article: string, qty: string) {
@@ -179,7 +179,7 @@ describe('OrderForm', () => {
             expect.stringContaining('PRO-13S4P-21700-EVE50E-01'),
         ]);
         expect(options[0]).toHaveAttribute('aria-selected', 'true');
-        expect(options[2]).toHaveTextContent('уже в замовленні · Enter — до кількості');
+        expect(options[2]).toHaveTextContent('уже в замовленні · Enter - до кількості');
         // The code is the sans face at 600, as `bn()` draws it, never monospace.
         const [first] = options;
         if (!first) throw new Error('the list of matches is empty');
@@ -223,13 +223,13 @@ describe('OrderForm', () => {
         renderForm();
         expect(
             screen.getByText(
-                'Додайте виріб і кількість — завод одразу відповість, чи вистачає складу і коли буде готово.',
+                'Додайте виріб і кількість - завод одразу відповість, чи вистачає складу і коли буде готово.',
             ),
         ).toBeInTheDocument();
         const press = screen.getByRole('button', { name: 'Розмістити замовлення' });
         expect(press).toBeDisabled();
         expect(press).toHaveAccessibleDescription(
-            'Додайте виріб — тоді замовлення можна розмістити.',
+            'Додайте виріб - тоді замовлення можна розмістити.',
         );
         expect(
             screen.getByText(
@@ -259,7 +259,7 @@ describe('OrderForm', () => {
         });
         expect(ordersApi.checkStock).not.toHaveBeenCalled();
         expect(
-            screen.getByText('Очікуйте — рахуємо комплектуючі й перевіряємо склад…'),
+            screen.getByText('Очікуйте - рахуємо комплектуючі й перевіряємо склад…'),
         ).toBeInTheDocument();
 
         act(() => {
@@ -463,7 +463,7 @@ describe('OrderForm', () => {
         Element.prototype.scrollIntoView = scroll;
         vi.mocked(ordersApi.place).mockRejectedValue(
             new ApiError(422, {
-                detail: 'Кількість — від 1 до 100 000 шт.',
+                detail: 'Кількість - від 1 до 100 000 шт.',
                 where: { field: 'items', battery_id: 3 },
             }),
         );
@@ -474,7 +474,7 @@ describe('OrderForm', () => {
         const line = document.getElementById('order-form-line-3');
         if (!line) throw new Error('the line carries no refusal anchor');
         expect(
-            await within(line).findByText('Кількість — від 1 до 100 000 шт.'),
+            await within(line).findByText('Кількість - від 1 до 100 000 шт.'),
         ).toBeInTheDocument();
         await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'center' }));
     });
@@ -485,14 +485,14 @@ describe('OrderForm', () => {
             .mockRejectedValueOnce(new NetworkError('Немає зв’язку з сервером.'))
             .mockResolvedValue(answer());
         vi.mocked(ordersApi.place).mockRejectedValue(
-            new ApiError(409, { detail: 'Це замовлення вже розміщено — № 44.' }),
+            new ApiError(409, { detail: 'Це замовлення вже розміщено - № 44.' }),
         );
         renderForm({ lastCustomer: 'ТОВ «Дніпро-Енерго»' });
         await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
 
         await user.click(await screen.findByRole('button', { name: 'Запитати ще раз' }));
         await user.click(await screen.findByRole('button', { name: /^Розмістити замовлення: / }));
-        expect(await screen.findByText('Це замовлення вже розміщено — № 44.')).toBeInTheDocument();
+        expect(await screen.findByText('Це замовлення вже розміщено - № 44.')).toBeInTheDocument();
     });
 
     it('«Виправити» sends `order_id` with the check, keeps the made floor and carries the explanation', async () => {
@@ -514,7 +514,7 @@ describe('OrderForm', () => {
         const { onSaved } = renderForm({ orderId: 12 });
 
         expect(
-            await screen.findByText(/уже виготовлено 600 — менше вказати не можна/),
+            await screen.findByText(/уже виготовлено 600 - менше вказати не можна/),
         ).toBeInTheDocument();
         expect(screen.queryByRole('region', { name: 'Файли' })).not.toBeInTheDocument();
         await waitFor(() => expect(ordersApi.checkStock).toHaveBeenCalled());
@@ -623,14 +623,14 @@ describe('OrderForm: nothing typed is lost (D6, D8, D14, «ЗВ-8»)', () => {
         const user = userEvent.setup();
         vi.mocked(ordersApi.place).mockRejectedValue(
             new ApiError(422, {
-                detail: 'Замовник — обов’язкове поле',
+                detail: 'Замовник - обов’язкове поле',
                 where: { field: 'customer' },
             }),
         );
         const { unmount } = renderForm({ lastCustomer: 'Замовник А' });
         await addLine(user, 'eve50pl', 'PRO-3S4P-21700-EVE50PL-C01', '2700');
         await user.click(await screen.findByRole('button', { name: /^Розмістити замовлення: / }));
-        expect(await screen.findByText('Замовник — обов’язкове поле')).toBeInTheDocument();
+        expect(await screen.findByText('Замовник - обов’язкове поле')).toBeInTheDocument();
         await user.type(screen.getByLabelText('Примітка'), 'Ще одна');
         unmount();
         expect(savedLast()).toMatchObject({ note: 'Ще одна' });
@@ -713,7 +713,7 @@ describe('OrderForm: nothing typed is lost (D6, D8, D14, «ЗВ-8»)', () => {
         renderForm({ draft: TOKEN });
         expect(
             await screen.findByText(
-                'PRO-3S2P-18650-OLD-01 більше не замовляється — рядок пропущено',
+                'PRO-3S2P-18650-OLD-01 більше не замовляється - рядок пропущено',
             ),
         ).toBeInTheDocument();
         expect(quantityOf('PRO-3S4P-21700-EVE50PL-C01')).toHaveValue('400');
@@ -760,7 +760,7 @@ describe('OrderForm: nothing typed is lost (D6, D8, D14, «ЗВ-8»)', () => {
         });
         expect(
             await screen.findByText(
-                'PRO-3S2P-18650-OLD-01 більше не замовляється — рядок пропущено',
+                'PRO-3S2P-18650-OLD-01 більше не замовляється - рядок пропущено',
             ),
         ).toBeInTheDocument();
         expect(screen.getByLabelText('Замовник')).toHaveValue('Замовник Б');
@@ -802,7 +802,7 @@ describe('OrderForm: nothing typed is lost (D6, D8, D14, «ЗВ-8»)', () => {
         await user.click(screen.getByRole('button', { name: /^Розмістити замовлення/ }));
 
         expect(
-            await screen.findByText('Дата — день.місяць.рік, наприклад 12.12.2026'),
+            await screen.findByText('Дата - день.місяць.рік, наприклад 12.12.2026'),
         ).toBeInTheDocument();
         await waitFor(() => expect(screen.getByLabelText('Термін')).toHaveFocus());
         expect(ordersApi.place).not.toHaveBeenCalled();
@@ -995,10 +995,10 @@ describe('OrderForm — a shipped order goes on («ЗВ-7»)', () => {
         ).toBeInTheDocument();
         expect(
             screen.getByText(
-                'Замовлення відвантажено повністю. Збільште кількість або додайте виріб — воно повернеться в роботу під тим самим номером.',
+                'Замовлення відвантажено повністю. Збільште кількість або додайте виріб - воно повернеться в роботу під тим самим номером.',
             ),
         ).toBeInTheDocument();
-        expect(screen.queryByText(/минув — вкажіть новий/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/минув - вкажіть новий/)).not.toBeInTheDocument();
 
         await user.clear(quantityOf(ARTICLE));
         await user.type(quantityOf(ARTICLE), '8');
@@ -1015,13 +1015,13 @@ describe('OrderForm — a shipped order goes on («ЗВ-7»)', () => {
         renderForm({ orderId: 12 });
 
         expect(
-            await screen.findByText('Термін 15.03.2020 минув — вкажіть новий або залиште порожнім'),
+            await screen.findByText('Термін 15.03.2020 минув - вкажіть новий або залиште порожнім'),
         ).toBeInTheDocument();
         expect(screen.getByLabelText('Термін')).toHaveValue('');
 
         await typeTerm(user, '12.12.2099');
         expect(screen.getByLabelText('Термін')).toHaveValue('12.12.2099');
-        expect(screen.queryByText(/минув — вкажіть новий/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/минув - вкажіть новий/)).not.toBeInTheDocument();
     });
 
     it('the correction of an order still in work keeps its past term and its own words', async () => {
@@ -1038,7 +1038,7 @@ describe('OrderForm — a shipped order goes on («ЗВ-7»)', () => {
             await screen.findByRole('heading', { name: /^Виправити замовлення/ }),
         ).toBeInTheDocument();
         expect(screen.getByLabelText('Термін')).toHaveValue('15.03.2020');
-        expect(screen.queryByText(/минув — вкажіть новий/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/минув - вкажіть новий/)).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Зберегти зміни' })).toBeInTheDocument();
     });
 });

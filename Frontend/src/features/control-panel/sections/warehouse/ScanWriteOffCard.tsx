@@ -78,7 +78,7 @@ export function ScanWriteOffCard({ canWrite }: { canWrite: boolean }) {
                 <p role="alert" className="text-sm text-danger">
                     {flip.error instanceof Error
                         ? flip.error.message
-                        : 'Перемикач не збережено — спробуйте ще раз.'}
+                        : 'Перемикач не збережено - спробуйте ще раз.'}
                 </p>
             )}
             {!canWrite && (

@@ -118,7 +118,7 @@ describe('WarehouseMaterialModal', () => {
         renderModal({ editKind: null, setEditKind: vi.fn() });
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Види комплектуючих не завантажилися: Немає зв’язку. Оновіть сторінку — матеріал зберігається і без виду.',
+            'Види комплектуючих не завантажилися: Немає зв’язку. Оновіть сторінку - матеріал зберігається і без виду.',
         );
     });
 

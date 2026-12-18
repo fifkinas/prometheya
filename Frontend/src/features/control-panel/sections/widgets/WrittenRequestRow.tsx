@@ -143,7 +143,7 @@ export function WrittenRequestRow({
                                 {seenByMe || !request.seen_by_name
                                     ? `Ви відкрили звернення ${moment(request.seen_at)}`
                                     : `Відкрито ${moment(request.seen_at)}, ${shortName(request.seen_by_name)}`}{' '}
-                                — працівник бачить «Прочитано».
+                                - працівник бачить «Прочитано».
                             </p>
                         )}
                         <RequestFileStrip

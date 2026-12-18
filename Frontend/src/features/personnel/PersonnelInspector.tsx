@@ -449,7 +449,7 @@ function WorkplaceSection({
             return {
                 value: worker.id,
                 label: elsewhere
-                    ? `${shortenName(worker.full_name)} — за столом «${where}»`
+                    ? `${shortenName(worker.full_name)} - за столом «${where}»`
                     : shortenName(worker.full_name),
                 disabled: elsewhere,
             };
@@ -548,7 +548,7 @@ function WorkplaceSection({
                 onChange={(e) => put({ note: e.target.value })}
             />
             <p className="m-0 text-xs text-ink-muted">
-                Стіл пускає за себе лише тих, кого тут названо. Пересадити може керівник зміни — з
+                Стіл пускає за себе лише тих, кого тут названо. Пересадити може керівник зміни - з
                 панелі або з цього плану.
             </p>
         </>
@@ -864,7 +864,7 @@ function HallDrawnSection({ item, posts, onPatch }: SchemeInspectorProps) {
                 <>
                     <Input
                         label="Літера зони"
-                        hint="Початок коду нових столів зони: s — пайка, w — зварка, a — збирання, p — упаковка."
+                        hint="Початок коду нових столів зони: s - пайка, w - зварка, a - збирання, p - упаковка."
                         value={p.letter ?? ''}
                         maxLength={3}
                         onChange={(e) => {
@@ -897,7 +897,7 @@ function HallDrawnSection({ item, posts, onPatch }: SchemeInspectorProps) {
 function PaperTableNote() {
     return (
         <p role="alert" className="m-0 text-sm text-danger">
-            Заготовок більше немає: кожен стіл на схемі — справжній стіл. Приберіть цей елемент і
+            Заготовок більше немає: кожен стіл на схемі - справжній стіл. Приберіть цей елемент і
             додайте стіл кнопкою «Стіл».
         </p>
     );

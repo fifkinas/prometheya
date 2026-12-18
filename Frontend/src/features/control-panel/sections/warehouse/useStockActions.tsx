@@ -76,7 +76,7 @@ export function useStockActions({ materials, warehouses, canWrite, onMoved }: Op
         const place = onWarehouse ?? fallback;
         if (place === undefined) {
             toast.error(
-                'Немає жодного увімкненого складу — увімкніть або додайте склад на «Склади».',
+                'Немає жодного увімкненого складу - увімкніть або додайте склад на «Склади».',
             );
             return;
         }

@@ -77,7 +77,7 @@ export default function AudioStatusPanel() {
             </div>
 
             <p className="mb-4 text-sm text-ink-muted">
-                Голосове оголошення проходить чотири етапи. Якщо якийсь із них червоний — саме він і
+                Голосове оголошення проходить чотири етапи. Якщо якийсь із них червоний - саме він і
                 є причиною тиші в цеху.
             </p>
 
@@ -119,7 +119,7 @@ export default function AudioStatusPanel() {
 
             {allGood && (
                 <p className="mt-3 text-sm text-ink-subtle">
-                    Усі чотири етапи готові — оголошення має звучати.
+                    Усі чотири етапи готові - оголошення має звучати.
                 </p>
             )}
         </Card>

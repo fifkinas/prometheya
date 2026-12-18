@@ -494,7 +494,7 @@ describe('TableTab', () => {
         // tap: the phone's run carries no order. So the card says where the
         // run is picked, and no list of batteries is asked for.
         expect(
-            await screen.findByText('Друк за замовленням — на планшеті столу'),
+            await screen.findByText('Друк за замовленням - на планшеті столу'),
         ).toBeInTheDocument();
         expect(screen.getByText(/у списку «Замовлення»/)).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Друкувати/ })).toBeNull();
@@ -510,7 +510,7 @@ describe('TableTab', () => {
             </QueryClientProvider>,
         );
 
-        expect(await screen.findByText('Друк — лише за замовленням')).toBeInTheDocument();
+        expect(await screen.findByText('Друк - лише за замовленням')).toBeInTheDocument();
         expect(screen.getByText(/Закрийте кабінет/)).toBeInTheDocument();
         expect(screen.queryByText(/на планшеті столу/)).toBeNull();
     });

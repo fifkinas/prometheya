@@ -21,10 +21,10 @@ function day(iso: string | null): string | null {
 /** E4: the row «Вхід», booleans and counts only. */
 export function signInLines(state: SignInState): string[] {
     return [
-        `пароль — ${state.password ? 'є' : 'немає'}`,
-        `Telegram — ${state.telegram ? 'прив’язано' : 'ні'}`,
-        `довірених телефонів — ${String(state.trusted_phones)}`,
-        `останній вхід — ${day(state.last_seen) ?? 'не було'}`,
+        `пароль - ${state.password ? 'є' : 'немає'}`,
+        `Telegram - ${state.telegram ? 'прив’язано' : 'ні'}`,
+        `довірених телефонів - ${String(state.trusted_phones)}`,
+        `останній вхід - ${day(state.last_seen) ?? 'не було'}`,
     ];
 }
 

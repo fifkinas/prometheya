@@ -28,7 +28,7 @@ export default function OutboxList() {
                     <ul>
                         {rows.slice(0, ROWS_SHOWN).map((row) => (
                             <li key={row.client_id} className="tnum">
-                                {`${serialForPeople(row.serial)} · ${hmOf(row.scanned_at)} — ${heldWord(row)}`}
+                                {`${serialForPeople(row.serial)} · ${hmOf(row.scanned_at)} - ${heldWord(row)}`}
                             </li>
                         ))}
                     </ul>

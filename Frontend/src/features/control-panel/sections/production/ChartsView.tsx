@@ -87,7 +87,7 @@ export function ChartTable({ spec, caption }: { spec: ChartSpec; caption?: strin
                                         >
                                             {typeof value === 'number'
                                                 ? valueText(value, spec.unit)
-                                                : '—'}
+                                                : '-'}
                                         </td>
                                     );
                                 })}
@@ -145,10 +145,10 @@ function NormCard({ charts }: { charts: ProductionCharts }) {
     return (
         <ChartCard
             title="Норма по людях"
-            subtitle="Вісім людей з найбільшою кількістю сканів за період — лініями; день — стовпчиками."
+            subtitle="Вісім людей з найбільшою кількістю сканів за період - лініями; день - стовпчиками."
         >
             {!lines || !day ? (
-                <Zero>За цей період днів з нормою не було — сканів на столах з нормою немає.</Zero>
+                <Zero>За цей період днів з нормою не було - сканів на столах з нормою немає.</Zero>
             ) : (
                 <div className="flex flex-col gap-4">
                     <LazyChart spec={lines} />
@@ -237,7 +237,7 @@ function Charts({ charts }: { charts: ProductionCharts }) {
             <ChartCard title="Виготовлено по днях" subtitle="Скани за столами, за етапами.">
                 <OneChart
                     spec={outputSpec(charts)}
-                    zero="За цей період сканів зварювання й паяння не було — цех ще не сканував."
+                    zero="За цей період сканів зварювання й паяння не було - цех ще не сканував."
                 />
             </ChartCard>
 
@@ -254,7 +254,7 @@ function Charts({ charts }: { charts: ProductionCharts }) {
 
             <ChartCard
                 title="Відмови сканера за 7 днів"
-                subtitle={`${formatFullDate(refusals.start)} — ${formatFullDate(refusals.end)}: лічильник тримає лише останні сім днів, хоч який період вибрано.`}
+                subtitle={`${formatFullDate(refusals.start)} - ${formatFullDate(refusals.end)}: лічильник тримає лише останні сім днів, хоч який період вибрано.`}
             >
                 {refusals.available ? (
                     <OneChart spec={refusalsSpec(charts)} zero="Відмов не було." />

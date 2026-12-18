@@ -306,7 +306,7 @@ export function tempoSpec(charts: ProductionCharts): ChartSpec | null {
     return {
         kind: 'lines',
         unit: 'minutes',
-        label: 'Темп — медіана хвилин на виріб по тижнях',
+        label: 'Темп - медіана хвилин на виріб по тижнях',
         series: drawn.map((line, i) => ({
             key: `t${line.battery_id}_${line.stage}`,
             label: tempoLabel(line),

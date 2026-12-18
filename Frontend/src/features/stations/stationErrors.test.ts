@@ -50,7 +50,7 @@ describe('a badge is never echoed (M2-21a, F13)', () => {
     it('says a burst with no Enter was a badge without one digit of it', () => {
         const sentence = noEnterScanText(BADGE);
         expect(sentence).toBe(
-            'Сканер надрукував бейдж, але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) — стандарт сканерів, розділ «Суфікс».',
+            'Сканер надрукував бейдж, але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) - стандарт сканерів, розділ «Суфікс».',
         );
         expect(sentence).not.toMatch(/[0-9]{2}/);
     });

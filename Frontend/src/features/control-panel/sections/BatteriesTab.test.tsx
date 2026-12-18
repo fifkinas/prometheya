@@ -431,11 +431,11 @@ describe('BatteriesTab', () => {
 
         await user.click(await screen.findByText('Історія норм (2)'));
         const rows = screen.getAllByText(
-            /^(з \d\d\.\d\d\.\d{4}|від початку обліку) — норма паяння/,
+            /^(з \d\d\.\d\d\.\d{4}|від початку обліку) - норма паяння/,
         );
         expect(rows.map((row) => row.textContent)).toEqual([
-            expect.stringContaining('з 15.10.2026 — норма паяння 10 шт. · Директор Тестовий'),
-            expect.stringContaining('від початку обліку — норма паяння 8 шт. · картка батареї'),
+            expect.stringContaining('з 15.10.2026 - норма паяння 10 шт. · Директор Тестовий'),
+            expect.stringContaining('від початку обліку - норма паяння 8 шт. · картка батареї'),
         ]);
     });
 
@@ -634,7 +634,7 @@ describe('«Артикул на наклейці»', () => {
         const user = await openStarlink();
 
         expect(
-            await screen.findByText(/Артикул друкується у два рядки — оберіть/),
+            await screen.findByText(/Артикул друкується у два рядки - оберіть/),
         ).toBeInTheDocument();
         await user.click(screen.getByLabelText(/Перенести на другий рядок після слова/));
         await user.click(screen.getByRole('button', { name: 'PRO-6S3P-21700-EVE50E-01' }));

@@ -152,7 +152,7 @@ export const doorApi = {
             {
                 field: 'file',
                 maxBytes: DOOR_IMPORT_MAX_BYTES,
-                tooLarge: 'Файл більший за 5 МБ — вивантажте з порталу коротший період',
+                tooLarge: 'Файл більший за 5 МБ - вивантажте з порталу коротший період',
             },
         );
         return validate(ImportResultSchema, res.data, 'hik/events/import');

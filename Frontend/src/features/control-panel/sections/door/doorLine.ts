@@ -23,11 +23,11 @@ const CLOCK = new Intl.DateTimeFormat('uk-UA', {
 
 /** «07:52» in the plant's time, whatever the browser's zone. */
 export const clockOf = (iso: string | null | undefined): string =>
-    iso ? CLOCK.format(new Date(iso)) : '—';
+    iso ? CLOCK.format(new Date(iso)) : '-';
 
 /** «9 г 56 хв», «45 хв», «8 г»; a dash when the day has no span. */
 export function duration(minutes: number | null | undefined): string {
-    if (minutes === null || minutes === undefined) return '—';
+    if (minutes === null || minutes === undefined) return '-';
     const hours = Math.floor(minutes / 60);
     const rest = minutes % 60;
     if (hours && rest) return `${hours} г ${rest} хв`;
@@ -53,7 +53,7 @@ export function doorLine(presence: Presence | null | undefined): string {
 
 /** The foreman's settled mark beside the door's figure: «відм. 9 г», «Лікарняний», «—». */
 export function markWords(mark: DoorMark | null | undefined): string {
-    if (!mark) return '—';
+    if (!mark) return '-';
     if (!mark.is_present) {
         return (mark.absence_reason && REASON_LABELS[mark.absence_reason]) || 'відсутній';
     }

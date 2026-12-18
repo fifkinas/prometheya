@@ -59,7 +59,7 @@ export default function LatestScanCard({ stage = null }: LatestScanCardProps) {
                 <p className="text-base text-ink">
                     {latest.stage === 'assembled'
                         ? `Присвоєно ${serialForPeople(latest.serial)}`
-                        : `${serialForPeople(latest.serial)} — ${eventStageLabel(latest.stage)}`}
+                        : `${serialForPeople(latest.serial)} - ${eventStageLabel(latest.stage)}`}
                     <span className="text-ink-muted">{` · ${formatKyivMoment(latest.scanned_at)}`}</span>
                 </p>
                 <p className="text-base font-semibold text-ink">{latest.battery.name}</p>

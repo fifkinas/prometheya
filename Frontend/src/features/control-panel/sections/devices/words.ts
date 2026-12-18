@@ -51,7 +51,7 @@ export function pcStateLine(pc: PcFacts): string {
         case 'offline':
             return pc.last_seen_at
                 ? `не на зв'язку з ${kyivDayClock(pc.last_seen_at)}`
-                : "не на зв'язку — ПК жодного разу не виходив на зв'язок";
+                : "не на зв'язку - ПК жодного разу не виходив на зв'язок";
         case 'revoked':
             return pc.revoked_at
                 ? `відкликано ${kyivDayClock(pc.revoked_at)}${pc.revoked_by_name ? ` · ${pc.revoked_by_name}` : ''}`
@@ -63,7 +63,7 @@ export function pcStateLine(pc: PcFacts): string {
 export function pcRepair(pc: PcFacts): string | null {
     switch (pc.state) {
         case 'pending':
-            return 'Встановіть агент на ПК і введіть код реєстрації — кнопка «Новий код» видасть його.';
+            return 'Встановіть агент на ПК і введіть код реєстрації - кнопка «Новий код» видасть його.';
         case 'offline':
             return 'Перевірте, чи увімкнений ПК і чи є в нього мережа.';
         case 'revoked':
@@ -80,7 +80,7 @@ export function pcRepair(pc: PcFacts): string | null {
 export function revokedLine(pc: PcFacts): string {
     const day = pc.revoked_at ? ` ${kyivDay(pc.revoked_at)}` : '';
     if (pc.knock) {
-        return `Прибрано з системи${day}. ПК увімкнений і просить доступ — востаннє о ${kyivClock(pc.knock.at)}, адреса ${pc.knock.ip}.`;
+        return `Прибрано з системи${day}. ПК увімкнений і просить доступ - востаннє о ${kyivClock(pc.knock.at)}, адреса ${pc.knock.ip}.`;
     }
     return `Прибрано з системи${day}. ПК не на зв'язку.`;
 }
@@ -90,7 +90,7 @@ export const RESTORE_WORD = 'Повернути ПК';
 
 /** Under the buttons of a revoked PC: when the one press is the wrong one. */
 export const RESTORE_CAUTION =
-    'Якщо ключ цього ПК міг потрапити до чужих рук — не повертайте, а зареєструйте знову: це видасть новий ключ.';
+    'Якщо ключ цього ПК міг потрапити до чужих рук - не повертайте, а зареєструйте знову: це видасть новий ключ.';
 
 /** «ПГ-4», P-168 D5: the sticker that says whose box it is. */
 export const STICKER_WORD = 'Надрукувати наклейку на ПК';
@@ -126,7 +126,7 @@ export function agentLine(pc: Pick<StationPc, 'agent_version' | 'reports_devices
     if (!pc.agent_version) return null;
     if (pc.reports_devices) return { text: `агент ${pc.agent_version}`, stale: false };
     return {
-        text: `агент ${pc.agent_version}: звітує лише про принтер — оновіть до 1.1`,
+        text: `агент ${pc.agent_version}: звітує лише про принтер - оновіть до 1.1`,
         stale: true,
     };
 }
@@ -173,9 +173,9 @@ export function wakeReadyLine(ready: WakeReady): { text: string; warn: boolean }
         case 'off':
             return { text: 'Вмикання по мережі: не налаштоване', warn: true };
         case 'unknown':
-            return { text: 'Вмикання по мережі: невідомо — ПК цього не повідомив', warn: false };
+            return { text: 'Вмикання по мережі: невідомо - ПК цього не повідомив', warn: false };
         case 'old_agent':
-            return { text: 'Вмикання по мережі: невідомо — це показує агент від 1.2', warn: true };
+            return { text: 'Вмикання по мережі: невідомо - це показує агент від 1.2', warn: true };
     }
 }
 
@@ -224,7 +224,7 @@ export function agentUpdateLine(
     const at = kyivDayClock(update.at);
     switch (update.state) {
         case 'newest':
-            return { text: `Агент ${v} — найновіший`, tone: 'muted' };
+            return { text: `Агент ${v} - найновіший`, tone: 'muted' };
         case 'canary':
             if (auto && update.canary) {
                 return {
@@ -246,12 +246,12 @@ export function agentUpdateLine(
             return { text: `Агент оновлено до ${n} ${at}`, tone: 'good' };
         case 'failed':
             return {
-                text: `Версія ${n} не запустилась ${at}: ${AGENT_REASON[update.reason ?? ''] ?? update.reason ?? '—'}. ПК працює на ${v}.`,
+                text: `Версія ${n} не запустилась ${at}: ${AGENT_REASON[update.reason ?? ''] ?? update.reason ?? '-'}. ПК працює на ${v}.`,
                 tone: 'bad',
             };
         case 'deferred':
             return {
-                text: `Оновлення до ${n} відкладено ${at}: не було зв'язку із сервером. Наступна спроба — сама.`,
+                text: `Оновлення до ${n} відкладено ${at}: не було зв'язку із сервером. Наступна спроба - сама.`,
                 tone: 'warn',
             };
         case 'halted':
@@ -278,7 +278,7 @@ export function agentUpdateLine(
 
 /** The yellow line at the top of the PCs, with its cause and what still works. */
 export const WAKER_DOWN =
-    'Служба вмикання ПК не відповідає — сервер зараз не може сам надіслати сигнал. «Увімкнути ПК» спрацює лише через інший ПК столу на зв’язку.';
+    'Служба вмикання ПК не відповідає - сервер зараз не може сам надіслати сигнал. «Увімкнути ПК» спрацює лише через інший ПК столу на зв’язку.';
 
 /**
  * The latest command's line under the PC («С-4»). Every state says what
@@ -303,23 +303,23 @@ export function commandLine(command: PcCommand): { text: string; tone: 'muted' |
             return {
                 text:
                     command.kind === 'reboot'
-                        ? `${what} (${who}): ПК прийняв команду ${kyivDayClock(command.answered_at)} — після перезавантаження лічильник «Увімкнений» почнеться з нуля`
+                        ? `${what} (${who}): ПК прийняв команду ${kyivDayClock(command.answered_at)} - після перезавантаження лічильник «Увімкнений» почнеться з нуля`
                         : `${what} (${who}): виконано ${kyivDayClock(command.answered_at)}`,
                 tone: 'good',
             };
         case 'failed':
             return {
-                text: `${what} (${who}): ПК відмовив — ${command.error || 'без пояснення'}`,
+                text: `${what} (${who}): ПК відмовив - ${command.error || 'без пояснення'}`,
                 tone: 'bad',
             };
         case 'expired':
             return {
-                text: `${what} (${who}): ПК не забрав команду — перевірте, чи він на зв'язку, і надішліть знову`,
+                text: `${what} (${who}): ПК не забрав команду - перевірте, чи він на зв'язку, і надішліть знову`,
                 tone: 'bad',
             };
         case 'lost':
             return {
-                text: `${what} (${who}): ПК забрав команду і не відповів — подивіться на екран столу`,
+                text: `${what} (${who}): ПК забрав команду і не відповів - подивіться на екран столу`,
                 tone: 'bad',
             };
     }
@@ -361,7 +361,7 @@ function retireLine(command: TabletCommandStatus): CommandTone | null {
         case 'expired':
             // Answered: the card's ten minutes ran out. Not answered: never fetched.
             return command.answered_at
-                ? { text: 'Час вийшов — кіоск не знято', tone: 'bad' }
+                ? { text: 'Час вийшов - кіоск не знято', tone: 'bad' }
                 : null;
         default:
             return null;
@@ -401,19 +401,19 @@ export function tabletCommandLine(
             return { text: `${what} (${who}): ${doneWords(command, carrier)}`, tone: 'good' };
         case 'failed':
             return {
-                text: `${what} (${who}): планшет відмовив — ${command.error || 'без пояснення'}`,
+                text: `${what} (${who}): планшет відмовив - ${command.error || 'без пояснення'}`,
                 tone: 'bad',
             };
         case 'declined':
             return { text: `${what} (${who}): на планшеті відмовилися`, tone: 'bad' };
         case 'expired':
             return {
-                text: `${what} (${who}): планшет не забрав команду — перевірте, чи він на зв'язку, і надішліть знову`,
+                text: `${what} (${who}): планшет не забрав команду - перевірте, чи він на зв'язку, і надішліть знову`,
                 tone: 'bad',
             };
         case 'lost':
             return {
-                text: `${what} (${who}): планшет забрав команду і не відповів — подивіться на його екран`,
+                text: `${what} (${who}): планшет забрав команду і не відповів - подивіться на його екран`,
                 tone: 'bad',
             };
     }
@@ -423,8 +423,8 @@ function doneWords(command: TabletCommandStatus, carrier: StationTablet['carrier
     const at = kyivDayClock(command.answered_at);
     if (command.kind === 'reboot_tablet') {
         return carrier === 'shell'
-            ? `оболонка прийняла команду ${at} — планшет зникне зі зв'язку приблизно на хвилину`
-            : `передано у Fully ${at} — якщо планшет не зникне зі зв'язку на хвилину, у Fully немає прав Device Owner`;
+            ? `оболонка прийняла команду ${at} - планшет зникне зі зв'язку приблизно на хвилину`
+            : `передано у Fully ${at} - якщо планшет не зникне зі зв'язку на хвилину, у Fully немає прав Device Owner`;
     }
     if (command.kind === 'open_tablet') {
         return `планшет відкрито ${at}, кіоск повернеться сам через 10 хвилин`;
@@ -442,7 +442,7 @@ export function screenLines(tablet: StationTablet): string[] {
     if (tablet.screen_on === true) lines.push('екран увімкнено');
     if (tablet.screen_on === false) lines.push('екран вимкнено');
     if (tablet.carrier === 'fully' && !tablet.dark_beat_at) {
-        lines.push('ранкове ввімкнення — за годинником самого планшета');
+        lines.push('ранкове ввімкнення - за годинником самого планшета');
     }
     return lines;
 }
@@ -453,7 +453,7 @@ export function screenLockLine(tablet: StationTablet): { text: string; alarm: bo
     if (!lock) return null;
     if (lock.state === 'cleared') {
         return {
-            text: `На планшеті було встановлено блокування екрана — оболонка зняла його о ${kyivClock(lock.cleared_at)}`,
+            text: `На планшеті було встановлено блокування екрана - оболонка зняла його о ${kyivClock(lock.cleared_at)}`,
             alarm: false,
         };
     }
@@ -467,7 +467,7 @@ export function screenLockLine(tablet: StationTablet): { text: string; alarm: bo
 export function pinStateLine(pin: TabletPin): string {
     if (!pin.set) return 'Не встановлено: аварійні двері на планшетах зачинені';
     const when = `${kyivDate(pin.set_at)} ${kyivClock(pin.set_at)}`;
-    return pin.set_by_name ? `Встановлено ${when} — ${pin.set_by_name}` : `Встановлено ${when}`;
+    return pin.set_by_name ? `Встановлено ${when} - ${pin.set_by_name}` : `Встановлено ${when}`;
 }
 
 /** «заряд 34 %, заряджається» / «… не заряджається з 14:32» / «заряд невідомий». */
@@ -507,11 +507,11 @@ function scannerLine(bursts: PilotDay['bursts']): PilotLine {
     const alarm = bursts.recent_good < bursts.recent;
     if (bursts.recent < PILOT_RECENT) {
         return {
-            text: `Сканер: ${bursts.count} ${plural(bursts.count, 'скан', 'скани', 'сканів')} сьогодні — для заміру потрібно ${PILOT_RECENT}; цілих і швидших за 120 мс: ${bursts.good}${tail}`,
+            text: `Сканер: ${bursts.count} ${plural(bursts.count, 'скан', 'скани', 'сканів')} сьогодні - для заміру потрібно ${PILOT_RECENT}; цілих і швидших за 120 мс: ${bursts.good}${tail}`,
             alarm,
         };
     }
-    const verdict = alarm ? `ні — ${bursts.recent_good} з ${PILOT_RECENT}` : 'так';
+    const verdict = alarm ? `ні - ${bursts.recent_good} з ${PILOT_RECENT}` : 'так';
     return {
         text: `Останні ${PILOT_RECENT} сканів цілі й швидші за 120 мс: ${verdict} · сьогодні ${bursts.good} з ${bursts.count}${tail}`,
         alarm,
@@ -554,7 +554,7 @@ function keptLines(kept: KeptToday): PilotLine[] {
     if (low === null && missed === null) return [];
     const lines: PilotLine[] = [
         {
-            text: 'Повний замір зараз недоступний — нижче те, що сервер зберіг у рядку планшета за сьогодні.',
+            text: 'Повний замір зараз недоступний - нижче те, що сервер зберіг у рядку планшета за сьогодні.',
             alarm: false,
         },
     ];
@@ -581,7 +581,7 @@ export function pilotLines(pilot: TabletPilot | null, kept: KeptToday = {}): Pil
         if (fallback.length > 0 || pilot === null) return fallback;
         return [
             {
-                text: 'Замір пілоту недоступний — сервер не зміг його прочитати. Оновіть сторінку за хвилину; якщо не допоможе, скажіть програмісту.',
+                text: 'Замір пілоту недоступний - сервер не зміг його прочитати. Оновіть сторінку за хвилину; якщо не допоможе, скажіть програмісту.',
                 alarm: false,
             },
         ];
@@ -622,7 +622,7 @@ export function deviceTech(device: StationDevice): string {
     const where = device.serial
         ? `серійний ${device.serial}`
         : device.bus_path
-          ? `порт ${device.bus_path} — без серійного номера, упізнається за портом`
+          ? `порт ${device.bus_path} - без серійного номера, упізнається за портом`
           : '';
     return [ids, where].filter(Boolean).join(' · ');
 }
@@ -649,9 +649,9 @@ export const absenceMatters = (device: StationDevice): boolean =>
  * Shared by «Прикріпити» and «Додати мережевий принтер» («Т-3»).
  */
 export const ROLL_OPTIONS: SelectOption[] = [
-    { value: '30x20', label: '30 x 20 мм — як бейджі, для етикеток виробу' },
-    { value: '58x40', label: '58 x 40 мм — як «Великі наклейки»' },
-    { value: '65x20', label: '65 x 20 мм — вузький рулон' },
+    { value: '30x20', label: '30 x 20 мм - як бейджі, для етикеток виробу' },
+    { value: '58x40', label: '58 x 40 мм - як «Великі наклейки»' },
+    { value: '65x20', label: '65 x 20 мм - вузький рулон' },
 ];
 
 /** A printer card's probe in one word, and whether it can print now. */
@@ -672,7 +672,7 @@ export function cardState(state: StationCard['state']): { text: string; tone: Ba
         case 'agent_no_device':
             return { text: 'ПК не бачить принтер', tone: 'danger' };
         case 'agent_mock':
-            return { text: 'емуляція (MOCK) — етикетки не друкуються', tone: 'danger' };
+            return { text: 'емуляція (MOCK) - етикетки не друкуються', tone: 'danger' };
         case 'network':
             return { text: 'у мережі', tone: 'success' };
         case 'unreachable':
@@ -687,7 +687,7 @@ export function cardRepair(state: StationCard['state']): string | null {
         case 'missing':
             return 'Перевірте кабель USB і живлення принтера.';
         case 'agent_mock':
-            return 'ПК столу налаштовано на MOCK. Підключіть Godex — він з’явиться тут із кнопкою «Прикріпити».';
+            return 'ПК столу налаштовано на MOCK. Підключіть Godex - він з’явиться тут із кнопкою «Прикріпити».';
         case 'unreachable':
             return 'Перевірте кабель Ethernet і живлення принтера, і чи не змінилася його адреса на роутері.';
         default:
@@ -703,18 +703,18 @@ export function tablesLine(workplaces: readonly { label_uk: string }[]): string 
 }
 
 /** «О-4b»: the server's `station_pages.PAGES_UNAVAILABLE`, said here without a round trip. */
-export const PAGES_UNAVAILABLE = 'Стіл сторінки невідомий — Redis недоступний';
+export const PAGES_UNAVAILABLE = 'Стіл сторінки невідомий - Redis недоступний';
 /** The server's `station_pages.PAGE_NOT_SEEN`: the page's line expired after three minutes. */
-export const PAGE_NOT_SEEN = 'Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі';
+export const PAGE_NOT_SEEN = 'Сторінку не бачили понад 3 хв - ПК вимкнений або на іншій адресі';
 /** «О-4b»: no page at this PC's address, while pages beat that matched no PC row. */
 export const PAGE_NOT_MATCHED =
-    'Сторінку цього ПК не впізнано за адресою — шукайте її в картці «Сторінки без ПК у списку» нижче і переносьте звідти.';
-export const MOVE_SENT = 'Перенесення надіслано — сторінка перейде за хвилину';
+    'Сторінку цього ПК не впізнано за адресою - шукайте її в картці «Сторінки без ПК у списку» нижче і переносьте звідти.';
+export const MOVE_SENT = 'Перенесення надіслано - сторінка перейде за хвилину';
 
 /** «СК-28»: a bind is a move to the table the page already shows, said as what it is. */
-export const BIND_SENT = 'Закріплення надіслано — ПК закріпиться за хвилину';
+export const BIND_SENT = 'Закріплення надіслано - ПК закріпиться за хвилину';
 /** «СК-28»: what an unbound PC loses, said where the button that repairs it stands. */
-export const NOT_BOUND = 'Не закріплений за столом — час стенда після збою не зараховується';
+export const NOT_BOUND = 'Не закріплений за столом - час стенда після збою не зараховується';
 
 /** «СК-28»: the table the page's kiosk cookie is bound to, when it is the one it shows. */
 export function boundLine(page: StationPage): string | null {
@@ -792,7 +792,7 @@ export const TOUCHES_UNAVAILABLE = 'Redis недоступний';
  */
 export function touchesLine(today: TouchesToday): string {
     if (!today.available) {
-        return `Дотиків за зміну: — · з телефона: — (${TOUCHES_UNAVAILABLE})`;
+        return `Дотиків за зміну: - · з телефона: - (${TOUCHES_UNAVAILABLE})`;
     }
     return `Дотиків за зміну: ${today.touches} · з телефона: ${today.phone_opens}`;
 }

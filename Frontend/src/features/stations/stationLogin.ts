@@ -46,6 +46,6 @@ export function useFreeTableTile(bound: boolean): boolean {
 
 /** «Вхід виконано — {ім'я} за столом»; a hidden worker arrives without a name. */
 export function signedInText(name: string, seated: boolean): string {
-    if (!seated) return name ? `Вхід виконано — ${name}` : 'Вхід виконано';
-    return name ? `Вхід виконано — ${name} за столом` : 'Вхід виконано — ви за столом';
+    if (!seated) return name ? `Вхід виконано - ${name}` : 'Вхід виконано';
+    return name ? `Вхід виконано - ${name} за столом` : 'Вхід виконано - ви за столом';
 }

@@ -97,7 +97,7 @@ export default function MarkDefectModal({ serial, batteryName, onClose }: MarkDe
                             { value: '', label: 'Етап не вказано' },
                             ...options.data.stages.map((s) => ({ value: s, label: s })),
                         ]}
-                        hint="Названий етап знімає −1 з того, хто робив цей етап на виробі. «ВТК» або без етапу — ні з кого."
+                        hint="Названий етап знімає −1 з того, хто робив цей етап на виробі. «ВТК» або без етапу - ні з кого."
                         onChange={(e) => setStage(e.target.value)}
                     />
                     {mark.isError && (

@@ -22,8 +22,8 @@ export const BATTERY_LABEL_SIZES: { kind: BatteryLabelKind; label: string; carri
  */
 export const batterySizeHint = (fromCard: BatteryLabelKind | null): string =>
     fromCard
-        ? 'Розмір — з картки батареї. Змінити його тут можна для цього друку, картка не зміниться.'
-        : 'У картці цієї батареї розмір наклейки не задано — оберіть його тут. ' +
+        ? 'Розмір - з картки батареї. Змінити його тут можна для цього друку, картка не зміниться.'
+        : 'У картці цієї батареї розмір наклейки не задано - оберіть його тут. ' +
           'Щоб не обирати щоразу, його задають у картці батареї: розділ «Батареї» → «Наклейка».';
 
 /** A select's value back to a size; anything but the two kinds is «не задано». */

@@ -149,7 +149,7 @@ export function useStationHoming({
                     setPending(null);
                     refuse(
                         error instanceof ApiError && error.status === 404
-                            ? `Стіл «${target}» не знайдено — перевірте наклейку.`
+                            ? `Стіл «${target}» не знайдено - перевірте наклейку.`
                             : stationErrorText(error),
                     );
                     return;

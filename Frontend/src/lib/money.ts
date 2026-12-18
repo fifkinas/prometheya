@@ -47,7 +47,7 @@ function digits(kopecks: number): string {
 
 /** «12 480 ₴» / «37,50 ₴» from an integer of kopecks — the one rendering path. */
 export function moneyFromKopecks(kopecks: number): string {
-    if (!Number.isFinite(kopecks)) return '—';
+    if (!Number.isFinite(kopecks)) return '-';
     return `${digits(Math.round(kopecks))}${NBSP}₴`;
 }
 
@@ -59,7 +59,7 @@ export function moneyFromKopecks(kopecks: number): string {
  * value that is not a number reads «—», never «NaN ₴».
  */
 export function money(hryvnia: number): string {
-    if (!Number.isFinite(hryvnia)) return '—';
+    if (!Number.isFinite(hryvnia)) return '-';
     return moneyFromKopecks(Math.round(hryvnia * 100));
 }
 
@@ -68,14 +68,14 @@ export function money(hryvnia: number): string {
  * base («ПР-2»), where the sign is the point — a short day lowers the base.
  */
 export function signedMoney(hryvnia: number): string {
-    if (!Number.isFinite(hryvnia)) return '—';
+    if (!Number.isFinite(hryvnia)) return '-';
     const kopecks = Math.round(hryvnia * 100);
     return kopecks > 0 ? `+${moneyFromKopecks(kopecks)}` : moneyFromKopecks(kopecks);
 }
 
 /** «180 ₴/год» / «162,50 ₴/год» — one hourly rate («Щ»: the rates are a list). */
 export function perHour(value: number): string {
-    if (!Number.isFinite(value)) return '—';
+    if (!Number.isFinite(value)) return '-';
     return `${digits(Math.round(value * 100))}${NBSP}${PER_HOUR}`;
 }
 
@@ -87,7 +87,7 @@ export function perHour(value: number): string {
  */
 export function ratePair(high: number, low: number): string {
     const side = (value: number) =>
-        Number.isFinite(value) ? digits(Math.round(value * 100)) : '—';
+        Number.isFinite(value) ? digits(Math.round(value * 100)) : '-';
     return `${side(high)}${NBSP}/${NBSP}${side(low)}${NBSP}${PER_HOUR}`;
 }
 

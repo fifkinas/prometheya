@@ -149,7 +149,7 @@ export default function PhonesCard() {
                                         >
                                             <div className="min-w-0">
                                                 <p className="m-0 text-sm font-semibold break-words text-ink">
-                                                    {phone.worker_name} — {phoneWhere(phone)}
+                                                    {phone.worker_name} - {phoneWhere(phone)}
                                                 </p>
                                                 <p className="m-0 text-xs text-ink-muted">
                                                     Перший вхід: {whenLabel(phone.first_seen_at)}.

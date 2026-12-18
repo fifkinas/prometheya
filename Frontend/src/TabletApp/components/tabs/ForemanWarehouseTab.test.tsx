@@ -197,7 +197,7 @@ describe('the take-or-return form', () => {
         await userEvent.click(within(dialog).getByRole('button', { name: 'Записати видачу' }));
 
         expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-            "Немає зв'язку — перевірте «Мої рухи», перш ніж повторити",
+            "Немає зв'язку - перевірте «Мої рухи», перш ніж повторити",
         );
         expect(screen.getByRole('dialog')).toBeInTheDocument();
         // The take may have been written with its answer lost: the list is

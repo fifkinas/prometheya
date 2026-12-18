@@ -129,7 +129,7 @@ export const MEDIA_TOO_LARGE = 'Файл більший за 50 МБ. Стисн
 
 /** The server's refusal of an instruction addressed to nobody, word for word. */
 export const SCOPE_MISSING =
-    'Інструкція має належати посаді або виробу — інакше її ніхто не знайде.';
+    'Інструкція має належати посаді або виробу - інакше її ніхто не знайде.';
 
 /** The server's refusal of a blank title, word for word. */
 export const TITLE_BLANK = 'Назва інструкції порожня. Напишіть, про що вона.';

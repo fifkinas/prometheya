@@ -182,7 +182,7 @@ export default function BoxPrintForm({ batteries }: { batteries: PrintableBatter
                         value={boxes}
                         onChange={(e) => setBoxes(e.target.value.replace(/\D/g, ''))}
                         onBlur={() => setBoxes(String(clamp(boxes, MAX_BOXES)))}
-                        hint="1–1000"
+                        hint="1-1000"
                     />
                 )}
                 <Input
@@ -208,7 +208,7 @@ export default function BoxPrintForm({ batteries }: { batteries: PrintableBatter
                 <div className="rounded-lg border border-line bg-surface-raised p-3 text-sm">
                     <p className="font-semibold text-ink">
                         {totalNumber} {plural(totalNumber, 'батарея', 'батареї', 'батарей')} по{' '}
-                        {perBoxNumber} у коробці — {labelCount}{' '}
+                        {perBoxNumber} у коробці - {labelCount}{' '}
                         {plural(labelCount, 'наклейка', 'наклейки', 'наклейок')}
                     </p>
                     <ul className="mt-1 flex flex-col gap-0.5 text-ink-muted">

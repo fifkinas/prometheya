@@ -247,7 +247,7 @@ describe('«Видати» and «Повернення» — who took it, who bro
 
         expect(
             await within(dialog).findByText(
-                "Список людей не завантажився (Немає зв'язку із сервером) — закрийте вікно й відкрийте знову",
+                "Список людей не завантажився (Немає зв'язку із сервером) - закрийте вікно й відкрийте знову",
             ),
         ).toBeInTheDocument();
         expect(within(dialog).queryByText('Оберіть, хто повертає')).not.toBeInTheDocument();
@@ -298,7 +298,7 @@ describe('«Прихід» to an order', () => {
         const select = await within(dialog).findByLabelText(/До замовлення/);
         expect(Array.from(select.querySelectorAll('option')).map((o) => o.textContent)).toEqual([
             'Без замовлення',
-            '№ 12 · ТОВ «Дніпро-Енерго» — не вистачає 44,4 м',
+            '№ 12 · ТОВ «Дніпро-Енерго» - не вистачає 44,4 м',
             '№ 11 · ТОВ «Дніпро-Енерго»',
         ]);
         await user.selectOptions(select, '12');
@@ -402,7 +402,7 @@ describe('«Рухи» — the filters and the file', () => {
         await openMoves();
 
         expect(
-            await screen.findByText('Показано 2 з 3 за 10.10.2026 – 23.10.2026', { exact: false }),
+            await screen.findByText('Показано 2 з 3 за 10.10.2026 - 23.10.2026', { exact: false }),
         ).toBeInTheDocument();
         expect(directorApi.getWarehouseMoves).toHaveBeenLastCalledWith({
             warehouseId: null,

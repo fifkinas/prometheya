@@ -82,7 +82,7 @@ const linesOf = (items: OrderDetail['items'], made: boolean): Line[] =>
 
 /** D8: a line whose card is no longer active is skipped, and named. */
 const retiredWords = (article: string): string =>
-    `${article} більше не замовляється — рядок пропущено`;
+    `${article} більше не замовляється - рядок пропущено`;
 
 /** Where a form starts: an order to correct, an opened draft, a repeated order, or nothing. */
 type Start =
@@ -519,7 +519,7 @@ function OrderFormBody({ start, lastCustomer, owner, onCancel, onSaved }: BodyPr
             errors={fieldErrors}
             dueNote={
                 lapsed && !due
-                    ? `Термін ${formatFullDate(lapsed)} минув — вкажіть новий або залиште порожнім`
+                    ? `Термін ${formatFullDate(lapsed)} минув - вкажіть новий або залиште порожнім`
                     : null
             }
         />
@@ -612,7 +612,7 @@ function OrderFormBody({ start, lastCustomer, owner, onCancel, onSaved }: BodyPr
                 </Button>
                 {continuing && (
                     <p className="m-0 max-w-[70ch] basis-full text-sm text-ink">
-                        Замовлення відвантажено повністю. Збільште кількість або додайте виріб —
+                        Замовлення відвантажено повністю. Збільште кількість або додайте виріб -
                         воно повернеться в роботу під тим самим номером.
                     </p>
                 )}

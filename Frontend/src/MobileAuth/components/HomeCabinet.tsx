@@ -121,7 +121,7 @@ export function HomeCabinet({ check }: HomeCabinetProps) {
                     </div>
                     {/* P-151 A1, word for word: where this screen stands and until when. */}
                     <p className="m-0 rounded-md border border-line bg-surface-raised p-3 text-sm font-semibold text-ink">
-                        {`Ви вдома — лише перегляд. Вхід діє до ${formatKyivDate(check.expires_at)}.`}
+                        {`Ви вдома - лише перегляд. Вхід діє до ${formatKyivDate(check.expires_at)}.`}
                     </p>
                 </header>
 

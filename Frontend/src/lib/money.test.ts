@@ -30,7 +30,7 @@ describe('moneyFromKopecks — the one rendering path', () => {
     });
 
     it('reads a value that is not a number as a dash, never «NaN ₴»', () => {
-        expect(moneyFromKopecks(Number.NaN)).toBe('—');
+        expect(moneyFromKopecks(Number.NaN)).toBe('-');
     });
 });
 
@@ -50,8 +50,8 @@ describe('money — hryvnias from the payroll reads', () => {
     });
 
     it('reads a null that slipped past the schema as a dash', () => {
-        expect(money(Number.NaN)).toBe('—');
-        expect(money(Number.POSITIVE_INFINITY)).toBe('—');
+        expect(money(Number.NaN)).toBe('-');
+        expect(money(Number.POSITIVE_INFINITY)).toBe('-');
     });
 });
 
@@ -72,7 +72,7 @@ describe('perHour — one hourly rate («Щ»)', () => {
     });
 
     it('writes a dash for a value that is not a number', () => {
-        expect(perHour(Number.NaN)).toBe('—');
+        expect(perHour(Number.NaN)).toBe('-');
     });
 });
 

@@ -136,7 +136,7 @@ export default function ComponentsEditor({
         // that silently drops the value it is showing would repoint the line the
         // moment somebody saved an unrelated field.
         ...(row.material_id > 0 && !materials.some((material) => material.id === row.material_id)
-            ? [{ value: String(row.material_id), label: `№${row.material_id} — немає у списку` }]
+            ? [{ value: String(row.material_id), label: `№${row.material_id} - немає у списку` }]
             : []),
         ...(canManageWarehouse ? [{ value: ADD_MATERIAL, label: 'Нова комплектуюча…' }] : []),
     ];
@@ -154,7 +154,7 @@ export default function ComponentsEditor({
         <div className="flex flex-col gap-3">
             {materialsQuery.isError && (
                 <p className="text-sm text-danger">
-                    Склад не завантажився: {materialsQuery.error.message}. Оновіть сторінку — решта
+                    Склад не завантажився: {materialsQuery.error.message}. Оновіть сторінку - решта
                     картки зберігається і без цього списку.
                 </p>
             )}
@@ -182,7 +182,7 @@ export default function ComponentsEditor({
                 // nowhere; «Задати вручну» turns it into a typed line, which wins.
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2">
                     <p className="m-0 text-sm text-ink">
-                        Елементи {cellLine.code} — {cellsCount} шт на виріб (за артикулом{' '}
+                        Елементи {cellLine.code} - {cellsCount} шт на виріб (за артикулом{' '}
                         {cellLine.series}S{cellLine.parallel}P)
                     </p>
                     <Button
@@ -206,7 +206,7 @@ export default function ComponentsEditor({
 
             {rows.length === 0 && (
                 <p className="text-sm text-ink-muted">
-                    Комплектуючих ще не вказано. Додайте позицію — це опис картки, а не рух по
+                    Комплектуючих ще не вказано. Додайте позицію - це опис картки, а не рух по
                     складу.
                 </p>
             )}
@@ -286,7 +286,7 @@ export default function ComponentsEditor({
             </Button>
 
             <p className="text-xs text-ink-subtle">
-                Поки що лише зберігається; списання зі складу — окремим етапом
+                Поки що лише зберігається; списання зі складу - окремим етапом
             </p>
 
             {newForRow !== null && (

@@ -152,7 +152,7 @@ describe('the notifications tab', () => {
         expect(await screen.findByText('Режим сповіщень: лише важливі')).toBeVisible();
         // The routine section says it is no longer arriving, rather than
         // leaving three switches that look live.
-        expect(screen.getByText('Зараз не надходять — через режим вище.')).toBeInTheDocument();
+        expect(screen.getByText('Зараз не надходять - через режим вище.')).toBeInTheDocument();
     });
 
     it('stops promising the important kinds arrive once the mode is «Вимкнено»', async () => {
@@ -172,7 +172,7 @@ describe('the notifications tab', () => {
     it('keeps the switch where the server left it when the save is refused', async () => {
         const user = userEvent.setup();
         const refusal =
-            'Сповіщення «Бригадир здав звіт» надходить завжди — його не можна вимкнути.';
+            'Сповіщення «Бригадир здав звіт» надходить завжди - його не можна вимкнути.';
         vi.mocked(authApi.updateNotificationPrefs).mockRejectedValue(new Error(refusal));
         renderPanel();
 

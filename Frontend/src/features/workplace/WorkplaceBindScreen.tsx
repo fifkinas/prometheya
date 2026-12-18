@@ -55,7 +55,7 @@ import {
  * it: the sticker opens a table only to a phone that scanned a screen's code
  * today — the network stopped being the proof when the phones left it.
  */
-const FLOOR_PROOF = 'Спочатку відскануйте код зі столу — так завод бачить, що ви тут';
+const FLOOR_PROOF = 'Спочатку відскануйте код зі столу - так завод бачить, що ви тут';
 
 /**
  * How long the card stays before the cabinet opens by itself («М-5»).
@@ -202,7 +202,7 @@ export default function WorkplaceBindScreen() {
                 Samsung Internet asked again). */}
             <p className="px-4 pt-2 text-center text-sm text-ink-muted">
                 Код на екрані змінюється сам, тому наклейка на столі вхід не відкриває. Якщо ви вже
-                входили з цього телефона — відкрийте посилання у тому самому браузері.
+                входили з цього телефона - відкрийте посилання у тому самому браузері.
             </p>
             <UnifiedLogin
                 hasQrSession={auth.hasQrSession}

@@ -74,7 +74,7 @@ const captionOf = (item: LayoutItem, detail: LayoutDetail): string =>
     detail.fields.find((field) => field.name === item.field)?.caption ??
     item.field;
 
-const versionWhen = (iso: string | null): string => (iso ? formatKyivMoment(iso) : '—');
+const versionWhen = (iso: string | null): string => (iso ? formatKyivMoment(iso) : '-');
 
 /** The base the editor opens on: the printing version, or the code's own layout. */
 const baseOf = (detail: LayoutDetail): LayoutItem[] =>
@@ -496,7 +496,7 @@ function EditorBody({
     const saveBlocked = refusal
         ? 'Спершу виправте те, що написано червоним під наклейкою'
         : !dirty
-          ? 'Змін немає — друкується саме цей макет'
+          ? 'Змін немає - друкується саме цей макет'
           : drawing
             ? 'Сервер ще малює чернетку'
             : null;
@@ -546,7 +546,7 @@ function EditorBody({
                             <span className="tabular-nums">
                                 {captionOf(selectedItem, detail)}: {mm(selectedItem.x, dpm)} ×{' '}
                                 {mm(selectedItem.y, dpm)} мм ({selectedItem.x} × {selectedItem.y}{' '}
-                                точок). Стрілки — на 1 точку, Shift + стрілки — на 1 мм.
+                                точок). Стрілки - на 1 точку, Shift + стрілки - на 1 мм.
                             </span>
                         ) : (
                             <span>
@@ -694,7 +694,7 @@ function EditorBody({
                         (font) => !detail.measured_fonts.includes(font),
                     ) && (
                         <p className="text-xs text-ink-muted">
-                            Шрифт — D. Розмір шрифту G (як код на наклейці працівника) ще не
+                            Шрифт - D. Розмір шрифту G (як код на наклейці працівника) ще не
                             виміряно, тому його тут немає.
                         </p>
                     )}
@@ -723,7 +723,7 @@ function EditorBody({
                     </Button>
                     {detail.printers.length > 1 && (
                         <Select
-                            label="Пробну — на принтері"
+                            label="Пробну - на принтері"
                             value={printerCode}
                             onChange={(event) => setPrinterCode(event.target.value)}
                             options={detail.printers.map((printer) => ({
@@ -771,7 +771,7 @@ function EditorBody({
                 <span className="text-sm font-semibold text-ink">Версії</span>
                 {detail.versions.length === 0 && (
                     <p className="text-sm text-ink-muted">
-                        Друкується макет, зашитий у код — ще ніхто не змінював.
+                        Друкується макет, зашитий у код - ще ніхто не змінював.
                     </p>
                 )}
                 <ul className="flex flex-col gap-2">

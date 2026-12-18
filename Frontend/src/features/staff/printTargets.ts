@@ -87,7 +87,7 @@ export const roleHint = (
         : 'Посаду змінює бригадир або відділ кадрів.';
     if (!hasPick) return changed;
     if (hinted) {
-        return `Роль підставлено з посади — «${ROLE_LABELS[hinted]}». Змініть, якщо сьогодні він робить інше. ${changed}`;
+        return `Роль підставлено з посади - «${ROLE_LABELS[hinted]}». Змініть, якщо сьогодні він робить інше. ${changed}`;
     }
     return `Посада не каже, яка це етикетка. Оберіть роль самі. ${changed}`;
 };

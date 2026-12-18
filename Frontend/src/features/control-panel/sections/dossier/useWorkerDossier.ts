@@ -643,7 +643,7 @@ export function useWorkerDossier({
             title: `Скинути явку за ${day}?`,
             message:
                 `${worker.full_name}: усі відмітки за ${day} буде видалено у всіх бригадирів. ` +
-                'Працівник стане невідміченим, доки бригадир не відмітить його заново — ' +
+                'Працівник стане невідміченим, доки бригадир не відмітить його заново - ' +
                 'авто-явка не повернеться сама.',
             confirmLabel: 'Скинути явку',
             danger: true,
@@ -1054,8 +1054,8 @@ export function useWorkerDossier({
             loadData();
             toast.success(
                 reason === 'duplicate'
-                    ? `${res.data.full_name} — в архіві як дубль реєстрації. Номер ${res.data.unique_code} лишається за карткою.`
-                    : `${res.data.full_name} — в архіві. Номер ${res.data.unique_code} лишається за ним.`,
+                    ? `${res.data.full_name} - в архіві як дубль реєстрації. Номер ${res.data.unique_code} лишається за карткою.`
+                    : `${res.data.full_name} - в архіві. Номер ${res.data.unique_code} лишається за ним.`,
             );
         },
         onError: (e: Error) => {
@@ -1167,7 +1167,7 @@ export function useWorkerDossier({
         if (problem) return setModalError(problem);
         if (renameShown && !renameAcknowledged) {
             return setModalError(
-                'Схожі люди вже є в системі: перевірте їхні картки під ім’ям, а якщо це інша людина — поставте позначку',
+                'Схожі люди вже є в системі: перевірте їхні картки під ім’ям, а якщо це інша людина - поставте позначку',
             );
         }
         // Since D1 the post carries the base rights, so changing it is a
@@ -1227,7 +1227,7 @@ export function useWorkerDossier({
               fullName: worker.full_name,
               message:
                   `Зникне з явки, з ростера і з дошки в цеху. Табельний номер ` +
-                  `${worker.unique_code} лишається закріпленим за карткою назавжди — ` +
+                  `${worker.unique_code} лишається закріпленим за карткою назавжди - ` +
                   'нікому іншому його видати не можна. Явка, виробіток і журнал друку ' +
                   'залишаються у звітах і у зарплаті. Повернути можна у «Штат» → «Архів».',
               isPending: archiveMutation.isPending,

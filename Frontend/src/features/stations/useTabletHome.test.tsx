@@ -64,7 +64,7 @@ afterEach(() => {
 describe('useTabletHome', () => {
     it('words the unbound tablet the way the owner decided', () => {
         expect(unboundTabletText('Планшет № 4')).toBe(
-            'Планшет «Планшет № 4» ще не закріплений за столом — закріпіть його на «Пристрої → Планшети»',
+            'Планшет «Планшет № 4» ще не закріплений за столом - закріпіть його на «Пристрої → Планшети»',
         );
     });
 

@@ -211,9 +211,9 @@ describe('MyAttendanceCard', () => {
     // the card stops promising it goes with the crew and names what still does.
     describe('when the own mark never waits («ДФ-3»)', () => {
         const OTHERS = (n: number, word: string) =>
-            `У вашій чернетці «Зміна › Години» — ${n} ${word} інших людей. ` +
+            `У вашій чернетці «Зміна › Години» - ${n} ${word} інших людей. ` +
             'Вони не зараховані, доки ви не натиснете там «Зберегти зміну». ' +
-            'Одну людину можна зарахувати й без здачі — з її картки, блок «Явка».';
+            'Одну людину можна зарахувати й без здачі - з її картки, блок «Явка».';
 
         it.each([
             [1, 'відмітка'],
@@ -268,7 +268,7 @@ describe('MyAttendanceCard', () => {
 
             expect(
                 await screen.findByText(
-                    'Ваша явка збережена в чернетці й ще не зарахована — натисніть «Зберегти» ще раз.',
+                    'Ваша явка збережена в чернетці й ще не зарахована - натисніть «Зберегти» ще раз.',
                 ),
             ).toBeInTheDocument();
             expect(screen.queryByText(/піде разом із нею/)).not.toBeInTheDocument();

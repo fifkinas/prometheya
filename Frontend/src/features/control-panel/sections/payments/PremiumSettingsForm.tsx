@@ -101,7 +101,7 @@ export default function PremiumSettingsForm({ settings, canEdit }: PremiumSettin
                     value={from}
                     onChange={(iso) => setFrom(iso ?? '')}
                     disabled={!canEdit}
-                    hint={from ? 'Дні до цієї дати премії не дають' : 'Порожньо — премію вимкнено'}
+                    hint={from ? 'Дні до цієї дати премії не дають' : 'Порожньо - премію вимкнено'}
                 />
             </div>
             {refusal && (

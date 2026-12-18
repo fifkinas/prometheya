@@ -25,7 +25,7 @@ export function comma(decimal: string): string {
 
 /** «108,4 %», or a dash when the server had no percent to give. */
 export function percentText(decimal: string | null): string {
-    return decimal === null ? '—' : `${comma(decimal)} %`;
+    return decimal === null ? '-' : `${comma(decimal)} %`;
 }
 
 /** «1 612 ₴» out of «1612.00». */
@@ -69,7 +69,7 @@ export function payLabel(period: Pick<PremiumPeriod, 'payable' | 'amount'>): str
 /** A day's percent cell: the day's own, or the defects found on a day with no output. */
 export function dayPercentText(day: PremiumDay): string {
     if (day.kind === 'debit') {
-        return day.debit_percent === null ? '—' : `${comma(day.debit_percent)} %`;
+        return day.debit_percent === null ? '-' : `${comma(day.debit_percent)} %`;
     }
     return percentText(day.percent);
 }
@@ -100,9 +100,9 @@ export function orderPeople(rows: PremiumPersonRow[]): PremiumPersonRow[] {
     );
 }
 
-export const COEFFICIENT_INVALID = 'Коефіцієнт премії — від 1,00 до 3,00';
+export const COEFFICIENT_INVALID = 'Коефіцієнт премії - від 1,00 до 3,00';
 export const THRESHOLD_INVALID =
-    '«Премія від» — від 100 до 200 % норми. Введіть ціле число відсотків';
+    '«Премія від» - від 100 до 200 % норми. Введіть ціле число відсотків';
 
 /** «1,30» or «1.3» as the server's «1.30»; null when it is not a coefficient. */
 export function readCoefficient(typed: string): string | null {

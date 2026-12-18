@@ -136,7 +136,7 @@ describe('the model on a catalogue card', () => {
         expect(screen.getByRole('switch', { name: /Інше/ })).toBeChecked();
         expect(
             screen.getByText(
-                '2 деталей без групи — назвіть їх у CAD або перейменуйте на екрані «Налаштування моделі»',
+                '2 деталей без групи - назвіть їх у CAD або перейменуйте на екрані «Налаштування моделі»',
             ),
         ).toBeInTheDocument();
     });
@@ -152,7 +152,7 @@ describe('the model on a catalogue card', () => {
         // The white-pack fault of docs/3d-models.md: every texture refused,
         // the geometry fine. Hiding the model would take away the one thing
         // that still works — the shape and the part count.
-        const sentence = 'Текстури не завантажилися — колір деталей несправжній.';
+        const sentence = 'Текстури не завантажилися - колір деталей несправжній.';
         vi.mocked(useModelScene).mockReturnValue(aScene({ warning: sentence }));
         render(<ModelViewer url="/model" />);
 

@@ -33,13 +33,13 @@ describe('trialProgress', () => {
 
     it('prints the card line with the marked days', () => {
         expect(trialLine(progress())).toBe(
-            'Стажування: день 3 з 5 — відмічені 13.10, 14.10, 16.10',
+            'Стажування: день 3 з 5 - відмічені 13.10, 14.10, 16.10',
         );
     });
 
     it('says zero days in words, not «день 0»', () => {
         expect(trialLine(progress({ days: 0, dates: [] }))).toBe(
-            'Стажування: 0 з 5 — жодного відміченого дня',
+            'Стажування: 0 з 5 - жодного відміченого дня',
         );
     });
 
@@ -53,22 +53,22 @@ describe('trialProgress', () => {
                 reason: 'Мало практики',
             }),
         );
-        expect(line).toMatch(/^Стажування: день 1 з 3 — відмічені 21\.10 · продовжено /);
+        expect(line).toMatch(/^Стажування: день 1 з 3 - відмічені 21\.10 · продовжено /);
         expect(line).toMatch(/: Мало практики$/);
     });
 
     it('folds the internship start into the one line', () => {
         expect(trialLine(progress(), '2026-10-14')).toMatch(
-            /^Стажування: з \d{2}\.\d{2}\.2026, день 3 з 5 — відмічені 13\.10, 14\.10, 16\.10$/,
+            /^Стажування: з \d{2}\.\d{2}\.2026, день 3 з 5 - відмічені 13\.10, 14\.10, 16\.10$/,
         );
         expect(trialLine(progress({ days: 0, dates: [] }), '2026-10-14')).toMatch(
-            /^Стажування: з .+, 0 з 5 — жодного відміченого дня$/,
+            /^Стажування: з .+, 0 з 5 - жодного відміченого дня$/,
         );
     });
 
     it('says a finished stage waits for an answer', () => {
         expect(trialLine(progress({ days: 5, waiting: true }))).toBe(
-            'Стажування закінчилось (5 з 5) — чекає на рішення',
+            'Стажування закінчилось (5 з 5) - чекає на рішення',
         );
     });
 

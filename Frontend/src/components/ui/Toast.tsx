@@ -295,7 +295,7 @@ export function useToast(): ToastApi {
     const ctx = use(ToastContext);
     if (!ctx) {
         throw new Error(
-            'useToast викликано поза ToastProvider — оберніть застосунок у <ToastProvider>.',
+            'useToast викликано поза ToastProvider - оберніть застосунок у <ToastProvider>.',
         );
     }
     return ctx;

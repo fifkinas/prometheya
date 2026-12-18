@@ -234,7 +234,7 @@ export default function DefectsTab({ onOpenOutput }: { onOpenOutput?: () => void
                 {rows.length === 0 ? (
                     <EmptyState
                         title="У цій частині дня виробітку ще немає"
-                        description="Брак записується до рядка виробітку. Запишіть виробіток — і рядок з’явиться тут."
+                        description="Брак записується до рядка виробітку. Запишіть виробіток - і рядок з’явиться тут."
                         action={
                             onOpenOutput ? (
                                 <Button variant="secondary" onClick={onOpenOutput}>

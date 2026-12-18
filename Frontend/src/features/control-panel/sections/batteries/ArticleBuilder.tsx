@@ -108,7 +108,7 @@ export default function ArticleBuilder({
             .filter((cell) => cell.is_active || cell.code === draft.cellCode)
             .map((cell) => ({
                 value: cell.code,
-                label: `${cell.code} — ${cell.manufacturer}, ${cell.form_factor}`,
+                label: `${cell.code} - ${cell.manufacturer}, ${cell.form_factor}`,
             })),
         { value: ADD_CELL, label: 'Інший елемент…' },
     ];
@@ -211,7 +211,7 @@ export default function ArticleBuilder({
                 }
                 hint={
                     free === null
-                        ? 'Оберіть елемент — тоді буде видно вільні ревізії'
+                        ? 'Оберіть елемент - тоді буде видно вільні ревізії'
                         : `Наступна вільна: ${pad2(free)}`
                 }
             />
@@ -273,7 +273,7 @@ export default function ArticleBuilder({
                             </Badge>
                         ) : (
                             <Badge tone="neutral" size="sm">
-                                Не за схемою — дозволено
+                                Не за схемою - дозволено
                             </Badge>
                         )}
                     </div>
@@ -286,7 +286,7 @@ export default function ArticleBuilder({
                 {typed && !typedCell && (
                     <div className="flex flex-wrap items-center gap-3">
                         <span className="text-sm text-warning">
-                            Елемента {typed.cell_code} немає в довіднику — картку буде збережено без
+                            Елемента {typed.cell_code} немає в довіднику - картку буде збережено без
                             частин
                         </span>
                         <Button
@@ -318,8 +318,8 @@ export default function ArticleBuilder({
                 <div className="flex flex-wrap items-center gap-3 rounded-md border border-danger bg-surface-raised px-3 py-2">
                     <span className="text-sm font-semibold text-danger">
                         {clash.name === article.name
-                            ? `Такий артикул уже є — картка «${clash.name}». Оберіть іншу ревізію або відкрийте наявну`
-                            : `Є картка «${clash.name}» — назви відрізняються лише великими й малими літерами. Змініть назву або відкрийте наявну`}
+                            ? `Такий артикул уже є - картка «${clash.name}». Оберіть іншу ревізію або відкрийте наявну`
+                            : `Є картка «${clash.name}» - назви відрізняються лише великими й малими літерами. Змініть назву або відкрийте наявну`}
                     </span>
                     <Button
                         variant="secondary"

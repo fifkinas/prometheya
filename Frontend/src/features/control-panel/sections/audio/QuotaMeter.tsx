@@ -60,7 +60,7 @@ export default function QuotaMeter() {
     if (!data.known) {
         return (
             <p className="rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">
-                Немає зв&apos;язку з ElevenLabs — залишок невідомий
+                Немає зв&apos;язку з ElevenLabs - залишок невідомий
             </p>
         );
     }

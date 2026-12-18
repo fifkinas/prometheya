@@ -213,7 +213,7 @@ export default function MyProfileModal({ onClose, focus }: MyProfileModalProps) 
                             </dl>
 
                             <p className="m-0 text-xs text-ink-subtle">
-                                Прізвище, ім'я та табельний номер змінює лише кадровик — за ними вас
+                                Прізвище, ім'я та табельний номер змінює лише кадровик - за ними вас
                                 знаходять у табелі й нарахуваннях.
                             </p>
 
@@ -250,7 +250,7 @@ export default function MyProfileModal({ onClose, focus }: MyProfileModalProps) 
                             />
 
                             <p className="m-0 text-xs text-ink-subtle">
-                                Порожні телефон і пошта — теж відповідь. Контакти потрібні, щоб
+                                Порожні телефон і пошта - теж відповідь. Контакти потрібні, щоб
                                 увійти з власного телефона і щоб з вами зв'язалися.
                             </p>
 

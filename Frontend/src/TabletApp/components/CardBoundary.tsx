@@ -45,7 +45,7 @@ export class CardBoundary extends Component<Props, State> {
                 role="alert"
                 className="flex flex-col items-start gap-3 rounded-lg border border-danger/30 bg-surface p-6 text-sm text-ink"
             >
-                <p>Картка «{this.props.name}» не відкрилася — перезавантажте сторінку</p>
+                <p>Картка «{this.props.name}» не відкрилася - перезавантажте сторінку</p>
                 <button
                     type="button"
                     onClick={() => window.location.reload()}

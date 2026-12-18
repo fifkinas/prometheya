@@ -224,7 +224,7 @@ describe('WorkplaceBindScreen', () => {
     it('asks the server, not the dialog, at a reserved table somebody holds', async () => {
         const sentence =
             'За столом «W-03» зараз працює Петренко Олена (з 08:12). ' +
-            'Пересадити може керівник зміни — з панелі або з плану на день';
+            'Пересадити може керівник зміни - з панелі або з плану на день';
         vi.mocked(productionApi.getWorkplaceForPhone).mockResolvedValue(
             answers({
                 occupant: COLLEAGUE,
@@ -303,14 +303,14 @@ describe('WorkplaceBindScreen', () => {
     it('says the floor proof when the phone scanned no table code today («СК-24»)', async () => {
         vi.mocked(productionApi.getWorkplaceForPhone).mockRejectedValue(
             new ApiError(403, {
-                detail: 'Спочатку відскануйте код зі столу — так завод бачить, що ви тут',
+                detail: 'Спочатку відскануйте код зі столу - так завод бачить, що ви тут',
             }),
         );
 
         renderScreen();
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Спочатку відскануйте код зі столу — так завод бачить, що ви тут',
+            'Спочатку відскануйте код зі столу - так завод бачить, що ви тут',
         );
         expect(screen.queryByRole('button', { name: 'Зайняти стіл' })).not.toBeInTheDocument();
     });
@@ -409,7 +409,7 @@ describe('WorkplaceBindScreen', () => {
 
         expect(
             screen.getByText(
-                'Код на екрані змінюється сам, тому наклейка на столі вхід не відкриває. Якщо ви вже входили з цього телефона — відкрийте посилання у тому самому браузері.',
+                'Код на екрані змінюється сам, тому наклейка на столі вхід не відкриває. Якщо ви вже входили з цього телефона - відкрийте посилання у тому самому браузері.',
             ),
         ).toBeInTheDocument();
     });
@@ -512,7 +512,7 @@ describe('WorkplaceBindScreen', () => {
         renderScreen();
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Спочатку відскануйте код зі столу — так завод бачить, що ви тут',
+            'Спочатку відскануйте код зі столу - так завод бачить, що ви тут',
         );
     });
 

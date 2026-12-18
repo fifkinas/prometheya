@@ -232,7 +232,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                     <Button onClick={() => window.location.assign('/')}>Спробувати ще раз</Button>
                 )}
                 <p className="max-w-[320px] text-center text-sm text-ink-subtle">
-                    Якщо не допомогло — перевірте Wi-Fi і покличте бригадира.
+                    Якщо не допомогло - перевірте Wi-Fi і покличте бригадира.
                 </p>
             </div>
         );
@@ -290,7 +290,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                     isOpen={traineePrintOpen}
                     onClose={() => setTraineePrintOpen(false)}
                     title="Етикетки для стажерів"
-                    description="Для того, хто ще не оформлений — номер вписують від руки."
+                    description="Для того, хто ще не оформлений - номер вписують від руки."
                     placement="bottom"
                 >
                     <TraineePrintForm onPrinted={() => setTraineePrintOpen(false)} />

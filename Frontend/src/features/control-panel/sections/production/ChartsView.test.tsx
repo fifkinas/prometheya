@@ -113,12 +113,12 @@ describe('ChartsView («КЯ-6»)', () => {
 
         expect(
             await screen.findByText(
-                'За цей період сканів зварювання й паяння не було — цех ще не сканував.',
+                'За цей період сканів зварювання й паяння не було - цех ще не сканував.',
             ),
         ).toBeInTheDocument();
         expect(
             screen.getByText(
-                'За цей період днів з нормою не було — сканів на столах з нормою немає.',
+                'За цей період днів з нормою не було - сканів на столах з нормою немає.',
             ),
         ).toBeInTheDocument();
         expect(screen.getAllByText('Браку не знайдено.')).toHaveLength(2);
@@ -163,7 +163,7 @@ describe('ChartsView («КЯ-6»)', () => {
             'Брак за причинами: Брак',
             'Брак за тими, хто робив виріб: Брак',
             'Відмови сканера по днях за причинами: дублікат, не той етап',
-            'Темп — медіана хвилин на виріб по тижнях: PRO-6S3P · Зварювання',
+            'Темп - медіана хвилин на виріб по тижнях: PRO-6S3P · Зварювання',
             'Повторні проходи по тижнях: Повторні проходи',
         ]);
         // The refusal card names its own span, whatever period is picked.
@@ -186,7 +186,7 @@ describe('ChartsView («КЯ-6»)', () => {
         const reasons = screen.getByRole('table', { name: 'Брак за причинами' });
         expect(within(reasons).getByText('Без причини')).toBeInTheDocument();
         const tempo = screen.getByRole('table', {
-            name: 'Темп — медіана хвилин на виріб по тижнях',
+            name: 'Темп - медіана хвилин на виріб по тижнях',
         });
         expect(within(tempo).getByText('4,2 хв')).toBeInTheDocument();
     });

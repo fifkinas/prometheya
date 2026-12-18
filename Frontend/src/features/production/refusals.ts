@@ -71,7 +71,7 @@ export function refusalLine(
     if (!counts.available) return { text: REFUSALS_UNAVAILABLE, unavailable: true };
     if (counts.total <= 0) return null;
     return {
-        text: `відмов сьогодні: ${counts.total} — ${refusalBreakdown(counts.by_reason)}`,
+        text: `відмов сьогодні: ${counts.total} - ${refusalBreakdown(counts.by_reason)}`,
         unavailable: false,
     };
 }

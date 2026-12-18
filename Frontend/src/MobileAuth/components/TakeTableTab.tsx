@@ -401,7 +401,7 @@ function PlanDoor({ data, onTake, pending }: DoorProps) {
                     </div>
                 ) : (
                     <p className="text-base text-ink">
-                        Цей стіл є лише на схемі — його ще не створили.
+                        Цей стіл є лише на схемі - його ще не створили.
                     </p>
                 )}
             </Modal>

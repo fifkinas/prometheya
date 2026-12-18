@@ -134,11 +134,11 @@ describe('LabelRunsTab', () => {
         await user.click(await screen.findByRole('button', { name: /Відкрити запуск/ }));
         await user.click(await screen.findByRole('button', { name: 'Вийшли не всі' }));
 
-        expect(screen.getByText('відскановано о 08:51 — наклейка є')).toBeInTheDocument();
+        expect(screen.getByText('відскановано о 08:51 - наклейка є')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /№\s6231/ })).toBeNull();
         await user.click(screen.getByRole('button', { name: /№\s6232/ }));
         await user.click(screen.getByRole('button', { name: /№\s6234/ }));
-        expect(screen.getByText(/^З №\s6232 по №\s6234 — 3 наклейки$/)).toBeInTheDocument();
+        expect(screen.getByText(/^З №\s6232 по №\s6234 - 3 наклейки$/)).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: 'Надрукувати вибрані ще раз' }));
 
         expect(reprint).toHaveBeenCalledWith(501, '0000006232', '0000006234');

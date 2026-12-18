@@ -116,7 +116,7 @@ export default function LabelLinesEditor({
             <div className="flex items-baseline justify-between gap-2">
                 <span className="text-sm font-semibold text-ink">Рядки великої наклейки</span>
                 <span className="text-xs text-ink-muted">
-                    Порожнє значення — рядок не друкується
+                    Порожнє значення - рядок не друкується
                 </span>
             </div>
 

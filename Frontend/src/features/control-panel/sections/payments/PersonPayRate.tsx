@@ -86,7 +86,7 @@ export default function PersonPayRate({ workerId, canEdit }: PersonPayRateProps)
     if (query.isError || !query.data) {
         return (
             <p className="text-sm text-danger">
-                Ставку не завантажено — немає зв'язку із сервером.{' '}
+                Ставку не завантажено - немає зв'язку із сервером.{' '}
                 <button type="button" className="underline" onClick={() => void query.refetch()}>
                     Спробувати ще раз
                 </button>
@@ -122,19 +122,19 @@ export default function PersonPayRate({ workerId, canEdit }: PersonPayRateProps)
                 // personal entry, which is what this person set.
                 <div className="flex flex-col gap-0.5 text-xs text-ink-muted">
                     <p>
-                        Ставка посади — {rate.post.label} {perHour(rate.post.amount)}.
+                        Ставка посади - {rate.post.label} {perHour(rate.post.amount)}.
                     </p>
                     <p>
                         Особиста ставка {perHour(rate.now.amount)} діє з{' '}
                         {formatFullDate(rate.personal.valid_from)}
                         {rate.personal.set_by_name ? `, задав ${rate.personal.set_by_name}` : ''}
-                        {rate.personal.note ? ` — ${rate.personal.note}` : ''}.
+                        {rate.personal.note ? ` - ${rate.personal.note}` : ''}.
                     </p>
                 </div>
             )}
             {rate.next && (
                 <p className="text-xs text-ink">
-                    З {formatFullDate(rate.next.valid_from)} —{' '}
+                    З {formatFullDate(rate.next.valid_from)} -{' '}
                     {rate.next.amount === null
                         ? 'за посадою'
                         : `особиста ${perHour(rate.next.amount)}`}
@@ -274,7 +274,7 @@ export default function PersonPayRate({ workerId, canEdit }: PersonPayRateProps)
                             entry.valid_from > today ? (
                                 <li key={entry.id} className="flex flex-wrap items-baseline gap-2">
                                     <span>
-                                        з {formatFullDate(entry.valid_from)} —{' '}
+                                        з {formatFullDate(entry.valid_from)} -{' '}
                                         <span className="font-semibold">
                                             {entry.amount === null
                                                 ? 'за посадою'
@@ -293,7 +293,7 @@ export default function PersonPayRate({ workerId, canEdit }: PersonPayRateProps)
                                 </li>
                             ) : (
                                 <li key={entry.id}>
-                                    з {formatFullDate(entry.valid_from)} —{' '}
+                                    з {formatFullDate(entry.valid_from)} -{' '}
                                     <span className="font-semibold">
                                         {entry.amount === null
                                             ? 'за посадою'

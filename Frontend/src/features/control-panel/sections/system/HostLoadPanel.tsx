@@ -94,7 +94,7 @@ export default function HostLoadPanel() {
                         Навантаження сервера
                     </span>
                 }
-                subtitle="Процесор і пам'ять — усього сервера. Оновлюється кожні 10 секунд."
+                subtitle="Процесор і пам'ять - усього сервера. Оновлюється кожні 10 секунд."
             />
 
             {isLoading && <Skeleton lines={3} />}

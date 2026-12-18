@@ -127,7 +127,7 @@ describe('LabelBinCard', () => {
 
         expect(
             await screen.findByText(
-                /Повернути номер у роботу можна будь-коли кнопкою «Повернути» — доки його не стерли назавжди\./,
+                /Повернути номер у роботу можна будь-коли кнопкою «Повернути» - доки його не стерли назавжди\./,
             ),
         ).toBeInTheDocument();
         expect(
@@ -142,7 +142,7 @@ describe('LabelBinCard', () => {
 
         expect(
             await screen.findByText(
-                'Стирати назавжди можуть керівник зміни, директор і програміст. Попросіть їх, або залиште етикетки у «Викинутих» — вони нікому не заважають.',
+                'Стирати назавжди можуть керівник зміни, директор і програміст. Попросіть їх, або залиште етикетки у «Викинутих» - вони нікому не заважають.',
             ),
         ).toBeInTheDocument();
         expect(dry).not.toHaveBeenCalled();
@@ -186,7 +186,7 @@ describe('LabelBinCard', () => {
 
     it('names the cause in the server’s own words when a restore fails', async () => {
         const user = userEvent.setup();
-        const sentence = 'Етикетку 0000000017 вже стерто назавжди — повернути її неможливо.';
+        const sentence = 'Етикетку 0000000017 вже стерто назавжди - повернути її неможливо.';
         bin.mockResolvedValue(emptyDiscarded({ total: 2, shown: 2, groups: [sweep()] }));
         restore.mockRejectedValue(new ApiError(409, { detail: sentence }));
         renderCard();
@@ -228,7 +228,7 @@ describe('LabelBinCard', () => {
 
     it('draws the server’s refusal instead of a button it cannot act on', async () => {
         const refusal =
-            'Стерти можна буде з 25.09.2026 — раніше цієї дати нічого не пролежало у «Викинутих» 7 днів.';
+            'Стерти можна буде з 25.09.2026 - раніше цієї дати нічого не пролежало у «Викинутих» 7 днів.';
         dry.mockImplementation((from?: string) =>
             Promise.resolve(from ? emptyErasable({ refusal }) : emptyErasable()),
         );
@@ -260,12 +260,12 @@ describe('LabelBinCard', () => {
 
         expect(
             await screen.findByText(
-                '1 етикетку у цьому проміжку сканували — вона залишиться у «Викинутих».',
+                '1 етикетку у цьому проміжку сканували - вона залишиться у «Викинутих».',
             ),
         ).toBeInTheDocument();
         expect(
             screen.getByText(
-                '2 етикетки чекають на недодрукований запуск — спершу додрукуйте його кнопкою «Надрукувати решту».',
+                '2 етикетки чекають на недодрукований запуск - спершу додрукуйте його кнопкою «Надрукувати решту».',
             ),
         ).toBeInTheDocument();
     });
