@@ -1178,7 +1178,8 @@ async def shell_act(
     for a tablet not on the line or with a command on its way, and for a kiosk
     identity other than the one the row showed («СК-29», as a move is): the
     order is addressed to that identity, and only the shell's own request
-    under it takes the order.
+    under it takes the order. «Зняти кіоск» is refused while the tablet's
+    last beat says it holds scans the server has not taken («СК-56»).
     """
     tablet = await station_tablets.load_tablet(db, tablet_id)
     if tablet_screen.carrier_of(tablet.app) != tablet_screen.CARRIER_SHELL:
@@ -1193,6 +1194,15 @@ async def shell_act(
         raise ValidationError(PAGE_STALE)
     if kiosk_id != kid:
         raise ValidationError(TABLET_CHANGED)
+    # «СК-56», P-236a D4: a retired tablet is reset next, and the reset takes
+    # the scans it still holds; it sends them by itself once the server answers.
+    held = station_tablets.outbox_of(tablet.id)
+    if kind == station_tablets.RETIRE_KIOSK and held > 0:
+        raise ConflictError(
+            station_tablets.RETIRE_HOLDS_SCANS.format(
+                name=station_tablets.tablet_name(tablet), n=held
+            )
+        )
     return await station_tablets.send_shell(db, tablet, kind, actor)
 
 

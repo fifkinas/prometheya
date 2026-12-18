@@ -28,7 +28,14 @@ vi.mock('idb-keyval', async () => (await import('@/test/idbKeyvalMock')).memoryI
 import { productionApi } from '@/api/production.api';
 import * as idb from 'idb-keyval';
 
-import { flushOutbox, loadOutbox, OUTBOX_KEY, resetOutboxForTests } from './scanOutbox';
+import {
+    askPersistentStorage,
+    DECLARE_MAX,
+    flushOutbox,
+    loadOutbox,
+    OUTBOX_KEY,
+    resetOutboxForTests,
+} from './scanOutbox';
 import { STATION_CODE_KEY, STATION_MOVED_OFF_KEY } from './stationHoming';
 import {
     PC_BEAT_MS,
@@ -266,6 +273,47 @@ describe('useStationBeat and the scan outbox («СК-20»)', () => {
         const last = vi.mocked(productionApi.pcBeat).mock.lastCall?.[1];
         expect(last?.outbox).toBe(0);
         expect(last).not.toHaveProperty('outbox_ids');
+    });
+
+    it("names at most the server's 500 held ids however many it holds, and counts them all («СК-56»)", async () => {
+        const store = (idb as unknown as { _store: Map<string, unknown> })._store;
+        store.set(
+            OUTBOX_KEY,
+            Array.from({ length: 1_200 }, (_, i) => held(String(i).padStart(10, '0'))),
+        );
+        await loadOutbox();
+        setUserAgent(DESKTOP_UA);
+        renderBeat('pc');
+        await settle();
+
+        const body = vi.mocked(productionApi.pcBeat).mock.lastCall?.[1];
+        expect(body?.outbox).toBe(1_200);
+        expect(body?.outbox_ids).toHaveLength(DECLARE_MAX);
+        expect(body?.outbox_ids?.[0]).toBe('id-0000000000');
+    });
+
+    it("says the browser's answer on keeping its storage once the station asked (P-236a D3)", async () => {
+        const persisted = vi.fn(() => Promise.resolve(false));
+        const persist = vi.fn(() => Promise.resolve(true));
+        Object.defineProperty(navigator, 'storage', {
+            value: { persist, persisted },
+            configurable: true,
+        });
+        persisted.mockResolvedValueOnce(false).mockResolvedValue(true);
+        try {
+            await askPersistentStorage();
+            setUserAgent(DESKTOP_UA);
+            renderBeat('pc');
+            await settle();
+
+            expect(persist).toHaveBeenCalledOnce();
+            expect(productionApi.pcBeat).toHaveBeenLastCalledWith(
+                'weld_1',
+                expect.objectContaining({ storage_persisted: true }),
+            );
+        } finally {
+            Reflect.deleteProperty(navigator, 'storage');
+        }
     });
 });
 

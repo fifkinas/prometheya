@@ -744,6 +744,26 @@ async def test_a_beat_carries_the_outbox_and_the_clock_drift_to_the_line(db, cli
 
 
 @pytest.mark.asyncio
+async def test_a_beat_carries_the_storage_answer_and_a_page_that_has_not_said_reads_none(
+    db, client
+):
+    """«СК-56», P-236a D3: «Пристрої» says «сховище: постійне / звичайне» for the page."""
+    await a_table(db, "pb_1", "Пайка 1")
+
+    await beat(client)
+    page = (await station_pages.read_pages()).by_id[PAGE]
+    assert station_pages.page_dict(page, {})["storage_persisted"] is None
+    assert "storage_persisted" not in json.loads(await redis_client.get(f"pc:{PAGE}"))
+
+    resp = await client.post(
+        beat_url("pb_1"), json={"device_id": PAGE, "storage_persisted": False}, headers=station()
+    )
+    assert resp.status_code == 200
+    page = (await station_pages.read_pages()).by_id[PAGE]
+    assert station_pages.page_dict(page, {})["storage_persisted"] is False
+
+
+@pytest.mark.asyncio
 async def test_a_beat_without_them_and_a_strange_count_cost_nothing(db, client):
     await a_table(db, "pb_1", "Пайка 1")
 

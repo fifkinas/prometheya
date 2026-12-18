@@ -4,9 +4,10 @@ import { useNavigate } from 'react-router-dom';
 import { productionApi, type PcBeatBody } from '@/api/production.api';
 
 import {
+    beatFacts,
     clockDriftSeconds,
+    DECLARE_MAX,
     noteBeatAnswered,
-    OUTBOX_CAP,
     outboxState,
     setOutboxBeat,
 } from './scanOutbox';
@@ -118,15 +119,19 @@ export function useStationBeat(
         let inFlight: Promise<boolean> | null = null;
 
         // «СК-20»: the count, the drift and — while anything is held — the
-        // held scans' ids in FIFO order (P-32 amendment 4; at most the cap).
+        // held scans' ids in FIFO order (P-32 amendment 4). «СК-56»: at most
+        // the server's 500 of the 3 000 a page may hold; a longer list would
+        // be refused whole, and with it the beat the flush waits for. The
+        // flush's pace keeps every replayed row among the ids a minute's beat
+        // has named (`FLUSH_PER_WINDOW` in `scanOutbox.ts`).
         const seatedBeat = (body: PcBeatBody): PcBeatBody => {
             const rows = outboxState().rows;
             return {
                 ...body,
-                outbox: rows.length,
+                ...beatFacts(),
                 clock_drift_seconds: clockDriftSeconds(),
                 ...(rows.length > 0
-                    ? { outbox_ids: rows.slice(0, OUTBOX_CAP).map((row) => row.client_id) }
+                    ? { outbox_ids: rows.slice(0, DECLARE_MAX).map((row) => row.client_id) }
                     : {}),
             };
         };

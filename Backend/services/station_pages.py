@@ -199,6 +199,7 @@ async def beat(
     tid: str | None = None,
     bound: str | None = None,
     kid: str | None = None,
+    storage_persisted: bool | None = None,
 ) -> dict:
     """The route's half: the table must exist, and is recorded as stored (lower-case).
 
@@ -212,6 +213,8 @@ async def beat(
     `bound` is the table the kiosk cookie is bound to («СК-28»), kept on the
     line for «Пристрої». `kid` is the kiosk identity the beat came under
     («СК-29»): kept on the line, and the only identity a move may go to.
+    `storage_persisted` is the browser's answer to `persist()` («СК-56»,
+    P-236a D3), kept on the line for «Пристрої»; None when the page has not said.
     """
     wanted = (code or "").strip().lower()
     table = (
@@ -227,6 +230,7 @@ async def beat(
         drift=clamp(clock_drift_seconds, DRIFT_MAX_SECONDS, low=-DRIFT_MAX_SECONDS),
         bound=bound,
         kid=kid,
+        storage_persisted=storage_persisted,
     )
     await station_touches.add_touches(table.code, touches)
     # The server's record of contact with this table («СК-20», the evidence).
@@ -283,6 +287,7 @@ async def record_beat(
     drift: int = 0,
     bound: str | None = None,
     kid: str | None = None,
+    storage_persisted: bool | None = None,
 ) -> dict:
     """Keep the page's line and hand it the move waiting for it, if any.
 
@@ -341,6 +346,8 @@ async def record_beat(
         line["outbox"] = outbox
     if drift:
         line["clock_drift_seconds"] = drift
+    if storage_persisted is not None:
+        line["storage_persisted"] = storage_persisted
     try:
         pipe = redis_client.pipeline(transaction=False)
         pipe.set(page_key(device_id), json.dumps(line), ex=PAGE_TTL_SECONDS)
@@ -361,6 +368,7 @@ async def record_beat(
         or (before.outbox > 0) != (outbox > 0)
         or before.bound_to != bound
         or before.kiosk_id != kid
+        or before.storage_persisted != storage_persisted
     ):
         await _repaint()
     return {"command": {"move_to": move_to} if move_to else None, "kiosk_id": kid}
@@ -415,6 +423,8 @@ class Page:
     # «В-76»: False for a line written before beats carried an identity, where
     # None means «not said» rather than «no cookie». The next beat says.
     identified: bool = True
+    # «СК-56»: the browser's answer to `persist()`; None when the page has not said.
+    storage_persisted: bool | None = None
 
 
 @dataclass
@@ -447,6 +457,7 @@ def _page(device_id: str, raw: object) -> Page | None:
     drift = data.get("clock_drift_seconds")
     bound = data.get("bound")
     kid = data.get("kid")
+    persisted = data.get("storage_persisted")
     return Page(
         device_id=device_id,
         code=code,
@@ -458,6 +469,7 @@ def _page(device_id: str, raw: object) -> Page | None:
         bound_to=bound if isinstance(bound, str) and bound else None,
         kiosk_id=kid if isinstance(kid, str) and kid else None,
         identified="kid" in data,
+        storage_persisted=persisted if isinstance(persisted, bool) else None,
     )
 
 
@@ -594,4 +606,6 @@ def page_dict(page: Page, labels: dict[str, str], now: datetime | None = None) -
         "bound_label": labels.get(page.bound_to) if page.bound_to else None,
         # «СК-29»: the kiosk identity the admin compares with the PC's own screen.
         "kiosk_id": page.kiosk_id,
+        # «СК-56»: whether the page's browser keeps its stored scans.
+        "storage_persisted": page.storage_persisted,
     }

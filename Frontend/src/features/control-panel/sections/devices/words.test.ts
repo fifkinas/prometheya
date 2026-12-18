@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { kioskLine } from './words';
+import type { StationTablet } from '@/api/devices.api';
+
+import { kioskLine, storageLine, tabletOutboxLine } from './words';
 
 const unit = (code: string, label_uk: string | null = null) => ({ code, label_uk });
 
@@ -38,5 +40,21 @@ describe('kioskLine', () => {
 
     it('says the same with no kiosk unit at all', () => {
         expect(kioskLine({ kiosk_units: [], screens_open: 0 })).toBe('не показує стіл');
+    });
+});
+
+describe('the outbox on «Пристрої» («СК-56», P-236a)', () => {
+    it("words the browser's answer on keeping the stored scans, and nothing before it said (D3)", () => {
+        expect(storageLine(true)).toBe('сховище: постійне');
+        expect(storageLine(false)).toBe('сховище: звичайне');
+        expect(storageLine(null)).toBeNull();
+        expect(storageLine(undefined)).toBeNull();
+    });
+
+    it('counts the scans a tablet still holds, and says nothing for an empty queue', () => {
+        const tablet = (outbox: number | null) => ({ outbox }) as StationTablet;
+        expect(tabletOutboxLine(tablet(2_400))).toBe('У черзі на планшеті: 2400');
+        expect(tabletOutboxLine(tablet(0))).toBeNull();
+        expect(tabletOutboxLine(tablet(null))).toBeNull();
     });
 });

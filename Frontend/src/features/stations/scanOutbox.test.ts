@@ -5,18 +5,29 @@ import { ApiError, NetworkError } from '@/api/client';
 import { productionApi, type ScanBody, type ScanResult } from '@/api/production.api';
 
 import {
+    acknowledgeReplay,
+    askPersistentStorage,
+    beatFacts,
+    DECLARE_MAX,
     deliver,
     flushOutbox,
+    FLUSH_PER_WINDOW,
+    FLUSH_WINDOW_MS,
     loadOutbox,
     noteBeatAnswered,
     onOutboxAnswer,
     OUTBOX_CAP,
     OUTBOX_FULL,
     OUTBOX_KEY,
+    OUTBOX_WARN_AT,
     outboxState,
+    outboxWarnText,
+    REPLAY_KEY,
+    replayText,
     resetOutboxForTests,
     setOutboxBeat,
     startOutboxFlusher,
+    storageText,
     FLUSH_EVERY_MS,
     type OutboxAnswer,
     type OutboxRow,
@@ -384,5 +395,179 @@ describe('the flush («СК-20» D6)', () => {
         stopB();
         await vi.advanceTimersByTimeAsync(FLUSH_EVERY_MS * 3);
         expect(scan).toHaveBeenCalledTimes(3);
+    });
+});
+
+describe('the long queue («СК-56», P-236a)', () => {
+    const many = (n: number, from = 0) =>
+        Array.from({ length: n }, (_, i) => row(String(from + i).padStart(10, '0')));
+
+    it('holds 3 000 scans, and refuses the next with the number in the sentence (D1)', async () => {
+        expect(OUTBOX_CAP).toBe(3_000);
+        expect(OUTBOX_FULL).toBe('Черга повна (3\u00A0000) - зупиніться і покличте бригадира');
+        await holding(...many(OUTBOX_CAP - 1));
+        vi.spyOn(productionApi, 'scan').mockRejectedValue(DOWN);
+
+        // Past the old 500 and one short of the cap: still kept.
+        expect((await deliver(WORK('9999999998'))).status).toBe('queued');
+        expect(outboxState().rows).toHaveLength(OUTBOX_CAP);
+        await expect(deliver(WORK('9999999999'))).rejects.toThrow(OUTBOX_FULL);
+        expect(kept.get(OUTBOX_KEY)).toHaveLength(OUTBOX_CAP);
+    });
+
+    it('words the standing line from 500 by whether the server answers (D1)', () => {
+        expect(OUTBOX_WARN_AT).toBe(500);
+        expect(outboxWarnText(500, true)).toBe(
+            'Сервер не відповідає: у черзі 500 сканів. Працюйте далі і покличте бригадира',
+        );
+        expect(outboxWarnText(1_001, true)).toBe(
+            'Сервер не відповідає: у черзі 1\u00A0001 скан. Працюйте далі і покличте бригадира',
+        );
+        expect(outboxWarnText(2_402, false)).toBe(
+            "Зв'язок є, черга відправляється: у черзі 2\u00A0402 скани. Працюйте далі",
+        );
+    });
+
+    it('sends at most 400 rows in ten minutes, in order, and the rest after (the pace)', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+        await holding(...many(FLUSH_PER_WINDOW + 50));
+        const sent: string[] = [];
+        vi.spyOn(productionApi, 'scan').mockImplementation((body: ScanBody) => {
+            sent.push(body.serial);
+            return Promise.resolve(makeScanResult(body.serial));
+        });
+
+        await flushOutbox();
+        expect(sent).toHaveLength(FLUSH_PER_WINDOW);
+        expect(serials()[0]).toBe(String(FLUSH_PER_WINDOW).padStart(10, '0'));
+
+        vi.setSystemTime(Date.now() + FLUSH_WINDOW_MS);
+        await flushOutbox();
+        expect(sent).toHaveLength(FLUSH_PER_WINDOW + 50);
+        expect(outboxState().rows).toHaveLength(0);
+        // Every replayed row was among the ids a PC's minute beat names.
+        expect(FLUSH_PER_WINDOW).toBeLessThanOrEqual(DECLARE_MAX);
+    });
+
+    it('sums a replay with mixed answers and lists every refusal until it is read (D5)', async () => {
+        await holding(...many(8));
+        const scan = vi.spyOn(productionApi, 'scan');
+        for (let i = 0; i < 8; i += 1) {
+            if (i % 4 === 1) {
+                scan.mockRejectedValueOnce(
+                    new ApiError(409, { detail: `Відмова ${i}`, replayed: true }),
+                );
+            } else {
+                scan.mockResolvedValueOnce(makeScanResult(String(i).padStart(10, '0')));
+            }
+        }
+
+        await flushOutbox();
+
+        const done = outboxState();
+        expect(done.rows).toHaveLength(0);
+        expect(done.taken).toBe(6);
+        expect(done.refused.map((r) => r.serial)).toEqual(['0000000005', '0000000001']);
+        expect(replayText(done.taken, done.refused.length)).toBe(
+            'Відправлено з черги: прийнято 6, відхилено 2',
+        );
+
+        // The page reloads for a new build the moment the outbox empties: the summary stays.
+        await resetOutboxForTests({ keepStorage: true });
+        await loadOutbox();
+        expect(outboxState().taken).toBe(6);
+        expect(outboxState().refused).toHaveLength(2);
+
+        acknowledgeReplay();
+        expect(outboxState().taken).toBe(0);
+        expect(outboxState().refused).toHaveLength(0);
+        await resetOutboxForTests({ keepStorage: true });
+        await loadOutbox();
+        expect(outboxState().refused).toHaveLength(0);
+    });
+
+    it('keeps more than five refusals: none scrolls away (D5)', async () => {
+        await holding(...many(7));
+        vi.spyOn(productionApi, 'scan').mockRejectedValue(
+            new ApiError(422, { detail: 'Невідомий виріб.' }),
+        );
+
+        await flushOutbox();
+
+        expect(outboxState().refused).toHaveLength(7);
+        await vi.waitFor(() =>
+            expect((kept.get(REPLAY_KEY) as { refused: unknown[] }).refused).toHaveLength(7),
+        );
+    });
+
+    it('leaves no summary behind a short drain with nothing refused', async () => {
+        await holding(...many(3));
+        vi.spyOn(productionApi, 'scan').mockImplementation((body: ScanBody) =>
+            Promise.resolve(makeScanResult(body.serial)),
+        );
+
+        await flushOutbox();
+
+        expect(outboxState().taken).toBe(0);
+        expect(outboxState().refused).toHaveLength(0);
+    });
+
+    it('keeps the count of a long drain with nothing refused, until it is read', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-18T10:00:00Z'));
+        await holding(...many(OUTBOX_WARN_AT));
+        vi.spyOn(productionApi, 'scan').mockImplementation((body: ScanBody) =>
+            Promise.resolve(makeScanResult(body.serial)),
+        );
+
+        await flushOutbox();
+        vi.setSystemTime(Date.now() + FLUSH_WINDOW_MS);
+        await flushOutbox();
+
+        expect(outboxState().rows).toHaveLength(0);
+        expect(outboxState().taken).toBe(OUTBOX_WARN_AT);
+    });
+});
+
+describe('the storage answer (P-236a D3)', () => {
+    afterEach(() => {
+        Reflect.deleteProperty(navigator, 'storage');
+    });
+
+    it('asks to persist, then says what the browser decided', async () => {
+        const persist = vi.fn(() => Promise.resolve(false));
+        const persisted = vi.fn(() => Promise.resolve(false));
+        Object.defineProperty(navigator, 'storage', {
+            value: { persist, persisted },
+            configurable: true,
+        });
+
+        expect(await askPersistentStorage()).toBe(false);
+
+        expect(persist).toHaveBeenCalledOnce();
+        expect(outboxState().persisted).toBe(false);
+        expect(beatFacts()).toEqual({ outbox: 0, storage_persisted: false });
+        expect(storageText(false)).toBe('сховище: звичайне');
+        expect(storageText(true)).toBe('сховище: постійне');
+    });
+
+    it('does not ask again when the storage is already kept', async () => {
+        const persist = vi.fn(() => Promise.resolve(true));
+        const persisted = vi.fn(() => Promise.resolve(true));
+        Object.defineProperty(navigator, 'storage', {
+            value: { persist, persisted },
+            configurable: true,
+        });
+
+        expect(await askPersistentStorage()).toBe(true);
+        expect(persist).not.toHaveBeenCalled();
+    });
+
+    it('says nothing where the browser has no answer, and the beat leaves the field out', async () => {
+        expect(await askPersistentStorage()).toBeNull();
+        expect(outboxState().persisted).toBeNull();
+        expect(beatFacts()).toEqual({ outbox: 0 });
+        expect(storageText(null)).toBeNull();
     });
 });

@@ -803,6 +803,10 @@ class TabletBeat(BaseModel):
     screen_lock_cleared_at: int | None = None
     # P-143a: the page under Fully beat three times in a row in the dark.
     dark_proven: bool | None = None
+    # «СК-56»: the scans the page still holds, clamped by the service, never
+    # refused; and the browser's answer to `persist()` (P-236a D3).
+    outbox: int = 0
+    storage_persisted: bool | None = None
 
 
 class TabletAck(BaseModel):
@@ -858,6 +862,8 @@ async def tablet_beat(
         screen_lock=data.screen_lock,
         screen_lock_cleared_at=data.screen_lock_cleared_at,
         dark_proven=data.dark_proven,
+        outbox=data.outbox,
+        storage_persisted=data.storage_persisted,
     )
     _follow_tablet_move(response, identity, result["commands"])
     # After the row: `record_beat` has proved the table exists («Т-6a»).
@@ -897,6 +903,8 @@ async def tablet_home_beat(
         screen_lock=data.screen_lock,
         screen_lock_cleared_at=data.screen_lock_cleared_at,
         dark_proven=data.dark_proven,
+        outbox=data.outbox,
+        storage_persisted=data.storage_persisted,
     )
     _follow_tablet_move(response, identity, result["commands"])
     return _ok(result)
@@ -943,6 +951,8 @@ class PcBeat(BaseModel):
     # «СК-20c»: the held scans' `client_id`s, FIFO, while the outbox holds any.
     # The page never sends more than its cap: a longer list is a foreign client.
     outbox_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    # «СК-56», P-236a D3: the browser's answer to `persist()`; None when not said.
+    storage_persisted: bool | None = None
 
 
 @router.post("/station/{code}/pc-beat", dependencies=[_station, _pc_beat_rate])
@@ -985,6 +995,7 @@ async def pc_beat(
         tid=bench_tid(kiosk_token, code),
         bound=kiosk_table(kiosk_token),
         kid=identity,
+        storage_persisted=data.storage_persisted,
     )
     command = result.get("command")
     move_to = command.get("move_to") if isinstance(command, dict) else None

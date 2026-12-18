@@ -16,6 +16,7 @@ import {
     boundLine,
     driftLine,
     outboxLine,
+    storageLine,
     pageLine,
     quietLine,
 } from './words';
@@ -114,6 +115,8 @@ export default function PageMove({
     const quiet = page && reason === null ? quietLine(page) : null;
     const queued = page && reason === null ? outboxLine(page) : null;
     const drift = page && reason === null ? driftLine(page) : null;
+    // «СК-56» (P-236a D3): whether the page's browser keeps its stored scans.
+    const storage = page && reason === null ? storageLine(page.storage_persisted) : null;
     const seated =
         page !== null && reason === null && page.code !== null
             ? { ...page, code: page.code }
@@ -128,6 +131,7 @@ export default function PageMove({
             {quiet && <span className="text-sm font-semibold text-warning">{quiet}</span>}
             {queued && <span className="text-sm font-semibold text-ink">{queued}</span>}
             {drift && <span className="text-sm font-semibold text-warning">{drift}</span>}
+            {storage && <span className="text-sm text-ink-muted">{storage}</span>}
             {seated && bound && <span className="text-sm text-ink">{bound}</span>}
             {seated && !bound && !binding && (
                 <div className="flex flex-wrap items-center gap-2">

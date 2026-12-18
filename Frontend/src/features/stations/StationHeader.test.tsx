@@ -7,7 +7,16 @@ import { authApi } from '@/api/authService';
 import { ApiError, NetworkError } from '@/api/client';
 import { productionApi, TablePrinterSchema, type StationView } from '@/api/production.api';
 
-import { deliver, resetOutboxForTests } from './scanOutbox';
+import * as idb from 'idb-keyval';
+
+import {
+    askPersistentStorage,
+    deliver,
+    loadOutbox,
+    OUTBOX_KEY,
+    OUTBOX_WARN_AT,
+    resetOutboxForTests,
+} from './scanOutbox';
 import { breakText, lastPrintText, minutesText } from './stationDayText';
 import StationHeader from './StationHeader';
 import { playScanSound } from './scanSound';
@@ -616,6 +625,86 @@ describe('StationHeader — the outbox («СК-20»)', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe('StationHeader and a long queue («СК-56», P-236a)', () => {
+    const store = (idb as unknown as { _store: Map<string, unknown> })._store;
+    const held = (n: number) =>
+        Array.from({ length: n }, (_, i) => ({
+            client_id: `id-${i}`,
+            serial: String(i).padStart(10, '0'),
+            workplace_code: 'weld_1',
+            kind: 'scan',
+            source: 'station',
+            scanned_at: '2026-12-18T10:00:00.000Z',
+            enqueued_at: '2026-12-18T10:00:01.000Z',
+            attempts: 1,
+            next_try_at: 0,
+            last_error: null,
+        }));
+
+    afterEach(async () => {
+        Reflect.deleteProperty(navigator, 'storage');
+        await resetOutboxForTests();
+    });
+
+    it('says nothing on the strip below 500 held scans', async () => {
+        store.set(OUTBOX_KEY, held(OUTBOX_WARN_AT - 1));
+        await act(async () => {
+            await loadOutbox();
+        });
+        renderHeader(makeStationView());
+
+        expect(screen.getByText(`Черга: ${OUTBOX_WARN_AT - 1}`)).toBeInTheDocument();
+        expect(screen.queryByTestId('outbox-warn')).not.toBeInTheDocument();
+    });
+
+    it('stands a line with words and a mark from 500, worded by the server being silent (D1)', async () => {
+        vi.spyOn(productionApi, 'scan').mockRejectedValue(
+            new NetworkError("Помилка з'єднання з сервером. Перевірте підключення."),
+        );
+        store.set(OUTBOX_KEY, held(OUTBOX_WARN_AT - 1));
+        await act(async () => {
+            await loadOutbox();
+        });
+        renderHeader(makeStationView());
+
+        await act(async () => {
+            await deliver({
+                kind: 'scan',
+                serial: '9999999999',
+                workplace_code: 'weld_1',
+                source: 'station',
+            });
+        });
+
+        const line = screen.getByTestId('outbox-warn');
+        expect(line).toHaveTextContent(
+            'Сервер не відповідає: у черзі 500 сканів. Працюйте далі і покличте бригадира',
+        );
+        // The mark beside the words: never the colour alone.
+        expect(line.querySelector('svg')).not.toBeNull();
+    });
+
+    it("names the browser's answer on keeping its storage on the service line (D3)", async () => {
+        Object.defineProperty(navigator, 'storage', {
+            value: {
+                persist: () => Promise.resolve(false),
+                persisted: () => Promise.resolve(false),
+            },
+            configurable: true,
+        });
+        renderHeader(makeStationView());
+        expect(screen.queryByTestId('station-service')).not.toBeInTheDocument();
+
+        await act(async () => {
+            await askPersistentStorage();
+        });
+
+        expect(screen.getByTestId('station-service')).toHaveTextContent(
+            'weld_1 · сховище: звичайне',
+        );
     });
 });
 

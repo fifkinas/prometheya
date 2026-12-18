@@ -6,7 +6,13 @@ import { productionApi, type ScanResult } from '@/api/production.api';
 import { makeQueryClient, makeScanResult, makeStationView } from './stationFixtures';
 import WeldSolderStation from './WeldSolderStation';
 import { QUEUED_TEXT } from './outboxWords';
-import { flushOutbox, OUTBOX_FULL, outboxState, resetOutboxForTests } from './scanOutbox';
+import {
+    flushOutbox,
+    OUTBOX_CAP,
+    OUTBOX_FULL,
+    outboxState,
+    resetOutboxForTests,
+} from './scanOutbox';
 import { ApiError, NetworkError } from '@/api/client';
 
 // «СК-20»: jsdom has no IndexedDB; the outbox keeps its rows in a map here.
@@ -247,7 +253,7 @@ describe('WeldSolderStation — a scan kept on the device («СК-20»)', () => 
         // Down already, so every beep goes straight into the outbox.
         scanBurst('0000000041');
         expect(await screen.findByText(QUEUED_TEXT)).toBeInTheDocument();
-        const rows = Array.from({ length: 499 }, (_, i) => ({
+        const rows = Array.from({ length: OUTBOX_CAP - 1 }, (_, i) => ({
             ...outboxState().rows[0]!,
             client_id: `fill-${i}`,
         }));
@@ -260,7 +266,8 @@ describe('WeldSolderStation — a scan kept on the device («СК-20»)', () => 
 
         scanBurst('0000000058');
 
-        expect(await screen.findByText(OUTBOX_FULL)).toBeInTheDocument();
-        expect(outboxState().rows).toHaveLength(500);
+        // The count is grouped with a no-break space, which the matcher reads as a space.
+        expect(await screen.findByText(OUTBOX_FULL.replace(/\s/g, ' '))).toBeInTheDocument();
+        expect(outboxState().rows).toHaveLength(OUTBOX_CAP);
     });
 });

@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api/client';
 import { productionApi } from '@/api/production.api';
 
+import { beatFacts, loadOutbox } from './scanOutbox';
 import { stationErrorText } from './stationErrors';
 import { readHomedCode, recordTabletMove, writeHomedCode } from './stationHoming';
 import { ShellSilentError, tabletCarrier } from './tabletShell';
@@ -51,6 +52,10 @@ export function useTabletHome(): { home: TabletHome; askAgain: () => void } {
         let inFlight = false;
         let answered = false;
         const handled = new Set<string>();
+        // «СК-56»: the scans this tablet still holds from a table it showed
+        // before, read so the beat says their true count to «Пристрої» (where
+        // «Зняти кіоск» is refused while any are held).
+        const held = loadOutbox();
 
         const go = (code: string) => void navigate(`/station/${code}`, { replace: true });
 
@@ -61,7 +66,8 @@ export function useTabletHome(): { home: TabletHome; askAgain: () => void } {
                 // «Т-13b»: read through the carrier, and hand it the plan and the mark
                 // here too — an unbound tablet in our shell still takes its orders.
                 const carrier = tabletCarrier();
-                const body = await readTablet(carrier);
+                await held;
+                const body = { ...(await readTablet(carrier)), ...beatFacts() };
                 const answer = await productionApi.tabletHomeBeat(body);
                 answered = true;
                 carrier.follow(answer.screen, answer.shell_mark);

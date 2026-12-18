@@ -768,6 +768,26 @@ export function outboxLine(page: StationPage): string | null {
     return `Стіл ${page.code}: ${waiting} у черзі`;
 }
 
+/**
+ * «СК-56» (P-236a D3): «сховище: постійне» when the browser promised to keep
+ * the page's stored scans, «сховище: звичайне» when it did not; nothing
+ * before the page has said.
+ */
+export function storageLine(persisted: boolean | null | undefined): string | null {
+    if (persisted === true) return 'сховище: постійне';
+    if (persisted === false) return 'сховище: звичайне';
+    return null;
+}
+
+/**
+ * «СК-56»: «У черзі на планшеті: 3» while the tablet holds scans the server
+ * has not taken; «Зняти кіоск» is refused while it does.
+ */
+export function tabletOutboxLine(tablet: StationTablet): string | null {
+    const waiting = tablet.outbox ?? 0;
+    return waiting > 0 ? `У черзі на планшеті: ${waiting}` : null;
+}
+
 /** «СК-20»: how far a page's clock may be off before «Пристрої» says so. */
 export const DRIFT_SAID_AFTER_SECONDS = 120;
 
