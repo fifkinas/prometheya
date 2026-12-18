@@ -711,8 +711,9 @@
             "title": "Черга повна",
             "sees": [
                 {
-                    "text": "Черга повна (500) - зупиніться і покличте бригадира",
-                    "file": "Frontend/src/features/stations/scanOutbox.ts"
+                    "text": "Черга повна (3 000) - зупиніться і покличте бригадира",
+                    "file": "Frontend/src/features/stations/scanOutbox.ts",
+                    "parts": ["Черга повна (", ") - зупиніться і покличте бригадира"]
                 }
             ],
             "look": "red",
