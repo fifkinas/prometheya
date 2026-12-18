@@ -45,7 +45,7 @@ import { trialLine } from '@/lib/trialProgress';
 import {
     EMPLOYMENT_LABELS,
     EMPLOYMENT_OPTIONS,
-    EMPLOYMENT_SINCE_HINT,
+    EMPLOYMENT_SINCE_HINTS,
     EMPLOYMENT_SINCE_LABELS,
     EMPLOYMENT_TONE,
     type EmploymentKind,
@@ -526,7 +526,10 @@ export default function PersonPageBody({
                                         highlight={missing('employment_kind_since')}
                                         value={d.kindSince}
                                         onChange={(iso) => d.setKindSince(iso ?? '')}
-                                        hint={d.kindSinceHint ?? EMPLOYMENT_SINCE_HINT}
+                                        hint={
+                                            d.kindSinceHint ??
+                                            EMPLOYMENT_SINCE_HINTS[d.editData.employment_kind]
+                                        }
                                     />
                                 )}
                             </div>

@@ -713,6 +713,10 @@ describe('RegisterWorkerPanel and the date of the kind', () => {
 
         await user.selectOptions(screen.getByLabelText('Оформлення'), 'trainee');
         expect(screen.getByLabelText('Стажується з')).toBeInTheDocument();
+        expect(screen.getByText('Перший день стажування. Не пізніше сьогодні')).toBeInTheDocument();
+        expect(
+            screen.queryByText('Дата з наказу чи договору. Не пізніше сьогодні'),
+        ).not.toBeInTheDocument();
         expect(screen.queryByLabelText('Офіційно з')).not.toBeInTheDocument();
     });
 

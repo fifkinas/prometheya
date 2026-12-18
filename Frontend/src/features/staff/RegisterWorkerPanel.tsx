@@ -32,7 +32,7 @@ import { useSimilarPeople } from '@/features/staff/useSimilarPeople';
 import { todayLocalISO } from '@/lib/date';
 import {
     EMPLOYMENT_SINCE_AHEAD,
-    EMPLOYMENT_SINCE_HINT,
+    EMPLOYMENT_SINCE_HINTS,
     EMPLOYMENT_SINCE_LABELS,
     employmentAfterPost,
     isTraineePost,
@@ -632,7 +632,7 @@ export default function RegisterWorkerPanel({
                                 setKindSince(iso);
                                 setKindSinceError(null);
                             }}
-                            hint={EMPLOYMENT_SINCE_HINT}
+                            hint={EMPLOYMENT_SINCE_HINTS[employmentKind]}
                             error={kindSinceError || undefined}
                         />
                     )}

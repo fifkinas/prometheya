@@ -2588,10 +2588,10 @@ describe('PersonPageBody and the date of the kind', () => {
     });
 
     it.each([
-        ['official', 'Офіційно з'],
-        ['unofficial', 'Неофіційно з'],
-        ['trainee', 'Стажується з'],
-    ] as const)('names the date of «%s» «%s» («Ж-11»)', async (kind, label) => {
+        ['official', 'Офіційно з', 'Дата з наказу чи договору. Не пізніше сьогодні'],
+        ['unofficial', 'Неофіційно з', 'Перший день неофіційної роботи. Не пізніше сьогодні'],
+        ['trainee', 'Стажується з', 'Перший день стажування. Не пізніше сьогодні'],
+    ] as const)('names the date of «%s» «%s» («Ж-11»)', async (kind, label, hint) => {
         renderDossier({
             worker: { ...filed, employment_kind: kind },
             canEditContacts: true,
@@ -2599,9 +2599,9 @@ describe('PersonPageBody and the date of the kind', () => {
 
         expect(await screen.findByLabelText(label)).toHaveValue(typedDay('2026-09-01'));
         expect(screen.getAllByLabelText(KIND_DATE)).toHaveLength(1);
-        expect(
-            screen.getByText('Дата з наказу чи договору. Не пізніше сьогодні'),
-        ).toBeInTheDocument();
+        // The hint follows the kind too: «з наказу чи договору» under
+        // «Неофіційно з» read as an official hire (owner, 18.12.2026).
+        expect(screen.getByText(hint)).toBeInTheDocument();
     });
 
     it('draws no date while the kind is «не вказано»', async () => {

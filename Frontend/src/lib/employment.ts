@@ -35,8 +35,17 @@ export const EMPLOYMENT_SINCE_LABELS: Record<EmploymentKind, string> = {
     trainee: 'Стажується з',
 };
 
-/** The hint under that date, on the card and on the registration form. */
-export const EMPLOYMENT_SINCE_HINT = 'Дата з наказу чи договору. Не пізніше сьогодні';
+/**
+ * The hint under that date, on the card and on the registration form, by the
+ * kind it dates. One hint for all three said «Дата з наказу чи договору» under
+ * «Неофіційно з», and an unofficial person read the field as the day of an
+ * official hire that has no order and no contract (owner, 18.12.2026).
+ */
+export const EMPLOYMENT_SINCE_HINTS: Record<EmploymentKind, string> = {
+    official: 'Дата з наказу чи договору. Не пізніше сьогодні',
+    unofficial: 'Перший день неофіційної роботи. Не пізніше сьогодні',
+    trainee: 'Перший день стажування. Не пізніше сьогодні',
+};
 
 /**
  * The registration form's refusal of a later day, word for word the server's
