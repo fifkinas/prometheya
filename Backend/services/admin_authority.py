@@ -386,11 +386,14 @@ PRESENT_POST_REFUSAL = (
 # PERSON (`is_plain_person`): a plain post, a plain bundle and no right granted
 # to them alone. Said for the archive and the restore of anyone who is not
 # plain, and for a post change of a person whose post and bundle are plain but
-# who holds a granted right (a move would wipe it without a word).
+# who holds a granted right (a move would wipe it without a word). D5 adds the
+# card merge (either card) and the removal of an empty card, the archive by
+# other doors, so the sentence names them too.
 PLAIN_PERSON_REFUSAL = (
-    "Цю людину архівує, повертає з архіву і переводить на іншу посаду керівник зміни, "
-    "груп-лідер, директор або програміст - у неї є права в системі, від посади або надані "
-    "окремо. Ви робите це для людей на цехових посадах без окремих прав."
+    "Цю людину архівує, повертає з архіву, переводить на іншу посаду, об'єднує з дублем "
+    "і видаляє її порожню картку керівник зміни, груп-лідер, директор або програміст - у неї "
+    "є права в системі, від посади або надані окремо. Ви робите це для людей на цехових "
+    "посадах без окремих прав."
 )
 # Beside the person's present post in a picker, for a reader without the key
 # who cannot move them off it (rule 5): «{посада} (змінює ...)».
@@ -462,7 +465,9 @@ def is_plain_person(worker: Worker) -> bool:
 
 
 def plain_person_refusal(actor: Worker, worker: Worker) -> str | None:
-    """Why an actor below the office key may not archive or restore this person, or None.
+    """Why an actor below the office key may not archive, restore, merge or remove this person.
+
+    None when they may.
 
     A key holder (the shift lead, the group leader, the director, the
     programmer) is never refused here; the ladder and the management

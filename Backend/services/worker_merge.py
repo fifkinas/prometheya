@@ -148,6 +148,8 @@ from services.admin_authority import (
     assert_can_manage,
     employment_backdate_refusal,
     own_employment_refusal,
+    plain_person_refusal,
+    refresh_post_facts,
     wears_programmer,
 )
 from services.admin_rights import FIRST_CREATOR_ID
@@ -1076,6 +1078,18 @@ def own_card_refusal(actor: Worker, removed: Worker, kept: Worker) -> str | None
     return None
 
 
+def plain_people_refusal(actor: Worker, removed: Worker, kept: Worker) -> str | None:
+    """«Ж-15» D5: below the office key a merge folds only plain people.
+
+    A merge removes the duplicate's card, which is the archive «Ж-15» D2
+    closed by another door, and a merge INTO a card rewrites that person's
+    records. So both cards must be plain people (`is_plain_person`) for an
+    actor without the key; a key holder is never refused. The facts are the
+    caller's to refresh (`refresh_post_facts`) and the rows its to re-read.
+    """
+    return plain_person_refusal(actor, removed) or plain_person_refusal(actor, kept)
+
+
 def _card_blockers(removed: Worker, kept: Worker, actor: Worker) -> list[str]:
     blockers: list[str] = []
     if removed.id == FIRST_CREATOR_ID:
@@ -1398,6 +1412,9 @@ async def build_plan(db: AsyncSession, removed: Worker, kept: Worker, actor: Wor
             marks = await _plan_marks(db, plan, removed.id, kept.id)
         rules.append(plan)
     blockers = _card_blockers(removed, kept, actor)
+    plain = plain_people_refusal(actor, removed, kept)
+    if plain:
+        blockers.append(plain)
     claimed = await number_blocker(db, removed)
     if claimed:
         blockers.append(claimed)
@@ -1503,6 +1520,8 @@ async def preview(db: AsyncSession, removed_id: int, kept_id: int, actor: Worker
     removed, kept = await _load_pair(db, removed_id, kept_id, actor, lock=False)
     assert_can_manage(actor, removed)
     assert_can_manage(actor, kept)
+    # «Ж-15» D5: the plain-person blocker is read from fresh facts, as the act's.
+    await refresh_post_facts(db)
     plan = await build_plan(db, removed, kept, actor)
     return {
         "removed": _card(removed) | {"sign_in": plan.removed_sign_in},
@@ -1686,6 +1705,12 @@ async def _merge(
     own = own_card_refusal(actor, removed, kept)
     if own:
         raise ConflictError(own, code="merge_own_card")
+    # «Ж-15» D5: below the office key only plain people are merged, asked on
+    # the rows `_load_pair` re-read under the lock, before the digest.
+    await refresh_post_facts(db)
+    plain = plain_people_refusal(actor, removed, kept)
+    if plain:
+        raise ForbiddenError(plain)
     plan = await build_plan(db, removed, kept, actor)
     # «Ж-15» D3: the «Ж-11b» floor in its own words and before the digest, as
     # the own-card sentence above; asked before the first row is written.
@@ -1844,6 +1869,7 @@ async def empty_preview(db: AsyncSession, worker_id: int, actor: Worker) -> dict
     if worker is None or (worker.is_hidden and not sees_hidden(actor)):
         raise NotFoundError(NOT_FOUND)
     assert_can_manage(actor, worker)
+    await refresh_post_facts(db)
     holds = await empty_card_holds(db, worker.id)
     absences = int(
         (
@@ -1861,6 +1887,9 @@ async def empty_preview(db: AsyncSession, worker_id: int, actor: Worker) -> dict
         refusal = "Власну картку не видаляють"
     elif worker.is_hidden:
         refusal = "Прихована картка не видаляється: спершу зніміть з неї приховування"
+    elif plain_person_refusal(actor, worker):
+        # «Ж-15» D5: removing a card is the archive by another door.
+        refusal = plain_person_refusal(actor, worker)
     elif not holds:
         refusal = await number_blocker(db, worker)
     listed = ", ".join(f"{h['label']} ({h['count']})" for h in holds)
@@ -1903,6 +1932,12 @@ async def _remove_empty(db: AsyncSession, worker_id: int, actor: Worker) -> dict
             "Прихована картка не видаляється: спершу зніміть з неї приховування",
             code="empty_refused",
         )
+    # «Ж-15» D5: removing a card is the archive by another door; below the
+    # office key only a plain person's card goes, read on the locked row.
+    await refresh_post_facts(db)
+    plain = plain_person_refusal(actor, worker)
+    if plain:
+        raise ForbiddenError(plain)
     holds = await empty_card_holds(db, worker.id)
     if holds:
         listed = ", ".join(f"{h['label']} ({h['count']})" for h in holds)

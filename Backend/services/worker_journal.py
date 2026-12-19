@@ -35,7 +35,9 @@ last three lines ask it.
 whose lines a reader receives at all (a hidden person's only for a reader who
 sees hidden people in the roster) and whose contact values (a phone, an
 e-mail, a Telegram name) are shown rather than «приховано». Both routes ask
-it, and the card's last three lines with them.
+it, and the card's last three lines with them. «Ж-15» D6 adds the actor: a
+hidden person's name in `actor_name` reads «приховано» below the stealth gate,
+and the people journal's actor filter never finds it.
 """
 
 import datetime as dt
@@ -44,8 +46,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import Boolean, exists, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from core.permissions import Permission
@@ -215,6 +218,16 @@ class JournalSubjects:
       the contacts route refuses a card that is not there, so its values are
       hidden from every reader.
 
+    - **Hidden actors** («Ж-15» D6). `actor_name` is text, no id, so a
+      hidden actor is recognised by the name, as `offboarding` and the
+      warehouse ledger do: a line whose actor is the `full_name` of any
+      worker with `is_hidden IS TRUE` reads «приховано» for a reader who does
+      not see hidden people (`actor_hidden`, a correlated EXISTS computed in
+      SQL beside the row), and an actor filter never matches it
+      (`actor_unmasked`), so neither the rows nor the cursor give the name
+      away. A namesake of a hidden person is masked too (the safe side);
+      a line written under an earlier name is not matched.
+
     `own_card` is the person card's own read of one's own lines
     (`person_profile._journal`): the card is always one's own to read, so a
     hidden person still sees their own lines there. Neither route passes it.
@@ -242,6 +255,30 @@ class JournalSubjects:
         if person is not None and may_read_contacts(self.reader, person):
             return details
         return hide_contacts(details)
+
+    def _actor_is_hidden(self, actor_name: ColumnElement[Any]) -> ColumnElement[bool] | None:
+        """EXISTS a hidden worker named as this line's actor; None when nothing is masked."""
+        if self.sees_hidden:
+            return None
+        named = aliased(Worker)
+        return exists().where(named.full_name == actor_name, named.is_hidden.is_(True))
+
+    def actor_hidden(self, actor_name: ColumnElement[Any]) -> ColumnElement[bool]:
+        """A column for the select: whether this line's actor reads «приховано»."""
+        found = self._actor_is_hidden(actor_name)
+        if found is None:
+            return literal(False, Boolean).label("actor_hidden")
+        return found.label("actor_hidden")
+
+    def actor_unmasked(self, actor_name: ColumnElement[Any]) -> ColumnElement[bool] | None:
+        """For the WHERE of an actor filter: only lines whose actor is shown by name."""
+        found = self._actor_is_hidden(actor_name)
+        return None if found is None else ~found
+
+    @staticmethod
+    def actor(name: str | None, hidden: bool) -> str | None:
+        """The actor as the reader receives it."""
+        return HIDDEN_NAME if hidden else name
 
 
 def record(
@@ -313,8 +350,14 @@ async def worker_journal(
     person = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
     if not subjects.admits(person):
         return []
-    entries_query = select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == worker_id)
-    marks_query = select(AttendanceHistory).where(AttendanceHistory.worker_id == worker_id)
+    entries_query = select(
+        WorkerJournalEntry, subjects.actor_hidden(WorkerJournalEntry.actor_name)
+    ).where(WorkerJournalEntry.worker_id == worker_id)
+    # «Ж-15» D6 masks the attendance half's actor the same way: it is the same
+    # card's journal, and the same hidden name.
+    marks_query = select(
+        AttendanceHistory, subjects.actor_hidden(AttendanceHistory.actor_name)
+    ).where(AttendanceHistory.worker_id == worker_id)
     if day is not None:
         start = start_of_day_kyiv(day)
         end = start_of_day_kyiv(day + dt.timedelta(days=1))
@@ -326,19 +369,11 @@ async def worker_journal(
         )
     entries_query = entries_query.where(reach.clause())
     entries = (
-        (
-            await db.execute(
-                entries_query.order_by(WorkerJournalEntry.created_at.desc()).limit(limit)
-            )
-        )
-        .scalars()
-        .all()
-    )
+        await db.execute(entries_query.order_by(WorkerJournalEntry.created_at.desc()).limit(limit))
+    ).all()
     marks = (
-        (await db.execute(marks_query.order_by(AttendanceHistory.created_at.desc()).limit(limit)))
-        .scalars()
-        .all()
-    )
+        await db.execute(marks_query.order_by(AttendanceHistory.created_at.desc()).limit(limit))
+    ).all()
 
     # Sorted on the datetimes, not on their serialized forms: Kyiv isoformat
     # strings change offset at the DST border, and a string sort across that
@@ -351,25 +386,25 @@ async def worker_journal(
             {
                 "kind": "journal",
                 "action_type": e.action_type,
-                "actor_name": e.actor_name,
+                "actor_name": subjects.actor(e.actor_name, e_hidden),
                 "details": subjects.details(e.details, person),
                 "created_at": to_kyiv(e.created_at).isoformat() if e.created_at else None,
             },
         )
-        for e in entries
+        for e, e_hidden in entries
     ] + [
         (
             m.created_at or oldest,
             {
                 "kind": "attendance",
                 "action_type": m.action,
-                "actor_name": m.actor_name,
+                "actor_name": subjects.actor(m.actor_name, m_hidden),
                 "details": m.details,
                 "work_date": m.work_date.isoformat(),
                 "created_at": to_kyiv(m.created_at).isoformat() if m.created_at else None,
             },
         )
-        for m in marks
+        for m, m_hidden in marks
     ]
     stamped.sort(key=lambda pair: pair[0], reverse=True)
     return [row for _, row in stamped[:limit]]

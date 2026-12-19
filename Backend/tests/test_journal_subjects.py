@@ -21,7 +21,7 @@ import pytest_asyncio
 from core.role_registry import refresh_roles
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import AttendanceHistory, WorkerJournalEntry
-from services import people_journal
+from services import people_journal, worker_journal
 from services.admin_authority import may_read_contacts
 from services.worker_journal import JournalSubjects, hide_contacts
 
@@ -349,3 +349,118 @@ async def test_hide_contacts_keeps_every_word_but_the_values():
         f"телефон: '{HIDDEN}' на '{HIDDEN}'"
     )
     assert hide_contacts("Підключено Telegram без імені") == f"Підключено Telegram {HIDDEN}"
+
+
+# ---------------------------------------------------------------------------
+# «Ж-15» D6: a hidden actor stays hidden
+# ---------------------------------------------------------------------------
+
+HIDDEN_ACTOR = "Тихий Ярослав Ж15"
+SHOWN_ACTOR = "Відкрита Марта Ж15"
+
+
+async def acted(db, make_worker, readers):
+    """A visible welder with two lines on his card, one by a hidden manager and
+    one by a visible one, and an attendance line by the hidden manager."""
+    await make_worker("super_admin", is_hidden=True, full_name=HIDDEN_ACTOR)
+    await make_worker("hr", full_name=SHOWN_ACTOR)
+    welder = await make_worker("worker", full_name="Зварник Ж15")
+    db.add(a_line(welder.id, "post", "Посада від прихованого", actor_name=HIDDEN_ACTOR))
+    db.add(
+        a_line(
+            welder.id,
+            "post",
+            "Посада від видимої",
+            actor_name=SHOWN_ACTOR,
+            created_at=now_kyiv() - timedelta(minutes=20),
+        )
+    )
+    db.add(
+        AttendanceHistory(
+            worker_id=welder.id,
+            work_date=today_kyiv(),
+            actor_name=HIDDEN_ACTOR,
+            action="reset",
+            details="скинув явку",
+            created_at=now_kyiv() - timedelta(minutes=5),
+        )
+    )
+    await db.commit()
+    return welder.id
+
+
+def actors_by_details(rows: list[dict], key: str) -> dict[str, str]:
+    return {row["details"]: row[key] for row in rows}
+
+
+async def test_below_the_gate_a_hidden_actor_reads_as_hidden_and_a_visible_one_by_name(
+    client, db, make_worker, auth_cookie, readers
+):
+    welder_id = await acted(db, make_worker, readers)
+    cookie = auth_cookie(readers["hr"])
+
+    listed = await list_rows(client, cookie, worker_id=welder_id)
+    assert actors_by_details(listed, "actor") == {
+        "Посада від прихованого": HIDDEN,
+        "Посада від видимої": SHOWN_ACTOR,
+    }
+    # The card's tab, the attendance half included.
+    tab = await tab_rows(client, cookie, welder_id)
+    assert actors_by_details(tab, "actor_name") == {
+        "Посада від прихованого": HIDDEN,
+        "Посада від видимої": SHOWN_ACTOR,
+        "скинув явку": HIDDEN,
+    }
+    assert HIDDEN_ACTOR not in str(listed) + str(tab)
+
+
+async def test_the_actor_filter_never_finds_a_hidden_actor_below_the_gate(
+    client, db, make_worker, auth_cookie, readers
+):
+    welder_id = await acted(db, make_worker, readers)
+    cookie = auth_cookie(readers["hr"])
+
+    for typed in (HIDDEN_ACTOR, "Тихий", "Ж15"):
+        res = await client.get(LIST, params={"actor": typed}, headers=cookie)
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert all(row["actor"] != HIDDEN for row in body["data"]), typed
+        assert "Посада від прихованого" not in {row["details"] for row in body["data"]}, typed
+        assert body["next"] is None, typed
+    assert await list_rows(client, cookie, actor=HIDDEN_ACTOR) == []
+    found = await list_rows(client, cookie, actor="Відкрита Марта")
+    assert [(row["worker_id"], row["actor"]) for row in found] == [(welder_id, SHOWN_ACTOR)]
+
+
+async def test_whoever_sees_hidden_people_reads_and_finds_the_actor_by_name(
+    client, db, make_worker, auth_cookie, readers
+):
+    welder_id = await acted(db, make_worker, readers)
+
+    for role in ("shift_lead", "director", "programmer"):
+        cookie = auth_cookie(readers[role])
+        listed = await list_rows(client, cookie, worker_id=welder_id)
+        assert actors_by_details(listed, "actor")["Посада від прихованого"] == HIDDEN_ACTOR, role
+        found = await list_rows(client, cookie, actor=HIDDEN_ACTOR)
+        assert [row["details"] for row in found] == ["Посада від прихованого"], role
+        tab = await tab_rows(client, cookie, welder_id)
+        assert actors_by_details(tab, "actor_name")["скинув явку"] == HIDDEN_ACTOR, role
+
+
+async def test_ones_own_card_keeps_every_name(db, make_worker, readers):
+    """`own_card` (the person card's own read) sees everything, as before."""
+    welder_id = await acted(db, make_worker, readers)
+    reach = worker_journal.JournalReach(
+        kinds=frozenset(worker_journal.JOURNAL_ACTION_TYPES), unknown=True
+    )
+    hr = readers["hr"]
+
+    masked = await worker_journal.worker_journal(
+        db, welder_id, reach=reach, subjects=JournalSubjects.of(hr)
+    )
+    own = await worker_journal.worker_journal(
+        db, welder_id, reach=reach, subjects=JournalSubjects.of(hr, own_card=True)
+    )
+
+    assert actors_by_details(masked, "actor_name")["Посада від прихованого"] == HIDDEN
+    assert actors_by_details(own, "actor_name")["Посада від прихованого"] == HIDDEN_ACTOR

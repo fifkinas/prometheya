@@ -2587,7 +2587,8 @@ person is on a trainee post and the stage has not ended. No repair migration.
 ### Three gaps in the HR officer's rights closed («Ж-15», 19.12.2026)
 
 A security read of «Ж-11b» … «Ж-14» found three doors the rules above did not
-yet reach. One line each, and the defect it closes:
+yet reach, and a second read of the fix two more (D5, D6). One line each, and
+the defect it closes:
 
 - **The journal shows only what the card shows.** Both readers of
   `worker_journal` (`GET /admin/people-journal`, `GET /admin/worker/{id}/journal`)
@@ -2601,16 +2602,33 @@ yet reach. One line each, and the defect it closes:
   history and a director's old and new phone in «Люди › Журнал» although the
   roster and the card hid both. A station PIN event is journalled as
   «rights» since (it was «other»).
+- **A hidden actor stays hidden (D6).** `actor_name` is text, so
+  `JournalSubjects.actor_hidden` is a correlated EXISTS beside each row: a
+  line whose actor is the `full_name` of any worker with `is_hidden IS TRUE`
+  reads «приховано» for a reader below the stealth gate, in «Люди › Журнал»
+  and on the card's «Журнал» tab (its attendance half too; one's own card in
+  the person card keeps every name), and `actor_unmasked` keeps the actor
+  filter from ever matching such a line, so neither rows nor the cursor give
+  the name away. Closed: HR read, and could search by, a hidden director's
+  name in the actor column. Residuals, accepted: a namesake of a hidden person
+  is masked too (the safe side); lines a hidden person wrote under an earlier
+  name are not matched; a details sentence that names another person is not
+  rewritten.
 - **Below the office key only a «plain person» is archived, restored or moved
   to another post.** `admin_authority.is_plain_person` = a plain post, a plain
   bundle and no right granted alone (`granted_permissions`); `remove_worker`,
   `restore_worker` and `post_grant_refusal` ask it on the row read under
-  `FOR UPDATE` and refuse «Цю людину архівує, повертає з архіву і переводить на
-  іншу посаду керівник зміни, груп-лідер, директор або програміст - у неї є
+  `FOR UPDATE`, and so do the merge (both cards, D5:
+  `worker_merge.plain_people_refusal`, a preview blocker and a 403 before the
+  digest) and «Видалити порожню картку» (`remove_empty`, its preview's
+  `refusal`), the archive by other doors. The refusal: «Цю людину архівує,
+  повертає з архіву, переводить на іншу посаду, об'єднує з дублем і видаляє її
+  порожню картку керівник зміни, груп-лідер, директор або програміст - у неї є
   права в системі, від посади або надані окремо. Ви робите це для людей на
   цехових посадах без окремих прав.» (403). Closed: HR, who gives plain posts
-  only, could still archive or restore a senior, and could move a person who
-  held a right granted alone, wiping it with the post change.
+  only, could still archive or restore a senior, move a person who held a
+  right granted alone (wiping it with the post change), or remove such a card
+  by merging it away or into another.
 - **A merge is a writer of «Оформлення».** `worker_merge.employment_refusal`
   asks `employment_backdate_refusal` with the earliest start of the rows that
   would move onto the kept card (`EMPLOYMENT_HISTORY_KEYS`) and refuses with

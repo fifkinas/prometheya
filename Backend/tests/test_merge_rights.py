@@ -30,6 +30,7 @@ from core.role_registry import BUILTIN_ROLES, PROGRAMMER_ONLY_PERMISSIONS, refre
 from core.spec_registry import refresh_specs
 from database.models import Worker
 from services import worker_duplicates, worker_merge
+from services.admin_authority import PLAIN_PERSON_REFUSAL
 from services.admin_rights import permission_catalog
 from services.worker_merge import OWN_CARD, PROGRAMMER_OWN_DUPLICATE
 
@@ -251,6 +252,119 @@ async def test_a_senior_is_refused_the_merge_and_the_list(client, make_worker, a
     listed = await client.get(f"{ADMIN}/workers/duplicates", headers=headers)
 
     assert (seen.status_code, listed.status_code) == (403, 403)
+
+
+# ---------------------------------------------------------------------------
+# «Ж-15» D5: below the office key a merge folds only plain people (19.12.2026)
+# ---------------------------------------------------------------------------
+
+
+async def card(make_worker, kind: str) -> int:
+    """A floor card: «plain», a «senior» (a bundle above the worker's) or a
+    plain post with a right «granted» alone."""
+    if kind == "senior":
+        return (await make_worker("senior")).id
+    if kind == "granted":
+        return (await make_worker(granted_permissions=["download_excel"])).id
+    return (await make_worker()).id
+
+
+@pytest.mark.parametrize(
+    ("removed_kind", "kept_kind"),
+    [("senior", "senior"), ("plain", "senior"), ("plain", "granted"), ("granted", "granted")],
+)
+async def test_hr_is_refused_a_merge_unless_both_cards_are_plain_people(
+    db, client, make_worker, auth_cookie, removed_kind, kept_kind
+):
+    """A merge removes a card (the archive by another door) and rewrites the
+    kept person's records: either card not a plain person refuses HR, with
+    the one sentence, in the preview and at the press, before the digest."""
+    await refresh_roles(db)
+    await refresh_specs(db)
+    hr = await make_worker("hr")
+    headers = auth_cookie(hr)
+    removed = await card(make_worker, removed_kind)
+    kept = await card(make_worker, kept_kind)
+
+    seen = await preview(client, headers, removed, kept)
+    assert seen.status_code == 200, seen.text
+    plan = seen.json()["data"]
+    assert PLAIN_PERSON_REFUSAL in plan["blockers"]
+
+    pressed = await press(client, headers, removed, kept, plan["digest"])
+    assert pressed.status_code == 403, pressed.text
+    assert pressed.json()["detail"] == PLAIN_PERSON_REFUSAL
+    stale = await press(client, headers, removed, kept, "0" * 64)
+    assert stale.status_code == 403 and stale.json()["detail"] == PLAIN_PERSON_REFUSAL
+    assert not await gone(db, removed) and not await gone(db, kept)
+
+
+async def test_hr_merges_two_plain_people(db, client, make_worker, auth_cookie):
+    await refresh_roles(db)
+    await refresh_specs(db)
+    hr = await make_worker("hr")
+    headers = auth_cookie(hr)
+    removed, kept = await card(make_worker, "plain"), await card(make_worker, "plain")
+
+    plan = (await preview(client, headers, removed, kept)).json()["data"]
+    assert plan["blockers"] == []
+    done = await press(client, headers, removed, kept, plan["digest"])
+
+    assert done.status_code == 200, done.text
+    assert await gone(db, removed)
+
+
+@pytest.mark.parametrize("keeper", ["shift_lead", "super_admin"])
+@pytest.mark.parametrize(
+    ("removed_kind", "kept_kind"), [("senior", "senior"), ("plain", "granted")]
+)
+async def test_a_key_holder_merges_whoever_is_below_him_as_before(
+    db, client, make_worker, auth_cookie, keeper, removed_kind, kept_kind
+):
+    await refresh_roles(db)
+    await refresh_specs(db)
+    actor = await make_worker(keeper)
+    headers = auth_cookie(actor)
+    removed = await card(make_worker, removed_kind)
+    kept = await card(make_worker, kept_kind)
+
+    plan = (await preview(client, headers, removed, kept)).json()["data"]
+    assert PLAIN_PERSON_REFUSAL not in plan["blockers"]
+    assert plan["blockers"] == [], plan["blockers"]
+    done = await press(client, headers, removed, kept, plan["digest"])
+
+    assert done.status_code == 200, done.text
+    assert await gone(db, removed)
+
+
+@pytest.mark.parametrize("kind", ["senior", "granted"])
+async def test_hr_is_refused_removing_the_empty_card_of_a_person_who_is_not_plain(
+    db, client, make_worker, auth_cookie, kind
+):
+    """«Видалити порожню картку» is the other door of «Дублікати» that removes
+    a card without `_merge`; it asks the same rule."""
+    await refresh_roles(db)
+    await refresh_specs(db)
+    hr = await make_worker("hr")
+    lead = await make_worker("shift_lead")
+    target = await card(make_worker, kind)
+    plain = await card(make_worker, "plain")
+
+    seen = await client.get(
+        f"{ADMIN}/workers/{target}/remove-empty-preview", headers=auth_cookie(hr)
+    )
+    assert seen.status_code == 200, seen.text
+    assert seen.json()["data"]["refusal"] == PLAIN_PERSON_REFUSAL
+    refused = await client.post(f"{ADMIN}/workers/{target}/remove-empty", headers=auth_cookie(hr))
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == PLAIN_PERSON_REFUSAL
+    assert not await gone(db, target)
+
+    ok = await client.post(f"{ADMIN}/workers/{plain}/remove-empty", headers=auth_cookie(hr))
+    assert ok.status_code == 200, ok.text
+    by_lead = await client.post(f"{ADMIN}/workers/{target}/remove-empty", headers=auth_cookie(lead))
+    assert by_lead.status_code == 200, by_lead.text
+    assert await gone(db, target) and await gone(db, plain)
 
 
 # ---------------------------------------------------------------------------
