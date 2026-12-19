@@ -68,6 +68,12 @@ interface PersonPageBodyProps {
     canOverrideAttendance: boolean;
     /** Whether the viewer holds register_workers — the right «Контакти» is behind. */
     canEditContacts: boolean;
+    /**
+     * «Пароль для входу за столом» and «Бейдж для входу за столом»:
+     * register_workers and the panel's door (owner, 19.12.2026: not HR's).
+     * Absent — the same as canEditContacts.
+     */
+    canSetTableSignIn?: boolean;
     /** export_salary — whether «Оплати» is one of this card's tabs. */
     canSeePay: boolean;
     /**
@@ -181,6 +187,7 @@ export default function PersonPageBody({
     canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
+    canSetTableSignIn,
     canSeePay,
     canManageRates = false,
     canViewProduction,
@@ -603,8 +610,10 @@ export default function PersonPageBody({
                         {canEditContacts && (
                             <DossierContacts {...d.contacts} highlightPhone={missing('phone')} />
                         )}
-                        {canEditContacts && <DossierStationPin workerId={d.worker.id} />}
-                        {canEditContacts && (
+                        {(canSetTableSignIn ?? canEditContacts) && (
+                            <DossierStationPin workerId={d.worker.id} />
+                        )}
+                        {(canSetTableSignIn ?? canEditContacts) && (
                             <DossierBadge workerId={d.worker.id} fullName={d.worker.full_name} />
                         )}
                         {/* «К-N15»: draws itself only for a holder of `view_as_other`. */}

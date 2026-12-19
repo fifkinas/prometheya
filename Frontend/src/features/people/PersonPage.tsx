@@ -140,6 +140,11 @@ export default function PersonPage({ workerId }: PersonPageProps) {
                     canAssignRoles={can('assign_roles')}
                     canOverrideAttendance={can('override_attendance')}
                     canEditContacts={can('register_workers')}
+                    // The table's sign-in means are the floor's, not the office's:
+                    // HR registers people but does not hand out table passwords or
+                    // badges (owner, 19.12.2026), and HR is the one holder of
+                    // register_workers without the panel's door.
+                    canSetTableSignIn={can('register_workers') && can('access_control_panel')}
                     canSeePay={can('export_salary')}
                     canManageRates={can('manage_pay_rates')}
                     canViewProduction={can('view_production')}

@@ -103,6 +103,7 @@ function renderDossier(
         canManageSystem?: boolean;
         canAssignRoles?: boolean;
         canEditContacts?: boolean;
+        canSetTableSignIn?: boolean;
         canOverrideAttendance?: boolean;
         canSeePay?: boolean;
         canViewProduction?: boolean;
@@ -143,6 +144,7 @@ function renderDossier(
             canManageSystem={next.canManageSystem ?? false}
             canAssignRoles={next.canAssignRoles ?? next.canManageSystem ?? false}
             canEditContacts={next.canEditContacts ?? false}
+            canSetTableSignIn={next.canSetTableSignIn ?? next.canEditContacts ?? false}
             canOverrideAttendance={next.canOverrideAttendance ?? true}
             canSeePay={next.canSeePay ?? false}
             canViewProduction={next.canViewProduction ?? false}
@@ -1863,6 +1865,17 @@ describe('the person page contacts', () => {
 
         expect(await screen.findByDisplayValue('+380671112233')).toBeInTheDocument();
         expect(screen.getByDisplayValue('ivan@example.com')).toBeInTheDocument();
+    });
+
+    it('keeps the table password and badge from HR, who has the contacts but not the panel', async () => {
+        vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
+        renderDossier({ canEditContacts: true, canSetTableSignIn: false });
+
+        expect(await screen.findByLabelText('Телефон')).toBeInTheDocument();
+        expect(screen.queryByText('Пароль для входу за столом')).not.toBeInTheDocument();
+        expect(screen.queryByText('Бейдж для входу за столом')).not.toBeInTheDocument();
+        expect(adminApi.getWorkerStationPin).not.toHaveBeenCalled();
+        expect(adminApi.getWorkerBadge).not.toHaveBeenCalled();
     });
 
     it('draws nothing, and asks for nothing, without register_workers', async () => {
