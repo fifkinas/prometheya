@@ -338,8 +338,12 @@ power from the socket is still ≈ ₴2,500–3,400). It stays as the fallback f
 that needs a hub with RJ45: the Ugreen CM511 has none, the CM512 has one at +₴300. Card В-88, test T6.
 
 **The software, by step.** 100: split DNS holds (each tablet its own address, otherwise 40 sockets for the whole hall).
-200: НГ-1 on 200 stations decides the server. 300: `TABLETS_MAX` 300 → 2 000. 500: `WS_MAX_CONNECTIONS` 1 500, nginx
-`worker_connections` 8 192, the socket broadcast in parallel with a timeout, the scheduler in its own process. 1 000:
+200: НГ-1 on 200 stations decides the server (run 18.12.2026: 0 errors, p95 ≤ 409 ms, the one uvicorn process at 42 % of
+a core and 100 % in peaks, so the ceiling is about 400). 300: `TABLETS_MAX` 300 → 2 000. 500: `WS_MAX_CONNECTIONS` 1 500,
+nginx `worker_connections` 8 192, the socket broadcast in parallel with a timeout, and the reader processes of «И-17»
+(plan P-241): the three hot table GETs, 70 % of requests, on their own workers, the core keeping sockets, printing and
+the jobs; the scheduler leaves the core only if it still peaks after that, because the ceiling measured is request CPU,
+not the jobs. 1 000:
 Postgres `max_connections` 200, Redis 1 GB, the station watchdog in batches, two backend copies behind pgbouncer, and only
 after pushes go through Redis pub/sub: `ws_manager.py` has none today, so this is code, not a setting.
 
