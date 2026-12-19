@@ -201,7 +201,7 @@ describe('putting a failed trainee back on the trial', () => {
         );
         const dialog = await screen.findByRole('dialog');
 
-        expect(dialog).toHaveTextContent(/знову з’явиться у явці, у ростері й на планшетах/);
+        expect(dialog).toHaveTextContent(/знову з’явиться у явці, у списку людей і на планшетах/);
         expect(dialog).toHaveTextContent(
             /після попереднього стажування набереться п’ять робочих днів/,
         );

@@ -133,7 +133,7 @@ export default function FailedTraineesPanel() {
         const ok = await confirm({
             title: `Повернути ${person.full_name} на стажування?`,
             message:
-                `Людина знову з’явиться у явці, у ростері й на планшетах на посаді ` +
+                `Людина знову з’явиться у явці, у списку людей і на планшетах на посаді ` +
                 `«${specLabel(person.specialization)}». Планшет запитає про посаду знову, коли ` +
                 `після попереднього стажування набереться п’ять робочих днів.`,
             confirmLabel: 'Повернути на стажування',
@@ -145,7 +145,7 @@ export default function FailedTraineesPanel() {
         <Card>
             <div className="flex flex-col gap-3">
                 <p className="text-sm leading-relaxed text-ink-muted">
-                    Ці люди не пройшли стажування: їх немає ні в явці, ні в ростері, ні на
+                    Ці люди не пройшли стажування: їх немає ні в явці, ні в списку людей, ні на
                     планшетах, а вхід у систему для них закрито. Табельний номер лишається
                     закріпленим за людиною.
                 </p>

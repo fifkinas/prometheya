@@ -1239,10 +1239,10 @@ export function useWorkerDossier({
         ? createElement(ArchiveWorkerDialog, {
               fullName: worker.full_name,
               message:
-                  `Зникне з явки, з ростера і з дошки в цеху. Табельний номер ` +
+                  `Зникне з явки, зі списку людей і з дошки в цеху. Табельний номер ` +
                   `${worker.unique_code} лишається закріпленим за карткою назавжди - ` +
                   'нікому іншому його видати не можна. Явка, виробіток і журнал друку ' +
-                  'залишаються у звітах і у зарплаті. Повернути можна у «Штат» → «Архів».',
+                  'залишаються у звітах і у зарплаті. Повернути можна в розділі «Люди» → «Архів».',
               isPending: archiveMutation.isPending,
               onConfirm: (reason: ArchiveChoice) => archiveMutation.mutate(reason),
               onCancel: () => setArchiveAsked(false),

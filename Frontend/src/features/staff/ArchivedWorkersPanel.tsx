@@ -129,7 +129,7 @@ export default function ArchivedWorkersPanel({
         const ok = await confirm({
             title: `Повернути ${person.full_name} у штат?`,
             message:
-                `Знову з’явиться у явці, у ростері й на дошці в цеху під своїм ` +
+                `Знову з’явиться у явці, у списку людей і на дошці в цеху під своїм ` +
                 `табельним номером ${person.unique_code}.`,
             confirmLabel: 'Повернути у штат',
         });
