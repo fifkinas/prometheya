@@ -608,6 +608,30 @@ async def test_an_equal_grant_lands_only_on_somebody_who_can_sign_in(
     assert role_grant_refusal(people["shift_lead"], newcomer, "accountant") is None
 
 
+TELEGRAM_FIRST_REFUSAL = "Спершу людина має прив'язати Telegram - лише тоді їй можна дати цю роль"
+
+
+async def test_an_equal_office_post_waits_for_telegram_on_a_person_with_a_password(
+    client, db, make_worker, auth_cookie, office, people
+):
+    """«Ж-15» D4: M2-19-1's second half, on the card. A person who signs in with
+    a password and has no Telegram bound cannot be moved by the rank-4 group
+    leader onto the rank-4 «Бухгалтер»: the key's reach asks `sign_in_refusal`,
+    whose second sentence says to bind Telegram first, and nothing is written."""
+    leader = people["group_leader"]
+    person = await a_person(make_worker, office, tg_chat_id=None)
+    pid = person.id
+    assert person.password_hash and not person.tg_chat_id
+    assert role_grant_refusal(leader, person, "accountant") == TELEGRAM_FIRST_REFUSAL
+
+    res = await save_post(client, auth_cookie, leader, pid, specialization="accountant")
+
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == TELEGRAM_FIRST_REFUSAL
+    row = await fresh(db, pid)
+    assert (row.specialization, row.system_role) == ("solderer", office["solderer"])
+
+
 async def test_the_bundles_rights_are_the_keys_too(db, make_worker, office):
     from types import SimpleNamespace
 

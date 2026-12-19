@@ -2584,6 +2584,49 @@ trainee post gets `internship_started_on` = that date; moving the «Стажер
 kind's date on the card (act 2) moves `internship_started_on` with it while the
 person is on a trainee post and the stage has not ended. No repair migration.
 
+### Three gaps in the HR officer's rights closed («Ж-15», 19.12.2026)
+
+A security read of «Ж-11b» … «Ж-14» found three doors the rules above did not
+yet reach. One line each, and the defect it closes:
+
+- **The journal shows only what the card shows.** Both readers of
+  `worker_journal` (`GET /admin/people-journal`, `GET /admin/worker/{id}/journal`)
+  ask `worker_journal.JournalSubjects`: a line about an `is_hidden` person
+  reaches only a reader who sees hidden people in the roster
+  (`core.stealth.sees_hidden`, filtered in SQL with `.isnot(True)` so the page
+  and the cursor stay right; a deleted card's line stays), and a phone, an
+  e-mail or a Telegram name about a person whose contacts
+  `admin_authority.may_read_contacts` (the contacts route's own rule) refuses
+  is «приховано», the field name kept. Closed: HR read a hidden person's
+  history and a director's old and new phone in «Люди › Журнал» although the
+  roster and the card hid both. A station PIN event is journalled as
+  «rights» since (it was «other»).
+- **Below the office key only a «plain person» is archived, restored or moved
+  to another post.** `admin_authority.is_plain_person` = a plain post, a plain
+  bundle and no right granted alone (`granted_permissions`); `remove_worker`,
+  `restore_worker` and `post_grant_refusal` ask it on the row read under
+  `FOR UPDATE` and refuse «Цю людину архівує, повертає з архіву і переводить на
+  іншу посаду керівник зміни, груп-лідер, директор або програміст - у неї є
+  права в системі, від посади або надані окремо. Ви робите це для людей на
+  цехових посадах без окремих прав.» (403). Closed: HR, who gives plain posts
+  only, could still archive or restore a senior, and could move a person who
+  held a right granted alone, wiping it with the post change.
+- **A merge is a writer of «Оформлення».** `worker_merge.employment_refusal`
+  asks `employment_backdate_refusal` with the earliest start of the rows that
+  would move onto the kept card (`EMPLOYMENT_HISTORY_KEYS`) and refuses with
+  its sentence, a blocker in the preview and a 403 at the press before the
+  digest; rows moving onto the actor's own kept card get
+  `OWN_EMPLOYMENT_REFUSAL` (only «Програміст» gets that far). The «ДЛ-2»
+  own-card refusal below already covered either card being one's own.
+  Closed: HR could carry a month-old «Оформлення» onto a card through a merge
+  although the card refused her the same date.
+
+`tests/test_journal_subjects.py`, `tests/test_hr_plain_posts.py`,
+`tests/test_employment_backdate.py`; `tests/test_post_grant_doors.py` now also
+reads `core/`, `auth_bot.py` and `scripts/`, counts a `setattr` with a field
+it cannot read, `Worker(**kw)`, `.values(...)` and raw SQL as writes, and does
+not count a `post_grant_refusal(...)` whose answer is thrown away.
+
 ### Who merges duplicate cards («ДЛ-2», P-184 «В-126», 06.12.2026)
 
 The owner: the merge was built for HR and the keepers, and only the programmer

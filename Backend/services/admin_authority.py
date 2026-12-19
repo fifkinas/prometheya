@@ -381,6 +381,17 @@ PRESENT_POST_REFUSAL = (
     "Посаду цієї людини змінює керівник зміни, груп-лідер, директор або програміст - "
     "її теперішня посада дає права в системі. Ви призначаєте цехові посади."
 )
+# «Ж-15» D2 (19.12.2026): the same rule for the acts on a person that are not a
+# post write. Below the key, archive, restore and a post change need a PLAIN
+# PERSON (`is_plain_person`): a plain post, a plain bundle and no right granted
+# to them alone. Said for the archive and the restore of anyone who is not
+# plain, and for a post change of a person whose post and bundle are plain but
+# who holds a granted right (a move would wipe it without a word).
+PLAIN_PERSON_REFUSAL = (
+    "Цю людину архівує, повертає з архіву і переводить на іншу посаду керівник зміни, "
+    "груп-лідер, директор або програміст - у неї є права в системі, від посади або надані "
+    "окремо. Ви робите це для людей на цехових посадах без окремих прав."
+)
 # Beside the person's present post in a picker, for a reader without the key
 # who cannot move them off it (rule 5): «{посада} (змінює ...)».
 PRESENT_POST_NOTE = "змінює керівник зміни, груп-лідер, директор або програміст"
@@ -420,6 +431,46 @@ def is_plain_post(code: str | None) -> bool:
     if fact.group_code in NON_FLOOR_GROUPS:
         return False
     return is_plain_bundle(fact.default_role_code)
+
+
+def holds_granted_rights(worker: Worker) -> bool:
+    """Whether a right was given to this person alone («окремо від посади»).
+
+    `Worker.granted_permissions` is where such a grant lives, and the «Права»
+    tab draws exactly that array: its known codes as `granted`, the codes this
+    release no longer names as `unknown.granted` (`admin_rights._known` and
+    `_unknown`). The two lists are empty together exactly when the array is,
+    so the array is read here directly (admin_rights imports this module).
+    A retired code counts: the tab names it and a post change would wipe it.
+    """
+    return bool(worker.granted_permissions)
+
+
+def is_plain_person(worker: Worker) -> bool:
+    """«Ж-15» D2: a plain post, a plain bundle and no right granted to them alone.
+
+    The one test below the office key for the acts on a person: archive and
+    restore (`admin_archive`) and a post change (`post_grant_refusal`'s
+    «before»). Call `refresh_post_facts` first, on a row re-read inside the
+    transaction.
+    """
+    return (
+        is_plain_post(worker.specialization)
+        and is_plain_bundle(worker.system_role)
+        and not holds_granted_rights(worker)
+    )
+
+
+def plain_person_refusal(actor: Worker, worker: Worker) -> str | None:
+    """Why an actor below the office key may not archive or restore this person, or None.
+
+    A key holder (the shift lead, the group leader, the director, the
+    programmer) is never refused here; the ladder and the management
+    refusal of each door stay where they are.
+    """
+    if holds_office_key(actor) or is_plain_person(worker):
+        return None
+    return PLAIN_PERSON_REFUSAL
 
 
 # Rule 10 («Ж-14», P-239): «Права посади» says on every post who may give it,
@@ -508,15 +559,21 @@ def post_grant_refusal(
     the registration asks right after.
     """
     after = is_plain_post(new_post) and is_plain_bundle(new_role)
+    granted = False
     if target is None:
         after = after and new_role == post_bundle(new_post)
         before = True
     else:
         before = is_plain_post(target.specialization) and is_plain_bundle(target.system_role)
-    if after and before:
+        # «Ж-15» D2: «before» is the plain PERSON, so a right a key holder
+        # granted to them alone is not wiped by a move below the key.
+        granted = holds_granted_rights(target)
+    if after and before and not granted:
         return None
     if actor is None or not holds_office_key(actor):
-        return PLAIN_POST_REFUSAL if not after else PRESENT_POST_REFUSAL
+        if not after:
+            return PLAIN_POST_REFUSAL
+        return PRESENT_POST_REFUSAL if not before else PLAIN_PERSON_REFUSAL
     if target is None:
         return None
     return role_grant_refusal(actor, target, new_role)
@@ -676,6 +733,18 @@ def can_manage(actor: Worker, target: Worker) -> bool:
         # a programmer edits a programmer.
         return wears_programmer(actor) or not wears_programmer(target)
     return False
+
+
+def may_read_contacts(reader: Worker, person: Worker) -> bool:
+    """«Ж-15» D1: whether `reader` may read `person`'s phone and e-mail.
+
+    The gate of `GET /admin/worker/{id}/contacts` as one question: the route's
+    REGISTER_WORKERS and the ladder its service asks (`can_manage`, one's own
+    card included). `admin_people.get_worker_contacts` asks it, and so does
+    the journal before it shows a contact value
+    (`worker_journal.JournalSubjects`), so the two cannot drift apart.
+    """
+    return Permission.REGISTER_WORKERS in permissions_for(reader) and can_manage(reader, person)
 
 
 def assert_can_manage(actor: Worker, target: Worker) -> None:

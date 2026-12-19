@@ -118,7 +118,7 @@ from sqlalchemy import (
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.errors import ConflictError, NotFoundError, ValidationError
+from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.role_registry import permissions_for_role
 from core.security import permissions_for
 from core.sessions import revoke_all
@@ -144,7 +144,12 @@ from database.models import (
 )
 from services import presence, worker_journal
 from services.admin_archive import _close_open_promotion
-from services.admin_authority import assert_can_manage, wears_programmer
+from services.admin_authority import (
+    assert_can_manage,
+    employment_backdate_refusal,
+    own_employment_refusal,
+    wears_programmer,
+)
 from services.admin_rights import FIRST_CREATOR_ID
 from services.director_attendance import void_marks_by_id
 from services.production_service import release_for_worker
@@ -743,6 +748,9 @@ class MergePlan:
     removed_sign_in: dict[str, Any] = field(default_factory=dict)
     kept_sign_in: dict[str, Any] = field(default_factory=dict)
     sign_in_warning: str | None = None
+    # «Ж-15» D3: the «Ж-11b» sentence when the «Оформлення» rows this merge
+    # would move start before the actor's floor; also one of `blockers`.
+    employment_refusal: str | None = None
 
     @property
     def digest(self) -> str:
@@ -1397,6 +1405,9 @@ async def build_plan(db: AsyncSession, removed: Worker, kept: Worker, actor: Wor
     for p in rules:
         blockers.extend(p.clashes)
         warnings.extend(w for w in p.warnings if w not in warnings)
+    employment = await employment_refusal(db, rules, actor, kept.id)
+    if employment:
+        blockers.append(employment)
     removed_sign_in = await sign_in_state(db, removed)
     kept_sign_in = await sign_in_state(db, kept)
     return MergePlan(
@@ -1410,7 +1421,49 @@ async def build_plan(db: AsyncSession, removed: Worker, kept: Worker, actor: Wor
         removed_sign_in=removed_sign_in,
         kept_sign_in=kept_sign_in,
         sign_in_warning=_sign_in_warning(removed, kept, removed_sign_in, kept_sign_in),
+        employment_refusal=employment,
     )
+
+
+# «Ж-15» D3: the rule keys that carry rows of «Оформлення» history onto the kept
+# card. A merge is then a writer of that history like any other, and asks the
+# «Ж-11b» floor first; `tests/test_employment_backdate.py` holds this tuple to
+# MERGE_RULES, so a new key on the table cannot slip past the floor.
+EMPLOYMENT_HISTORY_KEYS: tuple[str, ...] = ("worker_employment_kinds.worker_id",)
+
+
+async def employment_refusal(
+    db: AsyncSession, rules: list[RulePlan], actor: Worker, kept_id: int
+) -> str | None:
+    """«Ж-15» D3: the «Ж-11b» floor for the «Оформлення» rows this merge would move.
+
+    The rows of the duplicate land on the kept card from their own start dates
+    on, so the earliest of them is the first day the merge changes; below full
+    authority a day before the floor is refused with the rule's own sentence
+    (the run's form: «Це оформлення діє з …»). No row to move, or every row
+    inside the window, is never refused; full authority has no floor.
+
+    «Ж-11c» rides along: rows moving onto the actor's OWN kept card change
+    their own «Оформлення», which nobody does, full authority included. Only
+    «Програміст» can reach this (the own-card refusal stops everybody else
+    first), and only when there are rows to move.
+    """
+    for plan in rules:
+        if plan.key not in EMPLOYMENT_HISTORY_KEYS or not plan.move:
+            continue
+        own = own_employment_refusal(actor, kept_id)
+        if own:
+            return own
+        table, _column = _split(plan.key)
+        earliest = (
+            await db.execute(
+                select(func.min(table.c["valid_from"])).where(_idents_clause(table, plan.move))
+            )
+        ).scalar_one_or_none()
+        refusal = employment_backdate_refusal(actor, earliest, run_started=earliest)
+        if refusal:
+            return refusal
+    return None
 
 
 def _card(worker: Worker) -> dict[str, Any]:
@@ -1634,6 +1687,10 @@ async def _merge(
     if own:
         raise ConflictError(own, code="merge_own_card")
     plan = await build_plan(db, removed, kept, actor)
+    # «Ж-15» D3: the «Ж-11b» floor in its own words and before the digest, as
+    # the own-card sentence above; asked before the first row is written.
+    if plan.employment_refusal:
+        raise ForbiddenError(plan.employment_refusal)
     if plan.digest != digest:
         raise ConflictError(STALE_PLAN, code="merge_stale")
     if plan.blockers:

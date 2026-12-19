@@ -30,9 +30,16 @@ VIEW_PEOPLE_LOGS reads every kind but «rights», and `people_journal` (its own
 module) lists the lines across people by period. `journal_reach` is the one
 place that says which kinds each reader receives; both routes and the card's
 last three lines ask it.
+
+«Ж-15» D1 (19.12.2026) adds the people a line is about: `JournalSubjects` says
+whose lines a reader receives at all (a hidden person's only for a reader who
+sees hidden people in the roster) and whose contact values (a phone, an
+e-mail, a Telegram name) are shown rather than «приховано». Both routes ask
+it, and the card's last three lines with them.
 """
 
 import datetime as dt
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -42,8 +49,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from core.permissions import Permission
+from core.stealth import HIDDEN_NAME, sees_hidden
 from core.timeutils import start_of_day_kyiv, to_kyiv
-from database.models import AttendanceHistory, WorkerJournalEntry
+from database.models import AttendanceHistory, Worker, WorkerJournalEntry
+from services.admin_authority import may_read_contacts
 
 # The vocabulary of ck_worker_journal_action, importable so a writer that
 # invents a code fails a test rather than a director's save.
@@ -165,6 +174,76 @@ OWN_REACH = JournalReach(
 )
 
 
+# «Ж-15» D1: the contact values a journal line can carry, as their writers
+# compose them. `admin_people.update_worker_profile` and
+# `self_profile.update_own_contacts` write «телефон: '<old>' на '<new>'» and
+# «пошту: '<old>' на '<new>'» (joined by «, » and «; »), and
+# `telegram_binding` writes «Підключено Telegram <name>». A reader the contacts
+# route would refuse gets the line with the field name and «приховано» for
+# each value. The old value is matched lazily up to «' на '» and the new one
+# up to the quote that ends the item, so an apostrophe inside an address
+# (o'brien@...) does not end the value early.
+CONTACT_VALUE_HIDDEN = HIDDEN_NAME
+_CONTACT_CHANGE = re.compile(r"(?P<field>телефон|пошту): '.*?' на '.*?'(?=, |; |$)")
+_TELEGRAM_BOUND = re.compile(r"^(?P<field>Підключено Telegram) .+$", re.DOTALL)
+
+
+def hide_contacts(details: str) -> str:
+    """`details` with every contact value replaced by «приховано», field names kept."""
+    hidden = CONTACT_VALUE_HIDDEN
+    shown = _CONTACT_CHANGE.sub(
+        lambda match: f"{match['field']}: '{hidden}' на '{hidden}'",
+        details,
+    )
+    return _TELEGRAM_BOUND.sub(lambda match: f"{match['field']} {hidden}", shown)
+
+
+@dataclass(frozen=True)
+class JournalSubjects:
+    """«Ж-15» D1: whose lines one reader receives, and whose contact values.
+
+    - **Hidden people.** A line about a person with `is_hidden` reaches only a
+      reader who sees hidden people in the roster (`core.stealth.sees_hidden`,
+      the leaderboard's own rank test for the stealth papers). For anyone
+      else the line does not exist: `clause` filters it in SQL, before the
+      page is cut, so the page, its count and the cursor stay right. A line
+      whose person is gone (an outer join's NULL) is kept, as before.
+    - **Contact values.** A line about a person whose contacts the reader is
+      refused by the contacts route's own rule (`may_read_contacts`) keeps
+      its words and its field names, with «приховано» for every value
+      (`hide_contacts`). A line whose person is gone has no card to ask, and
+      the contacts route refuses a card that is not there, so its values are
+      hidden from every reader.
+
+    `own_card` is the person card's own read of one's own lines
+    (`person_profile._journal`): the card is always one's own to read, so a
+    hidden person still sees their own lines there. Neither route passes it.
+    """
+
+    reader: Worker
+    sees_hidden: bool
+
+    @classmethod
+    def of(cls, reader: Worker, *, own_card: bool = False) -> "JournalSubjects":
+        return cls(reader=reader, sees_hidden=own_card or sees_hidden(reader))
+
+    def clause(self) -> ColumnElement[bool] | None:
+        """For a query that outer-joins `Worker` on the line's person; None filters nothing."""
+        if self.sees_hidden:
+            return None
+        return Worker.is_hidden.isnot(True)
+
+    def admits(self, person: Worker | None) -> bool:
+        """The same answer as `clause`, for one person already read."""
+        return self.sees_hidden or person is None or person.is_hidden is not True
+
+    def details(self, details: str, person: Worker | None) -> str:
+        """The line's words as this reader receives them."""
+        if person is not None and may_read_contacts(self.reader, person):
+            return details
+        return hide_contacts(details)
+
+
 def record(
     db: AsyncSession,
     *,
@@ -196,6 +275,7 @@ async def worker_journal(
     worker_id: int,
     *,
     reach: JournalReach,
+    subjects: JournalSubjects,
     limit: int = JOURNAL_READ_LIMIT,
     day: dt.date | None = None,
 ) -> list[dict[str, Any]]:
@@ -216,6 +296,12 @@ async def worker_journal(
     foreman the pay lines. Filtered in SQL, so the limit counts the rows that
     will actually be shown.
 
+    `subjects` («Ж-15» D1) is the reader's `JournalSubjects`: a hidden
+    person's journal is empty for a reader who does not see hidden people,
+    the attendance half included, exactly as an id nobody wears answers; the
+    contact values of a person whose contacts the reader may not read come
+    back as «приховано». No default, for the reason `reach` has none.
+
     `limit` is how many of the newest lines the reader wants: the dossier's
     screen, or the person card's last three («Р-27» pass 3).
 
@@ -224,6 +310,11 @@ async def worker_journal(
     (invariant 2), so a line at 23:59 Kyiv belongs to its day whatever the
     offset of the moment it was stored in.
     """
+    person = (
+        await db.execute(select(Worker).where(Worker.id == worker_id))
+    ).scalar_one_or_none()
+    if not subjects.admits(person):
+        return []
     entries_query = select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == worker_id)
     marks_query = select(AttendanceHistory).where(AttendanceHistory.worker_id == worker_id)
     if day is not None:
@@ -263,7 +354,7 @@ async def worker_journal(
                 "kind": "journal",
                 "action_type": e.action_type,
                 "actor_name": e.actor_name,
-                "details": e.details,
+                "details": subjects.details(e.details, person),
                 "created_at": to_kyiv(e.created_at).isoformat() if e.created_at else None,
             },
         )

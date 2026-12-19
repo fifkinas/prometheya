@@ -2344,13 +2344,24 @@ async def get_worker_journal(
 
     `day` («Р-27m»): the lines written within that Kyiv day; a day still
     ahead is refused in words, as the card's attendance history refuses it.
+
+    «Ж-15» D1: `worker_journal.JournalSubjects`, the helper «Люди › Журнал»
+    asks too. A hidden person's journal is empty for a reader who does not see
+    hidden people in the roster, the same answer as an id nobody wears; a
+    contact value the reader may not read on the card is «приховано».
     """
     if day is not None and day > today_kyiv():
         raise HTTPException(status_code=422, detail=DAY_AHEAD_REFUSAL)
     reach = worker_journal.journal_reach(permissions_for(current_user))
     if reach is None:  # The two gates above already refused; this is the type's answer.
         raise HTTPException(status_code=403, detail=JOURNAL_REFUSAL)
-    data = await worker_journal.worker_journal(db, worker_id, reach=reach, day=day)
+    data = await worker_journal.worker_journal(
+        db,
+        worker_id,
+        reach=reach,
+        subjects=worker_journal.JournalSubjects.of(current_user),
+        day=day,
+    )
     return {"status": "success", "data": data}
 
 
@@ -2373,7 +2384,9 @@ async def get_people_journal(
     most 366; `kind` is one code of the journal's vocabulary inside the
     reader's reach; `worker_id` is the person the lines are about, `actor`
     part of the name of whoever did it; `cursor` is the `next` of the page
-    before. 200 lines a page. See `services/people_journal.py`.
+    before. 200 lines a page. «Ж-15» D1: whose lines and which contact
+    values, by `worker_journal.JournalSubjects`, as the card's tab. See
+    `services/people_journal.py`.
     """
     reach = worker_journal.journal_reach(permissions_for(current_user))
     if reach is None:  # The two gates above already refused; this is the type's answer.
@@ -2382,6 +2395,7 @@ async def get_people_journal(
     result = await people_journal.read(
         db,
         reach,
+        subjects=worker_journal.JournalSubjects.of(current_user),
         first=first,
         last=last,
         kind=kind,

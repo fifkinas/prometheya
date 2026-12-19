@@ -26,7 +26,7 @@ from sqlalchemy import select
 
 from core.timeutils import today_kyiv
 from database.models import Specialization, Worker, WorkerEmploymentKind
-from services import employment_history
+from services import employment_history, worker_merge
 from services.admin_authority import (
     EMPLOYMENT_BACKDATE_DAYS,
     OWN_EMPLOYMENT_REFUSAL,
@@ -670,3 +670,187 @@ class TestTheStageAndTheKindShareOneStart:
 
         assert res.status_code == 200, res.text
         assert (await fresh(db, person.id)).internship_started_on == t - timedelta(days=20)
+
+
+# --- «Ж-15» D3: the card merge is a writer of the history too (19.12.2026) -------
+
+MERGE_PREVIEW = "/api/v1/admin/workers/{removed}/merge-preview"
+MERGE = "/api/v1/admin/workers/{removed}/merge"
+HISTORY_TABLE = "worker_employment_kinds"
+
+
+def _merge_function(name: str) -> ast.AsyncFunctionDef:
+    tree = ast.parse((BACKEND / "services" / "worker_merge.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == name:
+            return node
+    raise AssertionError(f"services/worker_merge.py has no {name}")
+
+
+def _calls(func: ast.AST, names: frozenset[str] | set[str]) -> list[ast.Call]:
+    return [n for n in ast.walk(func) if isinstance(n, ast.Call) and _name(n) in names]
+
+
+def test_every_merge_rule_that_moves_the_history_is_asked_about():
+    """The merge moves rows through its generic rule engine, not through
+    `employment_history`, so the scan above cannot see it. Each rule key on the
+    history table that lands rows on the kept card (anything but REPOINT, which
+    only re-points «who changed it») must stand in EMPLOYMENT_HISTORY_KEYS, the
+    tuple `employment_refusal` walks."""
+    moving = {
+        key
+        for key, rule in worker_merge.MERGE_RULES.items()
+        if key.split(".", 1)[0] == HISTORY_TABLE and rule.kind != worker_merge.Kind.REPOINT
+    }
+    assert moving == set(worker_merge.EMPLOYMENT_HISTORY_KEYS), moving
+
+
+def test_the_merge_asks_the_floor_before_its_first_write():
+    """`employment_refusal` asks the gate; `build_plan` asks `employment_refusal`;
+    `_merge` raises its sentence before the first row is touched."""
+    assert _calls(_merge_function("employment_refusal"), GATES)
+    assert _calls(_merge_function("build_plan"), {"employment_refusal"})
+    merge = _merge_function("_merge")
+    refusal_raised = [
+        n.lineno
+        for n in ast.walk(merge)
+        if isinstance(n, ast.Raise)
+        and any(
+            isinstance(a, ast.Attribute) and a.attr == "employment_refusal"
+            for a in ast.walk(n)
+        )
+    ]
+    first_write = min(
+        n.lineno
+        for n in _calls(merge, {"_apply_rule", "_fill_card_gaps", "revoke_all", "_delete_card"})
+    )
+    assert refusal_raised and min(refusal_raised) < first_write
+
+
+async def _floor_cards(db, make_worker, *rows: tuple[date, str | None]) -> tuple[int, int]:
+    """Two floor cards of one person: the duplicate carries `rows`, the kept
+    card has no «Оформлення» of its own, so the merge fills the gap with them."""
+    kept = await make_worker("worker", full_name="Савчук Роман Ілліч")
+    removed = await make_worker("worker", full_name="Савчук Роман")
+    if rows:
+        await filed(db, removed, *rows)
+    return removed.id, kept.id
+
+
+async def _preview(client, headers, removed_id: int, kept_id: int) -> dict:
+    res = await client.get(
+        MERGE_PREVIEW.format(removed=removed_id), params={"into": kept_id}, headers=headers
+    )
+    assert res.status_code == 200, res.text
+    return res.json()["data"]
+
+
+async def _press(client, headers, removed_id: int, kept_id: int, digest: str):
+    return await client.post(
+        MERGE.format(removed=removed_id), json={"into": kept_id, "digest": digest}, headers=headers
+    )
+
+
+async def test_an_hr_merge_carrying_a_month_old_kind_is_refused(
+    client, db, make_worker, auth_cookie
+):
+    hr = await make_worker("hr")
+    headers = auth_cookie(hr)
+    started = today_kyiv() - timedelta(days=30)
+    removed_id, kept_id = await _floor_cards(db, make_worker, (started, "official"))
+
+    plan = await _preview(client, headers, removed_id, kept_id)
+    assert reach_back_refusal(started) in plan["blockers"]
+    res = await _press(client, headers, removed_id, kept_id, plan["digest"])
+
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == reach_back_refusal(started)
+    # A stale digest does not hide the sentence behind «Дані змінилися».
+    stale = await _press(client, headers, removed_id, kept_id, "0" * 64)
+    assert stale.status_code == 403 and stale.json()["detail"] == reach_back_refusal(started)
+    assert await rows_of(db, removed_id) == [(started, "official")]
+    assert await rows_of(db, kept_id) == []
+
+
+@pytest.mark.parametrize("role", TOP)
+async def test_full_authority_merges_the_same_cards(client, db, make_worker, auth_cookie, role):
+    actor = await make_worker(role)
+    headers = auth_cookie(actor)
+    started = today_kyiv() - timedelta(days=30)
+    removed_id, kept_id = await _floor_cards(db, make_worker, (started, "official"))
+
+    plan = await _preview(client, headers, removed_id, kept_id)
+    assert plan["blockers"] == []
+    res = await _press(client, headers, removed_id, kept_id, plan["digest"])
+
+    assert res.status_code == 200, res.text
+    assert await rows_of(db, kept_id) == [(started, "official")]
+
+
+@pytest.mark.parametrize("case", ["nothing", "inside", "kept_has_its_own"])
+async def test_an_hr_merge_that_moves_no_old_kind_goes_through(
+    client, db, make_worker, auth_cookie, case
+):
+    hr = await make_worker("hr")
+    headers = auth_cookie(hr)
+    t = today_kyiv()
+    if case == "nothing":
+        removed_id, kept_id = await _floor_cards(db, make_worker)
+    elif case == "inside":
+        removed_id, kept_id = await _floor_cards(
+            db, make_worker, (t - timedelta(days=7), "trainee"), (t - timedelta(days=2), "official")
+        )
+    else:
+        # The kept card has a history: FILL_GAP leaves it whole, the old rows stay behind.
+        removed_id, kept_id = await _floor_cards(db, make_worker, (t - timedelta(days=60), "official"))
+        kept = await fresh(db, kept_id)
+        await filed(db, kept, (t - timedelta(days=90), "unofficial"))
+
+    plan = await _preview(client, headers, removed_id, kept_id)
+    assert plan["blockers"] == [], plan["blockers"]
+    res = await _press(client, headers, removed_id, kept_id, plan["digest"])
+
+    assert res.status_code == 200, res.text
+    if case == "inside":
+        assert await rows_of(db, kept_id) == [
+            (t - timedelta(days=7), "trainee"),
+            (t - timedelta(days=2), "official"),
+        ]
+    if case == "kept_has_its_own":
+        assert await rows_of(db, kept_id) == [(t - timedelta(days=90), "unofficial")]
+
+
+async def test_an_hr_merge_touching_her_own_card_is_refused(client, db, make_worker, auth_cookie):
+    """The «ДЛ-2» own-card rule, on either side, before the floor is asked."""
+    hr = await make_worker("hr", full_name="Гнатюк Ірина Петрівна")
+    twin = await make_worker("worker", full_name="Гнатюк Ірина")
+    hr_id, twin_id = hr.id, twin.id
+    headers = auth_cookie(hr)
+
+    for removed_id, kept_id in ((hr_id, twin_id), (twin_id, hr_id)):
+        plan = await _preview(client, headers, removed_id, kept_id)
+        assert worker_merge.OWN_CARD in plan["blockers"]
+        res = await _press(client, headers, removed_id, kept_id, plan["digest"])
+        assert res.status_code == 409, res.text
+        assert res.json()["detail"] == worker_merge.OWN_CARD
+
+
+async def test_the_programmer_carries_no_kind_onto_his_own_card(
+    client, db, make_worker, auth_cookie
+):
+    """«Ж-11c» on the merge: he keeps a duplicate on his own card («ДЛ-2» M3
+    exempts him), but rows of «Оформлення» moving onto it change his own."""
+    me = await make_worker("programmer", full_name="Литвин Захар Олегович")
+    me_id = me.id
+    twin = await make_worker("worker", full_name="Литвин Захар")
+    twin_id = twin.id
+    await filed(db, twin, (today_kyiv() - timedelta(days=2), "official"))
+    headers = auth_cookie(me)
+
+    plan = await _preview(client, headers, twin_id, me_id)
+    assert OWN_EMPLOYMENT_REFUSAL in plan["blockers"]
+    res = await _press(client, headers, twin_id, me_id, plan["digest"])
+
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == OWN_EMPLOYMENT_REFUSAL
+    assert await rows_of(db, me_id) == []

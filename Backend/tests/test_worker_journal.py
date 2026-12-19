@@ -55,6 +55,11 @@ JOURNAL = "/api/v1/admin/worker/{id}/journal"
 FULL_REACH = worker_journal.JournalReach(kinds=frozenset(JOURNAL_ACTION_TYPES), unknown=True)
 
 
+def everyone(reader) -> worker_journal.JournalSubjects:
+    """A reader who sees hidden people; contact values follow `may_read_contacts`."""
+    return worker_journal.JournalSubjects(reader=reader, sees_hidden=True)
+
+
 @pytest.fixture
 def make_post(db, pay_rate):
     """A row in «Довідник посад» with a code no other test can be holding."""
@@ -260,7 +265,9 @@ class TestTheMergedRead:
         )
         await db.flush()
 
-        rows = await worker_journal.worker_journal(db, person.id, reach=FULL_REACH)
+        rows = await worker_journal.worker_journal(
+            db, person.id, reach=FULL_REACH, subjects=everyone(person)
+        )
 
         assert [row["kind"] for row in rows] == ["journal", "attendance"]
         assert rows[0]["action_type"] == "payout"
@@ -284,7 +291,9 @@ class TestTheMergedRead:
         )
         await db.flush()
 
-        assert await worker_journal.worker_journal(db, person.id, reach=FULL_REACH) == []
+        assert await worker_journal.worker_journal(
+            db, person.id, reach=FULL_REACH, subjects=everyone(person)
+        ) == []
 
 
 # --- kept for all time («Ш-1») ----------------------------------------------
@@ -323,7 +332,9 @@ class TestKeptForAllTime:
         await db.flush()
 
         assert [row.details for row in await lines_for(db, person.id)] == ["Старий запис"]
-        assert len(await worker_journal.worker_journal(db, person.id, reach=FULL_REACH)) == 2
+        assert len(await worker_journal.worker_journal(
+            db, person.id, reach=FULL_REACH, subjects=everyone(person)
+        )) == 2
 
     async def test_no_scheduled_job_reaches_either_table(self):
         """The scheduler registers nothing from this module."""
@@ -887,7 +898,9 @@ class TestTheAttendanceCardShowsOneDay:
         )
         await db.flush()
 
-        rows = await worker_journal.worker_journal(db, person.id, reach=FULL_REACH)
+        rows = await worker_journal.worker_journal(
+            db, person.id, reach=FULL_REACH, subjects=everyone(person)
+        )
 
         assert [row["kind"] for row in rows] == ["attendance"]
         assert rows[0]["details"] == "скинув явку"

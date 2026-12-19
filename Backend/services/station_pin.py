@@ -109,7 +109,9 @@ def _journal(db: AsyncSession, actor: Worker, target: Worker, verb: str) -> None
         db,
         worker_id=target.id,
         actor_name=actor.full_name,
-        action_type="other",
+        # «Ж-15» D1c: a sign-in secret is a «Права» line, as the plan names it;
+        # rows written as «other» before 19.12.2026 stay where they are.
+        action_type="rights",
         details=sentence,
     )
 
