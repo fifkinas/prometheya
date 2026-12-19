@@ -19,6 +19,7 @@ from core.errors import ForbiddenError
 from core.permissions import Permission
 from core.role_registry import BUILTIN_ROLES, refresh_roles
 from database.models import AdminActionLog, Specialization
+from services.admin_authority import PLAIN_PERSON_REFUSAL
 from services.admin_people import create_worker_manually
 from services.admin_rights import apply_post_rights, update_post_rights
 
@@ -67,11 +68,13 @@ async def test_a_reset_kills_the_cookie_minted_under_the_old_rights(
 async def test_the_nightly_pass_resets_without_a_ladder(db, make_worker):
     """actor=None is the promotion job: nobody signed the request, and the
     choices were already filtered through `promotion_refusal`. The wipe and
-    the journal still happen — «Система» is an honest author."""
+    the journal still happen, «Система» is an honest author. It holds no key,
+    so since «Ж-15» D2 it moves a plain person only: a revoked deviation is
+    wiped, a right granted alone is refused with the row untouched."""
     worker = await make_worker(
         "worker",
         specialization="welder",
-        granted_permissions=[Permission.ACCESS_CONTROL_PANEL.value],
+        revoked_permissions=[Permission.SUBMIT_REPORTS.value],
     )
     spec = await _spec(db, "welder")
 
@@ -87,7 +90,7 @@ async def test_the_nightly_pass_resets_without_a_ladder(db, make_worker):
     assert result is not None
     assert result["new_role"] == spec.default_role_code
     assert result["removed_overrides"] == 1
-    assert worker.granted_permissions == []
+    assert worker.revoked_permissions == []
     assert worker.system_role == spec.default_role_code
 
     lines = (
@@ -98,6 +101,23 @@ async def test_the_nightly_pass_resets_without_a_ladder(db, make_worker):
     assert any(
         line.admin_name == "Система" and worker.full_name in line.description for line in lines
     )
+
+    granted = await make_worker(
+        "worker",
+        specialization="welder",
+        granted_permissions=[Permission.ACCESS_CONTROL_PANEL.value],
+    )
+    with pytest.raises(ForbiddenError) as refused:
+        await apply_post_rights(
+            db,
+            granted,
+            new_spec="welder",
+            old_spec_label="Стажер зварник",
+            new_spec_label="Зварник",
+            actor=None,
+        )
+    assert str(refused.value.detail) == PLAIN_PERSON_REFUSAL
+    assert granted.granted_permissions == [Permission.ACCESS_CONTROL_PANEL.value]
 
 
 async def test_a_keepers_move_onto_a_password_post_opens_the_hour_for_a_plant_worker(

@@ -37,6 +37,7 @@ from database.models import (
 )
 from services import trainee_promotions
 from services.admin_archive import restore_worker
+from services.admin_authority import PLAIN_PERSON_REFUSAL
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -721,7 +722,10 @@ class TestAnsweringIt:
     ):
         """A promotion is a post change like any other since D1: the manual
         checkboxes belong to the trainee post's context and do not survive
-        the move onto the real one — the same reset, the same journal line."""
+        the move onto the real one, the same reset, the same journal line.
+        Since «Ж-15» D2 a right granted alone is wiped by a key holder only:
+        the foreman's answer is refused and leaves the person and the
+        question as they were; a revoked deviation he still resets."""
         await make_post("solder_end")
         await make_post("connector_end")
         await make_post(
@@ -730,36 +734,59 @@ class TestAnsweringIt:
             trainee_next_posts=["solder_end", "connector_end"],
         )
         foreman = await make_worker(role="sub_admin")
+        lead = await make_worker(role="shift_lead")
         trainee = await make_worker(
             specialization="trial_solderer",
             granted_permissions=["export_salary"],
         )
+        other = await make_worker(
+            specialization="trial_solderer",
+            revoked_permissions=["submit_reports"],
+        )
+        trainee_id, other_id = trainee.id, other.id
+        foreman_cookie, lead_cookie = auth_cookie(foreman), auth_cookie(lead)
         await worked(foreman, trainee, 5)
+        await worked(foreman, other, 5)
         await trainee_promotions.open_promotions()
-        [row] = await open_rows(db)
+        rows = {row.worker_id: row.id for row in await open_rows(db)}
         await db.commit()
 
-        res = await client.post(
-            RESOLVE.format(id=row.id),
+        refused = await client.post(
+            RESOLVE.format(id=rows[trainee_id]),
             json={"chosen_spec": "solder_end"},
-            headers=auth_cookie(foreman),
+            headers=foreman_cookie,
         )
-        assert res.status_code == 200, res.text
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["detail"] == PLAIN_PERSON_REFUSAL
+        db.expunge_all()
+        kept = (await db.execute(select(Worker).where(Worker.id == trainee_id))).scalar_one()
+        assert kept.specialization == "trial_solderer"
+        assert kept.granted_permissions == ["export_salary"]
+        assert {row.worker_id for row in await open_rows(db)} == {trainee_id, other_id}
+
+        for person_id, answerer in ((trainee_id, lead_cookie), (other_id, foreman_cookie)):
+            res = await client.post(
+                RESOLVE.format(id=rows[person_id]),
+                json={"chosen_spec": "solder_end"},
+                headers=answerer,
+            )
+            assert res.status_code == 200, res.text
 
         db.expunge_all()
-        fresh = (await db.execute(select(Worker).where(Worker.id == trainee.id))).scalar_one()
-        assert fresh.specialization == "solder_end"
-        assert fresh.granted_permissions == []
-
         lines = (
             (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Ролі")))
             .scalars()
             .all()
         )
-        assert any(
-            fresh.full_name in line.description and "знято винятків: 1" in line.description
-            for line in lines
-        )
+        for person_id in (trainee_id, other_id):
+            fresh = (await db.execute(select(Worker).where(Worker.id == person_id))).scalar_one()
+            assert fresh.specialization == "solder_end"
+            assert fresh.granted_permissions == []
+            assert fresh.revoked_permissions == []
+            assert any(
+                fresh.full_name in line.description and "знято винятків: 1" in line.description
+                for line in lines
+            )
 
     async def test_the_second_brigade_no_longer_sees_it(
         self,
