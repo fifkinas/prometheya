@@ -18,6 +18,12 @@ person over a period, newest first, a page of 200 at a time.
 - **The person** is joined with `outerjoin` (invariant 3): a line about a card
   deleted since keeps its words with `worker_id` NULL, and an archived
   person's line names them as the card does.
+- **Whose lines** («Ж-15» D1) is `worker_journal.JournalSubjects`'s answer, the
+  card's tab asks the same: a hidden person's lines are filtered in SQL for a
+  reader who does not see hidden people (so the page and the cursor count
+  only shown lines), and a contact value the reader may not read on the card
+  is «приховано». So is a hidden actor's name («Ж-15» D6), and the actor
+  filter never finds such a line for that reader.
 - **The order** is `created_at` then `id`, both descending: one transaction
   stamps its lines with one `now()`, and the cursor is that pair, so a page
   boundary inside such a group neither repeats nor skips a line.
@@ -46,6 +52,7 @@ from services.worker_journal import (
     JOURNAL_ACTION_TYPES,
     SENSITIVE_ACTION_TYPES,
     JournalReach,
+    JournalSubjects,
 )
 
 PAGE = 200
@@ -141,6 +148,7 @@ async def read(
     db: AsyncSession,
     reach: JournalReach,
     *,
+    subjects: JournalSubjects,
     first: date,
     last: date,
     kind: str | None = None,
@@ -160,15 +168,23 @@ async def read(
     if cursor:
         where.append(_after(cursor))
     where.append(reach.clause())
+    hidden = subjects.clause()
+    if hidden is not None:
+        where.append(hidden)
     if kind is not None:
         where.append(WorkerJournalEntry.action_type == kind)
     name = (actor or "").strip()
     if name:
         where.append(WorkerJournalEntry.actor_name.icontains(name, autoescape=True))
+        # «Ж-15» D6: a search never finds a hidden actor's line for a reader
+        # who reads that actor as «приховано»: not the rows, not the cursor.
+        shown = subjects.actor_unmasked(WorkerJournalEntry.actor_name)
+        if shown is not None:
+            where.append(shown)
 
     rows = (
         await db.execute(
-            select(WorkerJournalEntry, Worker.full_name, Worker.archived_at)
+            select(WorkerJournalEntry, Worker, subjects.actor_hidden(WorkerJournalEntry.actor_name))
             .outerjoin(Worker, Worker.id == WorkerJournalEntry.worker_id)
             .where(*where)
             .order_by(WorkerJournalEntry.created_at.desc(), WorkerJournalEntry.id.desc())
@@ -186,13 +202,13 @@ async def read(
                 "id": entry.id,
                 "at": to_kyiv(entry.created_at).isoformat(),
                 "kind": entry.action_type,
-                "actor": entry.actor_name,
+                "actor": subjects.actor(entry.actor_name, actor_hidden),
                 "worker_id": entry.worker_id,
-                "worker_name": full_name,
-                "worker_archived": archived_at is not None,
-                "details": entry.details,
+                "worker_name": person.full_name if person is not None else None,
+                "worker_archived": person is not None and person.archived_at is not None,
+                "details": subjects.details(entry.details, person),
             }
-            for entry, full_name, archived_at in page
+            for entry, person, actor_hidden in page
         ],
         "next": following,
         "from": first.isoformat(),

@@ -681,12 +681,26 @@ async def test_hr_sets_a_workers_pin_and_both_journals_say_so(client, db, make_w
         .all()
     )
     assert [entry.details for entry in entries] == [sentence]
+    # «Ж-15» D1c: a sign-in secret is a «Права» line, never «Інше».
+    assert [entry.action_type for entry in entries] == ["rights"]
 
     # Clearing is its own line, and the state reads back empty.
     resp = await client.put(
         DOSSIER.format(id=worker.id), json={"pin": None}, headers=auth_cookie(hr)
     )
     assert resp.json()["data"]["is_set"] is False
+    kinds = (
+        (
+            await db.execute(
+                select(WorkerJournalEntry.action_type).where(
+                    WorkerJournalEntry.worker_id == worker.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert sorted(kinds) == ["rights", "rights"]
     read = await client.get(DOSSIER.format(id=worker.id), headers=auth_cookie(hr))
     assert read.json()["data"] == {"is_set": False, "set_at": None, "editable": True}
 

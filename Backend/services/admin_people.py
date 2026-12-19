@@ -46,6 +46,7 @@ from services.admin_authority import (
     has_supervisor_authority,
     holds_office_key,
     is_office_post,
+    may_read_contacts,
     refresh_post_facts,
 )
 from services.admin_posts import (
@@ -320,7 +321,13 @@ async def get_worker_contacts(db: AsyncSession, worker_id: int, current_user: Wo
     if not worker:
         raise NotFoundError("Співробітника не знайдено")
 
-    assert_can_manage(current_user, worker)
+    # «Ж-15» D1: one question, asked here and by the journal before it shows a
+    # contact value (`admin_authority.may_read_contacts`).
+    if not may_read_contacts(current_user, worker):
+        # The ladder's own sentence; without REGISTER_WORKERS the route's
+        # dependency has already answered.
+        assert_can_manage(current_user, worker)
+        raise ForbiddenError("Відмова в доступі. Потрібне право: register_workers")
     return {"phone": worker.phone, "email": worker.email}
 
 

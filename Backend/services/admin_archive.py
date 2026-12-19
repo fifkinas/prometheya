@@ -39,7 +39,12 @@ from database.models import (
     Worker,
 )
 from services import hik_card, offboarding, worker_badges, worker_journal
-from services.admin_authority import assert_can_manage, has_supervisor_authority
+from services.admin_authority import (
+    assert_can_manage,
+    has_supervisor_authority,
+    plain_person_refusal,
+    refresh_post_facts,
+)
 from services.employment_dates import not_yet_started
 from services.photo_service import photo_versions
 from services.production_service import release_for_worker
@@ -265,7 +270,14 @@ async def remove_worker(
     if reason not in (DISMISSED, DUPLICATE):
         raise HTTPException(status_code=422, detail="Невідома причина архівування")
 
-    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    # «Ж-15» D2: read afresh and held to the commit, so the plain-person test
+    # below answers about the row the archive writes, not a minute-old copy.
+    res = await db.execute(
+        select(Worker)
+        .where(Worker.id == worker_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     worker = res.scalar_one_or_none()
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
@@ -287,6 +299,13 @@ async def remove_worker(
         )
     if worker.system_role == "super_admin" and worker.id == 1:
         raise HTTPException(status_code=403, detail="Неможливо архівувати найпершого Творця!")
+    # «Ж-15» D2: below the office key only a plain person (a plain post, a
+    # plain bundle, no right granted alone) is archived; the key holders are
+    # not touched, and the management refusal above stays.
+    await refresh_post_facts(db)
+    refusal = plain_person_refusal(current_user, worker)
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
 
     name = str(worker.full_name)
     code = str(worker.unique_code)
@@ -396,7 +415,13 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
     Telegram for a manager. Reviving a cookie that has been dead for a season
     would be the strange choice here.
     """
-    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    # «Ж-15» D2: read afresh and held to the commit, as `remove_worker` does.
+    res = await db.execute(
+        select(Worker)
+        .where(Worker.id == worker_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     worker = res.scalar_one_or_none()
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
@@ -411,6 +436,12 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
             detail="Відмова: повертати керівництво з архіву можуть лише керівник зміни, директор "
             "і програміст!",
         )
+    # «Ж-15» D2: a restore brings back a post and rights; below the office key
+    # only a plain person comes back.
+    await refresh_post_facts(db)
+    refusal = plain_person_refusal(current_user, worker)
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
     if worker.archived_at is None:
         raise HTTPException(status_code=409, detail=STALE_ROW.format(name=worker.full_name))
 

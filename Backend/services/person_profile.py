@@ -286,7 +286,7 @@ def _today(row: dict[str, Any], norm_day: Mapping[str, Any] | None, now: datetim
 
 
 async def _journal(
-    db: AsyncSession, subject: Worker, held: list[Permission], is_self: bool
+    db: AsyncSession, viewer: Worker, subject: Worker, held: list[Permission], is_self: bool
 ) -> list[dict] | None:
     """The card's last three journal lines, by the dossier tab's own rule.
 
@@ -294,6 +294,8 @@ async def _journal(
     gates `GET /admin/worker/{id}/journal` and «Люди › Журнал» («Ж-14»), so the
     card never shows a line the tab beside it would refuse, nor the other way
     round. One's own: VIEW_OWN_LOGS, without the office and «Доступи» lines.
+    Whose lines and which contact values («Ж-15» D1): `JournalSubjects`, as
+    the tab; one's own card is always one's own to read (`own_card`).
     """
     reach: worker_journal.JournalReach | None
     if is_self:
@@ -306,6 +308,7 @@ async def _journal(
         db,
         subject.id,
         reach=reach,
+        subjects=worker_journal.JournalSubjects.of(viewer, own_card=is_self),
         limit=JOURNAL_LINES,
     )
     return [{"at": line["created_at"], "text": line["details"]} for line in lines]
@@ -381,5 +384,5 @@ async def person_profile(
         "today": day,
         "rates": rates,
         "month": month,
-        "journal": await _journal(db, subject, held, is_self),
+        "journal": await _journal(db, viewer, subject, held, is_self),
     }

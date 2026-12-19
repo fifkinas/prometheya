@@ -23,11 +23,13 @@ from core.spec_registry import refresh_specs
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import RolePermission, TraineePromotion, Worker, WorkerSession
 from services.admin_authority import (
+    PLAIN_PERSON_REFUSAL,
     PLAIN_POST_REFUSAL,
     POST_GROUP_KEY_REFUSAL,
     PRESENT_POST_NOTE,
     PRESENT_POST_REFUSAL,
     UPWARD_GRANTABLE_ROLES,
+    is_plain_person,
     is_plain_post,
     post_grant_refusal,
     role_grant_refusal,
@@ -656,3 +658,146 @@ async def test_the_migration_ends_her_sessions_once_and_moves_the_engineers(db, 
         await db.execute(text("SELECT token_version FROM workers WHERE id = :i"), {"i": hr.id})
     ).scalar_one()
     assert again == 3
+
+
+# ---------------------------------------------------------------------------
+# «Ж-15» D2: one predicate «plain person» for the archive, the restore and a
+# post change below the office key (19.12.2026)
+# ---------------------------------------------------------------------------
+
+ARCHIVE = "/api/v1/admin/worker/{id}"
+RESTORE = "/api/v1/admin/worker/{id}/restore"
+
+
+async def archived(db, person: Worker) -> int:
+    """`person` put into the archive directly, so the restore is what is tested."""
+    person.archived_at = now_kyiv()
+    person.archive_reason = "dismissed"
+    await db.flush()
+    return person.id
+
+
+async def test_a_plain_person_is_a_plain_post_a_plain_bundle_and_no_right_alone(make_worker, posts):
+    plain = await on_post(make_worker, posts, "solderer")
+    granted = await on_post(make_worker, posts, "solderer", granted_permissions=["download_excel"])
+    revoked = await on_post(make_worker, posts, "solderer", revoked_permissions=["print_labels"])
+    senior = await make_worker("senior", specialization="solderer")
+
+    assert is_plain_person(plain)
+    assert not is_plain_person(granted)
+    # A right taken away gives the person nothing to carry.
+    assert is_plain_person(revoked)
+    assert not is_plain_person(senior)
+
+
+async def test_hr_cannot_archive_or_restore_a_senior(
+    client, db, make_worker, auth_cookie, posts, actors
+):
+    hr = actors["hr"]
+    senior = await make_worker("senior", specialization="solderer")
+    senior_id = senior.id
+
+    res = await client.delete(ARCHIVE.format(id=senior_id), headers=auth_cookie(hr))
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == PLAIN_PERSON_REFUSAL
+    assert (await fresh(db, senior_id)).archived_at is None
+
+    away = await make_worker("senior", specialization="solderer")
+    away_id = await archived(db, away)
+    await db.commit()
+    res = await client.post(RESTORE.format(id=away_id), headers=auth_cookie(hr))
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == PLAIN_PERSON_REFUSAL
+    assert (await fresh(db, away_id)).archived_at is not None
+
+
+async def test_hr_cannot_archive_restore_or_move_a_person_with_a_right_granted_alone(
+    client, db, make_worker, auth_cookie, posts, actors
+):
+    hr = actors["hr"]
+    person = await on_post(make_worker, posts, "solderer", granted_permissions=["download_excel"])
+    pid = person.id
+    away = await on_post(make_worker, posts, "solderer", granted_permissions=["download_excel"])
+    away_id = await archived(db, away)
+    await db.commit()
+
+    moved = await client.put(
+        CARD.format(id=pid), json={"specialization": "welder"}, headers=auth_cookie(hr)
+    )
+    assert moved.status_code == 403, moved.text
+    assert moved.json()["detail"] == PLAIN_PERSON_REFUSAL
+    gone = await client.delete(ARCHIVE.format(id=pid), headers=auth_cookie(hr))
+    assert gone.status_code == 403, gone.text
+    assert gone.json()["detail"] == PLAIN_PERSON_REFUSAL
+    back = await client.post(RESTORE.format(id=away_id), headers=auth_cookie(hr))
+    assert back.status_code == 403, back.text
+    assert back.json()["detail"] == PLAIN_PERSON_REFUSAL
+
+    row = await fresh(db, pid)
+    assert (row.specialization, row.archived_at) == ("solderer", None)
+    assert (await fresh(db, away_id)).archived_at is not None
+
+
+async def test_hr_moves_archives_and_restores_a_plain_person(
+    client, db, make_worker, auth_cookie, posts, actors
+):
+    hr = actors["hr"]
+    person = await on_post(make_worker, posts, "solderer")
+    pid = person.id
+    await db.commit()
+
+    moved = await client.put(
+        CARD.format(id=pid), json={"specialization": "welder"}, headers=auth_cookie(hr)
+    )
+    assert moved.status_code == 200, moved.text
+    assert (await fresh(db, pid)).specialization == "welder"
+    gone = await client.delete(ARCHIVE.format(id=pid), headers=auth_cookie(hr))
+    assert gone.status_code == 200, gone.text
+    assert (await fresh(db, pid)).archived_at is not None
+    back = await client.post(RESTORE.format(id=pid), headers=auth_cookie(hr))
+    assert back.status_code == 200, back.text
+    assert (await fresh(db, pid)).archived_at is None
+
+
+@pytest.mark.parametrize("keeper", ["shift_lead", "group_leader"])
+async def test_the_key_holders_do_all_three_as_before(
+    client, db, make_worker, auth_cookie, posts, actors, keeper
+):
+    actor = actors[keeper]
+    senior = await make_worker("senior", specialization="solderer")
+    senior_id = senior.id
+    granted = await on_post(make_worker, posts, "solderer", granted_permissions=["download_excel"])
+    granted_id = granted.id
+    await db.commit()
+
+    moved = await client.put(
+        CARD.format(id=granted_id), json={"specialization": "welder"}, headers=auth_cookie(actor)
+    )
+    assert moved.status_code == 200, moved.text
+    for pid in (senior_id, granted_id):
+        gone = await client.delete(ARCHIVE.format(id=pid), headers=auth_cookie(actor))
+        assert gone.status_code == 200, (pid, gone.text)
+        back = await client.post(RESTORE.format(id=pid), headers=auth_cookie(actor))
+        assert back.status_code == 200, (pid, back.text)
+        assert (await fresh(db, pid)).archived_at is None
+
+
+async def test_the_answer_is_read_from_the_row_not_from_the_actors_copy(
+    client, db, make_worker, auth_cookie, posts, actors
+):
+    """A right granted after the HR officer's page was drawn still stops her:
+    the door reads the row inside its own transaction."""
+    hr = actors["hr"]
+    person = await on_post(make_worker, posts, "solderer")
+    pid = person.id
+    await db.commit()
+    await db.execute(
+        text("UPDATE workers SET granted_permissions = ARRAY['download_excel'] WHERE id = :i"),
+        {"i": pid},
+    )
+    await db.commit()
+
+    res = await client.delete(ARCHIVE.format(id=pid), headers=auth_cookie(hr))
+
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == PLAIN_PERSON_REFUSAL
