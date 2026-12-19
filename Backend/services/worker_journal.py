@@ -251,8 +251,16 @@ class JournalSubjects:
         return self.sees_hidden or person is None or person.is_hidden is not True
 
     def details(self, details: str, person: Worker | None) -> str:
-        """The line's words as this reader receives them."""
-        if person is not None and may_read_contacts(self.reader, person):
+        """The line's words as this reader receives them.
+
+        One's own lines keep their values: «Мій профіль» shows a person their
+        own phone and e-mail, so the journal does not hide them from the same
+        person (a plain worker holds no REGISTER_WORKERS, and the contacts
+        route's rule alone would mask their own card).
+        """
+        if person is not None and (
+            person.id == self.reader.id or may_read_contacts(self.reader, person)
+        ):
             return details
         return hide_contacts(details)
 

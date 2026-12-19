@@ -464,3 +464,27 @@ async def test_ones_own_card_keeps_every_name(db, make_worker, readers):
 
     assert actors_by_details(masked, "actor_name")["Посада від прихованого"] == HIDDEN
     assert actors_by_details(own, "actor_name")["Посада від прихованого"] == HIDDEN_ACTOR
+
+
+async def test_a_plain_worker_reads_their_own_phone_change_in_full(db, make_worker, readers):
+    """One's own card shows one's own values; the contacts route's rule alone
+    (REGISTER_WORKERS and the ladder) would mask them for a plain worker."""
+    welder = await make_worker("worker", full_name="Зварник Петро")
+    line = phone_change("Зварник Петро")
+    db.add(a_line(welder.id, "profile", line))
+    await db.commit()
+    reach = worker_journal.JournalReach(
+        kinds=frozenset(worker_journal.JOURNAL_ACTION_TYPES), unknown=True
+    )
+
+    assert not may_read_contacts(welder, welder)
+    own = await worker_journal.worker_journal(
+        db, welder.id, reach=reach, subjects=JournalSubjects.of(welder, own_card=True)
+    )
+    assert [row["details"] for row in own] == [line]
+    # Somebody else below the contacts rule still reads «приховано».
+    other = await make_worker("worker", full_name="Зварник Олег")
+    theirs = await worker_journal.worker_journal(
+        db, welder.id, reach=reach, subjects=JournalSubjects.of(other)
+    )
+    assert [row["details"] for row in theirs] == [phone_change_hidden("Зварник Петро")]
