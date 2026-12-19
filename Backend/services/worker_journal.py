@@ -48,7 +48,7 @@ from typing import Any
 
 from sqlalchemy import Boolean, exists, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import QueryableAttribute, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from core.permissions import Permission
@@ -256,21 +256,21 @@ class JournalSubjects:
             return details
         return hide_contacts(details)
 
-    def _actor_is_hidden(self, actor_name: ColumnElement[Any]) -> ColumnElement[bool] | None:
+    def _actor_is_hidden(self, actor_name: QueryableAttribute[str]) -> ColumnElement[bool] | None:
         """EXISTS a hidden worker named as this line's actor; None when nothing is masked."""
         if self.sees_hidden:
             return None
         named = aliased(Worker)
         return exists().where(named.full_name == actor_name, named.is_hidden.is_(True))
 
-    def actor_hidden(self, actor_name: ColumnElement[Any]) -> ColumnElement[bool]:
+    def actor_hidden(self, actor_name: QueryableAttribute[str]) -> ColumnElement[bool]:
         """A column for the select: whether this line's actor reads «приховано»."""
         found = self._actor_is_hidden(actor_name)
         if found is None:
             return literal(False, Boolean).label("actor_hidden")
         return found.label("actor_hidden")
 
-    def actor_unmasked(self, actor_name: ColumnElement[Any]) -> ColumnElement[bool] | None:
+    def actor_unmasked(self, actor_name: QueryableAttribute[str]) -> ColumnElement[bool] | None:
         """For the WHERE of an actor filter: only lines whose actor is shown by name."""
         found = self._actor_is_hidden(actor_name)
         return None if found is None else ~found
