@@ -677,9 +677,7 @@ async def archived(db, person: Worker) -> int:
     return person.id
 
 
-async def test_a_plain_person_is_a_plain_post_a_plain_bundle_and_no_right_alone(
-    make_worker, posts
-):
+async def test_a_plain_person_is_a_plain_post_a_plain_bundle_and_no_right_alone(make_worker, posts):
     plain = await on_post(make_worker, posts, "solderer")
     granted = await on_post(make_worker, posts, "solderer", granted_permissions=["download_excel"])
     revoked = await on_post(make_worker, posts, "solderer", revoked_permissions=["print_labels"])

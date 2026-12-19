@@ -180,7 +180,9 @@ async def test_the_page_and_the_cursor_skip_hidden_lines_in_the_middle(
         stamp = base + timedelta(seconds=n // 3)
         db.add(a_line(shown.id, "other", f"Видимий {n}", actor_name=actor, created_at=stamp))
         if n % 4 == 0:
-            db.add(a_line(hidden.id, "other", f"Прихований {n}", actor_name=actor, created_at=stamp))
+            db.add(
+                a_line(hidden.id, "other", f"Прихований {n}", actor_name=actor, created_at=stamp)
+            )
     await db.commit()
     cookie = auth_cookie(readers["hr"])
 

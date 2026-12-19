@@ -95,8 +95,7 @@ ALLOWED: dict[tuple[str, str], str] = {
         "dictionary, behind MANAGE_SYSTEM and the rank checks of update_role)"
     ),
     ("../scripts/e2e_seed.py", "seed"): (
-        "seeds the e2e stack's own database and refuses any DATABASE_URL not "
-        "naming prometheya_e2e"
+        "seeds the e2e stack's own database and refuses any DATABASE_URL not naming prometheya_e2e"
     ),
     ("../scripts/worker_guide/stand_seed.py", "seed"): (
         "seeds a throwaway screenshot stand and refuses any database not ending in _pg5b"
@@ -279,9 +278,7 @@ def test_every_allowed_writer_still_writes():
     )
     assert not stale, f"ALLOWED names functions that no longer write: {stale}"
     files = {rel for rel, _ in writers}
-    stale_files = sorted(
-        rel for rel in ALLOWED_FILES if rel not in files and SCRIPTS.is_dir()
-    )
+    stale_files = sorted(rel for rel in ALLOWED_FILES if rel not in files and SCRIPTS.is_dir())
     assert not stale_files, f"ALLOWED_FILES names files that no longer write: {stale_files}"
 
 
@@ -310,9 +307,10 @@ def _judge(source: str) -> dict[str, bool]:
     tree = ast.parse(source)
     found: dict[str, bool] = {}
     for func in ast.walk(tree):
-        if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if any(_writes(node) and _innermost(func, node) for node in ast.walk(func)):
-                found[func.name] = _calls_gate(func)
+        if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+            _writes(node) and _innermost(func, node) for node in ast.walk(func)
+        ):
+            found[func.name] = _calls_gate(func)
     return found
 
 

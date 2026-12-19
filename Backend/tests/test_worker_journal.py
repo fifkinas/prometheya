@@ -291,9 +291,12 @@ class TestTheMergedRead:
         )
         await db.flush()
 
-        assert await worker_journal.worker_journal(
-            db, person.id, reach=FULL_REACH, subjects=everyone(person)
-        ) == []
+        assert (
+            await worker_journal.worker_journal(
+                db, person.id, reach=FULL_REACH, subjects=everyone(person)
+            )
+            == []
+        )
 
 
 # --- kept for all time («Ш-1») ----------------------------------------------
@@ -332,9 +335,14 @@ class TestKeptForAllTime:
         await db.flush()
 
         assert [row.details for row in await lines_for(db, person.id)] == ["Старий запис"]
-        assert len(await worker_journal.worker_journal(
-            db, person.id, reach=FULL_REACH, subjects=everyone(person)
-        )) == 2
+        assert (
+            len(
+                await worker_journal.worker_journal(
+                    db, person.id, reach=FULL_REACH, subjects=everyone(person)
+                )
+            )
+            == 2
+        )
 
     async def test_no_scheduled_job_reaches_either_table(self):
         """The scheduler registers nothing from this module."""

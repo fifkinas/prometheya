@@ -310,9 +310,7 @@ async def worker_journal(
     (invariant 2), so a line at 23:59 Kyiv belongs to its day whatever the
     offset of the moment it was stored in.
     """
-    person = (
-        await db.execute(select(Worker).where(Worker.id == worker_id))
-    ).scalar_one_or_none()
+    person = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
     if not subjects.admits(person):
         return []
     entries_query = select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == worker_id)

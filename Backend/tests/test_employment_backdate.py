@@ -716,8 +716,7 @@ def test_the_merge_asks_the_floor_before_its_first_write():
         for n in ast.walk(merge)
         if isinstance(n, ast.Raise)
         and any(
-            isinstance(a, ast.Attribute) and a.attr == "employment_refusal"
-            for a in ast.walk(n)
+            isinstance(a, ast.Attribute) and a.attr == "employment_refusal" for a in ast.walk(n)
         )
     ]
     first_write = min(
@@ -802,7 +801,9 @@ async def test_an_hr_merge_that_moves_no_old_kind_goes_through(
         )
     else:
         # The kept card has a history: FILL_GAP leaves it whole, the old rows stay behind.
-        removed_id, kept_id = await _floor_cards(db, make_worker, (t - timedelta(days=60), "official"))
+        removed_id, kept_id = await _floor_cards(
+            db, make_worker, (t - timedelta(days=60), "official")
+        )
         kept = await fresh(db, kept_id)
         await filed(db, kept, (t - timedelta(days=90), "unofficial"))
 
