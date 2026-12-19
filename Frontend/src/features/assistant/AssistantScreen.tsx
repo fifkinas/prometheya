@@ -315,8 +315,11 @@ export default function AssistantScreen() {
     };
 
     return (
-        <div className="grid min-h-[60vh] gap-4 md:grid-cols-[16rem_1fr]">
-            <aside className="flex flex-col gap-2" aria-label="Розмови">
+        // One column below md must be minmax(0, 1fr), not the implicit `auto`: an auto
+        // track grows to the longest thread title (the buttons are nowrap), and at 375 px
+        // the screen came out 435 px wide with the bubble and the form cut (P-240b).
+        <div className="grid min-h-[60vh] grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">
+            <aside className="flex min-w-0 flex-col gap-2" aria-label="Розмови">
                 <Button variant="secondary" onClick={() => open(null)}>
                     <MessageSquarePlus size={16} aria-hidden="true" /> Нова розмова
                 </Button>
