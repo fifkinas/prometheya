@@ -20,6 +20,12 @@ import { makeQueryClient, makeScanResult, makeStationView } from './stationFixtu
  * is the screen's, mounted once whichever frame draws it.
  */
 
+// «Р-27z-8» switched the desk off on 21.12.2026; these tests keep the desk
+// itself proven for the day it is switched back on.
+vi.mock('./desk/deskLayout', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('./desk/deskLayout')>()),
+    ASSEMBLY_DESK_ON: true,
+}));
 vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: () => false }));
 vi.mock('./scanSound', () => ({ playScanSound: vi.fn() }));
 vi.mock('idb-keyval', async () => (await import('@/test/idbKeyvalMock')).memoryIdb());

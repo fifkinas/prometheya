@@ -34,13 +34,23 @@ export function useLandscape(): boolean {
 }
 
 /**
+ * «Р-27z-8»: the owner, 21.12.2026 - roll the assembly stage back to the old
+ * design, fully, as it was. The desk is OFF: an assembly table draws today's
+ * frame like every other table. The desk's code stays; this flag is the
+ * whole way back, and `deskLayout.test.ts` pins the shipped value.
+ */
+export const ASSEMBLY_DESK_ON = false;
+
+/**
  * W1: the desk is an ASSEMBLY table's frame while somebody HOLDS it, on a
  * screen lying on its side, at every size. A free table, a table switched
  * off, a portrait screen and every other kind keep today's frame - one table
- * never has two faces on two screens of the same shape.
+ * never has two faces on two screens of the same shape. `on` is
+ * `ASSEMBLY_DESK_ON` at the call site.
  */
-export function deskApplies(view: StationView, landscape: boolean): boolean {
+export function deskApplies(view: StationView, landscape: boolean, on: boolean): boolean {
     return (
+        on &&
         landscape &&
         view.effective_kind === 'assembly' &&
         view.binding !== null &&

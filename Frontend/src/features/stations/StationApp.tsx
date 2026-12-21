@@ -26,7 +26,7 @@ import { noEnterScanText, quotedScan, stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
 import { StationChromeContext, useStationChrome } from './stationChrome';
 import { StationChromeLayer } from './StationChromeLayer';
-import { deskApplies, useLandscape } from './desk/deskLayout';
+import { ASSEMBLY_DESK_ON, deskApplies, useLandscape } from './desk/deskLayout';
 import { forgetHomedCode, readHomedCode, readMovedOff, tableCodeFromScan } from './stationHoming';
 import StationInstructions from './StationInstructions';
 import { StationHelpProvider } from '@/features/guide/stationHelp';
@@ -542,8 +542,9 @@ function StationScreen({ code, view, isError, updatedAt, homing }: StationScreen
         homing,
     });
     // W1: the assembly desk while somebody holds an assembly table, on a
-    // screen lying on its side; today's frame everywhere else.
-    const desk = deskApplies(view, useLandscape());
+    // screen lying on its side; today's frame everywhere else. Off since
+    // 21.12.2026 («Р-27z-8»): every table draws today's frame.
+    const desk = deskApplies(view, useLandscape(), ASSEMBLY_DESK_ON);
 
     return (
         <StationLoginContext.Provider value={login}>
