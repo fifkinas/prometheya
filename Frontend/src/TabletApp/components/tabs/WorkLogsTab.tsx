@@ -285,7 +285,7 @@ export default function WorkLogsTab() {
                     </div>
 
                     <div className="flex flex-col sm:flex-row gap-3 w-full">
-                        <div className="flex-1 bg-canvas rounded-lg border border-surface-hover overflow-hidden flex items-center">
+                        <div className="flex-1 bg-canvas rounded-lg border border-surface-hover focus-within:border-accent overflow-hidden flex items-center">
                             {/* The foreman's output field: the one number on
                                 this screen, and it had no name at all. */}
                             <input

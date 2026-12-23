@@ -116,7 +116,7 @@ export default function ReadOnlyShift() {
 
                         <textarea
                             id="complaint-text"
-                            className="mb-5 h-[120px] resize-none text-ink w-full rounded-md border border-line bg-surface-raised p-3 text-base"
+                            className="mb-5 h-[120px] resize-none text-ink w-full rounded-md border border-line bg-surface-raised p-3 text-base focus:border-accent"
                             placeholder="Наприклад: Артем вказав 8 годин замість 9…"
                             value={complaintText}
                             onChange={(e) => setComplaintText(e.target.value)}

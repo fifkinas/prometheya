@@ -201,7 +201,7 @@ export default function DeskProduct({
                         onKeyDown={(e: KeyboardEvent<HTMLInputElement>) =>
                             fieldKeyDown?.(e, setQuantityText)
                         }
-                        className="w-[clamp(56px,10vmin,96px)] bg-transparent text-center text-dk-row font-bold tnum text-ink outline-none"
+                        className="w-[clamp(56px,10vmin,96px)] border-y-2 border-transparent bg-transparent text-center text-dk-row font-bold tnum text-ink outline-none focus:border-accent"
                     />
                     <button
                         type="button"

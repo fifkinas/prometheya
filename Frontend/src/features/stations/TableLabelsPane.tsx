@@ -170,7 +170,7 @@ export default function TableLabelsPane({
                 placeholder="від трьох цифр"
                 className={
                     station
-                        ? 'h-[clamp(44px,6vmin,64px)] w-[18ch] rounded-md border-2 border-line-strong bg-surface px-3 text-st-header font-semibold tnum text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent'
+                        ? 'h-[clamp(44px,6vmin,64px)] w-[18ch] rounded-md border-2 border-line-strong bg-surface px-3 text-st-header font-semibold tnum text-ink focus:border-accent'
                         : 'w-52 rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-lg font-semibold tnum text-ink outline-none transition-colors focus:border-accent'
                 }
                 value={digits}

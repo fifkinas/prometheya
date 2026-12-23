@@ -73,7 +73,7 @@ export default function HelpPage() {
                             setParams(next ? { q: next } : {}, { replace: true });
                         }}
                         placeholder="Напишіть, що не працює"
-                        className="min-h-14 w-full rounded-lg border border-line bg-surface pr-4 pl-12 text-base text-ink placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        className="min-h-14 w-full rounded-lg border border-line bg-surface pr-4 pl-12 text-base text-ink placeholder:text-ink-muted focus:border-accent"
                     />
                 </label>
                 {hits === null ? (

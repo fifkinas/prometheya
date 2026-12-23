@@ -62,7 +62,7 @@ const BODY = [
 const STEP =
     'grid size-[clamp(48px,7vmin,72px)] st-tight:size-[48px] shrink-0 place-items-center rounded-full border-2 border-line-strong bg-surface text-st-header font-bold text-ink active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
 const QUANTITY =
-    'h-[clamp(48px,7vmin,72px)] st-tight:h-[48px] w-[5ch] st-tight:w-[4ch] rounded-md border-2 border-line-strong bg-surface text-center text-st-title font-bold tnum text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent aria-[invalid=true]:border-danger';
+    'h-[clamp(48px,7vmin,72px)] st-tight:h-[48px] w-[5ch] st-tight:w-[4ch] rounded-md border-2 border-line-strong bg-surface text-center text-st-title font-bold tnum text-ink focus:border-accent aria-[invalid=true]:border-danger';
 
 interface RunConfirmCardProps {
     subject: RunSubject;
