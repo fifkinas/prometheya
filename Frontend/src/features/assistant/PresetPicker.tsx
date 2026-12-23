@@ -27,7 +27,7 @@ export default function PresetPicker({ presets, value, onChange, disabled }: Pre
                 return (
                     <label
                         key={preset.id}
-                        className={`flex min-h-[44px] flex-col gap-1 rounded-md px-4 py-3 text-sm focus-within:ring-2 focus-within:ring-accent ${
+                        className={`flex min-h-[44px] flex-col gap-1 rounded-md px-4 py-3 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent ${
                             on ? 'bg-surface-raised text-ink' : 'text-ink-muted'
                         } ${
                             preset.stopped

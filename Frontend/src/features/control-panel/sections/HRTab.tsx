@@ -533,7 +533,7 @@ export default function HRTab({
                             aria-label="Посада"
                             value={selectedSpec}
                             onChange={(e) => setSelectedSpec(e.target.value)}
-                            className="min-h-11 min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent sm:flex-none md:min-h-0"
+                            className="min-h-11 min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus-visible:border-accent sm:flex-none md:min-h-0"
                         >
                             <option value="">Всі посади</option>
                             {uniqueSpecs.map((s) => (
@@ -549,7 +549,7 @@ export default function HRTab({
                                 onChange={(e) =>
                                     setEmploymentFilter(e.target.value as '' | EmploymentKind)
                                 }
-                                className="min-h-11 min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent sm:flex-none md:min-h-0"
+                                className="min-h-11 min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus-visible:border-accent sm:flex-none md:min-h-0"
                             >
                                 <option value="">Будь-яке оформлення</option>
                                 <option value="official">Офіційно</option>

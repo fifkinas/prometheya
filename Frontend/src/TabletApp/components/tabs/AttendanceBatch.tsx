@@ -192,7 +192,7 @@ export function BatchPopup({ names, onClose, onApply }: BatchPopupProps) {
                                 aria-label="Хвилин кожному"
                                 value={minutes}
                                 onChange={(e) => setMinutes(Number.parseInt(e.target.value, 10))}
-                                className="tnum h-11 w-full cursor-pointer appearance-none rounded-md border border-line bg-surface-raised px-2 text-center text-sm text-ink [text-align-last:center] focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                className="tnum h-11 w-full cursor-pointer appearance-none rounded-md border border-line bg-surface-raised px-2 text-center text-sm text-ink [text-align-last:center] focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                             >
                                 {MINUTES.map((o) => (
                                     <option key={o.value} value={o.value}>

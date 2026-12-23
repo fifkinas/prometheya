@@ -106,8 +106,8 @@ export function Select({
                         error
                             ? 'border-danger'
                             : highlight
-                              ? 'border-warning ring-2 ring-warning/20 focus:border-accent'
-                              : 'border-line focus:border-accent',
+                              ? 'border-warning ring-2 ring-warning/20 focus-visible:border-accent'
+                              : 'border-line focus-visible:border-accent',
                         'pr-11',
                         className,
                     ].join(' ')}

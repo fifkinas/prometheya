@@ -118,6 +118,7 @@ the server first. Р-M1, Р-M2, Р-M3 and О-5 went out 26.09.2026 16:59; Р-25 
 | Р-27z-3 | The 3D model beside an order card turns under a finger in place; a tap still opens the whole screen (owner 19.12.2026: «пальцем покрутить нельзя») | planned | 19.12.2026 |
 | Р-27z-4 | «Звільнити стіл» → «Відскануйте свій бейдж»: the card is crooked, its button drawn badly, and it appears abruptly; redrawn, with motion (owner 19.12.2026) | planned | 19.12.2026 |
 | Р-27z-5 | The person card's editing panels («QR-код входу», «Пароль») open with no motion; the «Р-27i» motion for them (owner 19.12.2026) | planned | 19.12.2026 |
+| Р-27z-9 | No orange ring after a press, anywhere: the ring answers the keyboard (Tab) only - owner's ask of 21.12.2026. The assistant's preset cards and every `<select>` list (the shared `Select`, the attendance minutes, «Посада» and the employment filter, the model's layer) light up on `:focus-visible` instead of any focus; a text field keeps its accent border and loses the outer ring. The guard test `noPressRing.test.ts` keeps it so | on dev | 23.12.2026 |
 
 ## Batch Т — the table is a tablet (27.09.2026)
 

@@ -1025,7 +1025,7 @@ export default function AttendanceTab({
                                                             parseInt(e.target.value),
                                                         )
                                                     }
-                                                    className="tnum h-11 w-full cursor-pointer appearance-none rounded-md border border-line bg-surface-raised px-1 text-center text-sm font-semibold text-ink [text-align-last:center] focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                                                    className="tnum h-11 w-full cursor-pointer appearance-none rounded-md border border-line bg-surface-raised px-1 text-center text-sm font-semibold text-ink [text-align-last:center] focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
                                                 >
                                                     {MINUTE_OPTIONS.map((o) => (
                                                         <option key={o.value} value={o.value}>

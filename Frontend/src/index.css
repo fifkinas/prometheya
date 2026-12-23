@@ -649,12 +649,21 @@
     -moz-appearance: textfield !important;
   }
 
-  /* Видимий фокус для клавіатури — його не було ніде в проєкті.
-     :focus-visible не заважає мишці, але рятує тих, хто ходить Tab-ом. */
+  /* The keyboard's focus ring. :focus-visible stays off for a click or a tap
+     and shows for Tab. The owner, 21.12.2026 («Р-27z-9»): no ring after a
+     press, anywhere. */
   :focus-visible {
     outline: 2px solid var(--p-accent);
     outline-offset: 2px;
     border-radius: 4px;
+  }
+
+  /* A field you type into counts as keyboard focus even when it was tapped,
+     so the ring followed every press into a field. The field marks itself by
+     its own border (focus:border-accent) instead. */
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='button'], [type='submit'], [type='reset'], [type='file'], [type='color']):focus-visible,
+  textarea:focus-visible {
+    outline: none;
   }
 
   /* Повага до системного налаштування «менше анімації». */

@@ -552,7 +552,7 @@ export default function RosterPanel({
                         aria-label="Посада"
                         value={selectedSpec}
                         onChange={(e) => setSelectedSpec(e.target.value)}
-                        className="min-w-0 max-w-full px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors appearance-none cursor-pointer shadow-sm"
+                        className="min-w-0 max-w-full px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus-visible:border-accent text-sm font-semibold transition-colors appearance-none cursor-pointer shadow-sm"
                     >
                         <option value="">Всі посади</option>
                         {uniqueSpecsRaw.map((s) => (
@@ -568,7 +568,7 @@ export default function RosterPanel({
                             onChange={(e) =>
                                 setEmploymentFilter(e.target.value as '' | EmploymentKind)
                             }
-                            className="min-w-0 max-w-full px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors appearance-none cursor-pointer shadow-sm"
+                            className="min-w-0 max-w-full px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus-visible:border-accent text-sm font-semibold transition-colors appearance-none cursor-pointer shadow-sm"
                         >
                             <option value="">Будь-яке оформлення</option>
                             <option value="official">Офіційно</option>

@@ -272,7 +272,7 @@ function PartEditor({
                         value={layer}
                         onChange={(event) => setLayer(event.target.value)}
                         autoFocus={focus === 'layer'}
-                        className="min-h-11 rounded-md border border-line-strong bg-surface px-3 text-base text-ink focus:border-accent focus:outline-none"
+                        className="min-h-11 rounded-md border border-line-strong bg-surface px-3 text-base text-ink focus-visible:border-accent"
                     >
                         {context.layers.map((option) => (
                             <option key={option.code} value={option.code}>
