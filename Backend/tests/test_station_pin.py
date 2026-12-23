@@ -48,6 +48,11 @@ pytestmark = pytest.mark.db
 LOGIN = "/api/v1/auth/station-login"
 OWN = "/api/v1/auth/station-pin"
 DOSSIER = "/api/v1/admin/worker/{id}/station-pin"
+
+# «Ж-16c»: `register_workers` alone opens none of these routes; the panel's door
+# is the second half. A rank-4 card wears it here as a personal grant, as one
+# does on the plant, so the ladder above it still has somebody to refuse.
+DOOR = {"granted_permissions": ["access_control_panel"]}
 WAN = {"X-Forwarded-For": "203.0.113.7"}
 KIOSK_PASSWORD = "стіл-пін-тест"
 
@@ -647,16 +652,18 @@ async def test_setting_ones_own_pin_needs_a_session(client):
 
 
 # --------------------------------------------------------------------------
-# The dossier: register_workers, within the rank ladder
+# The dossier: register_workers and the panel's door, within the rank ladder
 # --------------------------------------------------------------------------
 
 
-async def test_hr_sets_a_workers_pin_and_both_journals_say_so(client, db, make_worker, auth_cookie):
-    hr = await make_worker("hr")
+async def test_the_dossier_sets_a_workers_pin_and_both_journals_say_so(
+    client, db, make_worker, auth_cookie
+):
+    keeper = await make_worker("hr", **DOOR)
     worker = await make_worker("worker")
 
     resp = await client.put(
-        DOSSIER.format(id=worker.id), json={"pin": "5512"}, headers=auth_cookie(hr)
+        DOSSIER.format(id=worker.id), json={"pin": "5512"}, headers=auth_cookie(keeper)
     )
 
     assert resp.status_code == 200, resp.text
@@ -670,7 +677,7 @@ async def test_hr_sets_a_workers_pin_and_both_journals_say_so(client, db, make_w
         .scalars()
         .all()
     )
-    assert [(row.admin_name, row.action_type) for row in logged] == [(hr.full_name, "Паролі")]
+    assert [(row.admin_name, row.action_type) for row in logged] == [(keeper.full_name, "Паролі")]
     entries = (
         (
             await db.execute(
@@ -686,7 +693,7 @@ async def test_hr_sets_a_workers_pin_and_both_journals_say_so(client, db, make_w
 
     # Clearing is its own line, and the state reads back empty.
     resp = await client.put(
-        DOSSIER.format(id=worker.id), json={"pin": None}, headers=auth_cookie(hr)
+        DOSSIER.format(id=worker.id), json={"pin": None}, headers=auth_cookie(keeper)
     )
     assert resp.json()["data"]["is_set"] is False
     kinds = (
@@ -701,21 +708,23 @@ async def test_hr_sets_a_workers_pin_and_both_journals_say_so(client, db, make_w
         .all()
     )
     assert sorted(kinds) == ["rights", "rights"]
-    read = await client.get(DOSSIER.format(id=worker.id), headers=auth_cookie(hr))
+    read = await client.get(DOSSIER.format(id=worker.id), headers=auth_cookie(keeper))
     assert read.json()["data"] == {"is_set": False, "set_at": None, "editable": True}
 
 
-async def test_the_rank_ladder_keeps_hr_off_a_superiors_pin(client, db, make_worker, auth_cookie):
-    hr = await make_worker("hr")
+async def test_the_rank_ladder_keeps_the_dossier_off_a_superiors_pin(
+    client, db, make_worker, auth_cookie
+):
+    keeper = await make_worker("hr", **DOOR)
     lead = await give_pin(db, await make_worker("shift_lead"))
     before = lead.station_pin_hash
 
-    read = await client.get(DOSSIER.format(id=lead.id), headers=auth_cookie(hr))
+    read = await client.get(DOSSIER.format(id=lead.id), headers=auth_cookie(keeper))
     assert read.status_code == 200, read.text
     assert read.json()["data"]["editable"] is False
 
     for body in ({"pin": "9999"}, {"pin": None}):
-        resp = await client.put(DOSSIER.format(id=lead.id), json=body, headers=auth_cookie(hr))
+        resp = await client.put(DOSSIER.format(id=lead.id), json=body, headers=auth_cookie(keeper))
         assert resp.status_code == 403, resp.text
 
     await db.refresh(lead)
@@ -733,11 +742,32 @@ async def test_the_dossier_route_needs_register_workers(client, make_worker, aut
     assert resp.status_code == 403
 
 
-async def test_an_unknown_card_is_named_as_such(client, make_worker, auth_cookie):
+async def test_hr_without_the_panels_door_reaches_no_table_password(
+    client, db, make_worker, auth_cookie
+):
+    """«Ж-16c»: neither the state nor the digits, and what is set stays set."""
     hr = await make_worker("hr")
+    worker = await give_pin(db, await make_worker("worker"))
+    before = worker.station_pin_hash
+    url = DOSSIER.format(id=worker.id)
+
+    for answer in (
+        await client.get(url, headers=auth_cookie(hr)),
+        await client.put(url, json={"pin": "9999"}, headers=auth_cookie(hr)),
+        await client.put(url, json={"pin": None}, headers=auth_cookie(hr)),
+    ):
+        assert answer.status_code == 403, answer.text
+        assert "access_control_panel" in answer.json()["detail"]
+
+    await db.refresh(worker)
+    assert worker.station_pin_hash == before
+
+
+async def test_an_unknown_card_is_named_as_such(client, make_worker, auth_cookie):
+    keeper = await make_worker("hr", **DOOR)
 
     resp = await client.put(
-        DOSSIER.format(id=987654321), json={"pin": "4821"}, headers=auth_cookie(hr)
+        DOSSIER.format(id=987654321), json={"pin": "4821"}, headers=auth_cookie(keeper)
     )
 
     assert resp.status_code == 404
@@ -753,7 +783,7 @@ async def test_the_pin_never_reaches_a_journal_a_log_or_an_answer(
     client, db, make_worker, auth_cookie, caplog
 ):
     caplog.set_level(logging.DEBUG)
-    hr = await make_worker("hr")
+    keeper = await make_worker("hr", **DOOR)
     worker = await make_worker("worker")
     table = await make_workplace(db)
     answers: list[str] = []
@@ -762,7 +792,7 @@ async def test_the_pin_never_reaches_a_journal_a_log_or_an_answer(
     answers.append(
         (
             await client.put(
-                DOSSIER.format(id=worker.id), json={"pin": PIN}, headers=auth_cookie(hr)
+                DOSSIER.format(id=worker.id), json={"pin": PIN}, headers=auth_cookie(keeper)
             )
         ).text
     )

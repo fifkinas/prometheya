@@ -1127,9 +1127,19 @@ who, whose, set/changed/cleared — and never the digits.
   «Налаштування». Needs the caller's current session (401 without one).
   Buckets `my_station_pin` (240/600) and `my_station_pin_write` (20/600).
 - `GET/PUT /api/v1/admin/worker/{id}/station-pin` — the dossier, behind
-  `register_workers`. The GET answers `editable` from `can_manage`; the PUT
-  calls `assert_can_manage`, so HR sets a line worker's PIN and not a
+  `register_workers` **and** `access_control_panel` (`_keeps_table_sign_in`,
+  «Ж-16c»). The GET answers `editable` from `can_manage`; the PUT calls
+  `assert_can_manage`, so a shift lead sets a line worker's PIN and not a
   director's. Bucket `worker_station_pin` (60/600).
+
+**Why two rights («Ж-16c», 23.12.2026).** The owner on 19.12.2026: HR registers
+people and does not hand out a way into a table. `register_workers` alone is
+exactly HR's bundle, so the table password, the badge and the A4 sheet also ask
+for the panel's door. The screen draws the two cards and «Бейджі на A4…» by the
+same pair (`mayHandOutTableSignIn`, `features/people/tableSignIn.ts`); from
+«Ж-16» until this gate it only hid the cards, and the routes answered her. A
+foreman's bundle («Бригадир», worn by nobody on the plant on 23.12.2026) has no
+door either: he prints a badge for his own people from the phone, below.
 
 ## The badge — taking a table with one scan («Т-1», 03.10.2026)
 
@@ -1175,8 +1185,8 @@ the sticker left the printer (`print_and_wait`), so no badge exists that nobody
 holds. Printing a new one revokes the old in the same transaction
 (`reissued`), so a lost badge is dead the moment its replacement prints.
 
-- `GET/POST/DELETE /api/v1/admin/worker/{id}/badge` — the dossier, behind
-  `register_workers`; GET answers `editable` from `can_manage` (and not for an
+- `GET/POST/DELETE /api/v1/admin/worker/{id}/badge` — the dossier, behind the
+  table PIN's two rights («Ж-16c»); GET answers `editable` from `can_manage` (and not for an
   archived card), POST and DELETE call `assert_can_manage`. DELETE is «Бейдж
   загублено»: the badge stops working and nothing is printed (`lost`).
   Bucket `worker_badge` (20/600).
@@ -1189,7 +1199,7 @@ holds. Printing a new one revokes the old in the same transaction
   person picked, behind a confirm that says the badge in hand stops working.
 - `POST /api/v1/admin/badges/sheet` `{worker_ids}` («Т-8», 31.10.2026) — the A4
   sheet from «Люди» → «Бейджі на A4…», the third channel. The dossier's gates
-  exactly: `register_workers`, then the rank ladder for **every** id, and it
+  exactly: both rights, then the rank ladder for **every** id, and it
   fails closed — one id that is unknown, above the actor or archived refuses the
   whole sheet (403, 404, 409 in that order of gravity, one Ukrainian sentence
   counting each reason) and nothing is issued. 1–300 ids (422 past that),
@@ -1204,7 +1214,7 @@ holds. Printing a new one revokes the old in the same transaction
   person («Видав (новий) бейдж на A4 (аркуш №N): …») and one per sheet
   «Видано бейджі на A4: {n} (аркуш №N)» — N is 1 + the earlier sheet lines,
   counted under an advisory lock, so no migration and no Redis counter.
-  `GET /api/v1/admin/badges/sheet/people` (`register_workers`) is the picker:
+  `GET /api/v1/admin/badges/sheet/people` (the same two rights) is the picker:
   everybody not archived the actor may manage, with `has_badge`, never a code.
 - Archiving revokes the badge in force (`archived`, `admin_archive`).
 

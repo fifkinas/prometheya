@@ -1,8 +1,9 @@
 """The badge («Т-1», 03.10.2026): issued on paper, read at a table.
 
 A badge is a 30 x 20 sticker with the QR of a random 25-digit code. The
-dossier (`register_workers`, within the rank ladder) and the phone (oneself,
-or one's own people through the print-for-others gate) print it; scanned at a
+dossier (`register_workers` and the panel's door, within the rank ladder) and
+the phone (oneself, or one's own people through the print-for-others gate)
+print it; scanned at a
 station, POST /auth/station-badge seats the person exactly as the table PIN
 does and opens the same twelve-hour «Стіл {code}» session.
 
@@ -58,6 +59,11 @@ DOSSIER = "/api/v1/admin/worker/{id}/badge"
 PHONE = "/api/v1/print/badge/{id}"
 PAY = "/api/v1/auth/profile/pay"
 OWN_PIN = "/api/v1/auth/station-pin"
+
+# «Ж-16c»: `register_workers` alone opens none of these routes; the panel's door
+# is the second half. A rank-4 card wears it here as a personal grant, as one
+# does on the plant, so the ladder above it still has somebody to refuse.
+DOOR = {"granted_permissions": ["access_control_panel"]}
 PROFILE = "/api/v1/auth/profile"
 PRODUCTION = "/api/v1/auth/profile/production"
 REQUESTS = "/api/v1/auth/profile/requests"
@@ -247,17 +253,17 @@ def test_every_badge_constraint_has_its_sentence():
 # --------------------------------------------------------------------------
 
 
-async def test_hr_issues_a_badge_and_nothing_names_the_code(
+async def test_the_dossier_issues_a_badge_and_nothing_names_the_code(
     client, db, make_worker, auth_cookie, printed
 ):
-    hr = await make_worker("hr")
+    keeper = await make_worker("hr", **DOOR)
     worker = await make_worker("worker")
 
-    resp = await client.post(DOSSIER.format(id=worker.id), headers=auth_cookie(hr))
+    resp = await client.post(DOSSIER.format(id=worker.id), headers=auth_cookie(keeper))
 
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
-    assert data["issued"] is True and data["issued_by_name"] == hr.full_name
+    assert data["issued"] is True and data["issued_by_name"] == keeper.full_name
     assert data["editable"] is True
     assert CODE not in resp.text
     [(title, kind, _job)] = printed.runs
@@ -270,17 +276,17 @@ async def test_hr_issues_a_badge_and_nothing_names_the_code(
     assert any(line.startswith("Видав бейдж:") for line in journal)
     assert all(CODE not in line for line in [*journal, *details])
 
-    state = await client.get(DOSSIER.format(id=worker.id), headers=auth_cookie(hr))
+    state = await client.get(DOSSIER.format(id=worker.id), headers=auth_cookie(keeper))
     assert state.json()["data"]["issued"] is True
     assert CODE not in state.text
 
 
 async def test_a_new_badge_kills_the_old_one(client, db, make_worker, auth_cookie, printed):
-    hr = await make_worker("hr")
+    keeper = await make_worker("hr", **DOOR)
     worker = await make_worker("worker")
 
-    await client.post(DOSSIER.format(id=worker.id), headers=auth_cookie(hr))
-    resp = await client.post(DOSSIER.format(id=worker.id), headers=auth_cookie(hr))
+    await client.post(DOSSIER.format(id=worker.id), headers=auth_cookie(keeper))
+    resp = await client.post(DOSSIER.format(id=worker.id), headers=auth_cookie(keeper))
 
     assert resp.status_code == 200, resp.text
     old, new = await badges_of(db, worker)
@@ -293,12 +299,12 @@ async def test_a_new_badge_kills_the_old_one(client, db, make_worker, auth_cooki
 async def test_a_printer_that_fails_writes_nothing_and_the_old_badge_stays(
     client, db, make_worker, auth_cookie, printed
 ):
-    hr = await make_worker("hr")
+    keeper = await make_worker("hr", **DOOR)
     worker = await make_worker("worker")
     old = await give_badge(db, worker, SECOND)
     printed.fail = HTTPException(status_code=503, detail="Принтер не відповідає")
 
-    resp = await client.post(DOSSIER.format(id=worker.id), headers=auth_cookie(hr))
+    resp = await client.post(DOSSIER.format(id=worker.id), headers=auth_cookie(keeper))
 
     assert resp.status_code == 503
     [still] = await badges_of(db, worker)
@@ -306,23 +312,23 @@ async def test_a_printer_that_fails_writes_nothing_and_the_old_badge_stays(
 
 
 async def test_nobody_in_the_archive_gets_a_badge(client, make_worker, auth_cookie, printed):
-    hr = await make_worker("hr")
+    keeper = await make_worker("hr", **DOOR)
     gone = await make_worker("worker", archived_at=now_kyiv())
 
-    resp = await client.post(DOSSIER.format(id=gone.id), headers=auth_cookie(hr))
+    resp = await client.post(DOSSIER.format(id=gone.id), headers=auth_cookie(keeper))
 
     assert resp.status_code == 409
     assert resp.json()["detail"] == worker_badges.ARCHIVED_NO_BADGE
     assert printed.runs == []
 
 
-async def test_the_rank_ladder_keeps_hr_off_a_superiors_badge(
+async def test_the_rank_ladder_keeps_the_dossier_off_a_superiors_badge(
     client, make_worker, auth_cookie, printed
 ):
-    hr = await make_worker("hr")
+    keeper = await make_worker("hr", **DOOR)
     lead = await make_worker("shift_lead")
 
-    resp = await client.post(DOSSIER.format(id=lead.id), headers=auth_cookie(hr))
+    resp = await client.post(DOSSIER.format(id=lead.id), headers=auth_cookie(keeper))
 
     assert resp.status_code == 403
     assert printed.runs == []
@@ -337,14 +343,36 @@ async def test_the_dossier_route_needs_register_workers(client, make_worker, aut
     assert resp.status_code == 403
 
 
+async def test_hr_without_the_panels_door_reaches_no_badge(
+    client, db, make_worker, auth_cookie, printed
+):
+    """«Ж-16c»: HR registers people; a way into a table is not hers to hand out."""
+    hr = await make_worker("hr")
+    worker = await make_worker("worker")
+    badge = await give_badge(db, worker)
+    url = DOSSIER.format(id=worker.id)
+
+    for answer in (
+        await client.get(url, headers=auth_cookie(hr)),
+        await client.post(url, headers=auth_cookie(hr)),
+        await client.delete(url, headers=auth_cookie(hr)),
+    ):
+        assert answer.status_code == 403, answer.text
+        assert "access_control_panel" in answer.json()["detail"]
+
+    [still] = await badges_of(db, worker)
+    assert still.id == badge.id and still.revoked_at is None
+    assert printed.runs == []
+
+
 async def test_a_lost_badge_is_switched_off_without_a_new_one(
     client, db, make_worker, auth_cookie, printed
 ):
-    hr = await make_worker("hr")
+    keeper = await make_worker("hr", **DOOR)
     worker = await make_worker("worker")
     await give_badge(db, worker)
 
-    resp = await client.delete(DOSSIER.format(id=worker.id), headers=auth_cookie(hr))
+    resp = await client.delete(DOSSIER.format(id=worker.id), headers=auth_cookie(keeper))
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["data"]["issued"] is False

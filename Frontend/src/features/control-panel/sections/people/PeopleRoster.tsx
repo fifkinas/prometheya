@@ -28,7 +28,7 @@ interface PeopleRosterProps {
     workers: StaffMember[] | null;
     /** «Новий працівник»: the sheet with the one registration form (R5). */
     offerNewWorker: boolean;
-    /** register_workers — «Бейджі на A4…», the route's own right («Т-8»). */
+    /** `mayHandOutTableSignIn` — «Бейджі на A4…», the route's own pair of rights («Т-8», «Ж-16c»). */
     canPrintBadges: boolean;
     /** archive_workers — the chip «Архів». */
     canArchive: boolean;

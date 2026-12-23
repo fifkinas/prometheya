@@ -1829,6 +1829,20 @@ async def reset_worker_password(
     return {"status": "success", "data": hour.as_payload()}
 
 
+async def _keeps_table_sign_in(
+    user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+    _door: Worker = Depends(RequirePermission(Permission.ACCESS_CONTROL_PANEL)),
+) -> Worker:
+    """Who hands a person their way into a table: both rights at once («Ж-16c»).
+
+    HR registers people and does not give out table passwords or badges
+    (owner, 19.12.2026), and `register_workers` alone is exactly her bundle.
+    The panel draws the cards and «Бейджі на A4…» by the same pair
+    (`mayHandOutTableSignIn`); until this gate it only hid them.
+    """
+    return user
+
+
 class StationPinBody(BaseModel):
     # None clears the PIN; a string is checked by the service, in Ukrainian.
     pin: str | None = None
@@ -1838,7 +1852,7 @@ class StationPinBody(BaseModel):
 async def get_worker_station_pin(
     worker_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+    current_user: Worker = Depends(_keeps_table_sign_in),
 ):
     """The dossier's «Пароль для входу за столом»: whether one is set, since when.
 
@@ -1861,15 +1875,15 @@ async def set_worker_station_pin(
     worker_id: int,
     body: StationPinBody,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+    current_user: Worker = Depends(_keeps_table_sign_in),
 ):
-    """Set or clear somebody's table PIN from the dossier («З-5b», HR).
+    """Set or clear somebody's table PIN from the dossier («З-5b»).
 
-    `register_workers`, the right the photograph and the contacts are gated on,
-    because this is the office handing a person their way into a table the
-    same way it hands them their payroll number. The rank ladder decides whose
-    card: a foreman cannot put a PIN on the director's, and a PIN there would
-    be a way to seat somebody at a table under a superior's name.
+    `register_workers` and the panel's door (`_keeps_table_sign_in`): a way
+    into a table is handed out by whoever runs the floor, not by everybody who
+    registers people. The rank ladder decides whose card: a shift lead cannot
+    put a PIN on the director's, and a PIN there would be a way to seat
+    somebody at a table under a superior's name.
 
     Unlike the password reset, nothing is revoked. A PIN opens a table, a
     table session lasts twelve hours at most, and the person keeps whatever
@@ -1885,7 +1899,7 @@ async def set_worker_station_pin(
 async def get_worker_badge(
     worker_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+    current_user: Worker = Depends(_keeps_table_sign_in),
 ):
     """The dossier's «Бейдж»: whether one is in force, since when, from whom («Т-1»).
 
@@ -1910,12 +1924,12 @@ async def get_worker_badge(
 async def issue_worker_badge(
     worker_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+    current_user: Worker = Depends(_keeps_table_sign_in),
 ):
     """Print a badge for this person; a badge already in force stops working («Т-1»).
 
-    The same right and the same ladder as the table PIN: the office hands a
-    person their way into a table. The request waits for the printer the
+    The same two rights and the same ladder as the table PIN: it is a way into
+    a table. The request waits for the printer the
     `badge` label kind points at, and nothing is written unless the sticker
     came out.
     """
@@ -1932,7 +1946,7 @@ async def issue_worker_badge(
 async def revoke_worker_badge(
     worker_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+    current_user: Worker = Depends(_keeps_table_sign_in),
 ):
     """«Бейдж загублено»: the badge in force stops working, no new one is printed («Т-1»).
 
@@ -1958,7 +1972,7 @@ class BadgeSheetBody(BaseModel):
 @router.get("/badges/sheet/people")
 async def badge_sheet_people(
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+    current_user: Worker = Depends(_keeps_table_sign_in),
 ):
     """«Бейджі на A4…»: whom the picker offers -- not archived, within the ladder («Т-8»).
 
@@ -1975,11 +1989,11 @@ async def issue_badge_sheet(
     body: BadgeSheetBody,
     response: Response,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+    current_user: Worker = Depends(_keeps_table_sign_in),
 ):
     """A new badge for each person on the list, for the office printer on A4 («Т-8»).
 
-    The dossier's gates exactly -- `register_workers`, then `assert_can_manage`
+    The dossier's gates exactly -- `_keeps_table_sign_in`, then `assert_can_manage`
     for every id -- and failing closed: one id that is unknown, above the
     actor or archived refuses the whole sheet and nothing is issued. The
     answer is the only place the plain codes ever exist, so it is never cached.

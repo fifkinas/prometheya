@@ -44,10 +44,17 @@ vi.mock('@/features/control-panel/changes/useChanges', () => ({
     useMarkChangesSeen: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
 }));
 vi.mock('@/features/profile/MyProfileModal', () => ({ default: () => null }));
-// The list itself is its own test file; here it names the people it was handed.
+// The list itself is its own test file; here it names the people it was handed
+// and says whether the panel offered the badge sheet.
 vi.mock('@/features/control-panel/sections/people/PeopleRoster', () => ({
-    default: ({ workers }: { workers: StaffMember[] | null }) => (
-        <ul aria-label="roster">
+    default: ({
+        workers,
+        canPrintBadges,
+    }: {
+        workers: StaffMember[] | null;
+        canPrintBadges: boolean;
+    }) => (
+        <ul aria-label="roster" data-badge-sheet={String(canPrintBadges)}>
             {(workers ?? []).map((worker) => (
                 <li key={worker.id}>{worker.full_name}</li>
             ))}
@@ -318,6 +325,9 @@ describe('the HR officer’s screens after «Ж-13»', () => {
         /\/api\/v1\/admin\/worker\/\d+\/permissions/,
         /\/api\/v1\/admin\/worker\/\d+\/rights/,
         /\/api\/v1\/admin\/worker\/\d+\/role$/,
+        // «Ж-16c»: the table's sign-in means, refused without the panel's door.
+        /\/api\/v1\/admin\/worker\/\d+\/(station-pin|badge)$/,
+        /\/api\/v1\/admin\/badges\/sheet/,
     ];
     let requested: string[];
 
@@ -366,6 +376,23 @@ describe('the HR officer’s screens after «Ж-13»', () => {
         // (export_salary), specializations/manage and post-requests
         // (manage_posts). The card's own walk is in PersonPageBody.test.tsx.
         expect(refused()).toEqual([]);
+    });
+
+    it('offers the badge sheet to the floor’s keeper and not to her («Ж-16c»)', async () => {
+        withSession(HR_BUNDLE);
+        const { unmount } = renderList();
+        expect(await screen.findByRole('list', { name: 'roster' })).toHaveAttribute(
+            'data-badge-sheet',
+            'false',
+        );
+        unmount();
+
+        withSession([...HR_BUNDLE, 'access_control_panel']);
+        renderList();
+        expect(await screen.findByRole('list', { name: 'roster' })).toHaveAttribute(
+            'data-badge-sheet',
+            'true',
+        );
     });
 });
 

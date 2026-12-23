@@ -46,6 +46,7 @@ import ForemanDashboard, { type ShiftTab } from '@/TabletApp/components/ForemanD
 import HRDashboardBody, { type HrTab } from '@/TabletApp/components/HRDashboardDirect';
 import TablesTab from '@/TabletApp/components/tabs/TablesTab';
 import ForemanWarehouseTab from '@/TabletApp/components/tabs/ForemanWarehouseTab';
+import { mayHandOutTableSignIn } from '@/features/people/tableSignIn';
 import { usePersonOpener } from '@/features/people/usePersonOpener';
 import FloorHall from '@/features/panel-floor/FloorHall';
 import FloorStock from '@/features/panel-floor/FloorStock';
@@ -432,7 +433,7 @@ function TabBody({ section, tab, open, shape, ctx }: PanelItemProps) {
             // The HR page drew the form for every reader of «Штат»; the panel
             // and the foreman's page behind register_workers (`sections.ts`).
             offerNewWorker={has('staff') || can('register_workers')}
-            canPrintBadges={can('register_workers')}
+            canPrintBadges={mayHandOutTableSignIn(can)}
             canArchive={can('archive_workers')}
             canMerge={can('merge_workers')}
             // «До заповнення» holds two worklists, each behind its route's

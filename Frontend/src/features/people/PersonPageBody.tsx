@@ -70,7 +70,7 @@ interface PersonPageBodyProps {
     canEditContacts: boolean;
     /**
      * «Пароль для входу за столом» and «Бейдж для входу за столом»:
-     * register_workers and the panel's door (owner, 19.12.2026: not HR's).
+     * `mayHandOutTableSignIn` (owner, 19.12.2026: not HR's).
      * Absent — the same as canEditContacts.
      */
     canSetTableSignIn?: boolean;

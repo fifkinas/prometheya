@@ -561,7 +561,7 @@ describe('the sections of «Люди»', () => {
         expect(screen.queryByText(/Список людей вам не відкрито/)).not.toBeInTheDocument();
     });
 
-    it('offers «Бейджі на A4…» only to register_workers («Т-8»)', async () => {
+    it('offers «Бейджі на A4…» only when told the viewer may («Т-8»)', async () => {
         const { unmount } = renderTab();
         expect(await screen.findByRole('button', { name: 'Бейджі на A4…' })).toBeInTheDocument();
         unmount();
