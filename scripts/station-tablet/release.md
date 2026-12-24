@@ -35,6 +35,11 @@ reads the folder, and no password is written anywhere in this repository.
    key before it is committed. The same script writes `version.json` (the
    version code from `aapt2 dump badging`; the hash of the signed file).
 
+**Every release has a higher number.** Raise `versionCode` (and `versionName`) in
+`kiosk-android/app/build.gradle.kts` before the unsigned build: a tablet takes only a
+higher one, so `check_release.py` refuses a changed APK that carries the committed number
+or a lower one.
+
 The session's half of a release, after step 4:
 
     python scripts/station-tablet/apk_signing.py D:/prometheya-release/prometheya-kiosk.apk
