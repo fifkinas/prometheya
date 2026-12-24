@@ -155,7 +155,9 @@ describe('our shell', () => {
     });
 
     it('sends the access point and the battery word as nothing when the shell says neither', async () => {
-        const { ap: _ap, battery_status: _word, ...older } = SHELL_INFO;
+        const older: Record<string, unknown> = { ...SHELL_INFO };
+        delete older.ap;
+        delete older.battery_status;
         let info: Record<string, unknown> = older;
         fakeShell({
             hello: () => ({ ok: true, value: info }),
@@ -293,6 +295,8 @@ describe('our shell', () => {
             screen_on: null,
             screen_lock: null,
             screen_lock_cleared_at: null,
+            battery_status: null,
+            ap: null,
         });
     });
 });

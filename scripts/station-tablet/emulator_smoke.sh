@@ -150,14 +150,24 @@ awake_locked_in_front() { awake && locked && in_front; }
 installed_code() { adb_sh dumpsys package "$PKG" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -n 1; }
 has_code() { [[ "$(installed_code)" == "$1" ]]; }
 
-home_is_not_ours() { ! home_is_ours; }
+# A «not» is proved by an answer: silence from adb, or Android's own chooser, is no launcher.
+adb_alive() { [[ "$(adb_sh echo up)" == "up" ]]; }
+home_is_not_ours() {
+    local home
+    home=$(home_now)
+    [[ "$home" == */* && "$home" != "$PKG"/* && "$home" != android/* ]]
+}
+# After «Зняти кіоск» on Android 14 the resolver still names the shell: copies of its HOME
+# preference that no call of the owner's removes (OwnerCalls.kt). There the shell hands Home
+# on, and the Home key is the check; from Android 15 both hold.
+home_given_up() { ((SMOKE_API <= 34)) || home_is_not_ours; }
 home_now() {
     adb_sh cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1
 }
 is_owner() { adb_sh dumpsys device_policy | grep "package=$PKG" > /dev/null; }
-not_owner() { ! is_owner; }
+not_owner() { adb_alive && ! is_owner; }
 unlocked() { [[ "$(lock_state)" == "NONE" ]]; }
-not_in_front() { ! in_front; }
+not_in_front() { adb_alive && ! in_front; }
 locked_and_home() { locked_in_front && home_is_ours; }
 # location_shut: `no_config_location` is in force, read as S7 reads its list.
 location_shut() {
@@ -167,10 +177,12 @@ location_shut() {
     python3 "$STUB" restrictions "$SMOKE_OUT/one-restriction.txt" \
         "$SMOKE_OUT/dumpsys-device_policy-now.txt" "$SMOKE_OUT/dumpsys-user-now.txt" > /dev/null
 }
-location_open() { ! location_shut; }
+location_open() { adb_alive && ! location_shut; }
 location_mode() { adb_sh settings get secure location_mode; }
 place_granted() { adb_sh dumpsys package "$PKG" | grep 'ACCESS_FINE_LOCATION: granted=true' > /dev/null; }
-place_not_granted() { ! place_granted; }
+place_not_granted() {
+    adb_sh dumpsys package "$PKG" | grep 'ACCESS_FINE_LOCATION: granted=false' > /dev/null && ! place_granted
+}
 # kill_shell: the process dies as it does when Android takes its memory back; `am
 # force-stop` would drop its alarms too. The system images are userdebug: `su 0` works.
 kill_shell() {
@@ -385,6 +397,7 @@ s10() {
     if wait_for 150 reading_quiet acked open_tablet 2 && wait_for 20 home_is_not_ours && kill_shell; then
         # Started again inside the window, the shell must not take Home back early.
         adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" > /dev/null
+        wait_for 30 in_front || bad+="the shell did not start again inside the window; "
         sleep 5
         home_is_not_ours || bad+="the shell started again inside the window took HOME back; "
         wait_for 20 unlocked || bad+="the shell started again inside the window locked it; "
@@ -413,7 +426,11 @@ retire_button() {
     BUTTON=$(python3 "$STUB" centre "$SMOKE_OUT/window.txt" "$(retire_words)")
 }
 mark_file() { echo "/data/user_de/0/$PKG/shared_prefs/kiosk_device.xml"; }
-mark_gone() { ! adb_sh su 0 cat "$(mark_file)" | grep 'name="retiring" value="true"' > /dev/null; }
+mark_gone() {
+    local kept
+    kept=$(adb_sh su 0 cat "$(mark_file)")
+    grep -q '<map' <<< "$kept" && ! grep -q 'name="retiring" value="true"' <<< "$kept"
+}
 
 # P-234 A2: «Зняти кіоск». First by the hand on the card, whole; then with the process
 # killed right after the mark was written, and the next start must finish it.
@@ -433,11 +450,14 @@ s9() {
     wait_for 60 reading_quiet acked retire_kiosk 1 || bad+="no ack «done»: $(reading acked retire_kiosk 1); "
     wait_for 30 not_owner || bad+="still the device owner; "
     wait_for 20 unlocked || bad+="lock task still $(lock_state); "
-    wait_for 20 home_is_not_ours || bad+="HOME still ours; "
+    wait_for 20 home_given_up || bad+="HOME still ours; "
     [[ "$(location_mode)" == "0" ]] || bad+="location still on ($(location_mode)); "
-    log "the permission while the process lives: $(place_granted && echo held || echo gone)"
-    adb_sh am force-stop "$PKG"
-    wait_for 60 place_not_granted || bad+="ACCESS_FINE_LOCATION still granted once the process has ended; "
+    log "the permission while the shell is in front: $(place_granted && echo held || echo gone)"
+    # As a person does it: Home, and nothing of the shell is left running. No force-stop.
+    adb_sh input keyevent KEYCODE_HOME > /dev/null
+    wait_for 20 not_in_front || bad+="the Home key did not leave the retired shell; "
+    wait_for 120 place_not_granted || bad+="ACCESS_FINE_LOCATION still granted two minutes after the shell was left; "
+    log "after Home: the process $(adb_sh pidof "$PKG" | grep . || echo ended)"
     dump package s9
 
     log "dpm again: $(adb_sh dpm set-device-owner "$PKG/$ADMIN")"
@@ -458,7 +478,9 @@ s9() {
         wait_for 60 not_owner || bad+="a retire cut short was not finished by the next start; "
         wait_for 20 mark_gone || bad+="the mark of the retire is still there; "
         wait_for 20 unlocked || bad+="after the cut: lock task $(lock_state); "
-        wait_for 20 home_is_not_ours || bad+="after the cut: HOME still ours; "
+        wait_for 20 home_given_up || bad+="after the cut: HOME still ours; "
+        adb_sh input keyevent KEYCODE_HOME > /dev/null
+        wait_for 20 not_in_front || bad+="after the cut: the Home key did not leave the shell; "
         cat "$SMOKE_OUT"/logcat-*.txt | grep 'an unfinished retire: still the owner false' > /dev/null \
             || bad+="logcat has no word of the unfinished retire; "
     else

@@ -615,11 +615,16 @@ key) can never replace a release one, nor the reverse.
 1. «Відкрити планшет на 10 хвилин» on the tablet's row → the order `open_tablet` on the
    shell's own route: the lock task and the status bar open, and an exact alarm relocks after
    the minutes asked (≤ 10). The restriction list stays on inside the window, but for the location
-   settings. **Home leaves the shell** («Т-14f», `core/OwnerActs.kt` `HomeDoor`, `OpenWindow`): the
-   shell drops its persistent HOME for the window, and only where Android then still leads Home back
-   to it, or would ask, is the system's launcher named instead. The end of the window, a reboot and
+   settings. **Home leaves the shell** («Т-14f», `core/OwnerActs.kt` `HomeDoor`, `OpenWindow`):
+   Android's bars are shown, the shell drops its persistent HOME, and only where Android then still
+   leads Home back to it, or would ask, is the system's launcher named instead. The end of the window, a reboot and
    an update take HOME back, switch location on again and shut its settings; a shell started again
-   inside the window leaves all three as the window has them.
+   inside the window leaves all three as the window has them, and leaves the lock task Android puts
+   a fresh start into by itself (`if_whitelisted`). **Android 14 needs two things more** (the smoke
+   on API 34, 24.12.2026): it adds a copy of the shell's HOME preference at every boot and removes one
+   copy at a time (`Settings.clearPersistentPreferredActivity`, fixed in Android 15), so the launcher's
+   preference outranks ours by its priority, and a shell that still gets the Home button in the window
+   or after «Зняти кіоск» passes it on to the launcher.
 2. With no server: seven taps on the version line of the «Немає зв'язку» card, then the
    service PIN → **the shell's own Wi-Fi card** (P-154 D1.1), never Android's Settings: «Wi-Fi
    цього планшета», «Назва мережі», «Пароль мережі», «Показати пароль», «Мережа прихована»,
@@ -643,12 +648,13 @@ key) can never replace a release one, nor the reverse.
    the other policies and gives up Device Owner, so a tablet can be retired — and the fleet
    rescued if the signing key is ever lost — without 110 factory resets. **The order** (P-234 A2,
    `Retire`, tested with a kill at every step): a mark in device-protected storage before the first
-   step, cleared after the last; every start that finds it, the activity's and the boot's, finishes
-   the retire and applies nothing. Home goes back to the launcher and location is switched off. The
+   step, cleared after the last; every start that finds it (the activity, the boot, the service, an
+   alarm) finishes the retire and applies nothing. Home goes back to the launcher and location is switched off. The
    location permission is handed back to its default state and never denied, because Android ends
    the process of an app whose permission is taken away, half-way through; from Android 13
-   `revokeSelfPermissionsOnKill` takes it once the process has ended by itself, below it the grant
-   stays and `/planshet` says where a hand removes it.
+   `revokeSelfPermissionsOnKill` takes it once the shell has been left with Home (its keep-alive
+   service stops with the retire, or it would hold the process and the permission for good), below it
+   the grant stays and `/planshet` says where a hand removes it.
 
 A window is timed on the boot clock (`elapsedRealtime`, `ELAPSED_REALTIME_WAKEUP`), never the
 wall clock, and remembers the boot it was opened in: setting the date back cannot stretch it,
@@ -702,8 +708,8 @@ a PIN set in door 1, then a restart from the power menu inside the window — th
 another, the other unit's id within two minutes, and which `via` saw it; 3 beside each of the four
 units, their ids written down; 4 a night on the screen plan, and what `ap` said in the dark; 5 in the
 ten-minute window, what the location switch and «Точність геолокації» show; 6 «Захист акумулятора» at
-its maximum holds about 80 %, and which `battery_status` the tablet sends then; 7 after «Зняти кіоск»,
-once the shell's process has ended, no location permission for it in the settings; 8 Home leaves the
+its maximum holds about 80 %, and which `battery_status` the tablet sends then; 7 after «Зняти кіоск»
+and Home, within two minutes no location permission for the shell in the settings; 8 Home leaves the
 shell inside the window and returns to it after the end.
 
 **The emulator smoke** («Т-14e», job `smoke` in `kiosk-android.yml`, `docs/ci.md`). Before the
@@ -725,7 +731,7 @@ is set by the owner — since Android 14 `dumpsys device_policy` prints `userRes
 they sit under «Device policy restrictions:» and «Device policy global restrictions:» in `dumpsys
 user`; S8 no `FATAL EXCEPTION` and no ANR for the package; S9 «Зняти кіоск» («Т-17a»): the order draws
 the card, a three-second hold on it ends with no Device Owner, another HOME, location off and, once
-the process has ended, no location permission; then the tablet is enrolled again, the mark of a retire
+Home has left the shell, no location permission; then the tablet is enrolled again, the mark of a retire
 is written, the process killed, and the next start finishes it; S10 door 1's window («Т-14f»): out of
 the lock task, the Home key leaves the shell, the location settings open, and after the end all of it
 back, also when the shell's process was killed inside the window. S10 runs before S9 and S8 last. For the smoke alone a debug build

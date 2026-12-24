@@ -10,7 +10,8 @@ private class Killed : RuntimeException()
 
 /**
  * A tablet as `DevicePolicyManager` leaves it: what is set stays set over a kill,
- * the oldest persistent preference wins, and a process that loses a granted
+ * the oldest persistent preference wins, Android's own memory of HOME (the role)
+ * follows the winner a moment later, and a process that loses a granted
  * permission would be ended by Android. [dieAfter] ends the process after that
  * many calls.
  */
@@ -37,7 +38,12 @@ private class FakeTablet(private val sdk: Int, val ours: HomeApp, private val ot
         calls += what
     }
 
+    private fun settleRole() {
+        preferences.firstOrNull()?.let { byItself = it }
+    }
+
     fun kill() {
+        settleRole()
         held -= goneAtKill
         goneAtKill.clear()
         calls.clear()
@@ -87,6 +93,11 @@ private class FakeTablet(private val sdk: Int, val ours: HomeApp, private val ot
     override fun preferHome(app: HomeApp) {
         call("prefer ${app.pkg}")
         preferences += app.pkg
+    }
+
+    override fun awaitHomeLeft() {
+        call("await the role")
+        settleRole()
     }
 
     override fun forgetHome(pkg: String) {
@@ -161,6 +172,15 @@ class OwnerActsTest {
     }
 
     @Test
+    fun `of two system launchers the one Android leads to stays`() {
+        val second = HomeApp("com.sec.android.app.easylauncher", "com.sec.Easy", 0, system = true)
+        val tablet = tablet(others = everybody + second).apply { byItself = second.pkg }
+        HomeDoor.handOver(ours, tablet)
+        assertEquals(second.pkg, tablet.currentHome())
+        assertEquals(emptyList<String>(), tablet.preferences)
+    }
+
+    @Test
     fun `a tablet with no launcher keeps ours`() {
         val tablet = tablet(others = listOf(fallback))
         HomeDoor.handOver(ours, tablet)
@@ -215,6 +235,7 @@ class OwnerActsTest {
         assertEquals(emptySet<String>(), tablet.restrictions.toSet(), name)
         assertEquals(emptySet<String>(), tablet.fixed.toSet(), name)
         assertEquals(emptyList<String>(), tablet.preferences.toList(), name)
+        assertEquals(launcher.pkg, tablet.currentHome(), "$name: Home leads to the launcher")
         tablet.kill()
         assertEquals(emptySet<String>(), tablet.held.toSet(), "$name: the permission once the process has ended")
     }

@@ -60,6 +60,8 @@ class ProvisioningActivity : Activity() {
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Kiosk.init(context)
+        // P-234 A2: an alarm can be the first start after a «Зняти кіоск» cut short.
+        if (Doors.finishRetire(context)) return
         when (intent.action) {
             ScreenController.ACTION_BOUNDARY -> {
                 ScreenController.evaluate(context)

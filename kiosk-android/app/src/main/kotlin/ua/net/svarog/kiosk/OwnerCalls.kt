@@ -1,6 +1,7 @@
 package ua.net.svarog.kiosk
 
 import android.app.admin.DevicePolicyManager
+import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import ua.net.svarog.kiosk.core.HomeApp
 import ua.net.svarog.kiosk.core.OwnerActs
@@ -35,9 +37,10 @@ class OwnerCalls(private val context: Context) : OwnerActs {
         } else {
             DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT
         }
-        var taken = false
-        Policies.step(permission) { taken = dpm.setPermissionGrantState(admin, pkg, permission, state) }
-        return taken
+        Policies.step(permission) {
+            if (!dpm.setPermissionGrantState(admin, pkg, permission, state)) Log.w(TAG, "$permission: Android said no")
+        }
+        return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     }
 
     override fun revokeOnKill(permissions: List<String>) {
@@ -78,15 +81,33 @@ class OwnerCalls(private val context: Context) : OwnerActs {
         context.packageManager.resolveActivity(HOME, PackageManager.MATCH_DEFAULT_ONLY)
             ?.activityInfo?.packageName?.takeIf { it != "android" }
 
+    /**
+     * Android 14 adds one more copy of a preference at every boot and drops one copy at a
+     * time (fixed in Android 15), so there ours outlives [forgetHome]. The launcher's
+     * therefore outranks ours, and its one more action makes it a filter of its own:
+     * dropping it never takes a copy of ours instead.
+     */
     override fun preferHome(app: HomeApp) {
         val home = IntentFilter(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             addCategory(Intent.CATEGORY_DEFAULT)
+            if (app.pkg != pkg) {
+                addAction(ACTION_LAUNCHER_FIRST)
+                priority = 1
+            }
         }
         Policies.step("persistent HOME ${app.pkg}") {
             dpm.addPersistentPreferredActivity(admin, home, ComponentName(app.pkg, app.activity))
         }
         Log.i(TAG, "HOME: ${app.pkg}")
+    }
+
+    override fun awaitHomeLeft() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val roles = context.getSystemService(RoleManager::class.java) ?: return
+        val until = SystemClock.elapsedRealtime() + HOME_ROLE_MS
+        while (roles.isRoleHeld(RoleManager.ROLE_HOME) && SystemClock.elapsedRealtime() < until) SystemClock.sleep(50)
+        Log.i(TAG, "the HOME role is still ours: ${roles.isRoleHeld(RoleManager.ROLE_HOME)}")
     }
 
     override fun forgetHome(pkg: String) {
@@ -113,6 +134,10 @@ class OwnerCalls(private val context: Context) : OwnerActs {
 
     companion object {
         private const val TAG = "PrometheyaKiosk"
+
+        /** The longest wait for the HOME role; the main thread stands meanwhile, once in a tablet's life. */
+        private const val HOME_ROLE_MS = 2_000L
+        private const val ACTION_LAUNCHER_FIRST = "ua.net.svarog.kiosk.LAUNCHER_FIRST"
         private val HOME = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
 
         fun ours(context: Context) = HomeApp(context.packageName, KioskActivity::class.java.name, 0, system = false)

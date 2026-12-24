@@ -182,6 +182,8 @@ object Doors {
             Policies.step("status bar open") { Policies.dpm(context).setStatusBarDisabled(Policies.admin(context), false) }
             OpenWindow.begin(Build.VERSION.SDK_INT, OwnerCalls.ours(context), OwnerCalls(context))
         }
+        // The Home button the window is for has to be seen.
+        Kiosk.activity?.dressSystemBars()
         armRelock(context, window.deadlineElapsedMs)
         return System.currentTimeMillis() + (window.deadlineElapsedMs - now)
     }
@@ -224,13 +226,24 @@ object Doors {
         if (!Policies.isOwner(context)) return
         Retire.run(Build.VERSION.SDK_INT, OwnerCalls.ours(context), OwnerCalls(context))
         Log.i("PrometheyaKiosk", "retired: still the owner ${Policies.isOwner(context)}")
+        letGo(context)
     }
 
     /** P-234 A2: true when the last process left a retire unfinished; it is finished here. */
     fun finishRetire(context: Context): Boolean {
         val found = Retire.finish(Build.VERSION.SDK_INT, OwnerCalls.ours(context), OwnerCalls(context))
-        if (found) Log.i("PrometheyaKiosk", "an unfinished retire: still the owner ${Policies.isOwner(context)}")
+        if (found) {
+            Log.i("PrometheyaKiosk", "an unfinished retire: still the owner ${Policies.isOwner(context)}")
+            letGo(context)
+        }
         return found
+    }
+
+    /** A retired shell is an ordinary app: no service holds its process, the bars are back, and Home leaves it. */
+    private fun letGo(context: Context) {
+        if (Policies.isOwner(context)) return
+        KeepAliveService.stop(context)
+        Kiosk.activity?.dressSystemBars()
     }
 
     private fun relockIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
