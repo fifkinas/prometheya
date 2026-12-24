@@ -7,17 +7,29 @@
 # one, so any change to a model silently failed to reach production. Alembic is
 # the source of truth now.
 #
-# The script distinguishes three cases so the factory never needs manual steps:
-#   1) the database has tables but no alembic_version -> a historical database
-#      created by create_all. Stamp it with the baseline and migrate.
-#   2) alembic_version holds a revision that is NOT in the current chain ->
-#      a leftover from the old migrations that were deleted along with the move
-#      to a new baseline. The schema itself is intact, so re-stamp and carry on.
-#   3) the database is empty or already managed by Alembic -> just upgrade.
+# The script tells five states apart and prints the one it found, as
+# `[PRESTART] state=... db=...`, on every start:
+#   empty             no schema yet -> upgrade from nothing.
+#   known             the database is at a revision of this image -> upgrade:
+#                     nothing at head, the missing migrations behind it.
+#   unstamped         a schema from before Alembic, with no version row ->
+#                     stamp the baseline, then upgrade.
+#   unknown-revision  the database is at a revision this image does NOT have ->
+#                     touch nothing, migrate nothing, start the application.
+#   stamp-lost        a modern schema whose version row is gone or says the
+#                     first revision -> the same, and name the repair.
 #
-# Case 2 took the factory down once: `alembic upgrade head` failed with
-# "Can't locate revision identified by ...", the container went into a restart
-# loop, and the backend never came up at all.
+# An unknown revision is never stamped again («И-19»). The migrations live in
+# the image, so a rollback after a deploy with a migration starts an image that
+# has never heard of the revision the database is at: the database is newer, and
+# nothing is wrong with it. This script used to call that a leftover of some
+# deleted migrations, stamp the first revision over it and replay the chain. The
+# replay dies on the first column that already exists, the stamp stays, and the
+# container restarts for ever: the rollback meant to save the plant stopped it.
+#
+# scripts/check_prestart_states.py proves every state on a real Postgres, in the
+# backend gate; the way out of the last two is docs/ci.md, "A rollback after a
+# migration", and docs/database.md, "When the stamp is lost".
 # =============================================================
 set -e
 
@@ -53,28 +65,35 @@ for attempt in range(30):
         time.sleep(2)
 PY
 
-# Decide whether the database needs re-stamping with the baseline.
-NEEDS_STAMP=$(python - <<'PY'
+# Which of the five states this is. Three words: the state, every row of
+# alembic_version, and those of them this image does not have ("-" for none).
+ANSWER=$(BASELINE_REV="$BASELINE_REV" python - <<'PY'
 import os
 import re
 from pathlib import Path
 
 from sqlalchemy import create_engine, inspect, text
 
+# The first thing a replay of the whole chain trips on: revision 5 adds this
+# column with a bare ADD COLUMN, and it is still there at head. A schema that has
+# it is far past the baseline, whatever alembic_version says.
+SENTINEL = ("material_transactions", "shift_id")
+
 url = (os.environ.get("MIGRATION_DATABASE_URL") or os.environ["DATABASE_URL"]).replace(
     "+asyncpg", "+psycopg"
 )
 engine = create_engine(url)
-tables = set(inspect(engine).get_table_names())
+inspector = inspect(engine)
+tables = set(inspector.get_table_names())
 
 # An empty alembic_version table is not enough to call the database managed:
 # even `alembic revision --autogenerate` creates it without writing a version.
-# So what matters is whether a ROW with a version is present.
-current = None
+# So what matters is whether a ROW with a version is present. Every row is read:
+# one this image does not have is enough to make it the older one.
+rows = []
 if "alembic_version" in tables:
     with engine.connect() as conn:
-        row = conn.execute(text("SELECT version_num FROM alembic_version")).first()
-        current = row[0] if row else None
+        rows = sorted(row[0] for row in conn.execute(text("SELECT version_num FROM alembic_version")))
 
 # Which revisions exist in this image at all.
 known = set()
@@ -82,43 +101,90 @@ for path in Path("alembic/versions").glob("*.py"):
     match = re.search(r"^revision(?::\s*str)?\s*=\s*['\"]([^'\"]+)['\"]", path.read_text(encoding="utf-8"), re.M)
     if match:
         known.add(match.group(1))
+unknown = [row for row in rows if row not in known]
+
+# A missing table means "no such column" here; get_columns() would raise.
+table, column = SENTINEL
+past_the_baseline = table in tables and column in {c["name"] for c in inspector.get_columns(table)}
 
 # Only stamp when the schema already exists: on an empty database that would
 # tell Alembic the tables had been created, and no migration would ever run.
-schema_exists = "workers" in tables
-
-if not schema_exists:
-    print("none")
-elif current is None:
-    print("fresh")
-elif current not in known:
-    # An orphaned revision from the deleted migrations.
-    print(f"orphan:{current}")
+if "workers" not in tables:
+    state = "empty"
+elif unknown:
+    state = "unknown-revision"
+elif past_the_baseline and rows in ([], [os.environ["BASELINE_REV"]]):
+    state = "stamp-lost"
+elif not rows:
+    state = "unstamped"
 else:
-    print("none")
+    state = "known"
+print(state, ",".join(rows) or "-", ",".join(unknown) or "-")
 PY
 )
+read -r STATE DB_ROWS UNKNOWN_ROWS <<EOF
+$ANSWER
+EOF
 
-case "$NEEDS_STAMP" in
-    fresh)
+# Spelled exactly so: the check after a deploy greps it, and a deploy is
+# finished only when it says `known` (docs/ci.md).
+echo "[PRESTART] state=${STATE} db=${DB_ROWS}"
+
+case "$STATE" in
+    unknown-revision)
+        echo "[PRESTART] The database is at revision ${DB_ROWS}, and this image does not have ${UNKNOWN_ROWS}: the database is newer than this image (a rollback, or an older build started on it), or it belongs to another branch."
+        echo "[PRESTART] Nothing is stamped and no migration runs. The application starts on the schema as it is; a route that needs what differs will fail."
+        echo "[PRESTART] A deploy that ends in this state is not finished, even when its run is green."
+        echo "[PRESTART] The way out is forward: deploy a build that contains revision ${UNKNOWN_ROWS}. Never re-run an older deploy, never stamp by hand. docs/ci.md, \"A rollback after a migration\"."
+        exec "$@"
+        ;;
+    stamp-lost)
+        SAYS="$DB_ROWS"
+        if [ "$SAYS" = "-" ]; then SAYS="nothing"; fi
+
+        # This image's own head, for the repair below. alembic prints a failure
+        # on stdout too, so its exit code counts and not only what it printed;
+        # and no failure here may stop the application from starting.
+        HEAD=""
+        HEADS_FAILED=""
+        HEADS=$(alembic heads) || HEADS_FAILED="yes"
+        NEWLINE='
+'
+        if [ -z "$HEADS_FAILED" ]; then
+            case "$HEADS" in
+                *"$NEWLINE"*) ;;
+                *) HEAD="${HEADS%% *}" ;;
+            esac
+        fi
+
+        echo "[PRESTART] The schema is far past the first revision, but alembic_version says ${SAYS}: the stamp was lost. Replaying every migration would fail, so none runs and the application starts on the schema as it is."
+        echo "[PRESTART] A deploy that ends in this state is not finished, even when its run is green: this start applied no migration."
+        if [ -n "$HEAD" ]; then
+            echo "[PRESTART] Repair ONLY when ${HEAD}, the head of this image, is the last revision this database reached: every migration of this image has run on it, and no newer build has run one since (no rolled-back deploy that carried a migration)."
+            echo "[PRESTART]   docker exec prometheya_backend alembic stamp --purge ${HEAD}"
+            echo "[PRESTART]   docker restart prometheya_backend"
+        else
+            HEADS_LINE=$(printf '%s' "$HEADS" | tr '\n' ' ')
+            echo "[PRESTART] This image names no single head (alembic heads printed: ${HEADS_LINE:-nothing}), so no repair command is printed."
+        fi
+        echo "[PRESTART] In every other case, and whenever you are not sure, stamp nothing and read docs/database.md, \"When the stamp is lost\"."
+        exec "$@"
+        ;;
+    unstamped)
         echo "[PRESTART] Existing database was created without Alembic -- stamping baseline ${BASELINE_REV}"
         alembic stamp "$BASELINE_REV"
         ;;
-    orphan:*)
-        OLD_REV="${NEEDS_STAMP#orphan:}"
-        echo "[PRESTART] The database holds revision ${OLD_REV}, which is not in the current migration chain."
-        echo "[PRESTART] That is a leftover from the old migrations. The schema is intact -- re-stamping baseline ${BASELINE_REV}."
-        # --purge specifically: a plain stamp first tries to locate the CURRENT
-        # revision in the chain and fails with the same "Can't locate revision".
-        # --purge empties alembic_version before writing the new marker.
-        alembic stamp --purge "$BASELINE_REV"
-        ;;
     *)
+        # `empty`, `known`, and an answer this script does not know.
         ;;
 esac
 
 echo "[PRESTART] Applying migrations..."
-alembic upgrade head
+if ! alembic upgrade head; then
+    echo "[PRESTART] FAILED: alembic upgrade head did not finish (its error is above). The upgrade is one transaction, so the upgrade itself changed nothing: none of its migrations is applied. If a deploy is running, it rolls back to the previous image by itself."
+    echo "[PRESTART] Do not stamp to get past it. Only when the error says that a column or a table already exists may the stamp be below the schema: docs/database.md, \"When the stamp is lost\"."
+    exit 1
+fi
 
 echo "[PRESTART] Done. Starting the application."
 exec "$@"
