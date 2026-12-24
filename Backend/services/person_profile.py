@@ -213,7 +213,8 @@ async def _foreman_today(
     """Who leads the person today: the owner of the shift their newest mark is in.
 
     A hidden foreman reads «приховано» below the stealth gate («Ж-15b»), as
-    the author of a mark does everywhere else; the id names nobody.
+    the author of a mark does everywhere else, and without his id: the id beside
+    the mask would say who it is on every page that names people («Ж-15c»).
     """
     today = now.astimezone(KYIV_TZ).date()
     rows = (
@@ -238,8 +239,8 @@ async def _foreman_today(
     ).scalar_one_or_none()
     if not name:
         return None
-    mask = await stealth_mask(db, viewer)
-    return {"id": foreman_id, "full_name": mask.author(name, foreman_id)}
+    shown = (await stealth_mask(db, viewer)).author(name, foreman_id)
+    return {"id": foreman_id if shown == name else None, "full_name": shown}
 
 
 def _task_count(norm_day: Mapping[str, Any] | None, task: str) -> int:

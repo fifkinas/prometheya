@@ -1159,7 +1159,8 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
     held_id = held.row.id if held is not None else -1
 
     res_logs = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
-    work_logs = res_logs.scalars().all()
+    # As his attendance above: a hidden person's output does not leave here either («Ж-15c»).
+    work_logs = [log for log in res_logs.scalars().all() if not mask.hides(log.worker_id)]
 
     # Notes other foremen left on the same date — «Усі, хто відмічає» see each
     # other's comments (owner decision). A flat list keyed by worker, not a

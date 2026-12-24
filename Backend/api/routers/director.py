@@ -37,7 +37,7 @@ from core.security import (
     permissions_for,
     viewing_as_of,
 )
-from core.stealth import authors_for, stealth_mask
+from core.stealth import authors_for, is_unknown_to, stealth_mask
 from core.timeutils import content_disposition, now_kyiv, today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Attendance, Shift, Worker
@@ -1702,6 +1702,10 @@ async def override_attendance(
     ).one_or_none()
     correction = None
     if row is not None:
+        if (await stealth_mask(db, current_user)).hides(row.worker_id):
+            # «Ж-15c»: a hidden person's mark is a mark nobody has, in the words
+            # `director_service.override_attendance` gives that one.
+            raise HTTPException(status_code=404, detail="Відмітку не знайдено")
         refuse_own_hours(current_user, row.worker_id)
         correction = await exported_day.pass_exported_day(
             db,
@@ -1727,9 +1731,17 @@ async def _worker_or_none(db: AsyncSession, worker_id: int | None) -> Worker | N
     return (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
 
 
-async def _worker_or_404(db: AsyncSession, worker_id: int) -> Worker:
+async def _worker_or_404(
+    db: AsyncSession, worker_id: int, reader: Worker, *, paid_by_name: bool = False
+) -> Worker:
+    """The person a day is written for; a hidden one is nobody below the stealth gate («Ж-15c»).
+
+    `paid_by_name`: the write «Оплати» offers. That screen names everybody it
+    pays to a holder of EXPORT_SALARY, so to him the person is known.
+    """
     worker = await _worker_or_none(db, worker_id)
-    if worker is None:
+    names_the_paid = paid_by_name and Permission.EXPORT_SALARY in permissions_for(reader)
+    if worker is None or (not names_the_paid and is_unknown_to(reader, worker)):
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
     return worker
 
@@ -1750,7 +1762,7 @@ async def override_day_attendance(
     re-opened the argument the director had just settled. A person no shift
     holds gets the mark in the actor's own shift («Х-8», 07.10.2026)."""
     refuse_own_hours(current_user, payload.worker_id)
-    worker = await _worker_or_404(db, payload.worker_id)
+    worker = await _worker_or_404(db, payload.worker_id, current_user, paid_by_name=True)
     if payload.target_date > today_kyiv():
         raise HTTPException(status_code=409, detail=OVERRIDE_FUTURE_REFUSAL)
     correction = await exported_day.pass_exported_day(
@@ -1823,7 +1835,7 @@ async def reset_worker_attendance(
 ):
     """«Скинути явку» for one person: every foreman sees them unmarked again."""
     refuse_own_hours(current_user, payload.worker_id)
-    worker = await _worker_or_404(db, payload.worker_id)
+    worker = await _worker_or_404(db, payload.worker_id, current_user)
     correction = await exported_day.pass_exported_day(
         db,
         payload.target_date,
