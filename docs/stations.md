@@ -730,7 +730,8 @@ checks the vendor's build); S7 every restriction `Restrictions.always(<sdk>, rel
 is set by the owner — since Android 14 `dumpsys device_policy` prints `userRestrictions: null` and
 they sit under «Device policy restrictions:» and «Device policy global restrictions:» in `dumpsys
 user`; S8 no `FATAL EXCEPTION` and no ANR for the package; S9 «Зняти кіоск» («Т-17a»): the order draws
-the card, a three-second hold on it ends with no Device Owner, another HOME, location off and, once
+the card, a three-second hold on it ends with no Device Owner, another HOME (on API 34 the resolver may
+still name the shell, there the Home key leaving it is the proof), location off and, once
 Home has left the shell, no location permission; then the tablet is enrolled again, the mark of a retire
 is written, the process killed, and the next start finishes it; S10 door 1's window («Т-14f»): out of
 the lock task, the Home key leaves the shell, the location settings open, and after the end all of it
