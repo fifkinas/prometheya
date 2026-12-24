@@ -181,6 +181,16 @@ kill_shell() {
     log "killed the shell's process $pid"
 }
 
+# shell_story <since>: what the shell and Android's own starter said of it, from the smoke's
+# clock <since> on, into the job's log: the artifact is not at hand where the log is.
+shell_story() {
+    log "the shell's own story since $1:"
+    cat "$SMOKE_OUT"/logcat-*.txt | awk -v since="$1" '$2 >= since' \
+        | grep -E "PrometheyaKiosk|(ActivityManager|ActivityTaskManager|LockTaskController|DevicePolicyManager).*$PKG" \
+        | tail -n 70 | cut -c1-260 | sed 's/^/  | /'
+}
+device_clock() { adb_sh date +%H:%M:%S; }
+
 # manifest <apk> <what>: read from the APK itself, never from a copy of the manifest.
 manifest() {
     "$TOOLS/apkanalyzer" manifest print "$1" | python3 -c '
@@ -359,7 +369,8 @@ window_says() {
     echo "lock $(lock_state), HOME $(home_now), location settings $(location_shut && echo shut || echo open)"
 }
 s10() {
-    local bad="" away=""
+    local bad="" away="" since
+    since=$(device_clock)
     control '{"command": "open_tablet", "minutes": 2}'
     wait_for 150 reading_quiet acked open_tablet 1 || bad+="the order was not taken: $(reading acked open_tablet 1); "
     wait_for 20 unlocked || bad+="lock task still $(lock_state) in the window; "
@@ -376,7 +387,7 @@ s10() {
         adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" > /dev/null
         sleep 5
         home_is_not_ours || bad+="the shell started again inside the window took HOME back; "
-        unlocked || bad+="the shell started again inside the window locked it; "
+        wait_for 20 unlocked || bad+="the shell started again inside the window locked it; "
         wait_for 210 window_closed_again || bad+="after a window with a killed process: $(window_says); "
     else
         bad+="the second window did not open, or its process was not killed: $(window_says); "
@@ -386,6 +397,7 @@ s10() {
         record S10 PASS "in the window: unlocked, HOME $away, the Home key leaves the shell, location settings open; after its end locked, in front, HOME ours, location settings shut; the same after a process killed inside it"
     else
         record S10 FAIL "$bad"
+        shell_story "$since"
     fi
 }
 
@@ -406,7 +418,8 @@ mark_gone() { ! adb_sh su 0 cat "$(mark_file)" | grep 'name="retiring" value="tr
 # P-234 A2: «Зняти кіоск». First by the hand on the card, whole; then with the process
 # killed right after the mark was written, and the next start must finish it.
 s9() {
-    local bad=""
+    local bad="" since
+    since=$(device_clock)
     place_granted || bad+="the location permission was not held before the retire; "
     [[ "$(location_mode)" != "0" ]] || bad+="location was off before the retire; "
     control '{"command": "retire_kiosk"}'
@@ -441,7 +454,7 @@ s9() {
         } > "$SMOKE_OUT/cut-retire.txt"
         "$ADB" push "$SMOKE_OUT/cut-retire.txt" /data/local/tmp/cut-retire.sh > /dev/null 2>&1
         log "the cut: $(adb_sh 'su 0 sh /data/local/tmp/cut-retire.sh; echo status $?')"
-        adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" > /dev/null
+        adb_sh am start -W -n "$PKG/$HOME_ACTIVITY" | sed 's/^/  am: /'
         wait_for 60 not_owner || bad+="a retire cut short was not finished by the next start; "
         wait_for 20 mark_gone || bad+="the mark of the retire is still there; "
         wait_for 20 unlocked || bad+="after the cut: lock task $(lock_state); "
@@ -456,6 +469,7 @@ s9() {
         record S9 PASS "retired by the hold: no device owner, HOME $(home_now), location off, the permission gone once the process ended; a retire cut short by a kill was finished by the next start"
     else
         record S9 FAIL "$bad"
+        shell_story "$since"
     fi
 }
 

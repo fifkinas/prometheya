@@ -127,7 +127,7 @@ class KioskActivity : Activity() {
         Kiosk.activity = this
         AccessPoint.inFront = true
         hideSystemBars()
-        if (!Kiosk.unlocked) enterLockTask()
+        if (Kiosk.unlocked) stayOutOfLockTask() else enterLockTask()
         showRetireCard()
         focusPage()
     }
@@ -396,6 +396,17 @@ class KioskActivity : Activity() {
         }
     }
 
+    /**
+     * «Т-14f»: a shell started anew inside door 1's window is locked by Android itself
+     * (`if_whitelisted` in the manifest), whatever [onResume] thinks. Android reports the
+     * lock a moment after the start, so the second look is a second later; past that,
+     * [guardLock] looks every 30 s.
+     */
+    private fun stayOutOfLockTask() {
+        leaveLockTask()
+        Kiosk.main.postDelayed({ if (Kiosk.unlocked) leaveLockTask() }, 1_000)
+    }
+
     fun leaveLockTask() {
         if (!inLockTask()) return
         try {
@@ -441,9 +452,9 @@ class KioskActivity : Activity() {
     }
 
     /**
-     * Every 30 s: a door past its time (its alarm lost or late) closes, and a
-     * tablet out of the lock task with no door open goes back into it -- whatever
-     * let it out.
+     * Every 30 s: a door past its time (its alarm lost or late) closes, a tablet
+     * out of the lock task with no door open goes back into it -- whatever let it
+     * out -- and one locked inside an open window leaves it.
      */
     private fun guardLock() {
         if (Kiosk.store.window.isStale(SystemClock.elapsedRealtime(), Kiosk.boot)) {
@@ -452,6 +463,9 @@ class KioskActivity : Activity() {
         } else if (!Kiosk.unlocked && !inLockTask() && Policies.inForce(this)) {
             Log.w(TAG, "out of the lock task with no door open: relocking")
             Doors.relock(this)
+        } else if (Kiosk.unlocked && inLockTask()) {
+            Log.w(TAG, "in the lock task inside an open window: leaving it")
+            leaveLockTask()
         }
     }
 
