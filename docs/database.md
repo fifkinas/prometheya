@@ -256,6 +256,15 @@ Where the crop itself comes from is not a database question, and it is in
 person-shaped mask, and the three landmarks read off it are what put the eye
 line at 41% of the frame.
 
+**A crop lands only on the photograph it was cut from** («Ж-16d», 24.12.2026). The
+squares are cut on a thread, outside the transaction, and an upload or a removal may
+commit meanwhile. `photo_service.set_photo_crop` writes them with one conditional
+UPDATE: `sha256(original)` equals the digest of the bytes that were cut, and
+`version` equals the one the page sent, when it sent one. No row matched is 409
+«Фото вже замінили або видалили. Відкрийте картку ще раз.», with nothing written and
+no journal line. No lock and no column: an upload that commits after the crop replaces
+the row whole. The editor prints the refusal in its own line and stays open.
+
 ## A box count and a label that is a list (`a7d2e4f81c93`)
 
 `battery_configs.units_per_box` is nullable on purpose and `battery_label_lines` is seeded empty on purpose — both are the same rule as everywhere else in this file: a migration may repair, it may not invent. What the columns mean, and why an empty value is an instruction rather than a gap, is in `docs/printing.md`.

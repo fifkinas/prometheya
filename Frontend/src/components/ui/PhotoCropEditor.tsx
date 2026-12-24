@@ -47,8 +47,11 @@ export interface PhotoCropEditorProps {
     initialCrop?: Crop | undefined;
     /** Whose face — shown in the title so a bulk session cannot lose track. */
     name: string;
-    isSaving?: boolean;
-    onSave: (crop: Crop) => void;
+    /**
+     * Resolves once the server took the crop, and the editor closes; rejects
+     * with the refusal, which the editor prints and stays open (invariant 29).
+     */
+    onSave: (crop: Crop) => Promise<unknown>;
 }
 
 /**
@@ -74,7 +77,6 @@ export const PhotoCropEditor: React.FC<PhotoCropEditorProps> = ({
     sourceUrl,
     initialCrop,
     name,
-    isSaving = false,
     onSave,
 }) => {
     // The picture's true dimensions, learned from the image once it loads.
@@ -83,6 +85,8 @@ export const PhotoCropEditor: React.FC<PhotoCropEditorProps> = ({
     const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
     const [crop, setCrop] = useState<Crop | null>(null);
     const [failed, setFailed] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
+    const [refusal, setRefusal] = useState<string | null>(null);
 
     const viewportRef = useRef<HTMLDivElement>(null);
     // The square's side on screen. Measured rather than assumed, and kept in
@@ -125,7 +129,30 @@ export const PhotoCropEditor: React.FC<PhotoCropEditorProps> = ({
         setNatural(null);
         setCrop(null);
         setFailed(false);
+        setRefusal(null);
     }
+
+    const close = () => {
+        setRefusal(null);
+        onClose();
+    };
+
+    const save = async (window: Crop) => {
+        setRefusal(null);
+        setIsSaving(true);
+        try {
+            await onSave(window);
+            close();
+        } catch (error) {
+            setRefusal(
+                error instanceof Error && error.message
+                    ? error.message
+                    : "Помилка з'єднання з сервером",
+            );
+        } finally {
+            setIsSaving(false);
+        }
+    };
 
     const onImageLoad = useCallback(
         (event: React.SyntheticEvent<HTMLImageElement>) => {
@@ -189,17 +216,19 @@ export const PhotoCropEditor: React.FC<PhotoCropEditorProps> = ({
     return (
         <Modal
             isOpen={isOpen}
-            onClose={onClose}
+            onClose={close}
             title="Кадрування фото"
             description={name}
             size="md"
             footer={
                 <div className="flex justify-end gap-2">
-                    <Button variant="ghost" onClick={onClose} disabled={isSaving}>
+                    <Button variant="ghost" onClick={close} disabled={isSaving}>
                         Скасувати
                     </Button>
                     <Button
-                        onClick={() => crop && onSave(fit(crop, natural?.w ?? 1, natural?.h ?? 1))}
+                        onClick={() =>
+                            crop && void save(fit(crop, natural?.w ?? 1, natural?.h ?? 1))
+                        }
                         isLoading={isSaving}
                         disabled={!crop || failed}
                     >
@@ -283,6 +312,12 @@ export const PhotoCropEditor: React.FC<PhotoCropEditorProps> = ({
                     <p className="m-0 text-xs text-ink-subtle">
                         Перетягніть фото, щоб обличчя опинилося в колі.
                     </p>
+
+                    {refusal && (
+                        <p role="alert" className="m-0 text-sm text-danger">
+                            {refusal}
+                        </p>
+                    )}
                 </div>
             )}
         </Modal>

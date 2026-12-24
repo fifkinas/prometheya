@@ -2700,6 +2700,9 @@ class PhotoCropIn(BaseModel):
     x: int = Field(ge=0)
     y: int = Field(ge=0)
     size: int = Field(ge=1)
+    # The photograph the window was drawn on («Ж-16d»). Optional for the pages
+    # loaded before it was sent; required not before 08.01.2027.
+    version: int | None = Field(default=None, ge=1)
 
 
 @router.patch("/workers/{worker_id}/photo/crop")
@@ -2718,7 +2721,11 @@ async def recrop_worker_photo(
     upload is the ladder, applied inside the service on the same rule.
     """
     data = await photo_service.set_photo_crop(
-        db, worker_id, photo_service.CropBox(x=body.x, y=body.y, size=body.size), current_user
+        db,
+        worker_id,
+        photo_service.CropBox(x=body.x, y=body.y, size=body.size),
+        current_user,
+        version=body.version,
     )
     hik_sync.wake(background_tasks)
     return {"status": "success", "data": data}

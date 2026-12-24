@@ -305,12 +305,12 @@ export default function RegisterWorkerPanel({
 
     // The same act as the card's «Кадрування», an hour earlier: the server
     // centres the face on its own reading of the silhouette, and this list is
-    // where HR is already looking at the result. The editor closes on save and
-    // the toast reports the outcome — the row keeps showing the old frame for
-    // the second the request takes, which is the truth.
+    // where HR is already looking at the result. The editor closes once the
+    // server took the crop, and prints a refusal itself; the row keeps showing
+    // the old frame until then, which is the truth.
     const recrop = useMutation({
-        mutationFn: ({ id, box }: { id: number; box: PhotoCrop }) =>
-            adminApi.recropWorkerPhoto(id, box),
+        mutationFn: ({ id, box, version }: { id: number; box: PhotoCrop; version: number }) =>
+            adminApi.recropWorkerPhoto(id, box, version),
         onSuccess: (result, { id }) => {
             setPhotoState((prev) => ({
                 ...prev,
@@ -319,7 +319,8 @@ export default function RegisterWorkerPanel({
             refetchEverywhere();
             toast.success('Кадр збережено');
         },
-        onError: (e: Error) => toast.error(e.message || "Помилка з'єднання з сервером", 6000),
+        // Another photograph may be on the card by now («Ж-16d»).
+        onError: refetchEverywhere,
     });
 
     const { data: directory, isLoading: specsLoading } = useQuery({
@@ -822,11 +823,13 @@ export default function RegisterWorkerPanel({
                             sourceUrl={workerPhotoSourceUrl(cropping.id, saved.version)}
                             initialCrop={saved.crop}
                             name={cropping.full_name}
-                            isSaving={recrop.isPending}
-                            onSave={(box) => {
-                                recrop.mutate({ id: cropping.id, box });
-                                setCropping(null);
-                            }}
+                            onSave={(box) =>
+                                recrop.mutateAsync({
+                                    id: cropping.id,
+                                    box,
+                                    version: saved.version,
+                                })
+                            }
                         />
                     );
                 })()}
