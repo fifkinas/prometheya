@@ -59,6 +59,7 @@ from core.logger import logger
 from core.permissions import Permission
 from core.role_registry import management_roles
 from core.security import permissions_for
+from core.stealth import is_unknown_to
 from core.timeutils import now_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
@@ -897,7 +898,12 @@ async def worker_checklists(
     A MANAGE_ACCESSES holder reads them whole; anybody else reads only the
     steps assigned to them, and an empty list when there are none — so the
     card can ask for every person it opens without a refusal to explain.
+    A hidden leaver below the stealth gate is that empty list too («Ж-15c»):
+    the route is about one person, and a row «приховано» answered that the
+    number is somebody's. `checklists`, the worklist, keeps the row.
     """
+    if is_unknown_to(viewer, await db.get(Worker, worker_id)):
+        return []
     rows = await db.execute(
         select(Offboarding)
         .where(Offboarding.worker_id == worker_id)

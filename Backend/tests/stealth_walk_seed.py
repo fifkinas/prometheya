@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from core import home_session
 from core.permissions import Permission
 from core.printer_registry import UNIT_QR_KIND, refresh_printers
+from core.redis_client import redis_client
 from core.role_registry import EXTERNAL_ONLY_PERMISSIONS, refresh_roles
 from core.security import create_kiosk_token
 from core.serials import mint_serial
@@ -39,6 +40,7 @@ from database.models import (
     Attendance,
     AttendanceHistory,
     AttendanceReset,
+    AuthSettings,
     BatteryConfig,
     BatteryNorm,
     BatteryRename,
@@ -188,6 +190,7 @@ class Seed:
     async def plant(self) -> Plant:
         await refresh_roles(self.db)
         await refresh_specs(self.db)
+        await clear_budgets()
         await self.cast()
         await self.catalogue()
         await self.floor()
@@ -205,12 +208,6 @@ class Seed:
         await self.db.commit()
         await refresh_printers(self.db)
         return self.out
-
-    async def unhide(self, *names: str) -> None:
-        """The same people, no longer hidden: the control of a door only a table opens."""
-        ids = [self.out.ids[name] for name in names]
-        await self.db.execute(update(Worker).where(Worker.id.in_(ids)).values(is_hidden=False))
-        await self.db.commit()
 
     async def add(self, name: str, row: Any) -> Any:
         """The row, and its id under the name the path tables know it by."""
@@ -284,7 +281,16 @@ class Seed:
                 archive_reason="dismissed",
                 **welder,
             ),
-            "seen": await make("worker", full_name="Видимий Петро Ілліч", **welder),
+            # He signs in from home too: a door management has no key to.
+            "seen": await make(
+                "worker",
+                full_name="Видимий Петро Ілліч",
+                tg_chat_id="1000001",
+                home_password_hash="walk",
+                home_password_set_at=self.now - timedelta(minutes=1),
+                home_password_chat_id="1000001",
+                **welder,
+            ),
             "below": await make(
                 "hr", full_name="Нижча Ольга Петрівна", granted_permissions=all_rights(4)
             ),
@@ -359,6 +365,7 @@ class Seed:
                 kind="model3d",
                 content=MODEL,
                 content_type="model/gltf-binary",
+                content_encoding="gzip",
                 byte_size=len(MODEL),
                 sha256=hashlib.sha256(MODEL).hexdigest(),
                 uploaded_by_name=SCRIBE,
@@ -948,6 +955,7 @@ class Seed:
             ("ask_pay", "marker", "payout", False),
             ("ask_bug", "marker", "bug", False),
             ("ask_below", "below", "other", True),
+            ("ask_seen", "seen", "other", True),
         ):
             ask = await self.add(
                 name,
@@ -1067,9 +1075,13 @@ class Seed:
             ProductionOrderDraft(
                 owner_id=self.person("below"),
                 token=DRAFT_TOKEN,
-                payload={"customer": "Замовник", "lines": []},
+                payload={"customer": "Замовник", "due": "", "lines": []},
             ),
-            ProductionOrderDraft(owner_id=scribe["id"], token="walk-scribe", payload={"lines": []}),
+            ProductionOrderDraft(
+                owner_id=scribe["id"],
+                token="walk-scribe",
+                payload={"customer": "", "due": "", "lines": []},
+            ),
         )
         for name, kind, on_truck in (("file_id", "invoice", None), ("ttn_id", "waybill", truck.id)):
             await self.add(
@@ -1312,6 +1324,11 @@ class Seed:
     # -- the cookies --------------------------------------------------------
 
     async def sign_in(self) -> None:
+        await self.db.execute(
+            pg_insert(AuthSettings)
+            .values(id=1, home_login_enabled=True)
+            .on_conflict_do_update(index_elements=["id"], set_={"home_login_enabled": True})
+        )
         for name, person in self.people.items():
             self.out.ids[name] = person.id
             self.out.codes[name] = person.unique_code
@@ -1321,8 +1338,22 @@ class Seed:
         kiosk = create_kiosk_token(table=self.out.rows["code"])
         self.out.cookies["kiosk"] = {"Cookie": f"kiosk_token={kiosk}"}
         self.out.cookies["agent"] = {"Authorization": f"Bearer {AGENT_KEY}"}
-        home = await home_session.open_home_session(self.db, self.people["below"], a_request())
+        home = await home_session.open_home_session(self.db, self.people["seen"], a_request())
         self.out.cookies["home"] = {"Cookie": f"home_code={home.token}"}
+
+
+async def clear_budgets() -> None:
+    """Every request of the walk comes from one address: no budget is its subject."""
+    for spent in ("rl:*", f"dev:flood:{MARKER_ID}"):
+        async for key in redis_client.scan_iter(spent):
+            await redis_client.delete(key)
+
+
+async def unhide(db, plant: Plant, *names: str) -> None:
+    """The same people, no longer hidden: the control of a door only a table opens."""
+    ids = [plant.ids[name] for name in names]
+    await db.execute(update(Worker).where(Worker.id.in_(ids)).values(is_hidden=False))
+    await db.commit()
 
 
 def a_request() -> Any:
