@@ -375,7 +375,7 @@ second pass «Т-14a-2» (P-154 block D, 17.11.2026) — **no tablet has run it 
   minSdk 28, target 34, one activity, `androidx.webkit` and nothing else. The pure logic —
   the plan clock, the message codec, the PIN door, the scanner test and its counters, the
   origin check and the load gate, the update offer, the restriction list, the floors, the
-  Wi-Fi card's state machine and the orders client — is the plain-Kotlin module
+  Wi-Fi card's state machine, the corner's seven taps and the orders client — is the plain-Kotlin module
   `kiosk-android/core`, tested on the JVM with no Android. The CI job is
   `.github/workflows/kiosk-android.yml` (`docs/ci.md`).
 - **The lock is Android's own.** The app is the Device Owner (`.AdminReceiver`), the lock-task
@@ -440,6 +440,10 @@ second pass «Т-14a-2» (P-154 block D, 17.11.2026) — **no tablet has run it 
 - **When things go wrong.** A failed main-frame load (a network error, an SSL error, a 5xx
   such as a deploy's 502) draws the native card «Немає зв'язку із сервером» with «Пробую ще
   раз о HH:MM:SS», retrying after 5 s, 15 s, then every 60 s; a tap on that line retries now.
+  **After one good load a lost server is no failed load**: the site's own service worker answers
+  `/station` from its cache, so the page comes up, says itself that it has no connection, and this
+  card is not drawn (A13-1, 24.12.2026). The card is for a tablet that never loaded the page and for
+  a broken certificate; the way to the Wi-Fi card is the corner (door 2 below).
   A renderer that dies is rebuilt. Five minutes without `alive` reload the page — armed only
   once the page has ever sent `alive`, so today's page, which does not know the shell, is
   never reloaded by it. The same 30-second watchdog relocks a door past its window and a
@@ -496,8 +500,11 @@ tablet the shell does not own:
   (null below Android 12), `loc_on` the tablet's location switch.
 - **The server** takes `ap` and `battery_status` in any shape, stores neither and answers as before:
   «Т-17b» is their reader. Until then `services/tablet_shell.note_access_point` writes one info line
-  when a tablet's (`state`, `via`, `id`, `grant`, `loc_on`) differs from the last this process saw
-  for it («[ПРИСТРОЇ] tablet … access point: …»), never one per beat; «Т-17b» removes it.
+  when a tablet's (`state`, `via`, `id`, `grant`, `loc_on`) or its `battery_status` differs from the
+  last this process saw for it («[ПРИСТРОЇ] tablet … access point: … battery_status=…»), never one per
+  beat. A place gone (`access point: none`) or back and a kept one that passes an hour (`age`) are
+  changes too, so a night can be read from the log. A failed deploy prints the backend's last 80
+  lines without these (`deploy.yml`). «Т-17b» removes the line.
 
 `unlock` and `retire` left the codec in «Т-14a-2» (P-154 D2.1): any other call, those two
 included, is `unknown_call`.
@@ -615,17 +622,24 @@ key) can never replace a release one, nor the reverse.
 1. «Відкрити планшет на 10 хвилин» on the tablet's row → the order `open_tablet` on the
    shell's own route: the lock task and the status bar open, and an exact alarm relocks after
    the minutes asked (≤ 10). The restriction list stays on inside the window, but for the location
-   settings. **Home leaves the shell** («Т-14f», `core/OwnerActs.kt` `HomeDoor`, `OpenWindow`):
-   Android's bars are shown, the shell drops its persistent HOME, and only where Android then still
-   leads Home back to it, or would ask, is the system's launcher named instead. The end of the window, a reboot and
-   an update take HOME back, switch location on again and shut its settings; a shell started again
-   inside the window leaves all three as the window has them, and leaves the lock task Android puts
-   a fresh start into by itself (`if_whitelisted`). **Android 14 needs two things more** (the smoke
-   on API 34, 24.12.2026): it adds a copy of the shell's HOME preference at every boot and removes one
-   copy at a time (`Settings.clearPersistentPreferredActivity`, fixed in Android 15), so the launcher's
-   preference outranks ours by its priority, and a shell that still gets the Home button in the window
-   or after «Зняти кіоск» passes it on to the launcher.
-2. With no server: seven taps on the version line of the «Немає зв'язку» card, then the
+   settings. **Home leaves the shell** («Т-14f», `KioskActivity.passHomeOn`): Android's bars are shown,
+   and the shell, still the persistent HOME, hands every press of the button on to the system's
+   launcher. HOME itself is never given away in the window, on any Android: a tablet restarted inside
+   it would otherwise show Android's desktop, unlocked, until the shell's boot receiver ran (24.12.2026).
+   The end of the window, a reboot and an update switch location on again and shut its settings; a
+   shell started again inside the window leaves the location settings open as the window has them and
+   switches location itself on again, and it leaves the lock task Android puts a fresh start into by
+   itself (`if_whitelisted`). **Only «Зняти кіоск» names the launcher** (`core/OwnerActs.kt`
+   `HomeDoor.handOver`), where Android still leads Home back to the shell or would ask. **Android 14 needs
+   one thing more there** (the smoke on API 34, 24.12.2026): it adds a copy of the shell's HOME preference
+   at every boot and removes one copy at a time (`Settings.clearPersistentPreferredActivity`, fixed in
+   Android 15), so the launcher's preference outranks ours by its priority, and a retired shell that
+   still gets the Home button passes it on.
+2. With no server: **seven quick taps in the screen's top left corner**, over any page (A13-1,
+   `core/CornerTaps.kt`: a square of 96 dp, three seconds, a tap elsewhere starts the count again;
+   nothing is drawn there, and the first six taps reach the page). They open the PIN box over the page,
+   and «Скасувати» gives the page back. The version line of the «Немає зв'язку» card opens the same box
+   by seven taps. Then the
    service PIN → **the shell's own Wi-Fi card** (P-154 D1.1), never Android's Settings: «Wi-Fi
    цього планшета», «Назва мережі», «Пароль мережі», «Показати пароль», «Мережа прихована»,
    «Підключити», «Закрити». WPA2-PSK, added by `addNetworkPrivileged` (Android 12+) or
@@ -637,7 +651,8 @@ key) can never replace a release one, nor the reverse.
    its name: the plant's own name typed with a wrong password overwrites the working entry,
    and typing the right password again is the repair. The PIN is checked against the
    record the shell's own route last delivered; five wrong tries close the door for five
-   minutes, each next five double it (to ≈ 3½ days at most), the count survives a restart. No
+   minutes, each next five double it (to ≈ 3½ days at most), the count survives a restart. A PIN whose
+   check ends after its box was closed opens nothing. No
    PIN ever set on the site — the door does not open. A found PIN can take one tablet off the
    plant's network and nothing else; the same door brings it back.
 3. «Зняти кіоск» → the order `retire_kiosk` → a native card over the page (P-154 D2.3) with
@@ -710,7 +725,10 @@ units, their ids written down; 4 a night on the screen plan, and what `ap` said 
 ten-minute window, what the location switch and «Точність геолокації» show; 6 «Захист акумулятора» at
 its maximum holds about 80 %, and which `battery_status` the tablet sends then; 7 after «Зняти кіоск»
 and Home, within two minutes no location permission for the shell in the settings; 8 Home leaves the
-shell inside the window and returns to it after the end.
+shell inside the window and returns to it after the end; 9 restarted from the power menu inside the
+window, the tablet comes up with the shell and never shows Android's desktop; 10 with the router's Wi-Fi
+off, seven taps in the top left corner open the PIN box over the page, and the Wi-Fi card joins a network;
+11 «Перезапустити USB», the shell killed within its two seconds, and the scanner reads after the start.
 
 **The emulator smoke** («Т-14e», job `smoke` in `kiosk-android.yml`, `docs/ci.md`). Before the
 shell meets a tablet, every push runs the debug APK on Android's emulator, API 34 and 35, against a
@@ -734,8 +752,14 @@ the card, a three-second hold on it ends with no Device Owner, another HOME (on 
 still name the shell, there the Home key leaving it is the proof), location off and, once
 Home has left the shell, no location permission; then the tablet is enrolled again, the mark of a retire
 is written, the process killed, and the next start finishes it; S10 door 1's window («Т-14f»): out of
-the lock task, the Home key leaves the shell, the location settings open, and after the end all of it
-back, also when the shell's process was killed inside the window. S10 runs before S9 and S8 last. For the smoke alone a debug build
+the lock task, HOME still the shell's, the Home key leads to the launcher, the location settings open, and
+after the end all of it back, also when the shell's process was killed inside the window; `adb reboot`
+inside a third window with the launcher in front brings up the shell alone, locked, and the launcher is
+never started; S11 door 2 over a loaded page (A13-1): the stub's page is kept by a service worker of its
+own, the stub stops answering, the shell started again shows the page from that cache and no card, seven
+taps in the corner open the PIN box, «Скасувати» gives the page back (`http://10.0.2.2` is no secure
+context, so the step names it one in `/data/local/tmp/webview-command-line`, which a WebView reads on a
+userdebug system only). S10 and S11 run before S9 and S8 last. For the smoke alone a debug build
 takes `-PkioskOrigin=http://10.0.2.2:<port>`, the one cleartext origin (`Origin.parse`,
 `src/debug/res/xml/network_security_emulator.xml`); the release build ignores the property, and job
 `shell` fails if its origin, versionCode or network-security file moves. **Not provable there**, so

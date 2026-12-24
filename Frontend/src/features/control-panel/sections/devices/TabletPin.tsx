@@ -10,7 +10,8 @@ import { pinStateLine } from './words';
 
 /**
  * «Сервісний PIN планшетів» (P-154 D5): the PIN that opens a tablet's offline
- * door — seven taps on the «Немає зв'язку» card — to the shell's own Wi-Fi card.
+ * door — seven taps in the screen's top left corner, over any page, or on the
+ * «Немає зв'язку» card's version line — to the shell's own Wi-Fi card.
  *
  * In the page, never in a modal, and MANAGE_SYSTEM only, as the server's route
  * is. The page never sees the record: the state line says when and by whom.
