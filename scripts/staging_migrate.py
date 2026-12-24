@@ -25,8 +25,12 @@ why it holds no backend and no bot.
     python scripts/staging_migrate.py --keep      # rehearse, leave it standing
 
 Run from the repo root. Exits non-zero if the migration fails, and also if it
-succeeds while losing rows -- an upgrade that "worked" and emptied a table is
-the failure this whole exercise is looking for.
+succeeds while losing rows -- an upgrade that "worked" and emptied a table, or
+dropped one that held rows, is the failure this whole exercise is looking for.
+
+**No live password is read or passed** («И-19», finding A14-14). The dump runs
+inside the database's own container, as the user and on the database its own
+environment names, over the socket, which asks for no password.
 
 **The copy is guarded like the original** («M2-21b», finding F22). The staging
 superuser's password is minted for each run (`secrets.token_urlsafe`) into a
@@ -145,25 +149,19 @@ def in_staging(*argv: str) -> list[str]:
     ]
 
 
-def prod_credentials() -> tuple[str, str, str]:
-    """(user, password, dbname) for the live database, from Backend/.env."""
-    env_path = ROOT / "Backend" / ".env"
-    if not env_path.is_file():
-        die(f"{env_path} not found -- run this on the machine that runs the plant")
+def live_dump_command() -> list[str]:
+    """`pg_dump` of the live database, run inside its own container.
 
-    values: dict[str, str] = {}
-    for raw in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        values[key.strip()] = value.strip().strip('"').strip("'")
-
-    wanted = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
-    missing = [key for key in wanted if not values.get(key)]
-    if missing:
-        die(f"Backend/.env is missing {', '.join(missing)}")
-    return values["POSTGRES_USER"], values["POSTGRES_PASSWORD"], values["POSTGRES_DB"]
+    `$POSTGRES_USER` and `$POSTGRES_DB` are the container's own, expanded by the
+    shell in there, and the socket asks for no password: the live one is not
+    read here and stands on no command line, where `ps` shows it to every
+    account of the server.
+    """
+    return [
+        "docker", "exec", "-i", PROD_CONTAINER,
+        "sh", "-c", 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"', "sh",
+        *PG_DUMP_FLAGS,
+    ]
 
 
 def container_is_running(name: str) -> bool:
@@ -284,22 +282,12 @@ def dump_production(dump_path: Path, supplied: Path | None) -> None:
         print(f"   {size / 1_048_576:.1f} MB")
         return
 
-    user, password, dbname = prod_credentials()
-    step(f"Dumping the live database ({dbname})")
+    step(f"Dumping the live database (out of {PROD_CONTAINER})")
     if not container_is_running(PROD_CONTAINER):
         die(f"{PROD_CONTAINER} is not running -- there is nothing to copy")
 
     with dump_path.open("wb") as handle:
-        dumped = subprocess.run(
-            [
-                "docker", "exec", "-i",
-                "-e", f"PGPASSWORD={password}",
-                PROD_CONTAINER,
-                "pg_dump", "-U", user, "-d", dbname, *PG_DUMP_FLAGS,
-            ],
-            stdout=handle,
-            stderr=subprocess.PIPE,
-        )
+        dumped = subprocess.run(live_dump_command(), stdout=handle, stderr=subprocess.PIPE)
     if dumped.returncode != 0:
         die(f"pg_dump failed: {dumped.stderr.decode(errors='replace').strip()[:400]}")
 
@@ -385,22 +373,25 @@ def report(
 
     if added:
         print(f"   new tables {', '.join(added)}")
-    if removed:
-        print(f"   dropped    {', '.join(removed)}")
+    for name in removed:
+        print(f"   dropped    {name} ({before[name]} rows)")
     for name in moved:
         marker = "LOST" if after[name] < before[name] else "  +="
         print(f"   {marker}  {name}: {before[name]} -> {after[name]}")
     if not moved and not added and not removed:
         print("   no row counts moved -- a schema-only change")
 
-    lost = [name for name in moved if after[name] < before[name]]
+    # A dropped table takes its rows with it, so it counts as one that shrank to
+    # nothing. An empty one loses nothing.
+    lost = [name for name in sorted(before) if after.get(name, 0) < before[name]]
     if lost:
-        total = sum(before[name] - after[name] for name in lost)
+        total = sum(before[name] - after.get(name, 0) for name in lost)
         print(
             f"\n  {total} real rows would disappear from {', '.join(lost)}.\n"
             "  That may be exactly right -- a repair migration deletes what it cannot\n"
-            "  fix -- but it is a decision, not a detail, and it belongs before the\n"
-            "  deploy rather than after it.",
+            "  fix, and a table can be dropped or renamed on purpose -- but it is a\n"
+            "  decision, not a detail, and it belongs before the deploy rather than\n"
+            "  after it.",
             file=sys.stderr,
         )
         return 1

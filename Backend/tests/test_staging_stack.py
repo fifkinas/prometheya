@@ -189,7 +189,12 @@ def test_the_password_is_new_every_run_and_only_its_owner_reads_it(tmp_path):
 
 
 class _Docker:
-    """Stands in for every `docker` call of one rehearsal and records it."""
+    """Stands in for every `docker` call of one rehearsal and records it.
+
+    Every call succeeds and says nothing, but for two things a run that dumps
+    the live database needs: the live container is running, and a command whose
+    output goes into a file writes one line there. No staging container exists.
+    """
 
     def __init__(self) -> None:
         self.calls: list[tuple[list[str], dict]] = []
@@ -197,7 +202,14 @@ class _Docker:
     def __call__(self, argv, **kwargs):
         self.calls.append((list(argv), kwargs))
         text = kwargs.get("text") or kwargs.get("encoding")
-        return subprocess.CompletedProcess(argv, 0, "" if text else b"", "" if text else b"")
+        said = ""
+        if argv[:2] == ["docker", "ps"] and "name=^prometheya_postgres$" in argv:
+            said = "prometheya_postgres\n"
+        if hasattr(kwargs.get("stdout"), "write"):
+            kwargs["stdout"].write(b"SELECT 1;\n")
+        return subprocess.CompletedProcess(
+            argv, 0, said if text else said.encode(), "" if text else b""
+        )
 
     def argvs(self) -> list[list[str]]:
         return [argv for argv, _ in self.calls]
@@ -277,3 +289,67 @@ def test_a_failed_rehearsal_still_takes_the_copy_down(monkeypatch, tmp_path):
         module.main(["--from-dump", str(dump), "--no-build"])
     assert stopped.value.code == 1
     assert docker.argvs()[-1][-2:] == ["down", "-v"]
+
+
+# --------------------------------------------------------------------------
+# «И-19»: the live password is never read, a dropped table is lost rows
+# --------------------------------------------------------------------------
+
+
+def test_the_live_dump_neither_reads_nor_passes_the_live_password(monkeypatch, tmp_path):
+    """
+    A14-14: `-e PGPASSWORD=<value>` stood on a command line, where `ps` shows it
+    to every account of the server. The dump now runs through the container's own
+    socket, as the user and on the database its own environment names.
+
+    ROOT is pointed at a folder of this test before `main` runs. That is a safety
+    rule: were the script ever to read `Backend/.env` again, it finds the canary
+    here and never a real password.
+    """
+    canary = "canary-of-the-live-password"
+    env_file = tmp_path / "Backend" / ".env"
+    env_file.parent.mkdir()
+    env_file.write_text(
+        f"POSTGRES_USER=live\nPOSTGRES_PASSWORD={canary}\nPOSTGRES_DB=live_db\n", encoding="utf-8"
+    )
+    module = _script()
+    docker = _Docker()
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module.subprocess, "run", docker)
+
+    assert module.main(["--no-build", "--secret-dir", str(tmp_path / "run")]) == 0
+
+    for argv, kwargs in docker.calls:
+        assert not any(canary in part for part in argv), argv
+        assert not any(canary in value for value in (kwargs.get("env") or {}).values()), argv
+        if "prometheya_postgres" in argv:
+            assert not any("PGPASSWORD" in part for part in argv), argv
+
+    dumps = [argv for argv in docker.argvs() if any("pg_dump" in part for part in argv)]
+    assert len(dumps) == 1 and "prometheya_postgres" in dumps[0]
+    assert any('-U "$POSTGRES_USER" -d "$POSTGRES_DB"' in part for part in dumps[0])
+    assert tuple(dumps[0][-len(module.PG_DUMP_FLAGS) :]) == module.PG_DUMP_FLAGS
+
+
+def test_a_dropped_table_that_held_rows_is_lost_rows(capsys):
+    """A8-7: 900 rows went with their table and the rehearsal said 0."""
+    assert _script().report({"x": 900}, {}, "a", "b", 1.0) == 1
+    said = capsys.readouterr()
+    assert "dropped    x (900 rows)" in said.out
+    assert "900 real rows would disappear from x" in said.err
+
+
+def test_a_dropped_empty_table_loses_nothing(capsys):
+    assert _script().report({"x": 0}, {}, "a", "b", 1.0) == 0
+    said = capsys.readouterr()
+    assert "dropped    x" in said.out
+    assert said.err == ""
+
+
+def test_a_table_that_shrank_is_still_lost_rows(capsys):
+    assert _script().report({"x": 5}, {"x": 3}, "a", "b", 1.0) == 1
+    assert "LOST  x: 5 -> 3" in capsys.readouterr().out
+
+    # Both at once: one total and both names.
+    assert _script().report({"x": 5, "y": 7}, {"x": 3}, "a", "b", 1.0) == 1
+    assert "9 real rows would disappear from x, y" in capsys.readouterr().err
