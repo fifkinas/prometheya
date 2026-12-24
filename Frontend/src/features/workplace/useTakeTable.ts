@@ -17,8 +17,8 @@ import { authKeys, productionKeys } from '@/api/queryKeys';
  * arrives, not whoever the phone showed, so the table is read again before the
  * dialog opens and again before the displacing `/bind` goes out; if the person
  * changed in between, nothing is sent and the dialog shows the new name
- * (review of «З-5», 11.09.2026). The id of the person shown goes with the
- * request, and the server refuses to release anybody else.
+ * (review of «З-5», 11.09.2026). The sitting shown goes with the request
+ * (`seat_id`, «Ж-15c»), and the server refuses to release anybody else.
  *
  * Every read goes through the query cache under the table's own key, so a
  * screen that already reads the table (the sticker page's card) sees the
@@ -71,8 +71,8 @@ interface TakeTableOptions {
 
 interface Asked {
     code: string;
-    /** The worker the dialog was opened for; a poll that brings back somebody else says so. */
-    seenId: number;
+    /** The sitting the dialog was opened for; a poll that brings back another says so. */
+    seenSeat: number;
 }
 
 export function useTakeTable({ isMine, onBound }: TakeTableOptions) {
@@ -102,7 +102,7 @@ export function useTakeTable({ isMine, onBound }: TakeTableOptions) {
     });
 
     const bindMutation = useMutation({
-        /** `false`: take a free table. A number: displace that person, and only them. */
+        /** `false`: take a free table. A sitting's id: displace that person, and only them. */
         mutationFn: ({ code, displace }: { code: string; displace: false | number }) =>
             displace === false
                 ? productionApi.bind(code, undefined)
@@ -117,7 +117,7 @@ export function useTakeTable({ isMine, onBound }: TakeTableOptions) {
                         ? { ...prev, workplace: result.workplace, occupant: result.occupant }
                         : prev,
                 );
-                setAsked(result.occupant ? { code, seenId: result.occupant.worker_id } : null);
+                setAsked(result.occupant ? { code, seenSeat: result.occupant.seat_id } : null);
                 return;
             }
             setAsked(null);
@@ -179,7 +179,7 @@ export function useTakeTable({ isMine, onBound }: TakeTableOptions) {
         // unnamed one holds («И-6» review) — `occupied`, which opens the dialog.
         else if (!isMine(now.occupant) && now.plan?.reserved)
             bindMutation.mutate({ code, displace: false });
-        else if (!isMine(now.occupant)) setAsked({ code, seenId: now.occupant.worker_id });
+        else if (!isMine(now.occupant)) setAsked({ code, seenSeat: now.occupant.seat_id });
         // Already one's own: the screens that show it refetch and say so.
         else void queryClient.invalidateQueries({ queryKey: authKeys.myTable() });
     };
@@ -206,8 +206,8 @@ export function useTakeTable({ isMine, onBound }: TakeTableOptions) {
             return;
         }
         // Somebody else by now: send nothing; the dialog re-renders with the new name.
-        if (isMine(now.occupant) || now.occupant.worker_id !== shown.worker_id) return;
-        bindMutation.mutate({ code, displace: shown.worker_id });
+        if (isMine(now.occupant) || now.occupant.seat_id !== shown.seat_id) return;
+        bindMutation.mutate({ code, displace: shown.seat_id });
     };
 
     const cancel = () => {
@@ -222,7 +222,7 @@ export function useTakeTable({ isMine, onBound }: TakeTableOptions) {
         /** The table the dialog is about, with its label once read. */
         dialogWorkplace: asked ? (current?.workplace ?? null) : null,
         dialogPerson,
-        occupantChanged: dialogPerson !== null && dialogPerson.worker_id !== asked?.seenId,
+        occupantChanged: dialogPerson !== null && dialogPerson.seat_id !== asked?.seenSeat,
         /** A `/bind` or its re-read in flight. */
         pending: bindMutation.isPending || checking,
         bindError: bindMutation.error,

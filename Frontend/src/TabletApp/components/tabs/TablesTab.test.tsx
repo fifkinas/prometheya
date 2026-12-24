@@ -44,6 +44,7 @@ const WELDING: WorkplaceWithBinding = {
     can_delete: false,
     allowed_posts: null,
     binding: {
+        seat_id: 1004,
         worker_id: 4,
         full_name: 'Коваль Марія',
         post_label: 'Зварник',
@@ -273,6 +274,28 @@ describe('TablesTab, seating from the aisle («Р-18»)', () => {
             expect(productionApi.seat).toHaveBeenCalledWith('sold_1', 8, undefined, undefined),
         );
         expect(await screen.findByText('Гнатюк Олена за столом «Паяння 1».')).toBeInTheDocument();
+    });
+
+    it('keeps a masked person’s table and offers to release it («Ж-15c»)', async () => {
+        vi.mocked(productionApi.getWorkplaces).mockResolvedValue([
+            {
+                ...WELDING,
+                binding: {
+                    seat_id: 2001,
+                    worker_id: null,
+                    full_name: 'приховано',
+                    post_label: null,
+                    photo_version: null,
+                    bound_at: '2026-09-11T05:02:00Z',
+                },
+            },
+        ]);
+        vi.mocked(productionApi.getPostOptions).mockResolvedValue([]);
+        renderTab();
+
+        const row = (await screen.findByText('Зварювання 1')).closest('li') as HTMLElement;
+        expect(within(row).getByText('Зараз за столом: приховано')).toBeInTheDocument();
+        expect(within(row).getByRole('button', { name: 'Звільнити' })).toBeInTheDocument();
     });
 
     it('releases the person at a table after asking', async () => {

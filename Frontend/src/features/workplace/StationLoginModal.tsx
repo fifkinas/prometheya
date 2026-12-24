@@ -35,7 +35,7 @@ interface StationLoginModalProps {
  * answer is `/production/bind`'s own, and an occupied table is handled exactly
  * as the phone handles it: the person at the table is named, with since when,
  * before «Пересісти сюди» exists on screen, and the displacing request carries
- * that person's id so nobody else is released by it.
+ * that sitting so nobody else is released by it.
  *
  * The same credentials are sent again for the displacing request; the server
  * opened no session on the first, occupied, answer. Every refusal is the
@@ -66,22 +66,18 @@ export function StationLoginModal({ isOpen, onClose, code, tableLabel }: Station
     };
 
     const login = useMutation({
-        /** `null`: take a free table. A worker id: displace that person, and only them. */
+        /** `null`: take a free table. A sitting's id: displace that person, and only them. */
         mutationFn: (displaceFor: number | null) =>
             authApi.stationLogin({
                 payroll_number: payroll.trim(),
                 pin,
                 workplace_code: code,
-                ...(displaceFor === null
-                    ? {}
-                    : { displace: true, expected_occupant_id: displaceFor }),
+                ...(displaceFor === null ? {} : { displace: true, expected_seat_id: displaceFor }),
             }),
         onMutate: () => setError(null),
         onSuccess: (result, displaceFor) => {
             if (result.result === 'occupied' && result.occupant) {
-                setOccupantChanged(
-                    displaceFor !== null && result.occupant.worker_id !== displaceFor,
-                );
+                setOccupantChanged(displaceFor !== null && result.occupant.seat_id !== displaceFor);
                 setOccupant(result.occupant);
                 return;
             }
@@ -149,7 +145,7 @@ export function StationLoginModal({ isOpen, onClose, code, tableLabel }: Station
                 occupantChanged={occupantChanged}
                 pending={login.isPending}
                 onCancel={cancel}
-                onDisplace={() => login.mutate(occupant.worker_id)}
+                onDisplace={() => login.mutate(occupant.seat_id)}
             />
         );
     }

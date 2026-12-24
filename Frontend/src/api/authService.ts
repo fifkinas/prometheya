@@ -425,7 +425,9 @@ export const TakeableTableSchema = z.object({
     is_active: z.boolean(),
     occupant: z
         .object({
-            worker_id: z.number().int(),
+            /** The sitting, and the person when this reader may know them («Ж-15c»). */
+            seat_id: z.number().int(),
+            worker_id: z.number().int().nullable(),
             full_name: z.string(),
             bound_at: z.string().nullable(),
         })
@@ -682,18 +684,18 @@ export interface StationLoginPayload {
     payroll_number: string;
     pin: string;
     workplace_code: string;
-    /** Sent only after the person was shown who holds the table, with that person's id. */
+    /** Sent only after the person was shown who holds the table, with that sitting. */
     displace?: boolean;
-    expected_occupant_id?: number;
+    expected_seat_id?: number;
 }
 
 /** A scanned badge at a station («Т-1»): the code as the wedge typed it. */
 export interface StationBadgePayload {
     code: string;
     workplace_code: string;
-    /** Sent only after the person was shown who holds the table, with that person's id. */
+    /** Sent only after the person was shown who holds the table, with that sitting. */
     displace?: boolean;
-    expected_occupant_id?: number;
+    expected_seat_id?: number;
     /** «КЯ-7»: the second scan of the holder's own badge — free the table. */
     release?: boolean;
 }

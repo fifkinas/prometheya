@@ -43,6 +43,7 @@ function renderBench() {
                     },
                     {
                         binding: {
+                            seat_id: 1007,
                             worker_id: 7,
                             full_name: 'Коваленко Олег',
                             post_label: 'Контролер',

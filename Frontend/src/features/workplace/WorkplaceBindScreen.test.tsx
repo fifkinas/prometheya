@@ -56,6 +56,7 @@ const TABLE: Workplace = {
 
 /** Whoever is signed in on the phone — card id 42. */
 const ME: BoundWorker = {
+    seat_id: 1042,
     worker_id: 42,
     full_name: 'Тест Людина',
     post_label: 'Зварник',
@@ -64,6 +65,7 @@ const ME: BoundWorker = {
 };
 
 const COLLEAGUE: BoundWorker = {
+    seat_id: 1077,
     worker_id: 77,
     full_name: 'Петренко Олена',
     post_label: 'Зварниця',
@@ -73,6 +75,7 @@ const COLLEAGUE: BoundWorker = {
 
 /** Whoever sits down at the table after the phone last looked. */
 const LATECOMER: BoundWorker = {
+    seat_id: 1088,
     worker_id: 88,
     full_name: 'Коваль Андрій',
     post_label: 'Зварник',
@@ -186,11 +189,56 @@ describe('WorkplaceBindScreen', () => {
         ).toBeTruthy();
 
         fireEvent.click(displace);
-        // The person shown travels with the request, so the server can refuse
+        // The sitting shown travels with the request, so the server can refuse
         // to release anybody else.
         await waitFor(() =>
-            expect(productionApi.bind).toHaveBeenCalledWith('W-03', true, COLLEAGUE.worker_id),
+            expect(productionApi.bind).toHaveBeenCalledWith('W-03', true, COLLEAGUE.seat_id),
         );
+    });
+
+    /** Hidden people as a stranger's phone gets them once the id is gone («Ж-15c»). */
+    const masked = (seatId: number): BoundWorker => ({
+        ...COLLEAGUE,
+        seat_id: seatId,
+        worker_id: null,
+        full_name: 'приховано',
+        photo_version: 3,
+    });
+
+    it('draws a masked person’s table as taken, and never as one’s own', async () => {
+        vi.mocked(productionApi.getWorkplaceForPhone).mockResolvedValue(
+            answers({ occupant: masked(2001) }),
+        );
+        vi.mocked(productionApi.bind).mockResolvedValue(BOUND);
+        // A phone that does not know its own card: null is not «me».
+        const { container } = renderScreen({ workerId: null });
+
+        expect(await screen.findByText('приховано')).toBeInTheDocument();
+        expect(container.querySelector('img')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Зайняти стіл' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByText('приховано')).toBeInTheDocument();
+        expect(productionApi.bind).not.toHaveBeenCalled();
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Пересісти сюди' }));
+        await waitFor(() => expect(productionApi.bind).toHaveBeenCalledWith('W-03', true, 2001));
+    });
+
+    it('sends nothing when one masked person took the table from another', async () => {
+        vi.mocked(productionApi.getWorkplaceForPhone)
+            .mockResolvedValueOnce(answers({ occupant: masked(2001) }))
+            .mockResolvedValueOnce(answers({ occupant: masked(2001) }))
+            .mockResolvedValue(answers({ occupant: masked(2002) }));
+        renderScreen();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Зайняти стіл' }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Пересісти сюди' }));
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+            'За столом тепер інша людина.',
+        );
+        expect(productionApi.bind).not.toHaveBeenCalled();
     });
 
     it('names whom today’s plan puts at the table, with the face', async () => {
@@ -436,7 +484,7 @@ describe('WorkplaceBindScreen', () => {
 
         fireEvent.click(within(dialog).getByRole('button', { name: 'Пересісти сюди' }));
         await waitFor(() =>
-            expect(productionApi.bind).toHaveBeenCalledWith('W-03', true, LATECOMER.worker_id),
+            expect(productionApi.bind).toHaveBeenCalledWith('W-03', true, LATECOMER.seat_id),
         );
     });
 
@@ -465,7 +513,7 @@ describe('WorkplaceBindScreen', () => {
         // Now the name on screen is the name at the table: the tap goes out.
         fireEvent.click(within(dialog).getByRole('button', { name: 'Пересісти сюди' }));
         await waitFor(() =>
-            expect(productionApi.bind).toHaveBeenCalledWith('W-03', true, LATECOMER.worker_id),
+            expect(productionApi.bind).toHaveBeenCalledWith('W-03', true, LATECOMER.seat_id),
         );
     });
 

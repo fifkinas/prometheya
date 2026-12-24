@@ -15,6 +15,10 @@ describe('workerPhotoUrl', () => {
         expect(workerPhotoUrl(7, 'thumb', undefined)).toBeUndefined();
     });
 
+    it('builds no address without a person: a masked sitter has no id («Ж-15c»)', () => {
+        expect(workerPhotoUrl(null, 'thumb', 3)).toBeUndefined();
+    });
+
     it('stays relative, so the browser sends the session cookie with it', () => {
         // An absolute VITE_API_BASE_URL would make this cross-origin in
         // development, and a cross-origin <img> carries no cookie — every face

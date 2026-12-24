@@ -190,8 +190,8 @@ export interface HallSeat {
     label: string;
     kind: string | null;
     state: SeatState;
-    /** The sitter, or for an expected table the person planned there. */
-    worker: { id: number; name: string } | null;
+    /** The sitter, or for an expected table the person planned there; no id for a masked sitter. */
+    worker: { id: number | null; name: string } | null;
 }
 
 export interface HallZone {

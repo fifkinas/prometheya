@@ -26,6 +26,7 @@ import { StationOccupiedModal } from './StationOccupiedModal';
 vi.mock('@/api/authService', () => ({ authApi: { stationLogin: vi.fn() } }));
 
 const OCCUPANT: BoundWorker = {
+    seat_id: 1077,
     worker_id: 77,
     full_name: 'Петренко Олена',
     post_label: 'Зварниця',

@@ -50,11 +50,11 @@ interface TableTabProps {
      */
     atStation?: boolean;
     /**
-     * Who the station draws in this seat. A phone is one person's and logging
-     * out clears its cache; a table's screen passes from hand to hand with no
-     * logout, so today's scans are cached under the person there.
+     * The sitting the station draws in this seat. A phone is one person's and
+     * logging out clears its cache; a table's screen passes from hand to hand
+     * with no logout, so today's scans are cached under the sitting there.
      */
-    seatedWorkerId?: number;
+    seatId?: number;
 }
 
 /**
@@ -78,7 +78,7 @@ interface TableTabProps {
  * started at the wall shows here too, and while it is open the card takes
  * the print form's place — the table decides it before it starts another.
  */
-export function TableTab({ table, onReleased, atStation = false, seatedWorkerId }: TableTabProps) {
+export function TableTab({ table, onReleased, atStation = false, seatId }: TableTabProps) {
     const queryClient = useQueryClient();
     const binding = table.binding;
     const workplace = binding?.workplace ?? null;
@@ -109,9 +109,9 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
     // governs «Огляд», where the same scans are listed by date.
     const today = useQuery({
         queryKey:
-            seatedWorkerId === undefined
+            seatId === undefined
                 ? authKeys.myProduction(todayKyivISO())
-                : authKeys.myProductionAtStation(todayKyivISO(), seatedWorkerId),
+                : authKeys.myProductionAtStation(todayKyivISO(), seatId),
         queryFn: () => authApi.getMyProduction(todayKyivISO()),
         enabled: !isAssembly,
         staleTime: 30_000,

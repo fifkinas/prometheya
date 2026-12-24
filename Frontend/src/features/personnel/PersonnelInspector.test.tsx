@@ -259,6 +259,7 @@ describe('PersonnelInspector in «Люди»', () => {
         rowIs({
             ...ROW,
             binding: {
+                seat_id: 1003,
                 worker_id: 3,
                 full_name: 'Сидоренко Ольга',
                 post_label: 'Паяльщик',

@@ -8,6 +8,7 @@ import { decimalUk, overNormPieces, segmentFill } from './stationDayText';
 import StationPerson from './StationPerson';
 
 const BINDING = {
+    seat_id: 1051,
     worker_id: 51,
     full_name: 'Коваленко Олег',
     post_label: 'Збиральник',

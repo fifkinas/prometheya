@@ -44,14 +44,14 @@ const FIRST_STEP: Step = { before: null, within: 0, offset: 0 };
  */
 export default function DeskDay({ code, view, onClose }: DeskDayProps) {
     const [boxRef, height] = useBoxHeight();
-    const personId = view.binding?.worker_id ?? null;
+    const seatId = view.binding?.seat_id ?? null;
     // Every press of «Раніше» so far; the last one is on screen.
     const [steps, setSteps] = useState<Step[]>([]);
     // A table is shared: another person sitting down starts the list over
     // (state adjusted while rendering, no effect).
-    const [pagesOf, setPagesOf] = useState(personId);
-    if (pagesOf !== personId) {
-        setPagesOf(personId);
+    const [pagesOf, setPagesOf] = useState(seatId);
+    if (pagesOf !== seatId) {
+        setPagesOf(seatId);
         setSteps([]);
     }
     // A row holds two lines of the article where one does not (another
@@ -65,16 +65,16 @@ export default function DeskDay({ code, view, onClose }: DeskDayProps) {
     const { before, within, offset } = steps.at(-1) ?? FIRST_STEP;
 
     const feed = useQuery({
-        queryKey: productionKeys.stationDay(code, personId, before, limit),
+        queryKey: productionKeys.stationDay(code, seatId, before, limit),
         queryFn: () => productionApi.getStationDay(code, before, limit),
         // The last page stays up while the next loads, but only the same
-        // person's: one person's day is never shown to the next.
-        placeholderData: (previous) => (previous?.person_id === personId ? previous : undefined),
+        // sitting's: one person's day is never shown to the next.
+        placeholderData: (previous) => (previous?.seat_id === seatId ? previous : undefined),
         staleTime: 30_000,
-        enabled: personId !== null,
+        enabled: seatId !== null,
     });
-    // An answer about anybody but the person seated now is not drawn.
-    const ours = feed.data?.person_id === personId;
+    // An answer about any sitting but the one on screen is not drawn.
+    const ours = feed.data?.seat_id === seatId;
     const page = ours ? (feed.data?.rows ?? []) : [];
     const rows = page.slice(within, within + fit);
     const restOfPage = within + fit < page.length;

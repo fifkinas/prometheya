@@ -115,6 +115,29 @@ describe('WhoSitsWhere', () => {
         expect(onPersonClick).toHaveBeenCalledOnce();
     });
 
+    it('draws a masked sitter at his table, with no card to open («Ж-15c»)', async () => {
+        vi.mocked(productionApi.getWorkplaces).mockResolvedValue(
+            fx.workplaces(DAY).map((table) =>
+                table.label_uk === 'Збірка 1_0' && table.binding
+                    ? {
+                          ...table,
+                          binding: { ...table.binding, worker_id: null, full_name: 'приховано' },
+                      }
+                    : table,
+            ),
+        );
+        const onPersonClick = vi.fn();
+        renderHall({ onPersonClick });
+
+        expect(await screen.findByTestId('hall-figures')).toHaveTextContent('14сидять');
+        expect(await screen.findByText('приховано')).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', {
+                name: /^Відкрити картку: .*за столом «Збірка 1_0»$/,
+            }),
+        ).toBeNull();
+    });
+
     it('draws seats as plain text without a way to open a person', async () => {
         renderHall();
         await screen.findByTestId('hall-figures');

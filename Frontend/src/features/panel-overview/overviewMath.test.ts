@@ -89,6 +89,38 @@ describe('computeHall', () => {
         expect(seats.find((s) => s.label === 'Пайка 1_5')?.state).toBe('free');
     });
 
+    it('counts a masked sitter as sitting, by name alone («Ж-15c»)', () => {
+        const [first, second, ...rest] = fx.workplaces(DAY).filter((w) => w.binding);
+        const empty = fx.workplaces(DAY).filter((w) => !w.binding);
+        if (!first?.binding || !second?.binding) throw new Error('two held tables expected');
+        const masked = { worker_id: null, full_name: 'приховано', photo_version: null };
+        const live = computeHall(
+            fx.hallItems(),
+            [
+                { ...first, binding: { ...first.binding, ...masked } },
+                { ...second, binding: { ...second.binding, ...masked } },
+                ...rest,
+                ...empty,
+            ],
+            null,
+            null,
+            fx.staff(),
+        );
+        expect(live.seated).toBe(14);
+        const seats = live.zones.flatMap((z) => z.seats);
+        expect(
+            seats
+                .filter((s) => s.worker?.name === 'приховано')
+                .map((s) => [s.tableId, s.state, s.worker?.id])
+                .sort(),
+        ).toEqual(
+            [
+                [first.id, 'seated', null],
+                [second.id, 'seated', null],
+            ].sort(),
+        );
+    });
+
     it('groups the tables by the zone they stand in, in the floor’s reading order', () => {
         expect(hall().zones.map((z) => [z.name, z.seated, z.active])).toEqual([
             ['Збірка', 2, 4],
