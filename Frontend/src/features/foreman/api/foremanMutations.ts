@@ -10,6 +10,9 @@ import type { ArchiveChoice } from '@/lib/workerStatus';
 export const useUpdateAttendanceMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        // Paused offline on purpose («АУ-1»): run at once it would fail, and the refetch
+        // would draw the server's old value over every mark made without a link.
+        networkMode: 'online',
         mutationFn: ({
             shiftId,
             workerId,
@@ -59,6 +62,8 @@ export const useUpdateAttendanceMutation = () => {
 export const useClearAttendanceMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        // Paused offline on purpose, as in `useUpdateAttendanceMutation` («АУ-1»).
+        networkMode: 'online',
         mutationFn: ({ shiftId, workerId }: { shiftId: number; workerId: number }) =>
             foremanApi.clearAttendance(shiftId, workerId),
         onSettled: () => {
@@ -78,6 +83,8 @@ export const useClearAttendanceMutation = () => {
 export const useMarkEverybodyPresentMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        // Paused offline on purpose, as in `useUpdateAttendanceMutation` («АУ-1»).
+        networkMode: 'online',
         mutationFn: (shiftId: number) => foremanApi.markEverybodyPresent(shiftId),
         onSettled: () => {
             void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
@@ -127,10 +134,16 @@ export const useReopenShiftMutation = () => {
     });
 };
 
-// ADDED: sync mutation
+/**
+ * «Зберегти зміну». A failure without an answer is what sends the report into
+ * the offline queue (`executeCloseShift`), so the call must run and fail even
+ * while the browser says offline («АУ-1»): held, it never failed, the report
+ * was never queued, and a reload lost it.
+ */
 export const useSyncShiftMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
+        networkMode: 'always',
         mutationFn: (payload: SyncShiftPayload) => foremanApi.syncShift(payload),
         onSuccess: () => {
             // On a successful close, refresh the shift status in the UI automatically

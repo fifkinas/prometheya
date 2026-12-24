@@ -1629,7 +1629,10 @@ happened until the server says it did.**
   paused went with the next reload. With `'always'` the request fails at once,
   the function sees the `NetworkError` and keeps the row. The default in
   `main.tsx` stays `'online'`. `scanDelivery.test.ts` holds the rule for every
-  `deliver(`.
+  `deliver(`. «Зберегти зміну» is the second such mutation
+  (`useSyncShiftMutation`: its failure is what queues the report). The
+  attendance marks are the deliberate exception and say so in code: they store
+  nothing, wait for the link and go out by themselves.
 
 Pinned by `WorkLogsTab.test.tsx` and `useForemanCloseShift.test.tsx`.
 

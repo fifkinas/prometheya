@@ -12,12 +12,13 @@
  * answer from the server, whatever its number, is news for the person holding
  * the tablet.
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError } from '@/api/client';
+import { ApiError, NetworkError } from '@/api/client';
+import { foremanApi } from '@/api/foreman.api';
 import { foremanKeys } from '@/api/queryKeys';
 import * as idb from 'idb-keyval';
 import { UNDECIDED_REFRESH_MS, useForemanDashboard } from './useForemanDashboard';
@@ -52,14 +53,22 @@ vi.mock('@/features/foreman/api/foremanQueries', () => ({
     useShiftDayQuery: () => ({ data: undefined }),
 }));
 
-vi.mock('@/features/foreman/api/foremanMutations', () => ({
-    useUpdateAttendanceMutation: () => ({ mutate: updateAttendance }),
-    useClearAttendanceMutation: () => ({ mutate: vi.fn() }),
-    useMarkEverybodyPresentMutation: () => ({ mutate: vi.fn() }),
-    useSyncShiftMutation: () => ({ mutateAsync: syncShift }),
-    useArchiveWorkerMutation: () => ({ mutateAsync: vi.fn() }),
-    useReopenShiftMutation: () => ({ mutateAsync: vi.fn() }),
-}));
+// The real mutation, for the one question a stub cannot answer: does React
+// Query call it at all while the device says it is offline («АУ-1»)?
+let realSync = false;
+
+vi.mock('@/features/foreman/api/foremanMutations', async (importOriginal) => {
+    const { useSyncShiftMutation: original } =
+        await importOriginal<typeof import('@/features/foreman/api/foremanMutations')>();
+    return {
+        useUpdateAttendanceMutation: () => ({ mutate: updateAttendance }),
+        useClearAttendanceMutation: () => ({ mutate: vi.fn() }),
+        useMarkEverybodyPresentMutation: () => ({ mutate: vi.fn() }),
+        useSyncShiftMutation: () => (realSync ? original() : { mutateAsync: syncShift }),
+        useArchiveWorkerMutation: () => ({ mutateAsync: vi.fn() }),
+        useReopenShiftMutation: () => ({ mutateAsync: vi.fn() }),
+    };
+});
 
 vi.mock('@/components/ui', () => ({ useConfirm: () => () => Promise.resolve(true) }));
 
@@ -91,8 +100,10 @@ beforeEach(() => {
     shiftStatus = 'draft';
     decidedOnly = false;
     undecidedCount = 108;
+    realSync = false;
     syncShift.mockResolvedValue({ status: 'success' });
 });
+afterEach(() => onlineManager.setOnline(true));
 
 describe('a report the server refused is not reported as submitted', () => {
     it("repeats the refusal in the server's own words", async () => {
@@ -161,6 +172,33 @@ describe('a report that never reached the server is kept', () => {
                 expect.objectContaining({ foreman_code: 'F1' }),
             ]),
         );
+    });
+
+    it('is queued while the device itself is offline, and not sent twice when the link is back («АУ-1»)', async () => {
+        realSync = true;
+        const send = vi
+            .spyOn(foremanApi, 'syncShift')
+            .mockRejectedValue(new NetworkError("Немає зв'язку із сервером"));
+        const { result, queryClient } = renderDashboardHook();
+        onlineManager.setOnline(false);
+
+        act(() => void result.current.actions.executeCloseShift());
+
+        await waitFor(() =>
+            expect(queued()).toEqual([expect.objectContaining({ foreman_code: 'F1' })]),
+        );
+        await waitFor(() =>
+            expect(result.current.state.statusMsg.text).toBe(
+                'Немає мережі: звіт збережено на цьому пристрої',
+            ),
+        );
+        expect(cachedStatus(queryClient)).toBe('closed');
+        // The queue sends it from here; nothing of the press itself is left over.
+        await act(async () => {
+            onlineManager.setOnline(true);
+            await queryClient.resumePausedMutations();
+        });
+        expect(send).toHaveBeenCalledTimes(1);
     });
 });
 
